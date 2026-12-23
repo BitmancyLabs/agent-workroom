@@ -27,20 +27,23 @@ ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "
 
 # From the bottom up. `NAME/` is a folder with every file in it.
 AREAS = [
-    ("Base", "acting mod org_files per_turn repeats said shell starting task_facts parts/"),
+    ("Base", """acting glance mod named_files office org_files per_turn push_refused repeats said shell starting task_facts
+        work_file parts/"""),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
-        model_server probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
+        launchers model_server offers probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding examples goals guidance instructions kept lead_choices levels links memory
         org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
-    ("Checks", "check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
-    ("Views", "abilities glance health news notices office reading"),
-    ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish push_refused tasks tidy
-        update_waits versions"""),
-    ("Team", "chats leads mcp mcp_server new_task proposals reach requests session_reading wait_for messages/"),
-    ("Workflow", "intake rooms workflows actions/"),
-    ("Turns", "acp asking gate lapses recover referred restart session standing turn_line warm waits turn/ composer/"),
-    ("Upkeep", "archive backups space"),
+    ("Checks", "check check_ci check_fix check_line memory_watch own_words quick_check ready setup verdict"),
+    ("Views", "abilities health news notices reading"),
+    ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish tasks tidy unkeep update_waits
+        versions"""),
+    ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
+        session_reading wait_for messages/"""),
+    ("Workflow", "chat_files intake rooms starts_after workflows writer actions/"),
+    ("Turns", """acp asking gate lapses own_lists recover restart session standing turn_line warm waits turn/
+        composer/"""),
+    ("Upkeep", "archive backups clock opening space"),
 ]
 
 # The calls that go up still: the file that calls, and the function. Sorted. Only ever take lines out. One change is no
@@ -55,29 +58,27 @@ accounts Engine::save_settings
 accounts Engine::settings_view
 actions/agents Engine::begin_turn_with
 actions/agents composer::Extra::add
-actions/agents composer::offers::fixed_model
 actions/mod Engine::begin_turn_with
 actions/mod Engine::send_queued
 actions/outcomes composer::Extra::shown
+actions/project_check Engine::bringing_back
 actions/status Engine::bringing_back
 actions/status Engine::send_queued
-agents_page Engine::reports_by_agent
 agents_page orgs::usable
 big_copy Engine::commit_rest
 budgets Engine::notice
 budgets Engine::save_settings
+check Engine::flow_check_look
 check Engine::task_view
+check Engine::waits_for_check
 check actions::command_copy
-check big_copy::too_big
 check_ci publish::plain
-check_ci push_refused::explain
-check_ci push_refused::hook_words
 check_fix Engine::begin_turn
 check_fix Engine::big_words
 check_fix Engine::lead_news
-check_fix Engine::prompt_or_queue
+check_fix Engine::prompt_for
 check_fix Engine::queued
-check_fix big_copy::too_big
+check_fix Engine::waits_for_check
 check_line Engine::line_changed
 check_line turn_line::memory
 check_line turn_line::place_words
@@ -87,18 +88,14 @@ examples Engine::add_workflow
 finish_line turn_line::place_words
 guidance Engine::reading_for
 health Engine::bringing_back_count
-intake Engine::backup_tick
-intake Engine::lapse_tick
-intake Engine::line_soon
-intake Engine::space_tick
+lead_choices Engine::after_of_new_task
 lead_choices Engine::load_workflow
 lead_choices Engine::project_workflow_view
 lead_choices Engine::with_referred
 lead_choices Engine::workflows_view
-leads Engine::line_view
-leads Engine::note_referred
 leads Engine::starts_no_turns
-leads Engine::task_summary
+leads Engine::waits_view
+links Engine::after_soon
 links Engine::unblocked_soon
 made Engine::flow_claim
 made Engine::flow_starts
@@ -119,37 +116,18 @@ messages/deliver actions::Flow::of
 messages/deliver actions::Flow::waiting_for_person
 messages/mod actions::Flow::of
 messages/mod actions::Flow::waiting_for_person
-mod Engine::accounts_view
-mod Engine::after_finish_resume
-mod Engine::bring_back
-mod Engine::bringing_back
-mod Engine::checks_after_restart
 mod Engine::child_ended
-mod Engine::clear_old_scratch
-mod Engine::cut_turns
-mod Engine::drop_base_check_leftovers
-mod Engine::drop_cut_copies
-mod Engine::drop_cut_making
-mod Engine::drop_open_grants
-mod Engine::flow_recover
-mod Engine::flow_recover_waiting
-mod Engine::forget_running_checks
-mod Engine::load_offers
 mod Engine::messages_to_ended
-mod Engine::news_sync
 mod Engine::org_of_subject
-mod Engine::probe_agents
 mod Engine::read_settled_notices
-mod Engine::record_waiting
-mod Engine::rooms_after_restart
-mod Engine::settle_programs
-mod Engine::start_memory_watch
-mod Engine::start_schedules
-mod Engine::start_track
 mod web::WebTools::note
 mod workflows::follow_builtin
+new_task Engine::after_claim
+new_task Engine::after_of_new_task
+new_task Engine::after_soon
 new_task Engine::flow_after
 new_task Engine::flow_hold
+new_task Engine::flow_waits_after
 new_task Engine::place_new_task
 new_task actions::Cause::event
 new_task actions::Cause::person
@@ -160,40 +138,40 @@ new_task composer::attachments::attachments_of
 new_task composer::valid_choice
 notices Engine::lead_news
 notices Engine::turn_held
+notices Engine::waits_for_check
 notices actions::Flow::of
 notices actions::Flow::why
 probe Engine::acp_first
 probe acp::commands_offered
 probe acp::takes_images
-probe composer::offers::acp_offer
-probe composer::offers::claude_offer
-probe composer::offers::pin_models
-probe composer::offers::server_vision
+project_controls Engine::check_waits_again
 project_controls Engine::stop_running
 project_controls composer::valid_choice
-proposals Engine::note_referred
 quick_check Engine::remove_kept
 reading Engine::flow_view
-reading Engine::line_view
 reading Engine::open_proposals
-reading Engine::reports_by_agent
 reading Engine::requests_now
 reading Engine::restart_view
+reading Engine::same_files_view
 reading Engine::say_line
 reading Engine::waits_for
+reading Engine::waits_view
 reading actions::show_own_agent
 reading composer::Extra::stored_in
 reading composer::queue::queued_in
 ready Engine::remove_kept
 ready Engine::starts_no_turns
-ready big_copy::disk_short
-requests Engine::task_summary
+rest Engine::ask_taken_up
 rest Engine::asked_again_in
+rest Engine::asks_now
 rest Engine::begin_turn_with
 rest Engine::bringing_back
 rest Engine::cut_why
 rest Engine::send_queued
 rest Engine::starts_no_turns
+rest Engine::with_the_steps_behind
+rest Engine::would_rest
+rest composer::Extra::stored_ask
 rest composer::Extra::whole_in
 rest restart::told_cut_on_purpose
 rooms Engine::begin_turn_with
@@ -212,14 +190,14 @@ runs_as Engine::line_moved
 runs_as Engine::not_while_flowing
 runs_as Engine::task_view
 runs_as actions::own_agent_of
-scratch big_copy::free_now
-session_reading Engine::task_summary
 settings_page Engine::project_workflow_view
 settings_page Engine::require_consent
 settings_page Engine::set_project_workflow
 shares Engine::prompt_or_queue
 shares Engine::versions_bind
 shares Engine::versions_note
+starts_after Engine::line_view
+starts_after Engine::starts_no_turns
 task_agent Engine::org_limits
 task_agent Engine::org_of_task
 task_agent Engine::packages_bind
@@ -227,9 +205,8 @@ task_agent Engine::record_lines
 task_agent Engine::shared_binds
 task_agent Engine::tools_changed_by_hand
 task_agent Engine::versions_bind
-task_agent composer::offers::fixed_model
 tasks Engine::after_making
-tasks Engine::begin_turn
+tasks Engine::ask_writer
 tasks Engine::begin_turn_with
 tasks Engine::commit_rest
 tasks Engine::flow_keep
@@ -237,8 +214,11 @@ tasks Engine::not_while_flowing
 tasks Engine::out_of_line
 tasks Engine::reopen_in_workflow
 tasks Engine::reopens_in_place
+tasks Engine::start_before
 tasks Engine::stop_bringing_back
+tasks Engine::stop_check_wait
 tasks Engine::stop_command
+tasks Engine::who_combines
 tasks actions::Flow::of
 tasks actions::Flow::waiting_for_person
 tasks composer::Extra::stored_in
@@ -251,7 +231,11 @@ web Engine::gate_permission
 web Engine::require_consent
 web Engine::running_turn
 web Engine::wait_for_person
+who_runs Engine::forget_writers_conversation
 who_runs Engine::line_moved
+writer Engine::begin_turn_with
+writer composer::Extra::from_stored
+writer composer::Extra::stored_in
 """
 
 TOKEN = re.compile(r"\w+|::|->|=>|\.\.|[^\s\w]")

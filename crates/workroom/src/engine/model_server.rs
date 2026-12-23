@@ -1,5 +1,5 @@
 //! What the person's own model server answers when asked: for its account's `usage` in `GET /api/accounts`, for how
-//! many agents it answers at once (`serving.rs`) and for whether its model reads pictures (`composer/offers.rs`).
+//! many agents it answers at once (`serving.rs`) and for whether its model reads pictures (`offers.rs`).
 //!
 //! - [`server_answers`]: whether it answers `GET /v1/models` within three seconds, its status, and, from a list in its
 //!   answer, the names of the models it offers and whether the account's model is one of them.

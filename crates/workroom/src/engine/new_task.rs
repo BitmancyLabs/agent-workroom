@@ -44,6 +44,12 @@ struct Asked<'a> {
     workflow: Option<&'a str>,
     /// The step it is made in, when its maker names one (a schedule's `step:`, or `"step"` here).
     step: Option<&'a str>,
+    /// The tasks it is to start after, by number (`starts_after.rs`); null for none.
+    after: &'a Value,
+    /// The files and folders it is expected to change (`same_files.rs`); null for none.
+    changes: &'a Value,
+    /// Not with `"start": false`: those tasks then only block it, and it waits for the person's Start.
+    by_itself: bool,
 }
 
 impl<'a> Asked<'a> {
@@ -67,6 +73,9 @@ impl<'a> Asked<'a> {
             kind: said("kind"),
             workflow: said("workflow"),
             step: said("step"),
+            after: &body["after"],
+            changes: &body["changes"],
+            by_itself: body["start"] != json!(false),
         })
     }
 }
@@ -103,6 +112,11 @@ struct NewTask<'a> {
     kind: String,
     agent: AgentEntry,
     placed: workflows::Placed,
+    /// The tasks it is to start after, and whether it does so by itself.
+    after: Vec<i64>,
+    by_itself: bool,
+    /// The files and folders it is expected to change.
+    changes: Vec<String>,
 }
 
 impl Engine {
@@ -122,13 +136,28 @@ impl Engine {
         let asked = Asked::read(body)?;
         let new = self.check_new_task(&asked, made)?;
         let id = self.insert_new_task(&new, made)?;
-        self.record_new_task(id, &new, actor, made)?;
+        // Nothing looks whether it is due to start before it is made whole, its workflow told, and recorded.
+        let not_yet = self.after_claim(id);
+        let waits = new.by_itself && !new.after.is_empty();
+        self.links_of_new_task(id, &new.after, waits, actor)
+            .and_then(|()| self.record_new_task(id, &new, actor, made))
+            .inspect_err(|_| self.unmake_new_task(id))?;
         self.emit(id, 0, "state", json!({"state": TaskState::New.as_str()}));
         let task = self.row("tasks", id)?;
         if let Some(c) = new.from_chat {
             self.carried_from_chat(c, &task);
         }
-        self.enter_first_step(id, &new.placed, made);
+        for other in &new.after {
+            self.emit(*other, 0, "state", json!({"links": id}));
+        }
+        if waits {
+            self.flow_waits_after(id);
+            drop(not_yet);
+            self.after_soon();
+        } else {
+            drop(not_yet);
+            self.enter_first_step(id, &new.placed, made);
+        }
         self.row("tasks", id)
     }
 
@@ -191,6 +220,11 @@ impl Engine {
         if let Some(a) = &named {
             self.check_named_tools(a, &agent)?;
         }
+        if chat && !asked.after.is_null() {
+            return Err(no(400, "a quick chat does not wait for tasks"));
+        }
+        let after = self.after_of_new_task(asked.project_id, asked.after)?;
+        let changes = named_files::expected(asked.changes)?;
         // The workflow the task is on: the one it names, else its project's, as the file is now. The task keeps
         // that version; it starts in the workflow's first step.
         let placed = self.place_new_task(
@@ -214,6 +248,9 @@ impl Engine {
             kind,
             agent,
             placed,
+            after,
+            by_itself: asked.by_itself,
+            changes,
         })
     }
 
@@ -416,12 +453,13 @@ impl Engine {
             let id = db::insert(
                 &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file, changes) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
                 params![new.project_id, new.title, new.prompt, choices.model, choices.effort, choices.mode, new.kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.map_or(0, |m| m.parent),
                     made.map_or("", |m| m.source), agent_tools, agent_messages, goal.id, goal.name, goal.notes,
-                    who_runs::program_of(&new.agent), agent_file],
+                    who_runs::program_of(&new.agent), agent_file,
+                    if new.changes.is_empty() { String::new() } else { json!(new.changes).to_string() }],
             )?;
             if new.attached.attached() {
                 let stored = new.attached.stored().to_string();
@@ -436,22 +474,26 @@ impl Engine {
         })
     }
 
-    /// The task's entry in the record. When it cannot be written, the task's row goes again.
+    /// The task's entry in the record.
     fn record_new_task(&self, id: i64, new: &NewTask, actor: &str, made: Option<&Made>) -> R<()> {
         let detail = self.new_task_detail(new, made);
-        if let Err(e) = self.rec(actor, "task.create", &subject(id), detail) {
-            // A task that is not in the record is not made.
-            let _ = self.db(|c| {
-                db::exec(c, "DELETE FROM tasks WHERE id = ?1", params![id])?;
-                db::exec(
-                    c,
-                    "DELETE FROM task_attachments WHERE task_id = ?1",
-                    params![id],
-                )
-            });
-            return Err(no(500, e));
-        }
-        Ok(())
+        self.rec(actor, "task.create", &subject(id), detail)
+            .map(|_| ())
+            .map_err(|e| no(500, e))
+    }
+
+    /// A task that is not in the record, or lacks the links it was asked with, is not made: its rows go again.
+    fn unmake_new_task(&self, id: i64) {
+        let _ = self.db(|c| {
+            for gone in [
+                "DELETE FROM links WHERE to_task = ?1",
+                "DELETE FROM task_attachments WHERE task_id = ?1",
+                "DELETE FROM tasks WHERE id = ?1",
+            ] {
+                db::exec(c, gone, params![id])?;
+            }
+            Ok(())
+        });
     }
 
     /// What the record says of a new task.
@@ -497,6 +539,13 @@ impl Engine {
         if !goal.id.is_empty() {
             // The goal, and its notes in full as the task was given them: its agent is told them.
             detail["goal"] = json!({"id": goal.id, "name": goal.name, "notes": goal.notes});
+        }
+        if !new.changes.is_empty() {
+            detail["changes"] = json!(new.changes);
+        }
+        if !new.after.is_empty() {
+            let how = if new.by_itself { "after" } else { "blocked_by" };
+            detail[how] = json!(new.after);
         }
         if let Some(m) = made {
             // Made by a workflow, a schedule or a hook: the item that made it, or the schedule or hook, and the

@@ -116,6 +116,14 @@ class Workroom:
                 raise AssertionError(f"POST /api/tasks/{tid}/move gave {status}: {said}")
             time.sleep(0.2)
 
+    def go(self, tid, name="go"):
+        """Let the stand-in agent of a task go on from its `waitfor NAME`."""
+        turn = self.wait(tid, lambda v: v["turns"] and v["turns"][-1]["state"] == "running")["turns"][-1]
+        # The agent works in the copy its session has, not in the task's worktree.
+        work = pathlib.Path(self.home) / "sessions" / f"s{turn['session_id']}" / "work"
+        until(work.is_dir, f"the work copy of task {tid}'s agent")
+        (work / name).write_text("")
+
     def finish(self, tid, **more):
         """Finish (merge) a task as the page does: naming the commit its diff shows. Returns (status, answer)."""
         return self.call("POST", f"/api/tasks/{tid}/merge", {"head": self.ok("GET", f"/api/tasks/{tid}/diff")["head"], **more})
@@ -233,6 +241,22 @@ def until(fn, what, secs=40, every=0.2):
             return got
         time.sleep(every)
     raise AssertionError(f"timed out waiting for {what}: last {str(got)[:300]}")
+
+
+# A command that goes on until the check that runs this lets it (`open_gate`), in place of a sleep.
+GATE = "touch at-gate; until test -e go; do sleep 0.05; done; rm at-gate go"
+
+
+def at_gate(h, run="*", where="checks"):
+    """The work folder of the command that waits at GATE now, once there is one: in the check sandbox `run` (`a12` for a
+    command task 12's agent runs, `c3` for check 3 of the project's own, by default the only one), or `where` else
+    Workroom runs commands (`made`)."""
+    return until(lambda: list((pathlib.Path(h.home) / where).glob(f"{run}/work/at-gate")), f"a command in {where} to begin")[0].parent
+
+
+def open_gate(h, run="*", where="checks"):
+    """Let that command go on."""
+    (at_gate(h, run, where) / "go").write_text("")
 
 
 def answer_all(h, tid, decision="allow"):

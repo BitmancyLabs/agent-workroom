@@ -229,6 +229,7 @@ impl Engine {
     pub(in crate::engine) fn children_soon(&self, task_id: i64) {
         // What waits for the same moments (no turn, no run, the person not asked) looks too.
         self.unblocked_soon(task_id);
+        self.check_look_soon(task_id);
         let Some(me) = self.me() else {
             return;
         };

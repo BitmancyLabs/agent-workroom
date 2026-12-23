@@ -1,5 +1,16 @@
 use super::*;
 
+/// A password no one wrote down, made when the test runs (as in `crates/signin/src/tests.rs`, which says why).
+fn made_up() -> String {
+    password::random_hex::<16>().unwrap() // leak-gate: allow password module call, no secret
+}
+
+/// The page's password in these tests.
+fn page_password() -> &'static str {
+    static CHOSEN: OnceLock<String> = OnceLock::new();
+    CHOSEN.get_or_init(made_up)
+}
+
 #[test]
 fn start_reads_its_options_and_says_what_is_wrong_with_them() {
     let read =
@@ -221,16 +232,16 @@ fn a_change_is_taken_only_as_json_from_its_own_page() {
 #[test]
 fn a_browser_signs_in_with_the_password_and_its_session_ends_when_the_password_changes() {
     let gate = Gate::new(None);
-    let hash = password::hash("the page password").unwrap();
+    let hash = password::hash(page_password()).unwrap();
     let t0 = 1_000_000;
     assert_eq!(
-        gate.sign_in("not it", &hash, "192.0.2.1", t0)
+        gate.sign_in(&made_up(), &hash, "192.0.2.1", t0)
             .unwrap_err()
             .0,
         401
     );
     let token = gate
-        .sign_in("the page password", &hash, "192.0.2.1", t0)
+        .sign_in(page_password(), &hash, "192.0.2.1", t0)
         .unwrap();
     assert_eq!(token.len(), 64);
     let mut with = req(
@@ -243,7 +254,7 @@ fn a_browser_signs_in_with_the_password_and_its_session_ends_when_the_password_c
         .insert("cookie".into(), format!("{COOKIE}={}", "0".repeat(64)));
     assert!(!gate.signed_in(&with, &hash, t0), "a made-up token");
     let with = Request::with_cookie(&token);
-    let other = password::hash("a new page password").unwrap();
+    let other = password::hash(&made_up()).unwrap();
     assert!(
         !gate.signed_in(&with, &other, t0),
         "a changed password ends it"
@@ -266,13 +277,13 @@ fn a_sign_in_outlives_a_restart_and_the_kept_file_holds_no_token() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let settings_file = dir.join("config.toml");
-    let hash = password::hash("the page password").unwrap();
+    let hash = password::hash(page_password()).unwrap();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64;
     let token = Gate::new(Some(settings_file.clone()))
-        .sign_in("the page password", &hash, "192.0.2.1", now)
+        .sign_in(page_password(), &hash, "192.0.2.1", now)
         .unwrap();
     let kept = password::sessions_file_for(Some(&settings_file)).unwrap();
     let text = std::fs::read_to_string(&kept).unwrap();
@@ -292,7 +303,7 @@ fn a_sign_in_outlives_a_restart_and_the_kept_file_holds_no_token() {
         restarted.signed_in(&with, &hash, now),
         "still signed in after a restart"
     );
-    let other = password::hash("a new page password").unwrap();
+    let other = password::hash(&made_up()).unwrap();
     assert!(
         !restarted.signed_in(&with, &other, now),
         "a changed password still ends it"
@@ -322,10 +333,10 @@ fn a_sign_in_outlives_a_restart_and_the_kept_file_holds_no_token() {
 fn a_sign_in_ends_after_a_week_without_use_and_never_later_than_90_days() {
     let day = 24 * 3600;
     let gate = Gate::new(None);
-    let hash = password::hash("the page password").unwrap();
+    let hash = password::hash(page_password()).unwrap();
     let t0 = 1_000_000;
     let sign_in = || {
-        let token = gate.sign_in("the page password", &hash, "192.0.2.1", t0);
+        let token = gate.sign_in(page_password(), &hash, "192.0.2.1", t0);
         Request::with_cookie(&token.unwrap())
     };
     let (daily, once) = (sign_in(), sign_in());
@@ -355,10 +366,10 @@ fn a_sign_in_ends_after_a_week_without_use_and_never_later_than_90_days() {
 #[test]
 fn the_cookie_lasts_a_week_and_is_sent_again_at_each_use() {
     let gate = Gate::new(None);
-    let hash = password::hash("the page password").unwrap();
+    let hash = password::hash(page_password()).unwrap();
     let t0 = 1_000_000;
     let token = gate
-        .sign_in("the page password", &hash, "192.0.2.1", t0)
+        .sign_in(page_password(), &hash, "192.0.2.1", t0)
         .unwrap();
     let with = Request::with_cookie(&token);
     let again = gate.used(&with, t0 + 3600).unwrap();
@@ -399,7 +410,7 @@ fn use_is_kept_now_and_then_and_older_kept_sessions_still_hold() {
     std::fs::create_dir_all(&dir).unwrap();
     let settings_file = dir.join("config.toml");
     let kept = password::sessions_file_for(Some(&settings_file)).unwrap();
-    let hash = password::hash("the page password").unwrap();
+    let hash = password::hash(page_password()).unwrap();
     let day = 24 * 3600;
     let t0 = now();
     // Signed in 5 days ago, as the older version wrote it.
@@ -475,11 +486,11 @@ fn a_live_stream_ends_with_its_sign_in_and_this_users_own_goes_on() {
     use std::sync::atomic::{AtomicI64, Ordering};
     for way in ["signed out", "password changed", "time ran out"] {
         let gate = Arc::new(Gate::new(None));
-        let hash = Arc::new(Mutex::new(password::hash("the page password").unwrap()));
+        let hash = Arc::new(Mutex::new(password::hash(page_password()).unwrap()));
         let clock = Arc::new(AtomicI64::new(1_000_000));
         let given = lock(&hash).clone();
         let token = gate
-            .sign_in("the page password", &given, "192.0.2.1", 1_000_000)
+            .sign_in(page_password(), &given, "192.0.2.1", 1_000_000)
             .unwrap();
         let (g, h, c, t) = (gate.clone(), hash.clone(), clock.clone(), token.clone());
         let still = move || {
@@ -491,7 +502,7 @@ fn a_live_stream_ends_with_its_sign_in_and_this_users_own_goes_on() {
         assert!(next_event(&mut browser).contains("first"), "{way}");
         match way {
             "signed out" => gate.sign_out(&Request::with_cookie(&token)),
-            "password changed" => *lock(&hash) = password::hash("another password").unwrap(),
+            "password changed" => *lock(&hash) = password::hash(&made_up()).unwrap(),
             _ => clock.store(1_000_000 + SESSION_SECS, Ordering::SeqCst),
         }
         // With an event at once, or with none at all.
@@ -510,25 +521,25 @@ fn a_live_stream_ends_with_its_sign_in_and_this_users_own_goes_on() {
 #[test]
 fn wrong_passwords_are_checked_only_so_often() {
     let gate = Gate::new(None);
-    let hash = password::hash("the page password").unwrap();
+    let hash = password::hash(page_password()).unwrap();
     let t0 = 1_000_000;
     for i in 0..TRIES_PER_MINUTE {
         assert_eq!(
-            gate.sign_in("guess", &hash, "192.0.2.1", t0 + i as i64)
+            gate.sign_in(&made_up(), &hash, "192.0.2.1", t0 + i as i64)
                 .unwrap_err()
                 .0,
             401
         );
     }
     assert_eq!(
-        gate.sign_in("the page password", &hash, "192.0.2.1", t0 + 10)
+        gate.sign_in(page_password(), &hash, "192.0.2.1", t0 + 10)
             .unwrap_err()
             .0,
         429,
         "not even the right one is checked for now"
     );
     assert!(
-        gate.sign_in("the page password", &hash, "192.0.2.1", t0 + 70)
+        gate.sign_in(page_password(), &hash, "192.0.2.1", t0 + 70)
             .is_ok(),
         "a minute later it is"
     );
@@ -537,20 +548,20 @@ fn wrong_passwords_are_checked_only_so_often() {
 #[test]
 fn one_address_guessing_wrong_does_not_lock_out_another() {
     let gate = Gate::new(None);
-    let hash = password::hash("the page password").unwrap();
+    let hash = password::hash(page_password()).unwrap();
     let t0 = 1_000_000;
     for i in 0..TRIES_PER_MINUTE {
-        let _ = gate.sign_in("guess", &hash, "192.0.2.66", t0 + i as i64);
+        let _ = gate.sign_in(&made_up(), &hash, "192.0.2.66", t0 + i as i64);
     }
     assert_eq!(
-        gate.sign_in("the page password", &hash, "192.0.2.66", t0 + 10)
+        gate.sign_in(page_password(), &hash, "192.0.2.66", t0 + 10)
             .unwrap_err()
             .0,
         429,
         "the guessing address waits"
     );
     assert!(
-        gate.sign_in("the page password", &hash, "192.0.2.7", t0 + 10)
+        gate.sign_in(page_password(), &hash, "192.0.2.7", t0 + 10)
             .is_ok(),
         "another address signs in"
     );
@@ -560,13 +571,13 @@ fn one_address_guessing_wrong_does_not_lock_out_another() {
         gate.guessed_wrong(&format!("guesser-{i}"), t0);
     }
     assert_eq!(
-        gate.sign_in("the page password", &hash, "192.0.2.7", t0 + 1)
+        gate.sign_in(page_password(), &hash, "192.0.2.7", t0 + 1)
             .unwrap_err()
             .0,
         429
     );
     assert!(
-        gate.sign_in("the page password", &hash, "192.0.2.7", t0 + 3601)
+        gate.sign_in(page_password(), &hash, "192.0.2.7", t0 + 3601)
             .is_ok(),
         "an hour later they are forgotten"
     );
@@ -577,33 +588,36 @@ fn one_address_guessing_wrong_does_not_lock_out_another() {
 #[test]
 fn wrong_passwords_from_one_ipv6_network_are_counted_together() {
     let gate = Gate::new(None);
-    let hash = password::hash("the page password").unwrap();
+    let hash = password::hash(page_password()).unwrap();
     let t0 = 1_000_000;
     for i in 0..TRIES_PER_MINUTE {
         let from = format!("2001:db8:1:2::{:x}", i + 1);
-        assert_eq!(gate.sign_in("guess", &hash, &from, t0).unwrap_err().0, 401);
+        assert_eq!(
+            gate.sign_in(&made_up(), &hash, &from, t0).unwrap_err().0,
+            401
+        );
     }
     assert_eq!(
-        gate.sign_in("guess", &hash, "2001:db8:1:2:ffff::99", t0 + 1)
+        gate.sign_in(&made_up(), &hash, "2001:db8:1:2:ffff::99", t0 + 1)
             .unwrap_err()
             .0,
         429,
         "a new address of the same network waits too"
     );
     assert!(gate
-        .sign_in("the page password", &hash, "2001:db8:1:3::1", t0 + 1)
+        .sign_in(page_password(), &hash, "2001:db8:1:3::1", t0 + 1)
         .is_ok());
     // The same for the setup code.
     let gate = Gate::new(None);
     let code = gate.open_setup().unwrap();
     for i in 0..TRIES_PER_MINUTE {
         let from = format!("2001:db8:1:2::{:x}", i + 1);
-        let _ = gate.set_up("guess", "a long enough password", &from, t0, || Ok(()));
+        let _ = gate.set_up("guess", page_password(), &from, t0, || Ok(()));
     }
     assert_eq!(
         gate.set_up(
             &code,
-            "a long enough password",
+            page_password(),
             "2001:db8:1:2::77",
             t0 + 1,
             || Ok(())
@@ -838,12 +852,16 @@ fn one_address_cannot_hold_every_connection_and_this_user_always_gets_one() {
 #[test]
 fn sign_ins_that_arrive_together_are_checked_no_more_than_the_limit() {
     let gate = Arc::new(Gate::new(None));
-    let hash = password::hash("the page password").unwrap();
+    let hash = password::hash(page_password()).unwrap();
     let t0 = 1_000_000;
     let answers: Vec<u16> = (0..20)
         .map(|_| {
             let (gate, hash) = (gate.clone(), hash.clone());
-            std::thread::spawn(move || gate.sign_in("guess", &hash, "192.0.2.5", t0).unwrap_err().0)
+            std::thread::spawn(move || {
+                gate.sign_in(&made_up(), &hash, "192.0.2.5", t0)
+                    .unwrap_err()
+                    .0
+            })
         })
         .collect::<Vec<_>>()
         .into_iter()
@@ -860,7 +878,7 @@ fn sign_ins_that_arrive_together_are_checked_no_more_than_the_limit() {
     let other = Gate::new(None);
     for i in 0..TRIES_PER_MINUTE + 2 {
         assert!(other
-            .sign_in("the page password", &hash, "192.0.2.6", t0 + i as i64)
+            .sign_in(page_password(), &hash, "192.0.2.6", t0 + i as i64)
             .is_ok());
     }
 }
@@ -949,7 +967,7 @@ fn the_setup_link_chooses_the_first_password_once() {
     let ok = || Ok(());
     assert!(!gate.in_setup());
     assert_eq!(
-        gate.set_up("anything", "a long enough password", "192.0.2.1", t0, ok)
+        gate.set_up("anything", page_password(), "192.0.2.1", t0, ok)
             .unwrap_err()
             .0,
         403,
@@ -961,7 +979,7 @@ fn the_setup_link_chooses_the_first_password_once() {
     assert_eq!(
         gate.set_up(
             "0123456789abcdef0123456789abcdef",
-            "a long enough password",
+            page_password(),
             "192.0.2.1",
             t0,
             ok
@@ -972,31 +990,31 @@ fn the_setup_link_chooses_the_first_password_once() {
         "a made-up code"
     );
     assert_eq!(
-        gate.set_up(&code, "short", "192.0.2.1", t0, ok)
+        gate.set_up(&code, &made_up()[..11], "192.0.2.1", t0, ok)
             .unwrap_err()
             .0,
         400
     );
-    let refused = gate.set_up(&code, "a long enough password", "192.0.2.1", t0, || {
+    let refused = gate.set_up(&code, page_password(), "192.0.2.1", t0, || {
         Err("disk full".into())
     });
     assert_eq!(refused.unwrap_err().0, 500);
     assert!(
-        gate.password().is_none(),
+        gate.password_hash().is_none(),
         "a choice the record does not hold is not kept"
     );
     let token = gate
-        .set_up(&code, "a long enough password", "192.0.2.1", t0, ok)
+        .set_up(&code, page_password(), "192.0.2.1", t0, ok)
         .unwrap();
-    let hash = gate.password().expect("the password is kept");
-    assert!(password::verify("a long enough password", &hash)); // leak-gate: allow test password, no secret
+    let hash = gate.password_hash().expect("the password is kept");
+    assert!(password::verify(page_password(), &hash)); // leak-gate: allow test password, no secret
     assert!(
         gate.signed_in(&Request::with_cookie(&token), &hash, t0),
         "and the browser that chose it is signed in"
     );
     assert!(!gate.in_setup(), "the code is used up");
     assert_eq!(
-        gate.set_up(&code, "another long password", "192.0.2.1", t0, ok)
+        gate.set_up(&code, &made_up(), "192.0.2.1", t0, ok)
             .unwrap_err()
             .0,
         409
@@ -1011,28 +1029,18 @@ fn wrong_setup_codes_are_checked_only_so_often() {
     let t0 = 1_000_000;
     for i in 0..TRIES_PER_MINUTE {
         assert_eq!(
-            gate.set_up(
-                "guess",
-                "a long enough password",
-                "192.0.2.1",
-                t0 + i as i64,
-                || Ok(())
-            )
+            gate.set_up("guess", page_password(), "192.0.2.1", t0 + i as i64, || Ok(
+                ()
+            ))
             .unwrap_err()
             .0,
             403
         );
     }
     assert_eq!(
-        gate.set_up(
-            &code,
-            "a long enough password",
-            "192.0.2.1",
-            t0 + 10,
-            || Ok(())
-        )
-        .unwrap_err()
-        .0,
+        gate.set_up(&code, page_password(), "192.0.2.1", t0 + 10, || Ok(()))
+            .unwrap_err()
+            .0,
         429
     );
 }

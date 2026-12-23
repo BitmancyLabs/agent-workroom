@@ -47,14 +47,22 @@ fn probe(
 ) -> Result<Value, String> {
     let scratch = Scratch::make(scratch)?;
     let mut program = RunningAgent::start(agent, agent_command(agent, &scratch)?)?;
-    match agent.protocol() {
+    let mut offer = match agent.protocol() {
         Protocol::ClaudeStream => ask_claude(&mut program, answer_time),
         Protocol::Acp => {
             let opens_session = agent.kind.probe_opens_session();
             let session_folder = opens_session.then_some(scratch.work.as_path());
             ask_acp(&mut program, acp_initialize, session_folder, answer_time)
         }
+    }?;
+    // Only a launcher of the real program: said now, before a turn runs on it (`launchers.rs`). It matters where a
+    // place of the network is for the agent program itself alone.
+    if !agent.told_network().alone.is_empty() {
+        if let Some(real) = proxy::launched_by(program.child.id()) {
+            offer["launcher"] = json!(super::launchers::Started::of(agent).said(&real));
+        }
     }
+    Ok(offer)
 }
 
 /// The new, empty folders one program is started in, removed when this is dropped.
@@ -283,7 +291,7 @@ fn ask_claude(program: &mut RunningAgent, answer_time: Duration) -> Result<Value
             let reason = answer["error"].as_str().unwrap_or("no reason given");
             return Err(format!("it refused: {}", clip(reason, 300)));
         }
-        return Ok(composer::claude_offer(&answer["response"]));
+        return Ok(offers::claude_offer(&answer["response"]));
     }
 }
 
@@ -354,7 +362,7 @@ fn ask_acp(
                     offer["why"] = json!(clip(reason, 200));
                     return Ok(offer);
                 }
-                put_over(&mut offer, &composer::acp_offer(result));
+                put_over(&mut offer, &offers::acp_offer(result));
                 updates_until = Some(Instant::now() + COMMANDS_TIME);
             }
             _ => {}
@@ -465,6 +473,16 @@ pub(crate) struct Offers {
     asked: HashSet<OfferKey>,
 }
 
+impl Offers {
+    /// What the agent `id` said under `part` when it was asked at this run of Workroom, as its program is now.
+    pub(super) fn said_now(&self, offered: &Offered, id: &str, part: &str) -> Option<String> {
+        offered
+            .iter()
+            .filter(|(key, _)| key.0 == id && self.asked.contains(*key))
+            .find_map(|(_, offer)| offer[part].as_str().map(str::to_string))
+    }
+}
+
 impl Engine {
     /// What the agent of this entry offers, as last said: at a start, or by a turn.
     pub(super) fn offer_of(&self, agent: &AgentEntry) -> Option<Value> {
@@ -534,7 +552,7 @@ impl Engine {
                 .and_then(|r| serde_json::from_str::<Value>(r["agent_report"].as_str()?).ok());
             if let Some(old) = old {
                 let mut next = merged_offer(None, &old);
-                composer::pin_models(&mut next, agent);
+                offers::pin_models(&mut next, agent);
                 next["agent"] = json!(agent.id);
                 self.keep_offer(&mut offers, offer_key(agent), next);
             }
@@ -551,7 +569,7 @@ impl Engine {
         let mut offers = lock(&self.offers);
         let before = lock(&self.offered).get(&key).cloned();
         let mut next = merged_offer(before.as_ref(), offer);
-        composer::pin_models(&mut next, &entry);
+        offers::pin_models(&mut next, &entry);
         next["agent"] = json!(entry.id);
         next["probed"] = json!(true);
         if before.as_ref() != Some(&next) {
@@ -620,11 +638,11 @@ impl Engine {
             Ok(mut report) => {
                 // A model server is asked whether its model reads pictures, here, before any lock is held.
                 if let Some(server) = agent.server.as_ref() {
-                    composer::server_vision(server);
+                    offers::server_vision(server);
                 }
                 // Asked with no server, the program lists its own models: an account that fixes its model offers
                 // that one.
-                composer::pin_models(&mut report, agent);
+                offers::pin_models(&mut report, agent);
                 let key = offer_key(agent);
                 let mut offers = lock(&self.offers);
                 // What the program said now wins; what it could not say without a sign-in (its models, once a turn
@@ -634,8 +652,10 @@ impl Engine {
                     .filter(|o| o.is_object())
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                if let (Some(known), None) = (next.as_object_mut(), report.get("why")) {
-                    known.remove("why");
+                for only_now in ["why", "launcher"] {
+                    if let (Some(known), None) = (next.as_object_mut(), report.get(only_now)) {
+                        known.remove(only_now);
+                    }
                 }
                 put_over(&mut next, &report);
                 next["agent"] = json!(agent.id);
@@ -720,6 +740,7 @@ mod tests {
             program_named: program.into(),
             login_file: None,
             egress: vec![],
+            commands_egress: vec![],
             extra_ro: vec![],
             tools: vec![],
             user_home: None,
@@ -898,6 +919,32 @@ sleep 60"#;
             why.starts_with("/nowhere/agent could not be started: "),
             "{why}"
         );
+    }
+
+    /// A script that starts the real agent with its own input and output, where only the program itself may connect.
+    #[test]
+    fn a_launcher_is_told_from_the_program_it_starts() {
+        let real = SAYS_INITIALIZE.to_string()
+            + r#"read -r new; echo '{"id":2,"error":{"message":"no"}}'; read -r waits"#;
+        let launcher = r#"/bin/sh -c "$0" real --acp; exit"#;
+        let mut agent = entry(AgentKind::Acp, Path::new("/bin/sh"), &["-c", launcher]);
+        agent.args.push(real.clone());
+        agent.egress = vec![("a.example".into(), 443)];
+        let said = ask("launcher", &agent, PLENTY).unwrap();
+        let words = said["launcher"].as_str().unwrap_or("");
+        assert!(
+            words.contains("/bin/sh only starts another program")
+                && words.contains("the program of the account stand-in"),
+            "{said}"
+        );
+        // Without a place that is its own alone it does not matter, and the program itself is none.
+        agent.egress.clear();
+        let said = ask("launcher-no-network", &agent, PLENTY).unwrap();
+        assert!(said.get("launcher").is_none(), "{said}");
+        let mut itself = acp_agent(&real);
+        itself.egress = vec![("a.example".into(), 443)];
+        let said = ask("no-launcher", &itself, PLENTY).unwrap();
+        assert!(said.get("launcher").is_none(), "{said}");
     }
 
     #[test]

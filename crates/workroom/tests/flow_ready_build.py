@@ -1,6 +1,6 @@
 """The flow check's `ready_build` part, in a Workroom of its own: `flow.py WORKROOM --only ready_build` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, time
+import json, os, pathlib, sqlite3, time
 from flowlib import check, git, idle, new_repo, says, until, Workroom
 
 # A project of texts that are put together, with a build tool that goes by the files' times: out/a from a.txt, and so on.
@@ -13,7 +13,7 @@ out/%: %.txt
 
 
 # fits: crates/workroom/src/engine/ready.rs crates/workroom/src/engine/check.rs crates/fence/src/bwrap.rs
-# seconds: 45
+# seconds: 42
 def ready_build(base, others):
     """A project's ready-made build: the person's command, run on the newest commit of the base branch; a new task's
     first run of its own starts from a copy of it and builds only what the task changed. What a task does to its copy
@@ -21,11 +21,14 @@ def ready_build(base, others):
     older than the build but not the one it was built from is built again; and the project's check uses none of it."""
     home, repo, clock = base / "h-ready", new_repo(base / "repo-ready"), base / "ready-clock"
     clock.write_text("0")  # a look at the projects each second
+    # Much memory free, whatever else runs on this computer: a run beside a build would wait for room otherwise.
+    memory = base / "ready-meminfo"
+    memory.write_text(f"MemTotal: {64 << 20} kB\nMemAvailable: {60 << 20} kB\n")
     for name, text in (("Makefile", MAKE), ("a.txt", "first a\n"), ("b.txt", "first b\n"), (".gitignore", "out/\n")):
         (repo / name).write_text(text)
     (repo / "current.txt").symlink_to("a.txt")
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "texts")
-    h = Workroom(home, {"WORKROOM_TEST_CLOCK_FILE": str(clock)}).start(); others.append(h)
+    h = Workroom(home, {"WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_TEST_MEMINFO_FILE": str(memory)}).start(); others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     url, builds = f"/api/projects/{p}/check-command", pathlib.Path(h.home) / "check-builds"
     kept = builds / f"s{p}"
@@ -49,6 +52,15 @@ def ready_build(base, others):
         h.wait(t, idle)
         return t
 
+    def rest(t):
+        """The last turn of task `t` ended two hours ago: its agent is not at work."""
+        with sqlite3.connect(h.home / "workroom.db", timeout=20) as c:
+            c.execute("UPDATE turns SET ended_ts = ended_ts - 7200 WHERE session_id IN (SELECT id FROM sessions WHERE task_id = ?)", (t,))
+
+    def of_ready(t):
+        """What its conversation says of the ready-made build."""
+        return [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and "ready-made build" in e["data"].get("text", "")]
+
     h.ok("POST", url, {"command": "", "quick": "true"})  # so that the agents may run commands as a check would
 
     # Without the command nothing is built and nothing is told.
@@ -71,7 +83,7 @@ def ready_build(base, others):
     told = run(one, "make; cat out/a out/b; sort -u out/places; pwd; git status --short", "writenow a.txt changed a\n")
     check("built a" in told and "built b" not in told and "changed a\nfirst b\n/workroom/work\n/workroom/work\n M a.txt\n" in told,
           "a new task's first run builds only what the task changed, at the place the build was made at, and git works there", told)
-    notes = [e["data"]["text"] for e in h.task(one)["events"] if e["kind"] == "note" and "ready-made build" in e["data"].get("text", "")]
+    notes = of_ready(one)
     check(len(notes) == 1 and "start from a copy" in notes[0], "its conversation says so, once", json.dumps(notes))
     told = run(one, "make; echo mine > out/b; echo done")
     check("built" not in told and "done" in told, "its next run builds nothing: a file it changed before is not new again", told)
@@ -98,6 +110,7 @@ def ready_build(base, others):
           "what a task writes in its copy reaches neither the kept build nor another task's copy", told)
 
     # The base branch moves on: the next one is made, from the one before.
+    rest(early)
     # The person has another branch open meanwhile, whose rules do not leave `out` out: those of the commit count.
     git(repo, "checkout", "-q", "-b", "other"); git(repo, "rm", "-q", ".gitignore"); git(repo, "commit", "-q", "-m", "no rules")
     side = base / "ready-side"
@@ -113,6 +126,32 @@ def ready_build(base, others):
     told = run(early, "make; cat out/a out/b")
     check("built b" in told and "built a" not in told and "first a\nfirst b\n" in told,
           "a file that differs from the build's is built again, also when it is older than the build", told)
+
+    # The base branch gets a new file while agents are at work that have run no test yet: a build made from that one is of
+    # no use to them, since nothing says what was made of a file that the task does not have. So they get the one before.
+    before = [task("Before one"), task("Before two")]
+    (repo / "note.md").write_text("a note\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "a note")
+    noted = made("the build with one more file")
+    given = [(builds / f"a{t}/out/b").is_file() and (builds / f"a{t}.files").is_file() for t in before]
+    told = [run(t, "make; cat out/b") for t in before]
+    notes = [of_ready(t) for t in before]
+    check(given == [True, True] and not noted["from_nothing"] and not (builds / f"s{p}.old").exists()
+          and all("built" not in x and "second b" in x for x in told) and all(len(n) == 1 and "got a copy" in n[0] for n in notes),
+          "tasks at work get the build before the next one takes its place, when that is of no use to them", json.dumps([given, noted, told, notes]))
+    told = run(before[0], "make; cat out/a out/b", "writenow a.txt before a\n")
+    check("built a" in told and "built b" not in told and "before a\nsecond b\n" in told, "what such a task changes is built again, and nothing else", told)
+    # A task that can use the next one as well gets none before its first run.
+    fits = task("Fits")
+    (repo / "note.md").write_text("another note\n"); git(repo, "commit", "-q", "-am", "the note")
+    made("the build with another note")
+    check(not (builds / f"a{fits}").exists() and "built" not in run(fits, "make") and "start from a copy" in of_ready(fits)[0], "a task that the next build fits takes that one", str(of_ready(fits)))
+    # Nor does one whose agent rests. It is told why it builds everything.
+    late = task("Late"); rest(late)
+    (repo / "later.md").write_text("another\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "another note")
+    made("the build after another note")
+    told, notes = run(late, "make"), of_ready(late)
+    check("built a" in told and "built b" in told and len(notes) == 1 and "does not fit this task" in notes[0] and "later.md was there and is not in this task" in notes[0],
+          "a task that has not all the build was made from builds everything itself, and its conversation says why", json.dumps([told, notes]))
 
     # The project's check is given none of it.
     h.ok("POST", url, {"command": "test -e out && echo found a build || echo built from the commit"})
@@ -143,7 +182,7 @@ def ready_build(base, others):
     check("too little room" in full["why"] and kept.exists(), "with too little room on the disk none is made, and it says so", json.dumps(full))
     four = task("Four")
     told = run(four, "make")
-    notes = [e["data"]["text"] for e in h.task(four)["events"] if e["kind"] == "note" and "ready-made build" in e["data"].get("text", "")]
+    notes = of_ready(four)
     check("built a" in told and "built b" in told and len(notes) == 1 and "too little room" in notes[0], "a task then builds everything itself, and is told why", json.dumps([told, notes]))
     del h.env["WORKROOM_TEST_FREE_BYTES"]
     h.kill(); h.start()

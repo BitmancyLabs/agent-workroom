@@ -159,38 +159,32 @@ fn a_message_from_before_the_restart_waits_for_nothing_but_its_start() {
     assert_eq!(said(&e, 1).1, "ready");
 }
 
-/// The first message in the line is the one that would go: a later one that waited for the restart starts nothing.
+/// A message held back after a failed turn does not hold one behind it that waited for the restart: that one goes by
+/// itself, and the task says so.
 #[test]
-fn a_message_behind_one_that_does_not_go_starts_nothing() {
+fn a_message_that_goes_by_itself_is_told_behind_one_that_is_held_back() {
     let (_dir, e) = engine("waits-behind");
     accept(&e);
     task(&e, 1, "idle", "failed", "");
     message(&e, 1, 0, 1);
+    assert_eq!(said(&e, 1).1, "failed");
     message(&e, 1, 1, 1);
-    let failed = || {
-        let (what, standing, _) = said(&e, 1);
-        assert_eq!((what.as_str(), standing.as_str()), ("", "failed"));
-        assert_eq!(e.queued(1).unwrap().len(), 2);
-    };
-    failed();
-    e.resume_tick(now());
-    failed();
-    // Moved to the front, or sent now by the person, the later one is the one that goes.
-    let goes = |change: &str| {
-        sql(&e, change);
-        is_restart(
-            said(&e, 1),
-            "Workroom was restarted. This task goes on by itself.",
-        );
-    };
-    goes("UPDATE queued SET pos = 1 WHERE rest = 0");
-    goes("UPDATE queued SET pos = rest, now = rest");
-    sql(&e, "UPDATE queued SET now = 0");
-    failed();
+    let goes = |why: &str| is_restart(said(&e, 1), why);
+    let restarted = "Workroom was restarted. This task goes on by itself.";
+    goes(restarted);
+    // Wherever it stands in the line, and also when the person sends it now.
+    sql(&e, "UPDATE queued SET pos = 1 WHERE rest = 0");
+    goes(restarted);
+    sql(&e, "UPDATE queued SET pos = rest, now = rest");
+    goes(restarted);
+    // Held for the person, it starts nothing, and neither does the one before it.
+    sql(&e, "UPDATE queued SET now = 0, held = rest");
+    assert_eq!(said(&e, 1).1, "failed");
+    sql(&e, "UPDATE queued SET held = 0");
     // While a restart waits too.
     e.restart_ask(false, Some(15), restart::How::InPlace, 0)
         .unwrap();
-    failed();
+    goes("Workroom is restarting. This task goes on by itself afterwards.");
 }
 
 #[test]

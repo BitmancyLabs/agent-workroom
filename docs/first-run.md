@@ -68,7 +68,7 @@ What is checked, in this order, and why each is blocking or not:
 |---|---|---|
 | Linux | `uname` | Yes. The sandbox is built on Linux namespaces |
 | `git` present and new enough for worktrees | `git --version` | Yes |
-| `bwrap` present, its version, and its features | `workroom-fence describe` | Yes if missing. A version before 0.8.0 is a warning that names the gap ([architecture.md](architecture.md)) |
+| `bwrap` present, its version, and its features | `workroom-fence describe` | Yes if missing. A version before 0.8.0 is a warning: one of the two locks on new namespaces is not there ([architecture.md](architecture.md#the-system-calls-a-sandbox-may-make)) |
 | A sandbox actually starts | Start a fenced `true` with no network and read its exit status, for at most 30 seconds | Yes, also when it takes longer. This is the real test; the AppArmor check below only explains a failure |
 | Ubuntu's user-namespace restriction | Read `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` and check for a profile for the `bwrap` on PATH | Explains the failure above; prints the narrow fix first, with the [Ubuntu explanation](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces) linked |
 | Claude Code's commands (`commands`), when Claude Code is an agent on offer | Start a small sandbox inside a sandbox made as Claude Code's is, since it puts each command in one ([architecture.md](architecture.md#claude-codes-sandbox-inside-workrooms)) | Only where Claude Code is the only agent on offer. Where another agent on offer can work (its program is found, or it is a model server or API key that needs none) it is a warning, setup goes on, and the last line says that Claude Code can't run commands here in place of "Nothing blocks Workroom". Either way the fix is for what stopped the trial: too few namespaces allowed, Ubuntu's own profile for bubblewrap (`bwrap-userns-restrict`), Ubuntu's restriction, or a container. That the restriction is on is not enough: it stays on after the fix above. A trial that takes longer than 10 seconds is ended, and is a warning always, which says that it could not be found out. `workroom start` and the service say it and start all the same |
@@ -114,7 +114,8 @@ the page (and printed at the end in the terminal). With the default settings (ve
 > your Claude sign-in file, which the agent program needs; their tools are kept away from it, but nobody has yet
 > tested that by trying to get past it. What an agent reads and writes goes to its model's provider. What an
 > agent has Workroom look up on the web leaves this computer too, and an agent chooses those words and addresses: read
-> them before you allow one. Of its own accord Workroom sends nothing: no account, no telemetry. Any program running as you on this machine can use the page; other devices need the page password.
+> them before you allow one. A command an agent runs may still be able to use the agent program itself to reach the
+> places that program reaches: Workroom looks at which program connects, not at who had it connect. Of its own accord Workroom sends nothing: no account, no telemetry. Any program running as you on this machine can use the page; other devices need the page password.
 >
 > ▸ Read the details (the agent program's path, the sign-in file, the network list with ports, the data folder, tool
 > and other folders, and each project with settings of its own)
@@ -127,15 +128,24 @@ column says that no sign-in is shown; and each other account a task can run is s
 its own, a [model server of your own](agents.md#local-models) (no sign-in, no key, nothing billed to a plan), or
 an API key (billed to that key's account).
 
-What a command reaches is said by the program that runs it, not by its account, since a model server of your own can
-run Claude Code too. Claude Code's commands have no network; a command of any other program reaches the same places as
-that program. The table's "Reach the network from a command they run" stands alone only where every agent a task can
-run is Claude Code. Where another program is on offer too (for a task, for new work, or set by a project for itself),
-both are said: agents can't "Reach the network from a command they run, when Claude Code runs the task", and can
-"Reach the same places from a command they run, when GitHub Copilot CLI runs the task", with each other program named.
-Where no agent is Claude Code, agents can "Reach the same places from a command they run". A program you added
-yourself is called "the agent program", or by its account. With no agent program on the computer, the details say
+What a command reaches: nothing, unless you opened a place to commands or the agent runs on a model server of your own.
+The places on the network list are for the agent program itself, which has your sign-in; a command it runs, or a tool
+that is a program, is refused there ([agents.md](agents.md#who-gets-to-the-network)). So agents can't "Reach the
+network from a command they run", whichever program they are. Two things add to it:
+
+- **Places you opened to commands** (`agent.commands_egress`, empty by default). Agents then can "Reach pypi.org from a
+  command or a tool program they run", and can't "Reach any other place from a command they run". Claude Code's own
+  commands stay without network, so for it only tool programs are said. Filling the setting in, or adding a place, asks
+  you again.
+- **A model server of your own.** Its one place is open to all that runs in the sandbox: agents can "Reach the same
+  places from a command they run", with the program named. Claude Code's commands stay without network there too.
+
+Where agents differ, each sentence says for which program it holds ("when Claude Code runs the task"). A program you
+added yourself is called "the agent program", or by its account. With no agent program on the computer, the details say
 "none on this computer".
+
+This text got these words without a new version number, and nobody was asked again for them: agents can do less than what
+was accepted before, never more. An acceptance from before counts the new setting as empty, so filling it in asks again.
 
 When new work runs as one of those accounts (`agent.default`), it is said
 first, as what a task, quick chat or item that names no other runs as, with the one place it reaches; the program's own
@@ -223,7 +233,8 @@ Adding a project checks that it is a git repository with a commit, and says what
 | A git repository in Dropbox, iCloud Drive, OneDrive, Google Drive or under `Library/CloudStorage` (by its path) | A warning: its `.git` folder is synced too, and a sync while git writes can damage it. Adding it still works. A plain folder there gets no warning: its history is outside it |
 
 It does not say which programs or packages the project's work needs, or whether an agent can reach them: what an
-agent is shown and may reach is yours to set (`agent.tools`, `agent.egress`).
+agent is shown and may reach is yours to set (`agent.tools`, `agent.egress`, and `agent.commands_egress` for what its
+commands may reach).
 
 ## Commands
 

@@ -82,7 +82,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    from the page wait until its turn has started (`engine/starting.rs`, `flow_starts.py`).
    Before the copy, a turn takes its place on its account and on the machine, where the person set a limit; one there
    is no room for waits in line, in the database, and starts by itself later (`engine/turn_line.rs`,
-   `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)).
+   `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)). A task that is to start after others does
+   not come here before they are finished: until then it has no session and no copy (`engine/starts_after.rs`,
+   `flow_starts_after.py`; [links.md](links.md#starting-after-other-tasks)).
+   Once a turn's work is committed, the files it changed are held against those of the project's other open tasks, and
+   what two of them share is said once to the person and to each agent (`engine/same_files.rs`, `flow_same_files.py`;
+   [links.md](links.md#tasks-that-change-the-same-file)).
    Git in the sandbox reads a view of the repository instead (`worktree::view`, `engine/git_view.rs`): a git folder
    of Workroom's own, outside every folder the sandbox can write, with no objects of its own (it reads the
    repository's object folder), the repository's branches, remote-tracking branches and tags, the task's branch at
@@ -124,7 +129,30 @@ copy of your files. What it wrote comes back through one checked path, and you r
    part. Nothing is converted or opened on the host. The folder holds an ignore file of its own, so the file is in no
    commit.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
-   the list of the agent the task runs, which is also what the agent is told it can reach. An agent chosen for one task (`agent.kinds`) gets its own list, never the
+   the list of the agent the task runs, which is also what the agent is told it can reach.
+   **Only the agent program itself gets to those places** (`crates/proxy/src/opener.rs`), so that a command cannot send
+   files to somebody else's account there: the very process Workroom started, not one that runs the same file. The proxy
+   tells from outside the sandbox, by what the kernel says. Before the agent program begins, the script that starts the
+   sandbox's bridge says on the socket which processes the bridge is; nothing else runs in there yet. Each connection to a
+   listed place must then come from a process that bridge made for it, and the socket at its other end must be open in
+   the agent program and in no other process, and not be one a command would inherit. Processes are known by number and
+   start time. It is looked at when the connection is asked for and again when its first bytes are here, before any is
+   sent on. What cannot be told is refused, after at most two seconds of looking again while a program is just being
+   started. A program whose open files are closed to others, as the helper Claude Code starts each command with, ends in
+   that refusal too, unless it is in another network than the agent program and comes from something started before the
+   connection was opened. What is left open there: the agent program itself could hand such a program its connection. Places in `agent.commands_egress` (none by default), and the one place of an account on a model server of
+   your own or with an API key, are open to every program of the sandbox; Workroom's own tools (`/.workroom/`) are too.
+   A program that turns out to be only a launcher of the real one is said by name (`engine/launchers.rs`), and a turn of
+   Copilot's is refused when a file of the project would have it connect to such a place (`engine/own_lists.rs`).
+   What this does not hold: it says which program connects, not who had it connect. A command that gets the agent program
+   to make a request (a server it runs on `localhost`; the debugger a Node program opens at the signal SIGUSR1, as Copilot
+   CLI does; its memory, where `kernel.yama.ptrace_scope` is 0) is not seen, nor is your own sign-in used in a public
+   place. [agents.md](agents.md#who-gets-to-the-network) has the whole list. Tests hold it:
+   `crates/fence/tests/opener.rs` in the real sandbox (a connection handed on or inherited, the relay's socket used
+   straight, a second copy of the program, a command that hides itself in a network of its own, many at once, a program
+   that ends before its first byte; the same tries get out where the place is open, so the tests see a leak) and
+   `crates/workroom/tests/flow_own_login.py` with whole turns.
+   An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
    (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address
    written in the list reaches those, and `localhost` (or a name under it) reaches loopback alone. A list that names
@@ -272,17 +300,22 @@ copy of your files. What it wrote comes back through one checked path, and you r
    errors), and starts a turn of its own (by `workroom` in the record) that sends the agent the command, those tests
    and the end of the output, so it fixes the work and the check runs again on its next commit. It does so up to the
    project's number of times in a row (2 when it says nothing, 0 never); a message of yours starts the count again,
-   and a failed check that was not sent has a button that sends it as your message. The agent is told that the check
+   and a failed check that was not sent has a button that sends it as your message. Where the task's workflow waits for
+   the check in its step (`run_check`), Workroom sends nothing: the workflow decides
+   ([workflows.md](workflows.md#the-projects-check-in-a-step)). The agent is told that the check
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
-   check use, for 9 minutes at most; its work copy is not changed, and the folders a run builds that the project ignores
-   (`target/`) are kept for its next run, at the same place (`check::built_out`), so a build with nothing new is quick.
+   check use, for as long as the check itself may run, and no longer than 10 minutes with nothing written (it is stuck
+   then; time it is paused in for want of memory does not count: `check::Limits`). Its work copy is not changed, and the
+   folders a run builds that the project ignores (`target/`) are kept for its next run, at the same place
+   (`check::built_out`), so a build with nothing new is quick.
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
-   that goes ends by itself, and the next turn can still ask for its result.
+   that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent or discards the
+   task, it is ended too.
    Just before its sandbox starts, a run takes a place on the machine (`Lines::place`), and so do the project's check,
    its setup, the command that writes its made files and a workflow's command: with too little memory free for one more they wait, oldest first, before their
    time begins (`flow_heavy_commands.py`; [agents.md](agents.md#heavy-commands-wait-for-each-other)).
@@ -304,6 +337,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from the exit codes
    of its parts alone, never from its words: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
    because of it; the record has each run as `check.quick`.
+   A person who writes no command can ask for one from their own sentences (`engine/own_words.rs`). The agent of an
+   ordinary task writes it into the project's files, and after its turn the program tries it on the task's commit, in the
+   same sandbox with the same folders (`check.shown`): on an example the check must let through and a made-up mistake it
+   must catch. It is tried only when the file that reads yours and reports, `quick-check/look.py`, is byte for byte the
+   program's own. That keeps an agent's mistakes from looking like a check that works. It is no proof against an agent
+   that means to deceive: the rules beside it are the agent's code, run in the same Python, and could print a result of
+   their own, so you review them as other work. Only you can say yes (`project.own_words_yes`), to the git tree that was
+   tried, and the project's quick check is set only once a commit of the project holds that tree. Each time an agent asks
+   for the check, its files in the sandbox's copy of the work must be that tree, byte for byte but for the line ends git
+   writes itself (CR LF for LF), with no file more, or nothing runs, and the agent and you are told why; rules that changed since are tried and shown to you again (`flow_own_words.py`).
    A project can have a build made ready for its new tasks (`engine/ready.rs`, [ready-build.md](ready-build.md)). The
    program runs a command of yours on the files of the base branch's newest commit, in the check's sandbox with nothing
    more shown to it, and keeps what it built in a folder of its own that no sandbox shows. It never takes anything from a
@@ -328,9 +371,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the check's failure, kept, shown and sent back as a local one is; a run the code cannot have caused to end so
    (cancelled, waiting for approval, not started, out of time) is an error, for you. Your CI must run on pushes to
    `workroom-check/*`; when no check starts within 4 minutes, the check could not run.
-   What else a check may use is yours to turn on, for each project: sandboxes of its own (bubblewrap's
-   `--disable-userns` is left out of the check's sandbox, which has no relay to the network; of the agents, Claude Code
-   alone is started without it, for the sandbox it puts each command in:
+   What else a check may use is yours to turn on, for each project: sandboxes of its own (the calls
+   that takes are open in the check's sandbox, which has no relay to the network; of the agents, they are open to Claude
+   Code alone, for the sandbox it puts each command in:
    [below](#claude-codes-sandbox-inside-workrooms)), and this machine's Playwright browsers, read-only, with
    `/etc/fonts`. A check with either may run 4096 processes, use 8 GiB and run 45 minutes; a plain one 512, 4 GiB and 15 minutes. With the browsers on, the
    agent's own sandbox gets them as well (`check_fix::BrowserParts`: the folder in `PLAYWRIGHT_BROWSERS_PATH`, links
@@ -491,17 +534,21 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)) |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
+| `crates/basics` | Small helpers most of it uses: what a name may be, where the data folder and its files are, lists and long texts in a sentence, files written whole or not at all, random bytes |
+| `crates/signin` | Signing in to the page: the password and how it is stored, the kept sign-ins, the limit on wrong guesses and the first-time setup code. It knows of no request: the page's server (`api/gate.rs`) reads the cookie, asks it, and passes its answers on. Where it differs from Latchwise's rules is said at its top |
+| `crates/settings` | The settings: what the file and the environment say, every check of it, and writing it back. A budget and the web search service are here as the file says them; counting and searching are the program's |
 | `crates/chat-agent` | Model only: Workroom's own small agent program around a bare model, with its tools and the task's tool servers. `workroom chat-agent` runs it in the sandbox ([below](#accounts-on-a-model-server)) |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
 
 Inside `crates/workroom` the modules depend on one another one way, so that a change in one does not break another that
-it never names. At the bottom are parts that need nothing of Workroom's: `names.rs`, `words.rs`, `clock.rs`,
-`paths.rs`, `fsutil.rs`, `budget_table.rs`. The settings file (`settings/`) stands on those; the files beside it
-(`orgs.rs`, `workflows/`, `agent_files.rs`) on the settings; the engine on all of them; the page's server (`api/`) on
-the engine. A command such as `workroom config` is a file of its own (`config_cli.rs`), apart from
-the module whose data it shows.
+it never names. At the bottom are crates of their own, which cannot name the program at all: `crates/basics` and, on it,
+`crates/settings` and `crates/signin`. The program reads them as `crate::paths` or `crate::settings`, like modules of
+its own (the sign-in's password as `crate::password`). The files
+beside the settings file (`orgs.rs`, `workflows/`, `agent_files.rs`) stand on the settings; the engine on all of them;
+the page's server (`api/`) on the engine. A command such as `workroom config` is a file of its own (`config_cli.rs`),
+apart from the module whose data it shows.
 `tests/checks/test_module_loops.py` refuses any loop.
 
 Where a project's work is (its folder, its base branch, the history Workroom keeps for a plain folder) is known in one
@@ -522,6 +569,46 @@ the database and the record at the bottom to backups at the top, and an area may
 `tests/checks/test_engine_areas.py` holds the areas and the calls that go up still, a list that only gets shorter: it
 refuses a new one, and a new file of the engine that has no area.
 
+### The system calls a sandbox may make
+
+A sandbox hides files, programs and the network. The kernel it still shares with your whole computer, and a fault in a
+rarely used part of the kernel could let a program out. So every sandbox Workroom starts (an agent's, a check's, a
+setup's, a workflow command's) has a list of the system calls it may make, which the kernel asks at each call (seccomp;
+`fence/src/seccomp.rs`). The base is Docker's default list: `moby/profiles`, release `seccomp/v0.3.0` of 2 November 2026
+(commit `4b8214f`). bubblewrap takes the finished filter (`--seccomp`) and puts it on as its last step before the
+program. **No sandbox starts without it**: a computer that is neither x86-64 nor arm64, a bubblewrap that cannot take it
+and a kernel that does not apply it each end the start with an error.
+
+What is refused, in every sandbox:
+
+| What | What a person may notice |
+|---|---|
+| `perf_event_open` | Profilers that read the kernel's counters (`perf`, `rr`) do not work |
+| `io_uring` | Programs that use it for speed go on the normal way; a test of `io_uring` itself fails |
+| Choosing memory by processor (`mbind`, `set_mempolicy`, `get_mempolicy`, `move_pages`) | `numactl` does not work; a library may print a warning and go on |
+| The kernel's key store (`keyctl`, `add_key`, `request_key`) | `keyctl` does not work |
+| New namespaces, mounts, `chroot` | A program cannot make a sandbox or a container, with the two exceptions [below](#claude-codes-sandbox-inside-workrooms) |
+| Rare ones: `bpf`, `userfaultfd`, `kcmp`, `fanotify_init`, `pidfd_getfd`, `process_madvise`, loading kernel modules, sockets of kinds such as `AF_ALG` and `AF_VSOCK` | Hardly anything |
+| 32-bit programs, x32 on x86-64 included | See below |
+
+A refused call answers "Operation not permitted" (`EPERM`), as in Docker, so a program can go on another way. `clone3`,
+and a call newer than the list, answer "Function not implemented" (`ENOSYS`), as they do under Docker, and the C library
+falls back.
+
+**32-bit programs do not run.** Each kind of program calls the kernel by its own table of numbers, and a list for the
+64-bit table says nothing about another. Docker lets 32-bit programs run by lists of their own; Workroom does not. Such a
+program is ended at its first call: a shell says "Bad system call" and gives 159 (128 and signal 31), and Workroom says
+in a check's result that the sandbox runs no 32-bit programs. Building one (`gcc -m32`) works; running it does not. Run
+it outside the sandbox, or build it for 64 bits.
+
+One thing is open here that Docker refuses: a program may switch off the randomising of its own memory addresses
+(`personality`), which `gdb`, `setarch -R` and ThreadSanitizer do. Debuggers work on programs in the same sandbox, from
+Linux 4.8 on, as in Docker.
+
+What the list does not do: it goes by a call's number and its plain arguments, never by what a pointer leads to, and a
+fault in a call that every program needs is still there to be used.
+`crates/fence/tests/system_calls.rs` holds all of this with real sandboxes, each refusal beside the same try outside one.
+
 ### Claude Code's sandbox inside Workroom's
 
 Workroom starts every agent program in a sandbox. Claude Code then puts each command it runs in a second, smaller one
@@ -529,19 +616,22 @@ inside that (its wall switches this on: `agent/src/wall.rs`). To make a sandbox 
 way to give a program its own view of files, processes and network.
 
 Since version 0.8.0 bubblewrap has a switch, `--disable-userns`, that stops everything in a sandbox from making
-namespaces. Workroom uses it wherever it is there. With it Claude Code's second sandbox could not start, so none of its
-commands ran. **So Claude Code's sandbox, and no other agent's, is started without the switch** (`claude_commands` in
-`fence/src/bwrap.rs`). The fence refuses this unless the wall's settings are shown in the same sandbox, and still refuses
-a project's check that may make sandboxes any way to the network. Nothing else about the sandbox differs: a user namespace
+namespaces. Workroom uses it wherever it is there, and the list of system calls refuses them with every bubblewrap, an
+older one too. With either of them Claude Code's second sandbox could not start, and none of its commands would run.
+**So Claude Code's sandbox, and no other agent's, is started without the switch and with the calls a sandbox is made
+with open** (`claude_commands` in `fence/src/bwrap.rs`): `clone` and `unshare` for namespaces, `mount`, `umount2` and
+`pivot_root`. The rest of the list holds there as everywhere, and in the second sandbox too. The fence refuses this unless the wall's settings are shown in the same sandbox, and still refuses
+a project's check that may make sandboxes any way to the network. Such a check has the same calls open, and `chroot`,
+`setns` and `sethostname`, which other sandboxes than Claude Code's use (a browser's own changes its root folder). Nothing else about the sandbox differs: a user namespace
 of its own is required for it (`--unshare-user`) as for every other agent's.
 
-What this gives up, on a bubblewrap with the switch:
+What this gives up:
 
 - **The Claude Code program itself** can make namespaces. In one it has the rights of an administrator over that
   namespace alone: it can arrange its own view of the files it was already shown, for itself and for what it starts there,
   and make empty networks that lead nowhere. It is shown no more of this machine and reaches no more of the network than
   before, and what is read-only stays so. The real loss is that more of the kernel's code can be reached, where a fault
-  could be used to break out of the sandbox. The switch was a second lock against that, and for this program it is off.
+  could be used to break out of the sandbox: the code for namespaces and mounts, and what an administrator of one may use.
 - **Its file tools** (Read, Write, Edit) can do nothing new. They are part of the program, and the wall's rules and hook
   hold them as before.
 - **The helpers Claude Code starts by itself**, such as `git` to learn the state of the work copy, a program that searches
@@ -549,11 +639,13 @@ What this gives up, on a bubblewrap with the switch:
   namespaces, and reach the proxy's socket and ports. Claude Code decides which it starts, not the model; but a helper
   that is led by a file in the work copy to start another program gives that program the same. The settings of the git
   view Workroom shows name no program for `git` to start.
-- **A tool program in its sandbox** (an MCP server that is a program) can do what the program can: it is started by it,
-  outside the sandbox that commands get. It can also start other programs with a view of its own, in which other settings
-  lie where the wall's are. The wall holds the Claude Code that Workroom started, not one such a tool starts for itself.
-  That was so before in another way: a tool program was never held by the wall, and could always read what its sandbox
-  shows, the sign-in too.
+
+**A tool program in its sandbox** (an MCP server that is a program, `[mcp.ID]` in the settings) does not get the opening.
+Claude Code starts it outside the sandbox that commands get, so Workroom writes the command that starts it as
+`workroom tool-start -- PROGRAM` (`agent/src/mcp.rs`): that holds itself to the list with no opening and then becomes the
+tool, so the tool and all it starts can make no namespace and mount nothing, like another agent's tools. A tool that
+cannot be held so is not started. It is still not held by the wall: it can read what its sandbox shows, the sign-in too,
+and reach the proxy.
 
 What Claude Code's commands still cannot do, because the second sandbox holds them: reach any network, the proxy's socket
 or its ports; write outside the task's copy and a temporary folder; make a namespace or a sandbox of their own (the
@@ -561,19 +653,17 @@ wall's setting `allowNestedUserNamespaces` is off). This rests on Claude Code's 
 someone replaced the wall's settings with their own (`agent.extra_ro` at `/etc/claude-code`), it rests on theirs, and the
 sandbox's description in the task and the record promises none of it.
 
-**On a bubblewrap older than 0.8.0 nothing changes.** It has no such switch, so every agent could make namespaces there
-before, and still can; `workroom doctor` warns of it.
+**On a bubblewrap older than 0.8.0** there is no such switch, and the list of system calls is the one lock instead of the
+second.
 
 For the Claude Code program itself there is no way to give up less that keeps the wall as it is. The switch is for a whole
 sandbox: bubblewrap cannot allow namespaces to one program in it and not to another. A limit on their number would still
-allow the first, and one is enough to reach the kernel code that matters. For a tool program there may be one: Workroom
-writes the command that starts it, so it could start it through a small program that first forbids it namespaces, as
-Claude Code's own sandbox does with its commands. That is not built and not tried. The helpers Claude Code starts by
-itself would not go through it.
+allow the first, and one is enough to reach the kernel code that matters. The helpers Claude Code starts by itself are
+its own to start, so Workroom cannot put a starter in front of them.
 
 `crates/fence/tests/claude_commands.rs` holds this with real sandboxes, one in the other: what a command can do and what
 it cannot, and that another agent's sandbox still makes none. On a bubblewrap without the switch it says that it cannot
-tell, and in CI it fails there. The stand-in for Claude Code runs its commands in such a sandbox too, so every flow and
+tell whether the switch is left out, and in CI it fails there. The stand-in for Claude Code runs its commands in such a sandbox too, so every flow and
 page test that runs one needs it to start. `workroom doctor`, `workroom setup` and the page's setup start a sandbox in a
 sandbox when Claude Code is on offer, and say so when it does not start: as a warning where another agent on offer can
 work, and as a failure, which stops setup, where Claude Code is the only one ([first-run.md](first-run.md)). A trial
@@ -621,7 +711,8 @@ in with the page password, or is refused when there is none. What holds the door
   of Latchwise's own check, drives a running Workroom as a stranger would (`crates/workroom/tests/sign_in_rules.rs`,
   in `cargo test`, so on every pull request). Where it cannot run, the test fails and says NOT RUN. One
   difference is chosen, and the test gives the check Workroom's own number: Latchwise says a body is at most 2 MB, and
-  a signed-in person's may be 12 MB here, for attached files.
+  a signed-in person's may be 12 MB here, for attached files. Three more differences that its check does not ask about
+  are written at the top of `crates/signin/src/lib.rs`.
 - **No one address holds every connection.** At most 256 connections are served at once; one more is closed
   unanswered. An address other than this user's own programs on this machine holds at most 32 of them (an IPv6
   address is counted by its /64, the block one network is given), and all such addresses together at most 224, so
@@ -637,8 +728,8 @@ in with the page password, or is refused when there is none. What holds the door
   the page there (or run `workroom password set`). What this does not hold: behind a reverse proxy on this machine
   every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
   wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
-  has no way to know which proxy to believe. Tests in `api/tests.rs` hold it.
-- **A sign-in ends after 7 days without use, and at the latest 90 days after it was made** (`api/gate.rs`), also when
+  has no way to know which proxy to believe. Tests in `api/tests.rs` and `crates/signin/src/tests.rs` hold it.
+- **A sign-in ends after 7 days without use, and at the latest 90 days after it was made** (`crates/signin`), also when
   the browser signs out or the password is set or cleared. Use is what a person does: opening or reloading the page,
   and a press, a key or a scroll in it, which the page tells the server (`POST /api/used`) at most once an hour. The
   requests an open page makes by itself, and its live stream, are not use, so a tab forgotten on a device is signed
@@ -1005,8 +1096,8 @@ above. What is promised of it:
 - **A schedule makes a new item, never runs an old one**, and a time that passed while Workroom was not running,
   or more than five minutes before it next looked at the clock, is let pass. While the item a schedule made last
   has not ended it makes no other, unless its file says `overlap: allow`. The clock is the machine's. A debug build
-  alone can be told to move it, so that the flow check sees whole minutes pass in seconds
-  (`WORKROOM_TEST_CLOCK_FILE`); a release build reads no such variable (`crates/workroom/src/test_hooks.rs`), and
+  alone can be told to move it, so that the flow check sees whole minutes pass in seconds, here and where an account
+  rests until its limit resets (`WORKROOM_TEST_CLOCK_FILE`); a release build reads no such variable (`crates/workroom/src/test_hooks.rs`), and
   `make dist` refuses a release program that holds the variable's name.
 - **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
   asked for (`api/mod.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
@@ -1059,7 +1150,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   settings leaves that agent out. What a tool runs or reaches is written where the machine's settings are, and
   "Before you start" names each tool and asks again when one is added or changed.
 - **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
-  files, and no network but the task's list. Its one file is shown read-only when the sandbox does not show it
+  files, and no network but the places opened to commands and tool programs (`agent.commands_egress`): the task's list is
+  for the agent program itself (step 4 above). Its one file is shown read-only when the sandbox does not show it
   already (`/usr/local/bin` included, over which the sandbox puts a folder of its own), and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
   sandbox could not run (a name on PATH that links out of what the sandbox shows, a script whose runner it does not
   show) is refused when the task starts, as the agent program is.
@@ -1070,7 +1162,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   (`Proxy::allow_also`) only once the program has said at `initialize` that it takes remote servers, before any
   prompt is sent; a program that does not is not given the tool and is refused its place. Only the places the sandbox
   was made with are opened: a tool whose address changed in the settings since ends the turn, and its new place
-  waits for the next sandbox. A tool's address that is
+  waits for the next sandbox. The place is for the agent program itself, not for its commands or its tools that are
+  programs, for every account, one on a model server of your own too. A tool's address that is
   this page is refused, as a model server's is.
 - **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
   is written or recorded. The proxy still adds nothing.
@@ -1081,8 +1174,9 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   included while that is shown, and answers the agent: the wall keeps Claude Code's own tools from the sign-in, and
   its hook looks at an MCP tool's input as at any other, but a server is not held by rules on paths. The check for
   keys goes by shape. An ACP agent's own lists of MCP servers in the work copy are not kept out: ACP cannot say
-  "no other", so what a repository brings to those programs runs inside the same sandbox, with the same network
-  list. A test in `crates/workroom/tests/flow_mcp_tools.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
+  "no other", so a program a repository brings to them runs inside the same sandbox and reaches what a command does. An
+  address it brings is reached by the agent program itself: Copilot's files are looked at for that (step 4 above),
+  another program's are not. A test in `crates/workroom/tests/flow_mcp_tools.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
   is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
   program does not see a file of the host.
 

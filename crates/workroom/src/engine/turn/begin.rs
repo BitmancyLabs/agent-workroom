@@ -54,6 +54,8 @@ struct Chosen {
     /// The item moved to another account, as [`Engine::fallback_to`] gives it, and whether that is of another kind.
     moved: Option<(String, String, i64)>,
     other_kind: bool,
+    /// The turn is something Workroom asks of whoever wrote the work (`writer.rs`).
+    ask: Option<writer::ForAsk>,
 }
 
 /// What the agent is told before the turn's message, as far as it is known before the turn is written.
@@ -136,14 +138,14 @@ impl Engine {
         self.message_waits_still(task_id, extra.queued)?;
 
         // Who takes it. From here on, what is put on the item is given back on every way out without a turn.
-        let mut put_on = self.before_the_choice(asked)?;
+        let mut put_on = self.before_the_choice(asked, &extra)?;
         let first = ToldFirst {
             given: std::mem::take(&mut extra.preface),
             // Read before this turn is written: it is about the session's last turn, which this one is not yet.
             tokens: self.tokens_note(sid),
         };
         let mut chosen = self
-            .choose_agent(asked, &mut put_on)
+            .choose_agent(asked, &extra, &mut put_on)
             .map_err(|e| put_on.give_back(e))?;
         self.limits_let_through(asked, &chosen)
             .map_err(|e| put_on.give_back(e))?;
@@ -176,6 +178,13 @@ impl Engine {
         if start.written() {
             live.stop_asked.store(true, Ordering::SeqCst);
         }
+        // It takes over from a turn its account's limit cut, which then does not start again; but for one that is no turn
+        // of the item's step: the step's own still does, and only the start again of this one goes.
+        if chosen.ask.as_ref().is_some_and(|a| a.stays) {
+            self.ask_taken_up(task_id);
+        } else {
+            self.drop_resume(task_id);
+        }
         self.waits_no_more(task_id, begun.answered);
 
         // What its agent is told, and what the item and the record say of who takes it.
@@ -186,8 +195,12 @@ impl Engine {
         };
         self.tell_first(asked, &mut chosen, first, &live, &mut extra);
         self.say_who_took_it(asked, &chosen);
+        if let Some(ask) = &chosen.ask {
+            self.ask_kept(task_id, begun.turn_id, &extra, ask);
+        }
         self.meter_begin(begun.turn_id, &chosen.task, &chosen.agent, by);
         let handed = self.hand_messages(task_id, begun.turn_id, &mut extra);
+        let same_files = self.same_files_for_turn(task_id, chosen.read_only, &mut extra);
         let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra);
         self.say_begun(&ctx);
 
@@ -200,6 +213,7 @@ impl Engine {
         // What the budgets let through is used and said now that the turn runs.
         self.budget_passed(&budget);
         self.messages_told(task_id, ctx.turn_id, &handed);
+        self.same_files_told(task_id, &same_files);
         Ok(ctx.turn_id)
     }
 
@@ -270,12 +284,12 @@ impl Engine {
     }
 
     /// The item as it is before an agent is chosen for the turn, to give back what the choice puts on it.
-    fn before_the_choice(&self, asked: Asked) -> R<PutOn<'_>> {
+    fn before_the_choice(&self, asked: Asked, extra: &composer::Extra) -> R<PutOn<'_>> {
         // First, the settings may run it with another program than its model and its conversation are of: that is no
         // move of this turn's, and stays when the turn does not start.
         self.settle_programs(Some(asked.task_id));
         let (session, task) = self.session_and_task(asked)?;
-        let changed = asked.steps_agent_takes_it() && Self::on_own_workflow(&task);
+        let changed = asked.steps_agent_takes_it(extra) && Self::on_own_workflow(&task);
         Ok(PutOn {
             engine: self,
             session,
@@ -287,11 +301,19 @@ impl Engine {
     /// Choose the agent and the account that take the turn, and put them on the item. `put_on` is told when there is
     /// something to give back. That the agent took the turn is said only once the turn is there
     /// ([`Engine::say_who_took_it`]).
-    fn choose_agent(&self, asked: Asked, put_on: &mut PutOn) -> R<Chosen> {
+    fn choose_agent(&self, asked: Asked, extra: &composer::Extra, put_on: &mut PutOn) -> R<Chosen> {
         let task_id = asked.task_id;
         let (mut session, mut task) = (put_on.session.clone(), put_on.task.clone());
         let mut switch = None;
-        if asked.steps_agent_takes_it() {
+        // Workroom asks for something itself: whoever wrote the work takes it, not the agent of the step.
+        let mut ask = None;
+        if extra.ask != writer::Ask::Nothing {
+            ask = self.agent_for_ask(&task, &session, asked.text, extra)?;
+        }
+        if let Some(ask) = &mut ask {
+            switch = ask.switch.take();
+            (session, task) = self.session_and_task(asked)?;
+        } else if asked.steps_agent_takes_it(extra) {
             switch = self.agent_for_turn(&task, asked.sid, asked.text)?;
             (session, task) = self.session_and_task(asked)?;
         }
@@ -305,10 +327,18 @@ impl Engine {
             other_kind = self.fall_back(task_id, to)?;
             (session, task) = self.session_and_task(asked)?;
         }
+        // The account is settled: where it is the one the work was written with, its conversation is there still.
+        if let (Some(sw), true) = (&mut switch, ask.as_ref().is_some_and(|a| a.writer)) {
+            if self.writer_goes_on(task_id, asked.sid)? {
+                sw.goes_on();
+                (session, task) = self.session_and_task(asked)?;
+            }
+        }
         // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
         // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
         // it (the workflow, or a person's message).
-        let read_only = self.step_reads(&task)?;
+        // What Workroom asks for changes the work, whatever the step lets its own agent do.
+        let read_only = ask.is_none() && self.step_reads(&task)?;
         // Before every turn: the settings' folder is bound by its path each time the program starts.
         write_wall(&self.home).map_err(|e| no(500, e))?;
         let agent = self.task_agent(task_id)?;
@@ -321,6 +351,7 @@ impl Engine {
             switch,
             moved,
             other_kind,
+            ask,
         })
     }
 
@@ -412,7 +443,8 @@ impl Engine {
             head,
             read_only: chosen.read_only,
             queued: extra.queued,
-            by_person: asked.by == "person",
+            // A turn that is none of the step's answers nothing the step waits for, whoever asked for it.
+            by_person: asked.by == "person" && !chosen.ask.as_ref().is_some_and(|a| a.stays),
             by: asked.by,
             principal: &principal,
             request: &extra.request,
@@ -423,10 +455,8 @@ impl Engine {
         }
     }
 
-    /// The turn is there. It takes over from one its account's limit cut, which then does not start again, and it
-    /// ended the item's wait for the person where it `answered` them.
+    /// The turn is there, and ended the item's wait for the person where it `answered` them.
     fn waits_no_more(&self, task_id: i64, answered: bool) {
-        self.drop_resume(task_id);
         if answered {
             self.emit(
                 task_id,
@@ -485,6 +515,9 @@ impl Engine {
     /// The agent that takes the item over from another is said, on the item and in the record, as is a move to another
     /// account.
     fn say_who_took_it(&self, asked: Asked, chosen: &Chosen) {
+        if let Some(why) = chosen.ask.as_ref().and_then(|a| a.instead.as_deref()) {
+            self.tell(asked.task_id, asked.sid, why);
+        }
         if let Some(sw) = &chosen.switch {
             self.agent_switch_said(asked.task_id, asked.sid, sw);
         }
@@ -639,9 +672,13 @@ impl Engine {
 impl Asked<'_> {
     /// Whose turn it is, when no step's action starts it (a person's message, Workroom's own request): the agent of the
     /// step the item is in, or the item's own where the step names none. The agent a step before put on the item does
-    /// not take it, and does not go on in its conversation.
-    fn steps_agent_takes_it(&self) -> bool {
-        self.by == "person" || self.by == "workroom"
+    /// not take it, and does not go on in its conversation. Nor does one that combined the item's work while a turn of
+    /// the step waited to start again.
+    fn steps_agent_takes_it(&self, extra: &composer::Extra) -> bool {
+        self.by == "person"
+            || self.by == "workroom"
+            || extra.after_limit.is_some()
+            || extra.after_restart.is_some()
     }
 }
 

@@ -26,6 +26,12 @@ mod text;
 pub use text::*;
 
 /// Goes up when the text changes in what it says, not for a typo.
+///
+/// Once it changed in what it says and the number stayed: commands and tool programs lost the network that the agent
+/// program itself has (`proxy::Proxy::start_checked`), so version 12 says since then that they do not reach it, and
+/// that a command may still get the agent program to. Agents can only do less than who accepted it before read, and
+/// the one thing that gives some of it back, `agent.commands_egress`, is a fact that an older acceptance counts as
+/// empty ([`reach_within`]): filling it in asks again. Asking everybody again would have been for nothing they lose.
 pub const VERSION: u64 = 12;
 const SUBJECT: &str = "consent";
 
@@ -39,6 +45,8 @@ pub struct Facts {
     /// they can take away the program's own sandbox or its questions, so they are accepted with it.
     pub args: Option<Vec<String>>,
     pub network: Vec<String>,
+    /// The places that commands and tool programs may reach too (`agent.commands_egress`), as the settings say it.
+    pub commands_egress: Vec<String>,
     pub data: String,
     pub tools: Vec<String>,
     pub extra_ro: Vec<String>,
@@ -153,6 +161,11 @@ impl Facts {
             args: args_given(agent),
             network: agent
                 .egress
+                .iter()
+                .map(|(h, p)| format!("{h}:{p}"))
+                .collect(),
+            commands_egress: agent
+                .commands_egress
                 .iter()
                 .map(|(h, p)| format!("{h}:{p}"))
                 .collect(),
@@ -306,6 +319,7 @@ impl Facts {
     pub fn to_json(&self) -> Value {
         json!({
             "kind": self.kind.word(), "program": self.program, "args": self.args, "network": self.network,
+            "commands_egress": self.commands_egress,
             "data": self.data,
             "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in,
             "sign_in_none": self.sign_in_none, "rules": self.rules,
@@ -384,6 +398,11 @@ fn reach_within(then: &Value, now: &Value) -> bool {
         && ["network", "tools", "extra_ro"]
             .iter()
             .all(|k| within(&then[*k], &now[*k]))
+        // An acceptance from before there was such a list opened no place to commands.
+        && within(
+            then.get("commands_egress").unwrap_or(&json!([])),
+            &now["commands_egress"],
+        )
         && rules_within(&then["rules"], &now["rules"])
 }
 
@@ -521,9 +540,10 @@ pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
         }
         let current = f.to_json();
         for (key, name) in FACT_NAMES {
-            // An acceptance from before projects had settings of their own was of none.
+            // An acceptance from before projects had settings of their own was of none, and so for the others.
+            let none_then = ["projects", "choices", "mcp", "intake", "commands_egress"];
             let then = match l.facts.get(key) {
-                None if ["projects", "choices", "mcp", "intake"].contains(&key) => Some(json!([])),
+                None if none_then.contains(&key) => Some(json!([])),
                 then => then.cloned(),
             };
             if then.is_some_and(|then| then != current[key]) {

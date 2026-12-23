@@ -182,7 +182,8 @@ impl Engine {
     /// A task's place in the line as it is told (`line_view`'s, or null). Nothing of the line starts while "Before you
     /// start" is not accepted or a restart waits, whatever room there is; what holds this task alone is said first.
     pub(super) fn say_line(&self, task_id: i64, line: Value, all: &HoldsAll) -> Value {
-        if line.is_null() {
+        // One that waits for other tasks says so (`starts_after.rs`), with what holds it once they are finished.
+        if line.is_null() || line["for"] == "after" {
             return line;
         }
         let restart = all.restart(self);
@@ -206,10 +207,21 @@ impl Engine {
         json!({"for": over["for"], "ahead": 0, "words": words, "why": over["why"], "since": line["since"]})
     }
 
-    /// Until when the task's account rests, when no other account can take the task over.
+    /// Until when the account rests that the task's next turn would run on, when no other can take the task over. A turn
+    /// kept to start by itself says who takes it: what Workroom asks about a finished item's work goes to the agent that
+    /// wrote it (`writer.rs`), which may run on another account than the one on the item now.
     fn rests_until(&self, task_id: i64) -> Option<i64> {
-        let (until, _) = self.resting(&self.agent_id(task_id))?;
-        self.fallback_to(task_id).is_none().then_some(until)
+        let row = self.db(|c| {
+            db::one(
+                c,
+                "SELECT COALESCE((SELECT extra FROM turn_line WHERE task_id = ?1), \
+                 (SELECT extra FROM resume_after_limit WHERE task_id = ?1 ORDER BY since DESC LIMIT 1), '') AS extra",
+                [task_id],
+            )
+        });
+        let row = row.ok().flatten().unwrap_or(Value::Null);
+        let (_, until) = self.would_rest(task_id, &composer::Extra::stored_in(&row))?;
+        Some(until)
     }
 
     /// Whether a message starts the task's next turn by itself, as `send_waiting` decides it; one from another agent
@@ -225,11 +237,8 @@ impl Engine {
         if !actions::Flow::of(task).waiting_for_person().is_empty() {
             return false;
         }
-        let done = || {
-            let last = self.last_author_turn(id).unwrap_or(Value::Null);
-            last.is_null() || last["state"] == "done"
-        };
-        if row["message_since"].is_i64() && (row["message_rest"] == 1 || done()) {
+        let goes = || matches!(self.next_message(id, 0), Ok(Some(_)));
+        if row["message_since"].is_i64() && (row["message_rest"] == 1 || goes()) {
             return true;
         }
         row["told"] == 1 && all.restart(self).is_some() && self.message_wakes(id)

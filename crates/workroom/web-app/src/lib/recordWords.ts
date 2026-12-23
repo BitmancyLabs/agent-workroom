@@ -12,12 +12,12 @@ import { getAppState } from "./appState";
 import { runsAsName } from "./runsAs";
 
 // A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
-const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
+const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "agent.egress": "the network list", "agent.commands_egress": "the places commands may reach", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
 const settingNoun = (key: string) => SETTING_NOUNS[key] ?? (settingWords(key)?.label ?? key ?? "a setting").toLowerCase();
 function settingValue(key: string, value: any) {
   if (value === null || value === undefined) return "the default";
   if (CHOICE_WORDS[value]) return CHOICE_WORDS[value];
-  if (key === "agent.egress") return value ? String(value).split(",").map((x) => x.trim().replace(/:443$/, "")).join(", ") : "nothing";
+  if (key === "agent.egress" || key === "agent.commands_egress") return value ? String(value).split(",").map((x) => x.trim().replace(/:443$/, "")).join(", ") : "nothing";
   const shown = choiceLabel(settingWords(key), value)[0];
   return shown.length > 60 ? `${shown.slice(0, 60)}…` : shown;
 }
@@ -60,6 +60,9 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "project.check_ci": (d) => `set where the check runs to ${d.where}`,
   "check.tried": (d) => `ran ${d.command} in the check's sandbox: ${CHECK_ENDS[d.state] ?? "could not run"}`,
   "project.quick_check": (d) => (d.command ? `set the quick check to ${d.command}` : "took the quick check away"),
+  "project.own_words": (d) => `asked for a quick check made from ${d.count === 1 ? "one sentence" : `${d.count} sentences`} of their own`,
+  "check.shown": (d) => `tried the quick check made from your sentences, before you were asked: ${d.state === "ready" ? "ready to show you" : d.state === "none" ? "no program can check them" : "not ready"}`,
+  "project.own_words_yes": () => "said yes to the quick check made from their sentences",
   "project.ready_build": (d) => (d.command ? `set the build made ready for new tasks to ${d.command}` : "took the build made ready for new tasks away"),
   "project.ready_made": (d) => (d.state === "made" ? "built the project ahead of its tasks" : `could not build the project ahead of its tasks: ${d.why}`),
   "check.quick": (d) => `ran the project's quick check: ${d.state === "nothing" ? "it found nothing in what it looked at" : d.state === "found" ? "it found something" : d.state === "unsure" ? "not known whether it looked at everything" : "it could not run to its end"}`,

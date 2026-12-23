@@ -78,6 +78,11 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
     await post(`/api/tasks/${id}/prompt`, { text });
     await waitFor(async () => { const v = await view(); return v.task.state === "idle" && v.turns.length > before; }, `item ${id}'s turn`);
   };
+  // Lets the stand-in agent of an item go on from its `waitfor NAME`: the file goes into the copy its session works in.
+  const go = async (id, file = "go") => {
+    const last = await waitFor(async () => { const t = (await get(`/api/tasks/${id}`)).turns.at(-1); return t?.state === "running" && t; }, `item ${id}'s turn to run`);
+    await waitFor(async () => { fs.writeFileSync(`${base}/data/sessions/s${last.session_id}/work/${file}`, ""); return true; }, `the work copy of item ${id}'s agent`);
+  };
   let project;
   if (accept) {
     try {
@@ -86,7 +91,7 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
     } catch (e) { leave(); throw e; }
   }
   return {
-    bin, url, base, repo, env, project, ok, get, post, turn, out: () => out,
+    bin, url, base, repo, env, project, ok, get, post, turn, go, out: () => out,
     get server() { return server; },
     // Stops the program, runs `between` (on the stopped home: `${base}/data`), and starts it again at the same address;
     // `program`: another one in its place from now on, as an update puts it there.

@@ -16,13 +16,17 @@ export const proposalsOf = (st: any): any[] => st?.proposals ?? [];
 // What the project's coordinator chose for the task it proposes: Start makes it that way.
 function chosenWords(c: any): string {
   const tasks: number[] = c?.summaries ?? [];
+  const after: number[] = c?.after ?? [];
   const parts = [
     c?.agent && `runs as “${c.agent_name || c.agent}”`,
     c?.workflow && `on the workflow “${c.workflow_name || c.workflow}”`,
     c?.goal && `in the goal “${c.goal_name || c.goal}”`,
     tasks.length > 0 && `with the ${tasks.length > 1 ? "summaries of tasks" : "summary of task"} ${tasks.join(", ")}`,
   ].filter(Boolean);
-  return parts.length ? `Started, it ${c.agent ? "" : "runs "}${parts.join(", ")}.` : "";
+  const how = parts.length ? `Started, it ${c.agent ? "" : "runs "}${parts.join(", ")}.` : "";
+  const when = after.length ? `It begins by itself once ${after.length > 1 ? "tasks" : "task"} ${after.join(", ")} ${after.length > 1 ? "are" : "is"} finished.` : "";
+  const what = c?.changes?.length ? `It is to change ${c.changes.join(", ")}.` : "";
+  return [how, when, what].filter(Boolean).join(" ");
 }
 
 export function ProposalCard({ p, st }: { p: any; st: any }) {
@@ -39,6 +43,7 @@ export function ProposalCard({ p, st }: { p: any; st: any }) {
     setBusy(false);
     if (!r) return;
     if (r.started === true) toast("Started: the task is made and its agent is at work.");
+    else if (r.started === "after") toast("The task is made. It starts by itself once the tasks it waits for are finished.");
     else toast(`The task is made but did not start: ${r.started}`, true);
     openTask(r.task);
   };
@@ -65,7 +70,7 @@ export function ProposalCard({ p, st }: { p: any; st: any }) {
       </>}>
       {p.goal ? <div className="proposal-goal text-xs text-muted-foreground wrap-anywhere">{`Asks the goal “${p.goal}”${p.wait === "1" ? ", and waits for its answer" : ""}. Started, it is a task of that goal; its answer goes back to the agent that asked.`}</div> : null}
       {chosenWords(p.chosen) ? <div className="proposal-chosen text-xs text-muted-foreground wrap-anywhere">{chosenWords(p.chosen)}</div> : null}
-      <Fold><Markdown className={MD_IN_CARD} text={p.prompt} /></Fold>
+      <Fold><Markdown answered className={MD_IN_CARD} text={p.prompt} /></Fold>
     </WaitCard>
   );
 }

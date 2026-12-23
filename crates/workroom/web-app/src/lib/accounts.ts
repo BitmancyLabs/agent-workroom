@@ -70,6 +70,8 @@ export type Account = {
   can_sign_in?: boolean; can_update?: boolean; install_line?: string | null; install_docs?: string | null;
   /** Until when it rests after reaching its usage limit (Unix seconds), and the limit's window; null when it does not. */
   resting_until?: number | null; resting_kind?: string | null;
+  /** Its program only starts another one, which Workroom would not let connect: which one, and what to change. */
+  launcher?: string | null;
 };
 export type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: KindFacts[]; apis?: ApiFacts[] };
 /** A provider a key account can name (`api`), as GET /api/accounts gives it: the program that speaks its API, and the
@@ -115,6 +117,7 @@ export function readiness(a: Account): Readiness {
   if (!a.found) return { tone: "muted", icon: CircleDashed, words: "Not installed", why: a.version_error ?? `${a.kind_name} is not installed on this machine.` };
   if (a.resting_until) return { tone: "amber", icon: Hourglass, words: `Resting until ${restEnds(a.resting_until)}`,
     why: `It reached its usage limit${a.resting_kind ? ` (${a.resting_kind})` : ""}. No turn starts on it until then, and a turn the limit cut starts again by itself.` };
+  if (a.launcher) return { tone: "amber", icon: CircleAlert, words: "Starts another program", why: `${a.launcher}.` };
   const way = wayOf(a);
   if (way === "signin") {
     if (a.sign_in_hidden) return { tone: "amber", icon: CircleAlert, words: "No sign-in for agents", why: a.sign_in_unknown_why ?? "" };
@@ -141,18 +144,29 @@ export function programOption(kind: string, name: string, p: { found: boolean; v
     description: !p ? (kind === "acp" ? "Needs a program named in the settings" : undefined) : p.found ? (p.version ?? "Installed") : "Not installed on this machine" };
 }
 
+/** Where a model server of the person's own is, in words: whoever picks what an agent runs as is told which choice is the
+ *  model on this computer, and that its work counts against no plan. Short: a narrow menu cuts it. */
+export function serverPlace(base_url: string): string {
+  let host = "";
+  try { host = new URL(base_url).hostname.replace(/^\[|\]$/g, ""); } catch { /* said as it is written */ }
+  return /^(localhost|127(\.\d+){3}|::1)$/.test(host) ? "On this computer, uses no plan"
+    : `At ${host || base_url}, uses no plan`;
+}
+
 /** One menu of what an agent runs as: every login Accounts lists (each program's own sign-in, and every account of the
- *  settings file: a second login, an API key, a model server), under its program's name, with how it stands. A program
+ *  settings file: a second login, an API key, a model server), under its program's name, with how it stands; the model
+ *  servers of the person's own are together under a heading that says so. A program
  *  is never chosen apart from a login, so an account is found by the name the person gave it, whatever program it is
  *  of, and a program that runs only on a model server of the person's own is never chosen with no server. The value is
  *  the login's id: a program's own login has the program's word, an account its own id ([`loginOf`]). */
 export function loginOptions(accounts: Account[]): PickOption[] {
   return accounts.map((a) => ({
-    value: a.id, label: a.label, group: a.kind_name, icon: a.default ? Terminal : KeyRound, keywords: [a.kind, a.kind_name],
-    // How it stands first, where a narrow menu still shows it.
+    value: a.id, label: a.label, group: wayOf(a) === "server" ? "Your own models" : a.kind_name, icon: a.default ? Terminal : KeyRound, keywords: [a.kind, a.kind_name],
+    // How it stands first, where a narrow menu still shows it; for a model server, where it is.
     description: [
+      wayOf(a) === "server" && a.base_url ? serverPlace(a.base_url) : null,
       readiness(a).words, a.offered || a.always_offered ? null : "not offered for tasks yet",
-      a.default ? "its own sign-in" : a.base_url ? `model server ${a.base_url.replace(/^https?:\/\//, "")}` : a.api ? `API key (${a.api})` : a.login_dir,
+      a.default ? "your own sign-in" : wayOf(a) === "server" ? `run by ${a.kind_name}` : a.api ? `API key (${a.api})` : a.login_dir,
     ].filter(Boolean).join(" · "),
   }));
 }

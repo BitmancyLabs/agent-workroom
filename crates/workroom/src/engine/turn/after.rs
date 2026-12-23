@@ -74,6 +74,8 @@ impl Engine {
                 if !self.update_comes(ctx.task_id) {
                     self.check_after_turn(ctx.task_id);
                 }
+                // The task that makes a quick check from the person's sentences: what it made is tried.
+                self.own_words_after_turn(ctx.task_id);
                 // The task's workflow, when its step says what follows a turn.
                 self.flow_turn_end(ctx.task_id, ctx.turn_id, said, silence);
                 // A team chat's agent: its answer goes into the room, and the next one speaks.
@@ -106,6 +108,11 @@ impl Engine {
             extra.preface = ctx.switch_told.clone();
         }
         extra.front = true;
+        // It is still the same that Workroom asks for, of the same agent.
+        if extra.ask == writer::Ask::Nothing {
+            extra.ask = ctx.extra.ask;
+            extra.not_writer = ctx.extra.not_writer;
+        }
         let start = || self.begin_turn_with(ctx.sid, prompt, by, extra);
         let started = match &ctx.principal {
             Some(p) => acting::with_principal(p, start),

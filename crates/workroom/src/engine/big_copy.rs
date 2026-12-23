@@ -23,10 +23,10 @@ use fence::copy::{InReport, Limits};
 use fence::sys;
 use worktree::made_again::{Kind, LeftOut, Tree};
 
-use crate::copy_size::{bytes_words, count_words, limits};
+use crate::copy_size::{bytes_words, count_words, limits, too_big};
+use crate::disk::disk_short;
 
 use super::*;
-use crate::test_hooks::number;
 
 /// The most parts offered to delete, and the most of the project's own named.
 const OFFERED: usize = 5;
@@ -41,31 +41,6 @@ const MANY_FILES: u64 = 10_000;
 const KEPT_SECS: i64 = 24 * 3600;
 const SET_ASIDE: &str = "set-aside";
 const FOLDER: &str = "folder";
-
-/// What the sandbox says of a copy over its limits (`fence::copy::Limits`), in or out.
-pub(super) fn too_big(why: &str) -> bool {
-    [
-        "more bytes than this copy may carry",
-        "entries in the host folder",
-        "entries in the work copy",
-        "more entries than the copy may still take",
-        "bytes of path text in the",
-    ]
-    .iter()
-    .any(|words| why.contains(words))
-}
-
-/// The bytes free on the disk of Workroom's data; none when that cannot be read. A flow check can say how much it is
-/// (`WORKROOM_TEST_FREE_BYTES`, `test_hooks.rs`).
-pub(super) fn free_now(home: &Path) -> Option<u64> {
-    number(test_hook!("WORKROOM_TEST_FREE_BYTES")).or_else(|| crate::disk::free_bytes(home))
-}
-
-/// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it
-/// again? One whose free space cannot be read counts as short.
-pub(super) fn disk_short(home: &Path, bytes: u64) -> bool {
-    free_now(home).is_none_or(|free| free < crate::disk::LOW_SPACE.saturating_add(bytes))
-}
 
 /// How much of a copy's limits something takes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

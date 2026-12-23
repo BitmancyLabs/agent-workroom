@@ -1,6 +1,7 @@
 """The flow check's `memory_watch` part, in a Workroom of its own: `flow.py WORKROOM --only memory_watch` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, signal, time
+from types import SimpleNamespace
 from flowlib import check, idle, new_repo, processes_of, step_yaml, until, workflow_yaml, Workroom
 
 GB = 1024 * 1024  # in the kB of /proc/meminfo
@@ -16,14 +17,10 @@ def stat(pid):
     return fields[0], int(fields[1]), int(fields[11]) + int(fields[12])
 
 
-# fits: crates/fence/src/pause.rs
-# seconds: 60
-def memory_watch(base, others):
-    """While memory is short (machine.pause_below) commands are paused where they are, the youngest first and never the
-    oldest: one an agent runs from its shell, whatever program it is, and Workroom's own. The agent goes on, nothing is
-    ended, a pause is no part of a command's time or of an agent's silence, a stop works on a paused one, and a killed
-    Workroom leaves nothing paused."""
-    cfg, memory = base / "mw-settings" / "config.toml", base / "mw-meminfo"
+def watched(base, others, name):
+    """A Workroom that pauses commands when less than 4 GB of memory is free, a project in it, and what a part needs to
+    set the memory and to look at the processes."""
+    cfg, memory = base / f"{name}-settings" / "config.toml", base / f"{name}-meminfo"
     cfg.parent.mkdir(parents=True)
 
     def free(gb):
@@ -33,11 +30,10 @@ def memory_watch(base, others):
 
     free(60)
     cfg.write_text('[machine]\npause_below = "4"\n')
-    home = base / "h-mw"
+    home = base / f"h-{name}"
     env = {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MEMINFO_FILE": str(memory), "WORKROOM_TEST_MINUTE_SECS": "10"}
     h = Workroom(home, env).start(); others.append(h)
-    quiet = lambda minutes: h.ok("POST", "/api/settings", {"key": "agent.quiet_minutes", "value": minutes})
-    p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-mw"))})["id"]
+    p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"repo-{name}"))})["id"]
 
     def eats(name, secs, more=""):
         """A command that takes 300 MB and uses the processor for `secs` seconds of its own; then it says so. Two
@@ -76,6 +72,19 @@ def memory_watch(base, others):
         v = h.wait(t, lambda v: v["permissions"])
         h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow"})
 
+    return SimpleNamespace(**locals())
+
+
+# fits: crates/fence/src/pause.rs
+# seconds: 21
+def memory_watch(base, others):
+    """While memory is short (machine.pause_below) commands an agent runs from its shell are paused where they are,
+    whatever program they are, the youngest first and never the oldest. The agent goes on, nothing is ended, and a pause
+    is no part of an agent's silence."""
+    w = watched(base, others, "mw")
+    h, home, free, up, runs, held, notes, said, asks, allow = w.h, w.home, w.free, w.up, w.runs, w.held, w.notes, w.said, w.asks, w.allow
+    quiet = lambda minutes: h.ok("POST", "/api/settings", {"key": "agent.quiet_minutes", "value": minutes})
+
     # Two agents, each with a command from its shell. The younger command is paused, its agent is not.
     old = asks("older", 14, "Older"); allow(old); older = up("older")
     quiet("1")  # 10 s here, for the turns that start from now on
@@ -99,8 +108,16 @@ def memory_watch(base, others):
     check(v["turns"][-1]["state"] == "done" and "ate younger" in json.dumps(v["events"]) and said(new) == [True, False]
           and notes(new)[1]["text"].startswith("A command the agent runs goes on after "),
           "the younger goes on by itself where it was, and ends well; each is said once", json.dumps([v["turns"][-1], notes(new)])[:600])
-    free(60)
-    quiet("0")
+
+
+# fits: crates/fence/src/pause.rs
+# seconds: 19
+def memory_watch_own(base, others):
+    """Workroom's own commands are paused as well, before an agent's. A pause is no part of a command's time, a stop
+    works on a paused one, and a killed Workroom leaves nothing paused."""
+    w = watched(base, others, "mo")
+    h, home, env, p, free, up, runs, held, notes, said, asks, allow, eats = (
+        w.h, w.home, w.env, w.p, w.free, w.up, w.runs, w.held, w.notes, w.said, w.asks, w.allow, w.eats)
 
     # Workroom's own commands: paused before an agent's, though that is younger; a pause is no part of their time.
     limit = 6

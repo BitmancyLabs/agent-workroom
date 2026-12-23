@@ -251,6 +251,99 @@ fn an_acceptance_covers_a_change_that_only_takes_away() {
     assert!(!accepts(Some(&gone), &facts()));
 }
 
+/// An acceptance of version 12 from before commands lost the network: it knows nothing of `agent.commands_egress`.
+/// It holds with the text as it is now while that setting is empty, and filling it in asks again, for the whole
+/// computer and for one project.
+#[test]
+fn an_acceptance_from_before_commands_lost_the_network_holds_until_a_place_is_opened_to_them() {
+    // The hash of version 12 as it was then, for `facts()`: the text changed since, and the number did not.
+    let hash_then = "f0a283350e26f753109cbd3920453c2a4ab8cb32fdedd8940f6d6168a2c0642c";
+    let old = |f: &Facts| {
+        let mut then = f.to_json();
+        then.as_object_mut().unwrap().remove("commands_egress");
+        for (_, project) in then["each_project"].as_object_mut().unwrap() {
+            project.as_object_mut().unwrap().remove("commands_egress");
+        }
+        Last {
+            action: "consent.accept".into(),
+            ts: 1,
+            hash: hash_then.into(),
+            version: 12,
+            facts: then,
+        }
+    };
+    let now = facts();
+    assert_ne!(hash(&now), hash_then);
+    let s = status_of(Some(&old(&now)), &now);
+    assert_eq!(
+        (&s["accepted"], &s["changed"]),
+        (&json!(true), &json!([])),
+        "it still counts, and nothing is asked again"
+    );
+    // The computer's setting.
+    let opened = Facts {
+        commands_egress: vec!["pypi.example:443".into()],
+        ..facts()
+    };
+    let s = status_of(Some(&old(&now)), &opened);
+    assert_eq!(s["accepted"], false);
+    assert_eq!(
+        s["changed"],
+        json!(["where commands and tool programs can connect"])
+    );
+    // Once accepted, fewer places or none ask nothing.
+    let last = Last {
+        hash: hash(&opened),
+        facts: opened.to_json(),
+        ..old(&now)
+    };
+    assert!(accepts(Some(&last), &opened) && accepts(Some(&last), &now));
+    // A project's: whether or not it had settings of its own then.
+    let project = |places: Vec<(String, u16)>, keys: &[&'static str]| {
+        let agent = AgentEntry {
+            id: "claude".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
+            program: "/usr/local/bin/claude".into(),
+            program_named: "/usr/local/bin/claude".into(),
+            login_file: None,
+            egress: vec![("api.anthropic.com".into(), 443)],
+            commands_egress: places,
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: Rules::default(),
+            kept: vec![],
+            server: None,
+            mcp: vec![],
+            hermes: None,
+            pi: None,
+        };
+        let own = keys.iter().map(|k| (*k, String::new())).collect::<Vec<_>>();
+        facts().with_projects(
+            &BTreeMap::from([("/srv/game".to_string(), agent)]),
+            &BTreeMap::from([("/srv/game".to_string(), own)]),
+        )
+    };
+    let had_own = project(vec![], &["agent.egress"]);
+    assert!(accepts(Some(&old(&had_own)), &had_own));
+    let place = vec![("files.example".to_string(), 443)];
+    for (then, keys) in [
+        (&now, &["agent.commands_egress"][..]),
+        (&had_own, &["agent.egress", "agent.commands_egress"][..]),
+    ] {
+        let opened = project(place.clone(), keys);
+        let s = status_of(Some(&old(then)), &opened);
+        assert_eq!(s["accepted"], false);
+        assert_eq!(s["changed"], json!(["the settings of a project"]));
+        let said = text(&opened)["details"].to_string();
+        assert!(
+            said.contains("commands and tool programs may connect to files.example:443 too"),
+            "{said}"
+        );
+    }
+}
+
 #[test]
 fn a_project_may_take_away_but_not_add_without_asking() {
     // No sign-in file here, so a project's agent is shown none either.
@@ -269,6 +362,7 @@ fn a_project_may_take_away_but_not_add_without_asking() {
             .into_iter()
             .map(|(h, p)| (h.to_string(), p))
             .collect(),
+        commands_egress: vec![],
         extra_ro: vec![],
         tools: vec![],
         user_home: None,
@@ -389,7 +483,7 @@ fn an_accepted_goal_reach_covers_the_same_project_only() {
 
 #[test]
 fn where_searches_go_is_said_and_another_place_asks_again() {
-    use crate::web::{own_address, Service};
+    use crate::settings::web_search::{own_address, Service};
     let own = |at: &str| Service::Searxng(own_address(at).unwrap());
     let to = |service: &Service| facts().with_searches(Some(service));
     let accepted = |f: &Facts| Last {

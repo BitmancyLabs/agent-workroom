@@ -95,6 +95,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "basics"
+version = "0.0.1"
+dependencies = [
+ "agent",
+ "rustix",
+ "testdir",
+]
+
+[[package]]
 name = "bit-vec"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -811,6 +820,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "settings"
+version = "0.0.1"
+dependencies = [
+ "agent",
+ "basics",
+ "jiff",
+ "proxy",
+ "serde_json",
+ "toml_edit",
+]
+
+[[package]]
 name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -826,6 +847,17 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signin"
+version = "0.0.1"
+dependencies = [
+ "argon2",
+ "basics",
+ "ledger",
+ "sha2",
+ "testdir",
+]
 
 [[package]]
 name = "smallvec"
@@ -1114,8 +1146,8 @@ name = "workroom"
 version = "0.0.1"
 dependencies = [
  "agent",
- "argon2",
  "base64ct",
+ "basics",
  "chat-agent",
  "fence",
  "hmac",
@@ -1129,10 +1161,11 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "settings",
  "sha2",
+ "signin",
  "store",
  "testdir",
- "toml_edit",
  "worktree",
  "yaml-rust2",
 ]

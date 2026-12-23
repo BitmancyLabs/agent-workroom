@@ -122,7 +122,8 @@ def mcp_tools(base, others):
 
         # A task as the agent with tools: exactly its servers, the program inside the sandbox, each call asked about.
         prompt = "\n".join(["mcp", "argv", "mcpcall echo echo hi", "mcpcall echo echo again", "mcpcall echo sees " + str(outside),
-                            "mcpcall echo env FAKE_MCP_GREETING", "mcpcall echo args", f"mcpcall echo net 127.0.0.1 {port}",
+                            "mcpcall echo env FAKE_MCP_GREETING", "mcpcall echo args", "mcpcall echo namespace -",
+                            "helper unshare --user true && echo made a namespace", f"mcpcall echo net 127.0.0.1 {port}",
                             f"net 127.0.0.1 {port}", "net example.net 443", "mcpcall other echo x", "mcpcall repo-server echo x"])
         t1 = h.ok("POST", "/api/tasks", {"project_id": project, "title": "With tools", "prompt": prompt, "agent": "with-tools"})
         created = record_of(h, t1["id"], "task.create")[0]
@@ -140,7 +141,7 @@ def mcp_tools(base, others):
         v = answer_all(h, t1["id"])
         said = says(v)
         argv = next((x for x in said if x.startswith("args: ")), "")
-        check(f"mcp servers: echo (stdio /opt/workroom/mcp-programs/echo/fake_mcp.py), far (http {url}), {OWN_SERVER}" in said,
+        check(f"mcp servers: echo (stdio /opt/workroom/wall/workroom), far (http {url}), {OWN_SERVER}" in said,
               "the agent is given exactly its own servers, and Workroom's: not the settings' other tool, not the repository's", str([x for x in said if "mcp servers" in x]))
         check("--mcp-config /opt/workroom/mcp/servers.json" in argv and "--strict-mcp-config" in argv,
               "Claude Code is started with the list Workroom wrote, and told to load no other", argv[-300:])
@@ -148,9 +149,12 @@ def mcp_tools(base, others):
               and not started.exists(), "a tool the agent's file does not name, and the repository's own server, are not there to call", str(said[-4:]))
         check("tool said: echo: hi" in said and "tool said: no" in said and "tool said: hello" in said and "tool said: --as echo" in said,
               "the server runs inside the sandbox, with its words and its variable: it does not see a file of the host", str(said))
-        check(said.count("proxy said: HTTP/1.1 200 Connection established") == 1 and "tool said: proxy said: HTTP/1.1 200 Connection established" in said
+        # Claude Code's sandbox can make namespaces, for the one it puts each command in; its tools are started without that.
+        check(said.count("tool said: no") == 2 and "a helper said: made a namespace" in said,
+              "a tool program can make no namespace, where a program Claude Code starts by itself can", str(said))
+        check(said.count("proxy said: HTTP/1.1 200 Connection established") == 1 and "tool said: proxy said: HTTP/1.1 403 Forbidden" in said
               and "proxy said: HTTP/1.1 403 Forbidden" in said,
-              "the remote tool's place is reached by this task, by the agent and by its server, and no place beside the list", str(said))
+              "the remote tool's place is reached by this task's agent itself, not by its other tool's program, and no place beside the list", str(said))
         sandbox = record_of(h, t1["id"], "session.sandbox")[0]
         check(sandbox["network"] == ["example.com:443", f"127.0.0.1:{port}"] and [m["id"] for m in sandbox["mcp"]] == ["echo", "far"]
               and any("tool (MCP server) echo: the program" in line for line in sandbox["fence"]),
@@ -158,6 +162,8 @@ def mcp_tools(base, others):
         shown = json.loads((home / "mcp" / f"s{v['sessions'][0]['id']}" / "servers.json").read_text())
         check(sorted(shown["mcpServers"]) == ["echo", "far", "workroom"] and "headers" not in shown["mcpServers"]["far"],
               "the list written for the session holds those two servers and Workroom's, and no header", json.dumps(shown))
+        check(shown["mcpServers"]["echo"]["args"] == ["tool-start", "--", "/opt/workroom/mcp-programs/echo/fake_mcp.py", "--as", "echo"],
+              "the tool program is started through Workroom's own, which refuses it what other agents are refused", json.dumps(shown))
 
         # An agent with no tools, and a task with no named agent: no server at all, and not the remote tool's place.
         outcomes = {}

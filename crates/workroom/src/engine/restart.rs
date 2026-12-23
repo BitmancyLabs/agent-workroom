@@ -190,9 +190,10 @@ impl Engine {
         let _ = std::thread::Builder::new()
             .name("held-turns".into())
             .spawn(move || {
-                me.resume_tick(now());
+                me.resume_tick(crate::clock::clock());
                 me.rooms_in_line();
                 me.flow_recover_waiting(None);
+                me.check_waits_again(None);
                 me.line_soon();
             });
     }
@@ -404,6 +405,7 @@ impl Engine {
             .or(extra.after_restart.clone())
             .unwrap_or_default();
         let at = now();
+        let kept = self.with_the_steps_behind(task_id, extra.stored_whole().to_string());
         self.db(|c| {
             db::exec(
                 c,
@@ -411,7 +413,7 @@ impl Engine {
                  VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, \
                  (SELECT COALESCE(MAX(id), 0) FROM turns), 'restart', 1, ?10)",
                 params![sid, task_id, at, text, extra.request, by, acting::acting_for().unwrap_or_default(),
-                    cut.chain, cut.hop, extra.stored_whole().to_string()],
+                    cut.chain, cut.hop, kept],
             )
         })?;
         // A task never started stays so until its turn is there: a discard, or Start pressed again, is as before.

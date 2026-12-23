@@ -170,7 +170,7 @@ impl Engine {
         let synthetic = message["model"] == SYNTHETIC;
         // A subagent's answers have a context of their own.
         if !subagent {
-            if let Some(used) = composer::context_used(&message["usage"]) {
+            if let Some(used) = offers::context_used(&message["usage"]) {
                 let model = message["model"].as_str().unwrap_or("").to_string();
                 end.model.clone_from(&model);
                 end.context = Some((used, model));
@@ -258,7 +258,7 @@ impl Engine {
         if answer["subtype"] != "success" {
             return;
         }
-        let offer = composer::claude_offer(&answer["response"]);
+        let offer = offers::claude_offer(&answer["response"]);
         // A newer list than the one asked for at start (the program may have updated itself) is what a new task's
         // menu shows from now on.
         self.refresh_offer(ctx.task_id, &offer);
@@ -269,7 +269,7 @@ impl Engine {
     fn on_context(&self, live: &Arc<Live>, ctx: &TurnCtx, v: &Value, end: &TurnEnd) {
         let answer = &v["response"];
         if answer["subtype"] == "success" {
-            if let Some(context) = composer::claude_context(&answer["response"]) {
+            if let Some(context) = offers::claude_context(&answer["response"]) {
                 self.report(ctx.task_id, json!({"context": context}));
             }
         }
@@ -291,7 +291,7 @@ impl Engine {
         // What the last answer read and wrote, of the model's whole window: shown until the program says
         // how it counts.
         if let Some((used, model)) = end.context.take() {
-            let size = composer::context_size(&v["modelUsage"], &model);
+            let size = offers::context_size(&v["modelUsage"], &model);
             self.report(
                 ctx.task_id,
                 json!({"context": {"used": used, "size": size}}),

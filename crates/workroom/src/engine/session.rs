@@ -490,7 +490,8 @@ impl Engine {
                 .filter(|w| !w.is_empty())
                 .and_then(|w| worktree::head(Path::new(w)).ok())
                 .unwrap_or_default();
-            if live.built_for == built_for && !read_only && *lock(&live.handed_from) == at {
+            let holds = *lock(&live.handed_from) == at && !live.remake.load(Ordering::SeqCst);
+            if live.built_for == built_for && !read_only && holds {
                 return Ok(live);
             }
             // The settings changed what this sandbox is made of since it was made (the program, its network, its
@@ -526,18 +527,22 @@ impl Engine {
         }
         // A place on the network list that is this page: the same, for the list the person wrote. (The proxy itself
         // joins no other listed name to this machine: `proxy::is_inner`.)
-        if let Some((host, port)) = agent
-            .egress
-            .iter()
-            .find(|(host, port)| self.is_this_page(host, *port))
-        {
-            return Err(no(
-                409,
-                format!(
-                    "the network list names Workroom's own page ({host}:{port}): an agent must not reach the page \
-                     that answers its requests. Take it out of agent.egress."
-                ),
-            ));
+        for (setting, places) in [
+            ("agent.egress", &agent.egress),
+            ("agent.commands_egress", &agent.commands_egress),
+        ] {
+            if let Some((host, port)) = places
+                .iter()
+                .find(|(host, port)| self.is_this_page(host, *port))
+            {
+                return Err(no(
+                    409,
+                    format!(
+                        "the network list names Workroom's own page ({host}:{port}): an agent must not reach the \
+                         page that answers its requests. Take it out of {setting}."
+                    ),
+                ));
+            }
         }
         // A key account: its key is there and is for the place the account names now, and TLS can be checked,
         // before anything is made. The key itself is not kept here: the proxy asks for it at each connection.
@@ -623,10 +628,14 @@ impl Engine {
         // agent's remote tools need one too: their places are held back from the list until the program says at
         // `initialize` that it takes remote servers (`acp.rs`), and opened on this proxy only then.
         let held = agent.held_places();
-        let net =
-            !agent.egress.is_empty() || agent.server.is_some() || messages || !held.is_empty();
+        let tunnels = !agent.tunnel_places().is_empty() || !held.is_empty();
+        let net = tunnels || agent.server.is_some() || messages;
         start.relay = net;
         start.socat_bridge = net;
+        // Where a place is for the agent program itself alone, the session's proxy must know which process that is.
+        let open = agent.open_places();
+        let agent_alone = !held.is_empty() || agent.egress.iter().any(|p| !open.contains(p));
+        start.say_bridge = agent_alone;
         // The bridge's second port only for the message tools, which are reached on it: without them a program of
         // the agent's own may listen on 127.0.0.1:8081.
         start.workroom_port = messages;
@@ -902,7 +911,7 @@ impl Engine {
         if let Some(path) = path {
             env.insert("PATH".into(), path);
         }
-        if !agent.egress.is_empty() || !held.is_empty() {
+        if tunnels {
             for name in ["HTTPS_PROXY", "https_proxy"] {
                 env.insert(
                     name.to_string(),
@@ -1012,7 +1021,9 @@ impl Engine {
                 }),
             };
             let local = messages.then(|| self.workroom_local(sid));
-            let started = Proxy::start_local(&sock, agent.egress.clone(), server, keyed, local);
+            // Only the agent program itself gets a tunnel, and commands and tool programs to what is open to them.
+            let listed = agent.tunnel_places();
+            let started = Proxy::start_checked(&sock, listed, open, server, keyed, local);
             Some(started.map_err(|e| fail("the network proxy could not start", e.to_string()))?)
         } else {
             None
@@ -1106,6 +1117,21 @@ impl Engine {
             ));
         }
         let network = agent.reaches();
+        if agent_alone {
+            let opened = agent.commands_reach();
+            lines.push(format!(
+                "network: only the agent program itself reaches its places, by the very process Workroom started; a \
+                 command it runs, or a tool that is a program, reaches {}",
+                match (opened.is_empty(), claude) {
+                    (true, _) => "none of them".to_string(),
+                    (false, false) => format!("only {}", opened.join(", ")),
+                    (false, true) => format!(
+                        "only {} (a tool), or nothing (a command)",
+                        opened.join(", ")
+                    ),
+                }
+            ));
+        }
         match &agent.server {
             Some(server) if server.key.is_some() => lines.push(format!(
                 "key: this agent reaches only {}, through Workroom's proxy, which adds your key outside the \
@@ -1141,6 +1167,8 @@ impl Engine {
             "session.sandbox",
             json!({
                 "session": sid, "backend": Backend::Bwrap.label(), "scope": scoped, "network": network,
+                "commands_network": if claude { Vec::new() } else { agent.commands_reach() },
+                "tools_network": agent.commands_reach(),
                 "work": if read_only { "read-only" } else { "writable" },
                 "model_server": agent.server.as_ref().map(|s| match &s.key {
                     // That a key is added, and in which header. Nothing of the key.
@@ -1165,6 +1193,7 @@ impl Engine {
         let live = Arc::new(Live {
             fence: Mutex::new(fence),
             egress,
+            started: super::launchers::Started::of(&agent),
             turn: Mutex::new(None),
             stop_asked: AtomicBool::new(false),
             lingered: AtomicBool::new(false),
@@ -1174,6 +1203,7 @@ impl Engine {
             built_for,
             held: agent.held_places(),
             handed_from: Mutex::new(handed_from),
+            remake: AtomicBool::new(false),
             warm: Mutex::new(None),
             set_up: AtomicBool::new(false),
             may_park: AtomicI64::new(0),
@@ -1644,6 +1674,7 @@ mod tests {
             program_named: "/usr/local/bin/claude".into(),
             login_file: None,
             egress: vec![("api.anthropic.com".into(), 443)],
+            commands_egress: vec![],
             extra_ro: vec![],
             tools: vec![],
             user_home: None,

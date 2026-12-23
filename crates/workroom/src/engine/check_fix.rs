@@ -27,10 +27,8 @@ pub(super) const CHECK_NEEDS: [&str; 2] = ["nested", "browsers"];
 /// Most tests and errors named.
 const MAX_NAMED: usize = 20;
 /// How much of the end of the check's output the agent is sent: its last lines, and no more than so many bytes.
-const TOLD_LINES: usize = 30;
-const TOLD_OUTPUT: usize = 3000;
-/// The longest the agent's own run of a check command may take (`run_check`).
-const RUN_CHECK_LIMIT: Duration = Duration::from_secs(9 * 60);
+pub(super) const TOLD_LINES: usize = 30;
+pub(super) const TOLD_OUTPUT: usize = 3000;
 /// How much of the end of that run's output the agent gets back.
 pub(super) const RUN_CHECK_OUTPUT: usize = 12000;
 /// What Workroom's server tells the agent of the tool, when the project has a check.
@@ -335,7 +333,7 @@ pub(super) fn fenced_end(output: &str, lines: usize, bytes: usize) -> String {
 }
 
 /// The failures of an output in lists: the tests named as failed, then what it said went wrong.
-fn failures_list(f: &Failures, output: &str) -> String {
+pub(super) fn failures_list(f: &Failures, output: &str) -> String {
     let mut out = String::new();
     if !f.tests.is_empty() {
         let of_tests = verdict::TestWords::read(output, false).spoken;
@@ -548,7 +546,7 @@ pub(super) fn check_tool(project: &Value) -> Value {
         // No word of tests here: the project may hold none.
         json!({
             "name": "run_check",
-            "description": format!("Run the project's quick check, or one shell command of yours, on your work copy as it is now, in a sandbox with no network and no sign-in. {of_quick} With neither quick nor a command it runs the quick check: this project has no other check. {SHORT_ALREADY} A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other, and one may wait until this machine has room beside other tasks' heavy commands: the call says so at once. Each reads your work copy when it begins; one that still waits when your turn ends is not made. It stops a command after {} minutes. Your work copy is not changed.", HELD.as_secs(), RUN_CHECK_LIMIT.as_secs() / 60),
+            "description": format!("Run the project's quick check, or one shell command of yours, on your work copy as it is now, in a sandbox with no network and no sign-in. {of_quick} With neither quick nor a command it runs the quick check: this project has no other check. {SHORT_ALREADY} A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other, and one may wait until this machine has room beside other tasks' heavy commands: the call says so at once. Each reads your work copy when it begins; one that still waits when your turn ends is not made. {} Your work copy is not changed.", HELD.as_secs(), check::Limits::told()),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -588,7 +586,7 @@ fn has_check(project: &Value) -> bool {
 fn full_tool() -> Value {
     json!({
         "name": "run_check",
-        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME). {SHORT_ALREADY} A run whose output says that no test ran is said to have tested nothing. A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other: one you ask for while another goes waits in line, and the call says so at once, and behind which; so does one that waits until this machine has room beside other tasks' heavy commands. A run reads your work copy when it begins, so what you change after that is not in it; one that still waits when your turn ends is not made. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have (target/, dist/) is kept for your next run, so a build where nothing changed is quick. With no command it runs the whole check, which can take many minutes. It stops a command after {} minutes. Nothing else it writes there is kept: your work copy is not changed.", HELD.as_secs(), RUN_CHECK_LIMIT.as_secs() / 60),
+        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME). {SHORT_ALREADY} A run whose output says that no test ran is said to have tested nothing. A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other: one you ask for while another goes waits in line, and the call says so at once, and behind which; so does one that waits until this machine has room beside other tasks' heavy commands. A run reads your work copy when it begins, so what you change after that is not in it; one that still waits when your turn ends is not made. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have (target/, dist/) is kept for your next run, so a build where nothing changed is quick. With no command it runs the whole check, which can take many minutes. {} Nothing else it writes there is kept: your work copy is not changed.", HELD.as_secs(), check::Limits::told()),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -765,7 +763,7 @@ impl Engine {
         }
         // Asked for while the turn was being stopped: what a stop drops was dropped before this run was in the line.
         if live.stop_asked.load(Ordering::SeqCst) {
-            self.end_runs(task_id);
+            self.stop_runs(task_id);
         }
         let run = Try {
             task_id,
@@ -891,6 +889,13 @@ impl Engine {
         self.check_line.stop_quick(task_id);
     }
 
+    /// A person stopped the agent, or gave the task up: nobody waits for what its runs say any more, so the one that
+    /// goes ends too, and with it its hold on the machine.
+    pub(super) fn stop_runs(&self, task_id: i64) {
+        self.end_runs(task_id);
+        self.check_line.stop_every(task_id);
+    }
+
     /// The runs of the agent's that still wait, for another or for room on the machine, are not made, and the
     /// conversation says so.
     fn drop_waiting_runs(&self, task_id: i64) {
@@ -919,6 +924,7 @@ impl Engine {
         } = run;
         let (task_id, turn_id, n) = (*task_id, *turn_id, *n);
         let head = worktree::head(repo).unwrap_or_default();
+        let stop = self.check_line.stop_of(task_id, n);
         if let Some((task, project)) = &run.quick {
             return self
                 .quick_check_call(
@@ -926,7 +932,7 @@ impl Engine {
                     (turn_id, n),
                     command,
                     (&run.work, repo, &head),
-                    RUN_CHECK_LIMIT,
+                    check::Limits::of_an_agent(&stop),
                 )
                 .unwrap_or_else(|e| End {
                     text: e.text,
@@ -946,7 +952,7 @@ impl Engine {
             (
                 &format!("a{task_id}"),
                 check::Keeps::Folder(&mut kept),
-                RUN_CHECK_LIMIT,
+                check::Limits::of_an_agent(&stop),
             ),
             &run.agent,
             &run.work,
@@ -1000,7 +1006,7 @@ impl Engine {
         end: &mut check::CheckEnd,
         (repo, work): (&Path, &Path),
     ) {
-        if end.state != "error" || !super::big_copy::too_big(&end.why) {
+        if end.state != "error" || !crate::copy_size::too_big(&end.why) {
             return;
         }
         let task = self.row("tasks", task_id).unwrap_or(Value::Null);
@@ -1149,6 +1155,10 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
+        // The item waits in a step of its workflow for this very check (`run_check`): the workflow follows what it said.
+        if self.waits_for_check(task_id) {
+            return;
+        }
         // The project's coordinator hears of a check only when it is left to someone: one that failed and that the
         // agent was not given, or that could not run. Not of one that passed, nor of one its agent works on.
         let lead_hears = |how: &str| self.lead_news(task_id, "check", how);
@@ -1348,7 +1358,7 @@ impl Engine {
             .rsplit_once(" (Workroom sends a failed check back")
             .map(|(p, _)| p.to_string())
             .unwrap_or(prompt);
-        self.prompt_or_queue(task_id, &json!({"text": prompt}))
+        self.prompt_for(task_id, &json!({"text": prompt}), writer::Ask::Mend)
     }
 }
 

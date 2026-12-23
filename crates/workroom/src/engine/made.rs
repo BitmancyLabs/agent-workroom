@@ -31,8 +31,6 @@ use super::check::tail;
 use super::setup::MAX_SETUP;
 use super::*;
 
-/// The most files and folders taken.
-const MAX_MADE: usize = 40;
 /// The time the made files get before the command runs, in seconds since 1970 (the year 2000): older than any source, so
 /// `make` and its like write them again, and still that time after a command that did not write them.
 const OLD: u64 = 946_684_800;
@@ -52,7 +50,7 @@ pub(super) struct MadeFiles {
 impl MadeFiles {
     /// Of a project's row; none when either is not set.
     pub(super) fn of(project: &Value) -> Option<MadeFiles> {
-        let files = made_paths(project["made_files"].as_str().unwrap_or("")).ok()?;
+        let files = named_files::named(project["made_files"].as_str().unwrap_or("")).ok()?;
         let command = project["made_command"]
             .as_str()
             .unwrap_or("")
@@ -60,36 +58,6 @@ impl MadeFiles {
             .to_string();
         (!files.is_empty() && !command.is_empty()).then_some(MadeFiles { files, command })
     }
-}
-
-/// The files and folders a command writes, as the person wrote them, one a line.
-fn made_paths(text: &str) -> Result<Vec<String>, String> {
-    let mut out: Vec<String> = Vec::new();
-    for raw in text.lines() {
-        let p = raw.trim().trim_start_matches("./").trim_end_matches('/');
-        if p.is_empty() {
-            continue;
-        }
-        if p.contains(['*', '?']) {
-            return Err(format!(
-                "{p}: name each file, or the folder they are in, without * or ?"
-            ));
-        }
-        if p.len() > 400 || fence::copy::path_refusal(p).is_some() {
-            return Err(format!(
-                "{p}: a file or folder is named from the project's top, such as web/ui.js or package-lock.json"
-            ));
-        }
-        if !out.iter().any(|o| o == p) {
-            out.push(p.to_string());
-        }
-    }
-    if out.len() > MAX_MADE {
-        return Err(format!(
-            "at most {MAX_MADE} files and folders; name a folder for the files in it"
-        ));
-    }
-    Ok(out)
 }
 
 /// The made files a task still has to have written again, once its agent has combined the others.
@@ -352,7 +320,7 @@ impl Engine {
                 "send {\"files\": \"one a line\", \"command\": \"...\"}; both empty means none",
             ));
         };
-        let files = made_paths(files).map_err(|e| no(400, e))?;
+        let files = named_files::named(files).map_err(|e| no(400, e))?;
         let command = command.trim();
         if command.len() > MAX_SETUP || command.contains('\0') {
             return Err(no(
@@ -1209,20 +1177,6 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn made_files_are_paths_below_the_projects_top_one_a_line() {
-        assert_eq!(
-            made_paths(" web/ui.js \n\n./gen/\nweb/ui.js\na b, c.png\n").unwrap(),
-            ["web/ui.js", "gen", "a b, c.png"]
-        );
-        let wrong = "/etc/passwd ../x a/../b .git/config a/.git/x web/*.js .";
-        for wrong in wrong.split(' ') {
-            assert!(made_paths(wrong).is_err(), "{wrong}");
-        }
-        let many: Vec<String> = (0..=MAX_MADE).map(|n| format!("f{n}")).collect();
-        assert!(made_paths(&many.join("\n")).is_err());
-    }
 
     #[test]
     fn a_project_has_made_files_only_with_both_the_files_and_the_command() {

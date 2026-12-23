@@ -7,14 +7,21 @@
 //   path, javascript:, data:) shows as its words.
 // - Pictures are not fetched (the page's rules forbid other sites, and a fetch would tell that site the page is open):
 //   a picture shows as a link to it, named by its alt text.
-// - A single line break is kept as a break, as the text used to show before it was Markdown.
+// - A single line break is kept as a break, as the text used to show before it was Markdown. In a file, one that is only
+//   there because its lines are kept to a width is not: the sentence goes on (`wrapped`).
+// - Where a file is shown that points to files beside it (a project's notes), the place that shows it says what opens
+//   such a link (`open`); anywhere else it stays words.
 // - A wide code block or table scrolls in its own box, so the conversation never scrolls sideways on a phone.
-import { memo } from "react";
+import { createContext, memo, useContext, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import { splitHead } from "./frontMatter";
 
-type Node = { type: string; value?: string; children?: Node[] };
+type Node = {
+  type: string; value?: string; children?: Node[]; url?: string; title?: string | null; alt?: string | null; lang?: string | null; meta?: string | null;
+  align?: (string | null)[]; identifier?: string; label?: string | null; position?: { start: { offset?: number; line?: number }; end: { offset?: number; line?: number } };
+};
 
 // HTML in the Markdown becomes plain text, so `<div>` in a sentence shows as written instead of vanishing.
 function htmlAsText() {
@@ -25,13 +32,73 @@ function htmlAsText() {
   return (tree: Node) => walk(tree);
 }
 
+// A file's lines are often kept to a width, by an agent or an editor: such a break falls in the middle of a sentence, and
+// shown as one it leaves a word or two alone on a line. It is taken for such a one where the next word would not have
+// fitted within NARROWEST characters; a break after a short line was meant ("Monday: closed").
+const NARROWEST = 60;
+function wrapped() {
+  return (tree: Node, file: { value: unknown }) => {
+    const lines = String(file.value).split(/\r\n|\n|\r/);
+    const goesOn = (line: number) => {
+      const next = (lines[line + 1] ?? "").replace(/^[\s>]+/, "").split(/\s/)[0] ?? "";
+      return (lines[line] ?? "").trimEnd().length + 1 + next.length > NARROWEST;
+    };
+    // Where the walk stands: a piece of text that was cut in two around an address no longer knows its own place.
+    let line = 0;
+    const walk = (n: Node) => {
+      line = n.position ? (n.position.start.line ?? 1) - 1 : line;
+      if (n.type === "text") n.value = n.value?.replace(/[ \t]*(\r\n|\n|\r)[ \t]*/g, (at) => (goesOn(line++) ? " " : at));
+      n.children?.forEach(walk);
+      line = n.position?.end.line ? n.position.end.line - 1 : line;
+    };
+    walk(tree);
+  };
+}
+
+// For a card the person answers: Markdown leaves some of what was written out of sight (where a link leads, a note no
+// one refers to, words after a code block's language, cells past a table's last column), and a yes is given to all of it.
+// So those are put beside the words they belong to.
+function nothingHidden() {
+  const text = (value: string): Node => ({ type: "text", value });
+  return (tree: Node, file: { value: unknown }) => {
+    const source = String(file.value);
+    const written = (n: Node) => source.slice(n.position?.start.offset ?? 0, n.position?.end.offset ?? 0);
+    const seen = (n: Node): Node[] => {
+      if (n.type === "definition" || n.type === "footnoteDefinition") return [{ type: "paragraph", children: [text(written(n))] }];
+      if (n.type === "footnoteReference") return [text(written(n))];
+      n.children = n.children?.flatMap(seen);
+      if (n.type === "link" || n.type === "image") {
+        const words = n.type === "image" ? "" : (n.children ?? []).map((c) => c.value ?? "").join("");
+        const plain = !n.title && (words === n.url || `mailto:${words}` === n.url || `http://${words}` === n.url);
+        return plain ? [n] : [n, text(` (${n.url}${n.title ? ` "${n.title}"` : ""})`)];
+      }
+      if (n.type === "code" && (n.meta || !/^[\w+#.-]{0,12}$/.test(n.lang ?? ""))) return [{ type: "paragraph", children: [text([n.lang, n.meta].filter(Boolean).join(" "))] }, n];
+      if (n.type === "table") {
+        const widest = Math.max(...(n.children ?? []).map((r) => r.children?.length ?? 0));
+        n.align = Array.from({ length: widest }, (_, i) => n.align?.[i] ?? null);
+      }
+      return [n];
+    };
+    tree.children = tree.children?.flatMap(seen);
+  };
+}
+
 const OPEN = /^(https?:|mailto:)/i;
 const linkable = (href: string | null | undefined) => !!href && OPEN.test(href.trim());
 
+/** What opens a link to a file beside the one shown, or undefined where it leads nowhere here. */
+export type OpenBeside = (href: string) => (() => void) | undefined;
+const Beside = createContext<OpenBeside | undefined>(undefined);
+
+function Anchor({ href, children }: { href?: string; children?: ReactNode }) {
+  const open = useContext(Beside);
+  if (linkable(href)) return <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a>;
+  const go = href ? open?.(href) : undefined;
+  return go ? <button type="button" data-slot="md-beside" className="md-beside" onClick={go}>{children}</button> : <span className="md-nolink">{children}</span>;
+}
+
 const parts: Components = {
-  a: ({ href, children }) => linkable(href)
-    ? <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a>
-    : <span className="md-nolink">{children}</span>,
+  a: ({ href, children }) => <Anchor href={href}>{children}</Anchor>,
   img: ({ src, alt }) => {
     const words = alt || "picture";
     return typeof src === "string" && linkable(src)
@@ -46,10 +113,29 @@ const parts: Components = {
 // Keep every address as written: `parts.a` decides what may be a link.
 const keep = (url: string) => url;
 
-export const Markdown = memo(function Markdown({ text, className, id }: { text: string; className?: string; id?: string }) {
+const PLUGINS = [remarkGfm, remarkBreaks, htmlAsText];
+const ALL_SEEN = [remarkGfm, remarkBreaks, htmlAsText, nothingHidden];
+const OF_A_FILE = [remarkGfm, wrapped, remarkBreaks, htmlAsText];
+
+/** `answered`: the text is on a card that waits for the person's answer, so nothing of it may be out of sight.
+ *  `file`: it stands in a file, whose lines may be kept to a width. */
+export const Markdown = memo(function Markdown({ text, className, id, answered, file }: { text: string; className?: string; id?: string; answered?: boolean; file?: boolean }) {
   return (
     <div className={`md${className ? ` ${className}` : ""}`} id={id}>
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks, htmlAsText]} components={parts} urlTransform={keep}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={answered ? ALL_SEEN : file ? OF_A_FILE : PLUGINS} components={parts} urlTransform={keep}>{text}</ReactMarkdown>
     </div>
   );
 });
+
+/** A Markdown file read whole: the names and values it begins with, when it has such a head, as a quiet list, then its
+ *  text. `open` is what a link to a file beside it does; `typed` says that it is no file but text typed into a box, whose
+ *  every line break shows. */
+export function MarkdownFile({ text, className, id, open, typed }: { text: string; className?: string; id?: string; open?: OpenBeside; typed?: boolean }) {
+  const { head, body } = splitHead(text);
+  return (
+    <div id={id} className={className}>
+      {head.length ? <dl className="md-head">{head.map(([name, value], i) => <div key={i}>{name ? <dt>{name}</dt> : null}<dd>{value}</dd></div>)}</dl> : null}
+      <Beside value={open}><Markdown text={body} file={!typed} /></Beside>
+    </div>
+  );
+}

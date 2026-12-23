@@ -39,7 +39,7 @@ use crate::recorder::{Entry, Recorder, Waits};
 use crate::rows;
 use crate::task_state::TaskState;
 pub use crate::words::{clip, clip_ends};
-use agent::entry::{self, AgentEntry};
+use agent::entry::{self, AgentEntry, ToldNetwork};
 use agent::guards::{has_token, names_sign_in, redact, say_where, tokens_in_file};
 use agent::kinds::{AgentKind, Protocol};
 use agent::rules::{self, Decision};
@@ -62,11 +62,13 @@ mod backups;
 mod base_remote;
 mod big_copy;
 mod budgets;
+mod chat_files;
 mod chats;
 mod check;
 mod check_ci;
 mod check_fix;
 mod check_line;
+mod clock;
 mod composer;
 mod copilot_login;
 mod disk_room;
@@ -82,6 +84,7 @@ mod instructions;
 mod intake;
 mod kept;
 mod lapses;
+mod launchers;
 mod lead_choices;
 mod leads;
 mod levels;
@@ -93,13 +96,18 @@ mod memory;
 mod memory_watch;
 mod messages;
 mod model_server;
+mod named_files;
 mod new_task;
 mod news;
 mod notices;
+mod offers;
 mod office;
+mod opening;
 mod org_examples;
 mod org_files;
 mod orgs;
+mod own_lists;
+mod own_words;
 mod packages;
 mod parts;
 mod per_turn;
@@ -125,6 +133,7 @@ pub mod restart;
 mod rooms;
 mod runs_as;
 mod said;
+mod same_files;
 mod scratch;
 mod serving;
 mod session;
@@ -136,6 +145,7 @@ mod shell;
 mod space;
 mod standing;
 mod starting;
+mod starts_after;
 mod task_agent;
 mod task_facts;
 use task_agent::*;
@@ -144,6 +154,7 @@ mod tidy;
 pub mod track;
 mod turn;
 mod turn_line;
+mod unkeep;
 mod update_waits;
 mod verdict;
 mod versions;
@@ -152,7 +163,9 @@ mod waits;
 mod warm;
 mod web;
 mod who_runs;
+mod work_file;
 mod workflows;
+mod writer;
 use proxy::Proxy;
 
 /// The longest line taken from the agent. A longer one ends the turn.
@@ -220,19 +233,39 @@ pub(in crate::engine) fn for_folder(note: &str, kept: bool) -> String {
 /// Where the notes above say what the sandbox's network reaches: [`network_note`] of the agent's own list.
 const NETWORK_MARK: &str = "{network}";
 
-/// What the agent is told of the network, from the very list its sandbox is given (`AgentEntry::told_reaches`): a
+/// What the agent is told of the network, from the very list its sandbox is given (`AgentEntry::told_network`): a
 /// sentence that said "closed except for your model" while the list held GitHub made an agent tell the person it
 /// could not reach what it could.
-pub(in crate::engine) fn network_note(reaches: &[String]) -> String {
-    if reaches.is_empty() {
-        "The network is closed: no place outside the sandbox can be reached, by you or by a command you run.".to_string()
-    } else {
-        format!(
-            "The network is closed except for these places, which you can reach: {}. Nothing else can be reached; \
-             a place on this list can be, so try it before you say it cannot.",
-            reaches.join(", ")
-        )
+pub(in crate::engine) fn network_note(told: &ToldNetwork) -> String {
+    if told.reaches.is_empty() {
+        return "The network is closed: no place outside the sandbox can be reached, by you or by a command you run."
+            .to_string();
     }
+    let mut note = format!(
+        "The network is closed except for these places, which you can reach: {}. Nothing else can be reached; \
+         a place on this list can be, so try it before you say it cannot.",
+        told.reaches.join(", ")
+    );
+    if !told.alone.is_empty() {
+        let opened = told.opened.join(", ");
+        note.push_str(" That is for you yourself, the program Workroom started: ");
+        note.push_str(&match (told.opened.is_empty(), told.commands_closed) {
+            (true, _) => {
+                "a command you run, or a tool that is a program, reaches none of them".to_string()
+            }
+            (false, false) => {
+                format!("a command you run, or a tool that is a program, reaches only {opened}")
+            }
+            (false, true) => format!(
+                "a command you run reaches none of them, and a tool that is a program only {opened}"
+            ),
+        });
+        note.push_str(
+            ", and is refused elsewhere. When the work needs such a program to reach a place, say so to the person: \
+             the setting agent.commands_egress opens one to them.",
+        );
+    }
+    note
 }
 
 /// Where [`AUTHOR_NOTE_ACP`] says how the agent gets a decision from the person.
@@ -255,10 +288,10 @@ pub(in crate::engine) fn with_decide(note: &str, asks: bool) -> String {
 /// with (`web.rs`): the network is closed to its commands all the same.
 pub(in crate::engine) fn with_network(
     note: &str,
-    reaches: &[String],
+    told: &ToldNetwork,
     web: Option<&web::WebTools>,
 ) -> String {
-    let mut network = network_note(reaches);
+    let mut network = network_note(told);
     if let Some(web) = web {
         network.push(' ');
         network.push_str(&web.note());
@@ -641,6 +674,8 @@ enum Pending {
 pub struct Live {
     fence: Mutex<Session>,
     egress: Option<Proxy>,
+    /// The agent program it was made for, for what is said when that is only a launcher (`launchers.rs`).
+    started: launchers::Started,
     turn: Mutex<Option<TurnHandle>>,
     /// A person asked to stop the turn that is running or starting. The turn's thread reads it around the start
     /// of the program, so a stop that comes before the program exists still ends it.
@@ -668,6 +703,9 @@ pub struct Live {
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
     /// since is made anew before the next turn.
     handed_from: Mutex<String>,
+    /// The next turn gets a new sandbox: this one's work copy holds a file a turn was refused for (`own_lists.rs`),
+    /// which the person puts right in the task's worktree.
+    remake: AtomicBool,
     /// The program kept ready after the last turn, held still (`warm.rs`); none when programs are not kept.
     warm: Mutex<Option<warm::Kept>>,
     /// The project's setup ran on this sandbox's work copy and ended with 0, or the project has none (`setup.rs`):
@@ -846,7 +884,7 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `restarting`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `changed_files`, `restarting`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -939,7 +977,7 @@ pub struct Engine {
     backing_up: AtomicBool,
     /// The one-time clearing of lines agents had sent again, and the space given back (`space.rs`).
     space: space::Space,
-    /// What the clock thread has done lately (`intake.rs`): when it last got on, whether a look is under way, and
+    /// What the clock thread has done lately (`clock.rs`): when it last got on, whether a look is under way, and
     /// how many looks in a row failed. `health` reads it.
     clock_seen: health::ClockSeen,
     /// When this engine started.
@@ -950,6 +988,10 @@ pub struct Engine {
     disk_room: disk_room::Room,
     /// Projects whose coordinator's news waits a while for more before it is told (`leads.rs`).
     lead_settling: Mutex<HashSet<i64>>,
+    /// Tasks whose wait for other tasks is being looked at or ended (`starts_after.rs`).
+    after_looking: Mutex<HashSet<i64>>,
+    /// The files each open task has changed, as last read (`same_files.rs`).
+    changed_files: Mutex<HashMap<i64, same_files::Changed>>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -994,184 +1036,6 @@ impl Seen {
 }
 
 impl Engine {
-    pub fn open(home: PathBuf, cfg: Config) -> Result<Arc<Engine>, String> {
-        for sub in [
-            "",
-            "sessions",
-            "login",
-            "worktrees",
-            "record",
-            "wall",
-            "checks",
-            "commands",
-            "sign-in",
-            "history",
-            "made",
-        ] {
-            crate::fsutil::private_dir(&home.join(sub))?;
-        }
-        // A second name of an agent's sign-in that the last run left behind (it ended mid-turn) goes first.
-        if let Ok(folders) = std::fs::read_dir(home.join("sign-in")) {
-            for folder in folders.flatten() {
-                let _ = std::fs::remove_file(folder.path().join(entry::SHOWN_LOGIN_NAME));
-            }
-        }
-        write_wall(&home)?;
-        let conn = crate::database::open(&home)?;
-        // The projects of the database, besides the file's own: an account whose login folder is in one is not used,
-        // and the settings say why. The start is not refused for it: no project is taken out of the database, so
-        // a Workroom that knew such a project before the rule would not start again, and the account could not be
-        // changed from the page.
-        let in_database = project_folder::all(&conn)?;
-        let projects: Vec<PathBuf> = in_database
-            .iter()
-            .map(|p| PathBuf::from(p.folder()))
-            .collect();
-        // The plain folders whose history Workroom keeps: from here on, every git call on one of them uses its
-        // repository in the data folder (`engine/kept.rs`).
-        for p in in_database.iter().filter(|p| p.is_kept()) {
-            worktree::keep_history(Path::new(p.folder()), Path::new(p.history()));
-        }
-        let mut agents_now = cfg.agents.clone();
-        let login_problem = crate::settings::without_logins_in(&mut agents_now, &projects);
-        // A sign-in file in a project is still refused: git would take it into a commit.
-        crate::settings::logins_outside(&agents_now, &projects)?;
-        let words = crate::settings::Settings::load()
-            .ok()
-            .and_then(|s| crate::settings::word_warnings(&s));
-        let login_problem = match (login_problem, words) {
-            (Some(a), Some(b)) => Some(format!("{a} {b}")),
-            (a, b) => a.or(b),
-        };
-        let reads = Reads::open(&crate::paths::db_file(&home))?;
-        let store = Store::open(&crate::paths::db_file(&home))?;
-        let recorder = Recorder::open(crate::paths::record_file(&home), store, Waits::default())?;
-        let agents = (
-            Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
-            Arc::new(agents_now),
-            login_problem,
-        );
-        let engine = Arc::new(Engine {
-            home,
-            cfg,
-            db: Mutex::new(conn),
-            reads,
-            recorder: Arc::new(recorder),
-            hub: Mutex::new(Vec::new()),
-            live: Mutex::new(HashMap::new()),
-            bringing: Mutex::new(HashMap::new()),
-            starting: starting::Gate::default(),
-            room: Mutex::default(),
-            finish_line: finish_line::Line::default(),
-            restarting: Mutex::new(restart::Restarting::default()),
-            retried: Mutex::new(HashSet::new()),
-            refusal_told: Mutex::new(HashSet::new()),
-            cut_off_told: Mutex::new(HashMap::new()),
-            verified: Mutex::new(None),
-            record_checked: Mutex::new(None),
-            consent_word: Mutex::new(None),
-            checking: Mutex::new(HashMap::new()),
-            check_line: check_line::Lines::default(),
-            memory_watch: Arc::default(),
-            keeping: Mutex::new(()),
-            following: Mutex::new(HashMap::new()),
-            seeding: Mutex::new(()),
-            ready: Mutex::new(()),
-            making_ready: AtomicBool::new(false),
-            offered: Mutex::default(),
-            offers: Mutex::new(probe::Offers::default()),
-            agents: Mutex::new(agents),
-            flowing: Mutex::new(HashSet::new()),
-            commands: Mutex::new(HashMap::new()),
-            making: Mutex::new(HashSet::new()),
-            intake: Mutex::new(intake::Intake::default()),
-            firing: Mutex::new(()),
-            scratches: scratch::Watch::default(),
-            me: std::sync::OnceLock::new(),
-            awaiting: Mutex::new(messages::Awaiting::default()),
-            backup_next: Mutex::new(0),
-            backing_up: AtomicBool::new(false),
-            space: space::Space::default(),
-            clock_seen: health::ClockSeen::default(),
-            started_ts: now(),
-            tidied: Mutex::new(0),
-            disk_room: disk_room::Room::default(),
-            lead_settling: Mutex::new(HashSet::new()),
-        });
-        let _ = engine.me.set(Arc::downgrade(&engine));
-        let me = Arc::downgrade(&engine);
-        engine.recorder.when_changed(move || {
-            if let Some(engine) = me.upgrade() {
-                engine.emit_passing(0, "record_waiting", engine.record_waiting());
-            }
-        });
-        engine.clear_old_scratch();
-        engine.rec(
-            "workroom",
-            "workroom.start",
-            "workroom",
-            json!({
-                "version": env!("CARGO_PKG_VERSION"),
-                "agent": engine.cfg.agents.every.id,
-                "program": engine.cfg.agents.every.program.to_string_lossy(),
-                "pid": std::process::id(),
-            }),
-        )?;
-        engine.database_steps_to_record();
-        let cut_checks = engine.forget_running_checks();
-        engine.drop_base_check_leftovers();
-        // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
-        // here, and each has it done once its own work is back (`recover.rs`).
-        let cut_turns = engine.cut_turns();
-        engine.drop_cut_copies();
-        // Before anything else can happen to a task whose work was going into its project.
-        engine.finish_after_restart();
-        engine.drop_cut_making();
-        engine.start_track();
-        // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
-        engine.settle_programs(None);
-        engine.flow_recover(None);
-        engine.flow_recover_waiting(None);
-        engine.rooms_after_restart(None);
-        engine.after_finish_resume();
-        engine.drop_open_grants();
-        engine.news_sync();
-        engine.load_offers();
-        engine.probe_agents();
-        engine.start_schedules();
-        engine.start_memory_watch();
-        let (theirs, others) = cut_checks
-            .into_iter()
-            .partition(|(task_id, _)| engine.bringing_back(*task_id));
-        engine.checks_after_restart(others);
-        engine.bring_back(cut_turns, theirs);
-        // What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).
-        let warm = Arc::clone(&engine);
-        let _ = std::thread::Builder::new()
-            .name("accounts-warm".into())
-            .spawn(move || {
-                let _ = warm.accounts_view(false);
-            });
-        Ok(engine)
-    }
-
-    // ------------------------------------------------------------------ small helpers
-
-    /// What was done to the database before this start opened the record: a change with its copy, a copy put back.
-    /// Taken off the list after the record has it: a stop between the two says it twice rather than never.
-    fn database_steps_to_record(&self) {
-        for (id, actor, action, detail) in self.db(crate::database::log).unwrap_or_default() {
-            match action.as_str() {
-                "database.change" => self.happened(&actor, "database.change", "database", detail),
-                "database.put_back" => {
-                    self.happened(&actor, "database.put_back", "database", detail)
-                }
-                other => eprintln!("workroom: the database's list names a step this version does not know: {other}"),
-            }
-            let _ = self.db(|c| crate::database::logged(c, id));
-        }
-    }
-
     fn db<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> R<T> {
         match self.reads.take(f) {
             Ok(read) => read,

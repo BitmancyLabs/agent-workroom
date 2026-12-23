@@ -1,24 +1,14 @@
-//! The reply box: what the agent says it offers (models, thinking levels, modes, slash commands), the choices a person
-//! makes for the next turn, files of the work copy a message points at, files and images attached to a message, and
-//! messages that wait for the running turn.
-//!
-//! The menus are filled from what the agent program reported, not from a list of Workroom's: Claude Code answers its
-//! `initialize` control request with its models and commands, an ACP agent sends its config options, modes and
-//! commands. The last report is kept with the task, so the menus are there between turns.
+//! The reply box: the choices a person makes for the next turn, among what the agent offers (`offers.rs`), files of the
+//! work copy a message points at, files and images attached to a message, and messages that wait for the running turn.
 
 use super::*;
 
 mod attachments;
-mod offers;
+mod choices;
 mod queue;
 
 pub(super) use attachments::attachments_of;
 use attachments::doc_size;
-pub(crate) use offers::fixed_model;
-pub(super) use offers::{
-    acp_choices, acp_offer, claude_context, claude_offer, commands_of, context_size, context_used,
-    pin_models, server_vision,
-};
 pub(super) use queue::{queue_message, queued_back, queued_in, take_queued};
 
 /// At most this many files and images go with one message.
@@ -86,6 +76,10 @@ pub(super) struct Extra {
     /// The text files are summaries the project's coordinator handed on with a task it made (`lead_choices.rs`): the
     /// agent is not told that the person attached them.
     pub by_lead: bool,
+    /// What Workroom itself asks for with the turn, which the agent that wrote the work sees to (`writer.rs`).
+    pub ask: super::writer::Ask,
+    /// That agent was asked already, and its account turned out not to be signed in: the next one takes it.
+    pub not_writer: bool,
 }
 
 /// A file attached to a message that is neither text nor a picture a model reads: its bytes go into the agent's work
@@ -148,7 +142,27 @@ impl Extra {
         let mut v = self.stored();
         v["preface"] = json!(self.preface);
         v["by_lead"] = json!(self.by_lead);
+        self.ask_stored(&mut v);
         v
+    }
+
+    /// What Workroom asks for with the turn, put in what is kept of it: nothing for any other turn.
+    fn ask_stored(&self, v: &mut Value) {
+        if self.ask != super::writer::Ask::Nothing {
+            v["ask"] = json!(self.ask.word());
+            v["not_writer"] = json!(self.not_writer);
+        }
+    }
+
+    /// That alone, for a cut turn that starts again: what was attached to it was given already. Empty for a turn
+    /// Workroom asked nothing with.
+    pub(super) fn stored_ask(&self) -> String {
+        let mut v = json!({});
+        self.ask_stored(&mut v);
+        if v == json!({}) {
+            return String::new();
+        }
+        v.to_string()
     }
 
     /// What [`Extra::stored_whole`] kept in a row's `extra`; nothing where the row has none.
@@ -234,6 +248,8 @@ impl Extra {
             from_line: false,
             front: false,
             by_lead: v["by_lead"] == json!(true),
+            ask: super::writer::Ask::of(v["ask"].as_str().unwrap_or("")),
+            not_writer: v["not_writer"] == json!(true),
         }
     }
 
@@ -411,13 +427,29 @@ impl Engine {
     ///
     /// Finished work of the task that waits to go into its project does not go in any more: it is not what they want now.
     pub fn prompt_or_queue(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
+        self.prompt_for(task_id, body, super::writer::Ask::Nothing)
+    }
+
+    /// The same, for a message Workroom wrote and the person sent by a button: with `ask`, whoever wrote the work takes
+    /// it when it goes now (`writer.rs`).
+    pub(super) fn prompt_for(
+        self: &Arc<Self>,
+        task_id: i64,
+        body: &Value,
+        ask: super::writer::Ask,
+    ) -> R<Value> {
         self.finish_not_owed(task_id)?;
-        let sent = self.take_message(task_id, body)?;
+        let sent = self.take_message(task_id, body, ask)?;
         self.finish_written_to(task_id);
         Ok(sent)
     }
 
-    fn take_message(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
+    fn take_message(
+        self: &Arc<Self>,
+        task_id: i64,
+        body: &Value,
+        ask: super::writer::Ask,
+    ) -> R<Value> {
         let text = body["text"].as_str().unwrap_or("").trim().to_string();
         // A past task the person picked goes as its summary, which the server builds (`referred.rs`).
         let (body, referred) = self.with_referred(task_id, body)?;
@@ -438,11 +470,13 @@ impl Engine {
             extra.preface = preface;
         }
         let task = self.row("tasks", task_id)?;
-        // Messages held back after a turn that failed stay held: one written now, with nothing running, goes now.
-        let waiting = self.queued(task_id)?;
         // While the item's account rests after its usage limit, and no account of `agent.fallback` can take the
         // item, a message waits for the reset, as it waits for a running turn, and goes by itself then (`rest.rs`).
-        let resting = task["state"] != TaskState::New
+        // What whoever wrote the work is asked goes to an agent that can run, where there is one.
+        let another =
+            ask != super::writer::Ask::Nothing && self.who_combines(&task, None).is_some();
+        let resting = !another
+            && task["state"] != TaskState::New
             && self.resting(&self.agent_id(task_id)).is_some()
             && self.fallback_to(task_id).is_none();
         // Workroom waits to restart: the message waits too, and goes by itself once it has (`restart.rs`).
@@ -454,40 +488,12 @@ impl Engine {
         let in_line = self.in_line(task_id);
         // Workroom writes the project's made files again: the message goes to the result (`made.rs`).
         let making = self.is_making(task_id);
+        // Messages held back after a turn that failed stay held: one written now, with nothing running, goes now.
         if resting || running || restarts || in_line || making {
-            if waiting.len() >= queue::MAX_QUEUED {
-                return Err(no(
-                    409,
-                    format!(
-                        "{} messages wait already; send one now or drop some",
-                        queue::MAX_QUEUED
-                    ),
-                ));
-            }
-            // With what the agent is told of a task this message reopened: the turn that takes it starts later.
-            let stored = extra.stored_whole().to_string();
             // Waiting for the account's reset, the restart or a command, not for a turn: it goes after that, whatever
             // the item's last turn came to, as the person was told.
             let rest = (resting || restarts || making) && !running && !in_line;
-            let id = self.db(|c| queue_message(c, task_id, &text, &stored, rest))?;
-            self.happened(
-                "person",
-                "prompt.queue",
-                &subject(task_id),
-                json!({"queued": id, "text": clip(&text, 2000), "attachments": extra.shown()}),
-            );
-            self.emit(
-                task_id,
-                0,
-                "queue",
-                json!({"queued": self.queued(task_id)?}),
-            );
-            self.note_referred(task_id, "person", &referred);
-            // The turn may have ended while this was stored.
-            self.send_queued(task_id);
-            let mut view = self.task_view(task_id)?;
-            view["queued_now"] = json!(id);
-            return Ok(view);
+            return self.message_waits(task_id, &text, &extra, rest, &referred);
         }
         // Where the step the task is in says what a person's message sets off (`on: comment`), that is what
         // happens with it, and only that.
@@ -501,15 +507,118 @@ impl Engine {
         }
         let s = self.author_session(task_id)?;
         extra.message = true;
-        self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)?;
-        self.note_referred(task_id, "person", &referred);
+        extra.ask = ask;
+        self.starts_or_waits(
+            task_id,
+            s["id"].as_i64().unwrap_or(0),
+            &text,
+            extra,
+            &referred,
+        )
+    }
+
+    /// Start a turn with a message, in a task where none ran a moment ago. Where another turn (news for a
+    /// coordinator, a step of its workflow) began since then, the message waits for it, as for any turn that runs.
+    fn starts_or_waits(
+        self: &Arc<Self>,
+        task_id: i64,
+        sid: i64,
+        text: &str,
+        extra: Extra,
+        referred: &[(i64, String)],
+    ) -> R<Value> {
+        if let Err(e) = self.begin_turn_with(sid, text, "person", extra.clone()) {
+            if e.status == 409 && self.running_session(task_id)?.is_some() {
+                return self.message_waits(task_id, text, &extra, false, referred);
+            }
+            return Err(e);
+        }
+        self.note_referred(task_id, "person", referred);
         self.task_view(task_id)
+    }
+
+    /// Keep a message as the last that waits in the task, and give the task as the page shows it. `rest`: it does not
+    /// wait for a turn (`queue_message`).
+    fn message_waits(
+        self: &Arc<Self>,
+        task_id: i64,
+        text: &str,
+        extra: &Extra,
+        rest: bool,
+        referred: &[(i64, String)],
+    ) -> R<Value> {
+        if self.queued(task_id)?.len() >= queue::MAX_QUEUED {
+            return Err(no(
+                409,
+                format!(
+                    "{} messages wait already; send one now or drop some",
+                    queue::MAX_QUEUED
+                ),
+            ));
+        }
+        // With what the agent is told of a task this message reopened: the turn that takes it starts later.
+        let stored = extra.stored_whole().to_string();
+        let id = self.db(|c| queue_message(c, task_id, text, &stored, rest))?;
+        self.happened(
+            "person",
+            "prompt.queue",
+            &subject(task_id),
+            json!({"queued": id, "text": clip(text, 2000), "attachments": extra.shown()}),
+        );
+        self.emit(
+            task_id,
+            0,
+            "queue",
+            json!({"queued": self.queued(task_id)?}),
+        );
+        self.note_referred(task_id, "person", referred);
+        // The turn may have ended while this was stored.
+        self.send_queued(task_id);
+        let mut view = self.task_view(task_id)?;
+        view["queued_now"] = json!(id);
+        Ok(view)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A message comes in just as another turn of the task starts, one Workroom starts by itself: whoever wrote it did
+    /// nothing wrong, and it waits like one written a moment later.
+    #[test]
+    fn a_message_that_meets_a_turn_just_starting_waits_for_it() {
+        let dir = testdir::TestDir::new("wr", "message-meets-turn");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let facts = crate::consent::Facts::of_agents(&e.agents(), &e.home);
+        e.accept_consent(&crate::consent::hash(&facts)).unwrap();
+        e.db(|c| {
+            c.execute_batch(
+                "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (1, 'p', '/nonexistent/p', 'main', 1);
+                 INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (1, 1, 't', 'p', 'idle', 1);
+                 INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (1, 1, 'author', 'claude', 'running', 1);",
+            )
+            .map_err(|e| e.to_string())
+        })
+        .unwrap();
+        // Past the look at what runs: the other turn is there by now.
+        let sent = e
+            .starts_or_waits(1, 1, "and this", Extra::default(), &[])
+            .unwrap();
+        let waits = e.queued(1).unwrap();
+        assert_eq!(waits.len(), 1, "{waits:?}");
+        assert_eq!(waits[0]["text"], "and this");
+        assert_eq!(sent["queued_now"], waits[0]["id"]);
+
+        // Refused for another reason, with nothing running: it is said, and nothing waits.
+        e.db(|c| db::exec(c, "UPDATE sessions SET state = 'idle'", []))
+            .unwrap();
+        e.db(|c| db::exec(c, "UPDATE tasks SET state = 'merged'", []))
+            .unwrap();
+        let refused = e.starts_or_waits(1, 1, "more", Extra::default(), &[]);
+        assert_eq!(refused.unwrap_err().status, 409);
+        assert_eq!(e.queued(1).unwrap().len(), 1);
+    }
 
     #[test]
     fn a_path_is_found_by_its_name_first_then_anywhere_then_by_its_letters() {

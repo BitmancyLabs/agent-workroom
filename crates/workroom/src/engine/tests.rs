@@ -377,19 +377,45 @@ fn the_agent_is_told_the_network_its_sandbox_reaches() {
         "api.anthropic.com:443".to_string(),
         "github.com:443".to_string(),
     ];
+    // Every place open to commands too, as on a model server of the person's own.
+    let open = ToldNetwork {
+        reaches: places.clone(),
+        opened: places.clone(),
+        ..ToldNetwork::default()
+    };
+    let nothing = ToldNetwork::default();
     for note in [AUTHOR_NOTE, AUTHOR_NOTE_ACP] {
         assert!(
             note.contains(NETWORK_MARK) && !note.contains("your own model"),
             "{note}"
         );
-        let told = with_network(note, &places, None);
+        let told = with_network(note, &open, None);
         assert!(
             told.contains("except for these places, which you can reach: api.anthropic.com:443, github.com:443.")
                 && told.contains("try it before you say it cannot")
+                && !told.contains("for you yourself")
                 && !told.contains(NETWORK_MARK),
             "{told}"
         );
-        let none = with_network(note, &[], None);
+        // A place that is the agent program's alone: what a command reaches is said, so it does not try one there.
+        for (opened, commands_closed, says) in [
+            (0, false, "a command you run, or a tool that is a program, reaches none of them, and is refused elsewhere"),
+            (1, false, "a command you run, or a tool that is a program, reaches only api.anthropic.com:443, and"),
+            (1, true, "a command you run reaches none of them, and a tool that is a program only api.anthropic.com:443"),
+        ] {
+            let told = ToldNetwork {
+                reaches: places.clone(),
+                alone: places[opened..].to_vec(),
+                opened: places[..opened].to_vec(),
+                commands_closed,
+            };
+            let told = with_network(note, &told, None);
+            assert!(
+                told.contains(says) && told.contains("agent.commands_egress"),
+                "{told}"
+            );
+        }
+        let none = with_network(note, &nothing, None);
         assert!(
             none.contains("no place outside the sandbox can be reached")
                 && !none.contains(NETWORK_MARK)
@@ -401,7 +427,7 @@ fn the_agent_is_told_the_network_its_sandbox_reaches() {
             searches: None,
             own: web::Own::Nothing,
         };
-        let with_web = with_network(note, &[], Some(&web));
+        let with_web = with_network(note, &nothing, Some(&web));
         assert!(
             with_web.contains("no place outside the sandbox can be reached")
                 && with_web.contains("Workroom's read_web_page"),
@@ -593,11 +619,8 @@ fn a_note_said_in_one_task_counts_as_said_for_its_project_only() {
     assert!(!eng.told_in_project(one, "\"runtime\":\"Node.js\""));
 }
 
-#[test]
-fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
-    let dir = testdir::TestDir::new("wr", "check-error-wakes-lead");
-    let (eng, one, _two) = engine_with_two_projects(&dir);
-    // The project's coordinator, on, and a task the coordinator started.
+/// The project's coordinator, on, and a task the coordinator started.
+fn lead_and_its_task(eng: &Engine, one: i64) -> (i64, i64) {
     let lead = eng
         .db(|c| {
             db::insert(
@@ -626,6 +649,26 @@ fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
             )
         })
         .unwrap();
+    (lead, task)
+}
+
+/// What the coordinator `lead` has been told.
+fn news_of(eng: &Engine, lead: i64) -> Vec<Value> {
+    eng.db(|c| {
+        db::rows(
+            c,
+            "SELECT text FROM messages WHERE to_task = ?1 AND from_actor = ?2",
+            params![lead, leads::NEWS],
+        )
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
+    let dir = testdir::TestDir::new("wr", "check-error-wakes-lead");
+    let (eng, one, _two) = engine_with_two_projects(&dir);
+    let (lead, task) = lead_and_its_task(&eng, one);
     // A check that could not run (state `error`) is news for the coordinator, as a failed one left to it is.
     eng.after_failed_check(
         task,
@@ -634,19 +677,46 @@ fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
         "make test",
         "",
     );
-    let news: Vec<Value> = eng
-        .db(|c| {
-            db::rows(
-                c,
-                "SELECT text FROM messages WHERE to_task = ?1 AND from_actor = ?2",
-                params![lead, leads::NEWS],
-            )
-        })
-        .unwrap();
+    let news = news_of(&eng, lead);
     assert_eq!(news.len(), 1, "the coordinator hears of it once");
     let text = news[0]["text"].as_str().unwrap_or("");
     assert!(
         text.contains(&format!("Task {task} \u{201c}build\u{201d}: its check could not run: the sandbox would not build")),
         "the news says which task and why: {text}"
     );
+}
+
+#[test]
+fn a_notice_told_twice_rings_and_reaches_the_coordinator_once() {
+    let dir = testdir::TestDir::new("wr", "notice-told-once");
+    let (eng, one, _two) = engine_with_two_projects(&dir);
+    let (lead, task) = lead_and_its_task(&eng, one);
+    let tell = |key: &str| {
+        eng.notice(notices::Notice {
+            key: key.to_string(),
+            kind: "ready",
+            task_id: task,
+            room_id: 0,
+            title: "build is ready for you".to_string(),
+            body: String::new(),
+        });
+        let told = news_of(&eng, lead)
+            .iter()
+            .map(|n| {
+                n["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .matches("ready for you")
+                    .count()
+            })
+            .sum::<usize>();
+        let rung = eng.notices_view().unwrap()["notices"]
+            .as_array()
+            .unwrap()
+            .len();
+        (rung, told)
+    };
+    assert_eq!(tell("ready-1"), (1, 1));
+    assert_eq!(tell("ready-1"), (1, 1), "the same again tells nobody");
+    assert_eq!(tell("ready-2"), (2, 2));
 }

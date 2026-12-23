@@ -194,7 +194,7 @@ fn answer(
     }
     let may_know = own(peer, &req, port)
         || gate
-            .password()
+            .password_hash()
             .is_some_and(|hash| gate.signed_in(&req, &hash, now()));
     let said = if may_know || said == BUSY {
         said

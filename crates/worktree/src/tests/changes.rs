@@ -34,6 +34,50 @@ fn a_files_bytes_are_read_from_a_commit_and_only_a_plain_file_s() {
 }
 
 #[test]
+fn a_folder_is_a_tree_only_when_every_byte_and_every_name_is() {
+    let (_temp, dir, _wt) = repo("folderis");
+    let at = dir.join("look");
+    std::fs::create_dir_all(at.join("deep")).unwrap();
+    std::fs::write(at.join("a.py"), "a\n").unwrap();
+    std::fs::write(at.join("deep/b.py"), "b\n").unwrap();
+    let head = commit_all(&dir, "look", "test").unwrap().unwrap();
+    let tree = version_at(&dir, &head, "look").unwrap().object;
+    let against = || folder_against(&dir, &tree, &at).unwrap();
+    let is = || against() == Against::Same;
+    assert!(is());
+    // What Python leaves behind is no change.
+    std::fs::create_dir(at.join("__pycache__")).unwrap();
+    std::fs::write(at.join("__pycache__/a.pyc"), "x").unwrap();
+    assert!(is());
+    std::fs::write(at.join("deep/b.py"), "B\n").unwrap();
+    assert!(!is(), "a changed file");
+    // The line ends git writes where .gitattributes asks for them are no change; any other CR is one.
+    std::fs::write(at.join("deep/b.py"), "b\r\n").unwrap();
+    assert!(is(), "other line ends");
+    for other in ["b\r\r\n", "b\n\r", "\rb\n", "b\r", "B\r\n", "b\r\n\r\n"] {
+        std::fs::write(at.join("deep/b.py"), other).unwrap();
+        assert_eq!(against(), Against::Other, "{other:?}");
+    }
+    std::fs::write(at.join("deep/b.py"), "b\n").unwrap();
+    std::fs::write(at.join("csv.py"), "").unwrap();
+    // One more file, which another would import, is no longer the same; it is named.
+    assert_eq!(against(), Against::More("csv.py".into()));
+    std::fs::write(at.join("a.py"), "A\n").unwrap();
+    assert_eq!(against(), Against::Other, "one more and one changed");
+    std::fs::write(at.join("a.py"), "a\n").unwrap();
+    std::fs::remove_file(at.join("csv.py")).unwrap();
+    std::fs::rename(at.join("a.py"), dir.join("a.py")).unwrap();
+    assert!(!is(), "a missing file");
+    std::os::unix::fs::symlink(dir.join("a.py"), at.join("a.py")).unwrap();
+    assert!(!is(), "a link to the same words");
+    for no_tree in ["", "main", &"0".repeat(39)] {
+        assert_eq!(folder_against(&dir, no_tree, &at).unwrap(), Against::Other);
+    }
+    let gone = folder_against(&dir, &tree, &dir.join("gone")).unwrap();
+    assert_eq!(gone, Against::Other);
+}
+
+#[test]
 fn a_long_diff_is_cut_on_a_line_and_an_error_names_the_git_word() {
     let (_temp, dir, wt) = repo("capped");
     let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
@@ -157,4 +201,35 @@ fn reading_what_changed_takes_no_lock_a_commit_at_the_same_time_needs() {
         "the index was written"
     );
     assert_eq!(std::fs::metadata(&index).unwrap().modified().unwrap(), when);
+}
+
+#[test]
+fn the_files_two_commits_do_not_have_alike_say_what_is_gone_and_what_is_a_link() {
+    let (_temp, dir, _wt) = repo("between");
+    std::fs::write(dir.join("old name.txt"), "a text to move\n").unwrap();
+    std::fs::write(dir.join("turned"), "a file\n").unwrap();
+    let from = commit_all(&dir, "first", "test").unwrap().unwrap();
+    std::fs::create_dir(dir.join("deep")).unwrap();
+    std::fs::rename(dir.join("old name.txt"), dir.join("deep/new name.txt")).unwrap();
+    std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+    std::fs::remove_file(dir.join("turned")).unwrap();
+    std::os::unix::fs::symlink("a.txt", dir.join("turned")).unwrap();
+    let to = commit_all(&dir, "second", "test").unwrap().unwrap();
+    let said = |a: &str, b: &str| -> Vec<(String, bool, bool)> {
+        let all = files_between(&dir, a, b).unwrap();
+        all.into_iter().map(|c| (c.path, c.gone, c.link)).collect()
+    };
+    let of = |path: &str, gone, link| (path.to_string(), gone, link);
+    assert_eq!(
+        said(&from, &to),
+        [
+            of("a.txt", false, false),
+            of("deep/new name.txt", false, false),
+            of("old name.txt", true, false),
+            of("turned", false, true)
+        ]
+    );
+    assert!(said(&to, &from).contains(&of("deep/new name.txt", true, false)));
+    assert!(said(&to, &to).is_empty());
+    assert!(files_between(&dir, &"0".repeat(from.len()), &to).is_err());
 }

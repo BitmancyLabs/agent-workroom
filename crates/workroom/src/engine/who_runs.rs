@@ -311,8 +311,27 @@ impl Engine {
         .map_err(|r| r.text)
     }
 
+    /// The session goes on in a conversation it had before another agent took the item over (`writer.rs`).
+    pub(super) fn take_up_conversation(
+        &self,
+        sid: i64,
+        conversation: &str,
+        cost: &str,
+        account: &str,
+    ) -> R<()> {
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE sessions SET agent_session = ?1, agent_cost = ?2, agent = ?3 WHERE id = ?4",
+                params![conversation, cost, account, sid],
+            )
+        })
+        .map(|_| ())
+    }
+
     /// The conversations the task had with the account `id` are forgotten. How many there were.
     pub(super) fn forget_conversations(&self, task_id: i64, id: &str) -> usize {
+        self.forget_writers_conversation(task_id, id);
         self.db(|c| {
             db::exec(
                 c,
@@ -500,6 +519,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_script::{name_in_source, sources};
 
     /// Each statement of `source` that writes a column this file owns, as `(table, columns)`. A statement whose
     /// table or column is put in when it runs counts as writing them: it cannot be told.
@@ -593,10 +613,7 @@ mod tests {
                 &["agent_session", "agent_cost"],
             ),
         ];
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        // Model only's program, a crate of its own, writes none of it either.
-        let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("../chat-agent/src");
-        let mut folders = vec![src.clone(), chat.clone()];
+        let mut folders = sources();
         let (mut files, mut seen, mut wrong) = (0, HashSet::new(), Vec::new());
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
@@ -605,12 +622,7 @@ mod tests {
                     folders.push(path);
                     continue;
                 }
-                let name = path
-                    .strip_prefix(&src)
-                    .or_else(|_| path.strip_prefix(&chat))
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
+                let name = name_in_source(&path);
                 if !name.ends_with(".rs")
                     || name.ends_with("tests.rs")
                     || name.ends_with("who_runs.rs")

@@ -240,6 +240,12 @@ pub(super) fn of_check(ends: &Ends, code: i32, output: &str, cut: bool, own: boo
             None if ends.many && !ends.last.is_empty() => format!(" (`{}` did)", ends.last),
             None => String::new(),
         };
+        // 128 and signal 31, as a shell and bubblewrap hand it on.
+        let bad_call = if code == 159 {
+            format!(", {}", super::parts::BAD_CALL)
+        } else {
+            String::new()
+        };
         let mut others = ends.clone();
         others
             .failed
@@ -250,7 +256,7 @@ pub(super) fn of_check(ends: &Ends, code: i32, output: &str, cut: bool, own: boo
         };
         return verdict(
             "failed",
-            format!("it ended with {code}{part}{others}{named}{and_nothing}"),
+            format!("it ended with {code}{part}{bad_call}{others}{named}{and_nothing}"),
         );
     }
     if !ends.failed.is_empty() {

@@ -77,6 +77,8 @@ export function nextMoveWords(next: string | undefined | null, agentName?: strin
     default: return "";
   }
 }
+/** The item waits in its step for the project's own check: nothing acts on it meanwhile, and no agent is held. */
+export const checkAwaited = (status: { running?: { action?: string } | null } | null | undefined): boolean => status?.running?.action === "run_check";
 // The dot that says a step's category, in the theme's roles.
 export const CATEGORY_DOT: Record<string, string> = {
   backlog: "bg-muted-foreground", active: "bg-primary", waiting: "bg-wb-s-amber", done: "bg-wb-s-green", stopped: "bg-wb-dim",

@@ -23,7 +23,7 @@ const TRIGGERS: Record<string, string> = {
 
 function actionWords(a: unknown, nameOf: (id: string) => string): string {
   if (typeof a === "string") {
-    return ({ start_agent: "start the step's agent", use_outcome: "follow the outcome that was reported", wait_for_person: "wait for you" } as Record<string, string>)[a] ?? a;
+    return ({ start_agent: "start the step's agent", use_outcome: "follow the outcome that was reported", wait_for_person: "wait for you", run_check: "wait for the project's check, and follow what it says" } as Record<string, string>)[a] ?? a;
   }
   if (a && typeof a === "object") {
     const o = a as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -61,8 +61,8 @@ function Commit({ id, value, onCommit, label, mono, disabled }: { id: string; va
   );
 }
 
-export function StepPanel({ org, workflow, step, steps, start, agents, readOnly, problems, onName, onKey, onAction, onStart, onOutcome, onRename, onDrop, onAddOutcome, onRemove, onClose }: {
-  org: string; workflow: string; step: Step; steps: Step[]; start: string; agents: PickOption[]; readOnly: boolean; problems: Said[];
+export function StepPanel({ org, workflow, step, steps, start, agents, readOnly, problems, warnings, onName, onKey, onAction, onStart, onOutcome, onRename, onDrop, onAddOutcome, onRemove, onClose }: {
+  org: string; workflow: string; step: Step; steps: Step[]; start: string; agents: PickOption[]; readOnly: boolean; problems: Said[]; warnings: Said[];
   onName: (v: string) => void; onKey: (key: string, v: unknown) => void; onStart: () => void;
   onAction: (a: typeof STARTS | typeof FOLLOWS, on: boolean) => void;
   onOutcome: (word: string, to: string) => void; onRename: (word: string, to: string) => void; onDrop: (word: string) => void;
@@ -78,7 +78,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   const agentName = step.agent ? agents.find((a) => a.value === step.agent)?.label ?? step.agent : "";
   const facts: [string, ReactNode][] = [];
   if (step.access) facts.push(["The agent may", step.access === "read" ? "only read the work" : "change the work"]);
-  if (step.show?.length) facts.push(["Its agent is also shown", step.show.map((s) => ({ diff: "the change", last_message: "the last agent's message", command_output: "the last command's output", notes: "each earlier step's note" } as Record<string, string>)[s] ?? s).join(", ")]);
+  if (step.show?.length) facts.push(["Its agent is also shown", step.show.map((s) => ({ diff: "the change", last_message: "the last agent's message", command_output: "the last command's output", check: "how the project's check stands", notes: "each earlier step's note" } as Record<string, string>)[s] ?? s).join(", ")]);
   if (step.independent_of?.length) facts.push(["Done by another agent and model than", step.independent_of.map(nameOf).join(", ")]);
   if (step.max_visits !== undefined) facts.push(["At most", <span className="wb-num">{step.max_visits} {step.max_visits === 1 ? "try" : "tries"}, counted from your last decision</span>]);
   if (step.on_cap) facts.push(["Then it goes to", nameOf(step.on_cap)]);
@@ -96,6 +96,11 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
       {problems.length > 0 && (
         <ul role="alert" className="grid gap-1 rounded-lg bg-destructive/10 p-3 text-xs text-destructive">
           {problems.map((p, i) => <li key={i}>{saidLine(p)}</li>)}
+        </ul>
+      )}
+      {warnings.length > 0 && (
+        <ul id="wf-step-notes" role="note" className="grid gap-1 rounded-lg bg-muted/60 p-3 text-xs text-foreground">
+          {warnings.map((p, i) => <li key={i} className="flex items-start gap-1.5"><CircleAlert className="mt-px size-3.5 shrink-0 text-wb-s-amber" aria-hidden />{p.text}</li>)}
         </ul>
       )}
       <Field label="Name" htmlFor="wf-step-name">

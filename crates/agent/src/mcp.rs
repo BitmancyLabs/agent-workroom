@@ -429,8 +429,15 @@ pub struct McpUse {
 /// Without it, Claude Code ends a request to a server over HTTP after 60 seconds.
 pub const WORKROOM_TIMEOUT_MS: u64 = 330_000;
 
+/// The word that makes Workroom's program the starter of a tool ([`claude_config`]).
+pub const TOOL_START: &str = "tool-start";
+
 /// The file Claude Code is given with `--mcp-config`: exactly these servers, in its own format, and Workroom's own
 /// message tools when `messages` is set.
+///
+/// Claude Code's sandbox may make sandboxes, for the one it puts each command in. A tool program is started outside that
+/// one and needs no such thing, so it is started through Workroom's program (shown there for the wall's hook), which
+/// holds itself to the list every other agent's sandbox has and then becomes the tool.
 pub fn claude_config(servers: &[McpUse], messages: bool) -> Value {
     let mut out = Map::new();
     if messages {
@@ -441,10 +448,14 @@ pub fn claude_config(servers: &[McpUse], messages: bool) -> Value {
     }
     for one in servers {
         let entry = match &one.server.transport {
-            Transport::Stdio { args, env, .. } => json!({
-                "type": "stdio", "command": one.command, "args": args,
-                "env": env.iter().map(|(n, v)| (n.clone(), json!(v))).collect::<Map<String, Value>>(),
-            }),
+            Transport::Stdio { args, env, .. } => {
+                let mut words = vec![TOOL_START, "--", &one.command];
+                words.extend(args.iter().map(String::as_str));
+                json!({
+                    "type": "stdio", "command": crate::wall::FENCED_WORKROOM, "args": words,
+                    "env": env.iter().map(|(n, v)| (n.clone(), json!(v))).collect::<Map<String, Value>>(),
+                })
+            }
             Transport::Http { url, .. } => json!({"type": "http", "url": url}),
         };
         out.insert(one.server.id.clone(), entry);
@@ -701,7 +712,8 @@ mod tests {
         assert_eq!(
             claude_config(&used, false),
             json!({"mcpServers": {
-                "docs": {"type": "stdio", "command": "/opt/workroom/mcp-programs/docs/docs", "args": ["--root", "/srv/docs"],
+                "docs": {"type": "stdio", "command": "/opt/workroom/wall/workroom",
+                    "args": ["tool-start", "--", "/opt/workroom/mcp-programs/docs/docs", "--root", "/srv/docs"],
                     "env": {"DOCS_LANG": "en"}},
                 "search": {"type": "http", "url": "https://mcp.example.com:8443/mcp"},
             }})

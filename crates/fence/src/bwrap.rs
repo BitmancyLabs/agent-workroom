@@ -1,6 +1,8 @@
 //! The bubblewrap backend: the hardened process fence. What it is made of:
 //!
 //! - `--unshare-all`, `--die-with-parent`, `--new-session`, `--cap-drop ALL`, `--clearenv`
+//! - `--seccomp`: a list of the system calls the fenced program may make, with every other one refused, and no 32-bit
+//!   program (`seccomp`: Docker's default list, and what differs from it)
 //! - an empty root (`--tmpfs /`), `/proc`, `/dev`, `/tmp` and `/var/tmp` (1777), a home at `/tmp/home` (0700)
 //! - `/tmp` and `/var/tmp` on the disk when the request names a scratch folder (`scratch`); the home stays in memory
 //!   there, unless the request says it may go to the disk too and nothing it hands the program can hold a secret
@@ -23,8 +25,12 @@
 //!   `PATH`; another bubblewrap is named in the request, never by the environment
 //! - where the bubblewrap in use has `--bind-fd`, the work copy and the login folder are opened once, checked
 //!   through the open handle, and bound by that handle, so a folder swapped after the check cannot be mounted
-//! - where it has `--disable-userns`, the fenced program cannot make a user namespace of its own, with two
-//!   exceptions, each named in the request; everything else stays as it is:
+//! - no fence starts without that list: a machine it cannot be made for, or a bubblewrap that cannot take it, is a
+//!   refusal, and bubblewrap itself ends before the program when the kernel does not take it
+//! - the fenced program cannot make a user namespace of its own: the list refuses it with every bubblewrap, and
+//!   `--disable-userns` once more where the one in use has it. There are two exceptions, each named in the request, and
+//!   each opens only the calls a sandbox is made with (`seccomp::Opening`); the rest of the list, and everything else,
+//!   stays as it is:
 //!   - `nested`: a project's check that the person let make sandboxes of its own, such as tests that start bubblewrap
 //!     or a browser's own sandbox. Such a fence has no way to the network
 //!   - `claude_commands`: Claude Code, which puts each command it runs in a sandbox of its own. It has a way to the
@@ -46,6 +52,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::env::{carries_credential, secret_name};
+use crate::seccomp::{self, Opening};
 use crate::{scratch, sys};
 
 pub const LABEL: &str = "process fence (bubblewrap)";
@@ -73,7 +80,7 @@ pub const DEFAULT_TASKS_MAX: u32 = 128;
 
 /// The bubblewrap options the profile cannot be built without. A bubblewrap whose help does not list one of them
 /// is refused with the names of the missing ones.
-pub const NEEDED: [&str; 17] = [
+pub const NEEDED: [&str; 18] = [
     "--unshare-all",
     "--die-with-parent",
     "--new-session",
@@ -91,6 +98,7 @@ pub const NEEDED: [&str; 17] = [
     "--chdir",
     "--clearenv",
     "--setenv",
+    "--seccomp",
 ];
 
 /// The script the fenced command is wrapped in when the bridge is on: it starts `socat` from the fence's loopback
@@ -142,6 +150,35 @@ until socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null && socat -u OPEN:/d
   sleep 0.02\n\
 done\n\
 exec \"$@\"\n";
+
+/// Put before the last line of either wrapper when the request asks for it ([`Spec::say_bridge`]): before the command
+/// begins, the script says on the relay socket which processes the bridge is, and waits for a yes. The proxy there
+/// learns so which process the command is, and lets nothing else of the fence have a tunnel
+/// (`crates/proxy/src/opener.rs`). Without a yes the command is not run.
+const SAY_BRIDGE: &str = "said=$(printf 'WORKROOM-BRIDGE %s %s\\r\\n\\r\\n' \"$bridge\" \"${second:-0}\" | \
+socat -t 10 - UNIX-CONNECT:/run/workroom/relay.sock 2>/dev/null)\n\
+case \"$said\" in\n\
+  'HTTP/1.1 200 '*) ;;\n\
+  *)\n\
+    echo \"workroom-fence: the agent program was not started: Workroom could not tell its processes apart, so it could not hold its network to it alone (${said##*workroom: })\" >&2\n\
+    kill \"$bridge\" ${second:+\"$second\"} 2>/dev/null\n\
+    exit 70 ;;\n\
+esac\n";
+
+/// The script a fenced command is wrapped in when the bridge is on.
+fn bridge_wrapper(second_port: bool, say: bool) -> String {
+    let wrapper = if second_port {
+        SOCAT_WRAPPER_WORKROOM
+    } else {
+        SOCAT_WRAPPER
+    };
+    if !say {
+        return wrapper.to_string();
+    }
+    let start = "exec \"$@\"\n";
+    let before = wrapper.strip_suffix(start).unwrap_or(wrapper);
+    format!("{before}{SAY_BRIDGE}{start}")
+}
 
 /// Why a fence could not be described or started.
 #[derive(Debug)]
@@ -335,12 +372,7 @@ fn version(bwrap: &Path) -> String {
 
 /// Whether the fenced program is kept from making user namespaces, and why not where it is not.
 fn namespaces_line(caps: &Caps, spec: Option<&Spec>) -> String {
-    let (kept, why) = if !caps.disable_userns {
-        (
-            "no",
-            " (this bubblewrap has no --disable-userns; a known gap)",
-        )
-    } else if spec.is_some_and(|s| s.claude_commands) {
+    let (kept, why) = if spec.is_some_and(|s| s.claude_commands) {
         (
             "no",
             " (left out for Claude Code alone, which puts each command it runs in a sandbox of its own; whether those \
@@ -350,6 +382,11 @@ fn namespaces_line(caps: &Caps, spec: Option<&Spec>) -> String {
         (
             "no",
             " (this project's check may start sandboxes of its own; it has no network)",
+        )
+    } else if !caps.disable_userns {
+        (
+            "yes",
+            " (by the list of refused system calls; this bubblewrap has no switch for it, 0.8.0 and later do)",
         )
     } else {
         ("yes", "")
@@ -386,6 +423,11 @@ pub fn describe(
                 " (this bubblewrap has no --bind-fd; folders are checked, then bound by path)"
             }
         ),
+        format!(
+            "rarely used system calls are refused ({}), and 32-bit programs are ended at their first call \
+             (\"Bad system call\")",
+            seccomp::BASE
+        ),
         namespaces_line(&caps, spec),
         format!(
             "the start and the exit code of the fenced program are recorded when a status file is given: {}",
@@ -399,6 +441,8 @@ pub fn describe(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fds {
     pub etc: EtcNumbers,
+    /// The list of system calls ([`seccomp::filter_bytes`]).
+    pub seccomp: i32,
     /// The work copy's handle; needed when the bubblewrap in use binds by handle.
     pub work: Option<i32>,
     /// The login folder's handle; needed likewise when there is a login folder.
@@ -415,6 +459,7 @@ impl Fds {
             Some(self.etc.group),
             Some(self.etc.nsswitch),
             Some(self.etc.hosts),
+            Some(self.seccomp),
             self.work,
             self.login,
             self.status,
@@ -425,11 +470,12 @@ impl Fds {
     }
 }
 
-/// Everything `workroom-fence run` holds open for the launcher: the four `/etc` pipes and, where the bubblewrap in use
-/// binds by handle, the checked folders. Dropping this closes them.
+/// Everything `workroom-fence run` holds open for the launcher: the four `/etc` pipes, the list of system calls and,
+/// where the bubblewrap in use binds by handle, the checked folders. Dropping this closes them.
 #[derive(Debug)]
 pub struct Held {
     etc: EtcFds,
+    seccomp: OwnedFd,
     work: Option<OwnedFd>,
     login: Option<OwnedFd>,
 }
@@ -438,6 +484,7 @@ impl Held {
     pub fn numbers(&self, status: Option<i32>) -> Fds {
         Fds {
             etc: self.etc.numbers(),
+            seccomp: self.seccomp.as_raw_fd(),
             work: self.work.as_ref().map(AsRawFd::as_raw_fd),
             login: self.login.as_ref().map(AsRawFd::as_raw_fd),
             status,
@@ -474,7 +521,8 @@ fn open_checked_dir(path: &Path, label: &str) -> Result<OwnedFd, Error> {
     Ok(fd)
 }
 
-/// Make the pipes and open the folders for `spec`, and look at the node program it names. See
+/// Make the pipes and open the folders for `spec`, and look at the node program it names. A list of system calls that
+/// cannot be made is an error here, before anything starts. See
 /// [`sys::data_pipe`] for when this may be called.
 pub fn hold(spec: &Spec, caps: &Caps) -> Result<Held, Error> {
     if let Some(node) = &spec.node_bin {
@@ -493,6 +541,7 @@ pub fn hold(spec: &Spec, caps: &Caps) -> Result<Held, Error> {
     };
     Ok(Held {
         etc: make_etc_fds()?,
+        seccomp: sys::data_pipe(&seccomp::filter_bytes(spec.opening())?)?,
         work,
         login,
     })
@@ -640,13 +689,16 @@ pub struct Spec {
     /// With the bridge, listen on its second port too ([`SANDBOX_WORKROOM_URL`]), for Workroom's own tools. Only a
     /// session that has them asks: the port is then taken inside the fence. Needs the bridge.
     pub workroom_port: bool,
-    /// Leave `--disable-userns` out: the fenced program may make user namespaces, and so sandboxes, of its own. Only
-    /// for a project's check whose person asked for it, and refused together with a relay; an agent's own fence never
-    /// has it.
+    /// Before the command begins, say on the relay socket which processes the bridge is, so that the proxy there can
+    /// give tunnels to the command's own process alone. The command does not run without its yes. Needs the bridge.
+    pub say_bridge: bool,
+    /// Leave `--disable-userns` out, and open the calls it takes ([`Opening::NestedCheck`]): the fenced program may make
+    /// user namespaces, and so sandboxes, of its own. Only for a project's check whose person asked for it, and refused
+    /// together with a relay; an agent's own fence never has it.
     pub nested: bool,
-    /// Leave `--disable-userns` out for Claude Code, and for no other agent: it starts bubblewrap for every command it
-    /// runs, and without namespaces none of its commands runs. Refused unless [`CLAUDE_SETTINGS_DIR`] is one of the
-    /// read-only binds, and refused together with `nested`.
+    /// Leave `--disable-userns` out, and open the calls it takes ([`Opening::ClaudeCommands`]), for Claude Code, and for
+    /// no other agent: it starts bubblewrap for every command it runs, and without namespaces none of its commands runs.
+    /// Refused unless [`CLAUDE_SETTINGS_DIR`] is one of the read-only binds, and refused together with `nested`.
     pub claude_commands: bool,
     /// Wrap the whole thing in a systemd scope with limits.
     pub scope: Option<Scope>,
@@ -686,6 +738,18 @@ impl Spec {
         self.bwrap
             .clone()
             .unwrap_or_else(|| PathBuf::from(DEFAULT_BWRAP))
+    }
+
+    /// What this request opens beyond the list of system calls: the two exceptions hang on their own options, and
+    /// nothing else opens anything.
+    pub fn opening(&self) -> Opening {
+        if self.claude_commands {
+            Opening::ClaudeCommands
+        } else if self.nested {
+            Opening::NestedCheck
+        } else {
+            Opening::None
+        }
     }
 
     /// The folders of this machine that this request's fenced program can write: its work copy, its login folder and
@@ -776,6 +840,9 @@ impl Spec {
         }
         if self.workroom_port {
             add(&["--workroom-port".as_ref()]);
+        }
+        if self.say_bridge {
+            add(&["--say-bridge".as_ref()]);
         }
         if self.nested {
             add(&["--nested".as_ref()]);
@@ -1111,6 +1178,9 @@ pub fn build_argv(
     if spec.socat_bridge && spec.relay.is_none() {
         return refused("the socat bridge needs a relay socket".to_string());
     }
+    if spec.say_bridge && !spec.socat_bridge {
+        return refused("saying who the bridge is needs the bridge".to_string());
+    }
     if spec.workroom_port && !spec.socat_bridge {
         return refused("the bridge's second port needs the bridge".to_string());
     }
@@ -1190,6 +1260,9 @@ pub fn build_argv(
         &mut argv,
         &["--die-with-parent", "--new-session", "--cap-drop", "ALL"],
     );
+    // bubblewrap applies it as the last thing before the program, so its own calls are not held by it.
+    argv.push("--seccomp".into());
+    argv.push(fds.seccomp.to_string().into());
     if let (true, Some(status)) = (caps.json_status_fd, fds.status) {
         argv.push("--json-status-fd".into());
         argv.push(status.to_string().into());
@@ -1360,12 +1433,8 @@ pub fn build_argv(
     }
 
     if spec.socat_bridge {
-        let wrapper = if spec.workroom_port {
-            SOCAT_WRAPPER_WORKROOM
-        } else {
-            SOCAT_WRAPPER
-        };
-        push(&mut argv, &["/bin/sh", "-c", wrapper, "_"]);
+        let wrapper = bridge_wrapper(spec.workroom_port, spec.say_bridge);
+        push(&mut argv, &["/bin/sh", "-c", &wrapper, "_"]);
     }
     argv.extend(cmd.iter().cloned());
     Ok(argv)
@@ -1424,6 +1493,7 @@ mod tests {
                 nsswitch: 12,
                 hosts: 13,
             },
+            seccomp: 14,
             work: Some(20),
             login: Some(21),
             status: None,
@@ -1492,6 +1562,28 @@ mod tests {
         let (code, err, ran) = wrapper_with_socat(SOCAT_WRAPPER_WORKROOM, "bridge-up", fake);
         assert_eq!(code, Some(0), "{err}");
         assert!(ran, "the command runs once its bridge answers");
+    }
+
+    #[test]
+    fn a_command_does_not_run_until_the_proxy_knows_the_bridge() {
+        let fake = |answer: &str| {
+            format!(
+                "case \"$1\" in -u) exit 0 ;; -t) cat >/dev/null; printf '{answer}' ;; *) exec sleep 3 ;; esac"
+            )
+        };
+        for (second, name) in [(false, "bridge-said"), (true, "bridge-said-2")] {
+            let wrapper = bridge_wrapper(second, true);
+            let yes = fake("HTTP/1.1 200 OK\\r\\n\\r\\n");
+            let (code, err, ran) = wrapper_with_socat(&wrapper, name, &yes);
+            assert_eq!((code, ran), (Some(0), true), "{err}");
+            // Refused with a reason, and no answer at all.
+            let refused = "HTTP/1.1 403 Forbidden\\r\\n\\r\\nworkroom: refused: why not\\n";
+            for (answer, why) in [(refused, "why not"), ("", "not started")] {
+                let (code, err, ran) = wrapper_with_socat(&wrapper, name, &fake(answer));
+                assert_eq!((code, ran), (Some(70), false), "{err}");
+                assert!(err.contains(why), "{err}");
+            }
+        }
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -1565,6 +1657,7 @@ mod tests {
             !argv.iter().any(|a| a == SANDBOX_EGRESS_SOCK),
             "no relay was asked for"
         );
+        assert!(argv.windows(2).any(|w| w == ["--seccomp", "14"]));
         assert_eq!(argv.last().map(String::as_str), Some("/bin/true"));
         let at = argv
             .iter()
@@ -2381,7 +2474,7 @@ mod tests {
         assert_eq!(plain.len(), argv.len() + 1, "any other agent keeps it");
         assert_eq!(argv, without, "and nothing else differs");
         assert!(argv.iter().any(|a| a == "--unshare-user"));
-        // On a bubblewrap without the switch nothing differs at all.
+        // On a bubblewrap without the switch the argument lists are the same; the list of system calls differs.
         assert_eq!(
             list(&claude, &["/bin/true"], &fds(), &Caps::default()).expect("a list"),
             list(&agent, &["/bin/true"], &fds(), &Caps::default()).expect("a list")
@@ -2413,7 +2506,20 @@ mod tests {
                 && line.contains("is up to the settings shown at /etc/claude-code"),
             "{line}"
         );
-        assert!(namespaces_line(&Caps::default(), Some(&claude)).contains("a known gap"));
+        // On a bubblewrap without the switch the list of system calls keeps any other agent from it.
+        assert!(namespaces_line(&Caps::default(), Some(&claude)).contains(": no (left out"));
+        assert!(namespaces_line(&Caps::default(), Some(&agent)).contains(": yes (by the list"));
+        // The opening hangs on the two options, each its own, and on nothing else.
+        assert_eq!(agent.opening(), Opening::None);
+        assert_eq!(claude.opening(), Opening::ClaudeCommands);
+        let check = Spec {
+            nested: true,
+            ..spec(&work)
+        };
+        assert_eq!(check.opening(), Opening::NestedCheck);
+        for caps in [Caps::default(), all] {
+            assert!(namespaces_line(&caps, Some(&check)).contains(": no (this project's check"));
+        }
     }
 
     #[test]

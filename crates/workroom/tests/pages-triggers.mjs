@@ -40,7 +40,7 @@ try {
   ok(/intake\.schedules/.test(await b.text("#schedules-state")) && !!(await b.evaluate("!!document.querySelector('#schedules-settings')")),
     "it names the setting and offers Settings to turn them on", await b.text("#schedules-state"));
   const row = await b.text(`#schedule-list li[data-schedule="${SCHED}"]`);
-  ok(/Morning look at the inbox/.test(row) && /daily-sort/.test(row) && /in \d/.test(row), "the schedule shows its title, workflow and when it would fire next", row);
+  ok(/Morning look at the inbox/.test(row) && /daily-sort/.test(row) && /in (\d|under a minute)/.test(row), "the schedule shows its title, workflow and when it would fire next", row);
   ok(/carries the word/.test(row), "a schedule whose project word is on no project says so", row);
   ok(/wait in To do until someone moves them/.test(row) && /step: ID/.test(row),
     "a schedule whose items land in a step that starts nothing says they wait there, and how to start them", row);

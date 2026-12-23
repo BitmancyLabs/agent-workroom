@@ -182,7 +182,7 @@ struct Caller {
 pub(super) fn message_tools(send: bool, wait: i64) -> Value {
     let mut out = vec![json!({
         "name": "list_peers",
-        "description": "List the other items whose agents you can message: each item's number, title, step, the agent on it, whether that agent is working now, whether it waits for the person, and whether it can answer (answers: false is an agent that sends nothing; send it notes only).",
+        "description": "List the other items whose agents you can message: each item's number, title, step, the agent on it, whether that agent is working now, whether it waits for the person, and whether it can answer (answers: false is an agent that sends nothing; send it notes only). For those of your project also the files each is to change (will_change) and has changed so far (changed, the first few).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     })];
     if send {
@@ -424,9 +424,11 @@ impl Engine {
         let caller = self.caller(task_id, turn_id, call)?;
         let mut then = proxy::Sent::default();
         let text = match name {
-            "list_peers" => self
-                .peers(caller.task_id)
-                .map(|p| json!({"peers": p}).to_string())?,
+            "list_peers" => {
+                let mut peers = self.peers(caller.task_id)?;
+                self.peers_changes(caller.task_id, &mut peers);
+                json!({ "peers": peers }).to_string()
+            }
             "send_message" => {
                 let (text, reply) = self.send_message(&caller, args)?;
                 then = self.once_sent(&caller, reply);

@@ -56,10 +56,30 @@ pub(super) const NEWS: &str = "lead:news";
 pub(super) const NEWS_WAITS: &str = "lead:note";
 
 /// How long news waits for more before it is told: 20 seconds, or the milliseconds of `WORKROOM_TEST_LEAD_SETTLE_MS`
-/// (`test_hooks.rs`), for the flow check.
+/// (`test_hooks.rs`), for the flow check. The variable may name a file that holds them instead, which is read all through
+/// the wait: a check so holds news back until it lets it go.
 fn settle() -> Duration {
-    let told = crate::test_hooks::number(test_hook!("WORKROOM_TEST_LEAD_SETTLE_MS"));
+    let told = test_hook!("WORKROOM_TEST_LEAD_SETTLE_MS").and_then(|said| {
+        let ms = |text: &str| text.trim().parse().ok();
+        ms(&said).or_else(|| ms(&std::fs::read_to_string(&said).ok()?))
+    });
     Duration::from_millis(told.unwrap_or(20_000))
+}
+
+/// Wait for more news, as long as [`settle`] says.
+fn wait_for_more() {
+    let began = std::time::Instant::now();
+    loop {
+        let left = settle().saturating_sub(began.elapsed());
+        if left.is_zero() {
+            return;
+        }
+        std::thread::sleep(if cfg!(debug_assertions) {
+            left.min(Duration::from_millis(50))
+        } else {
+            left
+        });
+    }
 }
 
 /// What Workroom's MCP server says of the coordinator's tools at `initialize`.
@@ -77,7 +97,7 @@ pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
     vec![
         json!({
             "name": "project_status",
-            "description": "Where the project you coordinate stands: each open task (number, title, state, step, its check, what it waits for, who made it, its agent's last words, cut short) and the tasks that ended in the last three days, with the proposals that wait for the person; then the named agents, workflows and goals start_task takes, by id. Never a task's whole conversation: task_summary gives one task's summary.",
+            "description": "Where the project you coordinate stands: each open task (number, title, state, step, its check, what it waits for, who made it, the files it changes, its agent's last words, cut short) and the tasks that ended in the last three days, with the proposals that wait for the person; then the named agents, workflows and goals start_task takes, by id. Never a task's whole conversation: task_summary gives one task's summary.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
         }),
         json!({
@@ -105,6 +125,8 @@ pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
                     "workflow": {"type": "string", "description": "the workflow it goes through, by its id in project_status; leave it out for the project's own"},
                     "goal": {"type": "string", "description": "the goal it is in, by its id in project_status"},
                     "summaries": {"type": "array", "items": {"type": "integer"}, "maxItems": lead_choices::MAX_HANDED, "description": "numbers of tasks of the project whose summaries its agent is given, whole, as files with the prompt: hand a report on this way, do not retype it"},
+                    "after": {"type": "array", "items": {"type": "integer"}, "maxItems": starts_after::MAX_AFTER, "description": "numbers of tasks of the project that must be finished first: it is made now, starts by itself once their work is in the project, and has that work in its copy. For work that builds on theirs or changes the same files"},
+                    "changes": {"type": "array", "items": {"type": "string"}, "maxItems": named_files::MAX_CHANGES, "description": "the files or folders of the project it is expected to change, when you know them: the answer names the open tasks that change the same"},
                 },
                 "required": ["title", "prompt"],
                 "additionalProperties": false,
@@ -403,7 +425,13 @@ impl Engine {
                 let s = self.task_summary(id)?;
                 lead_choices::part(&s.text, from, MAX_SUMMARY)
             }
-            "start_task" => self.lead_start(&project, task_id, turn_id, args),
+            "start_task" => {
+                // Looked at before the task is one of them.
+                let will = named_files::expected(&args["changes"])?;
+                let same = self.overlap_words(&project, &will, &args["after"]);
+                let said = self.lead_start(&project, task_id, turn_id, args)?;
+                Ok(format!("{said}{same}"))
+            }
             _ => Err(no(404, format!("there is no tool {name:?} here"))),
         }
     }
@@ -477,6 +505,19 @@ impl Engine {
         )?;
         let id = made["id"].as_i64().unwrap_or(0);
         self.note_referred(id, &actor, &referred);
+        if chosen["after"].is_array() {
+            self.emit(
+                lead,
+                0,
+                "note",
+                json!({"text": format!("Made the task “{title}” in {}. It starts by itself after others.", project["name"].as_str().unwrap_or("")), "task": id}),
+            );
+            let waits = self.waits_view().remove(&id).unwrap_or(Value::Null);
+            return Ok(format!(
+                "Made task {id} \u{201c}{title}\u{201d}. {}. It starts by itself, so do not start it again. You hear when its turn ends, or when it cannot start.",
+                waits["words"].as_str().unwrap_or("What it waited for is finished")
+            ));
+        }
         let started = acting::with_principal(&principal, || self.start_task_as(id, &actor));
         self.emit(
             lead,
@@ -540,7 +581,8 @@ impl Engine {
             .collect();
         let source = format!("lead:{lead}");
         let (mut open, mut ended) = (Vec::new(), Vec::new());
-        let in_line = self.line_view();
+        let in_line = self.waits_view();
+        let changes = self.who_changes_what(project_id);
         for t in rows.iter().take(MAX_STATUS) {
             let id = t["id"].as_i64().unwrap_or(0);
             let done = self.has_ended(t);
@@ -549,7 +591,9 @@ impl Engine {
                 t["title"].as_str().unwrap_or(""),
                 state_words(t, done)
             );
-            if let Some(l) = in_line.get(&id) {
+            if let Some(l) = in_line.get(&id).filter(|l| l["for"] == "after") {
+                line.push_str(&format!("; {}", l["words"].as_str().unwrap_or("")));
+            } else if let Some(l) = in_line.get(&id) {
                 line.push_str(&format!(
                     "; {} ({}); it starts by itself",
                     l["words"].as_str().unwrap_or(""),
@@ -574,6 +618,7 @@ impl Engine {
             } else {
                 ""
             });
+            line.push_str(&Self::changes_words(changes.get(&id)));
             if let Some(s) = last_said.get(&id).filter(|s| !s.is_empty()) {
                 line.push_str(&format!(
                     "\n  Its agent said last: {}",
@@ -683,8 +728,32 @@ impl Engine {
         ledger::hex::sha256_hex(text.join("\n"))
     }
 
+    /// Did the coordinator start the task, or message its agent?
+    fn lead_touched(&self, task: &Value, lead: i64) -> bool {
+        task["source"].as_str() == Some(format!("lead:{lead}").as_str())
+            || self
+                .db(|c| {
+                    db::one(
+                        c,
+                        "SELECT id FROM messages WHERE from_task = ?1 AND to_task = ?2 LIMIT 1",
+                        params![lead, task["id"].as_i64().unwrap_or(0)],
+                    )
+                })
+                .ok()
+                .flatten()
+                .is_some()
+    }
+
+    /// Has the task's coordinator to do with it, so that news of it is told ([`Engine::lead_news`])?
+    pub(super) fn lead_follows(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id).is_ok_and(|t| {
+            self.project_lead(t["project_id"].as_i64().unwrap_or(0))
+                .is_some_and(|lead| self.lead_touched(&t, lead))
+        })
+    }
+
     /// News of a task, for its project's coordinator: `kind` is what happened (`ended`, or a notice's kind: `asks`,
-    /// `ready`, `failed`, `interrupted`, `made`; or `check`, from `after_failed_check`) and `what` the words for it. A task the coordinator neither started
+    /// `ready`, `failed`, `interrupted`, `made`; or `check`, from `after_failed_check`, and `same_files`) and `what` the words for it. A task the coordinator neither started
     /// nor messaged is news only when it ends or was made by a schedule or a hook.
     pub(super) fn lead_news(&self, task_id: i64, kind: &str, what: &str) {
         let Ok(task) = self.row("tasks", task_id) else {
@@ -697,19 +766,7 @@ impl Engine {
         let Some(lead) = self.project_lead(project_id) else {
             return;
         };
-        let touched = task["source"].as_str() == Some(format!("lead:{lead}").as_str())
-            || self
-                .db(|c| {
-                    db::one(
-                        c,
-                        "SELECT id FROM messages WHERE from_task = ?1 AND to_task = ?2 LIMIT 1",
-                        params![lead, task_id],
-                    )
-                })
-                .ok()
-                .flatten()
-                .is_some();
-        if !touched && !matches!(kind, "ended" | "made") {
+        if !self.lead_touched(&task, lead) && !matches!(kind, "ended" | "made") {
             return;
         }
         // A notice's words start with the task's title, which the line names already.
@@ -769,7 +826,7 @@ impl Engine {
         let spawned = std::thread::Builder::new()
             .name(format!("lead-{project_id}"))
             .spawn(move || {
-                std::thread::sleep(settle());
+                wait_for_more();
                 lock(&me.lead_settling).remove(&project_id);
                 me.lead_wake(project_id);
             });

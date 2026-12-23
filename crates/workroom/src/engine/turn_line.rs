@@ -19,7 +19,7 @@
 //! - **One alone always starts**, as with the heavy commands (`check_line.rs`): while no turn that counts on this machine
 //!   runs, the first in line starts however little memory is free, so none waits for ever for memory that other
 //!   programs hold. That is the memory limit's rule alone: a limit by number holds whatever runs, and the pause between
-//!   two starts ([`SETTLE`]) stays. When the first has waited for memory for longer than [`STILL`] all the same, its task
+//!   two starts ([`check_line::SETTLE`]) stays. When the first has waited for memory for longer than [`STILL`] all the same, its task
 //!   says once what holds it (`Engine::say_still`).
 //! - A paused project, or an account that rests after its usage limit, keeps its tasks' places without holding up
 //!   those behind them. Whatever else refuses a start (a budget, say) is asked when the turn's time comes; the task
@@ -33,9 +33,6 @@ use super::*;
 
 /// What a turn's start gives for the turn's id when the task waits in line instead.
 pub(super) const IN_LINE: i64 = -1;
-/// With a limit on free memory, how long after one turn's start the next one waits: a turn that has just started has
-/// not taken its memory yet, and a whole line would start on what is free only until it has.
-pub(super) const SETTLE: Duration = Duration::from_secs(15);
 /// How long the first in line waits for memory before its task says what holds it, in seconds.
 const STILL: u64 = 10 * 60;
 pub(super) const GB: u64 = 1 << 30;
@@ -314,7 +311,9 @@ impl Engine {
             turns: agents.machine_turns,
             memory,
             free: (memory > 0).then(free_memory).flatten(),
-            settling: room.built.is_some_and(|b| b.elapsed() < SETTLE),
+            settling: room
+                .built
+                .is_some_and(|b| b.elapsed() < check_line::settle()),
         }
     }
 
@@ -331,7 +330,7 @@ impl Engine {
         let mut cut = self.db(|c| {
             db::rows(
                 c,
-                "SELECT r.task_id, '' AS account, \
+                "SELECT r.task_id, r.extra, '' AS account, \
                  (SELECT t.read_only FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS read_only \
                  FROM resume_after_limit r WHERE r.why = 'restart' AND r.held = 0 AND r.tries = 0",
                 [],
@@ -339,7 +338,8 @@ impl Engine {
         })?;
         cut.retain(|r| {
             let task_id = r["task_id"].as_i64().unwrap_or(0);
-            self.resting(&self.agent_id(task_id)).is_none() || self.fallback_to(task_id).is_some()
+            self.would_rest(task_id, &composer::Extra::stored_in(r))
+                .is_none()
         });
         // Read after the cut ones, so that one that starts between the two reads is in this one.
         let rows = self.db(|c| {
@@ -409,15 +409,14 @@ impl Engine {
         if !matches!(self.running_session(e.task_id), Ok(None)) || self.bringing_back(e.task_id) {
             return Some("its last turn has not ended yet".into());
         }
-        let account = self.agent_id(e.task_id);
-        if let Some((until, _)) = self.resting(&account) {
-            if self.fallback_to(e.task_id).is_none() {
-                return Some(format!(
-                    "the account {} rests until {} after its usage limit",
-                    self.account_name(&account),
-                    rest::when(until)
-                ));
-            }
+        if let Some((account, until)) =
+            self.would_rest(e.task_id, &composer::Extra::stored_in(&e.row))
+        {
+            return Some(format!(
+                "the account {} rests until {} after its usage limit",
+                self.account_name(&account),
+                rest::when(until)
+            ));
         }
         // The turn goes to the result, or is not needed any more (`made.rs`).
         if self.is_making(e.task_id) {
@@ -621,7 +620,12 @@ impl Engine {
             })?;
         }
         // The line keeps a cut turn from here on: it is not started a second time.
-        self.drop_resume(w.task_id);
+        // One that waits for its account's reset still goes after what Workroom asks for in between (`writer.rs`).
+        if w.extra.ask == writer::Ask::Nothing {
+            self.drop_resume(w.task_id);
+        } else {
+            self.ask_taken_up(w.task_id);
+        }
         // A turn Workroom starts again by itself leaves the task working in between.
         let working = self
             .row("tasks", w.task_id)
@@ -715,13 +719,14 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether a message waits in the task that goes by itself. One kept when the task was taken out of the line does
-    /// not: a place in the line for it alone would never be used, and never given back.
+    /// Whether a message waits in the task that its place in the line would send. One kept when the task was taken out of
+    /// the line, or held back by a turn that failed, does not go: a place for it alone would never be given back.
     pub(super) fn message_goes(&self, task_id: i64) -> R<bool> {
-        let waiting = self.queued(task_id)?;
-        Ok(waiting
-            .iter()
-            .any(|q| q["held"] != json!(1) || q["now"] == json!(1)))
+        let its_own = self
+            .line_entry(task_id)
+            .and_then(|e| e.row["queued"].as_i64());
+        let next = self.next_message(task_id, its_own.unwrap_or(0))?;
+        Ok(next.is_some())
     }
 
     /// Start what has room now, oldest first, in a thread of its own.
@@ -1196,6 +1201,11 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_that_started_is_given_15_seconds_to_take_its_memory() {
+        assert_eq!(check_line::settle(), Duration::from_secs(15));
+    }
+
+    #[test]
     fn the_wait_for_memory_is_counted_for_the_first_in_line_alone() {
         let start = Instant::now();
         let at = |s| start + Duration::from_secs(s);
@@ -1424,6 +1434,7 @@ mod tests {
             "backup_next": lock(&e.backup_next),
             "tidied": lock(&e.tidied),
             "lead_settling": lock(&e.lead_settling),
+            "after_looking": lock(&e.after_looking),
             "SAVING_SETTINGS": lock(&settings_page::SAVING_SETTINGS),
             "SAVING_ORG_FILES": lock(&agents_page::SAVING_ORG_FILES),
         }
@@ -1618,6 +1629,61 @@ mod tests {
         assert_eq!(order(&e), [b.0], "nothing of it goes by itself");
         assert_eq!(e.queued(a.0).unwrap()[0]["text"], "the first");
         assert_eq!(e.line_view()[&b.0]["for"], "", "the next one starts");
+    }
+
+    /// One held back by a turn that failed does not take the place of one that was taken back.
+    #[test]
+    fn a_place_is_given_back_where_only_a_message_after_a_failed_turn_is_left() {
+        let (_dir, e) = engine("turn-line-failed-message", "[machine]\nturns = \"1\"\n");
+        let a = task(&e);
+        let ended = |state: &str| {
+            e.db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO turns (session_id, prompt, state, started_ts, ended_ts) VALUES (?1, 'p', ?2, 1, ?3)",
+                    params![a.1, state, now()],
+                )
+            })
+            .unwrap();
+        };
+        let add = |text: &str| {
+            let extra = composer::Extra {
+                message: true,
+                ..Default::default()
+            };
+            line_up(&e, a, text, "person", extra);
+            let waiting = e.queued(a.0).unwrap();
+            waiting.last().unwrap()["id"].as_i64().unwrap()
+        };
+        ended("failed");
+        e.db(|c| composer::queue_message(c, a.0, "held back", "", false))
+            .unwrap();
+        let sent = add("sent now");
+        assert!(e.message_goes(a.0).unwrap(), "the one its place is for");
+        e.queued_drop(a.0, sent).unwrap();
+        assert!(order(&e).is_empty());
+        // Its place came in the moment it was taken back: the other one does not go for it.
+        e.send_from_line(a.0, sent, "");
+        assert_eq!(e.queued(a.0).unwrap()[0]["text"], "held back");
+        // Two written after the failure, the first of them taken back: the second goes in its place.
+        e.db(|c| db::exec(c, "UPDATE turns SET ended_ts = ended_ts - 9", []))
+            .unwrap();
+        e.db(|c| db::exec(c, "UPDATE queued SET created_ts = created_ts - 9", []))
+            .unwrap();
+        let sent = add("written after it");
+        e.db(|c| composer::queue_message(c, a.0, "and this", "", false))
+            .unwrap();
+        e.queued_drop(a.0, sent).unwrap();
+        assert_eq!(order(&e), [a.0]);
+        let next = e.next_message(a.0, sent).unwrap().unwrap();
+        assert_eq!(next["text"], "and this");
+        e.queued_drop(a.0, next["id"].as_i64().unwrap()).unwrap();
+        assert!(order(&e).is_empty());
+        // After a turn that went well the one that was held back has the place.
+        ended("done");
+        let sent = add("sent now too");
+        e.queued_drop(a.0, sent).unwrap();
+        assert_eq!(order(&e), [a.0]);
     }
 
     #[test]
