@@ -259,7 +259,7 @@ RULES = [
     (APP + "task/RunsAs.tsx", "page:switch-agent"),
     (APP + "task/WaitCard.tsx", "page:needs page:shares"),
     (APP + "task/Proposals.tsx", "page:requests page:leads"),
-    (APP + "task/chatView.ts", "page:local-models page:switch-agent"),
+    (APP + "task/chatView.ts", "page:local-models page:switch-agent page:send page:task page:words"),
     (APP + "task/finish.tsx", "page:after-finish page:needs"),
     (APP + "views/settings/controls.tsx", "page:settings-search page:check-fix page:quick-check page:task-setup page:after-finish page:network"),
     (APP + "views/settings/ProjectSettingsDialog.tsx", "page:settings-search page:check-fix page:quick-check page:task-setup page:after-finish page:network"),
