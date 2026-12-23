@@ -3,6 +3,7 @@ import { api } from "./api";
 import { queryClient } from "./query";
 import { place } from "./route";
 import { useLiveReread } from "./soon";
+import type { Item } from "./workflowItems";
 import type { Edge, Step } from "./workflowText";
 
 // An organization's workflows as the program reads its files (GET /api/orgs/ORG/workflows and /ID): the file is
@@ -27,6 +28,10 @@ export const useWorkflows = (org: string) =>
 
 export const useWorkflow = (org: string, id: string) =>
   useQuery<WorkflowView>({ queryKey: ["workflow", org, id], queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/workflows/${encodeURIComponent(id)}`) });
+
+/** The items under way in a workflow, for its picture, asked for anew each time that is opened. */
+export const useWorkflowItems = (org: string, id: string) =>
+  useQuery<{ items: Item[]; last: number }>({ queryKey: ["workflow-items", org, id], refetchOnMount: "always", queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/workflows/${encodeURIComponent(id)}/items`) });
 
 // Examples a workflow can start from: a workflow with the named agents and prompt files it names, written into the
 // organization where it has none of them.

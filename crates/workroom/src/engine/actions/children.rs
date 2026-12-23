@@ -101,6 +101,7 @@ impl Engine {
             }
             let by = || new_task::Made {
                 parent: task_id,
+                for_task: 0,
                 principal: &chain.cause.principal,
                 source: "",
                 by: "create_items",

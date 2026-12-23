@@ -334,9 +334,9 @@ impl Engine {
         let taken = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE shares SET state = 'allowed', scope = ?1, folder = ?2, name = ?3, decided_ts = ?4 \
+                "UPDATE shares SET state = 'allowed', scope = ?1, folder = ?2, name = ?3, decided_ts = ?4, person_id = ?6 \
                  WHERE id = ?5 AND state = 'asked'",
-                params![scope, folder, name, now(), id],
+                params![scope, folder, name, now(), id, people::at_hand()],
             )
         })?;
         if taken != 1 {
@@ -398,8 +398,8 @@ impl Engine {
         let taken = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE shares SET state = 'declined', decided_ts = ?1 WHERE id = ?2 AND state = 'asked'",
-                params![now(), id],
+                "UPDATE shares SET state = 'declined', decided_ts = ?1, person_id = ?3 WHERE id = ?2 AND state = 'asked'",
+                params![now(), id, people::at_hand()],
             )
         })?;
         if taken != 1 {
@@ -497,9 +497,9 @@ impl Engine {
         let id = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO shares (project_id, task_id, scope, folder, name, what, state, by, ts, decided_ts) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'allowed', 'person', ?7, ?7)",
-                params![project_id, task_id, scope, folder, name, what, now()],
+                "INSERT INTO shares (project_id, task_id, scope, folder, name, what, state, by, ts, decided_ts, person_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'allowed', 'person', ?7, ?7, ?8)",
+                params![project_id, task_id, scope, folder, name, what, now(), people::at_hand()],
             )
         })?;
         let at = format!("{SHARE_ROOT}/{name}");

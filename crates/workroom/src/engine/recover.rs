@@ -92,7 +92,7 @@ pub(super) struct Bringing {
 struct Job {
     task_id: i64,
     turns: Vec<CutTurn>,
-    check_by: Option<String>,
+    check_by: Option<check::AskedBy>,
 }
 
 /// `WORKROOM_TEST_SLOW_BRING_BACK` (`TASK:MILLISECONDS`, more of them with commas; `test_hooks.rs`) makes a task's work
@@ -252,7 +252,7 @@ impl Engine {
     pub(super) fn bring_back(
         self: &Arc<Self>,
         cut: Vec<(i64, Vec<CutTurn>)>,
-        mut checks: Vec<(i64, String)>,
+        mut checks: Vec<(i64, check::AskedBy)>,
     ) {
         self.own_words_after_restart(|task_id| self.bringing_back(task_id));
         let jobs: Vec<Job> = cut
@@ -476,7 +476,7 @@ impl Engine {
         let Ok(Some(t)) = self.db(|c| {
             db::one(
                 c,
-                "SELECT prompt, request, by, principal FROM turns WHERE id = ?1",
+                "SELECT prompt, request, by, principal, person_id FROM turns WHERE id = ?1",
                 params![turn_id],
             )
         }) else {
@@ -496,10 +496,10 @@ impl Engine {
         self.db(|c| {
             db::exec(
                 c,
-                "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, extra) \
-                 VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, 'restart', ?11)",
+                "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, extra, person_id) \
+                 VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, 'restart', ?11, ?12)",
                 params![sid, task_id, at, prompt_again(&request, cut.read_only, committed, &cut.asked), request, by, text("principal"),
-                    chain, hop, turn_id, ask],
+                    chain, hop, turn_id, ask, people::of(&t)],
             )
         })
         .is_ok()

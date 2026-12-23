@@ -92,7 +92,10 @@
   .wf-graph .react-flow__controls-button svg { width: 12px; height: 12px; fill: currentColor; }
   /* A handle big enough to grab, with a finger too. */
   .wf-graph .react-flow__handle { width: 12px; height: 12px; border-width: 2px; border-radius: 999px; }
-  @media (pointer: coarse) { .wf-graph .react-flow__handle { width: 16px; height: 16px; } }
+  @media (pointer: coarse) {
+    .wf-graph .react-flow__handle { width: 16px; height: 16px; }
+    .wf-graph.wf-far .react-flow__handle { pointer-events: none; }
+  }
   .wf-graph .react-flow__node .react-flow__handle { opacity: .55; }
   .wf-graph .react-flow__node:hover .react-flow__handle, .wf-graph .react-flow__node.selected .react-flow__handle { opacity: 1; }
   .wf-graph .wf-edge-auto .react-flow__edge-path { stroke-dasharray: 5 4; }
@@ -110,6 +113,14 @@
   .wf-graph .wf-word.wf-lit text { fill: var(--primary); font-weight: 600; }
   .wf-graph .wf-dim .react-flow__edge-path { opacity: .35; }
   .wf-graph .wf-word.wf-dim text { opacity: .5; }
+  /* The arrow by which an item that is being worked on came to its step. */
+  .wf-graph .wf-taken .react-flow__edge-path { stroke: var(--primary); }
+  /* Work going along the arrows (Flowing.tsx): dots in a layer of their own, under the words and the boxes. */
+  .wf-graph .wf-dots { position: absolute; top: 0; left: 0; pointer-events: none; }
+  .wf-graph .wf-dot { position: absolute; top: 0; left: 0; width: 7px; height: 7px; border-radius: 999px; background: var(--primary); offset-rotate: 0deg; animation: wf-go 2s linear infinite; }
+  .wf-graph .wf-dot-item { width: 12px; height: 12px; border: 2px solid var(--card); box-shadow: 0 0 0 1.5px var(--primary); animation: wf-go 1s ease-in-out 1 both; }
+  @keyframes wf-go { 0% { offset-distance: 0%; opacity: 0; } 8% { opacity: 1; } 92% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .wf-graph .wf-dots { display: none; } }
   .wf-graph .react-flow__node:focus-visible { outline: none; }
   .wf-graph .react-flow__node:focus-visible .wf-step { box-shadow: 0 0 0 2px var(--ring); }
 }

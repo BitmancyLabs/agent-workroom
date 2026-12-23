@@ -419,7 +419,7 @@ impl Engine {
             .and_then(|()| {
                 std::fs::write(
                     run.join("about.json"),
-                    json!({"task": tasks[0], "tasks": tasks, "group": group, "command": command, "started": started, "limit": limit}).to_string(),
+                    json!({"task": tasks[0], "tasks": tasks, "group": group, "command": command, "started": started, "limit": limit, people::FIELD: people::at_hand()}).to_string(),
                 )
                 .map_err(|e| format!("cannot write in {}: {e}", run.display()))
             })
@@ -505,12 +505,15 @@ impl Engine {
             "workroom: the {} of task {first} did not start: {why}",
             step_words(group)
         );
-        self.after_finish_noted(
-            tasks,
-            group,
-            false,
-            json!({"result": "not started", "why": why}),
-        );
+        // Who pressed Finish went with the run's own note: it is said for the person whose task it is.
+        people::by(&self.person_of_task(*first), || {
+            self.after_finish_noted(
+                tasks,
+                group,
+                false,
+                json!({"result": "not started", "why": why}),
+            );
+        });
         self.after_finish_tell(
             tasks,
             group,
@@ -598,7 +601,8 @@ impl Engine {
             }
             std::thread::sleep(Duration::from_millis(500));
         }
-        self.after_finish_end(&run, &about);
+        let whose = about[people::FIELD].as_str().unwrap_or("");
+        people::by(whose, || self.after_finish_end(&run, &about));
     }
 
     fn after_finish_end(&self, run: &Path, about: &Value) {

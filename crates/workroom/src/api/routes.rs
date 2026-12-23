@@ -42,6 +42,12 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     } else {
         json!({})
     };
+    if body.get(crate::people::FIELD).is_some() {
+        return Err(no(
+            400,
+            "person_id cannot be sent: Workroom says itself which person a request is from",
+        ));
+    }
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     match (req.method.as_str(), parts.as_slice()) {
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
@@ -375,6 +381,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("POST", ["api", "orgs", org, "workflows"]) => engine.add_workflow(org, &body),
         ("GET", ["api", "orgs", org, "workflows", id]) => engine.workflow_view(org, id),
+        // The items under way in it, for its picture on the page.
+        ("GET", ["api", "orgs", org, "workflows", id, "items"]) => {
+            reading(|| engine.workflow_items(org, id))
+        }
         ("POST", ["api", "orgs", org, "workflows", id]) => engine.change_workflow(org, id, &body),
         ("POST", ["api", "orgs", org, "workflows", id, "layout"]) => {
             engine.set_workflow_layout(org, id, &body)

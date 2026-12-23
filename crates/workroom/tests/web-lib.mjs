@@ -49,7 +49,7 @@ try {
     assert.equal(ownToolWords("mcp__docs__run_check", {}), null);
     assert.equal(ownToolWords("Bash", {}), null);
   });
-  const { drawArrows, wordBox, LANE } = await load("arrows", {}, "src/pages/workflows");
+  const { drawAgain, drawArrows, wordBox, LANE } = await load("arrows", {}, "src/pages/workflows");
   // What is wrong with a drawn graph: two arrows on one line, an arrow through a box, a word on a word or on a box.
   const faults = (boxes, arrows, drawn = drawArrows(boxes, arrows).arrows) => {
     const said = [], all = Object.values(boxes);
@@ -86,17 +86,96 @@ try {
       ["test", "failed", "build"], ["test", "too many visits", "needs"], ["review", "approve", "ready"], ["review", "changes", "build"], ["review", "too long here", "needs"],
       ["review", "too many visits", "needs"], ["ready", "done", "done"], ["ready", "changes", "build"], ["needs", "sort-again", "sort"], ["needs", "plan", "plan"], ["needs", "build", "build"], ["needs", "drop", "dropped"]]);
     assert.deepEqual(faults(boxes, arrows), []);
-    // While a box is dragged only its own arrows and those in its way are laid again: all keep off each other and the
-    // boxes at every move, and the others stay where they are.
-    let was = drawArrows(boxes, arrows);
-    const first = was;
-    for (let k = 1; k <= 12; k++) {
-      const now = { ...boxes, done: boxAt(-146 - k * 9, 1022 + k * 7, 66) };
-      was = drawArrows(now, arrows, was);
-      assert.deepEqual(faults(now, arrows, was.arrows), [], `move ${k}`);
+    // One arrow laid anew among the others keeps off them, and they stay where they are.
+    const first = drawArrows(boxes, arrows), again = drawAgain(first, new Set([arrows[6].id, arrows[18].id]));
+    assert.deepEqual(faults(boxes, arrows, again.arrows), []);
+    assert.equal(arrows.filter((a) => again.arrows[a.id] === first.arrows[a.id]).length, arrows.length - 2);
+  });
+  const { follow, glided, hold, offFrom, stretch } = await load("moving", { "./arrows": "export * from './arrows.mjs';" }, "src/pages/workflows");
+  // Where an arrow's two ends are beside their boxes.
+  const ends = (d, a) => { const p = d.arrows[a.id].points, q = p[p.length - 1], [f, t] = [d.boxes[a.from], d.boxes[a.to]]; return [p[0].x - f.l, p[0].y - f.t, q.x - t.l, q.y - t.t]; };
+  const apart = (p, q) => Math.max(...p.map((x, i) => Math.abs(x - q[i])));
+  check("while a box is dragged its arrows stay at their places on it, bend at right angles, and the others keep still", () => {
+    const boxes = { a: boxAt(0, 0), b: boxAt(420, 300), c: boxAt(0, 640), d: boxAt(900, 0) };
+    const arrows = named([["a", "go", "b"], ["b", "back", "a"], ["b", "on", "c"], ["b", "again", "b"], ["a", "aside", "d"], ["d", "down", "c"]]);
+    let m = hold(drawArrows(boxes, arrows));
+    const first = m.drawing;
+    // By thirds of a pixel too, as a drag in a zoomed picture goes: down, to the right and back over its place.
+    for (let k = 1; k <= 150; k++) {
+      const x = 420 + 60 * Math.sin(k / 24), y = 300 + 40 * Math.sin(k / 17), had = m.drawing;
+      m = follow(m, { ...boxes, b: boxAt(x, y) }, true);
+      assert.deepEqual(m.laid, [], `move ${k}`);
+      for (const a of arrows) {
+        assert.ok(apart(ends(m.drawing, a), ends(first, a)) < 1e-6, `${a.id} left its place on a box at move ${k}`);
+        const p = m.drawing.arrows[a.id].points;
+        assert.ok(p.every((q, i) => !i || Math.abs(q.x - p[i - 1].x) < 1e-6 || Math.abs(q.y - p[i - 1].y) < 1e-6), `${a.id} runs aslant at move ${k}`);
+        const [w, v] = [m.drawing.arrows[a.id].word, had.arrows[a.id].word];
+        assert.ok(Math.hypot(w.x - v.x, w.y - v.y) < 8, `the word of ${a.id} leapt at move ${k}`);
+      }
+      for (const a of arrows.slice(4)) assert.equal(m.drawing.arrows[a.id], first.arrows[a.id]);
     }
-    const stood = arrows.filter((a) => JSON.stringify(was.arrows[a.id].points) === JSON.stringify(first.arrows[a.id].points));
-    assert.equal(stood.length, arrows.length - 1, "one arrow leads to the box that was dragged");
+    const home = follow(m, boxes, true).drawing;
+    assert.deepEqual(home.arrows, first.arrows, "back at its place, everything is as it was");
+  });
+  check("an arrow that stretching would run through a box or turn back is laid anew, not at every move, and is drawn well then", () => {
+    const boxes = { a: boxAt(0, 0), b: boxAt(0, 300), wall: boxAt(400, 300) };
+    const arrows = named([["a", "go", "b"], ["b", "back", "a"], ["b", "wait", "wall"]]);
+    let m = hold(drawArrows(boxes, arrows)), laid = 0, resting = 0;
+    // Carried up over the first box and on above it.
+    for (let k = 1; k <= 120; k++) {
+      const now = { ...boxes, b: boxAt(k * 2.2, 300 - k * 5) };
+      m = follow(m, now, true);
+      laid += m.laid.length;
+      // One laid just now is left as it is for a little way, also where that is not good; not once the hand comes to rest.
+      const rests = follow(m, now, true, true);
+      if (rests.laid.length) resting++;
+      assert.deepEqual(follow(rests, now, true, true).laid, [], "laid once at a rest, not again and again");
+    }
+    assert.ok(resting > 0, "somewhere on the way a rest was needed");
+    assert.ok(laid >= 2 && laid <= 9, `${laid} laid anew in 120 moves`);
+    assert.deepEqual(faults(m.drawing.boxes, arrows, m.drawing.arrows).filter((f) => !f.includes("word")), []);
+    // Asked to wait, it waits, and is laid at the next call that may.
+    const held = hold(drawArrows(boxes, arrows)), up = { ...boxes, b: boxAt(20, -300) };
+    const waits = follow(held, up, false);
+    assert.deepEqual(waits.laid, []);
+    assert.ok(follow(waits, up, true).laid.length > 0);
+  });
+  check("a straight arrow gets a step in its middle, and one that comes too near is pushed along, never turned back", () => {
+    assert.deepEqual(stretch([{ x: 0, y: 0 }, { x: 0, y: 100 }], { x: 0, y: 0 }, { x: 30, y: 100 }), [{ x: 0, y: 0 }, { x: 0, y: 50 }, { x: 30, y: 50 }, { x: 30, y: 100 }]);
+    assert.deepEqual(stretch([{ x: 0, y: 0 }, { x: 0, y: 50 }, { x: 80, y: 50 }, { x: 80, y: 200 }], { x: 0, y: 60 }, { x: 80, y: 200 }), [{ x: 0, y: 60 }, { x: 0, y: 76 }, { x: 80, y: 76 }, { x: 80, y: 200 }]);
+    assert.deepEqual(stretch([{ x: 0, y: 0 }, { x: 0, y: 50 }, { x: 80, y: 50 }], { x: 5, y: 7 }, { x: 85, y: 57 }), [{ x: 5, y: 7 }, { x: 5, y: 57 }, { x: 85, y: 57 }]);
+  });
+  check("an arrow glides from the way it had to its new one: it begins where it was and ends where it is laid", () => {
+    const was = { points: [{ x: 0, y: 0 }, { x: 0, y: 100 }], word: { x: 0, y: 50 } }, now = { points: [{ x: 0, y: 0 }, { x: 60, y: 0 }, { x: 60, y: 100 }, { x: 0, y: 100 }], word: { x: 60, y: 50 } };
+    const off = offFrom(was, now), begun = glided(now, off, 1), done = glided(now, off, 0);
+    assert.ok(begun.points.every((p) => Math.abs(p.x) < 1e-9 && p.y >= 0 && p.y <= 100) && begun.word.x === 0, JSON.stringify(begun));
+    for (const p of now.points) assert.ok(done.points.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-9), JSON.stringify(done));
+    assert.deepEqual(done.word, now.word);
+    assert.equal(offFrom(now, structuredClone(now)), null);
+  });
+  const { arrowsOf, itemsIn, takenNow, wentSince } = await load("workflowItems");
+  check("an item is shown along the arrows it went: by its word, by the limit that sent it on, by hand, and only what is new", () => {
+    const way = (id, from, to, kind, text) => ({ id, from, to, kind, text });
+    const arrows = [way("done", "build", "check", "outcome", "done"), way("skip", "build", "check", "outcome", "skip"), way("failed", "check", "build", "outcome", "failed"),
+      way("ok", "check", "ready", "outcome", "ok"), way("cap", "build", "me", "on_cap", "too many visits"), way("stall", "check", "me", "on_stall", "too long here")];
+    const go = (from, to, word = "", n = 1) => ({ n, from, to, word });
+    assert.deepEqual(arrowsOf(go("build", "check", "skip"), arrows), ["skip"]);
+    assert.deepEqual(arrowsOf(go("check", "me", "failed"), arrows), ["failed", "cap"], "sent on by the limit of the step it came to");
+    assert.deepEqual(arrowsOf(go("check", "me"), arrows), ["stall"]);
+    assert.deepEqual(arrowsOf(go("build", "check"), arrows), ["done"]);
+    assert.deepEqual(arrowsOf(go("ready", "build"), arrows), []);
+    const item = (id, step, working, ...moves) => ({ id, project: 1, title: "", step, working, moves });
+    const items = [item(1, "check", true, go("me", "build", "", 3), go("build", "check", "done", 5)), item(2, "check", false, go("build", "check", "skip", 6)), item(3, "new", true)];
+    assert.deepEqual(takenNow(items, arrows), ["done"], "only of an item that something works on");
+    assert.deepEqual(itemsIn(items), { check: { here: 2, working: 1 }, new: { here: 1, working: 1 } });
+    const first = wentSince(items, arrows, 6, null);
+    assert.deepEqual(first.went, [], "at the first look nothing is new");
+    assert.deepEqual(wentSince(items, arrows, 6, first.seen).went, []);
+    const next = [item(1, "check", true, go("build", "check", "done", 5), go("check", "build", "failed", 8), go("build", "check", "done", 9)), item(4, "check", true, go("build", "check", "done", 10))];
+    assert.deepEqual(wentSince(next, arrows, 10, first.seen).went, [{ id: "1-9", arrows: ["failed", "done"] }, { id: "4-10", arrows: ["done"] }], "two quick moves one after the other, and an item made meanwhile");
+    const without = wentSince(items.slice(1), arrows, 6, first.seen);
+    assert.deepEqual(wentSince(items, arrows, 7, without.seen).went, [], "an item that was away and is there again goes none of its old ways once more");
+    assert.deepEqual(wentSince(items, arrows, 7, wentSince([], arrows, 6, null).seen).went, [], "nor does one that was away at the first look");
   });
   check("boxes as close together as earlier versions placed them: each arrow is still apart, and each word can be read", () => {
     const at = (col, row, h) => boxAt(col * 236, row * 120, h);

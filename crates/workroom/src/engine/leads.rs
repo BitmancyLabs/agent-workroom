@@ -497,6 +497,7 @@ impl Engine {
             &actor,
             Some(new_task::Made {
                 parent: 0,
+                for_task: lead,
                 principal: &principal,
                 source: &source,
                 by: "lead",

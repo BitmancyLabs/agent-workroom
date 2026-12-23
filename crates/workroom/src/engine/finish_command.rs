@@ -399,7 +399,11 @@ impl Engine {
             return;
         }
         if let Ok(row) = self.row("projects", project_id) {
-            let _ = self.after_group_launch(&row, &tasks, false);
+            // Whoever finished the last of them set it off.
+            let last = done.iter().max_by_key(|r| r["went"].as_i64());
+            people::by(last.map_or("", |r| people::of(r)), || {
+                let _ = self.after_group_launch(&row, &tasks, false);
+            });
         }
     }
 
