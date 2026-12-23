@@ -197,6 +197,9 @@ def accounts(base, others):
         check(status == 409 and said.get("api", {}).get("switch", {}).get("users") == [f'item {tz["id"]} ("On z")'],
               "a switch of a used account is asked about first", str(said))
         moved = h.ok("POST", "/api/accounts/z", {"kind": "acp", "program": FAKE_ACP, "login_dir": "", "fresh": True})
+        # Workroom itself may have seen the saved file first: then the note comes from there, a moment after this answer.
+        h.wait(tz["id"], lambda v: any("now runs" in (e["data"].get("text") or "") for e in v["events"] if e["kind"] == "note"))
+        until(lambda: record_of(h, tz["id"], "session.started_afresh"), "the step in the record", 20, 0.05)
         vz = h.task(tz["id"])
         check(old_session and vz["sessions"][0]["agent_session"] == "" and f"item {tz['id']} starts a new conversation" in moved["said"]
               and any("now runs" in (e["data"].get("text") or "") for e in vz["events"] if e["kind"] == "note")

@@ -76,11 +76,8 @@ fn folder_name(name: &str) -> R<String> {
 
 impl Engine {
     fn project_paths(&self) -> R<HashSet<String>> {
-        let rows = self.db(|c| db::rows(c, "SELECT path FROM projects", []))?;
-        Ok(rows
-            .iter()
-            .filter_map(|r| r["path"].as_str().map(str::to_string))
-            .collect())
+        let rows = self.db(project_folder::all)?;
+        Ok(rows.iter().map(|p| p.folder().to_string()).collect())
     }
 
     /// Whether Workroom would start tracking `dir` with git, and why not: see [`Engine::may_take`].

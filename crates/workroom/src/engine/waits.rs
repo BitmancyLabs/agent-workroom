@@ -225,11 +225,8 @@ impl Engine {
         if !actions::Flow::of(task).waiting_for_person().is_empty() {
             return false;
         }
-        let done = || {
-            let last = self.last_author_turn(id).unwrap_or(Value::Null);
-            last.is_null() || last["state"] == "done"
-        };
-        if row["message_since"].is_i64() && (row["message_rest"] == 1 || done()) {
+        let goes = || matches!(self.next_message(id, 0), Ok(Some(_)));
+        if row["message_since"].is_i64() && (row["message_rest"] == 1 || goes()) {
             return true;
         }
         row["told"] == 1 && all.restart(self).is_some() && self.message_wakes(id)

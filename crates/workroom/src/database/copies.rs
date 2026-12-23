@@ -127,7 +127,7 @@ pub(super) fn free(dir: &Path) -> Option<u64> {
     if let Some(said) = std::env::var_os("WORKROOM_TEST_FREE_BYTES_FILE") {
         return fs::read_to_string(said).ok()?.trim().parse().ok();
     }
-    crate::doctor::free_bytes(dir)
+    crate::disk::free_bytes(dir)
 }
 
 /// Held by a start while it opens the database (`put_back` false: any number of them), and by a put-back until the

@@ -158,3 +158,34 @@ fn reading_what_changed_takes_no_lock_a_commit_at_the_same_time_needs() {
     );
     assert_eq!(std::fs::metadata(&index).unwrap().modified().unwrap(), when);
 }
+
+#[test]
+fn the_files_two_commits_do_not_have_alike_say_what_is_gone_and_what_is_a_link() {
+    let (_temp, dir, _wt) = repo("between");
+    std::fs::write(dir.join("old name.txt"), "a text to move\n").unwrap();
+    std::fs::write(dir.join("turned"), "a file\n").unwrap();
+    let from = commit_all(&dir, "first", "test").unwrap().unwrap();
+    std::fs::create_dir(dir.join("deep")).unwrap();
+    std::fs::rename(dir.join("old name.txt"), dir.join("deep/new name.txt")).unwrap();
+    std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+    std::fs::remove_file(dir.join("turned")).unwrap();
+    std::os::unix::fs::symlink("a.txt", dir.join("turned")).unwrap();
+    let to = commit_all(&dir, "second", "test").unwrap().unwrap();
+    let said = |a: &str, b: &str| -> Vec<(String, bool, bool)> {
+        let all = files_between(&dir, a, b).unwrap();
+        all.into_iter().map(|c| (c.path, c.gone, c.link)).collect()
+    };
+    let of = |path: &str, gone, link| (path.to_string(), gone, link);
+    assert_eq!(
+        said(&from, &to),
+        [
+            of("a.txt", false, false),
+            of("deep/new name.txt", false, false),
+            of("old name.txt", true, false),
+            of("turned", false, true)
+        ]
+    );
+    assert!(said(&to, &from).contains(&of("deep/new name.txt", true, false)));
+    assert!(said(&to, &to).is_empty());
+    assert!(files_between(&dir, &"0".repeat(from.len()), &to).is_err());
+}

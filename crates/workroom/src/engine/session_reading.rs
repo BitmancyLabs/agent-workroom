@@ -239,14 +239,13 @@ impl Engine {
         let state = args["state"].as_str().unwrap_or("all");
         let limit = number(args, "limit", 30, MAX_LISTED);
         let projects: HashMap<i64, String> = self
-            .db(|c| db::rows(c, "SELECT id, name, path FROM projects", []))?
+            .db(project_folder::all)?
             .into_iter()
             .map(|p| {
                 let name = p["name"]
                     .as_str()
                     .filter(|n| !n.is_empty())
-                    .or(p["path"].as_str())
-                    .unwrap_or("");
+                    .unwrap_or(p.folder());
                 let short = name.rsplit('/').next().unwrap_or(name).to_string();
                 (p["id"].as_i64().unwrap_or(0), short)
             })

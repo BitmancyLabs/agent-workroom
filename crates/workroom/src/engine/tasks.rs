@@ -24,7 +24,7 @@ impl Engine {
             crate::settings::Settings::load(),
         ) {
             let agent = self.agent_for(&real.to_string_lossy());
-            checks.extend(crate::doctor::sandbox_tools_checks(
+            checks.extend(crate::settings_checks::sandbox_tools_checks(
                 &settings,
                 &agent,
                 &home,
@@ -59,8 +59,7 @@ impl Engine {
             );
         }
         let shown = real.to_string_lossy().into_owned();
-        let already =
-            self.db(|c| db::one(c, "SELECT id FROM projects WHERE path = ?1", params![shown]))?;
+        let already = self.db(|c| project_folder::at(c, &shown))?;
         let mut out = crate::checks::list_json(&checks);
         out["path"] = json!(shown);
         out["name"] = json!(real
@@ -141,17 +140,19 @@ impl Engine {
                 .unwrap_or_else(|| "project".into()),
         };
         let shown = real.to_string_lossy().into_owned();
-        let exists =
-            self.db(|c| db::one(c, "SELECT id FROM projects WHERE path = ?1", params![shown]))?;
+        let exists = self.db(|c| project_folder::at(c, &shown))?;
         if exists.is_some() {
             return Err(no(409, "that folder is already a project here"));
         }
         let id = self.db(|c| {
-            db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts, history) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![name, shown, repo.branch, now(), history],
-            )
+            let new = project_folder::New {
+                name: &name,
+                folder: &shown,
+                base_branch: &repo.branch,
+                history: &history,
+                kind: "",
+            };
+            project_folder::add(c, &new)
         })?;
         self.happened(
             "person",
@@ -225,7 +226,7 @@ impl Engine {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let of = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_string();
-        let (wt, base) = (of(&task, "worktree"), of(&project, "base_branch"));
+        let (wt, base) = (of(&task, "worktree"), project.base_branch().to_string());
         self.save_kept(&project, &format!("task {task_id} started"))?;
         let Some(tip) = worktree::start_over_at_base(Path::new(&wt), &of(&task, "base_sha"), &base)
             .map_err(|e| no(409, e))?
@@ -300,7 +301,7 @@ impl Engine {
             return Ok(self.author_session(task_id)?["id"].as_i64().unwrap_or(0));
         }
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let repo = Path::new(project["path"].as_str().unwrap_or(""));
+        let repo = Path::new(project.folder());
         let stem = format!(
             "workroom/t{task_id}-{}",
             slug(task["title"].as_str().unwrap_or(""))
@@ -319,7 +320,7 @@ impl Engine {
             .find(|b| !worktree::branch_exists(repo, b))
             .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
         let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let base = project.base_branch();
         // With base.check_remote = "update", the base is brought up to date with its remote branch first.
         let first = self.base_up_first(task_id, &project, base_remote::Look::Start);
         // A plain folder: the task starts from the person's newest files.
@@ -492,7 +493,7 @@ impl Engine {
             }
             let files = worktree::unmerged(wt).unwrap_or_default();
             return Err(combine_first(
-                project["base_branch"].as_str().unwrap_or(""),
+                project.base_branch(),
                 &files,
                 true,
                 &self.who_changed_words(&task, &project, &files),
@@ -521,7 +522,7 @@ impl Engine {
         let one_at_a_time = self.starting.of(task_id);
         let (task, project) = self.ready_to_finish(task_id, seen)?;
         let head = seen.to_string();
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let base = project.base_branch();
         // `versions::finished_task` reads the task's number back from it.
         let message = format!(
             "Merge task T{task_id}: {} (Workroom)",
@@ -529,7 +530,7 @@ impl Engine {
         );
         // A plain folder: what the person changed since the last save is saved first, so the merge keeps it.
         self.save_kept(&project, &format!("task {task_id}'s work was kept"))?;
-        let folder = Path::new(project["path"].as_str().unwrap_or(""));
+        let folder = Path::new(project.folder());
         let plain = kept::is_kept(&project);
         if !plain && choices.is_some_and(|c| !c.is_null()) {
             return Err(no(
@@ -598,11 +599,8 @@ impl Engine {
         again: Option<i64>,
     ) -> R<Value> {
         let task_id = task["id"].as_i64().unwrap_or(0);
-        let (branch, base) = (
-            task["branch"].as_str().unwrap_or(""),
-            project["base_branch"].as_str().unwrap_or(""),
-        );
-        let folder = Path::new(project["path"].as_str().unwrap_or(""));
+        let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
+        let folder = Path::new(project.folder());
         let plain = kept::is_kept(project);
         if !plain {
             // The base holds the task as one commit; its turns stay readable in Workroom, never on a branch.
@@ -697,8 +695,8 @@ impl Engine {
 
     /// Merge a task's commit into the base branch of a repository of the person's own.
     fn merge_repo(&self, task: &Value, project: &Value, head: &str, message: &str) -> R<String> {
-        let repo = Path::new(project["path"].as_str().unwrap_or(""));
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let repo = Path::new(project.folder());
+        let base = project.base_branch();
         let was = task["base_sha"].as_str().unwrap_or("");
         worktree::merge(repo, base, was, head, message).map_err(|e| match e {
             worktree::NotMerged::Clash(files) => combine_first(
@@ -781,10 +779,7 @@ impl Engine {
             // Asked for now, it no longer waits.
             self.update_waits_no_more(task_id);
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-            let (branch, base) = (
-                task["branch"].as_str().unwrap_or(""),
-                project["base_branch"].as_str().unwrap_or(""),
-            );
+            let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
             let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
             if worktree::merge_head(wt).is_some() {
                 // The last update waits for its author: it is asked again, on what is left.
@@ -820,8 +815,7 @@ impl Engine {
                 // A plain folder: the person's newest files are what the task is brought up to.
                 self.save_kept(&project, &format!("task {task_id} was brought up to date"))?;
                 let base_tip =
-                    worktree::head_of(Path::new(project["path"].as_str().unwrap_or("")), base)
-                        .map_err(|e| no(409, e))?;
+                    worktree::head_of(Path::new(project.folder()), base).map_err(|e| no(409, e))?;
                 let message = format!("Merge {base} into {branch} (Workroom)");
                 // Files a command of the person's writes, which both sides changed: written again from the two
                 // together, with no turn of the agent's where nothing else clashes (`made.rs`).
@@ -839,8 +833,7 @@ impl Engine {
                 }
                 // The base may have moved while the command ran.
                 let mut base_tip =
-                    worktree::head_of(Path::new(project["path"].as_str().unwrap_or("")), base)
-                        .map_err(|e| no(409, e))?;
+                    worktree::head_of(Path::new(project.folder()), base).map_err(|e| no(409, e))?;
                 let mut wrote = None;
                 let outcome = match &made {
                     made::AtUpdate::Wrote(sha, tip, note) => {
@@ -1072,8 +1065,8 @@ impl Engine {
             ));
         }
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
-        let base = project["base_branch"].as_str().unwrap_or("").to_string();
+        let repo = PathBuf::from(project.folder());
+        let base = project.base_branch().to_string();
         // A plain folder: a reopened task starts again from the person's newest files.
         self.save_kept(&project, &format!("task {task_id} was reopened"))?;
         let wt = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
@@ -1238,7 +1231,7 @@ impl Engine {
                 // What Workroom brought back and could not commit is kept on the branch.
                 let _ = self.commit_rest(task_id, 0, wt, "work not yet committed, at discard");
             }
-            self.remove_worktree(Path::new(project["path"].as_str().unwrap_or("")), wt)
+            self.remove_worktree(Path::new(project.folder()), wt)
                 .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
             removed = true;
         }
