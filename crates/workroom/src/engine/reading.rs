@@ -48,8 +48,8 @@ struct BesideTasks {
 }
 
 impl StateRows {
-    /// Every row of the state, in one call of `Engine::db`: it holds the database's lock throughout, so no other
-    /// thread of this program writes between two of these queries.
+    /// Every row of the state, in one call of `Engine::db`: nothing another thread writes comes between two of these
+    /// queries (`page_reads.rs` reads as of one moment; the connection for everything is held throughout).
     fn read(c: &Connection) -> Result<StateRows, String> {
         let projects = db::rows(c, "SELECT * FROM projects ORDER BY id", [])?;
         let tasks = db::rows(

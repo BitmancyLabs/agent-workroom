@@ -281,18 +281,12 @@ impl Engine {
                     params![carry, project_id],
                 )
             })?;
-            self.rec(
+            self.happened(
                 "person",
                 "project.check_carry",
                 &format!("project/{project_id}"),
                 json!({"project": project_id, "carry": carry}),
-            )
-            .map_err(|e| {
-                no(
-                    500,
-                    format!("the change could not be written to the record: {e}"),
-                )
-            })?;
+            );
             // What an earlier check carried in stays in a task's check copy as ignored files: start those afresh.
             let tasks = self.db(|c| {
                 db::rows(

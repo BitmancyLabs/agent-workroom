@@ -128,14 +128,12 @@ impl Engine {
         let upstream = up.short();
         if let Err(why) = worktree::fetch_upstream(repo, &up, FETCH_TIMEOUT) {
             // Quiet: offline, a sign-in that needs a question, a remote moved away. The work goes on as before.
-            if let Err(e) = self.rec(
+            self.happened(
                 "workroom",
                 "task.base_fetch_failed",
                 &subject(task_id),
                 json!({"base": base, "upstream": upstream, "why": clip(&why, 500)}),
-            ) {
-                eprintln!("workroom: NOT RECORDED (task.base_fetch_failed): {e}");
-            }
+            );
             return;
         }
         let behind = match worktree::behind_upstream(repo, base, &up) {
@@ -179,14 +177,12 @@ impl Engine {
         let upstream = up.short();
         let project_id = project["id"].as_i64().unwrap_or(0);
         if let Err(why) = worktree::fetch_upstream(repo, &up, FETCH_TIMEOUT) {
-            if let Err(e) = self.rec(
+            self.happened(
                 "workroom",
                 "task.base_fetch_failed",
                 &subject(task_id),
                 json!({"base": base, "upstream": upstream, "why": clip(&why, 500)}),
-            ) {
-                eprintln!("workroom: NOT RECORDED (task.base_fetch_failed): {e}");
-            }
+            );
             // Quiet, as the look is: the work goes on from the base as it is.
             return Some(Value::Null);
         }
@@ -259,9 +255,7 @@ impl Engine {
         } else {
             format!("project/{project_id}")
         };
-        if let Err(e) = self.rec(actor, action, &subject, what) {
-            eprintln!("workroom: NOT RECORDED ({action}): {e}");
-        }
+        self.happened(actor, action, &subject, what);
     }
 
     /// The base and its remote branch changed the same lines: what the person is told, and what the page needs to ask

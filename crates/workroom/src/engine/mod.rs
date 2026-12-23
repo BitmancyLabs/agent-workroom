@@ -24,7 +24,6 @@ use fence::bwrap::Scope;
 use fence::session::{Outcome, Session, Start};
 use fence::Backend;
 use ledger::json::{Map as LMap, Value as LValue};
-use ledger::{NewEntry, Record};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use store::Store;
@@ -33,7 +32,9 @@ use crate::clock::minutes_waited;
 pub use crate::clock::now;
 use crate::db;
 use crate::folders::PROJECT_NOTE_FILES;
+use crate::page_reads::{self, Reads};
 use crate::record_entry::to_ledger;
+use crate::recorder::{Entry, Recorder, Waits};
 use crate::rows;
 use crate::task_state::TaskState;
 pub use crate::words::{clip, clip_ends};
@@ -809,14 +810,16 @@ struct TurnEnd {
 ///   waits for it.
 /// - `room` is taken under `starting` or alone, and may acquire `flowing`, `bringing`, and the leaf locks.
 /// - `hub`, `offers`, and `awaiting` may call `self.db(...)` while held (`emit`, `keep_offer`,
-///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
+///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock, and so is the lock in `reads`, taken instead of it.
+/// - `offers` may acquire `offered`, a leaf like those below, which is let go before anything is written.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
 /// - `seeding`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
-/// - `db`, `record`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
+/// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
 ///   `backup_next`, `restarting`, `tidied`, and the marks in `starting` are leaf locks.
+/// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
-///   `db`, `record` and `agents`: any read may be the first to see a changed settings file, and in its caller's stack
+///   `db`, the recorder's and `agents`: any read may be the first to see a changed settings file, and in its caller's stack
 ///   it takes these three only, one after the other. Nothing that takes another lock may be added to it.
 /// - What a changed file sets off for the tasks (`settle_programs`) acquires `room`, `hub`, the marks in `starting` and
 ///   leaf locks. So it is called with no lock held but `starting`; a read of the agents leaves it to a thread that
@@ -825,7 +828,10 @@ pub struct Engine {
     pub home: PathBuf,
     pub cfg: Config,
     db: Mutex<Connection>,
-    record: Mutex<(Record, Store)>,
+    /// The connection the page's main answers are read on (`page_reads.rs`).
+    reads: Reads,
+    /// The record, and the steps that wait to go into it.
+    recorder: Arc<Recorder>,
     hub: Mutex<Vec<SyncSender<(i64, String)>>>,
     live: Mutex<HashMap<i64, Arc<Live>>>,
     /// The tasks whose turn the last stop cut and whose work is still being brought back (`recover.rs`).
@@ -866,6 +872,8 @@ pub struct Engine {
     seeding: Mutex<()>,
     /// What each agent said it offers, at Workroom's start or in a turn, by the agent's name, program and words, as
     /// the `agent_offers` table keeps it (see `probe`).
+    offered: Mutex<probe::Offered>,
+    /// Held while one of them changes, until the table has it.
     offers: Mutex<probe::Offers>,
     /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
     /// now could not be used, when it could not (the agents before it stay).
@@ -999,8 +1007,9 @@ impl Engine {
             (Some(a), Some(b)) => Some(format!("{a} {b}")),
             (a, b) => a.or(b),
         };
+        let reads = Reads::open(&crate::paths::db_file(&home))?;
         let store = Store::open(&crate::paths::db_file(&home))?;
-        let record = Record::new(crate::paths::record_file(&home));
+        let recorder = Recorder::open(crate::paths::record_file(&home), store, Waits::default())?;
         let agents = (
             Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
             Arc::new(agents_now),
@@ -1010,7 +1019,8 @@ impl Engine {
             home,
             cfg,
             db: Mutex::new(conn),
-            record: Mutex::new((record, store)),
+            reads,
+            recorder: Arc::new(recorder),
             hub: Mutex::new(Vec::new()),
             live: Mutex::new(HashMap::new()),
             bringing: Mutex::new(HashMap::new()),
@@ -1029,6 +1039,7 @@ impl Engine {
             keeping: Mutex::new(()),
             following: Mutex::new(HashMap::new()),
             seeding: Mutex::new(()),
+            offered: Mutex::default(),
             offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),
@@ -1047,6 +1058,12 @@ impl Engine {
             lead_settling: Mutex::new(HashSet::new()),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
+        let me = Arc::downgrade(&engine);
+        engine.recorder.when_changed(move || {
+            if let Some(engine) = me.upgrade() {
+                engine.emit_passing(0, "record_waiting", engine.record_waiting());
+            }
+        });
         engine.rec(
             "workroom",
             "workroom.start",
@@ -1095,7 +1112,11 @@ impl Engine {
     // ------------------------------------------------------------------ small helpers
 
     fn db<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> R<T> {
-        f(&lock(&self.db)).map_err(|e| no(500, e))
+        match self.reads.take(f) {
+            Ok(read) => read,
+            Err(f) => f(&lock(&self.db)),
+        }
+        .map_err(|e| no(500, e))
     }
 
     fn row(&self, table: &str, id: i64) -> R<Value> {
@@ -1224,7 +1245,8 @@ impl Engine {
         rx
     }
 
-    /// Append one entry to the record. A failure is the caller's to show: nothing counts as recorded then.
+    /// Write a step to the record before it happens. An error means that it is not there: the caller refuses, and the
+    /// step does not happen. For one that has happened already, [`Engine::happened`].
     pub fn rec(
         &self,
         actor: &str,
@@ -1232,69 +1254,52 @@ impl Engine {
         subject: &str,
         detail: Value,
     ) -> Result<(), String> {
-        let detail: LMap = match to_ledger(&detail) {
-            LValue::Object(m) => m,
-            _ => LMap::new(),
-        };
-        self.rec_map(actor, action, subject, detail).map(|_| ())
+        self.recorder
+            .ask(self.entry(actor, action, subject, detail))
+            .map(|_| ())
     }
 
-    /// The same, with a detail already in the record's own form; gives the new entry's number.
-    pub fn rec_map(
-        &self,
-        actor: &str,
-        action: &str,
-        subject: &str,
-        detail: LMap,
-    ) -> Result<u64, String> {
+    /// Write a step that has happened to the record. It is never lost: while the record cannot take it, it is kept
+    /// beside it and goes in as soon as it can (`recorder.rs`).
+    pub(crate) fn happened(&self, actor: &str, action: &str, subject: &str, detail: Value) {
+        self.recorder
+            .happened(self.entry(actor, action, subject, detail));
+    }
+
+    /// A step as the record keeps it: no key in its detail, and who set it off and which organization it is in.
+    fn entry(&self, actor: &str, action: &str, subject: &str, detail: Value) -> Entry {
         debug_assert!(
             crate::record_actions::find(action).is_some(),
             "{action} is not in the list of the record's actions (record_actions.rs)"
         );
-        // An entry about a task or a project says which organization it happened in, unless its writer said so.
-        let mut detail = detail;
+        let mut detail: LMap = match to_ledger(&detail) {
+            LValue::Object(m) => m,
+            _ => LMap::new(),
+        };
         // An entry written while a workflow's list of actions runs says who or what set that run off.
         if !detail.contains_key("principal") {
             if let Some(principal) = actions::acting_for() {
                 detail.insert("principal".into(), LValue::Str(principal));
             }
         }
+        // An entry about a task or a project says which organization it happened in, unless its writer said so.
         if !detail.contains_key("org") {
-            if let Some(org) = self.org_of_subject(subject, &detail) {
+            // Read beside whatever waits to write: a step that happened is kept at once, not after them.
+            if let Some(org) = page_reads::reading(|| self.org_of_subject(subject, &detail)) {
                 detail.insert("org".into(), LValue::Str(org));
             }
         }
-        let mut guard = lock(&self.record);
-        let (record, store) = &mut *guard;
-        record
-            .append(
-                NewEntry {
-                    org: "local",
-                    actor,
-                    action,
-                    subject,
-                    detail,
-                },
-                store,
-            )
-            .and_then(|m| match m.get("seq") {
-                Some(LValue::Int(n)) => n
-                    .parse()
-                    .map_err(|_| "the new entry's number is not a number".into()),
-                _ => Err("the new entry has no number".into()),
-            })
+        Entry {
+            actor: actor.into(),
+            action: action.into(),
+            subject: subject.into(),
+            detail,
+        }
     }
 
-    /// Record a step of a running session. Where the record cannot be written the page is told, loudly.
+    /// Record a step of a running session, which has happened.
     fn note(&self, task_id: i64, actor: &str, action: &str, detail: Value) {
-        if let Err(e) = self.rec(actor, action, &subject(task_id), detail) {
-            eprintln!("workroom: NOT RECORDED ({action}): {e}");
-            self.tell_failed(
-                task_id,
-                0,
-                &format!("This step could not be written to the record ({action}): {e}"),
-            );
-        }
+        self.happened(actor, action, &subject(task_id), detail);
     }
 
     fn frame(&self, ctx: &TurnCtx, dir: &str, body: &str) {

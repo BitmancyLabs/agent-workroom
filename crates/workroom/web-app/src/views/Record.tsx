@@ -4,7 +4,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useAppState } from "../lib/appState";
-import { actionWords, detailWords, useRecordActions, whoWords } from "../lib/recordWords";
+import { actionWords, detailWords, happenedAt, lateWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { showConsent, useConsent } from "../lib/consent";
 import { CHOICE_WORDS, RULE_WORDS, useSettingWords } from "../lib/settingWords";
 import { ConsentBody } from "./Consent";
@@ -14,9 +14,10 @@ import { clockTime } from "../lib/time";
 
 export function VerifyBanner({ ver, id }: { ver: any; id: string }) {
   return (
-    <div className={`banner ${ver.ok ? "ok" : "bad"}`} id={id}>
+    <div className={`banner ${!ver.ok || ver.waiting?.only_in_memory ? "bad" : ver.waiting ? "info" : "ok"}`} id={id}>
       {ver.ok ? `The record checks out: ${ver.entries} entries, each chained to the one before, all ${ver.anchored} matched against the second copy.`
         : `The record does NOT check out: ${(ver.problems ?? []).map((p: any) => p.problem).join("; ")}`}
+      {ver.waiting ? <div className="rec-waiting">{ver.waiting.words}</div> : null}
       <div className="small mono wrap-anywhere">{ver.command ?? ""}</div>
     </div>
   );
@@ -35,10 +36,10 @@ export function RecordTable({ entries }: { entries: any[] }) {
         const words = local(actionWords(e));
         return (
           <tr key={e.seq} data-action={e.action}>
-            <td className="r-seq">{e.seq}</td><td className="r-when">{clockTime(e.ts)}</td><td className="r-who">{whoWords(e)}</td>
+            <td className="r-seq">{e.seq}</td><td className="r-when">{clockTime(happenedAt(e))}{e.detail?.late ? <div className="dim small">written down later</div> : null}</td><td className="r-who">{whoWords(e)}</td>
             <td className="detail r-what"><details>
               <summary>{words.charAt(0).toUpperCase() + words.slice(1)}{task ? <span className="dim">{` · ${titleOf(task)}`}</span> : null}</summary>
-              <div className="r-raw"><div><span className="dim">entry </span>{e.action}{e.subject ? <span className="dim">{` · ${e.subject}`}</span> : null}</div>{detailWords(e.detail)}</div>
+              <div className="r-raw"><div><span className="dim">entry </span>{e.action}{e.subject ? <span className="dim">{` · ${e.subject}`}</span> : null}</div>{lateWords(e)}{detailWords(e.detail)}</div>
             </details></td>
           </tr>
         );

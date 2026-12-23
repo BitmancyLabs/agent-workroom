@@ -69,13 +69,12 @@ impl Engine {
                 )
             })?;
         if let Some(commit) = saved {
-            self.rec(
+            self.happened(
                 "workroom",
                 "folder.save",
                 &format!("project/{}", project["id"].as_i64().unwrap_or(0)),
                 json!({"path": dir.to_string_lossy(), "commit": commit, "before": why}),
-            )
-            .map_err(|e| no(500, e))?;
+            );
         }
         Ok(())
     }
@@ -141,7 +140,7 @@ impl Engine {
                 params![task_id],
             )
         })?;
-        let recorded = self.rec(
+        self.happened(
             "person",
             "task.unkeep",
             &subject(task_id),
@@ -167,12 +166,6 @@ impl Engine {
             )
         };
         self.set_task(task_id, state, note);
-        recorded.map_err(|e| {
-            no(
-                500,
-                format!("undone, but the record could not be written: {e}"),
-            )
-        })?;
         Ok(json!({"ok": true, "commit": undone, "copy_back": copy.is_ok()}))
     }
 }

@@ -21,15 +21,17 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
 import { chooseOrg, useOrg } from "../lib/org";
+import { queryClient } from "../lib/query";
 import { go, place, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
-import { stageOf, waitsOnYou } from "../lib/words";
+import { plural, stageOf, waitsOnYou } from "../lib/words";
 import { clockTime } from "../lib/time";
 import { SIDE_KEY, SIDE_KEYS_WORDS, useKeptOpen } from "../lib/panels";
 import { live, type LiveStatus } from "../live";
 import { TaskView } from "../task/TaskView";
 import { StatePill } from "../task/pills";
 import { BellPhone, BellRow } from "./Bell";
+import { NotWritten } from "./NotWritten";
 import { Restarting } from "./Restarting";
 import { Updated } from "./Updated";
 import { openNews, WhatsNew } from "./WhatsNew";
@@ -91,7 +93,11 @@ export function Shell() {
   useNoticeWaiting(st, openId);
 
   // The record is checked again a few seconds after a step that writes to it.
-  useEffect(() => live.listen({ event: (e) => { if (["state", "ask", "answer", "check"].includes(e.kind)) recordSoon(); } }), []);
+  useEffect(() => live.listen({ event: (e) => {
+    // Steps wait to be written down, or no longer: the Record page, if it is open, shows it too.
+    if (e.kind === "record_waiting") { void checkRecord(); void queryClient.invalidateQueries({ queryKey: ["record-all"] }); }
+    else if (["state", "ask", "answer", "check"].includes(e.kind)) recordSoon();
+  } }), []);
   useEffect(() => { if (isReady && route.view === "task") reloadSoon(); }, [isReady, route]);
   useEffect(() => { if (want && !(route.view === "task" && route.task === want.id)) dropWant(); }, [route]);
 
@@ -139,6 +145,7 @@ export function Shell() {
         <Top st={st} projectName={projectName} />
         <Updated now={st?.page_build} />
         <Restarting now={st?.restart} />
+        <NotWritten />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
         <main id="main" className={cn(isReady && (route.view === "task" || (phone && teamRoom)) && "full", isReady && !phone && teamRoom && "room")}>
           <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && <Overview el={overview} />}</section>
@@ -262,6 +269,9 @@ function WallButton({ st }: { st: any }) { // eslint-disable-line @typescript-es
 export function recordWords(q: ReturnType<typeof useVerified>) {
   if (q.isError) return { ok: false, words: "Record cannot be read" };
   if (!q.data) return { ok: null, words: "Record" };
+  const waiting = q.data.waiting;
+  if (q.data.ok && waiting) return waiting.only_in_memory ? { ok: false, words: "Steps are not being written down" }
+    : { ok: null, words: `${plural(waiting.steps, "step")} still to be written down` };
   return { ok: q.data.ok, words: q.data.ok ? "Record verified" : "Record does not check out" };
 }
 function RecordButton() {
@@ -278,6 +288,7 @@ function RecordButton() {
         <p className="text-muted-foreground">{q.isError ? `It cannot be read: ${(q.error as Error).message}` : !v ? "Not checked yet."
           : v.ok ? `${v.entries} entries, each chained to the one before${v.anchored ? `, all ${v.anchored} matched against the second copy` : ""}. It checks out.`
           : `It does NOT check out: ${(v.problems ?? []).map((p) => p.problem).join("; ")}`}</p>
+        {v?.waiting ? <p className="rec-waiting mt-2">{v.waiting.words}</p> : null}
         {v?.checked_ts ? <p className="mt-1 font-mono text-xs text-muted-foreground">{`Last checked ${clockTime(v.checked_ts)}.`}</p> : null}
         <div className="mt-3 flex flex-wrap justify-end gap-2">
           <Button variant="outline" className="rec-check" onClick={() => void checkRecord(true)}>Check it all again</Button>
