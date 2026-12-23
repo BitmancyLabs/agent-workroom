@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 target/
+.quick-build/
 .scratch/
 dist/
 node_modules/

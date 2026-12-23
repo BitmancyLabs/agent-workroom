@@ -419,6 +419,23 @@ class Times(unittest.TestCase):
         self.write("crates/a/src/lib.rs", "two")
         self.assertFalse(qc.Stamps(self.kept, self.root).only_page())
 
+    def test_a_build_made_ahead_is_the_one_the_next_quick_check_goes_on_from(self):
+        builds = qc.Folder(self.root / qc.BUILT)
+        with unittest.mock.patch.object(qc, "BUILD_AGAIN", "false"):
+            self.assertNotEqual(qc.build_ahead(self.root), 0)
+        self.assertEqual(builds.read("stamps.json", None), None, "one that failed says of no file that it is built")
+        # It builds where a quick check builds, and what it says of the files is what the quick check reads.
+        with unittest.mock.patch.object(qc, "BUILD_AGAIN", "mkdir -p .quick-build/target"):
+            self.assertEqual(qc.build_ahead(self.root), 0)
+        self.assertTrue((builds.dir / "target").is_dir())
+        built = self.at("crates/a/src/lib.rs")
+        self.write("crates/workroom/web/ui.js", "two")
+        os.utime(self.root / "crates/a/src/lib.rs")
+        stamps = qc.Stamps(builds, self.root)
+        self.assertEqual(stamps.changed, ["crates/workroom/web/ui.js"])
+        stamps.set(False)
+        self.assertEqual(self.at("crates/a/src/lib.rs"), built)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -87,4 +87,6 @@ happens and the command that runs that one test again, a changed file it has no 
 before the change edits, also those inside a Rust source file. Each test it picked ends as fine, failed or not run; when
 one did not run, it is named with why and the script ends with 2. Set it as `python3
 scripts/quick_check.py`, with a check that may use sandboxes of its own and this machine's browsers. In a clone it can
-be run by hand; it then looks at what changed since `main`, and `--pick` says what it would run.
+be run by hand; it then looks at what changed since `main`, and `--pick` says what it would run. In a task it builds in
+`.quick-build/` at the top of the work, which Workroom keeps between the task's runs; with `--build` it only fills that
+folder, for a [build made ready](ready-build.md).

@@ -15,7 +15,11 @@ What is kept saves time and decides nothing: the tests of a change can write the
 The agent cannot open that folder, so no file in it is named to it. By hand the script asks git what changed since
 `main`, keeps what is its own in target/quick-check, and names the files there.
 
-usage: quick_check.py [--pick]     --pick says what it would run, and runs nothing
+What it builds is in .quick-build at the top of the work, which Workroom keeps between a task's runs as it does every
+folder there that git ignores. `--build` fills that folder and does no more: set as the project's command to build ahead
+(docs/ready-build.md), it has a new task's first quick check build only what the task changed.
+
+usage: quick_check.py [--pick | --build]     --pick says what it would run, and runs nothing
 exit 0 = nothing failed in what it ran, 1 = something failed or does not build, 2 = not all it picked could run
 """
 import collections, fnmatch, functools, hashlib, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, threading, time
@@ -218,21 +222,11 @@ def in_order(tests, seconds, failed, unfinished):
 
 # What it keeps from run to run.
 
-class Kept:
-    """The folder kept between runs, and what the last ones found: which tests failed, which it was stopped before,
-    and how long each took on this machine."""
+class Folder:
+    """A folder kept between runs, with small files of JSON in it."""
 
-    def __init__(self, folder, only_read=False, by_hand=False):
-        self.dir, self.by_hand, self.room = pathlib.Path(folder), by_hand, DETAILS
-        self.said = self.dir / "output"
-        if not only_read:
-            shutil.rmtree(self.said, ignore_errors=True)
-            self.said.mkdir(parents=True)
-        self.state = self.read("state.json", {})
-        for name, empty in (("failed", {}), ("unfinished", []), ("seconds", {})):
-            self.state.setdefault(name, empty)
-        self.known = {f"flow:{part}": seconds for part, (_, seconds) in flow_parts(ROOT / TESTS)[0].items()}
-        self.known.update({test: seconds_of(path) for test, path in test_files(ROOT).items() if test.startswith("page:")})
+    def __init__(self, folder):
+        self.dir = pathlib.Path(folder)
 
     def read(self, name, otherwise):
         try:
@@ -244,6 +238,24 @@ class Kept:
         new = self.dir / f"{name}.new"
         new.write_text(json.dumps(value))
         new.replace(self.dir / name)
+
+
+class Kept(Folder):
+    """What the last runs found: which tests failed, which it was stopped before, and how long each took on this
+    machine."""
+
+    def __init__(self, folder, only_read=False, by_hand=False):
+        super().__init__(folder)
+        self.by_hand, self.room = by_hand, DETAILS
+        self.said = self.dir / "output"
+        if not only_read:
+            shutil.rmtree(self.said, ignore_errors=True)
+            self.said.mkdir(parents=True)
+        self.state = self.read("state.json", {})
+        for name, empty in (("failed", {}), ("unfinished", []), ("seconds", {})):
+            self.state.setdefault(name, empty)
+        self.known = {f"flow:{part}": seconds for part, (_, seconds) in flow_parts(ROOT / TESTS)[0].items()}
+        self.known.update({test: seconds_of(path) for test, path in test_files(ROOT).items() if test.startswith("page:")})
 
     def seconds(self, test):
         return self.state["seconds"].get(test, self.known.get(test, UNLISTED))
@@ -302,7 +314,7 @@ def digest(data):
 class Stamps:
     """The times of the files as the last build saw them. Cargo goes by a file's time, and each run gets a new copy of
     the work, so a file that is as it was is given the time it had, and one that changed the time of now. Only in a copy
-    that is thrown away afterwards."""
+    that is thrown away afterwards. They are kept beside what was built."""
 
     def __init__(self, kept, root=ROOT):
         self.kept, self.root, self.old = kept, root, kept.read("stamps.json", {})
@@ -366,7 +378,7 @@ class Build:
     def build(self):
         missing = set(self.PROGRAMS)
         with open(self.out, "w") as out, open(self.out, errors="replace") as said:
-            p = subprocess.Popen(["cargo", "test", "--no-run", "--offline", "--locked", "--workspace", "--message-format", "json"],
+            p = subprocess.Popen([*BUILD_AGAIN.split(), "--message-format", "json"],
                                  cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=out, **TEXT)
             rendered = []
             for line in p.stdout:
@@ -403,9 +415,27 @@ class Build:
         return said.get("rendered") or ""
 
 
+# What is built is in here (`target`), with its files' times: at the top of the work, where Workroom keeps it.
+BUILT = ".quick-build"
 BUILD = "cargo build --offline --locked --workspace"
 BUILD_AGAIN = "cargo test --no-run --offline --locked --workspace"
 PAGE_AGAIN = f"cd {APP} && npm run build"
+
+
+def build_env(target):
+    return {**os.environ, "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_TARGET_DIR": str(target)}
+
+
+def build_ahead(root=ROOT):
+    """Build all a quick check builds, in the folder it builds in, and run nothing. The exit code."""
+    builds = Folder(root / BUILT)
+    builds.dir.mkdir(exist_ok=True)
+    stamps = Stamps(builds, root)
+    stamps.set(False)
+    code = subprocess.run(BUILD_AGAIN.split(), cwd=root, env=build_env(builds.dir / "target"), stdin=subprocess.DEVNULL).returncode
+    if code == 0:
+        stamps.built()
+    return code
 
 
 def say_errors(what, errors, out, kept, again):
@@ -772,9 +802,11 @@ def edited(changed, removed, base):
 
 
 def main(argv):
-    if argv not in ([], ["--pick"]):
+    if argv not in ([], ["--pick"], ["--build"]):
         print(__doc__.strip(), file=sys.stderr)
         return 2
+    if argv == ["--build"]:
+        return build_ahead()
     given = "WORKROOM_CHANGED_FILES" in os.environ
     if given:
         listed = lambda name: [os.fsdecode(n) for n in pathlib.Path(os.environ[name]).read_bytes().split(b"\0") if n]
@@ -826,7 +858,11 @@ def main(argv):
         say(f"no test was run: nothing here can test what this change holds ({', '.join([*changed, *removed][:5])}{' and more' if len(changed) + len(removed) > 5 else ''})")
         return 0
 
-    env = {**os.environ, "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_TARGET_DIR": str(kept.dir / "target"), "PYTHONUNBUFFERED": "1"}
+    builds = Folder(ROOT / BUILT) if given else kept
+    builds.dir.mkdir(exist_ok=True)
+    if given:
+        shutil.rmtree(kept.dir / "target", ignore_errors=True)  # where it built before: some GB in a task begun then
+    env = {**build_env(builds.dir / "target"), "PYTHONUNBUFFERED": "1"}
     bad = [f"{name}: {because}" for name, because in got.lost.items()]
     for line in bad:
         say(f"FAILED {line}")
@@ -863,7 +899,7 @@ def main(argv):
     if programs or unit:
         served = False
         if given:
-            stamps = Stamps(kept)
+            stamps = Stamps(builds)
             # The page alone changed: the program is left as it is and reads the page from the work. One test changes the
             # page inside the program, so it needs the program built.
             served = stamps.only_page() and bool(stamps.changed) and "page:updated" not in order
@@ -882,7 +918,7 @@ def main(argv):
             return finish(kept, order, dict.fromkeys(order, "stopped"), {}, ["it does not build"], why)
         else:
             say("the programs build" + (" (nothing but the page changed, so they were not built again)" if served else ""))
-    program = str(kept.dir / "target/debug/workroom")
+    program = str(builds.dir / "target/debug/workroom")
 
     def commands(test):
         if test in unit and not build.good:
