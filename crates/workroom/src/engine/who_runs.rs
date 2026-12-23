@@ -21,9 +21,10 @@ use super::*;
 
 /// What of an item's row says which agent runs it and how: what a step of its workflow puts on it, and what
 /// `own_agent` keeps of the agent the item was made to run as.
-pub(super) const WHO: [&str; 10] = [
+pub(super) const WHO: [&str; 11] = [
     "kind",
     "named_agent",
+    "agent_file",
     "agent_name",
     "agent_notes",
     "agent_tools",
@@ -114,6 +115,17 @@ fn changed(row: &Value, who: &Who) -> Vec<(&'static str, String)> {
         .filter(|(k, v)| row[**k].as_str() != Some(v.as_str()))
         .map(|(k, v)| (*k, v.clone()))
         .collect()
+}
+
+/// Forget which version of its agent's file a task runs with, where an earlier Workroom, which knows nothing of versions,
+/// took one of the turns after `after`, up to `to`: a step may have put another agent, or a newer file, on the task then.
+pub(super) fn forget_file_version(c: &Connection, after: i64, to: i64) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE tasks SET agent_file = '' WHERE agent_file != '' AND id IN \
+         (SELECT task_id FROM meter WHERE agent IS NULL AND turn_id > ?1 AND turn_id <= ?2)",
+        params![after, to],
+    )
+    .map(|_| ())
 }
 
 impl Engine {

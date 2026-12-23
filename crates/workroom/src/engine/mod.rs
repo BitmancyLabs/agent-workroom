@@ -140,6 +140,7 @@ mod task_facts;
 use task_agent::*;
 mod tasks;
 mod tidy;
+pub mod track;
 mod turn;
 mod turn_line;
 mod update_waits;
@@ -1130,6 +1131,7 @@ impl Engine {
         // Before anything else can happen to a task whose work was going into its project.
         engine.finish_after_restart();
         engine.drop_cut_making();
+        engine.start_track();
         // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
         engine.settle_programs(None);
         engine.flow_recover(None);

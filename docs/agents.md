@@ -673,7 +673,7 @@ None of this has run with two real logins: it is checked with a stand-in program
 ## The Agents page
 
 The page's Agents view shows each named agent of the open organization as a card (who it is, how it thinks, what it can
-use, how it works on its own; [below](#named-agents)), and under them each program above with whether it is installed (found on `PATH`, and what `--version`
+use, how it works on its own; [below](#named-agents)) with [how it has done](#track-record), and under them each program above with whether it is installed (found on `PATH`, and what `--version`
 says), whether it is signed in, and the command that signs it in, to run in a terminal on the machine Workroom runs on:
 
 | Program | How Workroom knows it is signed in | Sign in with |
@@ -691,6 +691,64 @@ a sign-in for 30 seconds or until its file changes, and what an account says of 
 server's `/v1/models`) for a minute, or five for how much of a plan is used, shown while it is asked
 again in the background. "Check again", on Agents and on
 Accounts, asks every program again and waits for the answers.
+
+### Track record
+
+An agent opened on the Agents page says first how it has done, over the last 30 days or in all; its card says it in one
+line ("12 finished, 2 sent back", the second being how many of its tasks came back). Work done with no named agent has
+the same record under "Work with no named agent", below the agents, one card for each login it ran as. It is not a
+grade: the kind of work moves these numbers more than the agent does, so nothing is ranked and no share is worked out.
+
+- **Tasks**: those it had a turn on, and how many of them are finished, dropped or still open. A task several agents
+  worked on counts for each. Quick chats and team chats are not tasks. With the last 30 days chosen, a task with a turn
+  of it in that time counts, whole.
+- **Sent back**, each reason by itself: a later step of the workflow returned the work (an agent, the person, or the
+  workflow by its own rule), the project's check failed on it, or the person had a finished task go on and it changed
+  something. It counts for the agent whose work it was: that of the last turn that came to its own end. A turn that was
+  stopped, cut by a restart, or refused because an account was used up counts against nobody. So does a check that fails
+  on a commit no turn left, such as the newest version brought in. A reason that cannot happen in the work (no check, no
+  workflow) is not shown.
+- **Follow-ups**: the person's later messages. They are never part of "sent back": many are new wishes. What Workroom
+  sends again itself, after a cut or a move to another login, is none.
+- **Cost**: what the programs reported, with how many turns reported nothing, and for each finished task: the cost of
+  its finished and dropped tasks, divided by the finished ones. With nothing reported it is not known, never 0.
+- The same for each program and model it ran as, and before and after the latest change of its instructions, program,
+  model, thinking level, login, tools or mode (what it may do without asking). Whom it may message is not one of them. A
+  task worked on both before and after is in neither.
+- The tasks themselves, to open: the newest 200.
+
+What is not known is said, not guessed:
+
+- The agent, its login and the version of its file are kept with each turn as the turn starts (`meter`), so a workflow's
+  step that puts another agent on the task changes nothing about earlier turns. Turns from before that have an agent
+  only where what is stored says it; the others are under "Agent not known". Each start fills in what is missing, so that
+  goes for turns taken while a person had gone back to an earlier Workroom, too. Which version of its file such a turn
+  ran with is not known. Turns from before Workroom kept a meter at all are not counted.
+- Before Workroom counted all of an agent's use, costs were too low. Each turn now says that it was counted whole; an
+  older one is taken as whole only where a stored line shows it. A task with even one other turn is in no cost but the
+  one shown apart ("Apart from these").
+- A file changed in a text editor has the date Workroom first saw the change.
+- A removed agent's record stays, under "Agents no longer here". A new agent of the same id starts with none of it. A
+  file deleted by hand and put back as it was goes on as the same agent; one that comes back saying something else is a
+  new one, once Workroom saw the first gone.
+- An agent whose file could never be read has no record yet.
+
+`GET /api/track-record` gives the same to a program. It only reads, and changes nothing an agent may do.
+
+| Query | What it asks |
+|---|---|
+| `org` | The organization; `default` without it |
+| `days` | Only tasks worked on in the last so many days; all without it |
+| `by` | `agent` (without it), `workflow` or `step`: whose short numbers are listed |
+| `agent`, with `life` | One agent's whole record. `life` tells agents of the same id apart, as the list gives it; without it, the latest |
+| `login`; `unknown=1` | The whole record of a login's work with no named agent; of the turns whose agent is not known |
+| `workflow`; with `step` | The whole record of a workflow's work, or of one of its steps |
+
+The list has `agents`, `logins`, `unknown`, `workflows` and `steps`, each row with `tasks`, `finished`, `dropped`,
+`open`, `sent_back` (tasks) and `follow_ups`. A whole record has `numbers` (`sent_back.times` with each reason, `cost`
+with `each_finished`, and `cost.earlier` for what was not counted whole), `by_model`, `tasks`, and for an agent
+`changes`. `counting: true` says that older events are still being read, as after the first start with this record, and
+that the numbers will grow.
 
 ## Organizations
 

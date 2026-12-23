@@ -83,6 +83,7 @@ row_struct! {
         lead_of: i64,
         archived_ts: i64,
         step_ts: i64,
+        agent_file: String,
     }
 }
 
