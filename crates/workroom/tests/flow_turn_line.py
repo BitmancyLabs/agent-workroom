@@ -1,6 +1,6 @@
 """The flow check's `turn_line` part, in a Workroom of its own: `flow.py WORKROOM --only turn_line` runs it alone.
 What the parts share is in flowlib.py."""
-import json, pathlib, signal, threading, time
+import http.client, json, pathlib, signal, threading, time
 from flowlib import answer_all, check, git, idle, new_repo, says, step_yaml, until, workflow_yaml, Workroom
 
 GB = 1024 * 1024  # in the kB of /proc/meminfo
@@ -275,7 +275,7 @@ def turn_line(base, others):
         restart(now=True)
         def again():
             try: return h.ok("GET", "/api/restart")["run"] != run
-            except OSError: return False
+            except (OSError, http.client.HTTPException): return False  # not up yet, or it closed in the middle of an answer
         until(again, "Workroom to have started again", 60)
         h.wait(a, running)
         until(lambda: line(held), "the held task to stand in line")

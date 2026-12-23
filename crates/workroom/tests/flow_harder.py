@@ -1117,16 +1117,16 @@ true
         p = w.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         t = w.new_task(p, "sleepfirst 60\nsay done", title="Slow", mode="accept-edits", start=True)
         w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]))
+        run = w.ok("GET", "/api/restart")["run"]
         r = w.ok("POST", "/api/restart", {"now": True})
         check(r.get("restarting") is True, "a restart that does not wait is taken while an agent works", str(r))
 
-        def answers():
+        def again():  # the one that is about to end may still answer
             try:
-                return w.call("GET", "/api/state")[0] == 200
+                return w.ok("GET", "/api/restart")["run"] != run
             except Exception:
                 return False
-        time.sleep(0.5)
-        until(answers, "the page to answer again after the restart", 30, 0.2)
+        until(again, "the page to answer again after the restart", 30, 0.2)
         v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
         check([x["state"] for x in v["turns"]] == ["interrupted", "done"] and "done" in says(v) and w.proc.pid == pid,
               "the turn the restart cut goes on by itself in the program started again, and ends", json.dumps([x["state"] for x in v["turns"]]))

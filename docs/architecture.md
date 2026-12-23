@@ -309,7 +309,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    side, and any other call alone, so that a quick call after a slow one was not even sent until the slow one was
    answered. So the tools that change nothing are marked, those that save something are not (they keep their order), and
    one that may take long comes back within seconds while its work goes on; `wait_for` gives what came of it
-   (`engine/wait_for.rs`). `ask_user` alone stays open, for the person's answer; Workroom's own agent program makes
+   (`engine/wait_for.rs`). Only `ask_user` and the two web tools stay open while the person decides; Workroom's own agent program makes
    such a call after the others of its step. `crates/workroom/tests/flow_slow_calls.py` holds this.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
@@ -1062,7 +1062,13 @@ services and the network it is on. What is promised:
   address it leads to and can ask for that one, which comes to the rules, and to the person on a card of its own, like
   any call. Claude Code's own `WebFetch` does the same.
 - **Every redirect that is followed meets all of the checks again**, and at most 5 are followed.
-- **Limits.** 25 seconds in all, look-up and redirects included; at most 3 MB of an answer is read, and at most 28,000
+- **Limits.** A page, and a search with the person's own server, is given 25 seconds in all, look-up and redirects
+  included. A search with Exa or Parallel is three requests, given 4 seconds (opening the session), 3 (saying it is
+  ready, where the status is answer enough) and 8 (the search). When one gets no answer in its time, the whole search
+  is made once more: the same words, the same service, no new question to the person, 30 seconds for both tries at most.
+  Any answer, a refusal or a used-up limit too, is never asked for again, and a turn that was stopped has no second
+  try. When both fail, the agent and the person are told that the service did not answer; which request it was is in
+  the note's details. At most 3 MB of an answer is read, and at most 28,000
   characters of its text are given to the agent, which is told when there was more.
 - **A request says nothing of the person.** No cookie, no key, no referring page, and a `User-Agent` that names
   Workroom without a version. The place does see this machine's public address, as with any visit.
@@ -1084,8 +1090,8 @@ services and the network it is on. What is promised:
 
 A debug build can be given stand-in servers for named places (`WORKROOM_TEST_WEB_HOSTS`), so that the tests meet every
 guard with no internet; a release build does not have that code. Tests in `crates/proxy/src/tests/web.rs` fail without
-each guard; `crates/workroom/tests/flow_same_tools.py` holds the two tools for every kind of agent, and
-`pages-web.mjs` the setting and the cards.
+each guard; `crates/workroom/tests/flow_same_tools.py` holds the two tools for every kind of agent,
+`flow_search_stalls.py` the second try, and `pages-web.mjs` the setting and the cards.
 
 ### Scratch files
 
@@ -1186,9 +1192,12 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
   ancestor of it, a folder in `~/.hermes` outside its install places, one that meets a login folder or Workroom's data
   folder, or one that holds a `.env` or an `auth.json` anywhere in it (looked for without following links, down to 40
   folders deep and through at most 300,000 entries; a folder past either is refused, as one that cannot be read is;
-  a folder in the system's `/usr`, which the sandbox shows anyway, is not looked through) is refused before the turn.
+  a folder in the system's `/usr`, by its name and by its real path, is not looked through: the sandbox shows it
+  anyway) is refused before the turn.
   The install is found when the settings are read, and its folders and its Python are checked so again before every
-  turn, since a folder bound by its path shows what was written into it since. The rules Hermes and Pi share are
+  turn, since a folder bound by its path shows what was written into it since. A Python in `/usr/local/bin` is shown by
+  its one file, and `/usr` or `/usr/local` is not shown a second time for it: that would bring back what the fence
+  hides there. The rules Hermes and Pi share are
   written once, in `agent/src/shown.rs`; a test there asks both of the same folders.
   Its own folder (`HERMES_HOME`) is a new one in the session's. A test in `crates/workroom/tests/flow_hermes_flow.py` holds it with a stand-in install whose `.env` is not seen.
 - **Its settings are Workroom's.** Hermes' managed settings, which win over its user settings leaf by leaf, are
@@ -1199,7 +1208,8 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
 Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adapter, and adds to it:
 
 - **Only its install is shown.** The folder of the launcher's package, the adapter's, and the runtime the launcher
-  names (Node.js or Bun) are bound read-only at their own paths, and nothing else of the home folder; `~/.pi`, where
+  names (Node.js or Bun) are bound read-only at their own paths, and nothing else of the home folder; what of it lies
+  in `/usr/local/bin` is shown by its one file, as Hermes' Python is; `~/.pi`, where
   Pi keeps sign-ins and keys, is a private folder for every agent. A folder that is or holds the home folder, meets a
   private folder, a login folder or Workroom's data folder, or holds a `.env` or an `auth.json` (looked for as for
   Hermes) is refused, when the settings are read and again before every turn. A test in

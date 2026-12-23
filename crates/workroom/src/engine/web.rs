@@ -15,7 +15,8 @@
 //!   entry in the record hold for both.
 //! - What may be reached is held by `proxy::Web`: the public internet, never this machine or its network. An address
 //!   it would refuse as it is written is refused before the person is asked.
-//! - A service that refuses is not replaced by another: the agent is told why, and so is the person.
+//! - A service that refuses is not replaced by another: the agent is told why, and so is the person. One that does not
+//!   answer in time is asked once more by itself, unless the turn was stopped (`web/search.rs`).
 
 use super::gate::{Asked, GateTurn, Looked};
 use super::*;
@@ -193,15 +194,22 @@ impl Wanted {
         }
     }
 
-    /// Ask the web. The text for the agent, marked as the web's.
-    fn done(&self, web: &proxy::Web, mark: &str) -> Result<String, String> {
+    /// Ask the web. The text for the agent, marked as the web's. `go_on` says whether a search that got no answer is
+    /// still wanted.
+    fn done(
+        &self,
+        web: &proxy::Web,
+        mark: &str,
+        go_on: &dyn Fn() -> bool,
+    ) -> Result<String, crate::web::Failed> {
         match self {
             Wanted::Search {
                 service,
                 query,
                 results,
             } => {
-                let found = crate::web::search(web, service, query, *results)?;
+                let times = search_times();
+                let found = crate::web::search(web, service, query, *results, &times, go_on)?;
                 let what = format!("What {} found for {query:?}", service.said());
                 Ok(crate::web::marked(&what, &found, mark))
             }
@@ -226,6 +234,24 @@ fn web() -> proxy::Web {
             .and_then(|v| proxy::StandIns::parse(&v)),
     );
     web
+}
+
+/// How long each request of a search may take. A debug build can be told another time for all of them, in milliseconds
+/// (`WORKROOM_TEST_SEARCH_MS`), so that the flow check sees one run out without waiting for the real ones.
+fn search_times() -> crate::web::Times {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("WORKROOM_TEST_SEARCH_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        let time = Duration::from_millis(ms);
+        return crate::web::Times {
+            hello: time,
+            ready: time,
+            call: time,
+        };
+    }
+    crate::web::TIMES
 }
 
 const ANTHROPIC: &str = "api.anthropic.com";
@@ -354,7 +380,16 @@ impl Engine {
             return Err(no(409, "Nothing was sent: your turn was stopped."));
         }
         let mark = crate::password::random_hex::<8>().map_err(|e| no(500, e))?;
-        wanted.done(&web(), &mark).map_err(|why| {
+        // A new turn of this session takes the stop's mark away again, so the turn itself is looked at too.
+        let go_on = || {
+            !live.stop_asked.load(Ordering::SeqCst)
+                && self.running_turn(sid).is_ok_and(|now| now == turn_id)
+        };
+        wanted.done(&web(), &mark, &go_on).map_err(|failed| {
+                let why = failed.why;
+                if !go_on() {
+                    return no(409, format!("{why}. Your turn was stopped."));
+                }
                 let (text, more) = match &wanted {
                     Wanted::Search { .. } => (
                         format!("The agent's web search gave nothing: {why}. No other service was asked."),
@@ -363,7 +398,11 @@ impl Engine {
                     ),
                     Wanted::Page(_) => (format!("The web page was not read: {why}."), ""),
                 };
-                self.emit(task_id, sid, "note", json!({"text": text, "warn": true}));
+                let mut note = json!({"text": text, "warn": true});
+                if !failed.details.is_empty() {
+                    note["output"] = json!(failed.details);
+                }
+                self.emit(task_id, sid, "note", note);
                 no(502, format!("{why}.{more}"))
             })
     }
