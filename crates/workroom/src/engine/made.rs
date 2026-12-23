@@ -402,6 +402,14 @@ impl Engine {
             .is_ok_and(|p| MadeFiles::of(&p).is_some())
     }
 
+    /// Whether an update left made files of this task to be written, and the project has a command that writes them.
+    pub(super) fn made_waits(&self, task_id: i64) -> bool {
+        self.may_make(task_id)
+            && self
+                .row("tasks", task_id)
+                .is_ok_and(|t| !Due::of(&t).files.is_empty())
+    }
+
     /// Hold the task while its made files are written.
     fn start_making(&self, task_id: i64) -> R<Making> {
         let claim = self.flow_claim(task_id)?;
