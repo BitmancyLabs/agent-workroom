@@ -50,10 +50,12 @@ class TestRoot(unittest.TestCase):
 
     def test_it_runs_in_a_copy_the_user_owns_with_a_clean_environment_and_clears_it_away(self):
         got = run("sh", "-c", 'id -u; pwd; echo "$HOME"; target/debug/workroom-fence; test -w crates && echo writes;'
-                  ' test -e target/release || echo "no build came along"; echo "[$FLOW_PART_LIMIT][$ROOTS_OWN]"; exit 7',
+                  ' test -e target/release || echo "no build came along"; ls "$HOME"; echo "[$FLOW_PART_LIMIT][$ROOTS_OWN]";'
+                  ' exit 7',
                   CARGO_TARGET_DIR=str(self.built), FLOW_PART_LIMIT="12 'and' \"more\"", ROOTS_OWN="not for the tests")
         self.assertEqual(got.returncode, 7, got.stderr)
-        uid, where, home, fence, writes, bare, env = got.stdout.split("\n")[:7]
+        uid, where, home, fence, writes, bare, in_home, env = got.stdout.split("\n")[:8]
+        self.assertEqual(in_home, "made-by-as-user.txt", "an empty home: the flow test's look at the home finds no name")
         self.assertEqual((uid, fence, writes, bare), ("1000", "workroom-fence", "writes", "no build came along"))
         self.assertTrue(where.startswith("/var/tmp/workroom-as-user.") and home == where + "/home", got.stdout)
         self.assertEqual(env, "[12 'and' \"more\"][]", "what steers the tests goes along whole, root's own does not")

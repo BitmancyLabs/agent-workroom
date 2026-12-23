@@ -67,6 +67,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 mkdir -p "$copy/target/debug" "$copy/home"
+# A home with something in it, as a person's has: a test of what an agent sees of the home looks for a name from it.
+echo "The home of the user these tests ran as, made by scripts/as_user.sh." > "$copy/home/made-by-as-user.txt"
 # Everything the tests read, without what a build left in it.
 tar -cf - --exclude=target --exclude=.git \
     crates scripts tests docs Makefile Cargo.toml Cargo.lock | tar -xf - -C "$copy"
