@@ -459,11 +459,11 @@ try {
     assert.equal(words.stageOf({ state: "idle", waits: null, last_turn: { state: "failed" } }), "failed");
     assert.deepEqual(["held", "consent", "restart", "turns", "memory"].map((f) => words.notForRoom({ for: f })), [true, true, true, false, false]);
   });
-  check("a turn cut on purpose says why", () => {
-    const cut = (cut_why) => words.cutWords({ state: "idle", last_turn: { state: "interrupted", cut_why } });
-    assert.equal(cut("Workroom was restarted to update it, after it had waited 15 minutes for running turns to end"),
-      "Workroom was restarted to update it, after it had waited 15 minutes for running turns to end, and the turn was cut: send a follow-up to go on.");
-    assert.equal(cut(null), "Interrupted by a restart of Workroom: send a follow-up to go on.");
+  check("a turn that stays cut says why it needs the person", () => {
+    const cut = (outcome) => words.cutWords({ state: "idle", last_turn: { state: "interrupted", outcome } });
+    assert.equal(cut("Workroom stopped 3 times while this work ran. It does not go on by itself"),
+      "Workroom stopped 3 times while this work ran. It does not go on by itself. Send a follow-up to go on.");
+    assert.equal(cut(null), "Workroom was stopped while this turn ran. Send a follow-up to go on.");
   });
   const restart = await load("restart", { "./api": "export const api = async () => ({});" });
   check("a restart that moves the page to another port says where it is then", () => {
@@ -472,6 +472,17 @@ try {
     assert.equal(restart.movedTo(443, here("https://lan.test/")), null);
     assert.equal(restart.movedTo(7481, here("http://127.0.0.1:7480/#task-3")), "http://127.0.0.1:7481/#task-3");
     assert.equal(restart.workWords({ what: "turn", asks: true }), "waits for your answer");
+  });
+  check("a restart that waits longer names the turns cut before, and tells each task it may cut until when it waits", () => {
+    const at_work = [{ task: 7, what: "turn", cuts: 1, longer: true }, { task: 8, what: "turn", cuts: 0, longer: false }];
+    const open = { until: 60, closes: 45, closing: false, at_work };
+    assert.deepEqual(restart.waitedFor(open).map((x) => x.task), [7]);
+    assert.deepEqual(restart.waitedFor({ ...open, closing: true }).map((x) => x.task), [7, 8]);
+    assert.equal(restart.workWords(at_work[0]), "its agent works; cut once before");
+    const may = (task) => restart.mayBeCut(open, task, (ts) => `T${ts}`);
+    assert.match(may(7), /still runs at T60 it is cut, and goes on by itself after the restart\. It was cut once before, so Workroom waits longer for it\.$/);
+    assert.match(may(8), /goes on by itself after the restart\.$/);
+    assert.equal(may(9) + restart.mayBeCut(null, 7, String), "");
   });
   // The theme's role classes the page's source uses are built into ui.css: a class with no rule draws nothing (a
   // status pill with no fill) and nothing else says so.

@@ -703,6 +703,8 @@ impl Engine {
             })
             .is_ok_and(|n| n > 0);
         if left {
+            // A cut turn that waited here for room does not start any more (one that starts leaves with its turn).
+            self.does_not_go_on(task_id);
             self.line_changed();
         }
         left

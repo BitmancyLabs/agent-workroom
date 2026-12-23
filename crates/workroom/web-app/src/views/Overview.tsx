@@ -159,7 +159,7 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
   const flow = ["flagged", "asked"].includes(flowOf(t).waiting ?? "");
   return (
     <WaitCard {...at} data-cut={cut ?? undefined} tone="grey" icon={cut ? CircleStop : MessageSquareText}
-      kind={cut === "interrupted" ? "Interrupted" : cut === "stopped" ? "Stopped" : flow ? "Your turn" : "Agent replied"} actions={open("Open", flow && !cut)}>
+      kind={cut === "interrupted" ? "Needs you" : cut === "stopped" ? "Stopped" : flow ? "Your turn" : "Agent replied"} actions={open("Open", flow && !cut)}>
       <What>{cut ? cutWords(t) : activityWords(t.activity) || "The agent's turn ended."}</What>
     </WaitCard>
   );

@@ -31,6 +31,7 @@ CONSENT = "12"
 class Workroom:
     def __init__(self, home, extra_env=None, accept=True):
         self.home, self.proc, self.url, self.accept = home, None, None, accept
+        self.program = WORKROOM  # a part that replaces the program under the running one names a copy
         self.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")}
         # A settings file of the person who runs the checks is not read: each run names one that is not there.
         # Commands that only read (ls, cat, echo) ask here, as every command did before that rule: the checks below run
@@ -46,7 +47,7 @@ class Workroom:
         if self.accept:
             subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(self.home)], env=self.env, check=True,
                            capture_output=True, text=True)
-        self.proc = subprocess.Popen([WORKROOM, "start", "--home", str(self.home), "--port", "0"], env=self.env,
+        self.proc = subprocess.Popen([str(self.program), "start", "--home", str(self.home), "--port", "0"], env=self.env,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         line = self.proc.stdout.readline()
         if "is at http://127.0.0.1:" not in line:

@@ -89,10 +89,11 @@ export const restWhy = (t: any): string => (t.waits?.for === "limit" ? `Its acco
 // take half-done work.
 export const turnCut = (t: any): "interrupted" | "stopped" | null =>
   t?.state === "idle" && !isResting(t) && !t.line && ["interrupted", "stopped"].includes(t.last_turn?.state) ? t.last_turn.state : null;
-export const INTERRUPTED: [string, string] = ["interrupted by a restart", "warn"];
-// A turn cut on purpose says why (`cut_why`: for an update, after so long a wait); any other end of Workroom has no reason to give.
+// A turn a restart cut goes on by itself; one that stays cut is the person's, such as when Workroom gave up starting it again.
+export const INTERRUPTED: [string, string] = ["needs you to go on", "warn"];
+// The server says how often it was cut, and why it does not go on by itself.
 export const cutWords = (t: any) => (turnCut(t) === "interrupted"
-  ? `${t.last_turn.cut_why ? `${t.last_turn.cut_why}, and the turn was cut` : "Interrupted by a restart of Workroom"}: send a follow-up to go on.`
+  ? `${t.last_turn.outcome || "Workroom was stopped while this turn ran"}. Send a follow-up to go on.`
   : "Stopped by you: send a follow-up to go on.");
 export const CUT_FINISH = "The last turn did not finish: Finish would merge its work as it was cut.";
 // What a task's own workflow says of it now (the `flow` column, as the state sends it): empty on the built-in one.

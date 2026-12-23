@@ -181,6 +181,9 @@ pub(crate) const WARM_MINUTES: &str = "agent.warm_minutes";
 /// How long a restart of Workroom waits for running work to end ([`Settings::restart_wait_secs`], `engine::restart`).
 pub(crate) const RESTART_WAIT_MINUTES: &str = "restart.wait_minutes";
 
+/// How long it waits in all for a turn that a restart already cut ([`Settings::restart_longer_secs`]).
+pub const RESTART_WAIT_LONGER_MINUTES: &str = "restart.wait_longer_minutes";
+
 /// How many days an "always allow" given for a project holds before it lapses and Workroom asks again
 /// ([`Settings::project_allow_secs`], `engine::lapses`). 0, the default: until the person takes it back.
 pub const PROJECT_ALLOW_DAYS: &str = "rules.project_allow_days";
@@ -554,6 +557,12 @@ impl Settings {
     /// ([`RESTART_WAIT_MINUTES`]). A value the file check would refuse reads as the default.
     pub fn restart_wait_secs(&self) -> u64 {
         self.count(RESTART_WAIT_MINUTES) * 60
+    }
+
+    /// How many seconds it takes at most in all when a turn runs that a restart already cut, 0 for no longer than
+    /// otherwise ([`RESTART_WAIT_LONGER_MINUTES`]). A value the file check would refuse reads as the default.
+    pub fn restart_longer_secs(&self) -> u64 {
+        self.count(RESTART_WAIT_LONGER_MINUTES) * 60
     }
 
     /// How many seconds an "always allow" given for a project holds, 0 for until it is taken back

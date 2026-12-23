@@ -639,7 +639,15 @@ impl Engine {
         // The bridge's second port only for the message tools, which are reached on it: without them a program of
         // the agent's own may listen on 127.0.0.1:8081.
         start.workroom_port = messages;
-        start.ro_binds.extend(agent.program_binds());
+        // Where the sandbox is shown Workroom itself, it is this start's own copy (`programs.rs`): the installed file
+        // may be the next version's by now. For Model only that is the agent program too.
+        let this_program = crate::programs::own(&self.cfg.program_bin.to_string_lossy());
+        start.ro_binds.extend(
+            agent
+                .program_binds()
+                .into_iter()
+                .map(|(from, to)| (crate::programs::own(&from), to)),
+        );
         // The sign-in is shown through a folder of Workroom's (`entry::SignInShown`). An agent other than Claude Code
         // has no wall of its own, so for it the file is there only until its conversation is open. Claude Code's stays
         // for the turn, behind its wall, and a renewed sign-in replaces it while the turn runs. Where a folder cannot
@@ -672,10 +680,9 @@ impl Engine {
                 self.home.join("wall").to_string_lossy().into_owned(),
                 wall::FENCED_SETTINGS_DIR.to_string(),
             ));
-            start.ro_binds.push((
-                self.cfg.program_bin.to_string_lossy().into_owned(),
-                wall::FENCED_WORKROOM.to_string(),
-            ));
+            start
+                .ro_binds
+                .push((this_program.clone(), wall::FENCED_WORKROOM.to_string()));
             // Behind the wall Claude Code starts a sandbox of its own for every command, inside this one. No other
             // agent's sandbox may make one.
             start.claude_commands = true;
@@ -697,10 +704,10 @@ impl Engine {
         // this program, read-only, under the one name it answers to there, first on the PATH. Not for Claude Code,
         // which has the tool, and whose commands run with no network; nor when the program is not there to show.
         let run_check_cmd =
-            !claude && self.check_tool_for(task_id) && self.cfg.program_bin.is_file();
+            !claude && self.check_tool_for(task_id) && Path::new(&this_program).is_file();
         if run_check_cmd {
             start.ro_binds.push((
-                self.cfg.program_bin.to_string_lossy().into_owned(),
+                this_program.clone(),
                 crate::run_check_cli::FENCED_RUN_CHECK.to_string(),
             ));
         }
@@ -708,7 +715,7 @@ impl Engine {
         // remote tools is known only once it runs.
         if !claude && messages {
             start.ro_binds.push((
-                self.cfg.program_bin.to_string_lossy().into_owned(),
+                this_program.clone(),
                 agent::mcp::WORKROOM_BRIDGE.to_string(),
             ));
         }

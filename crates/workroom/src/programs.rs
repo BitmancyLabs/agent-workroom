@@ -1,0 +1,232 @@
+//! The two programs this Workroom started with, kept for as long as it runs.
+//!
+//! Workroom starts the sandbox program (`workroom-fence`) for every turn, check and command, and shows this very
+//! program inside a turn's sandbox (the check before each tool call, `run-check`, the tools' bridge). An update puts new
+//! files in the place of both, and only then asks for the restart. From then until the restart, a turn that starts
+//! would run the old Workroom with the next version's sandbox program, a pair nobody tested together. So each start
+//! copies both into a folder of its own, and what it starts is started from there.
+//!
+//! What this does not loosen:
+//! - The installed sandbox program is held to `fence`'s rule on where it may lie (`check_program_place`) before it is
+//!   copied: one named through a link, or lying where a sandbox can write, is not kept. The installed path is then
+//!   used as it is, so `fence` refuses it for the start's own trial and for each sandbox as it always did.
+//! - The copies are the files the start itself was made from, byte for byte. They lie in the data folder, in a folder
+//!   of their own. Sandboxes do write in the data folder, but only in the session, login and scratch folders each is
+//!   given there, and this folder is in none of them. `fence` holds the copy to the same rule each time.
+//! - Nobody but the person's own user can reach them (the folder is 0700), and nobody can write them (0500).
+//! - What a sandbox is made of, where its files are shown and what it may reach stay as they are.
+//!
+//! When they cannot be kept (that rule, a full disk, a data folder no program may run from), Workroom runs the installed ones as
+//! it did before, says so, and has no part of a restart in which new turns start (`engine/restart.rs`).
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+/// Where they are kept, in the data folder.
+const FOLDER: &str = "programs";
+
+struct Kept {
+    /// The installed program they are a copy of.
+    installed: PathBuf,
+    workroom: PathBuf,
+    fence: PathBuf,
+}
+
+static KEPT: OnceLock<Kept> = OnceLock::new();
+
+/// Whether this Workroom has its own programs, whatever is installed meanwhile.
+pub fn kept() -> bool {
+    KEPT.get().is_some()
+}
+
+/// The file to show in a sandbox for the program at `path`: this Workroom's own copy when that is the installed
+/// Workroom, else `path`.
+pub fn own(path: &str) -> String {
+    match KEPT.get() {
+        Some(k) if Path::new(path) == k.installed => k.workroom.to_string_lossy().into_owned(),
+        _ => path.to_string(),
+    }
+}
+
+/// Keep `installed`, the program that runs, and the sandbox program beside it. Gives the sandbox program to use: the
+/// copy, or the installed one where none could be kept.
+pub fn keep(home: &Path, installed: &Path) -> PathBuf {
+    let beside = installed.with_file_name("workroom-fence");
+    match copies(home, installed, &beside) {
+        Ok(k) => KEPT.get_or_init(|| k).fence.clone(),
+        Err(why) => {
+            eprintln!(
+                "workroom: warning: {why}. An update may replace this Workroom's programs while it runs, so a restart \
+                 waits no longer for a turn that was cut before"
+            );
+            beside
+        }
+    }
+}
+
+fn copies(home: &Path, installed: &Path, beside: &Path) -> Result<Kept, String> {
+    let all = home.join(FOLDER);
+    crate::fsutil::private_dir(home)?;
+    crate::fsutil::private_dir(&all)?;
+    drop_left(&all);
+    // Asked of the installed file: the copy follows a link and lies elsewhere, so it would pass whatever this one is.
+    // Every folder a sandbox can write lies in the data folder, so the whole of it is asked about.
+    fence::bwrap::check_program_place("the fence program", beside, &[home])
+        .map_err(|e| format!("the installed programs are not kept: {e}"))?;
+    // By its real path: `fence` takes no program that is named through a link.
+    let dir = std::fs::canonicalize(&all)
+        .map_err(|e| format!("cannot read {}: {e}", all.display()))?
+        .join(std::process::id().to_string());
+    crate::fsutil::private_dir(&dir)?;
+    let copy = |from: &Path, name: &str| {
+        let to = dir.join(name);
+        std::fs::copy(from, &to)
+            .and_then(|_| std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o500)))
+            .map(|()| to)
+            .map_err(|e| format!("{} could not be kept: {e}", from.display()))
+    };
+    let made = copy(installed, "workroom")
+        .and_then(|workroom| Ok((workroom, copy(beside, "workroom-fence")?)))
+        .and_then(|(workroom, fence)| {
+            runs(&workroom)?;
+            runs(&fence)?;
+            Ok(Kept {
+                installed: installed.to_path_buf(),
+                workroom,
+                fence,
+            })
+        });
+    if made.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    made
+}
+
+/// Can the copy be run where it lies? A program that another thread starts while the copy is written holds the file open
+/// for a moment, and the system runs no file that is open for writing: tried again for a second.
+fn runs(program: &Path) -> Result<(), String> {
+    let run = || {
+        Command::new(program)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+    };
+    let busy = |r: &std::io::Result<_>| matches!(r, Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy);
+    let mut ran = run();
+    for _ in 0..50 {
+        if !busy(&ran) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        ran = run();
+    }
+    match ran {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{} does not run ({s})", program.display())),
+        Err(e) => Err(format!("{} does not run: {e}", program.display())),
+    }
+}
+
+/// Remove what Workrooms that run no more left, this process's own before a restart in place too: its folder is named
+/// for its process. One whose process is there may be another Workroom's over the same folder, and stays.
+fn drop_left(all: &Path) {
+    for entry in std::fs::read_dir(all).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let runs = name.to_str().is_some_and(|pid| {
+            pid != std::process::id().to_string() && Path::new("/proc").join(pid).exists()
+        });
+        if !runs {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_keeps_both_and_drops_what_no_running_one_uses() {
+        let dir = testdir::TestDir::new("workroom-programs", "keep");
+        let (bin, home) = (dir.join("bin"), dir.join("home"));
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in ["workroom", "workroom-fence"] {
+            std::fs::copy("/bin/true", bin.join(name)).unwrap();
+        }
+        // One of a process that is no more (no pid is that high), one of a process that is there.
+        for left in ["4194999", "1"] {
+            std::fs::create_dir_all(home.join(FOLDER).join(left)).unwrap();
+        }
+        let k = copies(&home, &bin.join("workroom"), &bin.join("workroom-fence")).unwrap();
+        // The installed ones are replaced: the kept ones are what they were.
+        for name in ["workroom", "workroom-fence"] {
+            std::fs::write(bin.join(name), "the next version").unwrap();
+        }
+        let was = std::fs::read("/bin/true").unwrap();
+        for one in [&k.workroom, &k.fence] {
+            assert_eq!(std::fs::read(one).unwrap(), was);
+            let mode = std::fs::metadata(one).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o500);
+        }
+        let mode = std::fs::metadata(k.fence.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700, "the folder is the person's alone");
+        assert!(!home.join(FOLDER).join("4194999").exists());
+        assert!(home.join(FOLDER).join("1").exists());
+        // Again in the same process, as after a restart in place: made anew.
+        std::fs::copy("/bin/true", bin.join("workroom-fence")).unwrap();
+        std::fs::copy("/bin/true", bin.join("workroom")).unwrap();
+        copies(&home, &bin.join("workroom"), &bin.join("workroom-fence")).unwrap();
+    }
+
+    /// Two installs whose sandbox program `fence` refuses: one named through a link, one in a folder a sandbox can
+    /// write. Neither is copied, and the path given to every sandbox is the installed one, which is refused as before.
+    #[test]
+    fn an_installed_sandbox_program_the_rule_refuses_is_not_run_from_a_copy() {
+        use fence::session::{Session, Start};
+        use fence::Backend;
+        let dir = testdir::TestDir::new("workroom-programs", "refused");
+        let (linked, home) = (dir.join("bin"), dir.join("home"));
+        let session = home.join("sessions").join("s5");
+        for folder in [&linked, &session] {
+            crate::fsutil::private_dir(folder).unwrap();
+            std::fs::copy("/bin/true", folder.join("workroom")).unwrap();
+        }
+        std::fs::copy("/bin/true", dir.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), linked.join("workroom-fence")).unwrap();
+        std::fs::copy("/bin/true", session.join("workroom-fence")).unwrap();
+        for (bin, why) in [
+            (&linked, "with no link in it"),
+            (&session, "where the fenced program can write"),
+        ] {
+            let (installed, beside) = (bin.join("workroom"), bin.join("workroom-fence"));
+            let said = copies(&home, &installed, &beside).err().unwrap_or_default();
+            assert!(said.contains(why), "{why:?} in {said:?}");
+            assert_eq!(keep(&home, &installed), beside);
+            let left = std::fs::read_dir(home.join(FOLDER)).unwrap().count();
+            assert_eq!(left, 0, "nothing is copied");
+            let start = Start::new(Backend::Bwrap, "claude", &session, &beside);
+            let refused = Session::start(start).unwrap_err().to_string();
+            assert!(refused.contains(why), "{why:?} in {refused:?}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_cannot_run_is_not_kept() {
+        let dir = testdir::TestDir::new("workroom-programs", "broken");
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::copy("/bin/true", bin.join("workroom")).unwrap();
+        std::fs::copy("/bin/false", bin.join("workroom-fence")).unwrap();
+        let home = dir.join("home");
+        assert!(copies(&home, &bin.join("workroom"), &bin.join("workroom-fence")).is_err());
+        let left = std::fs::read_dir(home.join(FOLDER)).unwrap().count();
+        assert_eq!(left, 0, "nothing half made is left");
+    }
+}
