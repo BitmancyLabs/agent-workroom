@@ -119,7 +119,11 @@ pub(super) fn command_of(project: &Value) -> Option<&str> {
 
 /// How a quick check ended, from how its command did: by the exit codes of its parts (`parts/`), never by what it
 /// printed. One that ended with 0 while a part of it failed did not find nothing.
-pub(super) fn end_of(followed: &parts::Followed, ran: check::Fenced, limit: Duration) -> CheckEnd {
+pub(super) fn end_of(
+    followed: &parts::Followed,
+    ran: check::Fenced,
+    limit: check::Limits<'_>,
+) -> CheckEnd {
     use check::FencedEnd;
     let output = ran.output;
     let (state, exit_code, why) = match ran.end {
@@ -173,12 +177,12 @@ pub(super) fn end_of(followed: &parts::Followed, ran: check::Fenced, limit: Dura
         FencedEnd::Unread => ("error", None, "its end could not be read".into()),
         FencedEnd::Stopped => ("error", None, "it was ended with the agent's turn".into()),
         FencedEnd::DiskFull(why) => ("error", None, format!("Workroom stopped it: {why}")),
-        FencedEnd::TimedOut => (
+        FencedEnd::TimedOut | FencedEnd::Silent => (
             "error",
             None,
             format!(
-                "it ran longer than {} minutes and was ended, so it did not look at everything",
-                limit.as_secs() / 60
+                "{}, so it did not look at everything",
+                limit.ran_out(&ran.end)
             ),
         ),
     };
@@ -373,13 +377,13 @@ impl Engine {
     /// The project's quick check for the agent of `task` in its turn `turn_id`, on the work copy `work` as it is now:
     /// what the agent is told, and how it ended (`nothing`, `found` or `error`). It is run `n` of the task's line, and
     /// its turn there has come, and it has its place on the machine (`check_line.rs`), so its time begins here.
-    pub(super) fn quick_check_call(
+    pub(super) fn quick_check_call<'a>(
         &self,
         (task, project): (&Value, &Value),
         (turn_id, n): (i64, i64),
         command: &str,
         (work, repo, head): (&Path, &Path, &str),
-        limit: Duration,
+        limit: impl Into<check::Limits<'a>>,
     ) -> R<check_line::End> {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let dir = self.quick_check_dir(task_id);
@@ -495,7 +499,11 @@ mod tests {
             said: Vec::new(),
         };
         let one = parts::Followed::new("sh look.sh", true);
-        end_of(&one, ran, Duration::from_secs(540))
+        end_of(
+            &one,
+            ran,
+            check::Limits::of_an_agent(&AtomicBool::new(false)),
+        )
     }
 
     #[test]
@@ -507,7 +515,11 @@ mod tests {
                 output,
                 said,
             };
-            end_of(&followed, ran, Duration::from_secs(540))
+            end_of(
+                &followed,
+                ran,
+                check::Limits::of_an_agent(&AtomicBool::new(false)),
+            )
         };
         let hidden = end("sh -c 'echo a.txt:3; exit 1' | tail -5");
         assert_eq!((hidden.state, hidden.exit_code), ("found", Some(0)));
@@ -534,6 +546,7 @@ mod tests {
         for end in [
             ran(127),
             FencedEnd::TimedOut,
+            FencedEnd::Silent,
             FencedEnd::Unread,
             FencedEnd::DiskFull("the disk was almost full".into()),
             FencedEnd::NotStarted("no".into()),

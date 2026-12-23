@@ -306,13 +306,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
-   check use, for 9 minutes at most; its work copy is not changed, and the folders a run builds that the project ignores
-   (`target/`) are kept for its next run, at the same place (`check::built_out`), so a build with nothing new is quick.
+   check use, for as long as the check itself may run, and no longer than 10 minutes with nothing written (it is stuck
+   then; time it is paused in for want of memory does not count: `check::Limits`). Its work copy is not changed, and the
+   folders a run builds that the project ignores (`target/`) are kept for its next run, at the same place
+   (`check::built_out`), so a build with nothing new is quick.
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
-   that goes ends by itself, and the next turn can still ask for its result.
+   that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent or discards the
+   task, it is ended too.
    Just before its sandbox starts, a run takes a place on the machine (`Lines::place`), and so do the project's check,
    its setup, the command that writes its made files and a workflow's command: with too little memory free for one more they wait, oldest first, before their
    time begins (`flow_heavy_commands.py`; [agents.md](agents.md#heavy-commands-wait-for-each-other)).

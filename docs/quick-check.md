@@ -87,7 +87,8 @@ looked at", never "passed". The record keeps each run as `check.quick`.
 
 It runs with bash from the top of a copy of the task's work as it is at that moment, saved or not, in the sandbox the
 project's check runs in: no network, no sign-in, and what you let the check use. The copy is thrown away afterwards. It
-may take 9 minutes; a quick check is of use when it takes seconds.
+may take 15 minutes (45 when the check may start sandboxes or browsers), and is ended as stuck when it prints nothing for
+10; a quick check is of use when it takes seconds.
 
 | Variable | What it names |
 | --- | --- |
