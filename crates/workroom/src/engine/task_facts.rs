@@ -1,0 +1,153 @@
+//! What a task is and where it stands, for whoever has to know: read from its rows, and nothing else.
+//!
+//! Every part of the engine asks these, so they are at its bottom: nothing here starts, changes or tells anything, and
+//! nothing here uses another part of the engine. What takes more than the rows to answer (what a sandbox holds, what
+//! runs at this moment) is asked of the part that knows it.
+
+use super::*;
+use crate::workflows::BUILTIN;
+
+/// The step of a stored workflow version by its id.
+pub(super) fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
+    parsed["steps"].as_array()?.iter().find(|s| s["id"] == id)
+}
+
+impl Engine {
+    /// Is this task a quick chat?
+    pub(super) fn is_chat(&self, task_id: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT p.kind FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?1",
+                params![task_id],
+            )
+        })
+        .ok()
+        .flatten()
+        .is_some_and(|r| r["kind"] == rows::CHATS)
+    }
+
+    /// Refuse what a quick chat has no use for: a check, an update or a finish.
+    pub(super) fn not_for_a_chat(&self, task_id: i64, what: &str) -> R<()> {
+        if self.is_chat(task_id) {
+            return Err(no(
+                409,
+                format!(
+                    "a quick chat has no project, so it has nothing to {what}: carry it into a task on a project first"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The conversation of a task's own agent: the first one it has.
+    pub(super) fn author_session(&self, task_id: i64) -> R<Value> {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT * FROM sessions WHERE task_id = ?1 AND role = 'author' ORDER BY id LIMIT 1",
+                params![task_id],
+            )
+        })?
+        .ok_or_else(|| no(409, "this task has not been started"))
+    }
+
+    /// The conversation that has a turn running, when one has.
+    pub(super) fn running_session(&self, task_id: i64) -> R<Option<Value>> {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT * FROM sessions WHERE task_id = ?1 AND state = 'running' ORDER BY id DESC LIMIT 1",
+                params![task_id],
+            )
+        })
+    }
+
+    /// Does the task wait in line for room (`turn_line.rs`)?
+    pub(super) fn in_line(&self, task_id: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT task_id FROM turn_line WHERE task_id = ?1",
+                params![task_id],
+            )
+        })
+        .ok()
+        .flatten()
+        .is_some()
+    }
+
+    /// The workflow a task was made with, as it was then, by its hash.
+    pub(super) fn version(&self, sha: &str) -> R<Value> {
+        let row = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT parsed FROM workflow_versions WHERE sha = ?1",
+                    params![sha],
+                )
+            })?
+            .ok_or_else(|| {
+                no(
+                    500,
+                    format!("the workflow version {sha} is not in the database"),
+                )
+            })?;
+        serde_json::from_str(row["parsed"].as_str().unwrap_or("")).map_err(|e| {
+            no(
+                500,
+                format!("the workflow version {sha} cannot be read: {e}"),
+            )
+        })
+    }
+
+    /// Is the task on a workflow of the person's own?
+    pub(super) fn on_own_workflow(task: &Value) -> bool {
+        !matches!(task["workflow"].as_str(), None | Some("") | Some(BUILTIN))
+    }
+
+    /// Whether a task (a row with its `state`, `step` and `workflow_sha`) has ended: it is in a final step of its
+    /// workflow, or was merged or discarded.
+    pub(super) fn has_ended(&self, t: &Value) -> bool {
+        TaskState::is_closed(t)
+            || self
+                .version(t["workflow_sha"].as_str().unwrap_or(""))
+                .ok()
+                .and_then(|p| {
+                    step_of(&p, t["step"].as_str().unwrap_or("")).map(|s| s["final"] == json!(true))
+                })
+                .unwrap_or(false)
+    }
+
+    /// The final step a task on a workflow of the person's own has come to while its work is neither merged nor
+    /// discarded: `{"step", "name", "category", "changed"}` (`done` or `stopped`; whether its branch holds work since
+    /// it left the base), else null. Its workflow has ended with it; its branch has not, for merging is the person's
+    /// Finish and no step does it (docs/workflows.md). `versions` keeps the parsed versions read, for a caller that
+    /// asks about many tasks.
+    pub(super) fn ended_in_flow(
+        &self,
+        task: &Value,
+        versions: &mut HashMap<String, Option<Value>>,
+    ) -> Value {
+        let open = !["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
+        if !open || !Self::on_own_workflow(task) {
+            return Value::Null;
+        }
+        let sha = task["workflow_sha"].as_str().unwrap_or("").to_string();
+        let parsed = versions
+            .entry(sha.clone())
+            .or_insert_with(|| self.version(&sha).ok());
+        match parsed
+            .as_ref()
+            .and_then(|p| step_of(p, task["step"].as_str().unwrap_or("")))
+        {
+            Some(s) if s["final"] == json!(true) => {
+                // Whether its branch holds work since it left the base: else there is nothing to merge.
+                let head = task["head_sha"].as_str().unwrap_or("");
+                let changed = !head.is_empty() && task["base_sha"].as_str() != Some(head);
+                json!({"step": s["id"], "name": s["name"], "category": s["category"], "changed": changed})
+            }
+            _ => Value::Null,
+        }
+    }
+}

@@ -410,7 +410,7 @@ impl Engine {
                 "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, held, extra) \
                  VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, \
                  (SELECT COALESCE(MAX(id), 0) FROM turns), 'restart', 1, ?10)",
-                params![sid, task_id, at, text, extra.request, by, actions::acting_for().unwrap_or_default(),
+                params![sid, task_id, at, text, extra.request, by, acting::acting_for().unwrap_or_default(),
                     cut.chain, cut.hop, extra.stored_whole().to_string()],
             )
         })?;

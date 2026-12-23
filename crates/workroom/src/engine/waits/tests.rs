@@ -1,0 +1,357 @@
+use super::*;
+
+fn engine(name: &str) -> (testdir::TestDir, Arc<Engine>) {
+    let dir = testdir::TestDir::new("wr", name);
+    let file = dir.join("settings.toml");
+    std::fs::write(&file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
+    let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
+    let home = dir.join("home");
+    let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
+    let engine = Engine::open(
+        home,
+        Config {
+            fence_bin: PathBuf::from("/bin/true"),
+            program_bin: PathBuf::from("/bin/true"),
+            agents,
+            flags: Vec::new(),
+            settings_at_start: Vec::new(),
+            page_port: None,
+        },
+    )
+    .unwrap();
+    (dir, engine)
+}
+
+fn accept(e: &Engine) {
+    let hash = e.consent_view().unwrap()["hash"].clone();
+    e.accept_consent(hash.as_str().unwrap()).unwrap();
+}
+
+fn sql(e: &Engine, sql: &str) {
+    e.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+        .unwrap();
+}
+
+/// Task `id` in a project of its own, its last turn ended as `turn` says and cut for `cut_why`.
+fn task(e: &Engine, id: i64, state: &str, turn: &str, cut_why: &str) {
+    sql(
+        e,
+        &format!(
+            "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES ({id}, 'p', '/nonexistent/{id}', 'main', 1);
+             INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES ({id}, {id}, 't', 'p', '{state}', 1);
+             INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES ({id}, {id}, 'author', 'claude', 'idle', 1);"
+        ),
+    );
+    if !turn.is_empty() {
+        sql(
+            e,
+            &format!(
+                "INSERT INTO turns (id, session_id, prompt, state, started_ts, cut_why) VALUES ({id}, {id}, 'p', '{turn}', 1, '{cut_why}')"
+            ),
+        );
+    }
+}
+
+/// The task's turn is kept to start by itself: cut by `why` (empty for the limit), or held back for a restart.
+fn kept(e: &Engine, id: i64, why: &str, held: i64, since: i64) {
+    sql(
+        e,
+        &format!(
+            "INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt, why, held, cut_turn)
+             VALUES ({id}, {id}, {since}, {since}, 'p', '{why}', {held}, {id})"
+        ),
+    );
+}
+
+fn message(e: &Engine, id: i64, rest: i64, since: i64) {
+    sql(e, &format!("INSERT INTO queued (task_id, text, created_ts, rest) VALUES ({id}, 'm', {since}, {rest})"));
+}
+
+fn rests(e: &Engine, id: i64, until: i64) {
+    let account = e.agent_id(id);
+    e.db(|c| rest::keep_rest(c, &account, until, "five_hour", now()))
+        .unwrap();
+}
+
+/// What a task says it waits for: the same in its own view, in the state's list and for `workroom task`.
+fn said(e: &Engine, id: i64) -> (String, String, String) {
+    let view = e.task_view(id).unwrap()["task"]["waits"].clone();
+    let state = e.state().unwrap();
+    let listed = state["tasks"].as_array().unwrap().iter();
+    let listed = listed.clone().find(|t| t["id"] == id).unwrap()["waits"].clone();
+    let status = e.task_status(id, 0).unwrap();
+    assert_eq!(view, listed);
+    assert_eq!(view, status["waits"]);
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    (
+        text(&view["for"]),
+        text(&status["standing"]),
+        text(&view["why"]),
+    )
+}
+
+fn is_restart(said: (String, String, String), why: &str) {
+    assert_eq!(said, ("restart".into(), "restarting".into(), why.into()));
+    for word in ["limit", "resting", "process", "service"] {
+        assert!(!said.2.contains(word), "{}", said.2);
+    }
+}
+
+#[test]
+fn a_turn_a_restart_cut_or_held_back_says_so_and_no_usage_limit() {
+    let (_dir, e) = engine("waits-restart");
+    accept(&e);
+    let update = restart::cut_words(true, 15);
+    task(&e, 1, "idle", "interrupted", &update);
+    task(&e, 2, "idle", "interrupted", &restart::cut_words(false, 0));
+    task(&e, 3, "new", "", "");
+    for id in [1, 2] {
+        kept(&e, id, "restart", 0, now());
+    }
+    kept(&e, 3, "restart", 1, 1);
+    is_restart(
+        said(&e, 1),
+        "Workroom was restarted for an update. This task goes on by itself.",
+    );
+    is_restart(
+        said(&e, 2),
+        "Workroom was restarted. This task goes on by itself.",
+    );
+    is_restart(
+        said(&e, 3),
+        "Workroom was restarted. This task goes on by itself.",
+    );
+    // A restart waits: so says every one of them, and a task that has only a message for its agent.
+    task(&e, 4, "idle", "failed", "");
+    message(&e, 4, 1, now() + 5);
+    task(&e, 5, "idle", "done", "");
+    e.restart_ask(false, Some(15), restart::How::InPlace, 0)
+        .unwrap();
+    for id in 1..5 {
+        is_restart(
+            said(&e, id),
+            "Workroom is restarting. This task goes on by itself afterwards.",
+        );
+    }
+    assert_eq!(said(&e, 5).1, "ready");
+    // The wait for it goes on.
+    let asked = std::time::Instant::now();
+    assert_eq!(e.task_status(4, 1).unwrap()["standing"], "restarting");
+    assert!(asked.elapsed() >= Duration::from_secs(1));
+}
+
+#[test]
+fn a_message_from_before_the_restart_waits_for_nothing_but_its_start() {
+    let (_dir, e) = engine("waits-message");
+    accept(&e);
+    task(&e, 1, "idle", "done", "");
+    message(&e, 1, 1, 1);
+    is_restart(
+        said(&e, 1),
+        "Workroom was restarted. This task goes on by itself.",
+    );
+    // A message held back after a failed turn does not go by itself, nor does one of a paused project.
+    task(&e, 2, "idle", "failed", "");
+    message(&e, 2, 0, 1);
+    assert_eq!(said(&e, 2).1, "failed");
+    sql(&e, "UPDATE projects SET paused_ts = 1 WHERE id = 1");
+    assert_eq!(said(&e, 1).1, "ready");
+}
+
+/// The first message in the line is the one that would go: a later one that waited for the restart starts nothing.
+#[test]
+fn a_message_behind_one_that_does_not_go_starts_nothing() {
+    let (_dir, e) = engine("waits-behind");
+    accept(&e);
+    task(&e, 1, "idle", "failed", "");
+    message(&e, 1, 0, 1);
+    message(&e, 1, 1, 1);
+    let failed = || {
+        let (what, standing, _) = said(&e, 1);
+        assert_eq!((what.as_str(), standing.as_str()), ("", "failed"));
+        assert_eq!(e.queued(1).unwrap().len(), 2);
+    };
+    failed();
+    e.resume_tick(now());
+    failed();
+    // Moved to the front, or sent now by the person, the later one is the one that goes.
+    let goes = |change: &str| {
+        sql(&e, change);
+        is_restart(
+            said(&e, 1),
+            "Workroom was restarted. This task goes on by itself.",
+        );
+    };
+    goes("UPDATE queued SET pos = 1 WHERE rest = 0");
+    goes("UPDATE queued SET pos = rest, now = rest");
+    sql(&e, "UPDATE queued SET now = 0");
+    failed();
+    // While a restart waits too.
+    e.restart_ask(false, Some(15), restart::How::InPlace, 0)
+        .unwrap();
+    failed();
+}
+
+#[test]
+fn a_real_limit_says_so_whatever_cut_the_turn() {
+    let (_dir, e) = engine("waits-limit");
+    accept(&e);
+    task(&e, 1, "idle", "failed", "");
+    kept(&e, 1, "", 0, now());
+    let limit = |id: i64| {
+        let (what, standing, why) = said(&e, id);
+        assert_eq!((what.as_str(), standing.as_str()), ("limit", "resting"));
+        assert!(why.contains("usage limit"), "{why}");
+    };
+    limit(1);
+    let until = now() + 3600;
+    task(&e, 2, "idle", "interrupted", "");
+    kept(&e, 2, "restart", 0, now());
+    task(&e, 3, "new", "", "");
+    kept(&e, 3, "restart", 1, 1);
+    rests(&e, 1, until);
+    e.restart_ask(false, Some(15), restart::How::InPlace, 0)
+        .unwrap();
+    for id in 1..4 {
+        limit(id);
+        assert_eq!(
+            e.task_view(id).unwrap()["task"]["waits"]["at"],
+            until + rest::AFTER_RESET_SECS
+        );
+    }
+}
+
+#[test]
+fn before_you_start_is_named_and_needs_a_person() {
+    let (_dir, e) = engine("waits-consent");
+    task(&e, 1, "idle", "interrupted", "");
+    kept(&e, 1, "restart", 0, now());
+    let (what, standing, why) = said(&e, 1);
+    assert_eq!(
+        (what.as_str(), standing.as_str()),
+        ("consent", "before_you_start")
+    );
+    assert!(
+        why.contains("Before you start") && !why.contains("limit") && !why.contains(" room"),
+        "{why}"
+    );
+    assert_eq!(e.task_status(1, 5).unwrap()["needs_you"], true);
+    // In line too, whatever room there is; what holds the task alone is said first.
+    task(&e, 2, "idle", "done", "");
+    sql(&e, "INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, prompt, preface, request, by, principal, extra, again, chain, hop)
+             VALUES (2, 2, 1, 1, 'turn', 'claude', 0, 'p', '', '', 'person', '', '{}', '', 0, 0)");
+    let line = |id: i64| {
+        let of_view = e.task_view(id).unwrap()["task"]["line"].clone();
+        let status = e.task_status(id, 0).unwrap();
+        assert_eq!(of_view, status["line"]);
+        (
+            of_view["for"].as_str().unwrap().to_string(),
+            of_view["why"].as_str().unwrap().to_string(),
+            status["standing"].as_str().unwrap().to_string(),
+        )
+    };
+    let (what, why, standing) = line(2);
+    assert_eq!(
+        (what.as_str(), standing.as_str()),
+        ("consent", "before_you_start")
+    );
+    assert!(
+        why.contains("Before you start") && !why.contains(" room"),
+        "{why}"
+    );
+    sql(&e, "UPDATE projects SET paused_ts = 1 WHERE id = 2");
+    let (what, why, standing) = line(2);
+    assert_eq!((what.as_str(), standing.as_str()), ("held", "in_line"));
+    assert!(why.contains("is paused"), "{why}");
+    sql(&e, "UPDATE projects SET paused_ts = 0 WHERE id = 2");
+    accept(&e);
+    assert_eq!(line(2).2, "in_line");
+    e.restart_ask(false, Some(15), restart::How::InPlace, 0)
+        .unwrap();
+    let (what, why, standing) = line(2);
+    assert_eq!(
+        (what.as_str(), standing.as_str()),
+        ("restart", "restarting")
+    );
+    assert!(why.starts_with("Workroom is restarting."), "{why}");
+}
+
+#[test]
+fn a_refused_start_names_what_refused_it_and_when_it_is_tried_again() {
+    let (_dir, e) = engine("waits-refused");
+    accept(&e);
+    task(&e, 1, "idle", "interrupted", "");
+    kept(&e, 1, "restart", 1, 1);
+    sql(&e, "UPDATE projects SET paused_ts = 1");
+    let at = now();
+    e.resume_tick(at);
+    let refused = || {
+        let (what, standing, why) = said(&e, 1);
+        assert_eq!(
+            (what.as_str(), standing.as_str()),
+            ("refused", "starts_later")
+        );
+        assert!(!why.contains("limit"), "{why}");
+        why
+    };
+    let why = refused();
+    assert!(
+        why.contains("the project \"p\" is paused") && why.contains(&rest::when(at + 600)),
+        "{why}"
+    );
+    // The same reason at the next try is not said again; another one is, and takes its place.
+    let notes = || {
+        let events = e.task_view(1).unwrap()["events"].clone();
+        let events = events.as_array().unwrap().clone();
+        events
+            .iter()
+            .filter(|x| x["data"]["start_refused"].is_string())
+            .count()
+    };
+    assert_eq!(notes(), 1);
+    e.resume_tick(at + 600);
+    assert_eq!(notes(), 1);
+    sql(&e, "UPDATE projects SET paused_ts = 0, archived_ts = 1");
+    e.resume_tick(at + 1200);
+    assert_eq!(notes(), 2);
+    assert!(refused().contains("is archived"));
+    // One from before the reason was kept says that it was refused, and no more.
+    sql(&e, "DELETE FROM events");
+    assert!(refused().starts_with("Its next turn could not start at the last try."));
+    // While a restart waits nothing is tried again, so that is what it waits for.
+    e.restart_ask(false, Some(15), restart::How::InPlace, 0)
+        .unwrap();
+    is_restart(
+        said(&e, 1),
+        "Workroom is restarting. This task goes on by itself afterwards.",
+    );
+}
+
+#[test]
+fn a_start_refused_for_before_you_start_says_so_until_it_is_accepted_and_then_when_it_goes_on() {
+    let (_dir, e) = engine("waits-refused-consent");
+    task(&e, 1, "idle", "interrupted", "");
+    kept(&e, 1, "restart", 1, 1);
+    let at = now();
+    e.resume_tick(at);
+    let next = rest::when(at + 600);
+    let (what, standing, why) = said(&e, 1);
+    assert_eq!(
+        (what.as_str(), standing.as_str()),
+        ("consent", "before_you_start")
+    );
+    assert_eq!(
+        why,
+        format!("“Before you start” waits for you to read and accept it on Workroom's page. This task then goes on by itself, at {next}.")
+    );
+    accept(&e);
+    let (what, standing, why) = said(&e, 1);
+    assert_eq!(
+        (what.as_str(), standing.as_str()),
+        ("refused", "starts_later")
+    );
+    assert_eq!(
+        why,
+        format!("“Before you start” is accepted now. It was not yet when this task last tried to start. Workroom tries again by itself at {next}.")
+    );
+}
