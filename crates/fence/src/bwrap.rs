@@ -1,6 +1,8 @@
 //! The bubblewrap backend: the hardened process fence. What it is made of:
 //!
 //! - `--unshare-all`, `--die-with-parent`, `--new-session`, `--cap-drop ALL`, `--clearenv`
+//! - `--seccomp`: a list of the system calls the fenced program may make, with every other one refused, and no 32-bit
+//!   program (`seccomp`: Docker's default list, and what differs from it)
 //! - an empty root (`--tmpfs /`), `/proc`, `/dev`, `/tmp` and `/var/tmp` (1777), a home at `/tmp/home` (0700)
 //! - `/tmp` and `/var/tmp` on the disk when the request names a scratch folder (`scratch`); the home stays in memory
 //!   there, unless the request says it may go to the disk too and nothing it hands the program can hold a secret
@@ -23,8 +25,12 @@
 //!   `PATH`; another bubblewrap is named in the request, never by the environment
 //! - where the bubblewrap in use has `--bind-fd`, the work copy and the login folder are opened once, checked
 //!   through the open handle, and bound by that handle, so a folder swapped after the check cannot be mounted
-//! - where it has `--disable-userns`, the fenced program cannot make a user namespace of its own, with two
-//!   exceptions, each named in the request; everything else stays as it is:
+//! - no fence starts without that list: a machine it cannot be made for, or a bubblewrap that cannot take it, is a
+//!   refusal, and bubblewrap itself ends before the program when the kernel does not take it
+//! - the fenced program cannot make a user namespace of its own: the list refuses it with every bubblewrap, and
+//!   `--disable-userns` once more where the one in use has it. There are two exceptions, each named in the request, and
+//!   each opens only the calls a sandbox is made with (`seccomp::Opening`); the rest of the list, and everything else,
+//!   stays as it is:
 //!   - `nested`: a project's check that the person let make sandboxes of its own, such as tests that start bubblewrap
 //!     or a browser's own sandbox. Such a fence has no way to the network
 //!   - `claude_commands`: Claude Code, which puts each command it runs in a sandbox of its own. It has a way to the
@@ -46,6 +52,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::env::{carries_credential, secret_name};
+use crate::seccomp::{self, Opening};
 use crate::{scratch, sys};
 
 pub const LABEL: &str = "process fence (bubblewrap)";
@@ -70,10 +77,16 @@ pub const SIGN_IN_DIR: &str = "/run/workroom-login";
 pub const CLAUDE_SETTINGS_DIR: &str = "/etc/claude-code";
 pub const DEFAULT_MEMORY_MAX: &str = "512M";
 pub const DEFAULT_TASKS_MAX: u32 = 128;
+/// The port a Node runtime's debugger opens on `127.0.0.1` when the process is sent `SIGUSR1`; the inspector's one
+/// fixed port, with no fallback. [`Spec::hold_inspector`] holds it so the inspector cannot open there.
+pub const INSPECTOR_PORT: u16 = 9229;
+/// The `workroom` subcommand that holds [`INSPECTOR_PORT`] and then becomes the fenced program: run as
+/// `<workroom> HOLD_PORTS -- <program> <args>` (see [`Spec::hold_inspector`] and `sys::hold_port`).
+pub const HOLD_PORTS: &str = "hold-ports";
 
 /// The bubblewrap options the profile cannot be built without. A bubblewrap whose help does not list one of them
 /// is refused with the names of the missing ones.
-pub const NEEDED: [&str; 17] = [
+pub const NEEDED: [&str; 18] = [
     "--unshare-all",
     "--die-with-parent",
     "--new-session",
@@ -91,6 +104,7 @@ pub const NEEDED: [&str; 17] = [
     "--chdir",
     "--clearenv",
     "--setenv",
+    "--seccomp",
 ];
 
 /// The script the fenced command is wrapped in when the bridge is on: it starts `socat` from the fence's loopback
@@ -364,12 +378,7 @@ fn version(bwrap: &Path) -> String {
 
 /// Whether the fenced program is kept from making user namespaces, and why not where it is not.
 fn namespaces_line(caps: &Caps, spec: Option<&Spec>) -> String {
-    let (kept, why) = if !caps.disable_userns {
-        (
-            "no",
-            " (this bubblewrap has no --disable-userns; a known gap)",
-        )
-    } else if spec.is_some_and(|s| s.claude_commands) {
+    let (kept, why) = if spec.is_some_and(|s| s.claude_commands) {
         (
             "no",
             " (left out for Claude Code alone, which puts each command it runs in a sandbox of its own; whether those \
@@ -379,6 +388,11 @@ fn namespaces_line(caps: &Caps, spec: Option<&Spec>) -> String {
         (
             "no",
             " (this project's check may start sandboxes of its own; it has no network)",
+        )
+    } else if !caps.disable_userns {
+        (
+            "yes",
+            " (by the list of refused system calls; this bubblewrap has no switch for it, 0.8.0 and later do)",
         )
     } else {
         ("yes", "")
@@ -415,6 +429,11 @@ pub fn describe(
                 " (this bubblewrap has no --bind-fd; folders are checked, then bound by path)"
             }
         ),
+        format!(
+            "rarely used system calls are refused ({}), and 32-bit programs are ended at their first call \
+             (\"Bad system call\")",
+            seccomp::BASE
+        ),
         namespaces_line(&caps, spec),
         format!(
             "the start and the exit code of the fenced program are recorded when a status file is given: {}",
@@ -428,6 +447,8 @@ pub fn describe(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fds {
     pub etc: EtcNumbers,
+    /// The list of system calls ([`seccomp::filter_bytes`]).
+    pub seccomp: i32,
     /// The work copy's handle; needed when the bubblewrap in use binds by handle.
     pub work: Option<i32>,
     /// The login folder's handle; needed likewise when there is a login folder.
@@ -444,6 +465,7 @@ impl Fds {
             Some(self.etc.group),
             Some(self.etc.nsswitch),
             Some(self.etc.hosts),
+            Some(self.seccomp),
             self.work,
             self.login,
             self.status,
@@ -454,11 +476,12 @@ impl Fds {
     }
 }
 
-/// Everything `workroom-fence run` holds open for the launcher: the four `/etc` pipes and, where the bubblewrap in use
-/// binds by handle, the checked folders. Dropping this closes them.
+/// Everything `workroom-fence run` holds open for the launcher: the four `/etc` pipes, the list of system calls and,
+/// where the bubblewrap in use binds by handle, the checked folders. Dropping this closes them.
 #[derive(Debug)]
 pub struct Held {
     etc: EtcFds,
+    seccomp: OwnedFd,
     work: Option<OwnedFd>,
     login: Option<OwnedFd>,
 }
@@ -467,6 +490,7 @@ impl Held {
     pub fn numbers(&self, status: Option<i32>) -> Fds {
         Fds {
             etc: self.etc.numbers(),
+            seccomp: self.seccomp.as_raw_fd(),
             work: self.work.as_ref().map(AsRawFd::as_raw_fd),
             login: self.login.as_ref().map(AsRawFd::as_raw_fd),
             status,
@@ -503,7 +527,8 @@ fn open_checked_dir(path: &Path, label: &str) -> Result<OwnedFd, Error> {
     Ok(fd)
 }
 
-/// Make the pipes and open the folders for `spec`, and look at the node program it names. See
+/// Make the pipes and open the folders for `spec`, and look at the node program it names. A list of system calls that
+/// cannot be made is an error here, before anything starts. See
 /// [`sys::data_pipe`] for when this may be called.
 pub fn hold(spec: &Spec, caps: &Caps) -> Result<Held, Error> {
     if let Some(node) = &spec.node_bin {
@@ -522,6 +547,7 @@ pub fn hold(spec: &Spec, caps: &Caps) -> Result<Held, Error> {
     };
     Ok(Held {
         etc: make_etc_fds()?,
+        seccomp: sys::data_pipe(&seccomp::filter_bytes(spec.opening())?)?,
         work,
         login,
     })
@@ -672,13 +698,13 @@ pub struct Spec {
     /// Before the command begins, say on the relay socket which processes the bridge is, so that the proxy there can
     /// give tunnels to the command's own process alone. The command does not run without its yes. Needs the bridge.
     pub say_bridge: bool,
-    /// Leave `--disable-userns` out: the fenced program may make user namespaces, and so sandboxes, of its own. Only
-    /// for a project's check whose person asked for it, and refused together with a relay; an agent's own fence never
-    /// has it.
+    /// Leave `--disable-userns` out, and open the calls it takes ([`Opening::NestedCheck`]): the fenced program may make
+    /// user namespaces, and so sandboxes, of its own. Only for a project's check whose person asked for it, and refused
+    /// together with a relay; an agent's own fence never has it.
     pub nested: bool,
-    /// Leave `--disable-userns` out for Claude Code, and for no other agent: it starts bubblewrap for every command it
-    /// runs, and without namespaces none of its commands runs. Refused unless [`CLAUDE_SETTINGS_DIR`] is one of the
-    /// read-only binds, and refused together with `nested`.
+    /// Leave `--disable-userns` out, and open the calls it takes ([`Opening::ClaudeCommands`]), for Claude Code, and for
+    /// no other agent: it starts bubblewrap for every command it runs, and without namespaces none of its commands runs.
+    /// Refused unless [`CLAUDE_SETTINGS_DIR`] is one of the read-only binds, and refused together with `nested`.
     pub claude_commands: bool,
     /// Wrap the whole thing in a systemd scope with limits.
     pub scope: Option<Scope>,
@@ -703,6 +729,14 @@ pub struct Spec {
     /// Folders below `/tmp` that stay in memory, empty and this user's alone (0700): where a program is known to put
     /// what must not reach the disk. Only with a scratch folder; without one all of `/tmp` is in memory.
     pub memory_dirs: Vec<String>,
+    /// Before the fenced program begins, hold the Node debugger's port on the fence's loopback, so that a Node runtime's
+    /// inspector is refused it and the signal-only path a command could use to drive the agent out with its sign-in is
+    /// shut. The value is the absolute path, as it is inside the fence, of the `workroom` binary that does the hold: it
+    /// is run as `PATH hold-ports -- <program> <args>`, binds [`INSPECTOR_PORT`] on `127.0.0.1`, keeps that socket open
+    /// and then becomes the program (`sys::hold_port`, whose doc says what the hold rests on and does not by itself
+    /// guarantee). Only for a start with egress, where the door leads somewhere; harmless for a program that is not Node
+    /// and for Claude Code, which ends at the signal. `None` holds nothing.
+    pub hold_inspector: Option<String>,
 }
 
 /// Where the relay's socket is on this machine: a folder the agent cannot reach, and a plain file name in it.
@@ -718,6 +752,18 @@ impl Spec {
         self.bwrap
             .clone()
             .unwrap_or_else(|| PathBuf::from(DEFAULT_BWRAP))
+    }
+
+    /// What this request opens beyond the list of system calls: the two exceptions hang on their own options, and
+    /// nothing else opens anything.
+    pub fn opening(&self) -> Opening {
+        if self.claude_commands {
+            Opening::ClaudeCommands
+        } else if self.nested {
+            Opening::NestedCheck
+        } else {
+            Opening::None
+        }
     }
 
     /// The folders of this machine that this request's fenced program can write: its work copy, its login folder and
@@ -835,6 +881,9 @@ impl Spec {
         }
         for dir in &self.memory_dirs {
             add(&["--memory-dir".as_ref(), dir.as_ref()]);
+        }
+        if let Some(holder) = &self.hold_inspector {
+            add(&["--hold-inspector".as_ref(), holder.as_ref()]);
         }
         if let Some(scope) = &self.scope {
             add(&["--scope".as_ref()]);
@@ -1228,6 +1277,9 @@ pub fn build_argv(
         &mut argv,
         &["--die-with-parent", "--new-session", "--cap-drop", "ALL"],
     );
+    // bubblewrap applies it as the last thing before the program, so its own calls are not held by it.
+    argv.push("--seccomp".into());
+    argv.push(fds.seccomp.to_string().into());
     if let (true, Some(status)) = (caps.json_status_fd, fds.status) {
         argv.push("--json-status-fd".into());
         argv.push(status.to_string().into());
@@ -1401,6 +1453,15 @@ pub fn build_argv(
         let wrapper = bridge_wrapper(spec.workroom_port, spec.say_bridge);
         push(&mut argv, &["/bin/sh", "-c", &wrapper, "_"]);
     }
+    // Hold the Node debugger's port before the program begins: run it under `<workroom> hold-ports -- …`, which binds
+    // the port inside the fence (right loopback, right netns) and keeps it so past the exec into the program, so a Node
+    // inspector is refused it (what the hold rests on is in `sys::hold_port`). The holder is the last thing the bridge
+    // wrapper execs (`$@`), or the program bubblewrap execs when there is no wrapper, so the port is held in the fence's
+    // own network either way.
+    if let Some(holder) = &spec.hold_inspector {
+        argv.push(holder.into());
+        push(&mut argv, &[HOLD_PORTS, "--"]);
+    }
     argv.extend(cmd.iter().cloned());
     Ok(argv)
 }
@@ -1458,6 +1519,7 @@ mod tests {
                 nsswitch: 12,
                 hosts: 13,
             },
+            seccomp: 14,
             work: Some(20),
             login: Some(21),
             status: None,
@@ -1621,12 +1683,48 @@ mod tests {
             !argv.iter().any(|a| a == SANDBOX_EGRESS_SOCK),
             "no relay was asked for"
         );
+        assert!(argv.windows(2).any(|w| w == ["--seccomp", "14"]));
         assert_eq!(argv.last().map(String::as_str), Some("/bin/true"));
         let at = argv
             .iter()
             .position(|a| a == "/etc/passwd")
             .expect("the passwd bind");
         assert_eq!(&argv[at - 2..at], ["--ro-bind-data", "10"]);
+    }
+
+    #[test]
+    fn asking_to_hold_the_debugger_port_runs_the_command_under_the_holder() {
+        let work = scratch("hold-port");
+        // Without the ask, the command is the tail as it always was.
+        let plain = list(
+            &spec(&work),
+            &["/bin/agent", "--go"],
+            &fds(),
+            &Caps::default(),
+        )
+        .expect("a list");
+        assert_eq!(
+            &plain[plain.len() - 2..],
+            ["/bin/agent", "--go"],
+            "with no hold the command is the plain tail"
+        );
+        // With it, the holder binary runs the command: `<holder> hold-ports -- <command>`.
+        let asked = Spec {
+            hold_inspector: Some("/opt/workroom/wall/workroom".into()),
+            ..spec(&work)
+        };
+        let argv = list(&asked, &["/bin/agent", "--go"], &fds(), &Caps::default()).expect("a list");
+        assert_eq!(
+            &argv[argv.len() - 5..],
+            [
+                "/opt/workroom/wall/workroom",
+                HOLD_PORTS,
+                "--",
+                "/bin/agent",
+                "--go"
+            ],
+            "the holder, its subcommand and a separator come right before the command: {argv:?}"
+        );
     }
 
     #[test]
@@ -2437,7 +2535,7 @@ mod tests {
         assert_eq!(plain.len(), argv.len() + 1, "any other agent keeps it");
         assert_eq!(argv, without, "and nothing else differs");
         assert!(argv.iter().any(|a| a == "--unshare-user"));
-        // On a bubblewrap without the switch nothing differs at all.
+        // On a bubblewrap without the switch the argument lists are the same; the list of system calls differs.
         assert_eq!(
             list(&claude, &["/bin/true"], &fds(), &Caps::default()).expect("a list"),
             list(&agent, &["/bin/true"], &fds(), &Caps::default()).expect("a list")
@@ -2469,7 +2567,20 @@ mod tests {
                 && line.contains("is up to the settings shown at /etc/claude-code"),
             "{line}"
         );
-        assert!(namespaces_line(&Caps::default(), Some(&claude)).contains("a known gap"));
+        // On a bubblewrap without the switch the list of system calls keeps any other agent from it.
+        assert!(namespaces_line(&Caps::default(), Some(&claude)).contains(": no (left out"));
+        assert!(namespaces_line(&Caps::default(), Some(&agent)).contains(": yes (by the list"));
+        // The opening hangs on the two options, each its own, and on nothing else.
+        assert_eq!(agent.opening(), Opening::None);
+        assert_eq!(claude.opening(), Opening::ClaudeCommands);
+        let check = Spec {
+            nested: true,
+            ..spec(&work)
+        };
+        assert_eq!(check.opening(), Opening::NestedCheck);
+        for caps in [Caps::default(), all] {
+            assert!(namespaces_line(&caps, Some(&check)).contains(": no (this project's check"));
+        }
     }
 
     #[test]

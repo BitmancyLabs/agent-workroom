@@ -54,7 +54,7 @@ pub(super) struct Waiting {
 /// Whether a restart waits, and why the last one did not happen.
 #[derive(Default)]
 pub(super) struct Restarting {
-    waiting: Option<Waiting>,
+    pub(super) waiting: Option<Waiting>,
     failed: String,
 }
 
@@ -94,11 +94,6 @@ pub(super) fn cut_words(update: bool, minutes: u64) -> String {
 }
 
 impl Engine {
-    /// Whether a restart waits, so that no turn starts.
-    pub(super) fn starts_no_turns(&self) -> bool {
-        lock(&self.restarting).waiting.is_some()
-    }
-
     /// A restart is asked for by the person: at once, or once what runs has ended, `minutes` at most (none given:
     /// `restart.wait_minutes`). True when it is the first ask, whose caller then waits with [`Engine::restart_due`];
     /// one that waits already takes this ask in.
@@ -190,9 +185,10 @@ impl Engine {
         let _ = std::thread::Builder::new()
             .name("held-turns".into())
             .spawn(move || {
-                me.resume_tick(now());
+                me.resume_tick(crate::clock::clock());
                 me.rooms_in_line();
                 me.flow_recover_waiting(None);
+                me.check_waits_again(None);
                 me.line_soon();
             });
     }
@@ -404,6 +400,7 @@ impl Engine {
             .or(extra.after_restart.clone())
             .unwrap_or_default();
         let at = now();
+        let kept = self.with_the_steps_behind(task_id, extra.stored_whole().to_string());
         self.db(|c| {
             db::exec(
                 c,
@@ -411,7 +408,7 @@ impl Engine {
                  VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, \
                  (SELECT COALESCE(MAX(id), 0) FROM turns), 'restart', 1, ?10)",
                 params![sid, task_id, at, text, extra.request, by, acting::acting_for().unwrap_or_default(),
-                    cut.chain, cut.hop, extra.stored_whole().to_string()],
+                    cut.chain, cut.hop, kept],
             )
         })?;
         // A task never started stays so until its turn is there: a discard, or Start pressed again, is as before.
@@ -424,18 +421,6 @@ impl Engine {
         self.tell(task_id, sid, words);
         self.set_task(task_id, state, "starts once Workroom has restarted");
         Ok(HELD)
-    }
-
-    /// Whether a turn of the item is kept until Workroom has restarted.
-    pub(super) fn turn_held(&self, task_id: i64) -> bool {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND held = 1",
-                params![task_id],
-            )
-        })
-        .is_ok_and(|r| r.is_some())
     }
 
     /// Why a turn was cut on purpose; empty for one that was not.

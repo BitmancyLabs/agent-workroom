@@ -232,7 +232,7 @@ def step_options(base, others):
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"changes": "remake", "approve": "end"}),
             step_yaml("end", "End", "done")))
         status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("wrong", "a", step_yaml("a", "A", "active", show="[diff, everything]"), step_yaml("b", "B", "done"))})
-        check(status == 400 and 'show "everything" is not one of diff, last_message, command_output, notes' in said.get("error", ""), "a show that names something Workroom does not have refuses the file", str(said))
+        check(status == 400 and 'show "everything" is not one of diff, last_message, command_output, check, notes' in said.get("error", ""), "a show that names something Workroom does not have refuses the file", str(said))
         sh = new("Shown", "shows", "Make the file.")
         move(sh, "make")
         v = h.wait(sh, at("end"), secs=180)

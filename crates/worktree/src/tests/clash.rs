@@ -326,3 +326,50 @@ fn a_join_for_a_plain_folder_names_the_versions() {
     assert_eq!(super::super::read(&t.dir, here, 100).unwrap().0, THEIRS);
     drop_join(&t.dir, &side);
 }
+
+#[test]
+fn many_versions_are_read_in_one_go_each_whole_or_not_at_all() {
+    let (_temp, dir, _wt) = repo("clash-read-each");
+    let long = vec![b'x'; 200_000];
+    let mut files: Vec<(String, Vec<u8>)> = (0..2000)
+        .map(|n| (format!("{n}.md"), format!("file {n}\nmore").into_bytes()))
+        .collect();
+    files.push(("empty.md".into(), Vec::new()));
+    files.push(("binary.docx".into(), START.to_vec()));
+    files.push(("long.md".into(), long.clone()));
+    for (name, bytes) in &files {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    let before = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+    commit_all(&dir, "many", "test").unwrap();
+    let mut came = came(&dir, before.trim(), "HEAD").unwrap();
+    came.sort_by_key(|c| files.iter().position(|(f, _)| *f == c.file));
+    assert_eq!(came.len(), files.len());
+    let none = Version::kept_as(&"1".repeat(came[0].now.object.len())).unwrap();
+    let mut versions: Vec<&Version> = came.iter().map(|c| &c.now).collect();
+    versions.insert(1, &none);
+    let read = |max: usize| {
+        let mut got: Vec<Option<Vec<u8>>> = Vec::new();
+        read_each(&dir, &versions, max, |n, bytes| {
+            assert_eq!(n, got.len());
+            got.push(bytes.map(<[u8]>::to_vec));
+        })
+        .unwrap();
+        assert_eq!(got.len(), versions.len());
+        assert_eq!(got.remove(1), None);
+        got
+    };
+    for ((_, bytes), got) in files.iter().zip(read(1 << 20)) {
+        assert_eq!(got.as_ref(), Some(bytes));
+    }
+    // One that is too long is passed over, and the ones after it are still right.
+    versions.push(versions[0]);
+    let read = |max: usize| {
+        let mut got = Vec::new();
+        read_each(&dir, &versions, max, |_, b| got.push(b.map(<[u8]>::to_vec))).unwrap();
+        got
+    };
+    let got = read(1000);
+    assert_eq!(got[got.len() - 2], None);
+    assert_eq!(got[got.len() - 1].as_ref(), Some(&files[0].1));
+}

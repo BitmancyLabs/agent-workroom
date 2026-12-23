@@ -11,13 +11,31 @@ use crate::record_entry::append_as_person;
 
 /// A data folder with a database as this program makes it: a project, two tasks, and what may run or wait.
 fn data(t: &TestDir) -> std::path::PathBuf {
+    data_by(
+        t,
+        |file| db::open(file).unwrap(),
+        "INSERT INTO folders (id, name, path, base_branch) VALUES (1, 'b', '/b', 'main'), (2, '', '', ''); \
+         INSERT INTO projects (id, name, main_folder, created_ts) VALUES (1, 'Books', 1, 1), (2, 'Chats', 2, 1);",
+    )
+}
+
+/// The same by a Workroom of the first version, where the folder was the project's own columns.
+fn first_version(t: &TestDir) -> std::path::PathBuf {
+    data_by(
+        t,
+        |file| db::open_by(&[|_| Ok(())], file, |_, _| Ok(()), |()| json!({})).unwrap(),
+        "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (1, 'Books', '/b', 'main', 1), (2, 'Chats', '', '', 1);",
+    )
+}
+
+fn data_by(t: &TestDir, open: impl Fn(&Path) -> Connection, projects: &str) -> std::path::PathBuf {
     let home = t.path().join("home");
     crate::fsutil::private_dir(&home).unwrap();
     crate::fsutil::private_dir(&home.join("record")).unwrap();
-    let conn = db::open(&crate::paths::db_file(&home)).unwrap();
+    let conn = open(&crate::paths::db_file(&home));
+    conn.execute_batch(projects).unwrap();
     conn.execute_batch(
-        "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (1, 'Books', '/b', 'main', 1), (2, 'Chats', '', '', 1); \
-         UPDATE projects SET kind = 'chats' WHERE id = 2; \
+        "UPDATE projects SET kind = 'chats' WHERE id = 2; \
          INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, mode) VALUES \
            (1, 1, 'Old one', 'p', 'working', 1, 'accept-edits'), (2, 1, 'Second', 'p', 'draft', 1, 'accept-edits'); \
          INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (1, 1, 'author', 'a', 'running', 1); \
@@ -34,7 +52,7 @@ fn data(t: &TestDir) -> std::path::PathBuf {
     .unwrap();
     // Opened once more: tasks written this bare are given their workflow.
     drop(conn);
-    let conn = db::open(&crate::paths::db_file(&home)).unwrap();
+    let conn = open(&crate::paths::db_file(&home));
     conn.execute("DELETE FROM database_log", []).unwrap();
     drop(store::Store::open(&crate::paths::db_file(&home)).unwrap());
     home
@@ -249,7 +267,7 @@ fn a_write_while_the_copy_is_made_has_it_made_again_and_a_program_that_never_sto
 #[test]
 fn a_change_with_several_steps_runs_only_those_that_are_missing_and_names_both_versions() {
     let t = TestDir::new("wr-database", "steps");
-    let home = data(&t);
+    let home = first_version(&t);
     let file = crate::paths::db_file(&home);
     let steps: &[db::Step] = &[
         |_| Err("a step the database has already".into()),
@@ -258,7 +276,6 @@ fn a_change_with_several_steps_runs_only_those_that_are_missing_and_names_both_v
                 .map_err(|e| e.to_string())
         },
     ];
-    assert_eq!(db::VERSION, 1, "this test begins at version 1");
     let conn = db::open_by(
         steps,
         &file,
@@ -284,10 +301,10 @@ fn a_copy_that_cannot_be_kept_is_no_copy() {
     assert_eq!(files(&home), Vec::<String>::new());
     // What a stop in the middle of one left goes with the next.
     std::fs::write(copies::folder(&home).join(".partial-x.db"), "half").unwrap();
-    let copy = copies::make(&conn, &home, 1, 1_800_000_000).unwrap();
+    let copy = copies::make(&conn, &home, db::VERSION, 1_800_000_000).unwrap();
     assert_eq!(files(&home), std::slice::from_ref(&copy.name));
     // One of the same second gets a name of its own.
-    let next = copies::make(&conn, &home, 1, 1_800_000_000).unwrap();
+    let next = copies::make(&conn, &home, db::VERSION, 1_800_000_000).unwrap();
     assert!(next.name != copy.name && files(&home).len() == 2);
     assert!(put_back::lost(&home, &next).is_some());
     std::fs::write(copies::folder(&home).join(&next.name), "not a database").unwrap();
@@ -302,12 +319,14 @@ fn a_copy_that_cannot_be_kept_is_no_copy() {
 /// A copy, then work after it: a task and a project more, a permission taken back, one narrowed, more used.
 fn went_on(home: &Path) -> copies::Copy {
     append_as_person(home, "workroom.start", "workroom", json!({})).unwrap();
-    let copy = copies::make(&raw(home), home, 1, 1_800_000_000).unwrap();
+    let version = db::version(&raw(home)).unwrap();
+    let copy = copies::make(&raw(home), home, version, 1_800_000_000).unwrap();
     append_as_person(home, "task.create", "task/7", json!({})).unwrap();
     raw(home)
         .execute_batch(
             "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (7, 1, 'New one', 'p', 'idle', 9); \
-             INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (3, 'Garden', '/g', 'main', 9); \
+             INSERT INTO folders (id, name, path, base_branch) VALUES (3, 'g', '/g', 'main'); \
+             INSERT INTO projects (id, name, main_folder, created_ts) VALUES (3, 'Garden', 3, 9); \
              INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (4, 1, 'p', 'done', 9); \
              UPDATE turns SET state = 'done' WHERE id = 1; UPDATE tasks SET state = 'merged' WHERE id = 1; \
              INSERT INTO meter (turn_id, started_ts, task_id, state, cost_usd) VALUES (4, 9, 1, 'done', 5.0); \
@@ -415,12 +434,8 @@ fn a_copy_put_back_brings_the_work_back_and_leaves_the_record_and_the_permission
     let conn = open(&home).unwrap();
     conn.execute("INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (1, 'n', 'p', 'draft', 1)", []).unwrap();
     assert_eq!(conn.last_insert_rowid(), 8);
-    conn.execute(
-        "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('n', '/n', 'main', 1)",
-        [],
-    )
-    .unwrap();
-    assert_eq!(conn.last_insert_rowid(), 4);
+    let added = crate::project_folder::for_a_test(&conn, "n", "/n").unwrap();
+    assert_eq!(added, 4);
     conn.execute(
         "INSERT INTO turns (session_id, prompt, state, started_ts) VALUES (1, 'p', 'done', 1)",
         [],
@@ -599,20 +614,56 @@ fn a_database_damaged_in_the_records_part_alone_is_said_and_one_that_cannot_be_o
 fn coordinator_off_stays_off() {
     let t = TestDir::new("wr-database", "sr-lead");
     let home = data(&t);
-    raw(&home).execute_batch("UPDATE projects SET lead_on = 1, lead_wakes = 100, lead_task = 1, after_finish = './deploy', ready_build = 'make', ready_said = 'old' WHERE id = 1").unwrap();
+    raw(&home)
+        .execute_batch(
+            "UPDATE projects SET lead_on = 1, lead_wakes = 100, lead_task = 1 WHERE id = 1; \
+             UPDATE folders SET after_finish = './deploy', ready_build = 'make', ready_said = 'old' WHERE id = 1",
+        )
+        .unwrap();
     let copy = went_on(&home);
     raw(&home)
         .execute_batch(
-            "UPDATE projects SET lead_on = 0, lead_wakes = 5, after_finish = '', ready_build = '', ready_said = '' WHERE id = 1",
+            "UPDATE projects SET lead_on = 0, lead_wakes = 5 WHERE id = 1; \
+             UPDATE folders SET after_finish = '', ready_build = '', ready_said = '' WHERE id = 1",
         )
         .unwrap();
     put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
     assert_eq!(
         all(
             &home,
-            "SELECT lead_on, lead_wakes, after_finish, ready_build, ready_said FROM projects WHERE id = 1"
+            "SELECT lead_on, lead_wakes, after_finish, ready_build, ready_said FROM project_rows WHERE id = 1"
         ),
         [json!({"lead_on": 0, "lead_wakes": 5, "after_finish": "", "ready_build": "", "ready_said": ""})]
+    );
+}
+
+#[test]
+fn a_team_chats_project_is_as_it_is_now() {
+    let t = TestDir::new("wr-database", "sr-team");
+    let home = data(&t);
+    raw(&home)
+        .execute_batch(
+            "INSERT INTO rooms (id, name, org, project, created_ts) \
+             VALUES (71, 'taken back', '', 1, 1), (72, 'kept', '', 1, 1), (73, 'gone since', '', 1, 1)",
+        )
+        .unwrap();
+    let copy = went_on(&home);
+    raw(&home)
+        .execute_batch(
+            "UPDATE rooms SET project = 0 WHERE id = 71; DELETE FROM rooms WHERE id = 73",
+        )
+        .unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(
+        all(
+            &home,
+            "SELECT id, project FROM rooms WHERE id > 70 ORDER BY id"
+        ),
+        [
+            json!({"id": 71, "project": 0}),
+            json!({"id": 72, "project": 1}),
+            json!({"id": 73, "project": 0}),
+        ]
     );
 }
 
@@ -731,7 +782,7 @@ fn a_project_and_a_task_the_person_has_no_more_come_back_strict() {
     let t = TestDir::new("wr-database", "gone");
     let home = data(&t);
     raw(&home)
-        .execute_batch("UPDATE projects SET lead_on = 1, after_finish = './deploy', ready_build = 'make' WHERE id = 1")
+        .execute_batch("UPDATE projects SET lead_on = 1 WHERE id = 1; UPDATE folders SET after_finish = './deploy', ready_build = 'make' WHERE id = 1")
         .unwrap();
     let copy = went_on(&home);
     raw(&home)
@@ -741,7 +792,7 @@ fn a_project_and_a_task_the_person_has_no_more_come_back_strict() {
     assert_eq!(
         all(
             &home,
-            "SELECT lead_on, after_finish, ready_build FROM projects WHERE id = 1"
+            "SELECT lead_on, after_finish, ready_build FROM project_rows WHERE id = 1"
         ),
         [json!({"lead_on": 0, "after_finish": "", "ready_build": ""})]
     );
@@ -796,6 +847,8 @@ fn finished_work_that_waited_to_go_in_does_not_and_a_folder_is_as_it_is_now() {
     let half = |project: i64, seen: &str| {
         format!("INSERT INTO finish_half (project_id, task_id, seen, was, tip) VALUES ({project}, 1, '{seen}', 'w', 't');")
     };
+    let waited_for = "INSERT INTO finish_command VALUES ('/run', 1, 'task', '[4]', 'failed'); \
+                      UPDATE folders SET after_group = 'echo then';";
     let rows = [
         line(1, "going"),
         line(2, "waits"),
@@ -804,11 +857,14 @@ fn finished_work_that_waited_to_go_in_does_not_and_a_folder_is_as_it_is_now() {
     ]
     .concat();
     raw(&home)
-        .execute_batch(&(rows + &half(1, "gone since") + &half(2, "then")))
+        .execute_batch(&(rows + waited_for + &half(1, "gone since") + &half(2, "then")))
         .unwrap();
     let copy = went_on(&home);
     raw(&home)
-        .execute_batch(&("DELETE FROM finish_half;".to_string() + &half(2, "now")))
+        .execute_batch(
+            &("DELETE FROM finish_half; UPDATE folders SET after_group = 'echo now';".to_string()
+                + &half(2, "now")),
+        )
         .unwrap();
     put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
     assert_eq!(
@@ -819,6 +875,10 @@ fn finished_work_that_waited_to_go_in_does_not_and_a_folder_is_as_it_is_now() {
         all(&home, "SELECT project_id, seen FROM finish_half"),
         [json!({"project_id": 2, "seen": "now"})]
     );
+    assert_eq!(all(&home, "SELECT * FROM finish_command").len(), 0);
+    // It runs outside the sandbox: never one that the person has changed since.
+    let commands = all(&home, "SELECT DISTINCT after_group FROM folders");
+    assert_eq!(commands, [json!({"after_group": "echo now"})]);
 }
 
 #[test]
@@ -842,5 +902,197 @@ fn what_a_finish_left_that_was_cut_and_not_looked_at_since_stays_known() {
         [
             json!({"project_id": 1, "task_id": 7, "seen": "work", "was": "was", "tip": "before", "files": ""})
         ]
+    );
+}
+
+/// The rows of every table of an open database but the log of its changes, and of `project_rows` where it has one.
+fn everything(conn: &Connection) -> Vec<(String, Vec<Value>)> {
+    let names = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
+                 AND name != 'database_log' ORDER BY name";
+    db::rows(conn, names, [])
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let table = r["name"].as_str().unwrap().to_string();
+            let rows = db::rows(conn, &format!("SELECT * FROM {table} ORDER BY 1, 2"), []).unwrap();
+            (table, rows)
+        })
+        .collect()
+}
+
+/// A project as it is read, without what the first version did not say.
+fn as_first(mut rows: Vec<Value>) -> Vec<Value> {
+    for row in rows.iter_mut() {
+        row.as_object_mut().unwrap().remove("main_folder");
+    }
+    rows
+}
+
+#[test]
+fn a_projects_folder_becomes_a_row_and_every_project_reads_as_before_there_back_and_there_again() {
+    let t = TestDir::new("wr-database", "folders");
+    let home = first_version(&t);
+    let states = crate::task_state::TaskState::ALL;
+    let tasks: String = states
+        .iter()
+        .map(|s| {
+            format!(
+                "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (5, 't', 'p', '{}', 1);",
+                s.as_str()
+            )
+        })
+        .collect();
+    // Every column of the folder says something else, so one that is lost or mixed up shows; and a column of a Workroom
+    // from long ago, which this one does not know.
+    let own: String = db::folders::COLUMNS
+        .iter()
+        .filter(|c| **c != "path")
+        .map(|c| format!("UPDATE projects SET {c} = '{c} of ' || id WHERE id IN (1, 5);"))
+        .collect();
+    raw(&home)
+        .execute_batch(&format!(
+            "ALTER TABLE projects ADD COLUMN decision_areas TEXT NOT NULL DEFAULT ''; \
+             INSERT INTO projects (id, name, path, base_branch, created_ts, lead_wakes, paused_ts, decision_areas) \
+               VALUES (5, 'A \"garden\"', '/srv/people/my garden/', 'trunk', 3, 7, 9, 'ci'); \
+             INSERT INTO shares (project_id, task_id, scope, folder, state, by, ts) VALUES \
+               (1, 0, 'project', '/s', 'allowed', 'person', 1), (5, 1, 'task', '/q', 'asked', 'agent', 1); {own}{tasks}"
+        ))
+        .unwrap();
+    drop(db::open_by(
+        &[|_| Ok(())],
+        &crate::paths::db_file(&home),
+        |_, _| Ok(()),
+        |()| json!({}),
+    ));
+    let before = everything(&raw(&home));
+    let of = |all: &[(String, Vec<Value>)], table: &str| {
+        all.iter().find(|(t, _)| t == table).unwrap().1.clone()
+    };
+    let holds = |home: &Path| {
+        let now = everything(&raw(home));
+        assert_eq!(as_first(of(&now, "project_rows")), of(&before, "projects"));
+        for (table, rows) in &before {
+            if table != "projects" {
+                assert_eq!(&of(&now, table), rows, "{table}");
+            }
+        }
+        assert_eq!(
+            all(
+                home,
+                "SELECT project_id, folder_id, may FROM project_folders"
+            ),
+            [1, 2, 5].map(|n| json!({"project_id": n, "folder_id": n, "may": "change"}))
+        );
+        assert_eq!(
+            all(home, "SELECT name FROM folders ORDER BY id"),
+            ["b", "", "my garden"].map(|n| json!({"name": n}))
+        );
+    };
+    drop(open(&home).unwrap());
+    holds(&home);
+    assert_eq!(db::version(&raw(&home)).unwrap(), db::VERSION);
+    drop(open(&home).unwrap());
+    let copy = copies::list(&home).remove(0);
+    assert_eq!((copies::list(&home).len(), copy.version), (1, 1));
+
+    // Back: the database of the first version, for the Workroom of then, with its projects as they were.
+    put_back::put_back(&home, &copy, 9).unwrap();
+    let back = everything(&raw(&home));
+    assert_eq!(db::version(&raw(&home)).unwrap(), 1);
+    let mut paused = of(&before, "projects");
+    for p in paused.iter_mut().filter(|p| p["kind"] == "") {
+        p["paused_ts"] = json!(9);
+    }
+    assert_eq!(of(&back, "projects"), paused);
+    assert_eq!(of(&back, "shares"), of(&before, "shares"));
+
+    // And there again. A number of a project is given once, also over the change.
+    raw(&home)
+        .execute_batch("DELETE FROM projects WHERE id = 5")
+        .unwrap();
+    let conn = open(&home).unwrap();
+    assert_eq!(
+        as_first(db::rows(&conn, "SELECT * FROM project_rows ORDER BY id", []).unwrap()),
+        paused[..2]
+    );
+    let next = crate::project_folder::for_a_test(&conn, "n", "/n").unwrap();
+    assert_eq!(next, 6);
+}
+
+#[test]
+fn what_the_person_turned_off_stays_off_in_a_copy_from_before_the_folder_was_a_row() {
+    let t = TestDir::new("wr-database", "folders-off");
+    let home = first_version(&t);
+    raw(&home)
+        .execute_batch(
+            "UPDATE projects SET after_finish = './deploy ' || id, ready_build = 'make', ready_said = 'old', lead_on = 1, lead_wakes = 100",
+        )
+        .unwrap();
+    drop(open(&home).unwrap());
+    // Folders are not numbered as projects are for good, so the change must not go by that.
+    raw(&home)
+        .execute_batch(
+            "UPDATE folders SET after_finish = '', ready_build = '' WHERE id = 1; \
+             UPDATE folders SET after_finish = 'changed', ready_said = 'new' WHERE id = 2; \
+             UPDATE projects SET lead_on = 0, lead_wakes = 5 WHERE id = 1; \
+             DROP TRIGGER projects_main_folder_other; DROP TRIGGER project_folders_main_kept; DELETE FROM project_folders; \
+             UPDATE projects SET main_folder = 9 WHERE id = 1; UPDATE projects SET main_folder = 1 WHERE id = 2; \
+             UPDATE folders SET id = 9 WHERE id = 1; UPDATE folders SET id = 1 WHERE id = 2;",
+        )
+        .unwrap();
+    let said = "after_finish, ready_build, ready_said, lead_on, lead_wakes";
+    let off = [
+        json!({"after_finish": "", "ready_build": "", "ready_said": "old", "lead_on": 0, "lead_wakes": 5}),
+        json!({"after_finish": "changed", "ready_build": "make", "ready_said": "new", "lead_on": 1, "lead_wakes": 100}),
+    ];
+    let copy = copies::list(&home).remove(0);
+    put_back::put_back(&home, &copy, 9).unwrap();
+    assert_eq!(
+        all(&home, &format!("SELECT {said} FROM projects ORDER BY id")),
+        off
+    );
+    // The other way: a copy with the folder apart, put back over a database of the first version.
+    let t = TestDir::new("wr-database", "folders-off-newer");
+    let newer = data(&t);
+    raw(&newer)
+        .execute_batch("UPDATE folders SET after_finish = './deploy', ready_build = 'make'")
+        .unwrap();
+    let copy = copies::make(&raw(&newer), &newer, db::VERSION, 1).unwrap();
+    std::fs::copy(crate::paths::db_file(&home), crate::paths::db_file(&newer)).unwrap();
+    put_back::put_back(&newer, &copy, 9).unwrap();
+    assert_eq!(
+        all(
+            &newer,
+            "SELECT after_finish, ready_build FROM project_rows ORDER BY id"
+        ),
+        [
+            json!({"after_finish": "", "ready_build": ""}),
+            json!({"after_finish": "changed", "ready_build": "make"}),
+        ]
+    );
+}
+
+#[test]
+fn what_was_turned_off_stays_off_where_an_older_workroom_added_its_columns_to_projects() {
+    let t = TestDir::new("wr-database", "folders-off-stray");
+    let home = data(&t);
+    raw(&home)
+        .execute_batch(
+            "UPDATE folders SET after_finish = './deploy', ready_build = 'make'; \
+             ALTER TABLE projects ADD COLUMN after_finish TEXT NOT NULL DEFAULT ''; \
+             ALTER TABLE projects ADD COLUMN ready_build TEXT NOT NULL DEFAULT '';",
+        )
+        .unwrap();
+    let copy = copies::make(&raw(&home), &home, db::VERSION, 1).unwrap();
+    raw(&home)
+        .execute_batch("UPDATE folders SET after_finish = '', ready_build = ''")
+        .unwrap();
+    put_back::put_back(&home, &copy, 9).unwrap();
+    assert_eq!(
+        all(
+            &home,
+            "SELECT after_finish, ready_build FROM folders WHERE id = 1"
+        ),
+        [json!({"after_finish": "", "ready_build": ""})]
     );
 }

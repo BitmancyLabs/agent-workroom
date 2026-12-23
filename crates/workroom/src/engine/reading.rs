@@ -369,8 +369,8 @@ impl Engine {
     /// whether it is a quick chat.
     fn add_to_tasks(&self, tasks: &mut [Value], facts: &TaskFacts, chats_id: Option<&Value>) {
         let mut versions = HashMap::new();
-        // The tasks that wait in line for room: what for, and how many are ahead.
-        let mut in_line = self.line_view();
+        // The tasks that wait in line for room (what for, and how many are ahead), or for other tasks to be finished.
+        let mut in_line = self.waits_view();
         // And those with a heavy command that waits for the machine (`check_line.rs`).
         let mut heavy = self.heavy_view();
         let all = waits::HoldsAll::default();
@@ -556,10 +556,12 @@ impl Engine {
         let all = waits::HoldsAll::default();
         say_resumes(&mut task, to_start.first());
         task["waits"] = self.waits_for(&task, to_start.first(), &all);
-        let line = self.line_view().remove(&task_id).unwrap_or(Value::Null);
+        let line = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
         task["line"] = self.say_line(task_id, line, &all);
         task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
         task["finish_line"] = self.finish_view().remove(&task_id).unwrap_or(Value::Null);
+        task["changes"] = json!(named_files::expected_of(&task));
+        task["same_files"] = self.same_files_view(task_id);
         // What went with the task's own prompt, by name and size: what the person attached, or, for a task the
         // project's coordinator made, the summaries it handed on (`lead_choices.rs`).
         task["prompt_attachments"] = attached_row
@@ -710,12 +712,13 @@ impl Engine {
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .ok();
-        let after_finish = project
-            .as_ref()
-            .and_then(|p| p["after_finish"].as_str().map(str::to_string))
-            .unwrap_or_default();
+        let command = |name: &str| {
+            let set = project.as_ref().and_then(|p| p[name].as_str());
+            set.unwrap_or("").to_string()
+        };
         Ok(json!({
-            "after_finish": after_finish,
+            "after_finish": command("after_finish"),
+            "after_group": command("after_group"),
             // A plain folder whose history Workroom keeps: the page speaks of keeping the work, not of git.
             "kept": project.as_ref().is_some_and(kept::is_kept),
             "base": base,
@@ -850,7 +853,7 @@ impl Engine {
         }
     }
 
-    fn facts(&self) -> crate::consent::Facts {
+    pub(crate) fn facts(&self) -> crate::consent::Facts {
         crate::consent::Facts::of_agents(&self.agents(), &self.home)
     }
 

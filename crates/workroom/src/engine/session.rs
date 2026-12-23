@@ -52,8 +52,8 @@ impl Engine {
                 return Err(no(
                     409,
                     format!(
-                        "the tool {id} was changed since this was asked, so it is not allowed always for what it is \
-                         now: allow it once, or deny it"
+                        "the tool {id}, or who may use it, was changed since this was asked, so it is not allowed \
+                         always for what it is now: allow it once, or deny it"
                     ),
                 ));
             }
@@ -447,7 +447,7 @@ impl Engine {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
         let task_id = task["id"].as_i64().unwrap_or(0);
-        let agent = self.task_agent(task_id)?;
+        let agent = self.task_agent_for(task_id, read_only)?;
         let shares = self.shares_shown(task_id, &agent);
         Self::test_slow_start(task);
         // Workroom's own server (`messages/`): its message tools, and `ask_user` for an agent with no question tool
@@ -634,6 +634,12 @@ impl Engine {
         let net = tunnels || agent.server.is_some() || messages;
         start.relay = net;
         start.socat_bridge = net;
+        // With a way out, hold the Node debugger's port inside the fence before the agent begins, so that a command
+        // cannot open the inspector (`SIGUSR1` on a Node runtime) and drive the agent out with its sign-in. The holder is
+        // the `workroom` binary shown at `wall::FENCED_WORKROOM`, bound just below for every agent with egress. Without a
+        // way out the door leads nowhere, so it is not held. Harmless for an agent that is not Node and for Claude Code,
+        // which ends at the signal rather than opening the port.
+        start.hold_inspector = net.then(|| wall::FENCED_WORKROOM.to_string());
         // Where a place is for the agent program itself alone, the session's proxy must know which process that is.
         let open = agent.open_places();
         let agent_alone = !held.is_empty() || agent.egress.iter().any(|p| !open.contains(p));
@@ -681,6 +687,13 @@ impl Engine {
             // Behind the wall Claude Code starts a sandbox of its own for every command, inside this one. No other
             // agent's sandbox may make one.
             start.claude_commands = true;
+        } else if net {
+            // For every other agent with a way out, show the `workroom` binary at the same place, so the port holder
+            // (`hold_inspector`) can run it inside the fence. It is bound read-only and otherwise unused by the agent.
+            start.ro_binds.push((
+                self.cfg.program_bin.to_string_lossy().into_owned(),
+                wall::FENCED_WORKROOM.to_string(),
+            ));
         }
         // A real folder only: a link there would show whatever it leads to.
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
@@ -1205,6 +1218,7 @@ impl Engine {
             built_for,
             shares,
             held: agent.held_places(),
+            given: agent.mcp.iter().map(|m| m.server.id.clone()).collect(),
             handed_from: Mutex::new(handed_from),
             remake: AtomicBool::new(false),
             warm: Mutex::new(None),

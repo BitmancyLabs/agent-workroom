@@ -122,6 +122,8 @@ impl Settings {
     pub fn mcp_text(&self, id: &str) -> Option<McpText> {
         let table = entries::entry(&self.doc, MCP, id)?;
         Some(McpText {
+            name: entries::trimmed(table, "name"),
+            every: entries::trimmed(table, "agents") == EVERY_AGENT,
             command: entries::trimmed(table, "command"),
             url: entries::trimmed(table, "url"),
             args: table
@@ -145,6 +147,23 @@ impl Settings {
         })
     }
 
+    /// The ids of the tools every agent gets.
+    pub fn mcp_every(&self) -> Vec<String> {
+        let every = |id: &String| self.mcp_text(id).is_some_and(|t| t.every);
+        self.mcp_ids().into_iter().filter(every).collect()
+    }
+
+    /// What the person calls each tool that has a name of its own, by its id.
+    pub fn mcp_names(&self) -> BTreeMap<String, String> {
+        self.mcp_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let name = self.mcp_text(&id)?.name;
+                (!name.is_empty()).then_some((id, name))
+            })
+            .collect()
+    }
+
     /// Write a tool's table, or take it out. What is empty is left out; the last tool takes the table of tools
     /// with it.
     pub fn put_mcp(&mut self, id: &str, new: Option<&McpText>) {
@@ -165,10 +184,15 @@ impl Settings {
         };
         let keys = new.map(|tool| {
             [
+                ("name", entries::text(&tool.name)),
                 ("command", entries::text(&tool.command)),
                 ("url", entries::text(&tool.url)),
                 ("args", list(&tool.args)),
                 ("env", variables(&tool.env)),
+                (
+                    "agents",
+                    entries::text(if tool.every { EVERY_AGENT } else { "" }),
+                ),
             ]
         });
         entries::put(&mut self.doc, MCP, id, keys);

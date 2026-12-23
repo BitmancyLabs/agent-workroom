@@ -32,10 +32,21 @@ pub(crate) fn number<T: std::str::FromStr>(said: Option<String>) -> Option<T> {
     said?.parse().ok()
 }
 
-/// Wait as many milliseconds as a hook says, so that a test sees what happens meanwhile. Nothing said, no wait.
+/// Wait as many milliseconds as a hook says, so that a test sees what happens meanwhile. One that names a file instead
+/// waits while that file is there, and writes `waits` into it, so that the test knows when the wait has begun and ends
+/// it itself. Nothing said, or a file that is not there: no wait.
 pub(crate) fn wait(said: Option<String>) {
-    if let Some(ms) = number(said) {
+    let Some(said) = said else { return };
+    if let Ok(ms) = said.parse() {
         std::thread::sleep(std::time::Duration::from_millis(ms));
+        return;
+    }
+    let file = std::path::Path::new(&said);
+    if file.exists() {
+        let _ = std::fs::write(file, "waits");
+        while file.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }
 
@@ -51,5 +62,22 @@ mod tests {
             assert_eq!(number::<u64>(none), None);
         }
         assert_eq!(test_hook!("WORKROOM_TEST_NEVER_SET"), None);
+    }
+
+    #[test]
+    fn a_wait_on_a_file_says_that_it_has_begun_and_ends_with_the_file() {
+        let dir = testdir::TestDir::new("workroom", "hook-wait");
+        let file = dir.path().join("hold");
+        let said = Some(file.to_string_lossy().into_owned());
+        wait(said.clone()); // no such file: no wait
+        assert!(!file.exists());
+        std::fs::write(&file, "").unwrap();
+        let waits = std::thread::spawn(move || wait(said));
+        while std::fs::read_to_string(&file).unwrap() != "waits" {
+            std::thread::yield_now();
+        }
+        assert!(!waits.is_finished());
+        std::fs::remove_file(&file).unwrap();
+        waits.join().unwrap();
     }
 }

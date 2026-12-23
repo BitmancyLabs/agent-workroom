@@ -1,4 +1,4 @@
-// seconds: 56
+// seconds: 32
 // A board card opened beside the board: the panel shows the item's step, its agent and what the agent said last; it
 // is in the address, so a reload opens it again and Escape closes it; a move from it with a note reaches the next
 // agent; a message from it goes to the agent, and while a turn runs it waits and can be sent now; the whole item is one
@@ -45,7 +45,7 @@ try {
     "  - id: sent", "    name: Sent", "    category: done", "",
   ].join("\n") });
   const letter = (await post("/api/tasks", { project_id: pid, title: "Write the spring letter to the neighbours about the garden", prompt: "md I drafted **three** paragraphs.", workflow: "letters" })).id;
-  const long = (await post("/api/tasks", { project_id: pid, title: "Sort the photos", prompt: "sleep 25", workflow: "letters" })).id;
+  const long = (await post("/api/tasks", { project_id: pid, title: "Sort the photos", prompt: "waitfor go", workflow: "letters" })).id;
 
   // -------------------------------------------------------------------------------------- open, reload, close
   // Made while the board is not open: it shows when the person comes back to it, though the page has kept what the board said.
@@ -178,6 +178,8 @@ try {
   ok(q.length === 1 && q[0].text === "the cover photo first" && /the cover photo first/.test(await b.text("#cp-queued")), "while it works, the message waits, and the panel lists it", JSON.stringify(q));
   await w.shot?.("board-panel-queued.png");
   await b.evaluate(`[...document.querySelectorAll('#cp-queued button')].find((e) => /Send now/.test(e.innerText)).click()`);
+  await waitFor(async () => (await view(long)).queued.length === 0, "the message to be handed over");
+  await w.go(long);
   const heard = await waitFor(async () => { const v = await view(long); return said(v).some((t) => t.includes("heard: the cover photo first")) ? v : null; }, "the running agent to take it in", 40000);
   ok(heard.queued.length === 0, "Send now gives it to the running agent", JSON.stringify(said(heard)));
   await waitFor(async () => (await view(long)).task.state === "idle", "the long turn to end", 40000);
@@ -270,13 +272,15 @@ try {
       const r = await real(u, o); if (String(u).includes('/api/board')) kept = r.clone(); return r;
     };
   })()`);
-  const stale = (await post("/api/tasks", { project_id: pid, title: "Rake the leaves", prompt: "sleep 2\nsay OUTCOME: done", workflow: "checked" })).id;
+  const stale = (await post("/api/tasks", { project_id: pid, title: "Rake the leaves", prompt: "waitfor go\nsay OUTCOME: done", workflow: "checked" })).id;
   await b.goto(`${w.url}#board?workflow=checked&card=${stale}`);
   await b.reload();
   await b.wait(`${PANEL}[data-card-panel="${stale}"]`, 20000);
   await b.settle();
   await b.evaluate("window.__boardFrozen = true");
   await post(`/api/tasks/${stale}/move`, { step: "build" });
+  await b.until(`/Running/.test(document.querySelector('${PANEL} header')?.innerText ?? '')`, "the panel to show the turn", 15000);
+  await w.go(stale);
   await waitFor(async () => { const v = await view(stale); return v.task.step === "wait" && v.task.state === "idle" && !v.workflow.busy; }, "the workflow to move the item on");
   await b.until(`/Waiting for me/.test(document.querySelector('#cp-step')?.innerText ?? '') && !/Running/.test(document.querySelector('${PANEL} header')?.innerText ?? '')`, "the panel to follow the item", 15000).catch(() => {});
   const followed = await b.text(`${PANEL} header`);

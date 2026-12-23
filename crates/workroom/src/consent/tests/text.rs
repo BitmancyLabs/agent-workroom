@@ -1069,6 +1069,13 @@ fn what_agents_can_and_cannot_do_is_said_in_one_order() {
     f.new_work = f.choices.last().cloned();
     f.tools = vec!["/opt/node".into()];
     f.mcp = vec!["files: the program /opt/files in the sandbox".into()];
+    f.mcp_users.insert(
+        "files".into(),
+        MayUse {
+            every: true,
+            ..MayUse::default()
+        },
+    );
     f.searches = Some("a search service".into());
     let t = text(&f);
     let starts = |list: &Value, with: &[&str]| {
@@ -1092,7 +1099,7 @@ fn what_agents_can_and_cannot_do_is_said_in_one_order() {
             "Run Pi, account gate instead",
             "Reach the same places from a command they run, when Pi runs the task",
             "Read the tool and other folders",
-            "Use the tools (MCP servers)",
+            "Use the tool files, which you added for every agent",
             "Ask Workroom to search the web",
             "Ask Workroom to read any public web page",
         ],

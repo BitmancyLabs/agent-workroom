@@ -1,8 +1,9 @@
 //! Every system call the fence makes that the standard library does not offer, in one place, so that the crate
 //! behind them (`rustix`) can be changed here and nowhere else.
 //!
-//! The crate forbids `unsafe` code everywhere but in one function here, [`close_others_on_exec`], which needs to
-//! name descriptors by number (`rustix` 1.1.6 has no `close_range`); its comment says why that is sound.
+//! The crate forbids `unsafe` code everywhere but in two functions here: [`close_others_on_exec`], which needs to
+//! name descriptors by number (`rustix` 1.1.6 has no `close_range`), and [`hold_to`], which hands the kernel a filter
+//! (`rustix` has no call for that). Their comments say why each is sound.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -140,6 +141,78 @@ pub fn close_others_on_exec(keep: &[RawFd]) -> io::Result<usize> {
         }
     }
     Ok(marked)
+}
+
+/// The kernel's release as it gives it, such as `6.8.0-45-generic`.
+pub fn kernel_release() -> String {
+    rustix::system::uname()
+        .release()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Hold a TCP port on loopback: bind and listen on `127.0.0.1:port`, keep the socket open past exec (its
+/// close-on-exec flag is cleared), and never accept. The program this process then execs into inherits the bound
+/// socket, so its own attempt to bind the same port fails (`EADDRINUSE`): a Node runtime's debugger, which opens on
+/// `127.0.0.1:9229` at `SIGUSR1`, is refused the port.
+///
+/// What this rests on, and does not by itself guarantee: because the socket is inheritable (so it can survive the one
+/// exec into the agent), a child the agent then starts inherits it too, unless the agent marks it close-on-exec, as Node
+/// does — and a child that still holds that handle could release the port. It stops the signal-only path — a program
+/// that merely sends the signal cannot open the inspector — and real agents do not pass this handle on to the programs
+/// they run: Node, when it starts, marks the files it inherited close-on-exec, the held socket among them, so what it
+/// runs does not get it (seen on Node 22 and Copilot 1.0.129). A program that replaces its own image with `execve` drops
+/// the hold. Holding the socket in a process wholly outside the agent would remove the dependency on the agent's
+/// handling; that is a follow-up. The returned error is the kernel's when the port cannot be taken; the caller fails
+/// closed on it.
+pub fn hold_port(port: u16) -> io::Result<()> {
+    use std::net::{Ipv4Addr, TcpListener};
+    use std::os::fd::AsFd;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    // Clear close-on-exec so the fenced program inherits the bound socket and its own bind of this port fails.
+    fcntl_setfd(listener.as_fd(), FdFlags::empty())?;
+    // Keep it bound for the life of the process: never dropped, never closed, never accepted on.
+    std::mem::forget(listener);
+    Ok(())
+}
+
+/// Hold this process, and every program it becomes or starts, to a list of system calls (`seccomp::filter`), beside the
+/// ones it is held to already. There is no way back.
+///
+/// It holds the calling thread, so call it only in a process with one thread that is about to exec.
+#[allow(unsafe_code)]
+pub fn hold_to(filter: &[crate::seccomp::Step]) -> io::Result<()> {
+    use std::ffi::{c_int, c_ulong};
+    /// The kernel's `struct sock_fprog`.
+    #[repr(C)]
+    struct Program {
+        len: u16,
+        steps: *const crate::seccomp::Step,
+    }
+    // The C library the standard library is linked with has it.
+    extern "C" {
+        fn prctl(option: c_int, ...) -> c_int;
+    }
+    const NO_NEW_PRIVS: c_int = 38;
+    const SECCOMP: c_int = 22;
+    const FILTER: c_ulong = 2;
+    const NOTHING: c_ulong = 0;
+    let len = u16::try_from(filter.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the filter is too long"))?;
+    let program = Program {
+        len,
+        steps: filter.as_ptr(),
+    };
+    // Sound: the first call takes numbers only. The second reads `len` steps of the kernel's own layout (`Step` is
+    // `repr(C)`) from a slice that is borrowed until this function returns, and copies them; it writes nothing here.
+    let failed = unsafe {
+        prctl(NO_NEW_PRIVS, 1 as c_ulong, NOTHING, NOTHING, NOTHING) != 0
+            || prctl(SECCOMP, FILTER, &raw const program, NOTHING, NOTHING) != 0
+    };
+    if failed {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 // ---- one step at a time through a folder tree, never following a link (files in and out: `copy.rs`)
@@ -606,6 +679,31 @@ mod tests {
             .read_to_string(&mut text)
             .expect("read to the end");
         assert_eq!(text, "agent:x:1000:1000::/tmp/home:/bin/sh\n");
+    }
+
+    #[test]
+    fn a_held_port_refuses_a_second_bind_but_leaves_other_ports_free() {
+        use std::net::{Ipv4Addr, TcpListener};
+        // A free loopback port to try the hold on, so the test does not fight a fixed one. `scout` is dropped at the end
+        // of the block, freeing the port again just before the hold.
+        let port = {
+            let scout = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port");
+            scout.local_addr().expect("its address").port()
+        };
+        hold_port(port).expect("the port is held");
+        // While it is held, nothing in this process can take it: a Node inspector's bind would fail the same way, and a
+        // program this process execs into inherits the held socket (its close-on-exec flag is cleared), so the port
+        // stays held across the exec too — which the end-to-end `hold-ports` test proves against a real program.
+        assert!(
+            TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err(),
+            "a held port must refuse a second bind, so the inspector cannot open it"
+        );
+        // A different free port still binds, so the hold is the one port, not a blanket refusal.
+        let other = {
+            let scout = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("another free port");
+            scout.local_addr().expect("its address").port()
+        };
+        TcpListener::bind((Ipv4Addr::LOCALHOST, other)).expect("an unheld port still binds");
     }
 
     #[test]

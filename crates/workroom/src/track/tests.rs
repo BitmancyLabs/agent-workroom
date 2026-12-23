@@ -20,9 +20,8 @@ impl Made {
         c.execute_batch(db::SCHEMA).unwrap();
         db::migrate(&c).unwrap();
         c.execute_batch(
-            "INSERT INTO projects (id, name, path, base_branch, created_ts, check_command) VALUES (1, 'Shop', '/a', 'main', 1, 'make test');
-             INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (2, 'Plans', '/b', 'main', 1);
-             INSERT INTO projects (id, name, path, base_branch, created_ts, kind) VALUES (3, 'Chats', '/c', 'main', 1, 'chats');",
+            "INSERT INTO folders (id, name, path, base_branch, check_command) VALUES (1, 'a', '/a', 'main', 'make test'), (2, 'b', '/b', 'main', ''), (3, 'c', '/c', 'main', '');
+             INSERT INTO projects (id, name, main_folder, created_ts, kind) VALUES (1, 'Shop', 1, 1, ''), (2, 'Plans', 2, 1, ''), (3, 'Chats', 3, 1, 'chats');",
         )
         .unwrap();
         let step = |id: &str, category: &str, outcomes: Value| {
@@ -185,7 +184,8 @@ impl Made {
         }
         let mut turn = begun.after;
         loop {
-            let filled = older::next(&self.c, turn, begun.to, &whole).unwrap();
+            let filled =
+                older::next(&self.c, turn, begun.to, &whole, &|id| format!("Login {id}")).unwrap();
             if filled.is_empty() {
                 break;
             }
@@ -735,6 +735,116 @@ fn older_turns_get_their_agent_only_where_what_is_stored_says_it() {
         m.of(&Subject::Login("claude".into()), By::Agent, 0)["numbers"]["cost"]["usd"],
         Value::Null
     );
+}
+
+#[test]
+fn an_older_turn_no_step_started_has_who_answers_its_prompt() {
+    let mut m = Made::new();
+    m.agent("cy", |a| a.name = "Cy the builder".into(), true);
+    for id in ["bo", "bea"] {
+        m.agent(id, |a| a.name = "Same name".into(), true);
+    }
+    m.agent("local", |a| a.name = "Login claude".into(), true);
+    m.task(1, 1, "", "build");
+    m.set(1, "own_agent", "{\"named_agent\": \"\"}");
+    let said = |m: &Made, turn: i64, name: Value| {
+        m.event(
+            1,
+            "prompt",
+            json!({"text": "p", "turn": turn, "agent": name}),
+        )
+    };
+    // Started by the step, cut by a restart, and gone on with: only the first has the step's event.
+    let first = m.turn(1, "cy", "build", "workflow", "interrupted", None);
+    m.event(
+        1,
+        "workflow",
+        json!({"action": "start_agent", "result": "started", "turn": first, "agent": "cy"}),
+    );
+    said(&m, first, json!("Cy the builder"));
+    let on = m.turn(1, "cy", "build", "workflow", "done", None);
+    said(&m, on, json!("Cy the builder"));
+    m.moved(1, "build", "review", "ready", "workflow");
+    // A start that waited names no turn, and may never have come to one.
+    m.event(
+        1,
+        "workflow",
+        json!({"action": "start_agent", "result": "started", "turn": 0, "agent": "cy"}),
+    );
+    let mut unsure = Vec::new();
+    for name in [
+        json!("Same name"),
+        json!("Login claude"),
+        json!("Somebody"),
+        json!(""),
+        Value::Null,
+    ] {
+        let turn = m.turn(1, "", "review", "workflow", "done", None);
+        said(&m, turn, name);
+        unsure.push(turn);
+    }
+    unsure.push(m.turn(1, "", "review", "workflow", "done", None));
+    m.moved(1, "review", "build", "changes", "workflow");
+    older_rows(&m);
+    assert_eq!(m.whose(on), (Some("cy".into()), 1, 0));
+    for turn in unsure {
+        assert_eq!(m.whose(turn).0, None, "never guessed: {turn}");
+    }
+    // With no agent of that name it was the login the turn ran on, and no other login.
+    let own = m.turn(1, "", "review", "workspace", "done", None);
+    let other = m.turn(1, "", "review", "workspace", "done", None);
+    m.c.execute(
+        "UPDATE meter SET account = 'plain' WHERE turn_id = ?1",
+        params![own],
+    )
+    .unwrap();
+    for turn in [own, other] {
+        said(&m, turn, json!("Login plain"));
+    }
+    m.taken_elsewhere(&[own, other]);
+    assert!(m.start());
+    assert_eq!(m.whose(own).0, Some(String::new()));
+    assert_eq!(m.whose(other).0, None);
+}
+
+#[test]
+fn turns_an_earlier_start_left_open_are_looked_at_once_more() {
+    let mut m = Made::new();
+    m.agent("cy", |_| (), true);
+    let v = m.agent("ann", |_| (), true);
+    m.task(1, 1, "", "build");
+    m.set(1, "own_agent", "{\"named_agent\": \"\"}");
+    m.set(1, "agent_file", &v.to_string());
+    let made = m.turn(1, "cy", "build", "workflow", "done", None);
+    m.event(
+        1,
+        "prompt",
+        json!({"text": "p", "turn": made, "agent": "cy"}),
+    );
+    m.moved(1, "build", "review", "ready", "workflow");
+    let review = m.turn(1, "ann", "review", "workflow", "done", None);
+    m.moved(1, "review", "build", "changes", "workflow");
+    m.taken_elsewhere(&[made]);
+    // As the Workroom before this one leaves it: all looked at, one turn not known, its returns read.
+    older::begin(&m.c, 0, 1).unwrap();
+    m.c.execute_batch(&format!(
+        "DELETE FROM upkeep WHERE name = 'track_older_names';
+         INSERT OR REPLACE INTO upkeep (name, stage, lines, ts) VALUES ('track_older', 'done', {review}, 1)"
+    ))
+    .unwrap();
+    assert_eq!(m.agents("cy")["tasks"], json!(0));
+    assert!(!older::done(&m.c).unwrap());
+    let begun = older::begin(&m.c, 0, 2).unwrap().unwrap();
+    // The record was read by then, and the versions tasks run with since are no older Workroom's.
+    assert_eq!(
+        (begun.after, begun.seen, begun.to, begun.record),
+        (0, review, review, None)
+    );
+    // Cut in the middle, it is begun again.
+    assert!(m.start() && older::done(&m.c).unwrap() && !m.start());
+    assert_eq!(m.agents("cy")["tasks"], json!(1));
+    assert_eq!(m.agents("cy")["sent_back"]["by_agent"], json!(1));
+    assert_eq!(m.whose(review), (Some("ann".into()), 1, v));
 }
 
 #[test]

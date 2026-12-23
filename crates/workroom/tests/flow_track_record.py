@@ -110,7 +110,11 @@ def track_record(base, others):
     db.execute("UPDATE meter SET agent = NULL, agent_life = 0, agent_version = 0, whole = 0")
     db.execute("DELETE FROM work_marks"); db.execute("DELETE FROM upkeep WHERE name LIKE 'track%'")
     db.execute("DELETE FROM frames WHERE turn_id = (SELECT MIN(turn_id) FROM meter WHERE task_id = ?)", (plain,))
-    db.execute("DELETE FROM events WHERE kind = 'workflow' AND task_id = ? AND json_extract(data, '$.turn') = (SELECT MAX(turn_id) FROM meter WHERE task_id = ? AND step = 'build')", (ship, ship))
+    # What started the last two builds is gone. One has its agent's name with its prompt, the other not even that.
+    *_, by_name, nameless = [t for t, in db.execute("SELECT turn_id FROM meter WHERE task_id = ? AND step = 'build' ORDER BY turn_id", (ship,))]
+    for turn in (by_name, nameless):
+        db.execute("DELETE FROM events WHERE kind = 'workflow' AND task_id = ? AND json_extract(data, '$.turn') = ?", (ship, turn))
+    db.execute("UPDATE events SET data = json_remove(data, '$.agent') WHERE kind = 'prompt' AND task_id = ? AND json_extract(data, '$.turn') = ?", (ship, nameless))
     db.commit(); db.close()
     h.start()
     b, r = numbers(agent="builder"), numbers(agent="reviewer")

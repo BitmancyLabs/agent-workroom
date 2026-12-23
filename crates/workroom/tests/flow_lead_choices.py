@@ -1,10 +1,10 @@
 """The flow check's `lead_choices` part, in a Workroom of its own: `flow.py WORKROOM --only lead_choices` runs it alone.
 What the parts share is in flowlib.py."""
 import json, re, time
-from flowlib import answer_all, check, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom
+from flowlib import answer_all, check, GATE, idle, new_repo, open_gate, record_of, says, step_yaml, until, workflow_yaml, Workroom
 
 
-# seconds: 45
+# seconds: 26
 def lead_choices(base, others):
     """What a project's coordinator (`leads`) may choose for a task, and what it hears of checks. project_status lists
     the named agents, workflows and goals, a line each, and says why one cannot be used; start_task takes them, and hands
@@ -19,7 +19,7 @@ def lead_choices(base, others):
     me = base / "lead-home"
     (me / "logins" / "b").mkdir(parents=True)
     (me / "logins" / "b" / ".credentials.json").write_text("sign-in of b\n")
-    h = Workroom(base / "h-lead-choices", {"WORKROOM_TEST_LEAD_SETTLE_MS": "1000", "WORKROOM_CONFIG": str(root / "config.toml"), "HOME": str(me)})
+    h = Workroom(base / "h-lead-choices", {"WORKROOM_TEST_LEAD_SETTLE_MS": "200", "WORKROOM_CONFIG": str(root / "config.toml"), "HOME": str(me)})
     h.start(); others.append(h)
     h.ok("POST", "/api/orgs/default/agents", {"name": "Code builder", "about": "Builds what the scout found", "kind": "claude", "mode": "accept-edits"})
     h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("ship", "build", step_yaml("build", "Build it", "active"), step_yaml("done", "Done", "done"))})
@@ -35,7 +35,11 @@ def lead_choices(base, others):
         before = len(says(h.task(lead)))
         h.wait(lead, idle)
         h.prompt(lead, f"wr {name} " + json.dumps(args or {}))
-        return " ".join(says(answer_all(h, lead))[before:])
+        while True:  # news may start a turn before this one: go on until the call has its answer
+            said = " ".join(says(answer_all(h, lead))[before:])
+            if "workroom said: " in said or "workroom refused: " in said:
+                return said
+            h.wait(lead, lambda v: v["turns"][-1]["state"] == "running" or "workroom " in " ".join(says(v)[before:]))
 
     def task_named(title):
         return until(lambda: next((t for t in h.ok("GET", "/api/state")["tasks"] if t["title"] == title), None), f"the task {title}")
@@ -82,12 +86,13 @@ def lead_choices(base, others):
     # Checks: a failed one that its agent is not sent is news; project_status says how each stands; a green one is not news.
     news = lambda: [m for m in h.ok("GET", f"/api/tasks/{lead}/messages")["messages"] if m["from_actor"] in ("lead:news", "lead:note")]
     checked = lambda t, state: h.wait(t, lambda v: idle(v) and any(e["kind"] == "check" and e["data"]["state"] == state for e in v["events"]), secs=60)
-    # The check takes longer than the news of the turn's end waits, so its result comes as news of its own.
-    h.ok("POST", f"/api/projects/{p}/check-command", {"command": "sleep 6; grep -q good work.txt", "fix_rounds": 0})
+    # The check ends once the coordinator has heard of the turn's end, so its result comes as news of its own.
+    h.ok("POST", f"/api/projects/{p}/check-command", {"command": f"{GATE}; grep -q good work.txt", "fix_rounds": 0})
     wr("start_task", {"title": "Fails", "prompt": "writenow work.txt bad", "agent": "code-builder"})
     bad = task_named("Fails")["id"]
     checked(bad, "running")
     during = wr("project_status")
+    open_gate(h)
     checked(bad, "failed")
     told = until(lambda: next((m for m in news() if "its check failed" in m["text"] and m["state"] == "delivered"), None),
                  "the coordinator to be told of the failed check", secs=40)
@@ -101,8 +106,9 @@ def lead_choices(base, others):
     # It looks while the check runs, so the turn's end is no news to it any more: only the check could be.
     wr("project_status")
     wakes = len(h.entries("lead.wake"))
+    open_gate(h)
     checked(good, "passed")
-    time.sleep(3)  # longer than news waits for more
+    time.sleep(2)  # far longer than news waits for more here: a wake that must NOT come has the time to
     now = h.entries("lead.wake")[wakes:]
     check(now == [] and not any("check passed" in m["text"] for m in news()) and "its check passed" in wr("project_status"),
           "a check that passes starts nothing; project_status says it passed", json.dumps([now, news()[-2:]])[:900])

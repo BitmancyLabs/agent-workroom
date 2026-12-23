@@ -68,10 +68,10 @@
         },
         "show": {
           "type": "array",
-          "maxItems": 4,
+          "maxItems": 5,
           "uniqueItems": true,
-          "items": { "enum": ["diff", "last_message", "command_output", "notes"] },
-          "description": "What is added to what the step's agent is told when the step starts it: the change on the item's branch against its base, the last message of the agent that worked on the item before, the end of the last command's output, the last note kept in each step the item has been in."
+          "items": { "enum": ["diff", "last_message", "command_output", "check", "notes"] },
+          "description": "What is added to what the step's agent is told when the step starts it: the change on the item's branch against its base, the last message of the agent that worked on the item before, the end of the last command's output, how the project's check stands for the work as it is now, the last note kept in each step the item has been in."
         },
         "independent_of": {
           "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/word" },
@@ -122,7 +122,7 @@
     "actions": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/action" } },
     "action": {
       "oneOf": [
-        { "enum": ["start_agent", "use_outcome", "wait_for_person"] },
+        { "enum": ["start_agent", "use_outcome", "wait_for_person", "run_check"] },
         {
           "type": "object",
           "additionalProperties": false,

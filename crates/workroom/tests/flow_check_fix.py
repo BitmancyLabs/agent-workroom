@@ -33,7 +33,7 @@ def check_fix(base, others):
     (repo / ".gitignore").write_text("out/\n")
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "tests")
     # Named with a / at its end, as a person may write it: a sandbox binds it whole, so it is read so first.
-    h = Workroom(home, extra_env={"PLAYWRIGHT_BROWSERS_PATH": str(browsers) + "/"}).start(); others.append(h)
+    h = Workroom(home, extra_env={"PLAYWRIGHT_BROWSERS_PATH": str(browsers) + "/", "WORKROOM_TEST_SILENT_MS": "12000"}).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     checks = lambda v: [e["data"] for e in v["events"] if e["kind"] == "check" and e["data"]["state"] != "running"]
     sent = lambda v: [e["data"] for e in v["events"] if e["kind"] == "note" and e["data"].get("check_fix")]
@@ -113,6 +113,35 @@ def check_fix(base, others):
     check(unset["state"] == "failed" and "the shell stopped at `not_set: unbound variable`" in told
           and missing["state"] == "error" and told.count("a program it names is not there") == 1,
           "a command an unset variable ended is not said to lack a program; one that lacks a program is", json.dumps([unset, missing, told])[:1200])
+    # A run of the agent's that writes nothing any more is stuck, and is ended long before its time is over; one that goes
+    # on writing is not, however long it takes.
+    ran = len(record_of(h, t, "check.tried"))
+    slow = "for i in 1 2 3 4 5 6 7; do echo step $i; sleep 2; done"
+    h.prompt(t, "wr run_check " + json.dumps({"command": slow}) + "\nwr run_check " + json.dumps({"command": "echo begun; while true; do sleep 1; done"}))
+    v = h.wait(t, lambda v: idle(v) and len(record_of(h, t, "check.tried")) >= ran + 2, secs=90)
+    long, stuck = record_of(h, t, "check.tried")[-2:]
+    check(long["state"] == "passed" and long["duration_ms"] > 13000 and stuck["state"] == "failed"
+          and "it wrote nothing for 12 seconds and was ended as stuck" in stuck["why"] and stuck["duration_ms"] < 60000,
+          "a run of the agent's that writes nothing is ended as stuck, and one that goes on writing is not", json.dumps([long, stuck])[:900])
+
+    # A person's Stop ends the run that goes with the turn: nobody waits for what it says.
+    ran = len(record_of(h, t, "check.tried"))
+    h.prompt(t, "wr run_check " + json.dumps({"command": "for i in $(seq 200); do echo $i; sleep 1; done"}))
+    h.wait(t, lambda v: any(e["kind"] == "note" and e["data"].get("check_try") == "running" and "seq 200" in e["data"].get("command", "") for e in v["events"]))
+    h.ok("POST", f"/api/tasks/{t}/stop")
+    h.wait(t, lambda v: idle(v) and len(record_of(h, t, "check.tried")) > ran, secs=30)
+    ended = record_of(h, t, "check.tried")[-1]
+    check(ended["state"] == "error" and "the agent's work was stopped" in ended["why"], "a person's Stop ends the agent's run that goes, and says so", json.dumps(ended)[:600])
+    # Discard and Finish end one that goes on after its turn.
+    for ends, how in (("Discard", "discard"), ("Finish", "merge")):
+        run = "wrs " + json.dumps([["run_check", {"command": "for i in $(seq 200); do echo $i; sleep 1; done"}]])
+        left = h.new_task(project, f"writenow {how}.txt x\n{run}", title=f"Left by {ends}", mode="accept-edits", start=True)
+        h.wait(left, idle, secs=60)
+        going = not record_of(h, left, "check.tried")
+        h.ok("POST", f"/api/tasks/{left}/{how}", {"anyway": True, "head": h.ok("GET", f"/api/tasks/{left}/diff")["head"]} if how == "merge" else {})
+        h.wait(left, lambda v: record_of(h, left, "check.tried"), secs=30)
+        ended = record_of(h, left, "check.tried")[-1]
+        check(going and ended["state"] == "error" and "its task is over" in ended["why"], f"{ends} ends a run of the agent's that went on after its turn", json.dumps([going, ended])[:600])
 
     # So many rounds in a row, and no more: here 1.
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sh never.sh", "fix_rounds": 1})

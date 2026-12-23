@@ -69,6 +69,9 @@ pub struct Facts {
     /// Each tool (MCP server) of the settings file, which a named agent may be given, in words
     /// (`agent::mcp::McpServer::line`): the program it runs in the sandbox, or the place it adds to the network.
     pub mcp: Vec<String>,
+    /// Who may use each of those tools, by its id. An acceptance keeps it, so that giving a tool to more agents asks
+    /// again (`covers`).
+    pub mcp_users: BTreeMap<String, MayUse>,
     /// What an agent of each of those projects can reach and do, as `reach` gives it, by the project's folder. Kept
     /// with an acceptance so that a later change can be weighed against it (`covers`); not part of the text.
     pub each_project: BTreeMap<String, Value>,
@@ -133,6 +136,30 @@ pub fn sessions_line(reach: &str) -> Option<&'static str> {
     }
 }
 
+/// The facts that are no part of what one agent reaches ([`Facts::reach`]): each is weighed on its own in `covers`.
+const WEIGHED_APART: [&str; 9] = [
+    "data",
+    "projects",
+    "each_project",
+    "choices",
+    "new_work",
+    "intake",
+    "searches",
+    "mcp",
+    "mcp_users",
+];
+
+/// Who may use a tool (MCP server) the person added.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MayUse {
+    /// What the person calls the tool; empty when it has only its id.
+    pub name: String,
+    /// Every agent, in every task (`agents = "every"` of its table).
+    pub every: bool,
+    /// The named agents whose files name it: each one's organization and id, as `ORG/ID`, with its name.
+    pub agents: Vec<(String, String)>,
+}
+
 /// What the text says when an item a webhook made runs by itself.
 pub const HOOKS_RUN: &str = "Items made by webhooks run by themselves (intake.hooks_start): a request signed with a     hook's key makes an item and runs its first step, agents included, and the item holds text that was written     outside this machine";
 
@@ -149,6 +176,7 @@ impl Facts {
             .with_sessions(agents.sessions_reach)
             .with_searches(agents.searches.as_ref())
             .with_mcp(&agents.mcp)
+            .with_mcp_users(agents)
             .with_names(&agents.accounts)
     }
 
@@ -192,6 +220,7 @@ impl Facts {
             choices: vec![],
             new_work: None,
             mcp: vec![],
+            mcp_users: BTreeMap::new(),
             each_project: BTreeMap::new(),
             intake: vec![],
             searches: None,
@@ -261,6 +290,31 @@ impl Facts {
         self
     }
 
+    /// With who may use each tool: every agent as the settings say, and the named agents whose files name it. The
+    /// files are read only when there is a tool.
+    pub fn with_mcp_users(mut self, agents: &crate::settings::Agents) -> Facts {
+        if agents.mcp.is_empty() {
+            return self;
+        }
+        let users = crate::orgs::root().map_or_else(Vec::new, |r| crate::orgs::tool_users(&r));
+        self.mcp_users = agents
+            .mcp
+            .iter()
+            .map(|tool| {
+                let named = users.iter().filter(|u| u.tools.contains(&tool.id));
+                let may = MayUse {
+                    name: agents.mcp_names.get(&tool.id).cloned().unwrap_or_default(),
+                    every: agents.mcp_every.contains(&tool.id),
+                    agents: named
+                        .map(|u| (format!("{}/{}", u.org, u.agent), u.name.clone()))
+                        .collect(),
+                };
+                (tool.id.clone(), may)
+            })
+            .collect();
+        self
+    }
+
     /// With the other agents a person may choose for a task: one line each, by kind and project.
     pub fn with_choices(mut self, choices: &crate::settings::TaskAgents) -> Facts {
         self.choices = choices
@@ -275,16 +329,7 @@ impl Facts {
     fn reach(&self) -> Value {
         let mut v = self.to_json();
         if let Some(o) = v.as_object_mut() {
-            for key in [
-                "data",
-                "projects",
-                "each_project",
-                "choices",
-                "new_work",
-                "intake",
-                "searches",
-                "mcp",
-            ] {
+            for key in WEIGHED_APART {
                 o.remove(key);
             }
         }
@@ -317,7 +362,7 @@ impl Facts {
     }
 
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "kind": self.kind.word(), "program": self.program, "args": self.args, "network": self.network,
             "commands_egress": self.commands_egress,
             "data": self.data,
@@ -328,7 +373,19 @@ impl Facts {
             "intake": self.intake,
             "searches": self.searches,
             "mcp": self.mcp,
-        })
+        });
+        if !self.mcp_users.is_empty() {
+            v["mcp_users"] = self
+                .mcp_users
+                .iter()
+                .map(|(id, may)| {
+                    let agents: Vec<&str> = may.agents.iter().map(|(a, _)| a.as_str()).collect();
+                    (id.clone(), json!({"every": may.every, "agents": agents}))
+                })
+                .collect::<serde_json::Map<String, Value>>()
+                .into();
+        }
+        v
     }
 }
 
@@ -367,6 +424,24 @@ fn intake_within(then: &Value, now: &Value) -> bool {
         }),
         _ => false,
     }
+}
+
+/// Each tool the person added may be used now by no agent that could not use it `then` (`mcp_users` of an acceptance).
+/// An acceptance from before this was kept was of a text that said "a named agent whose file lists them": it covers
+/// the named agents, and never every agent.
+fn tool_users_within(then: Option<&Value>, now: &Facts) -> bool {
+    now.mcp_users.iter().all(|(id, may)| {
+        let Some(then) = then else {
+            return !may.every;
+        };
+        let was = &then[id.as_str()];
+        was["every"] == true
+            || (!may.every
+                && may
+                    .agents
+                    .iter()
+                    .all(|(agent, _)| within(&was["agents"], &json!([agent]))))
+    })
 }
 
 /// Each rule of `now` lets through no more than the same rule of `then`.
@@ -448,6 +523,7 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
         .mcp
         .iter()
         .all(|line| tools_then.contains(&line.as_str()))
+        || !tool_users_within(then.get("mcp_users"), now)
     {
         return false;
     }
@@ -461,16 +537,7 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
     let every_then = {
         let mut v = then.clone();
         if let Some(o) = v.as_object_mut() {
-            for key in [
-                "data",
-                "projects",
-                "each_project",
-                "choices",
-                "new_work",
-                "intake",
-                "searches",
-                "mcp",
-            ] {
+            for key in WEIGHED_APART {
                 o.remove(key);
             }
         }
@@ -549,6 +616,9 @@ pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
             if then.is_some_and(|then| then != current[key]) {
                 changed.push(name.to_string());
             }
+        }
+        if !tool_users_within(l.facts.get("mcp_users"), f) {
+            changed.push("who may use a tool you added".to_string());
         }
         if changed.is_empty() {
             changed.push("the text itself".to_string());

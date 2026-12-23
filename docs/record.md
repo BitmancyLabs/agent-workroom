@@ -69,8 +69,13 @@ prints it as it is. Another document that names an action names one of these.
 | `project.base_replace` | moved the project's {base} to {upstream} ({commits} commits in); its {own} own are kept as {kept} | Workroom |
 | `project.check_command` | set the check command to {command} | Workroom |
 | `project.after_finish` | set the command for after Finish to {command} | Workroom |
+| `project.after_group` | set the command for all that was finished together to {command} | Workroom |
+| `project.after_group_start` | started the command for all that was finished together: {command} | Workroom |
+| `project.after_group_end` | the command for all that was finished together ended: {result} | Workroom |
 | `project.task_setup` | set the setup run before an agent starts to {command} | Workroom |
 | `project.made_files` | set the files a command writes to {files}, and the command to {command} | Workroom |
+| `project.same_files` | turned {on} the word that two tasks changed the same file | Workroom |
+| `project.clash_quiet` | asked not to be told again that finished tasks clash in {file} | Workroom |
 | `project.packages` | downloaded the project's Python packages ({count} files) | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |
@@ -80,6 +85,9 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_ci` | set where the check runs to {where} | Workroom |
 | `check.tried` | ran {command} in the check's sandbox, on its work copy | Workroom |
 | `project.quick_check` | set the quick check to {command} | Workroom |
+| `project.own_words` | asked for a quick check made from {count} sentences of their own | Workroom |
+| `check.shown` | tried the quick check made from the person's sentences, before they were asked: {state} | Workroom |
+| `project.own_words_yes` | said yes to the quick check made from their sentences | Workroom |
 | `project.ready_build` | set the build made ready for new tasks to {command} | Workroom |
 | `project.ready_made` | built the project ahead of its tasks with {command}: {state} | Workroom |
 | `check.quick` | ran the project's quick check {command} on what the task changed: {state} | Workroom |
@@ -103,6 +111,7 @@ prints it as it is. Another document that names an action names one of these.
 | `settings.budget.remove` | removed the budget {id} | Workroom |
 | `settings.mcp.add` | added the tool {id} | Workroom |
 | `settings.mcp.change` | changed the tool {id} | Workroom |
+| `settings.mcp.users` | gave the tool {id} to every agent, or took it back (every agent: {every}) | Workroom |
 | `settings.mcp.remove` | removed the tool {id} | Workroom |
 | `settings.mcp.grants_dropped` | took out the "always allow" answers of the tool {id}, changed in the settings file | Workroom |
 | `account.key.set` | kept a key for the account {account} | Workroom |
@@ -125,11 +134,16 @@ prints it as it is. Another document that names an action names one of these.
 | `link.remove` | took away the link of task {from} to task {to} ({kind}) | Workroom |
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
+| `task.after_gone` | it does not start by itself any more: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
 | `finish.line` | finished it, and it waits in line to go in, {ahead} ahead of it | Workroom |
+| `finish.line.combines` | had its agent combine the finished work with newer work: {why} | Workroom |
+| `finish.line.combined` | found the finished work combined with newer work | Workroom |
+| `project.after_combine` | set whether combined work goes in without being shown first to {goes_in} | Workroom |
 | `finish.line.first` | let the finished work go in first | Workroom |
 | `finish.line.out` | its finished work left the line: {why} | Workroom |
 | `finish.line.left` | sent the finished work back out of the line: {why} | Workroom |
+| `finish.line.go_on` | let the line of finished work go on without waiting for the command after Finish | Workroom |
 | `finish.line.still` | the line of finished work stands still: {why} | Workroom |
 | `finish.line.take_back` | had what a cut finish left in the project taken back | Workroom |
 | `task.unkeep` | took the task's kept work back out of {path} | Workroom |
@@ -253,7 +267,7 @@ prints it as it is. Another document that names an action names one of these.
 | `workflow.note` | the agent left a note in step {step} | Workroom |
 | `workflow.stalled` | nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to} | Workroom |
 | `workflow.prompt` | told the agent the prompt {path} | Workroom |
-| `workflow.stop` | stopped the workflow's command | Workroom |
+| `workflow.stop` | stopped what the workflow ran or waited for | Workroom |
 | `prompt.write` | wrote the prompt {path} | Workroom |
 | `prompt.remove` | removed the prompt {path} | Workroom |
 | `hook.add` | added the hook {id} | Workroom |

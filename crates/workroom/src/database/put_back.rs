@@ -269,6 +269,8 @@ const PERMISSIONS: &[(&str, &[&str])] = &[
 
 /// A column that says what may be done without asking, or that has something done by itself.
 struct May {
+    /// `projects` also for what is about a project's folder: which table holds it depends on the database's age
+    /// ([`held_in`]).
     table: &'static str,
     column: &'static str,
     /// The value it gets, from the present row `n` of the same id (`{c}` is the copy's own value).
@@ -331,6 +333,21 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: Some("''"),
     },
+    May {
+        table: "projects",
+        column: "after_group",
+        now: "n.after_group",
+        only_same: None,
+        unknown: Some("''"),
+    },
+    // Work goes in that nobody was shown.
+    May {
+        table: "projects",
+        column: "after_combine",
+        now: "n.after_combine",
+        only_same: None,
+        unknown: Some("''"),
+    },
     // It runs by itself when the base branch moves; and how the last one went belongs to the build that is on the disk.
     May {
         table: "projects",
@@ -346,7 +363,40 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: Some("''"),
     },
+    // Each agent of a team chat reads the folder of the project it is about.
+    May {
+        table: "rooms",
+        column: "project",
+        now: "n.project",
+        only_same: None,
+        unknown: Some("0"),
+    },
 ];
+
+/// Where the database `schema` holds a column of a [`May`]: the table, and what is the project's or task's number in it. From
+/// the second version on, what is about a project's folder is in `folders` (`db/folders.rs`).
+fn held_in(
+    conn: &Connection,
+    schema: &str,
+    may: &May,
+) -> Result<Option<(&'static str, String)>, String> {
+    let has = |table: &str| -> Result<bool, String> {
+        Ok(columns(conn, schema, table)?
+            .iter()
+            .any(|c| c == may.column))
+    };
+    // The folder first: `projects` may have an empty column of the same name that means nothing (`folders::whole_rows`).
+    if may.table == "projects" && has("folders")? {
+        let project = format!(
+            "(SELECT p.id FROM {schema}.projects p WHERE p.main_folder = {schema}.folders.id)"
+        );
+        return Ok(Some(("folders", project)));
+    }
+    if has(may.table)? {
+        return Ok(Some((may.table, format!("{schema}.{}.id", may.table))));
+    }
+    Ok(None)
+}
 
 /// Leave no permission in the copy that the person does not give now: one that was taken back since goes, and one that
 /// was narrowed since is as it is now. Where that cannot be known, none stays.
@@ -388,34 +438,42 @@ fn permissions_as_now(conn: &Connection, then: &str, present: bool) -> Result<()
         }
     }
     for may in MAY {
-        let (table, c) = (may.table, may.column);
-        if !columns(conn, then, table)?.iter().any(|x| x == c) {
+        let c = may.column;
+        let Some((table, id)) = held_in(conn, then, may)? else {
             continue;
-        }
-        let own = format!("{then}.{table}.{c}");
-        let both = if present {
-            shared(conn, then, table)?
-        } else {
-            vec![]
         };
-        let has = |c: &str| both.iter().any(|b| b == c);
+        let own = format!("{then}.{table}.{c}");
+        // The present row, whole: a project's with what is about its folder.
+        let now = match may.table {
+            "projects" if !columns(conn, "main", "project_rows")?.is_empty() => "project_rows",
+            other => other,
+        };
+        let (now_has, then_has) = match present {
+            true => (columns(conn, "main", now)?, columns(conn, then, table)?),
+            false => (vec![], vec![]),
+        };
+        let has = |c: &str| {
+            [&now_has, &then_has]
+                .iter()
+                .all(|t| t.iter().any(|b| b == c))
+        };
         let known = has(c) && may.only_same.is_none_or(has);
         let same = match may.only_same {
             _ if !known => "0".to_string(),
-            Some(a) => format!("n.id = {then}.{table}.id AND n.{a} = {then}.{table}.{a}"),
-            None => format!("n.id = {then}.{table}.id"),
+            Some(a) => format!("n.id = {id} AND n.{a} = {then}.{table}.{a}"),
+            None => format!("n.id = {id}"),
         };
         if known {
             // First what is known, so that the strict value below is not taken for the copy's own.
-            let now = may.now.replace("{c}", &own);
+            let value = may.now.replace("{c}", &own);
             run(format!(
-                "UPDATE {then}.{table} SET {c} = (SELECT {now} FROM main.{table} n WHERE {same}) \
-                 WHERE EXISTS (SELECT 1 FROM main.{table} n WHERE {same})"
+                "UPDATE {then}.{table} SET {c} = (SELECT {value} FROM main.{now} n WHERE {same}) \
+                 WHERE EXISTS (SELECT 1 FROM main.{now} n WHERE {same})"
             ))?;
         }
         if let Some(strict) = may.unknown {
             let rest = match known {
-                true => format!(" WHERE NOT EXISTS (SELECT 1 FROM main.{table} n WHERE {same})"),
+                true => format!(" WHERE NOT EXISTS (SELECT 1 FROM main.{now} n WHERE {same})"),
                 false => String::new(),
             };
             run(format!(
@@ -490,6 +548,8 @@ const STOPPED: &[(&str, &[&str], &str)] = &[
         &["state"],
         "DELETE FROM {t} WHERE state != 'left'",
     ),
+    // No command after Finish of then is waited for.
+    ("finish_command", &[], "DELETE FROM {t}"),
     ("queued", &["held"], "UPDATE {t} SET held = 1"),
     ("messages", &["state"], "UPDATE {t} SET state = 'held' WHERE state = 'waiting'"),
     (

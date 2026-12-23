@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { go } from "../lib/route";
-import { READY_STATE, finishLeft } from "../lib/words";
+import { READY_STATE, finishLeft, waitsForCheck } from "../lib/words";
 import { toast } from "../lib/toast";
 
 // The tab's title counts the requests and questions that wait on the person, so a page in another tab still says so.
@@ -51,7 +51,7 @@ export function useNoticeWaiting(st: any, openId: number | null) { // eslint-dis
     document.title = `${waiting.length ? `(${waiting.length}) ` : ""}${running ? `${running} running · ` : ""}${TITLE}`;
     favicon(waiting.length ? "--wb-s-amber" : running ? "--wb-s-green" : null);
     const asks = new Set<number>(waiting.map((w) => w.permission_id));
-    const states = new Map<number, string>((st.tasks ?? []).map((t: any) => [t.id, t.state])); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const states = new Map<number, string>((st.tasks ?? []).map((t: any) => [t.id, waitsForCheck(t) ? "checking" : t.state])); // eslint-disable-line @typescript-eslint/no-explicit-any
     if (seen.asks && seen.states) {
       for (const w of waiting) {
         if (seen.asks.has(w.permission_id)) continue;

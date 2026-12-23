@@ -31,8 +31,9 @@
 //!
 //!   What that leaves open: the agent program itself could hand such an older program a copy of its connection in a
 //!   message, or start one so soon after connecting that the bridge has not taken the connection yet, without the mark
-//!   that closes it there. That is accepted: only the agent program can do either, no command can take the connection
-//!   from it, and refusing for every such program would cut Claude Code off while any command of its own runs.
+//!   that closes it there. On a busy machine that moment is longer, and a command can hold the bridge up to make it so.
+//!   That is accepted: only the agent program can do either, no command can take the connection from it, and refusing
+//!   for every such program would cut Claude Code off while any command of its own runs.
 //! - It is looked at twice: when the tunnel is asked for, and when its first bytes are here, before any is sent on.
 //!   After that the connection carries the agent program's own TLS, which nobody without its keys can go on with.
 //! - Whatever cannot be read or does not fit is refused.

@@ -55,8 +55,15 @@ struct Command {
 const COMMANDS: &[Command] = &[
     Command {
         name: "start",
-        usage: "TEXT | - | --file FILE  [--project NAME|FOLDER|ID] [--title TITLE] [--agent AGENT] [--model MODEL]",
-        valued: &["--file", "--project", "--title", "--agent", "--model"],
+        usage: "TEXT | - | --file FILE  [--project NAME|FOLDER|ID] [--title TITLE] [--agent AGENT] [--model MODEL] [--after TASK,TASK]",
+        valued: &[
+            "--file",
+            "--project",
+            "--title",
+            "--agent",
+            "--model",
+            "--after",
+        ],
         switches: &[],
         run: start,
     },
@@ -300,13 +307,30 @@ fn title_of(text: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
+/// The tasks of `--after`: their numbers, with commas between.
+fn after_of(words: &str) -> Result<Vec<i64>, String> {
+    words
+        .split(',')
+        .map(|n| n.trim().parse::<i64>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| "--after takes task numbers, with commas between: --after 12,13".into())
+}
+
 fn start(client: &Client, given: &Given) -> Done {
     given.at_most(1).map_err(Fault::Wrong)?;
+    let after = given
+        .value("--after")
+        .map(after_of)
+        .transpose()
+        .map_err(Fault::Wrong)?;
     let prompt = text_of(given, given.words.first())?;
     let project = project(client, given)?;
     let mut body = json!({"project_id": project["id"], "prompt": prompt,
         "title": given.value("--title").map_or_else(|| title_of(&prompt), str::to_string),
         "model": given.value("--model").unwrap_or("")});
+    if let Some(after) = &after {
+        body["after"] = json!(after);
+    }
     if let Some(want) = given.value("--agent") {
         let named = client.get(&format!("/api/projects/{}/agents", project["id"]))?;
         let named = named["agents"].as_array().map_or(&[][..], Vec::as_slice);
@@ -320,19 +344,26 @@ fn start(client: &Client, given: &Given) -> Done {
         Fault::Failed(why) => Fault::Failed(format!("task {id} was made but not started: {why}")),
         wrong => wrong,
     };
-    // On a workflow whose first step starts its agent by itself, a start here would only meet that one.
+    // On a workflow whose first step starts its agent by itself, a start here would only meet that one; and one that
+    // is to start after others starts by itself.
     let view = client
         .get(&format!("/api/tasks/{id}"))
         .map_err(|e| made(e.into()))?;
-    if view["workflow"]["step"]["starts"] != json!(true) {
+    if after.is_none() && view["workflow"]["step"]["starts"] != json!(true) {
         client
             .post(&format!("/api/tasks/{id}/start"), &json!({}))
             .map_err(|e| made(e.into()))?;
     }
     let status = status(client, id)?;
     print(given, &status, || {
+        let waits = text(&status["line"], "words");
+        let (made, waits) = if text(&status["line"], "for") == "after" {
+            ("Made", format!("  {}\n", said::plain(waits)))
+        } else {
+            ("Started", String::new())
+        };
         format!(
-            "Started task {id} in {} with {}: {}\n  Follow it: workroom task wait {id}   or {}\n",
+            "{made} task {id} in {} with {}: {}\n{waits}  Follow it: workroom task wait {id}   or {}\n",
             text(&status, "project"),
             said::plain(text(&status, "runs_as_name")),
             said::plain(text(&status, "title")),

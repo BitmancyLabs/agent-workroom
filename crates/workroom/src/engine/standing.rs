@@ -26,6 +26,7 @@ const GOES_ON: &[&str] = &[
     "restarting",
     "starts_later",
     "in_line",
+    "waits_for_tasks",
     "waits_for_items",
     "line_to_finish",
     "finishing",
@@ -138,7 +139,14 @@ impl Engine {
         match TaskState::of(task) {
             Some(TaskState::Discarded) => return Ok("discarded"),
             Some(TaskState::Merged) if !busy => {
-                let runs = self.after_finish_said(task_id)?["after_finish"] == "started";
+                let said = self.after_finish_said(task_id)?;
+                // One that did not go well is told at once, also where the command for all that was finished together
+                // is still to come.
+                let runs = match said["after_finish"].as_str() {
+                    Some("started") => true,
+                    Some("done") | None => self.finish_group_owed(task_id),
+                    _ => false,
+                };
                 return Ok(if runs { "finishing" } else { "finished" });
             }
             _ => {}
@@ -180,8 +188,19 @@ impl Engine {
             (task["waits"], task["line"]) = (waits, line);
             return Ok(word);
         }
+        // Its agent combined it for the line, which has not looked at it yet, or its check runs.
+        if self.finish_combining(task_id) {
+            return Ok("line_to_finish");
+        }
+        if task["state"] == TaskState::New && self.waits_for_tasks(task_id) {
+            task["line"] = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
+            return Ok("waits_for_tasks");
+        }
         if !flow.waiting_for_person().is_empty() {
             return Ok("decide");
+        }
+        if flow.waits_for_check() {
+            return Ok("working");
         }
         if flow.waits_for_items() {
             return Ok("waits_for_items");
@@ -192,6 +211,10 @@ impl Engine {
         // The agent asked to read a folder and ended its turn: it goes on when it is answered.
         if self.waits(task_id, "shares", "asked")? {
             return Ok("asks");
+        }
+        // Its last turn was to combine it, and failed at that: why it did not go in says both.
+        if self.finish_not_combined_yet(task_id) {
+            return Ok("sent_back");
         }
         match self.last_author_turn(task_id)?["state"].as_str() {
             Some("failed") => return Ok("failed"),
@@ -429,11 +452,11 @@ mod tests {
     /// A task in `state` whose last turn ended as `turn` says, in a project of its own.
     fn task(e: &Engine, state: &str, turn: &str) -> i64 {
         e.db(|c| {
-            let p = db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('p', '/nonexistent/' || hex(randomblob(8)), 'main', 1)",
-                [],
-            )?;
+            let p = {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                project_folder::for_a_test(c, "p", &format!("/nonexistent/{n}"))
+            }?;
             let t = db::insert(
                 c,
                 "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', ?2, 1)",

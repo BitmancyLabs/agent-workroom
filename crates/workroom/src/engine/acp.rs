@@ -39,7 +39,7 @@ pub(super) fn takes_images(init: &Value) -> bool {
 /// The commands an `available_commands_update` offers, as the reply box's menu takes them. Read here and at start
 /// (`probe.rs`) alike.
 pub(super) fn commands_offered(update: &Value) -> Value {
-    composer::commands_of(&update["availableCommands"], |c| c["input"]["hint"].clone())
+    offers::commands_of(&update["availableCommands"], |c| c["input"]["hint"].clone())
 }
 
 /// Where an ACP turn stands, kept between the lines the agent sends.
@@ -632,7 +632,7 @@ impl Engine {
                 let messages = self.workroom_server_for(task_id);
                 // As the turn's start resolved them. When that cannot be done again now (a tool taken out of the
                 // settings since), the turn ends here: a conversation is not opened with fewer tools, or none.
-                let entry = match self.task_agent(task_id) {
+                let entry = match self.agent_in_turn(task_id, live) {
                     Ok(entry) => entry,
                     Err(e) => {
                         return fail(
@@ -688,9 +688,15 @@ impl Engine {
                     servers
                 };
                 if !left_out.is_empty() {
-                    self.emit(task_id, sid, "note", json!({"text": format!(
-                        "{name} does not take remote tools (MCP servers over HTTP), so {} {} not offered to it in this task.",
-                        left_out.join(", "), if left_out.len() == 1 { "is" } else { "are" }), "error": true}));
+                    // A tool picked for this agent is missed in every turn. One for every agent is said once: the
+                    // person did not count on it here, and would read the same line in each turn of the task.
+                    let every = &self.agents().mcp_every;
+                    let picked = left_out.iter().any(|id| !every.contains(id));
+                    if picked || ctx.turn_no == 1 {
+                        self.emit(task_id, sid, "note", json!({"text": format!(
+                            "{name} does not take remote tools (MCP servers over HTTP), so {} {} not offered to it in this task.",
+                            left_out.join(", "), if left_out.len() == 1 { "is" } else { "are" }), "error": picked}));
+                    }
                     self.note(task_id, "workroom", "agent.tools_not_offered", json!({"session": sid, "tools": left_out,
                         "why": "the agent program did not say it takes MCP servers over HTTP (mcpCapabilities.http)"}));
                 }
@@ -918,7 +924,7 @@ impl Engine {
                         "The agent did not take the task's choice ({method} {params}): {}. It goes on with its own.",
                         clip(&said(e), 300))}));
                 } else if v["result"]["configOptions"].is_array() {
-                    let offer = composer::acp_offer(&v["result"]);
+                    let offer = offers::acp_offer(&v["result"]);
                     self.refresh_offer(task_id, &offer);
                     self.report(task_id, offer);
                 }
@@ -930,7 +936,7 @@ impl Engine {
 
     /// What the agent offers, as its conversation opened: kept for the menus, and compared with the task's choices.
     fn acp_offered(&self, ctx: &TurnCtx, result: &Value, end: &mut TurnEnd) {
-        let offer = composer::acp_offer(result);
+        let offer = offers::acp_offer(result);
         let model = if offer["models"].is_array() {
             ctx.model.as_str()
         } else {
@@ -957,7 +963,7 @@ impl Engine {
             );
         }
         end.acp.mode_start = offer["mode_now"].as_str().map(str::to_string);
-        end.acp.choices = composer::acp_choices(&offer, &ctx.model, &ctx.effort, &ctx.mode);
+        end.acp.choices = offers::acp_choices(&offer, &ctx.model, &ctx.effort, &ctx.mode);
         end.acp.sent_choices = 0;
         self.refresh_offer(ctx.task_id, &offer);
         self.report(ctx.task_id, offer);
@@ -1257,7 +1263,7 @@ impl Engine {
                 }
             }
             "config_option_update" => {
-                let offer = composer::acp_offer(u);
+                let offer = offers::acp_offer(u);
                 self.refresh_offer(task_id, &offer);
                 self.report(task_id, offer);
             }

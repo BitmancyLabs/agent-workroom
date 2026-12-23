@@ -28,9 +28,9 @@
 //!                --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --say-bridge  --nested
 //!                --node-bin PATH
 //!                --claude-commands  --bwrap PATH
-//!                --status-file FILE (once)  --scratch DIR  --home-on-disk  --memory-dir DIR
+//!                --status-file FILE (once)  --scratch DIR  --home-on-disk  --memory-dir DIR  --hold-inspector PATH
 //!                --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N  --scope-prop NAME=VALUE
-//! ARGV-OPTIONS:  --etc-fds A,B,C,D (needed)  --work-fd N  --login-fd N  --status-fd N
+//! ARGV-OPTIONS:  --etc-fds A,B,C,D (needed)  --seccomp-fd N (needed)  --work-fd N  --login-fd N  --status-fd N
 //!                --assume-caps LIST    (bind-fd, disable-userns, json-status-fd; without it the bubblewrap is asked)
 //! ```
 //!
@@ -104,6 +104,7 @@ fn usage<T>(why: impl Into<String>) -> Result<T, Fail> {
 struct FenceArgs {
     spec: Spec,
     etc: Option<EtcNumbers>,
+    seccomp_fd: Option<i32>,
     work_fd: Option<i32>,
     login_fd: Option<i32>,
     status_fd: Option<i32>,
@@ -137,8 +138,8 @@ fn values_after(option: &OsStr) -> Option<usize> {
         "--ro-bind" | "--setenv" => 2,
         "--work-copy" | "--login-dir" | "--sock-dir" | "--relay-sock-name" | "--node-bin"
         | "--bwrap" | "--status-file" | "--scope-unit" | "--memory-max" | "--tasks-max"
-        | "--scope-prop" | "--etc-fds" | "--work-fd" | "--login-fd" | "--status-fd"
-        | "--assume-caps" | "--scratch" | "--memory-dir" => 1,
+        | "--scope-prop" | "--etc-fds" | "--seccomp-fd" | "--work-fd" | "--login-fd"
+        | "--status-fd" | "--assume-caps" | "--scratch" | "--memory-dir" | "--hold-inspector" => 1,
         _ => return None,
     })
 }
@@ -208,6 +209,10 @@ fn parse_fence(args: &[OsString]) -> Result<FenceArgs, Fail> {
                 .spec
                 .memory_dirs
                 .push(text(&take(&mut i, &name)?[0], "a folder")?),
+            "--hold-inspector" => {
+                out.spec.hold_inspector =
+                    Some(text(&take(&mut i, &name)?[0], "the port holder's path")?)
+            }
             "--scope" => {
                 scope.get_or_insert_with(Scope::default);
             }
@@ -247,6 +252,7 @@ fn parse_fence(args: &[OsString]) -> Result<FenceArgs, Fail> {
                     hosts: n[3],
                 });
             }
+            "--seccomp-fd" => out.seccomp_fd = Some(number(&take(&mut i, &name)?[0], &name)?),
             "--work-fd" => out.work_fd = Some(number(&take(&mut i, &name)?[0], &name)?),
             "--login-fd" => out.login_fd = Some(number(&take(&mut i, &name)?[0], &name)?),
             "--status-fd" => out.status_fd = Some(number(&take(&mut i, &name)?[0], &name)?),
@@ -282,6 +288,9 @@ fn cmd_argv(args: &[OsString]) -> Result<u8, Fail> {
     let Some(etc) = parsed.etc else {
         return usage("argv needs --etc-fds A,B,C,D");
     };
+    let Some(seccomp) = parsed.seccomp_fd else {
+        return usage("argv needs --seccomp-fd N");
+    };
     let caps = match &parsed.assume_caps {
         Some(list) => {
             Caps::from_names(list).map_err(|e| Fail(USAGE, format!("workroom-fence: {e}")))?
@@ -290,6 +299,7 @@ fn cmd_argv(args: &[OsString]) -> Result<u8, Fail> {
     };
     let fds = Fds {
         etc,
+        seccomp,
         work: parsed.work_fd,
         login: parsed.login_fd,
         status: parsed.status_fd,
@@ -422,13 +432,14 @@ fn launch(
         ));
     }
     if parsed.etc.is_some()
+        || parsed.seccomp_fd.is_some()
         || parsed.work_fd.is_some()
         || parsed.login_fd.is_some()
         || parsed.status_fd.is_some()
         || parsed.assume_caps.is_some()
     {
         return usage(
-            "--etc-fds, --work-fd, --login-fd, --status-fd and --assume-caps are for `argv` only",
+            "--etc-fds, --seccomp-fd, --work-fd, --login-fd, --status-fd and --assume-caps are for `argv` only",
         );
     }
     // The named bubblewrap is run to be asked what it offers: `read` is told which folders the fenced program
@@ -767,8 +778,8 @@ fn dispatch(args: &[OsString]) -> Result<u8, Fail> {
             println!("  --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --say-bridge");
             println!("  --node-bin PATH  --bwrap PATH");
             println!("  --status-file FILE  --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N");
-            println!("  --scope-prop NAME=VALUE  --scratch DIR  --home-on-disk  --memory-dir DIR");
-            println!("argv only: --etc-fds A,B,C,D  --work-fd N  --login-fd N  --status-fd N  --assume-caps LIST");
+            println!("  --scope-prop NAME=VALUE  --scratch DIR  --home-on-disk  --memory-dir DIR  --hold-inspector PATH");
+            println!("argv only: --etc-fds A,B,C,D  --seccomp-fd N  --work-fd N  --login-fd N  --status-fd N  --assume-caps LIST");
             println!("exit 2 = called wrongly, 70 = refused, 71 = launcher not started; else the fenced command's");
             println!("workroom-fence copy-in --from HOST-DIR --to WORK-COPY --list FILE [--max-files N] [--max-bytes N]");
             println!("workroom-fence copy-out --from WORK-COPY --to HOST-DIR [--list FILE] [--staging DIR] [--max-...]");
@@ -830,7 +841,7 @@ mod tests {
         // The work copy by its tidy name, then by a name through a folder that is not there: the same folder to
         // the fence, which tidies the name by its text.
         for named in [work.clone(), base.join("missing/../work")] {
-            let mut args = os(&["--etc-fds", "3,4,5,6", "--work-copy"]);
+            let mut args = os(&["--etc-fds", "3,4,5,6", "--seccomp-fd", "7", "--work-copy"]);
             args.push(named.clone().into_os_string());
             args.push("--bwrap".into());
             args.push(work.join("bwrap").into_os_string());
@@ -892,6 +903,7 @@ mod tests {
             scratch: Some(PathBuf::from("/w/scratch/1")),
             home_on_disk: true,
             memory_dirs: vec!["/tmp/a".into(), "/tmp/b c".into()],
+            hold_inspector: Some("/opt/workroom/wall/workroom".into()),
         };
         let least = Spec {
             work_copy: PathBuf::from("/w/work"),
@@ -1125,10 +1137,12 @@ mod tests {
             "--tasks-max",
             "--scope-prop",
             "--etc-fds",
+            "--seccomp-fd",
             "--work-fd",
             "--login-fd",
             "--status-fd",
             "--assume-caps",
+            "--hold-inspector",
         ] {
             let n = values_after(OsStr::new(option))
                 .unwrap_or_else(|| panic!("{option} is not in the table"));
@@ -1139,7 +1153,7 @@ mod tests {
             ];
             let value = match option {
                 "--etc-fds" => "10,11,12,13",
-                "--tasks-max" | "--work-fd" | "--login-fd" | "--status-fd" => "7",
+                "--tasks-max" | "--seccomp-fd" | "--work-fd" | "--login-fd" | "--status-fd" => "7",
                 _ => "/v",
             };
             line.extend(std::iter::repeat_n(value.to_string(), n));
@@ -1155,6 +1169,7 @@ mod tests {
     fn the_argv_only_options_are_refused_by_run() {
         for extra in [
             &["--etc-fds", "1,2,3,4"][..],
+            &["--seccomp-fd", "5"],
             &["--work-fd", "5"],
             &["--assume-caps", ""],
         ] {

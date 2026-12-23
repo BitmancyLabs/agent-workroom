@@ -58,13 +58,20 @@ impl Engine {
         match read {
             Ok((agents, words)) => {
                 // A tool changed or gone: what was answered "always allow" for it goes (`tools_changed_by_hand`).
+                // So does what was allowed always for any tool of an ACP agent, when a tool is every agent's from now
+                // on: none of them had it when that was answered.
+                let was_every = |id: &String| now.1.mcp_every.contains(id);
                 changed_tools = now
                     .1
                     .mcp
                     .iter()
                     .filter(|was| !agents.mcp.contains(was))
-                    .map(|was| was.id.clone())
+                    .map(|was| (was.id.clone(), was_every(&was.id)))
                     .collect();
+                for id in agents.mcp_every.iter().filter(|id| !was_every(id)) {
+                    changed_tools.retain(|(changed, _)| changed != id);
+                    changed_tools.push((id.clone(), true));
+                }
                 now.1 = Arc::new(agents);
                 // A word that is none of its setting's is used as its narrowest, and said.
                 now.2 = words;
@@ -251,18 +258,64 @@ impl Engine {
         )
     }
 
-    /// The agent a task's sandbox and turns run: [`Engine::agent_of_task`] with the task's tools (MCP servers), as
-    /// [`Engine::with_tools`] gives them. A tool that is gone, or a program that is not there, refuses it.
+    /// The agent a task's sandbox and turns run, in the step the task is in now: [`Engine::task_agent_for`].
     pub(crate) fn task_agent(&self, task_id: i64) -> R<AgentEntry> {
-        let agent = self.agent_of_task(task_id)?;
+        // A step that cannot be read starts no turn; asked about for the page, it counts as one that only reads.
+        let step = self.step_reads(&self.row("tasks", task_id)?);
+        let read_only = step.unwrap_or(true);
+        self.task_agent_for(task_id, read_only)
+    }
+
+    /// The agent of a task's turn: [`Engine::agent_of_task`] with the tools (MCP servers) the task is given now
+    /// ([`Engine::tools_of_task`]), as [`Engine::with_tools`] gives them. A tool that is gone, or a program that is
+    /// not there, refuses it.
+    pub(crate) fn task_agent_for(&self, task_id: i64, read_only: bool) -> R<AgentEntry> {
+        let tools = self.tools_of_task(task_id, read_only)?;
+        self.task_agent_with(task_id, &tools)
+    }
+
+    /// The agent of a turn that runs: with the tools its sandbox was made with (`given`), whatever the settings give
+    /// to whom by now. One of them that is gone from the settings refuses it.
+    pub(super) fn agent_in_turn(&self, task_id: i64, live: &Live) -> R<AgentEntry> {
+        self.task_agent_with(task_id, &live.given)
+    }
+
+    /// The tools (MCP servers) a task is given when a turn of it starts now, by their ids: its named agent's, as the
+    /// task holds them, and those the person gave every agent (`agents = "every"`), each once.
+    ///
+    /// One the person took back from the named agent since (its file is there and no longer names the tool) is not
+    /// among them. A turn that only reads the work is not given a tool for every agent: nobody chose it for that
+    /// step, and what the tool changes is not in Workroom's hands.
+    fn tools_of_task(&self, task_id: i64, read_only: bool) -> R<Vec<String>> {
         let task = self.task(task_id)?;
-        let tools: Vec<String> = task
+        let mut tools: Vec<String> = task
             .agent_tools
             .split(',')
             .filter(|id| !id.is_empty())
             .map(str::to_string)
             .collect();
-        let mut agent = self.with_tools(agent, &tools)?;
+        if !tools.is_empty() && !task.named_agent.is_empty() {
+            let folder = crate::orgs::root()
+                .map(|root| crate::orgs::agents_of(&root, &self.org_of_task(task_id)));
+            let file = folder.and_then(|f| crate::agent_files::load(&f, &task.named_agent).ok());
+            if let Some(now) = file {
+                tools.retain(|id| now.tools.contains(id));
+            }
+        }
+        if !read_only {
+            for id in &self.agents().mcp_every {
+                if !tools.contains(id) {
+                    tools.push(id.clone());
+                }
+            }
+        }
+        Ok(tools)
+    }
+
+    fn task_agent_with(&self, task_id: i64, tools: &[String]) -> R<AgentEntry> {
+        let agent = self.agent_of_task(task_id)?;
+        let task = self.task(task_id)?;
+        let mut agent = self.with_tools(agent, tools)?;
         // The folders the person shared with the task or its project, read-only, as `agent.extra_ro` binds are.
         let shared = self.shared_binds(task_id, &agent);
         agent.extra_ro.extend(shared);
@@ -314,7 +367,53 @@ impl Engine {
         agent.with_mcp(&servers, &self.home).map_err(|why| {
             no(
                 409,
-                format!("{why}. The task is not run with fewer tools than its agent names"),
+                format!(
+                    "{why}. The task is not run with fewer tools than its agent is given: put the tool right, or \
+                     take it back from the agent, under Tools"
+                ),
+            )
+        })
+    }
+
+    /// Take out every "always allow" answer for a tool of the server `id`, of every task and every project. Its
+    /// tools are named `mcp__ID__TOOL`; the name is compared as text, so the `_` of the name is no pattern. An ACP
+    /// agent's answers name the kind of a call (`acp:other`), not its tool, so those of every task that has the tool
+    /// (`tasks.agent_tools`), and of the projects of such tasks, go too; with `every`, the tool is or was every
+    /// agent's, and those of every task and project go. When it happened is kept (`mcp_changes`): a request asked
+    /// before it is not allowed always for what the tool is now ([`Engine::tool_changed_since`]).
+    pub(super) fn drop_tool_grants(&self, id: &str, every: bool) -> R<usize> {
+        let prefix = format!("mcp__{id}__");
+        self.db(|c| {
+            // Once a change was every task's it stays so: a request may wait since before that one.
+            db::exec(
+                c,
+                "INSERT INTO mcp_changes (id, ts, who) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET \
+                 ts = excluded.ts, who = CASE WHEN who = 'every' THEN who ELSE excluded.who END",
+                params![id, now(), if every { "every" } else { "" }],
+            )?;
+            let tasks = db::exec(
+                c,
+                "DELETE FROM rules WHERE substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' AND \
+                 (?3 OR task_id IN (SELECT id FROM tasks WHERE \
+                 instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0)))",
+                params![prefix, id, every],
+            )?;
+            let projects = db::exec(
+                c,
+                "DELETE FROM project_rules WHERE substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' \
+                 AND (?3 OR project_id IN (SELECT project_id FROM tasks WHERE \
+                 instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0)))",
+                params![prefix, id, every],
+            )?;
+            Ok(tasks + projects)
+        })
+        .map_err(|e| {
+            no(
+                500,
+                format!(
+                    "the tool's \"always allow\" answers could not be taken out: {}",
+                    e.text
+                ),
             )
         })
     }
@@ -522,7 +621,7 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
             // Where its tasks reach, and the one model of an account that fixes it (a model server, or a key with
             // a model named): a menu of other models would change nothing.
             json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": o.id == own_id,
-                "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": composer::fixed_model(o)})
+                "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": offers::fixed_model(o)})
         })
         .collect();
     all.sort_by_key(|k| k["default"] != json!(true));

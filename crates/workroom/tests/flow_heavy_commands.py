@@ -1,32 +1,42 @@
 """The flow check's `heavy_commands` part, in a Workroom of its own: `flow.py WORKROOM --only heavy_commands` runs it alone.
 What the parts share is in flowlib.py."""
 import http.client, json, pathlib, subprocess, threading, time
+from types import SimpleNamespace
 from flowlib import check, git, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
 
 GB = 1024 * 1024  # in the kB of /proc/meminfo
 
 
-# seconds: 45
-def heavy_commands(base, others):
-    """Heavy commands wait for each other, not the agents: a project's check, its setup, an agent's run_check and a
-    workflow's command start one after another where the machine has room for no more, oldest first, and say so. A wait
-    uses none of a command's time. A stop, the end of a turn, Discard and both kinds of restart leave nothing waiting."""
-    cfg, memory = base / "hc-settings" / "config.toml", base / "hc-meminfo"
+def bench(base, others, name):
+    """A Workroom whose limits and free memory a part sets, with a project and two workflows that each run a command,
+    and what a part needs to fill the machine's one place and to look at what waits for it."""
+    cfg, memory = base / f"{name}-settings" / "config.toml", base / f"{name}-meminfo"
     cfg.parent.mkdir(parents=True)
     free = lambda gb: memory.write_text(f"MemTotal: {64 * GB} kB\nMemAvailable: {gb * GB} kB\n")
     free(60)
     cfg.write_text("")
-    h = Workroom(base / "h-hc", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MEMINFO_FILE": str(memory)}).start(); others.append(h)
-    p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-hc"))})["id"]
-    for name, run in (("long", ["sleep", "300"]), ("short", ["echo", "worked"])):
+    # Ten minutes instead of 3 seconds for a call of run_check to come back with its result: an answer that comes here
+    # before the run is over came because the run waits for room, however slow this machine is.
+    h = Workroom(base / f"h-{name}", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MEMINFO_FILE": str(memory), "WORKROOM_TEST_HELD_MS": "600000"}).start()
+    others.append(h)
+    p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"repo-{name}"))})["id"]
+    for flow, run in (("long", ["sleep", "300"]), ("short", ["echo", "worked"])):
         h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml(
-            name, "one", step_yaml("one", "One", "active", on={"enter": [f"run_command: {{ run: {json.dumps(run)}, timeout: 400 }}"]}, outcomes={"ok": "end", "failed": "end"}),
+            flow, "one", step_yaml("one", "One", "active", on={"enter": [f"run_command: {{ run: {json.dumps(run)}, timeout: 400 }}"]}, outcomes={"ok": "end", "failed": "end"}),
             step_yaml("end", "End", "done"))})
     waits = lambda t: h.task(t)["task"]["command_waits"]
     stop = lambda t: h.ok("POST", f"/api/tasks/{t}/stop")
     state = lambda t: (h.task(t)["check"] or {}).get("state")
     started = lambda t: [e for e in h.task(t)["events"] if e["kind"] == "workflow" and e["data"].get("result") == "running"]
     tries = lambda t: [e["data"]["check_try"] for e in h.task(t)["events"] if e["kind"] == "note" and e["data"].get("check_try")]
+
+    def let_go(t):
+        """Stop the command that has the place, once what waits for it has waited 2 seconds; gives a function that says
+        how many milliseconds have passed since. A command that says it took longer has counted its wait."""
+        time.sleep(2)
+        since = time.time()
+        stop(t)
+        return lambda: (time.time() - since) * 1000
 
     def occupy():
         """A workflow's command that has a place on the machine until it is stopped."""
@@ -38,12 +48,24 @@ def heavy_commands(base, others):
         """A task whose turn commits work, so that the project's check follows it."""
         return h.new_task(p, prompt, title=title, mode="accept-edits", start=True)
 
+    return SimpleNamespace(**locals())
+
+
+# seconds: 25
+def heavy_commands(base, others):
+    """Heavy commands wait for each other, not the agents: a project's check, its setup, an agent's run_check and a
+    workflow's command start one after another where the machine has room for no more, oldest first, and say so. A wait
+    uses none of a command's time. A stop, the end of a turn and Discard leave nothing waiting."""
+    w = bench(base, others, "hc")
+    h, p, cfg, free, waits, stop, state, started, tries, let_go, occupy, written = (
+        w.h, w.p, w.cfg, w.free, w.waits, w.stop, w.state, w.started, w.tries, w.let_go, w.occupy, w.written)
+
     # Nothing set, and much memory free: commands go side by side at once.
     long = occupy()
     h.ok("POST", f"/api/projects/{p}/check-command", {"command": "echo checked"})
     t = written("Beside")
     until(lambda: state(t) == "passed", "the check beside a long command")
-    check(record_of(h, t, "check.run")[0]["duration_ms"] < 10000 and not waits(t) and not waits(long),
+    check(h.task(long)["workflow"]["busy"] and not waits(t) and not waits(long),
           "with nothing set and memory free, a small command does not wait for a long one")
 
     # Nothing set, and little free: the machine's own memory says how much must be (8 GB of its 64).
@@ -80,7 +102,7 @@ def heavy_commands(base, others):
     v = h.wait(t, idle)
     asked, later = [json.loads(x.removeprefix("step: ")) for x in says(v) if x.startswith("step: ")][:2]
     said = "Run 1 waits for room on this machine: this machine runs 1 heavy command at once."
-    check(said in asked[0]["text"] and asked[0]["answered"] - asked[0]["sent"] < 3 and not asked[1]["error"] and said in later[0]["text"],
+    check(said in asked[0]["text"] and not asked[1]["error"] and said in later[0]["text"],
           "an agent whose check waits is told so at once, and goes on with other work", json.dumps([asked, later])[:900])
     until(lambda: not waits(t), "the dropped run to leave the line")
     check(tries(t) == ["room", "dropped"] and not record_of(h, t, "check.tried"), "a check that still waits when the turn ends is not run", str(tries(t)))
@@ -108,11 +130,12 @@ def heavy_commands(base, others):
     check(tries(own) == ["room", "dropped"] and not record_of(h, own, "check.tried"), "a stop ends the wait of an agent's own check, and it is not run", str(tries(own)))
     h.prompt(t, asks % 2)
     until(lambda: waits(t), "the second quick check to wait")
-    time.sleep(8)
-    stop(long)
+    since = let_go(long)
+    until(lambda: record_of(h, t, "check.quick"), "the quick check to have run", 60, 0.05)
+    at_most = since()
     v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2, secs=60)
     ran = record_of(h, t, "check.quick")
-    check(quick(t)[2:] == ["room", "running", "nothing"] and len(ran) == 1 and ran[0]["duration_ms"] < 8000 and "found nothing" in says(v)[-1] and not waits(t),
+    check(quick(t)[2:] == ["room", "running", "nothing"] and len(ran) == 1 and ran[0]["duration_ms"] <= at_most and "found nothing" in says(v)[-1] and not waits(t),
           "it runs by itself when there is room, and its wait is not its time", json.dumps([quick(t), ran, says(v)[-1]])[:900])
     long = occupy()
 
@@ -134,11 +157,12 @@ def heavy_commands(base, others):
           "they wait in their order; a stop and Discard each take one out, and it is not run", json.dumps([ahead, words]))
     until(lambda: record_of(h, a, "check.run"), "the discarded task's check to be over")
     check(record_of(h, a, "check.run")[0]["state"] == "error" and "waited for room" in record_of(h, a, "check.run")[0]["why"], "the discarded task's check says why it was not run")
-    time.sleep(2)
-    stop(long)
-    until(lambda: state(c) == state(d) == "passed", "both checks to run")
+    since, at_most = let_go(long), {}
+    for x in (c, d):
+        until(lambda: state(x) == "passed", "both checks to run", 40, 0.05)
+        at_most[x] = since()
     runs = [e["task"] if "task" in e else e["subject"] for e in h.entries("check.run")][-2:]
-    check(all(record_of(h, x, "check.run")[0]["duration_ms"] < 6000 for x in (c, d)) and str(c) in str(runs[0]) and str(d) in str(runs[1]),
+    check(all(record_of(h, x, "check.run")[0]["duration_ms"] <= at_most[x] for x in (c, d)) and str(c) in str(runs[0]) and str(d) in str(runs[1]),
           "a stop gives the place back, the next go in their order, and the wait is not counted as their time", str(runs))
 
     # A task that was finished before its check was asked for (its work folder stays for a file that is not committed):
@@ -153,6 +177,20 @@ def heavy_commands(base, others):
     ran = record_of(h, c, "check.run")[-1]
     check(status == 200 and h.task(c)["task"]["state"] == "merged" and ran["state"] == "passed" and not waits(c),
           "a check asked for on a finished task waits and then runs", json.dumps([said, ran])[:600])
+
+    # A line that moved is told to every page, and kept in no task's events.
+    check(not [e for x in (c, d, t) for e in h.task(x)["events"] if e["data"].get("line")], "that the line moved is not among a task's events")
+
+
+# fits: crates/workroom/src/engine/check_line.rs crates/workroom/src/engine/made.rs
+# seconds: 22
+def heavy_commands_made(base, others):
+    """The command that writes files again waits for room as the rest do, at Finish, at an update and at the end of a
+    turn, and says so in a terminal too. Both kinds of restart leave nothing waiting."""
+    w = bench(base, others, "hm")
+    h, p, waits, stop, state, let_go, occupy, written = w.h, w.p, w.waits, w.stop, w.state, w.let_go, w.occupy, w.written
+    w.cfg.write_text('[machine]\ncommands = "1"\n')
+    h.ok("POST", f"/api/projects/{p}/check-command", {"command": "echo checked"})
 
     # The command that writes files again, with the project's setup before it, has one place for both: at Finish, and
     # at the end of the turn in which the agent combined the rest. A stop ends the wait, and nothing has changed.
@@ -195,20 +233,18 @@ def heavy_commands(base, others):
         p = subprocess.Popen([WORKROOM, "task", what, str(two)], env={**h.env, "WORKROOM_PORT": h.url.rsplit(":", 1)[1]},
                              text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         until(lambda: waits(two), f"the {what} from a terminal to wait")
-        return p
+        return p, p.stderr.readline()  # what it says of the wait, while it waits
 
     told = "The command that writes files again waits for room: it is next (this machine runs 1 heavy command at once). It starts by itself.\n"
-    terminal = in_terminal("finish")
-    began = time.time()
-    beside = h.finish(other)
-    took = time.time() - began
-    check(beside[0] == 200 and beside[1].get("in_line") and took < 5 and waits(two) and terminal.poll() is None and tip() == was,
-          "another task of the project is answered at once while a Finish waits for room, and stands behind it", f"{took:.1f} s {beside}")
-    time.sleep(8)
-    stop(long)
+    terminal, line = in_terminal("finish")
+    beside = h.finish(other)  # nothing gives the place back before `let_go`: an answer now did not wait for it
+    check(beside[0] == 200 and beside[1].get("in_line") and waits(two) and terminal.poll() is None and tip() == was,
+          "another task of the project is answered at once while a Finish waits for room, and stands behind it", str(beside))
+    since = let_go(long)
     out, err = terminal.communicate(timeout=60)
+    at_most, err = since(), line + err
     ran = record_of(h, two, "task.made_files")[-1]
-    check(terminal.returncode == 0 and (repo / "out.txt").read_text() == "a1\nb1\n" and ran["ok"] and ran["duration_ms"] < 8000 and not waits(two),
+    check(terminal.returncode == 0 and (repo / "out.txt").read_text() == "a1\nb1\n" and ran["ok"] and ran["duration_ms"] <= at_most and not waits(two),
           "it goes by itself when there is room, and its wait is not its time", json.dumps([out, err, ran])[:900])
     check(err == told, "`workroom task finish` says what it waits for", err)
     h.wait(other, lambda v: v["task"]["state"] == "merged")
@@ -218,10 +254,10 @@ def heavy_commands(base, others):
     one, two = pair(3)
     h.finish(one)
     long = occupy()
-    terminal = in_terminal("update")
-    time.sleep(3)
+    terminal, line = in_terminal("update")
     stop(long)
     out, err = terminal.communicate(timeout=60)
+    err = line + err
     check(terminal.returncode == 0 and err == told and "wrote it again with" in out, "`workroom task update` says it too", json.dumps([out, err]))
     h.finish(two)
     one, two = pair(2, "\nwritenow both.txt a-side", "\nwritenow both.txt b-side\nonclash both.txt both-sides")
@@ -235,9 +271,6 @@ def heavy_commands(base, others):
     out = (pathlib.Path(v["task"]["worktree"]) / "out.txt").read_text()
     check(w["what"] == "The command that writes files again" and out == "a1\na2\na3\nb1\nb2\nb3\n" and v["task"]["made_due"] == "" and not waits(two),
           "at the end of a turn it waits too, and then writes them", json.dumps([w, out]))
-
-    # A line that moved is told to every page, and kept in no task's events.
-    check(not [e for x in (c, d, t) for e in h.task(x)["events"] if e["data"].get("line")], "that the line moved is not among a task's events")
 
     # A restart that waits lets what waits have its turn; one that cuts leaves nothing waiting either.
     run_of = lambda: h.ok("GET", "/api/restart")["run"]

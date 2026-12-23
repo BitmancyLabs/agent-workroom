@@ -10,6 +10,73 @@ of what your command looks for.
 
 Set it in the project's settings, under Check, as Quick check. A project can have one with no other check.
 
+## One made from your own sentences
+
+You need not write a command. In the project's settings, under "A quick check in your own words", write what must always
+be true of the work, one sentence to a line (12 at most):
+
+> The words cheap and guarantee are never used
+> Every page names the product the same way
+> No link leads to a page that is not there
+> Every table's total is the sum of its rows
+
+Workroom never offers this by itself and never makes one unasked. When you press Make a quick check, an ordinary task
+starts. Its agent writes the check into the project's own files, in a folder `quick-check/`, so you review and finish it
+like any other work. `rules.py` there is the agent's: one small rule a sentence. `look.py` reads the files and is the same
+in every project; Workroom wrote it, and tries no other.
+
+**You see it work before you say yes.** After the agent's turn Workroom itself tries the check, in the check's sandbox,
+and the task shows for each sentence:
+
+- one file of yours that it lets through (or that none of your files keeps to the sentence yet), and one made-up mistake
+  with what the check says about it. The mistake is made in memory; no file of yours is changed;
+- or that it is not checked, and why. A program cannot judge "sounds friendly": give a workflow a review step for that
+  ([A check against a rubric](workflows.md#a-check-against-a-rubric-for-work-that-is-not-code)). Whether an outside link
+  still works needs the internet, which a check does not have.
+
+When a sentence was left out, a mistake is not caught or an example is refused, the card says so, and there is no yes to
+press. Beyond that trial nothing runs before your yes. Once the task is finished, the check is the project's quick check,
+in the place of the one that was set; the Quick check box in the settings takes it away again, and undoing the task in a
+plain folder brings back the one from before.
+
+**Your yes belongs to exactly the files you were shown.** Each time an agent asks for the check, Workroom compares the
+files with those. When a later task changed a rule, when somebody changed one by hand, or when a check was made again and
+finished without a yes, the check is not used. You read that the rules changed since you said yes, see the new ones tried
+on the same card, and say yes again or not. A task that was open before the check came is told that its copy does not have
+it yet, and that Update (Bring in my newest files, in a plain folder) brings it.
+
+It reads plain text (`.txt`), Markdown (`.md`), CSV (`.csv`), Word (`.docx`) and Excel (`.xlsx`), with nothing installed
+but the system's Python 3. In a Markdown and a Word file it also looks at the tables and at where the links lead, and in
+an Excel file at the links of the cells. What it does not read it says, by file:
+
+- another kind of file, such as a PDF, a picture, or an old `.doc` or `.xls`; one that is damaged or locked with a
+  password. The other files are still looked at;
+- a CSV file where it is not clear which mark parts the columns, or whose rows and titles do not fit each other;
+- a table where it is not clear which line holds the titles of the columns. Lines above the table, as in an export from
+  a bank or a shop, are no trouble when they have a number or a date in them or fill fewer cells than the titles;
+- a table without a total that the check knows by its name, for a sentence about totals. The agent gives the check the
+  names your files use; when a new one comes, tell an agent to add it, and say yes again;
+- a table without the column a sentence is about (said once for all such files), a Word table with cells joined over several rows, and a table written
+  as HTML in a Markdown file;
+- an Excel file with formulas whose results are not saved in it, as programs write them. Sums of cells of the same sheet
+  (`SUM(B2:B9)`, `B2+B3`) it adds up itself.
+
+A file in which no sentence could be checked is named as not looked at. It does not look into comments, pictures or
+charts, nor compare a saved result in Excel with its formula. It has no understanding of subtotals, or of several tables
+below each other in one sheet.
+
+What it finds reads as a note, with the line, the paragraph (Word) or the cell:
+
+```
+offer.md, line 3: says “guarantee”, a word you never want.
+spring.xlsx, sheet March, cell B5: the total says 810, but its rows add up to 800.30.
+
+I looked at 2 files.
+Not checked here: “It sounds friendly” (a program cannot judge it).
+```
+
+It looks at the files the task changed. A rule for links also looks at the others when a file was removed.
+
 ## What it is not
 
 A quick check is never the project's check. It does not run by itself after a turn, a task is not ready because of it,
@@ -20,7 +87,8 @@ looked at", never "passed". The record keeps each run as `check.quick`.
 
 It runs with bash from the top of a copy of the task's work as it is at that moment, saved or not, in the sandbox the
 project's check runs in: no network, no sign-in, and what you let the check use. The copy is thrown away afterwards. It
-may take 9 minutes; a quick check is of use when it takes seconds.
+may take 15 minutes (45 when the check may start sandboxes or browsers), and is ended as stuck when it prints nothing for
+10; a quick check is of use when it takes seconds.
 
 | Variable | What it names |
 | --- | --- |

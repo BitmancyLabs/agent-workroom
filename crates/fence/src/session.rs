@@ -116,6 +116,9 @@ pub struct Start {
     pub home_on_disk: bool,
     /// Folders right below `/tmp` that stay in memory (`bwrap::Spec::memory_dirs`).
     pub memory_dirs: Vec<String>,
+    /// Hold the Node debugger's port before the program begins (`bwrap::Spec::hold_inspector`): the absolute path, as it
+    /// is inside the fence, of the `workroom` binary that holds it and then becomes the program. `None` holds nothing.
+    pub hold_inspector: Option<String>,
     /// How much one copy in or out may carry.
     pub limits: copy::Limits,
     /// For [`Backend::None`] only: the allowance read from the event record, and the time now.
@@ -148,6 +151,7 @@ impl Start {
             scratch: dir.join("scratch"),
             home_on_disk: false,
             memory_dirs: Vec::new(),
+            hold_inspector: None,
             limits: copy::Limits::default(),
             allowance: None,
             now: 0,
@@ -403,6 +407,7 @@ impl Session {
             scratch: None,
             home_on_disk: start.home_on_disk,
             memory_dirs: start.memory_dirs,
+            hold_inspector: start.hold_inspector,
         };
         Ok(Session {
             scratch: start.scratch,
