@@ -11,8 +11,8 @@
 //! sandbox's relay socket ([`fence::bwrap::SANDBOX_EGRESS_SOCK`]), which the session's proxy answers as that session's
 //! agent and passes nowhere. So it can do nothing an agent with Workroom's tools cannot, and outside a task's sandbox
 //! there is no such socket and it sends nothing anywhere. It prints what the tool says and ends with 0 when the run
-//! passed (a quick check: found nothing), 1 when it failed (found something), and 2 when it could not run or could not
-//! be asked.
+//! passed (a quick check: found nothing), 1 when it failed (found something), 3 when nothing failed that could be seen
+//! and it is not known to have passed, and 2 when it could not run or could not be asked.
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 
@@ -22,6 +22,8 @@ use serde_json::{json, Value};
 pub const FENCED_RUN_CHECK: &str = "/opt/workroom/bin/run-check";
 /// The folder put first on the sandbox's PATH, so `run-check` is found by its name.
 pub const FENCED_BIN_DIR: &str = "/opt/workroom/bin";
+/// What it ends with for a run that is neither a pass nor a failure.
+const UNSURE: u8 = 3;
 const USAGE: &str = "usage: run-check [COMMAND...]   (no command: the project's whole check)\n       \
                      run-check --quick        (the project's quick check, on what this task has changed)";
 
@@ -46,7 +48,7 @@ pub fn main(args: &[String]) -> ExitCode {
         )
     }));
     // How the run ended, passed or failed, is the command's output; that it could not be asked is an error.
-    if code < 2 {
+    if code != 2 {
         println!("{text}");
     } else {
         eprintln!("{text}");
@@ -150,6 +152,7 @@ fn outcome(answer: Result<Value, String>) -> (String, u8) {
     let code = match result["_meta"]["workroom/state"].as_str() {
         Some("passed" | "nothing") => 0,
         Some("failed" | "found") => 1,
+        Some("unsure") => UNSURE,
         _ => 2,
     };
     (text, code)
@@ -196,6 +199,7 @@ mod tests {
         };
         assert_eq!(outcome(Ok(said("passed"))), ("done".into(), 0));
         assert_eq!(outcome(Ok(said("failed"))), ("done".into(), 1));
+        assert_eq!(outcome(Ok(said("unsure"))).1, 3);
         assert_eq!(outcome(Ok(said("nothing"))).1, 0);
         assert_eq!(outcome(Ok(said("found"))).1, 1);
         assert_eq!(outcome(Ok(said("error"))).1, 2);

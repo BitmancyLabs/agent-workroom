@@ -126,4 +126,4 @@ export function failWords(turn: any) {
   return why ? `The agent's last turn failed: ${why}.` : "The agent's last turn failed.";
 }
 
-export const CHECK_WORDS: Record<string, [string, string]> = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], error: ["check could not run", "warn"] };
+export const CHECK_WORDS: Record<string, [string, string]> = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], unsure: ["check not sure", "warn"], error: ["check could not run", "warn"] };

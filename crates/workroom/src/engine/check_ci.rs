@@ -617,7 +617,10 @@ impl Engine {
         }
         let why = format!(
             "{why}{}",
-            check_fix::failures_words(&check_fix::failures(&said))
+            check_fix::failures_words(
+                &check_fix::failures(&said),
+                super::verdict::TestWords::read(&said, true).spoken
+            )
         );
         ended("failed", why, &tail(&said, 30 * 1024))
     }
