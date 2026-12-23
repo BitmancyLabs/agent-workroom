@@ -26,6 +26,9 @@
 use super::*;
 use std::cmp::Reverse;
 
+/// The kind under which a person's message is kept that waits with its item (`workflow_kept`).
+const ROOM_MESSAGE: &str = "room_message";
+
 /// The items of one project on one workflow: the project, the organization and the workflow's id.
 type Group = (i64, String, String);
 /// A step of theirs.
@@ -584,6 +587,12 @@ impl Engine {
                 wait[k] = was[k].clone();
             }
         }
+        // The person's message that set this off is still to be told to an agent: it waits as well, with what is attached.
+        // Beside the row, which every view of the task reads.
+        if let Some((text, extra)) = &chain.comment {
+            let said = json!({"at": wait["at"], "text": text, "extra": extra.stored_whole()});
+            self.flow_keep(at.task_id, ROOM_MESSAGE, &said);
+        }
         self.room_put(at.task_id, wait);
         if !kept {
             let why = match look.of(at.task_id) {
@@ -782,6 +791,24 @@ impl Engine {
             format!("room-{}", wait["at"]),
             "It had waited for room in its workflow.",
         );
+    }
+
+    /// The person's message that waits with the item, which no agent was told yet, and the step it waits to come into. One
+    /// kept with an earlier wait is over. It stays kept until the item has moved ([`Self::room_message_over`]).
+    pub(in crate::engine) fn room_message(&self, task: &Value) -> Option<(String, Comment)> {
+        let wait = task_facts::room_wait(task);
+        let to = wait["to"].as_str()?.to_string();
+        let kept = self.flow_kept(task["id"].as_i64()?, ROOM_MESSAGE);
+        let text = kept["text"].as_str().filter(|_| kept["at"] == wait["at"])?;
+        let mut extra = composer::Extra::from_stored(&kept["extra"]);
+        // What Workroom tells of an item that the message reopened.
+        extra.preface = kept["extra"]["preface"].as_str().unwrap_or("").to_string();
+        Some((to, (text.to_string(), extra)))
+    }
+
+    /// The item has moved: its message goes with the move, or is over.
+    pub(in crate::engine) fn room_message_over(&self, task_id: i64) {
+        self.flow_keep(task_id, ROOM_MESSAGE, &json!({}));
     }
 
     /// The move that waited, made as it would have been then. The caller holds the item.

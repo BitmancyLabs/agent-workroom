@@ -139,6 +139,9 @@ impl Cause {
     }
 }
 
+/// A person's message, with what goes with it.
+pub(super) type Comment = (String, composer::Extra);
+
 /// One run of lists of actions on a task, from what set it off to where the task comes to rest.
 pub(super) struct Chain {
     cause: Cause,
@@ -155,7 +158,7 @@ pub(super) struct Chain {
     /// outcome the step can follow, its agent may be asked once more (`Engine::flow_ask_again`).
     may_ask_again: bool,
     /// A person's message that set this off, until an agent is given it.
-    comment: Option<(String, composer::Extra)>,
+    comment: Option<Comment>,
     /// How the task came to the step it is in, for the agent that is started there.
     came: Option<String>,
     /// The limit that sent the task to the step it is in, and what went wrong before, for the person who is asked there.
@@ -621,6 +624,26 @@ impl Engine {
     /// the task no longer, but its `children_done` list runs when the items the task made have all ended already;
     /// a final step runs nothing, and the item that made the task is told it ended.
     pub(super) fn flow_arrived(&self, claim: Claim, cause: Cause) {
+        self.flow_arrived_with(claim, cause, None);
+    }
+
+    /// The person put an item into the step `to` by hand. `waited` is the message that waited with it for room
+    /// ([`Engine::room_message`]), read before: it goes along where that is the step it waited for.
+    pub(super) fn flow_put_by_hand(
+        &self,
+        claim: Claim,
+        by: &str,
+        to: &Value,
+        waited: Option<(String, Comment)>,
+    ) {
+        if waited.is_some() {
+            self.room_message_over(claim.task_id);
+        }
+        let comment = waited.and_then(|(step, said)| (*to == json!(step)).then_some(said));
+        self.flow_arrived_with(claim, Cause::person(by), comment);
+    }
+
+    fn flow_arrived_with(&self, claim: Claim, cause: Cause, comment: Option<Comment>) {
         let task_id = claim.task_id;
         // As after a move the workflow makes itself (`flow_enter`): the task is in its step and nothing of the
         // step's `enter` list has run. A test holds the run here to read the task in this moment.
@@ -640,7 +663,9 @@ impl Engine {
             .as_array()
             .is_some_and(|a| !a.is_empty())
         {
-            self.flow_go(claim, "enter", cause);
+            let mut chain = Chain::new(cause);
+            chain.comment = comment;
+            self.flow_go_with(claim, "enter", chain);
         } else {
             drop(claim);
             self.children_soon(task_id);
@@ -1324,6 +1349,16 @@ impl Engine {
         // Decided and moved under one lock: of two that want the last place, one gets it. What the person's own message
         // sets off is by their hand, as a move of theirs is, and is not held.
         let over = std::mem::take(&mut chain.over);
+        // A message that waited with the item goes on with it, before one the person wrote since.
+        let waited = self.room_message(&task);
+        let had_waited = waited.is_some();
+        if let Some((_, (mut text, mut extra))) = waited {
+            if let Some((since, with)) = chain.comment.take() {
+                text = format!("{text}\n\n{since}");
+                extra.add(with);
+            }
+            chain.comment = Some((text, extra));
+        }
         let limited = !over
             && !(chain.cause.by == "comment" && chain.moves == 0)
             && self.has_item_limit(&task, &to);
@@ -1370,6 +1405,9 @@ impl Engine {
         })
         .map_err(|r| r.text)?;
         drop(one_decides);
+        if had_waited {
+            self.room_message_over(at.task_id);
+        }
         // The task is in its new step and what that step does on entering has not happened yet: a test holds the
         // move here to read the task in this moment.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_MOVED_HOLD"));

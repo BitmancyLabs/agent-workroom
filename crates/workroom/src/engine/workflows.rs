@@ -789,6 +789,7 @@ impl Engine {
     /// which a message to the item does not set off.
     pub fn move_task(&self, task_id: i64, body: &Value) -> R<Value> {
         let claim = self.flow_claim(task_id)?;
+        let waited = self.room_message(&self.row("tasks", task_id)?);
         let moved = self.move_task_claimed(task_id, body);
         match &moved {
             // The task has come into a step: what that step says happens then, happens.
@@ -798,7 +799,7 @@ impl Engine {
                 } else {
                     "move"
                 };
-                self.flow_arrived(claim, actions::Cause::person(how))
+                self.flow_put_by_hand(claim, how, &v["step"], waited)
             }
             _ => drop(claim),
         }

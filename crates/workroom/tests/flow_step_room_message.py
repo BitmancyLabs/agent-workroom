@@ -5,7 +5,7 @@ from flowlib import check, new_repo, rested, step_yaml, workflow_yaml, Workroom
 
 
 # fits: crates/workroom/src/engine/actions/room.rs crates/workroom/src/engine/actions/outcomes.rs
-# seconds: 10
+# seconds: 20
 def step_room_message(base, others):
     """`max_items` and a person's message: the move the message sets off at once is by the person's hand and goes into a
     full step; what the workflow does after it (the next step's `enter` list, the outcome of the turn the message
@@ -46,3 +46,59 @@ def step_room_message(base, others):
     h.ok("POST", f"/api/tasks/{b}/outcome", {"word": "ok"})
     there(c)
     check(came(b) == ["hall", "desk", "end"] and came(c) == ["desk"], "both go on by themselves once there is room", str([came(b), came(c)]))
+
+    # The agent it comes to after the wait is told the message, with what was attached to it.
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("notes", "inbox",
+        step_yaml("inbox", "Inbox", "backlog", on={"comment": ["move_to: sort"]}),
+        step_yaml("sort", "Sorting", "active", on={"enter": ["move_to: read"], "comment": ["move_to: pile"]}),
+        step_yaml("pile", "Pile", "active", on={"enter": ["move_to: read"]}),
+        step_yaml("work", "Work", "backlog", on={"comment": ["start_agent"]}),
+        step_yaml("read", "Reading", "active", max_items=1, on={"enter": ["start_agent"]}),
+        step_yaml("end", "End", "done"))})
+    note = lambda title: h.new_task(p, title, title=title, workflow="notes", step="inbox")
+    said = lambda t: [x["prompt"] for x in h.task(t)["turns"]]
+    d, e = note("D"), note("E")
+    h.prompt(d, "say read")
+    h.wait(d, lambda v: v["turns"] and rested(v))
+    h.ok("POST", f"/api/tasks/{e}/prompt", {"text": "say mind the blue one", "attachments": [{"name": "list.txt", "text": "blue, red"}]})
+    held(e)
+    h.kill(); h.start()
+    h.move(d, "end")
+    v = h.wait(e, lambda v: v["turns"] and rested(v))
+    check("The person wrote:\n\nsay mind the blue one" in said(e)[0], "an agent that is started after a wait is told the person's message, also after a restart", json.dumps(said(e))[:500])
+    check("list.txt" in json.dumps([x for x in v["events"] if x["kind"] == "prompt"]), "with the file attached to it", json.dumps(v["events"])[-900:])
+
+    # However the wait ends, the message goes to where it was to go, and no further.
+    told = lambda t, *words: [any(w in x for x in said(t)) for w in words]
+    done = lambda t, n=1: h.wait(t, lambda v: len(v["turns"]) >= n and rested(v))
+    f, g, i = note("F"), note("G"), note("I")
+    for t, mark in ((f, "one"), (g, "three"), (i, "five")):
+        h.prompt(t, f"say {mark} fish")
+        held(t)
+    h.move(f, "read")
+    done(f)
+    check(told(f, "one fish") == [True], "moved by hand to the step it waited for, the agent there is told the message", json.dumps(said(f))[:500])
+    h.prompt(g, "say four fish")
+    h.wait(g, lambda v: rested(v) and v["task"]["step"] == "pile" and v["task"]["line"])
+    h.move(i, "work"); h.move(i, "sort")
+    held(i)
+    for t in (e, f):
+        h.move(t, "end")
+    done(g)
+    check(told(g, "three fish", "four fish") == [True, True], "of two messages written while it waits the agent is told both", json.dumps(said(g))[:500])
+    h.move(g, "end")
+    done(i)
+    check(told(i, "five fish") == [False], "a message does not come back with a later wait", json.dumps(said(i))[:500])
+
+    # One that a message reopens: the agent started after the wait still learns what became of its earlier work.
+    k = h.new_task(p, "K", title="K", workflow="notes", step="work", mode="accept-edits")
+    h.prompt(k, "writenow k.txt one")
+    done(k)
+    h.move(k, "inbox")
+    check(h.finish(k)[0] == 200, "it is finished")
+    h.prompt(k, "told")
+    held(k)
+    h.move(i, "end")
+    done(k, 2)
+    heard = [x["data"].get("text", "") for x in h.task(k)["events"] if x["kind"] == "say"]
+    check("Your earlier work in this task was merged" in heard[-1], "an agent started after a wait in a reopened item is told that its work was merged", heard[-1][:500])

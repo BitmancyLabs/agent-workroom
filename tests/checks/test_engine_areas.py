@@ -40,7 +40,7 @@ AREAS = [
         made moved publish tasks tidy unkeep update_waits versions"""),
     ("Team", """chats leads mcp mcp_server new_task own_words/ask own_words/first proposals reach
         referred requests same_files find_said services/ session_reading wait_for messages/"""),
-    ("Workflow", "chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
+    ("Workflow", "attached chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
     ("Turns", """acp acp_used asking cuts gate lapses own_lists own_words/mend recover restart session standing stopping
         turn_line warm waits turn/ composer/"""),
     ("Upkeep", "archive backups clock opening space"),
@@ -56,10 +56,8 @@ accounts Engine::change_setting_from
 accounts Engine::save_settings
 accounts Engine::settings_view
 actions/agents Engine::begin_turn_with
-actions/agents composer::Extra::add
 actions/mod Engine::begin_turn_with
 actions/mod Engine::send_queued
-actions/outcomes composer::Extra::shown
 actions/project_check Engine::bringing_back
 actions/status Engine::bringing_back
 actions/status Engine::send_queued
@@ -169,12 +167,7 @@ rest composer::Extra::whole_in
 rest restart::told_cut_on_purpose
 rooms Engine::begin_turn_with
 rooms Engine::cut_why
-rooms composer::Extra::add
 rooms composer::Extra::attached
-rooms composer::Extra::from_stored
-rooms composer::Extra::keep_newest
-rooms composer::Extra::shown
-rooms composer::Extra::stored
 rooms composer::attachments::attachments_of
 runs_as Engine::begin_turn_with
 runs_as Engine::flow_keep
@@ -222,8 +215,6 @@ web Engine::running_turn
 who_runs Engine::forget_writers_conversation
 who_runs Engine::line_moved
 writer Engine::begin_turn_with
-writer composer::Extra::from_stored
-writer composer::Extra::stored_in
 """
 
 TOKEN = re.compile(r"\w+|::|->|=>|\.\.|[^\s\w]")
