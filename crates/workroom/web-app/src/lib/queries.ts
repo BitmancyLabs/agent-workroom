@@ -163,4 +163,4 @@ export type Cannot = { usd: string | null; tokens: string | null; usd_refused: b
 export type Budgets = { budgets: Budget[]; problem: string | null; keys: string[]; cannot?: Record<string, Cannot>; elsewhere?: number };
 /** The budgets; with `org` ("&org=ID", components/app/scope.tsx) those of one organization and of this computer. */
 export const useBudgets = (eager: Eager = {}, org = "") =>
-  useQuery<Budgets>({ queryKey: ["budgets", org], queryFn: () => api("GET", `/api/budgets${org.replace("&", "?")}`), ...eager });
+  useQuery<Budgets>({ queryKey: ["budgets", org], queryFn: () => api("GET", `/api/budgets${org && `?${org.slice(1)}`}`), ...eager });
