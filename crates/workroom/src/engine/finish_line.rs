@@ -28,7 +28,8 @@
 //! among the commits since `tip`, where the project was just before; so nothing goes in before `tip` is kept. There:
 //! what follows a finish is done, once, and tried again with every look while something of it fails; its row stays
 //! `going` until then, and nobody else goes in. Not there: it did not go in. After a restart it waits at its place
-//! again, as every other task does.
+//! again, as every other task does. Where the project cannot be read, one already marked as finished stays `going` too,
+//! and one that is not waits (`unread`) and is looked for again before anything else is done.
 //!
 //! **What a cut finish left staged** in the project belongs to the project (`finish_half`), whatever becomes of the
 //! task: nobody goes in over it. It is taken back where it is exactly what that finish staged (`worktree::half_done`);
@@ -682,6 +683,10 @@ impl Engine {
             if text(&row, "state") != "waits" {
                 continue;
             }
+            // Its work may be in, and its work copy gone: whether it is comes before all that is asked of one that waits.
+            if int(&row, "unread") != 0 {
+                return Some(row);
+            }
             let task_id = int(&row, "task_id");
             match self.finish_check(&row) {
                 Check::Failed(why) => {
@@ -1238,48 +1243,105 @@ impl Engine {
                 project[command] = json!("");
             }
         }
-        let Ok(after) = finish_commits(&row, &project) else {
-            // It cannot be told whether it is in: never a second time.
-            self.finish_waits_again(task_id, true);
-            self.finish_stands_still(
-                &row,
-                "it cannot be read whether this task's work is in the project already. Look there: if it is, take \
-                 this task out of the line",
-            );
-            return Landed::Unread;
-        };
-        let its = after
-            .iter()
-            .find(|(_, message)| versions::finished_task(message) == Some(task_id));
-        let Some((sha, _)) = its else {
-            return Landed::No;
+        let sha = match finish_commits(&row, &project) {
+            Ok(after) => {
+                let mut its = after.into_iter();
+                match its.find(|(_, message)| versions::finished_task(message) == Some(task_id)) {
+                    Some((sha, _)) => sha,
+                    None => return Landed::No,
+                }
+            }
+            // Marked as finished, which comes after its work is in (`went_in`), and one that is reopened is not any more:
+            // it is known to be in, without a look at the project. What follows needs the project's folder all the
+            // same, and waits for it.
+            Err(_) if task["state"] == TaskState::Merged => {
+                if worktree::head_of(Path::new(project.folder()), project.base_branch()).is_err() {
+                    let what = if kept::is_kept(&project) {
+                        "the project's folder cannot be read now".to_string()
+                    } else {
+                        let base = project.base_branch();
+                        format!("the project's folder, or {base} in it, cannot be read now")
+                    };
+                    if self.finish_owes(&row, &what) {
+                        self.finish_owes_said(&row, &project, &what);
+                    }
+                    return Landed::Owed(what);
+                }
+                text(&task, "merge_sha").to_string()
+            }
+            Err(_) => {
+                // It cannot be told whether it is in: never a second time.
+                self.finish_waits_again(task_id, true);
+                self.finish_stands_still(
+                    &row,
+                    "it cannot be read whether this task's work is in the project already. Look there: if it is, take \
+                     this task out of the line",
+                );
+                return Landed::Unread;
+            }
         };
         let (head, since) = (text(&row, "seen"), Some(int(&row, "since")));
-        match self.went_in(&task, &project, head, sha, &BTreeMap::new(), since) {
+        match self.went_in(&task, &project, head, &sha, &BTreeMap::new(), since) {
             Ok(done) => {
                 if unseen {
                     self.finish_forget(task_id);
                 } else {
                     self.finish_is_in(task_id, "going");
                 }
+                if !text(&row, "still").is_empty() {
+                    self.read_settled_notices(task_id);
+                }
                 Landed::In(done)
             }
             Err(e) => {
                 let what = e.text.trim_end_matches('.').to_string();
-                if text(&row, "still") != what {
+                if self.finish_owes(&row, &what) {
                     eprintln!("workroom: what follows the finish of task {task_id}: {what}");
-                    let _ = self.db(|c| {
-                        db::exec(
-                            c,
-                            "UPDATE finish_line SET still = ?1 WHERE task_id = ?2 AND state = 'going'",
-                            params![what, task_id],
-                        )
-                    });
-                    self.line_changed();
                 }
                 Landed::Owed(what)
             }
         }
+    }
+
+    /// Keep what of the finish is still to be done, and why it could not be. Whether that is news.
+    fn finish_owes(&self, row: &Value, what: &str) -> bool {
+        let task_id = int(row, "task_id");
+        if text(row, "still") == what {
+            return false;
+        }
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET still = ?1 WHERE task_id = ?2 AND state = 'going'",
+                params![what, task_id],
+            )
+        });
+        self.line_changed();
+        true
+    }
+
+    /// Only the person can put that right, so they are told, in the task too.
+    fn finish_owes_said(&self, row: &Value, project: &Value, what: &str) {
+        let task_id = int(row, "task_id");
+        let words = format!(
+            "Its work is in {}, but {what}. What follows a Finish, such as the project's command, waits for that and \
+             starts by itself",
+            into_words(project)
+        );
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("{words}."), "warn": true}),
+        );
+        self.notice(notices::Notice {
+            key: format!("finish-owed-{task_id}-{}", int(row, "since")),
+            kind: "failed",
+            task_id,
+            room_id: 0,
+            title: "Finished work waits for its project's folder".into(),
+            body: words,
+        });
     }
 
     /// A task whose work is in the project, with something of its finish still to be done, is no task to write to or to
