@@ -19,6 +19,11 @@ The project's page has a **Files** tab beside **Tasks** (`#project/ID/files`). *
 adds files; each row says who added it (you, or the task it came from, which it opens), and has Download and Take it
 away. A file of the same name is replaced.
 
+For a plain folder (one Workroom keeps the history of) the tab first shows **In the folder**: the files that lie in the
+project's folder now, newest first, at most 200, each with Download, so what a task brought there opens on any of your
+devices. What the tasks' copies leave out is not listed. You add and change these in the folder itself, and every task
+starts with a copy of them.
+
 ## For agents
 
 Every agent of the project, its coordinator too, given Workroom's own server (as for the memory, [memory.md](memory.md))
@@ -26,8 +31,8 @@ is told the files' names at the start of each turn and has three tools:
 
 | Tool | What it does |
 |---|---|
-| `project_files` | Each file: its name, size, whether it is text, and who added it |
-| `project_file_read` | `name`, `offset`: a text file, 64 KB at a time. A file that is not text is refused |
+| `project_files` | Each file: its name, size, whether it can be read as text, and who added it |
+| `project_file_read` | `name`, `offset`: a text file, or what a Word document (`.docx`) or an Excel workbook (`.xlsx`) says, without its layout, 64 KB at a time. Any other file is refused |
 | `project_file_save` | `path`, `name`: delivers a file of the agent's work copy into the project's files. At most 12 a turn |
 
 `project_file_save` reads only a plain file inside the work copy. The place is judged on the file as it is opened, not
@@ -38,6 +43,10 @@ file must be inside the work copy. A link, or a path changed while it is read, c
 
 - `GET /api/projects/N/files`: the files and the limits.
 - `GET /api/projects/N/files/NAME`: one file, its bytes as base64 in `data`.
+- `GET /api/projects/N/folder-files`: the files in a plain folder now, with `more` for how many are not named and `cut`
+  when a big folder was not looked through in time. `kept` is false for a git project of your own.
+- `GET /api/projects/N/folder-files/PATH`: one of them, its bytes as base64 in `data`, at most 8 MB. PATH is one part, its
+  own `/` written `%2F`. Only a plain file inside the folder that is on the list: never a link.
 - `POST /api/projects/N/files` with `{"name", "data"}` (base64): add or replace a file.
 - `POST /api/projects/N/files/remove` with `{"name"}`: take one away.
 

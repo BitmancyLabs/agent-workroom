@@ -39,6 +39,35 @@ pub(super) fn read(path: &str, bytes: &[u8]) -> Value {
     got.unwrap_or_else(|| json!({"kind": "unreadable"}))
 }
 
+/// What an office file says as plain text, for an agent that cannot open it: a document's paragraphs, or a workbook's
+/// sheets, each under its name, a line a row with tabs between the cells. None when it is not one.
+pub(super) fn text(path: &str, bytes: &[u8]) -> Option<String> {
+    match kind_of(path)? {
+        "document" => document(bytes).map(|p| p.join("\n\n")),
+        _ => workbook(bytes).map(|sheets| {
+            let said = |s: &Value| {
+                let mut out = format!("Sheet: {}", s["name"].as_str().unwrap_or(""));
+                for row in s["rows"].as_array().into_iter().flatten() {
+                    let cells: Vec<&str> = row
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|c| c.as_str().unwrap_or(""))
+                        .collect();
+                    out.push('\n');
+                    out.push_str(&cells.join("\t"));
+                }
+                match s["more_rows"].as_u64() {
+                    Some(n) if n > 0 => out.push_str(&format!("\n(and {n} more rows)")),
+                    _ => {}
+                }
+                out
+            };
+            sheets.iter().map(said).collect::<Vec<_>>().join("\n\n")
+        }),
+    }
+}
+
 /// The paragraphs of a .docx's main text, empty ones left out. A tab is a tab and a line break a new line.
 fn document(bytes: &[u8]) -> Option<Vec<String>> {
     let xml = unzip(bytes, "word/document.xml")?;
@@ -509,6 +538,35 @@ pub(super) mod tests {
                 {"name": "Empty", "more_rows": 0, "rows": []},
             ]})
         );
+    }
+
+    #[test]
+    fn an_office_file_reads_as_plain_text() {
+        let doc = zip_of(&[(
+            "word/document.xml",
+            "<w:document><w:body><w:p><w:r><w:t>Launch brief</w:t></w:r></w:p>\
+             <w:p><w:r><w:t>Price: $34</w:t></w:r></w:p></w:body></w:document>",
+        )]);
+        assert_eq!(
+            text("Launch brief.docx", &doc).as_deref(),
+            Some("Launch brief\n\nPrice: $34")
+        );
+        let book = zip_of(&[
+            (
+                "xl/workbook.xml",
+                r#"<workbook><sheets><sheet name="Prices" sheetId="1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                r#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Refill</t></is></c><c r="B1"><v>14</v></c></row></sheetData></worksheet>"#,
+            ),
+        ]);
+        assert_eq!(
+            text("prices.xlsx", &book).as_deref(),
+            Some("Sheet: Prices\nRefill\t14")
+        );
+        assert_eq!(text("prices.xlsx", b"not a zip"), None);
+        assert_eq!(text("notes.md", b"notes"), None);
     }
 
     #[test]

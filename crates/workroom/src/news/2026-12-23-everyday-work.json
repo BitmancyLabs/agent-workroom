@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "06:30",
+  "kind": "improved",
+  "title": "Projects show the files in their folder",
+  "body": "A folder's Files tab now lists the documents you put in it, and you can download one on any device. Agents can also read Word and Excel files you add there. A half-written agent waits while you look at another page.",
+  "open": "tasks",
+  "moved": []
+}

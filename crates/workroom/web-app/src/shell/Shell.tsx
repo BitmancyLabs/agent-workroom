@@ -2,7 +2,7 @@
 // shows. The frame, side column and top bar are built from the design kit and shadcn/ui (`.kit`); the views, a task and
 // the dialogs are still page.css's own parts (`.legacy` islands) and are drawn into the frame here. Every view and
 // dialog of the page is drawn from here.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive, ArchiveRestore, Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
@@ -138,6 +138,10 @@ export function Shell() {
   // An open team chat fills the frame, so its box stays docked under what was said (pages/Team.tsx): on a phone as a task
   // does, on a wider screen under the page's head.
   const teamRoom = route.view === "team" && !!route.path[0];
+  // Every page scrolls in the one frame, so another page (or another project's) starts at its top, not as far down as
+  // the page before it was left. A place inside a page (a tab, an open agent) leaves the scroll alone.
+  const pageOf = `${route.view}/${route.view === "project" || route.view === "team" ? route.path[0] ?? "" : ""}`;
+  useLayoutEffect(() => { byId("main")?.scrollTo({ top: 0 }); }, [pageOf]);
   // The side column stays as it was left in this browser: hidden by its button in the top bar or Ctrl B, it stays
   // hidden after a reload too.
   const [sideOpen, setSideOpen] = useKeptOpen(SIDE_KEY);

@@ -7,8 +7,8 @@
 //!
 //! **Who reads and adds them.** The person, on the project's page: they add a file (sent whole, at most [`MAX_FILE`]
 //! bytes), download one and take one away. The agents of the project's tasks and its coordinator, with Workroom's own
-//! server: `project_files` lists them, `project_file_read` reads a text file, `project_file_save` delivers a file of
-//! the agent's work copy into them. A file is not bound into the sandbox: the folder is in Workroom's data folder,
+//! server: `project_files` lists them, `project_file_read` reads a text file or what a Word document or an Excel
+//! workbook says, `project_file_save` delivers a file of the agent's work copy into them. A file is not bound into the sandbox: the folder is in Workroom's data folder,
 //! which no sandbox shows, and the tools are the one way in.
 //!
 //! Each change is in the record: `file.add` (with the SHA-256 of the bytes) and `file.remove`, by the agent or the
@@ -42,12 +42,12 @@ pub(super) fn file_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "project_files",
-            "description": "List this project's files: each one's name, size, whether it is text, and who added it (the person, or a task).",
+            "description": "List this project's files: each one's name, size, whether it can be read as text, and who added it (the person, or a task).",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
         }),
         json!({
             "name": "project_file_read",
-            "description": format!("Read a text file of this project's files, {MAX_READ} bytes at a time from offset (0 first). A file that is not text cannot be read this way."),
+            "description": format!("Read a file of this project's files as text, {MAX_READ} bytes at a time from offset (0 first): a text file, or what a Word document (.docx) or an Excel workbook (.xlsx) says. Another kind of file cannot be read this way."),
             "inputSchema": {
                 "type": "object",
                 "properties": {"name": name, "offset": {"type": "integer", "minimum": 0, "description": "where to start, in bytes (default 0)"}},
@@ -91,6 +91,15 @@ pub(super) fn file_name(raw: &str) -> Result<String, String> {
 /// Whether bytes read as text: UTF-8 with no NUL.
 fn is_text(bytes: &[u8]) -> bool {
     !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
+}
+
+/// What a file says, as text an agent reads: a text file as it is, a Word document's or an Excel workbook's words (no
+/// layout). None for any other file.
+fn words_of(name: &str, bytes: &[u8]) -> Option<String> {
+    if is_text(bytes) {
+        return Some(String::from_utf8_lossy(bytes).into_owned());
+    }
+    office::text(name, bytes)
 }
 
 /// The saves each running turn has made.
@@ -351,7 +360,7 @@ impl Engine {
             }
             "project_file_read" => {
                 let (name, bytes) = self.file_bytes(project_id, arg("name"))?;
-                if !is_text(&bytes) {
+                let Some(words) = words_of(&name, &bytes) else {
                     return Err(no(
                         409,
                         format!(
@@ -359,7 +368,8 @@ impl Engine {
                             bytes.len()
                         ),
                     ));
-                }
+                };
+                let bytes = words.into_bytes();
                 let from = args["offset"].as_u64().unwrap_or(0) as usize;
                 if from > bytes.len() {
                     return Err(no(400, format!("offset: {name} has {} bytes", bytes.len())));
@@ -445,7 +455,9 @@ impl Engine {
             "- {} ({} bytes{}, {by})",
             f["name"].as_str().unwrap_or(""),
             f["bytes"],
-            if f["text"] == json!(true) {
+            if f["text"] == json!(true)
+                || office::kind_of(f["name"].as_str().unwrap_or("")).is_some()
+            {
                 ", text"
             } else {
                 ""
@@ -471,7 +483,7 @@ impl Engine {
             .collect();
         let more = files.len().saturating_sub(MAX_TOLD);
         Some(format!(
-            "\n\nThe project's files (read a text one with project_file_read; they are not in your work copy):\n{}{}",
+            "\n\nThe project's files (read a text, Word or Excel one with project_file_read; they are not in your work copy):\n{}{}",
             lines.join("\n"),
             if more > 0 { format!("\n- and {more} more: project_files lists them all") } else { String::new() }
         ))
@@ -479,7 +491,7 @@ impl Engine {
 }
 
 /// Why a file of the work copy was not read.
-enum Inside {
+pub(super) enum Inside {
     Missing,
     Outside,
     TooLarge,
@@ -490,7 +502,7 @@ enum Inside {
 /// while this reads, so the place is judged on the file as opened, never on its path: the last part of the path is
 /// opened without following a link, and the opened file's real place, as the kernel says it (`/proc/self/fd`), must be
 /// in `root`. A path changed between a check and the read cannot then lead out of the work copy.
-fn read_inside(root: &Path, path: &Path) -> Result<Vec<u8>, Inside> {
+pub(super) fn read_inside(root: &Path, path: &Path) -> Result<Vec<u8>, Inside> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;

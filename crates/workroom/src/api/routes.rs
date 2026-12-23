@@ -102,6 +102,11 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "shares", id, "remove"]) => engine.remove_share(id_of(id)?),
         ("GET", ["api", "tasks", id, "shares"]) => engine.task_shares(id_of(id)?),
         ("GET", ["api", "projects", id, "left-out"]) => engine.left_out(id_of(id)?),
+        ("GET", ["api", "projects", id, "folder-files"]) => engine.folder_files(id_of(id)?),
+        // The file's path in the folder is one part, its own `/` written %2F.
+        ("GET", ["api", "projects", id, "folder-files", name]) => {
+            engine.folder_file(id_of(id)?, &http::percent_decode(name))
+        }
         ("GET", ["api", "projects", id, "shares"]) => engine.project_shares(id_of(id)?),
         // A project's memory (`engine::memory`): the notes its agents keep for later tasks.
         ("GET", ["api", "projects", id, "memory"]) => engine.project_memory(id_of(id)?),

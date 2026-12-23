@@ -6,10 +6,15 @@
 //! update from the base, a reopen, and Finish (the merge then never walks over an edit of theirs). Each save that
 //! found a change goes into the record as `folder.save`.
 
+use super::project_files::{read_inside, Inside, MAX_FILE};
 use super::*;
+use base64ct::{Base64, Encoding};
 
 /// How the message of a save of the person's own changes starts ([`Engine::save_kept`]).
 pub(super) const YOUR_OWN: &str = "Your own changes, saved before ";
+
+/// How many of a folder's files the Files tab names.
+const FILES_SHOWN: usize = 200;
 
 /// How long the project's page looks for what is left out. A check can make it shorter, so that it need not fill a disk
 /// to run out of time: `WORKROOM_TEST_LOOK_MS` (`test_hooks.rs`).
@@ -76,6 +81,70 @@ impl Engine {
             .map(|g| json!({"why": g.why, "own": g.own, "paths": g.paths, "more": g.more}))
             .collect();
         Ok(json!({"groups": groups, "cut": now.cut}))
+    }
+
+    /// The files in a plain folder as it is now, newest first, for the project's Files tab: whoever put files there with
+    /// their own programs sees that Workroom has them. What the copies leave out is not listed. At most
+    /// [`FILES_SHOWN`], with how many more there are; `cut` when it stopped looking after a few seconds. Nothing for a
+    /// git project of the person's own.
+    pub fn folder_files(&self, project_id: i64) -> R<Value> {
+        let project = self.project(project_id)?;
+        if !project.is_kept() {
+            return Ok(json!({"kept": false, "files": [], "more": 0, "cut": false}));
+        }
+        let dir = Path::new(&project.path);
+        let Some(taken) = worktree::taken_in(dir, look_time()) else {
+            return Ok(json!({"kept": true, "files": [], "more": 0, "cut": true}));
+        };
+        let mut files: Vec<(i64, u64, String)> = taken
+            .files
+            .into_iter()
+            .filter_map(|name| {
+                let m = std::fs::symlink_metadata(dir.join(&name)).ok()?;
+                let ts = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs() as i64);
+                m.is_file().then_some((ts, m.len(), name))
+            })
+            .collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+        let more = files.len().saturating_sub(FILES_SHOWN);
+        files.truncate(FILES_SHOWN);
+        let files: Vec<Value> = files
+            .into_iter()
+            .map(|(ts, bytes, name)| json!({"name": name, "bytes": bytes, "ts": ts}))
+            .collect();
+        Ok(json!({"kept": true, "files": files, "more": more, "cut": false}))
+    }
+
+    /// One file of a plain folder, its bytes as base64 (`data`), so that the person can open on any of their devices
+    /// what a task brought there. Only a plain file inside the folder that a task's copy would have too.
+    pub fn folder_file(&self, project_id: i64, name: &str) -> R<Value> {
+        let project = self.project(project_id)?;
+        let gone = || no(404, format!("the project's folder has no file {name:?}"));
+        if !project.is_kept() {
+            return Err(gone());
+        }
+        let dir = Path::new(&project.path);
+        let listed = worktree::taken_in(dir, look_time())
+            .ok_or_else(|| no(409, "this is a big folder, and Workroom stopped looking after a few seconds: open the file in the folder itself"))?;
+        if !listed.files.iter().any(|f| f == name) {
+            return Err(gone());
+        }
+        let root = std::fs::canonicalize(dir).map_err(|_| gone())?;
+        let bytes = read_inside(&root, &root.join(name)).map_err(|e| match e {
+            Inside::TooLarge => no(
+                413,
+                format!(
+                    "{name} is larger than {} MB: open it in the folder itself",
+                    MAX_FILE >> 20
+                ),
+            ),
+            _ => gone(),
+        })?;
+        Ok(json!({"name": name, "bytes": bytes.len(), "data": Base64::encode_string(&bytes)}))
     }
 
     /// Save a kept project's folder as it is now, before `why` ("task 4 started"). Nothing for a git project of the
