@@ -283,6 +283,10 @@ impl Engine {
     /// An answer to the turn's prompt, or to a message of the person's that went in while the turn ran: the last of them
     /// ends the turn.
     fn on_result(&self, live: &Arc<Live>, ctx: &TurnCtx, v: Value, end: &mut TurnEnd) {
+        // To a message of the turn before, or to work the program did by itself after it.
+        if end.asking.early {
+            return;
+        }
         // Claude Code has more of the person's messages to answer, each its own answer in this turn.
         let more = v["queued_turn_count"].as_i64().unwrap_or(0) > 0;
         if !more {

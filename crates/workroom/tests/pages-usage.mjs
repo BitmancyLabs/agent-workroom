@@ -42,7 +42,7 @@ try {
   ok(await said("#d-cost") === "not known", "a task whose agent says no use has a cost that is not known, not $0", await said("#d-cost"));
 
   await w.restart();
-  for (const [width, height, phone] of [[1280, 900, false], [390, 844, true]]) {
+  for (const [width, height, phone] of [[2300, 1200, false], [1280, 900, false], [950, 865, false], [710, 865, false], [390, 844, true]]) {
     await b.viewport(width, height, phone);
     await b.goto(`${w.url}#usage`); await b.reload();
     const row = "#budget-list li[data-budget=team-month]";
@@ -52,7 +52,12 @@ try {
     ok(/\$2\.50 of \$10\.00/.test(budget) && /What 1 turn of quiet used is not known, so more was used than this shows/.test(budget),
       `at ${width} wide, the budget counts the cut turn and says it cannot count the other`, budget);
     ok(/quiet[\s\S]*not known/.test(table) && !/\$0\.00/.test(page), `at ${width} wide, the account's spend is not known, and nothing says $0`, table);
+    const why = await b.text("#usage-not-known");
+    ok(/Tokens of 1 turn of quiet/.test(why) && /Cost of 1 turn of quiet/.test(why) && why.length > 160, `at ${width} wide, the page says why the turn's tokens and cost are not known`, why);
+    ok(await b.evaluate("document.documentElement.scrollWidth <= innerWidth"), `at ${width} wide, nothing is wider than the page`);
     await w.shot(`usage-${width}.png`);
+    await b.evaluate("document.querySelector('#usage-not-known').scrollIntoView({ block: 'center' })");
+    await w.shot(`usage-why-${width}.png`);
   }
 } catch (e) { await w.done(e); }
 await w.done();

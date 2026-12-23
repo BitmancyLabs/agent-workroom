@@ -45,9 +45,11 @@ impl Engine {
         &self,
         live: &Arc<Live>,
         ctx: &TurnCtx,
-        end: TurnEnd,
+        mut end: TurnEnd,
     ) -> TurnAfter {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
+        // A turn cut before its answer: what its program wrote down until then.
+        self.acp_records(ctx, &mut end);
         self.say_remote_settings(task_id, sid);
         lock(&live.turn).take();
         self.end_runs(task_id);

@@ -214,6 +214,7 @@ prints it as it is. Another document that names an action names one of these.
 | `agent.step_limit` | the agent stopped at the most steps it takes in one turn | Workroom |
 | `agent.cut_off` | the agent's reply was cut off at its model's length limit | Workroom |
 | `agent.kept_ready` | went on in the agent program kept ready since the last turn | Workroom |
+| `agent.kept_gone` | found the agent program kept ready had ended meanwhile, and started it again | Workroom |
 | `agent.sign_in_out` | took the agent's sign-in out of the sandbox before the prompt | Workroom |
 | `agent.sign_in_left` | could not take the agent's sign-in out of the sandbox | Workroom |
 | `agent.sign_in_renewed` | showed the agent a sign-in renewed during its turn | Workroom |

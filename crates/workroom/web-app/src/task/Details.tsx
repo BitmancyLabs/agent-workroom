@@ -99,8 +99,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
     resting: task.waits?.for === "limit" ? `Its account is ${restWords(task)}` : task.waits?.why, line: ["consent", "restart"].includes(task.line?.for) ? task.line.why : task.line?.for === "after" ? "Waiting for other tasks" : "Waiting in line to start", finishing: finishPlace(task)?.words ?? "In line to finish", running: "Working on it", checking: "Waiting for its check", yours: chat ? "Answered, your turn" : finishCombined(task) ? "Combined with newer work: look at it, then finish it" : finishBack(task) ? "Left the line without going in" : finishPlace(task)?.still ? "In line to finish, and the line stands still" : "Waiting for you to look it over",
     finish: "Done in its workflow", ended: "Done in its workflow", finished: "Finished", chat: "Answered", new: "Not started yet", other: task.state };
   const checkWords = !project.check_command ? "none set (the project's settings)" : !c ? "not run yet"
-    : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier work)"}`;
-  const checkTone = !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" || c.state === "unsure" ? "warn" : "bad";
+    : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : task.state === "merged" ? " (before Finish)" : " (earlier work)"}`;
+  const checkTone = !c ? "" : c.state === "passed" && (c.current || task.state === "merged") ? "ok" : c.state === "running" ? "" : c.state === "passed" || c.state === "unsure" ? "warn" : "bad";
   const showWork = !chat && task.worktree && !["merged", "discarded"].includes(task.state);
   return (
     <aside id="details" className={`details${tabs ? " d-tabbed" : ""}${pane ? " d-pane" : ""}`} aria-label="Details of this task">
