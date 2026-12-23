@@ -38,11 +38,11 @@ AREAS = [
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
         made moved publish tasks tidy unkeep update_waits versions"""),
-    ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
-        find_said session_reading wait_for messages/"""),
+    ("Team", """chats leads mcp mcp_server new_task own_words/ask own_words/first proposals reach
+        referred requests same_files find_said session_reading wait_for messages/"""),
     ("Workflow", "chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
-    ("Turns", """acp acp_used asking cuts gate lapses own_lists recover restart session standing stopping turn_line warm waits
-        turn/ composer/"""),
+    ("Turns", """acp acp_used asking cuts gate lapses own_lists own_words/mend recover restart session standing stopping
+        turn_line warm waits turn/ composer/"""),
     ("Upkeep", "archive backups clock opening space"),
 ]
 

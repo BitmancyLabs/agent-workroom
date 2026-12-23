@@ -27,13 +27,14 @@ def own_words(base, others):
     own = lambda pid: json.loads(row(pid)["own_words"] or "null")
     make = lambda pid, sentences: h.ok("POST", f"/api/projects/{pid}/own-words", {"text": "\n".join(sentences)})["task"]
 
-    def write(pid, task, rules, look="bash mkdir -p quick-check && cp .workroom/attachments/look.py quick-check/look.py\n"):
-        """The agent writes the check; what Workroom's trial of it gave."""
+    def write(pid, task, rules, look=""):
+        """The agent writes the check; what Workroom's trial of it gave, once the rules go back to the agent no more: this
+        one then does nothing, as nobody told it what (flow_own_words_alone.py is about those rounds)."""
         before = (own(pid)["shown"] or {}).get("tree")
         h.prompt(task, f"{look}putnow quick-check/rules.py {b64(rules)}")
         answer_all(h, task)
         # The word that the turn before wrote nothing, which has no tree, may come only now: it is not this trial.
-        return until(lambda: (lambda s: s if s and s["tree"] not in (before, "") else None)(own(pid)["shown"]), "the trial")
+        return until(lambda: (lambda s: s if s and s["tree"] not in (before, "") and (s["state"] != "not_ready" or s["over"]) else None)(own(pid)["shown"]), "the trial")
 
     texts = folder("Brand", samples.TEXTS)
 
@@ -67,15 +68,14 @@ def own_words(base, others):
           "a sentence the agent left out is named, and the person is not asked", json.dumps([shown["state"], shown["why"], status]))
 
     # A rule that does not catch its mistake, and a reader that is not Workroom's: neither is shown as working.
-    shown = write(texts, making, samples.TEXT_RULES.replace("(cheap|", "(cheep|"), "")
+    shown = write(texts, making, samples.TEXT_RULES.replace("(cheap|", "(cheep|"))
     status, _ = h.call("POST", f"/api/projects/{texts}/own-words/yes", {"tree": shown["tree"]})
     check(shown["state"] == "not_ready" and "does not catch its made-up mistake (offer.md, line 3)" in shown["why"] and status == 409,
           "a made-up mistake that is not caught: the person is not asked", json.dumps([shown["state"], shown["why"], status]))
+    # With a reader of the agent's own nothing is tried; Workroom's is there again at the next turn.
     shown = write(texts, making, samples.TEXT_RULES, f"putnow quick-check/look.py {b64('print(1)')}\n")
-    check(shown["state"] == "not_ready" and "is not the file Workroom attached" in shown["why"],
-          "a reader of the agent's own is not believed", json.dumps(shown)[:400])
-
-    shown = write(texts, making, samples.TEXT_RULES)
+    tried = [e["why"] for e in record_of(h, making, "check.shown")]
+    check(any("is not the file Workroom put there" in why for why in tried), "a reader of the agent's own is not believed", json.dumps(tried)[:900])
     rows = {r["sentence"]: r for r in shown["rows"]}
     check(shown["state"] == "ready" and list(rows) == samples.TEXT_SENTENCES
           and rows[samples.TEXT_SENTENCES[0]]["example"] == "offer.md" and "offer.md, line 3: says “cheap”" in rows[samples.TEXT_SENTENCES[0]]["says"]
@@ -97,7 +97,7 @@ def own_words(base, others):
     h.ok("POST", f"/api/projects/{texts}/own-words/yes", {"tree": shown["tree"]})
     check(status == 409 and own(texts)["yes"] == shown["tree"] and row(texts)["quick_check"] == "",
           "a yes to other files is refused, and one to these waits for the task's Finish", str(status))
-    again = write(texts, making, samples.TEXT_RULES + "\n# changed\n", "")
+    again = write(texts, making, samples.TEXT_RULES + "\n# changed\n")
     check(again["state"] == "ready" and own(texts)["yes"] == "", "files changed after the yes are tried again and need a new one", json.dumps(own(texts))[-200:])
     h.ok("POST", f"/api/projects/{texts}/own-words/yes", {"tree": again["tree"]})
     status, said = h.finish(making)
@@ -164,7 +164,7 @@ def own_words(base, others):
     # Made again, and finished although its trial failed: the new rules are not used.
     making = make(texts, samples.TEXT_SENTENCES[:1])
     h.wait(making, lambda v: idle(v) and v["turns"])
-    shown = write(texts, making, samples.TEXT_RULES.replace("(cheap|", "(cheep|"), "")
+    shown = write(texts, making, samples.TEXT_RULES.replace("(cheap|", "(cheep|"))
     status, _ = h.finish(making)
     said, ran = look(texts, "writenow n6.md A cheap tin.")
     check(shown["state"] == "not_ready" and status == 200 and ran["state"] == "error" and "rules changed since the person said yes" in said and not own(texts)["yes"],

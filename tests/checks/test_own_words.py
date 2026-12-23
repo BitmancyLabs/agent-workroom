@@ -1,4 +1,4 @@
-# seconds: 5
+# seconds: 20
 # fits: crates/workroom/src/engine/own_words/look.py crates/workroom/tests/own_words_samples.py
 """The reader of a quick check made from a person's own sentences (engine/own_words/look.py), run as Workroom runs it: what
 it says of texts and of spreadsheets, which files it reads and which it refuses in words, and what it shows before the
@@ -33,6 +33,14 @@ class Folder:
                 env[f"WORKROOM_{name}_FILES"] = str(at)
         ran = subprocess.run([sys.executable, "quick-check/look.py", *args], cwd=self.top, env=env, capture_output=True, text=True, timeout=60)
         return ran.returncode, ran.stdout + ran.stderr
+
+    def tried(self, before):
+        """What `--show` says with `before` run in the reader first, such as shorter times."""
+        code = f"import sys, json; sys.path.insert(0, 'quick-check'); import look; {before}\nprint(json.dumps(json.loads(look.show())))"
+        ran = subprocess.run([sys.executable, "-c", code], cwd=self.top, capture_output=True, text=True, timeout=60)
+        assert ran.returncode == 0, ran.stderr
+        *more, rows = ran.stdout.splitlines()
+        return json.loads(rows), more
 
     def shown(self, **given):
         code, said = self.run("--show", **given)
@@ -326,6 +334,160 @@ class OwnWords(unittest.TestCase):
             row = f.shown(changed=["mine.md"])[first]
             self.assertIn(why, row.get("problem", ""), new)
             self.assertNotIn("says", row)
+
+    def test_the_files_are_described_for_an_agent_that_can_open_none_of_them(self):
+        f = self.sheets(**{"letter.docx": samples.TEXTS["letter.docx"], "logo.png": b"x", "bad.xlsx": b"x"})
+        (f.top / "quick-check/rules.py").unlink()  # there are no rules yet when an agent is told of the files
+        code, said = f.run("--describe")
+        self.assertEqual(code, 0, said)
+        for line in ("sheet March: 5 filled rows, 3 columns, titles at sheet March, cell A1: Item, Amount, Date", "sheet March, cell A2: Rent | 800 | 2026-03-01 [dd/mm/yyyy]",
+                     "sheet March, cell A5: Total | 800.3 |", "sheet April: the same titles, and names in its last row, as sheet March of spring.xlsx",
+                     "4 filled rows, 3 columns, titles at cell A1: Item, Amount, Date", "footer, paragraph 1: Northwind Tea, Harbour Street 4",
+                     "bad.xlsx: the check cannot read it: it is not an Excel file, or it is damaged", "Of a kind the check never reads: 1, such as logo.png."):
+            self.assertIn(line, [one.strip() for one in said.splitlines()])
+        self.assertFalse((f.top / "quick-check/__pycache__").exists())
+
+    def test_many_files_are_described_in_short_and_the_rest_is_counted(self):
+        wide = samples.excel_file({"May": [[f"Column {n} " + "x" * 60 for n in range(26)]] + [["é" * 90] * 26 for _ in range(9)]})
+        f = self.folder({**{f"d{n % 7}/f{n}.md": f"# T{n}\n\nword\n" for n in range(900)}, "wide.xlsx": wide, "z/spring.xlsx": samples.SHEETS["spring.xlsx"]}, "")
+        _, said = f.run("--describe")
+        self.assertLess(len(said.encode()), 12001)
+        lines = said.splitlines()
+        # What no tool of the agent's opens is first, and each folder is there.
+        self.assertLess(lines.index("z/spring.xlsx:"), lines.index("d0/f0.md:"))
+        self.assertTrue(all(any(line.startswith(f"d{n}/") for line in lines) for n in range(7)))
+        told = sum(line.endswith(":") and not line.startswith(" ") for line in lines)
+        self.assertIn(f"Left out here, for want of room or time: {902 - told} more files ({902 - told} .md), such as ", said)
+
+    def test_one_odd_table_spoils_nothing_of_what_is_told(self):
+        number = lambda n: [[None, None, None]] * n + [[r, r * 2, r * 3] for r in range(1, 9)]
+        pairs = [[None] * 4] * 4 + [["Item", "Amount", "Item", "Amount"]] + [["Ink", 5, "Tea", 7]] * 4
+        f = self.sheets(**{"a/numbers.xlsx": samples.excel_file({"N": number(3)}), "b/pairs.xlsx": samples.excel_file({"P": pairs}),
+                           "c/late.xlsx": samples.excel_file({"L": [[None]] * 69 + [["Item", "Amount"], ["Ink", 5], ["Total", 5]]}),
+                           "d/lines.csv": "\n\n\n\n\n1;2;3\n4;5;6\n7;8;9\n", "e/note.md": "# A note\n"})
+        code, said = f.run("--describe")
+        self.assertEqual(code, 0, said)
+        lines = [line.strip() for line in said.splitlines()]
+        for line in ("sheet N, cell A4: 1 | 2 | 3", "sheet P, cell A5: Item | Amount | Item | Amount", "sheet L, cell A70: Item | Amount", "cell A6: 1 | 2 | 3",
+                     "line 1: # A note", "sheet March, cell A5: Total | 800.3 |"):
+            self.assertIn(line, lines)
+        # Whatever else may be odd in one file, only that one is not told of.
+        code = "import sys; sys.path.insert(0, 'quick-check'); import look; old = look.table_said\ndef odd(t):\n    if t.name == 'N': raise ValueError('odd')\n    return old(t)\nlook.table_said = odd; look.describe()"
+        said = subprocess.run([sys.executable, "-c", code], cwd=f.top, capture_output=True, text=True, timeout=60).stdout
+        self.assertIn("a/numbers.xlsx: what it holds could not be told in short", said.splitlines())
+        self.assertIn("b/pairs.xlsx:", said.splitlines())
+
+    def test_a_file_there_is_no_room_for_hides_none_after_it(self):
+        chinese = samples.excel_file({"长": [["标题" * 30 + str(n) for n in range(14)]] + [["很长的文字" * 20] * 14 for _ in range(20)]})
+        f = self.sheets(**{"a-first.xlsx": chinese})
+        _, said = f.run("--describe")
+        self.assertIn("a-first.xlsx:", said.splitlines())  # cut short, it has room
+        self.assertIn("spring.xlsx:", said.splitlines())
+        # One that has none however short it is told: a few hundred links, sheets and lines of its own.
+        f = self.sheets(**{"a-first.xlsx": chinese})
+        code = "import sys; sys.path.insert(0, 'quick-check'); import look; old = look.file_said\nlook.file_said = lambda name, *more: ['x' * 200] * 90 if name == 'a-first.xlsx' else old(name, *more)\nlook.describe()"
+        said = subprocess.run([sys.executable, "-c", code], cwd=f.top, capture_output=True, text=True, timeout=60).stdout
+        self.assertIn("spring.xlsx:", said.splitlines())
+        self.assertIn("january.csv:", said.splitlines())
+        self.assertIn("Left out here, for want of room or time: 1 more files (1 .xlsx), such as a-first.xlsx.", said)
+
+    # A workbook of many rows, and rules for it: `work` is what each does with every row.
+    def big(self, work, rows=5000, sentences=1):
+        rules = f"""def rule(file):
+    for t in file.tables:
+        titles, c = t.find("Amount") or (0, 0)
+        for row in range(titles + 1, t.height + 1) if c else ():
+            {work}
+            if not t.text(row, c).strip():
+                yield t.place(row, c), "is empty"
+SENTENCES = [{{"sentence": f"S{{n}}", "rule": rule, "example": "big.xlsx", "mistake": {{"at": "sheet D, cell B9", "becomes": ""}}}} for n in range({sentences})]
+"""
+        table = [["Item", "Amount", "A", "B", "C", "D"]] + [[f"name {r}", r, 1, 2, 3, 4] for r in range(rows)]
+        return self.folder({"big.xlsx": samples.excel_file({"D": table}), "small.csv": "Item;Amount\nInk;5\n"}, rules)
+
+    def test_a_big_file_is_read_once_for_all_sentences_and_its_size_is_not_counted_for_each_row(self):
+        rows, counts = self.big("pass", sentences=12).tried("""
+reads, runs, scans = [], [], []
+read, found_by, size = look.read, look.found_by, look.Table.size
+look.read = lambda name: reads.append(name) or read(name)
+look.found_by = lambda entry, file: runs.append(file.name) or found_by(entry, file)
+class Counted(dict):
+    def __iter__(self): scans.append(1); return dict.__iter__(self)
+table = look.Table.__init__
+def made(self, name, cells, where=None): table(self, name, Counted(cells), where)
+look.Table.__init__ = made
+import atexit; show = look.show
+def counted():
+    said = show(); print(json.dumps([sorted(reads), runs.count('big.xlsx'), len(scans)])); return said
+look.show = counted""")
+        self.assertEqual([r.get("problem") for r in rows], [None] * 12)
+        reads, runs, scans = json.loads(counts[0])
+        self.assertEqual(reads, ["big.xlsx", "small.csv"])
+        self.assertEqual(runs, 24)  # each sentence on the file as it is, and with its mistake
+        self.assertLess(scans, 100)
+
+    def test_a_file_that_is_too_big_is_told_from_a_rule_that_never_ends(self):
+        quick = "look.allowed = lambda file: 0.4; look.SHORT = 0.4"
+        busy = "sum(range(20000))"
+        row = self.big(busy).tried(quick)[0][0]
+        self.assertEqual((row["problem"], row["slow"]), ("big.xlsx is too big to try it on (30,006 filled cells and lines)", True))
+        self.assertNotIn("fault", row)
+        # One that never ends does not end on a short part of the file, nor on a small file; a rule that takes every exception is no way out.
+        for endless in ("while True: pass", "while row > 1:\n                try: t.text(row, c)\n                except Exception: pass"):
+            row = self.big(endless).tried(quick)[0][0]
+            self.assertIn("its rule does not come to an end at ", row["problem"])
+            self.assertIn("did not come to its end", row["fault"])
+            self.assertNotIn("slow", row)
+        # And one that hangs far down in a big file is known by how quick it is on a part of it.
+        rows, _ = self.big("while row == 4000: pass").tried("look.allowed = lambda file: 4")
+        self.assertIn("does not come to an end at big.xlsx", rows[0]["problem"])
+
+    def test_when_the_time_is_up_no_rule_is_blamed(self):
+        row = self.big("sum(range(20000))", sentences=2).tried("look.WHOLE = look.SECONDS = 0.8")[0]
+        self.assertEqual([r["slow"] for r in row], [True, True])
+        self.assertIn("big.xlsx is so big that the time was up before this was tried", row[1]["problem"])
+        row = self.folder({"small.csv": "Item;Amount\nInk;5\n"}, "import time\ndef r(f):\n    time.sleep(9)\n    return []\nSENTENCES = [{'sentence': 'S', 'rule': r, 'example': 'small.csv', 'mistake': {'at': 'cell B2', 'becomes': ''}}]\n").tried("look.WHOLE = look.SECONDS = 0.8")[0][0]
+        self.assertEqual((row["slow"], row["problem"]), (True, "the time was up before this was tried: this computer is very busy"))
+        f = self.folder(samples.TEXTS, "while True: pass\n")
+        code = "import sys; sys.path.insert(0, 'quick-check'); import look; look.WHOLE = 0.5; look.show()"
+        ran = subprocess.run([sys.executable, "-c", code], cwd=f.top, capture_output=True, text=True, timeout=60)
+        self.assertIn("rules.py does not come to an end when it is read", ran.stderr)
+
+    def test_a_sum_in_each_row_of_a_big_table_is_worked_out_from_its_row(self):
+        table = [["Item", "Net", "Tax", "Amount"]] + [[f"n{r}", 1, 2, ("sum", f"SUM(B{r}:C{r})", None)] for r in range(2, 3002)] + [["Total", None, None, ("sum", "SUM(D2:D3001)", None)]]
+        f = self.sheets(**{"new.xlsx": samples.excel_file({"May": table})})
+        code, said = f.run(changed=["new.xlsx"])
+        self.assertEqual(code, 0, said)
+        self.assertIn("I looked at 1 file.", said)
+
+    def test_what_a_rule_finds_in_the_persons_own_files_is_shown_and_is_no_problem(self):
+        files = {**samples.SHEETS, "old.csv": "Item;Amount;Date\nInk;5;01/02/2026\nTotal;9;\n", "a.csv": "Item;Betrag\nInk;5\n"}
+        row = self.folder(files, samples.SHEET_RULES).shown()[samples.SHEET_SENTENCES[0]]
+        self.assertNotIn("problem", row)
+        self.assertEqual((row["finds"], row["found"]), (1, ["old.csv, cell B3: the total says 9, but its rows add up to 5.00."]))
+        self.assertEqual((row["misses"], row["missed"], row["left"]), (1, ["a.csv: there is no column titled “amount”"], 0))
+        # The file the task wrote itself is none of the person's.
+        self.assertEqual(self.folder(files, samples.SHEET_RULES).shown(changed=["old.csv"])[samples.SHEET_SENTENCES[0]]["finds"], 0)
+
+    def test_what_is_shown_stays_short_enough_to_be_kept(self):
+        rules = "def r(f):\n    for p, t in f.lines:\n        yield p, '漢' * 900\n\n\nSENTENCES = [{'sentence': f'{n} ' + 'é' * 290, 'rule': r, 'example': '', 'mistake': {'in': 'a.txt', 'at': 'line 1', 'becomes': 'b'}} for n in range(12)]\n"
+        code, said = self.folder({"a.txt": "a\nb\nc\nd\n"}, rules).run("--show")
+        self.assertEqual(code, 0)
+        self.assertLess(len(said.encode()), 32 * 1024)
+        self.assertEqual([r["finds"] for r in json.loads(said[6:])], [5] * 12)
+
+    def test_a_rule_that_breaks_off_is_a_problem_with_the_line_for_the_agent(self):
+        broken = "for m in NOWHERE.finditer(text):"
+        row = self.folder(samples.TEXTS, samples.TEXT_RULES.replace("for m in NEVER.finditer(text):", broken)).shown()[samples.TEXT_SENTENCES[0]]
+        line = samples.TEXT_RULES.replace("for m in NEVER.finditer(text):", broken).splitlines().index(f"        {broken}") + 1
+        self.assertEqual(row["problem"], "its rule stops with a fault of its own at offer.md")
+        self.assertIn("NameError", row["fault"])
+        self.assertIn(f"(rules.py, line {line})", row["fault"])
+        # In a file that is neither the example nor the mistake's, too.
+        only = samples.TEXT_RULES.replace("    for place, text in file.lines:\n        for m in NEVER", "    assert 'Welcome' not in file.lines[0][1]\n    for place, text in file.lines:\n        for m in NEVER")
+        row = self.folder(samples.TEXTS, only).shown()[samples.TEXT_SENTENCES[0]]
+        self.assertEqual(row["problem"], "its rule stops with a fault of its own at index.md")
+        self.assertNotIn("says", row)
 
     def test_a_folder_where_every_file_has_it_wrong_needs_no_example(self):
         rules = samples.TEXT_RULES.replace('"example": "offer.md",\n     "mistake": {', '"example": "",\n     "mistake": {"in": "bad.md", ').replace('"at": "line 3"', '"at": "line 1"')
