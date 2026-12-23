@@ -204,7 +204,8 @@ try {
     "picking one organization keeps the account for that organization's projects", JSON.stringify((await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine")));
   await post("/api/accounts/llama-on-this-machine", { orgs: [] });
 
-  // An agent is set to run as that account by its own name, in one menu of every login, under its program's name: no
+  // An agent is set to run as that account by its own name, in one menu of every login, under its program's name (a
+  // model server of the person's own under "Your own models", which says where it is): no
   // program is picked first, and a program that runs only on a model server is not offered with no server.
   await w.open("agents");
   await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-runs button", 10000);
@@ -214,9 +215,9 @@ try {
   const menu = await b.evaluate(`[...document.querySelectorAll('[cmdk-group]')].map((g) => [g.querySelector('[cmdk-group-heading]')?.innerText.trim() ?? '',
     [...g.querySelectorAll('[cmdk-item]')].map((i) => i.innerText.split('\\n')[0].trim())])`);
   const listed = (await get("/api/accounts")).accounts;
-  ok(listed.every((a) => menu.some(([g, items]) => g === a.kind_name && items.includes(a.label))),
-    "Runs as lists every login Accounts lists, each under its program's name", JSON.stringify(menu));
-  ok(menu.some(([g, items]) => g === "Pi" && items.includes("Llama on this machine")) && !menu.some(([, items]) => items.includes("Pi")),
+  ok(listed.every((a) => menu.some(([g, items]) => g === (a.base_url && !a.api ? "Your own models" : a.kind_name) && items.includes(a.label))),
+    "Runs as lists every login Accounts lists, each under its program's name, and a model server under Your own models", JSON.stringify(menu));
+  ok(menu.some(([g, items]) => g === "Your own models" && items.includes("Llama on this machine")) && !menu.some(([, items]) => items.includes("Pi")),
     "an account of a program that runs only on a model server is offered by its own name, and the program is never offered without one", JSON.stringify(menu));
   await choose("Llama on this machine");
   await b.until("document.querySelector('#ag-runs')?.dataset.kind === 'pi' && document.querySelector('#ag-runs')?.dataset.account === 'llama-on-this-machine'", "the agent to run as the Pi account");

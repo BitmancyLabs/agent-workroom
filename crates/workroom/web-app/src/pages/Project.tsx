@@ -318,7 +318,7 @@ export default function ProjectPage() {
             : <button type="button" id="pp-about-add" className="self-start text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => setDescribing(true)}>Say what this project is for</button>}
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-mono text-xs" title="The project's folder">{p.path}</span>
-          <span className="font-mono text-xs" title="The branch tasks start from and finish into">{`base ${p.base_branch}`}</span>
+          {p.history ? null : <span className="font-mono text-xs" title="The branch tasks start from and finish into">{`base ${p.base_branch}`}</span>}
           {waiting ? <Pill tone="amber" icon={Hand} id="pp-waiting">{`${waiting} waiting on you`}</Pill> : null}
           </span>
         </span>}
@@ -338,7 +338,7 @@ export default function ProjectPage() {
                   onClick={() => go(place("project", k === "tasks" ? [String(p.id)] : [String(p.id), k]))}>{words}</button>
               ))}
             </div>
-            {tab === "files" ? <ProjectFiles projectId={p.id} /> : tab === "settings" ? <ProjectSettingsTab p={p} /> : <Threads tasks={tasks.filter((t) => t.lead_of !== p.id)} />}
+            {tab === "files" ? <ProjectFiles projectId={p.id} folder={p.history ? p.path : null} /> : tab === "settings" ? <ProjectSettingsTab p={p} /> : <Threads tasks={tasks.filter((t) => t.lead_of !== p.id)} />}
           </div>
           <aside className="flex min-w-0 flex-col gap-4" aria-label="What every task of this project starts with">
             <Side id="pp-coordinator" icon={Bot} title="Coordinator" edit={() => void openProjectSettings(p.id, "coordinator")} editWords={leadOn ? "Change" : "Turn on"}>
@@ -348,7 +348,7 @@ export default function ProjectPage() {
                   {lead ? <Button id="pp-lead-open" variant="outline" size="sm" className="wb-press self-start rounded-full" onClick={() => go(`task-${lead.id}`)}>
                     <Sparkles />Open its conversation{lead.state === "working" ? <span className="wb-live size-1.5 rounded-full bg-wb-bright" aria-label="It is working" /> : null}</Button> : null}
                 </>
-              ) : <p className="text-xs text-muted-foreground">Off. Turned on, an agent of your choosing reads what you say here and turns it into tasks of this project, as a project's coordinator does in Claude.</p>}
+              ) : <p className="text-xs text-muted-foreground">Off. Turned on, an agent of your choosing reads what you say here and turns it into tasks of this project.</p>}
             </Side>
             <Side id="pp-instructions" icon={FileText} title="Instructions" edit={() => void openProjectSettings(p.id, "instructions")} editWords={p.instructions ? "Edit" : "Write"}>
               {p.instructions ? <Fold><Markdown id="pp-instructions-text" className={cn(MD_IN_CARD, "text-xs text-foreground")} text={p.instructions} /></Fold>
@@ -356,7 +356,7 @@ export default function ProjectPage() {
             </Side>
             <Side id="pp-new-tasks" icon={Cpu} title="New tasks" edit={() => void openProjectSettings(p.id, "new-tasks")} editWords={runs ? "Change" : "Choose"}>
               {runs ? <p id="pp-new-tasks-runs" className="truncate text-xs" title={runs}>{runs}</p>
-                : <p className="text-xs text-muted-foreground">Workroom's default agent and model. Choose them here for every new task of this project, as a Claude project's Threads setting does.</p>}
+                : <p className="text-xs text-muted-foreground">Workroom's default agent and model. Choose them here for every new task of this project.</p>}
             </Side>
             <MemoryCard projectId={p.id} />
             <Side id="pp-shares" icon={FolderOpen} title="Shared folders" edit={() => void openProjectSettings(p.id, "shares")} editWords="Manage">

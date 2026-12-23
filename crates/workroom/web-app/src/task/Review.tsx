@@ -11,7 +11,8 @@ import { Markdown } from "../lib/Markdown";
 import { useVerified } from "../lib/record";
 import { Diff, filesWord, type DiffFile, type Size } from "./Diff";
 import { FilePreview, previewOf } from "./Preview";
-import { FinishBar, type Offered } from "./FinishBar";
+import { saveWhole } from "./ChatFiles";
+import { FinishBar, stillThere, type Offered } from "./FinishBar";
 import { HowTested } from "./Tested";
 
 export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, words, actions, looked, cut = false }: Offered & {
@@ -20,10 +21,12 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   cut?: boolean;
 }) {
   // The one file read, by its path; null for all of them.
-  const [file, setFile] = useState<string | null>(null);
+  const [picked, setFile] = useState<string | null>(null);
+  // The one file of a quick chat is open from the start: it has files to read, and nothing to compare or finish.
+  const file = picked ?? (v.chat && files.length === 1 ? files[0].path : null);
   // What the person reads is what Finish takes.
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
-  useEffect(() => { if (file && !files.some((f) => f.path === file)) setFile(null); }, [files, file]);
+  useEffect(() => { if (picked && !files.some((f) => f.path === picked)) setFile(null); }, [files, picked]);
   const size: Size = {
     files: diff?.files?.length ?? 0,
     add: files.reduce((n, f) => n + f.add, 0),
@@ -38,7 +41,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
       <FinishBar id={id} v={v} diff={diff} diffError={diffError} size={size} looked={looked} cut={cut} offered={{ show, words, actions }} />
       <div className="rv-grid">
         <FileList files={files} count={size.files} file={file} setFile={setFile} />
-        <ShownChange id={id} diff={diff} files={files} file={file} />
+        <ShownChange id={id} diff={diff} files={files} file={file} chat={!!v.chat} />
         <div className="box rv-review">
           {/* A quick chat has files to read, and no check of them. */}
           {v.chat ? null : <HowTested v={v} head={diff?.head} />}
@@ -97,16 +100,18 @@ function FileList({ files, count, file, setFile }: { files: DiffFile[]; count: n
 }
 
 /** The change itself. A file that has a preview (Markdown, a table, a picture) shows it first; its diff is one press
- *  away. */
-function ShownChange({ id, diff, files, file }: { id: number; diff: any; files: DiffFile[]; file: string | null }) {
+ *  away. Every file of a quick chat (`chat`) does. One that is there still can be saved. */
+function ShownChange({ id, diff, files, file, chat }: { id: number; diff: any; files: DiffFile[]; file: string | null; chat: boolean }) {
   const [raw, setRaw] = useState(false);
-  const previewed = file && previewOf(file) && diff?.head ? file : null;
+  const previewed = file && (chat || previewOf(file)) && diff?.head ? file : null;
+  const saved = file && diff?.head && stillThere(diff).includes(file) ? file : null;
   return (
     <div className="box rv-diff">
       <div className="rv-diff-head"><span id="rv-file" className="mono">{diff?.patch ? file ?? filesWord(files.length) : ""}</span>
         {previewed ? <PreviewOrDiff raw={raw} setRaw={setRaw} /> : null}
+        {saved ? <button id="rv-save" type="button" title="Save this file on the device you are at" onClick={() => void saveWhole({ task: id }, saved, diff.head)}>Save</button> : null}
         <span id="rv-cut" className="dim small">{diff?.cut ? "the patch is cut for length" : ""}</span></div>
-      {previewed && !raw ? <FilePreview id={id} path={previewed} head={diff.head} />
+      {previewed && !raw ? <FilePreview of={{ task: id }} path={previewed} head={diff.head} />
         : diff ? <Diff files={files} file={file} patch={diff.patch} />
         : <div id="diff" className="diff numbered" />}
     </div>

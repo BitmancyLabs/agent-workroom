@@ -5,7 +5,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { act, api } from "../lib/api";
 import { rel } from "../lib/time";
 import { Icon } from "../lib/icons";
+import { loadState, useAppState } from "../lib/appState";
+import { projectsIn } from "../lib/here";
 import { useOrg } from "../lib/org";
+import { go, place } from "../lib/route";
 import { byId, hide, show } from "../lib/overlay";
 import { seconds } from "../lib/words";
 import type { Check } from "../lib/queries";
@@ -36,8 +39,11 @@ export function ChecksTable({ v }: { v: any }) {
 // When work last happened in a folder: how long ago, or its date once that is two months back.
 const lastWorked = (ts?: number) => (!ts ? "" : Date.now() / 1000 - ts > 86400 * 60 ? new Date(ts * 1000).toLocaleDateString() : rel(ts));
 type PickTab = "found" | "browse" | "clone" | "new";
-// The first tab's label is shortened to "Found" on a phone.
-const PICK_TABS: [PickTab, React.ReactNode][] = [["found", <>Found<span className="wide-only"> on this machine</span></>], ["browse", "Browse"], ["clone", "Clone"], ["new", "New folder"]];
+// What anyone has comes first, what only a programmer has after it. The third label is shortened on a phone.
+const PICK_TABS: [PickTab, React.ReactNode][] = [["new", "New folder"], ["browse", "A folder I have"], ["found", <>Code projects<span className="wide-only"> found here</span></>], ["clone", "Clone"]];
+/** Where the choice starts: on the code projects found when one of the projects there is a code project, else on a new
+ *  folder, since a list of every repository on the machine says nothing to a person whose work is letters or plans. */
+export const pickFrom = (projects: any[]): PickTab => (projects.some((p) => !p.history) ? "found" : "new");
 
 // `picked`: the folder being checked now, marked so the person sees which row they chose.
 function Item({ main, sub, pills, onClick, disabled, title, picked }: { main: string; sub?: string | null; pills: React.ReactNode; onClick: () => void; disabled?: boolean; title?: string | null; picked?: boolean }) {
@@ -52,10 +58,13 @@ const Field = ({ label, children, note }: { label: string; children: React.React
   <label className="field">{label}{children}{note ? <span className="dim small">{note}</span> : null}</label>
 );
 
-// `open` counts the openings: each one starts from what was found, looked for afresh, so a project added meanwhile is
-// marked. Nothing is looked for before the first.
-export function Picker({ id, className, onPick, open, picked }: { id: string; className: string; onPick: (path: string) => void; open: number; picked?: string }) {
-  const [tab, setTab] = useState<PickTab>("found");
+// `open` counts the openings: each one starts on the tab `from`, and what is found is looked for afresh the first time its
+// tab shows, so a project added meanwhile is marked. Nothing is looked for before that.
+export function Picker({ id, className, onPick, open, picked, from }: { id: string; className: string; onPick: (path: string) => void; open: number; picked?: string; from: PickTab }) {
+  // Until a tab is picked it is `from`, which can change once the projects are read.
+  const [chosen, setTab] = useState<PickTab | null>(null);
+  const tab = chosen ?? from;
+  const looked = useRef(0);
   const [home, setHome] = useState<string | null>(null);
   // Found on this machine.
   const [scan, setScan] = useState<any>(null);
@@ -96,14 +105,14 @@ export function Picker({ id, className, onPick, open, picked }: { id: string; cl
   const choose = (k: PickTab) => {
     setTab(k);
     if (k === "browse") void browse();
+    // Looked for again where it looked last (the box is not drawn while another tab shows).
+    if (k === "found" && looked.current !== open) { looked.current = open; void run(look.current?.value.trim() ?? scan?.root ?? ""); }
   };
   useEffect(() => {
     if (!open) return;
     // The home folder is known from the first listing; the other tabs start there.
     if (home === null) api("POST", "/api/folders", {}).then((v) => setHome(v.home ?? v.path)).catch(() => {});
-    setFilter(""); setTab("found");
-    // Looked for again where it looked last (the box is not drawn while another tab shows).
-    void run(look.current?.value.trim() ?? scan?.root ?? "");
+    setFilter(""); choose(from);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clone = async () => {
@@ -250,13 +259,15 @@ async function checkProject(path: string) {
 
 export function AddProjectDialog() {
   useStore();
+  const st = useAppState();
+  const { id: org } = useOrg();
   const path = useRef<HTMLInputElement>(null);
   const pick = (p: string) => { if (path.current) path.current.value = p; void checkProject(p); };
   return (
     <div className="panel add-project" role="dialog" aria-modal="true" aria-labelledby="project-dialog-title">
       <h2 className="text-balance" id="project-dialog-title">Add a project</h2>
       <p className="dim small">A project is a folder on this machine that agents work in: a program, a book, research, a design, any work that is files. Workroom checks the folder first and tells you what adding it will do.</p>
-      <Picker id="project-picker" className="picker" onPick={pick} open={opened} />
+      <Picker id="project-picker" className="picker" onPick={pick} open={opened} from={pickFrom(projectsIn(st, org))} />
       <label className="field ap-typed" htmlFor="project-path">Or type a folder's path</label>
       <div className="row">
         <input ref={path} id="project-path" className="grow mono" type="text" placeholder="/absolute/path/to/a/folder" autoComplete="off" spellCheck={false}
@@ -280,6 +291,9 @@ export function ProjectCheckDialog() {
       if (typed) typed.value = "";
       hide("project-check"); hide("project-dialog");
       checked = null; ping();
+      // What was made is shown: its own page, with the box to say what needs doing.
+      await loadState().catch(() => {});
+      go(place("project", [String((p as any).id)]));
     }
   };
   return (

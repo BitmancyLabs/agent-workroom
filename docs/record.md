@@ -62,6 +62,8 @@ prints it as it is. Another document that names an action names one of these.
 | `project.keep` | began keeping a plain folder's history, in Workroom's own data folder: {path} | Workroom |
 | `project.track` | started tracking a folder with git | Workroom |
 | `folder.save` | saved the person's own changes to {path} before {before} | Workroom |
+| `folder.put` | put {count} files from {from} into {path} | Workroom |
+| `folder.take_out` | took files that came from a chat out of {path} again | Workroom |
 | `project.base_update` | moved the project's {base} forward to {upstream} ({commits} commits) | Workroom |
 | `project.base_merge` | merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept) | Workroom |
 | `project.base_replace` | moved the project's {base} to {upstream} ({commits} commits in); its {own} own are kept as {kept} | Workroom |

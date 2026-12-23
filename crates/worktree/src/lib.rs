@@ -81,9 +81,14 @@ fn run(dir: &Path, args: &[&str]) -> Result<(i32, String, String), String> {
 /// Run git with `input` on its standard input, and give its output, or what it said when it failed. A commit message
 /// goes this way (`-F -`): a message of any length is text git reads, not an argument the system may refuse as too
 /// long.
-fn git_with_input(dir: &Path, args: &[&str], input: &str) -> Result<String, String> {
+fn git_with_input(dir: &Path, args: &[&str], input: impl AsRef<[u8]>) -> Result<String, String> {
+    git_fed(command(dir, args), args, input)
+}
+
+/// [`git_with_input`] of a command made by the caller.
+fn git_fed(mut command: Command, args: &[&str], input: impl AsRef<[u8]>) -> Result<String, String> {
     use std::io::Write;
-    let mut child = command(dir, args)
+    let mut child = command
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -91,7 +96,7 @@ fn git_with_input(dir: &Path, args: &[&str], input: &str) -> Result<String, Stri
         .map_err(|e| format!("git could not be started: {e}"))?;
     // Written from another thread, so git never waits on a full output while its input waits on it.
     let stdin = child.stdin.take();
-    let input = input.as_bytes().to_vec();
+    let input = input.as_ref().to_vec();
     let writer = std::thread::spawn(move || {
         if let Some(mut stdin) = stdin {
             let _ = stdin.write_all(&input);
@@ -386,6 +391,8 @@ mod online;
 pub use online::*;
 mod remote;
 pub use remote::*;
+mod sharing;
+pub use sharing::*;
 mod tracking;
 pub use tracking::*;
 mod view;

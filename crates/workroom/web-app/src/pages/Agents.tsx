@@ -195,6 +195,16 @@ function fileOf(name: string, taken: string[]): string {
   return `${id}.md`;
 }
 
+// What the person changed and has not saved, by organization and agent ("" for a new one). Looking something up on another
+// page (Accounts, say, to see what a choice is) takes the panel away, and what was changed waits here until it is saved
+// or the person closes it. A reload forgets it. Only what they changed is kept: the rest is the agent's file as it is
+// when the panel opens again, so an old copy never stands in for a newer file.
+const unsaved = new Map<string, Partial<Draft>>();
+const placeOf = (org: string, id: string) => `${org}/${id}`;
+const sorted = (v: unknown) => JSON.stringify(Array.isArray(v) ? [...v].sort() : v);
+const changes = (from: Draft, to: Draft): Partial<Draft> =>
+  Object.fromEntries(Object.entries(to).filter(([k, v]) => sorted(v) !== sorted(from[k as keyof Draft])));
+
 function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClose, onSaved }: {
   org: string; orgName: string; start: Agent | null; kinds: any[]; choices: Choices; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
 }) {
@@ -213,10 +223,11 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   const newWork = preferred && !preferred.always_offered ? preferred : undefined;
   const asNewWork = (x: Draft): Draft => (newWork ? { ...x, kind: newWork.kind, account: newWork.default ? "" : newWork.id } : x);
   const first: Draft = start ? draftOf(start) : newWork ? asNewWork(BLANK) : { ...BLANK, kind: defaultKind ?? BLANK.kind };
-  const [d, setD] = useState<Draft>(first);
+  const mine = placeOf(org, start?.id ?? "");
+  const [d, setD] = useState<Draft>(() => ({ ...first, ...unsaved.get(mine) }));
   // A new agent opened before the accounts have answered starts on this machine's default program. Once they answer it
   // takes the login above, unless the person has already chosen how it thinks.
-  const [chose, setChose] = useState(false);
+  const [chose, setChose] = useState(() => { const was = unsaved.get(mine); return !!was && ("kind" in was || "account" in was); });
   useEffect(() => {
     if (start || chose) return;
     if (newWork) { setD((x) => (x.model || x.effort ? x : asNewWork(x))); return; }
@@ -230,6 +241,27 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   const [confirmDialog, confirm] = useConfirm();
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
   const dirty = !same(d, first);
+  // The file as the draft last stood on it. When the file changes meanwhile (saved here, or in a text editor), the
+  // person's own changes are put on the new one.
+  const stoodOn = useRef(first);
+  const file = JSON.stringify(first);
+  useEffect(() => {
+    if (start && file !== JSON.stringify(stoodOn.current)) return;
+    const mineOnly = changes(first, d);
+    // What a new agent runs as follows the accounts as they answer until the person picks it, or a model of it.
+    if (!start) {
+      if (chose || d.model || d.effort) Object.assign(mineOnly, { kind: d.kind, account: d.account });
+      else { delete mineOnly.kind; delete mineOnly.account; }
+    }
+    if (Object.keys(mineOnly).length) unsaved.set(mine, mineOnly); else unsaved.delete(mine);
+  }, [mine, d, file, chose]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const was = stoodOn.current;
+    if (!start || file === JSON.stringify(was)) return;
+    stoodOn.current = first;
+    setD((x) => ({ ...first, ...changes(was, x) }));
+  }, [file]); // eslint-disable-line react-hooks/exhaustive-deps
+  const close = () => { unsaved.delete(mine); onClose(); };
 
   if (start && !start.ok) {
     const others = (accounts ?? []).filter((x) => x.found);
@@ -246,7 +278,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
     };
     return (
       <div className="flex flex-col gap-4">
-        <PanelHead name={start.name || start.id} sub="This agent’s file can’t be used" onClose={onClose} broken />
+        <PanelHead name={start.name || start.id} sub="This agent’s file can’t be used" onClose={close} broken />
         {start.account_gone ? (
           <div id="ag-mend" className="grid gap-3 rounded-2xl border p-4 text-sm">
             <p><span className="font-semibold">It runs as “{start.account}”, which this machine no longer has.</span> Pick the login it runs as now; everything else in it stays as it is.</p>
@@ -268,7 +300,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
         )}
         <AgentRecord org={org} who={{ agent: start.id }} kindName={(k) => kindName(k, kinds)} />
         <div className="flex justify-end">
-          <RemoveButton org={org} id={start.id} name={start.id} confirm={confirm} onGone={onClose} />
+          <RemoveButton org={org} id={start.id} name={start.id} confirm={confirm} onGone={close} />
         </div>
         {confirmDialog}
       </div>
@@ -324,14 +356,14 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
       ...(messagesKnown ? { messages: d.messages ?? "" } : {}) };
     const r = await act(() => api<{ agent: Agent }>("POST", start ? `${base}/${start.id}` : base, body), start ? `Saved ${body.name}.` : `Added ${body.name} to ${orgName}.`);
     setBusy(false);
-    if (r) { await again(org); onSaved(r.agent.id); }
+    if (r) { unsaved.delete(mine); await again(org); onSaved(r.agent.id); }
   };
   const project = projectOf(st, org);
 
   return (
     // A field that takes focus is scrolled clear of the bar of buttons that sticks to the bottom, not left under it.
     <form id="ag-form" className="flex flex-col gap-5 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28" aria-label={start ? `${start.name}` : "New agent"} onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <PanelHead name={d.name || (start ? start.name : "New agent")} sub={start ? (d.about || "No line yet on what it is for") : `A new agent of ${orgName}`} onClose={onClose}
+      <PanelHead name={d.name || (start ? start.name : "New agent")} sub={start ? (d.about || "No line yet on what it is for") : `A new agent of ${orgName}`} onClose={close}
         ready={start ? readyOf(d, accounts) : null}>
         {start ? (
           <Button type="button" variant="outline" className="ag-task wb-press h-9 rounded-full" disabled={project === undefined}
@@ -448,10 +480,10 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
       </Section>
 
       <div className="wb-float sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-2 rounded-2xl bg-card/95 p-3 backdrop-blur-md">
-        {start ? <RemoveButton org={org} id={start.id} name={start.name} confirm={confirm} onGone={onClose} /> : null}
-        <span className="flex-1 text-xs text-muted-foreground">{dirty ? "Not saved yet." : start ? "Saved." : ""}</span>
+        {start ? <RemoveButton org={org} id={start.id} name={start.name} confirm={confirm} onGone={close} /> : null}
+        <span className="flex-1 text-xs text-muted-foreground">{dirty ? (start ? "Not saved yet." : "Not added yet. It waits here while you look at other pages.") : start ? "Saved." : ""}</span>
         {dirty && start ? <Button type="button" variant="ghost" className="h-9 rounded-full" onClick={() => setD(first)}>Undo changes</Button> : null}
-        {!start ? <Button type="button" variant="ghost" className="h-9 rounded-full" onClick={onClose}>Cancel</Button> : null}
+        {!start ? <Button type="button" variant="ghost" className="h-9 rounded-full" onClick={close}>Cancel</Button> : null}
         <Button id="ag-save" type="submit" className="wb-glow wb-press h-9 rounded-full px-5">{busy ? "Saving…" : start ? "Save" : "Add agent"}</Button>
       </div>
       {confirmDialog}
@@ -591,7 +623,8 @@ export default function AgentsPage() {
   const project = projectOf(st, org);
   const canStart = project === undefined ? noProject(org, orgName) : null;
   // A new agent's draft is of the organization it was opened in: another one picked in the side column closes it.
-  useEffect(() => setMaking(false), [org]);
+  // One left half written in it is open again, unless the address names another agent or a record.
+  useEffect(() => setMaking(!rest[0] && !work && unsaved.has(placeOf(org, ""))), [org]); // eslint-disable-line react-hooks/exhaustive-deps
   // What was opened from a card far down the lists begins above or below what is on screen: bring its top there, once,
   // when the person opens it (or its address does). An agent saved is open already, and the person is where they saved.
   const opened = work ? JSON.stringify(work) : panelOpen ? `${open}/${n}` : "";
@@ -645,7 +678,7 @@ export default function AgentsPage() {
         </div>
       </div>
       {isMobile ? (
-        <Sheet open={panelOpen} onOpenChange={(o: boolean) => { if (!o) setOpen(null); }}>
+        <Sheet open={panelOpen} onOpenChange={(o: boolean) => { if (!o) { if (!work) unsaved.delete(placeOf(org, open ?? "")); setOpen(null); } }}>
           <SheetContent side="right" className="kit w-full overflow-y-auto p-4 pt-12 data-[side=right]:w-full data-[side=right]:sm:max-w-none">
             <SheetTitle className="sr-only">{work ? workName : shown?.name ?? "New agent"}</SheetTitle>
             <SheetDescription className="sr-only">{work ? "How the work went." : "How it has done, who it is, how it thinks, what it can use, and how it works on its own."}</SheetDescription>

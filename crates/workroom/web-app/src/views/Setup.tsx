@@ -18,7 +18,7 @@ import { go } from "../lib/route";
 import type { Check } from "../lib/queries";
 import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
 import { carry, toast } from "../lib/toast";
-import { addChecked, checkFolder, ChecksTable, Picker } from "./AddProject";
+import { addChecked, checkFolder, ChecksTable, pickFrom, Picker } from "./AddProject";
 import { ConsentBody } from "./Consent";
 import { AgentModel, editsOptions, editsRuleOf, modeOf, projectOptions, taskBody } from "./NewTask";
 import { defaultOf } from "./settings/controls";
@@ -192,7 +192,7 @@ function ProjectStep({ n }: { n: number }) {
   };
   return (
     <>
-      <Picker id="su-picker" className="picker box" open={n} picked={picked} onPick={(p) => { setPath(p); setPicked(p); setAdded(null); void check(p); }} />
+      <Picker id="su-picker" className="picker box" open={n} from={pickFrom(have)} picked={picked} onPick={(p) => { setPath(p); setPicked(p); setAdded(null); void check(p); }} />
       <label className="field ap-typed" htmlFor="su-path">Or type a folder's path</label>
       <div className="row"><input id="su-path" type="text" className="grow mono" placeholder="/absolute/path/to/a/folder" autoComplete="off" spellCheck={false}
         value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void check(); }} />
