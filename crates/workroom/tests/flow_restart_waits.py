@@ -82,10 +82,8 @@ def restart_waits(base, others):
         # ------------------------------------------------------------------ a check that runs is waited for
         h.ok("POST", f"/api/projects/{p}/check-command", {"command": "sleep 3; echo checked"})
         checked = h.new_task(p, "writenow a.txt a\nsay wrote", title="Checked", mode="accept-edits", start=True)
-        h.wait(checked, lambda v: idle(v) and v["turns"])
-        if not (h.task(checked)["check"] or {}).get("state") == "running":
-            h.call("POST", f"/api/tasks/{checked}/check")
-        until(lambda: (h.task(checked)["check"] or {}).get("state") == "running", "the check to run", 20, 0.05)
+        # The check that comes by itself after the turn: one asked for here too would be a second one.
+        until(lambda: (h.task(checked)["check"] or {}).get("state") == "running", "the check to run", 60, 0.05)
         run = view()["run"]
         w = h.ok("POST", "/api/restart")["restart"]["waiting"]
         another_run(run)
