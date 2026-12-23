@@ -1140,6 +1140,7 @@ impl Engine {
     }
 
     /// After a check Workroom ran by itself failed: send it to the agent, when the project's rounds allow one more.
+    /// Not called for one that the item's workflow waits for (`run_check`): the workflow follows what it said.
     pub(super) fn after_failed_check(
         self: &Arc<Self>,
         task_id: i64,
@@ -1155,10 +1156,6 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
-        // The item waits in a step of its workflow for this very check (`run_check`): the workflow follows what it said.
-        if self.waits_for_check(task_id) {
-            return;
-        }
         // The project's coordinator hears of a check only when it is left to someone: one that failed and that the
         // agent was not given, or that could not run. Not of one that passed, nor of one its agent works on.
         let lead_hears = |how: &str| self.lead_news(task_id, "check", how);
