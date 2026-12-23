@@ -100,10 +100,7 @@ fn consent(again: Option<i64>) -> Value {
 
 fn refused(reason: &str, at: i64) -> Value {
     let when = rest::when(at);
-    let why = if reason == crate::consent::REFUSAL {
-        "“Before you start” is accepted now. It was not yet when this task last tried to start."
-            .into()
-    } else if reason.is_empty() {
+    let why = if reason.is_empty() {
         "Its next turn could not start at the last try.".into()
     } else {
         format!(
@@ -137,7 +134,7 @@ impl Engine {
         }
         let tried = row["tries"].as_i64().unwrap_or(0) > 0;
         if all.consent(self) {
-            return consent(turn_at.filter(|_| tried));
+            return consent(turn_at.filter(|at| tried && *at > crate::clock::clock()));
         }
         if let Some(update) = all.restart(self) {
             return restarting(update);
