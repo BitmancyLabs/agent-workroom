@@ -24,8 +24,10 @@ const WORDS: Record<string, [done: string, doing: string]> = {
   bring_in_newest: ["Brought in the newest work", "bringing in the newest work"],
   web_search: ["Searched the web", "searching the web"],
   read_web_page: ["Read a web page", "reading a web page"],
+  make_word_file: ["Made a Word document", "making a Word document"],
+  make_excel_file: ["Made an Excel workbook", "making an Excel workbook"],
 };
-const CATS: Record<string, string> = { run_check: "run", web_search: "web", read_web_page: "web" };
+const CATS: Record<string, string> = { run_check: "run", web_search: "web", read_web_page: "web", make_word_file: "edit", make_excel_file: "edit" };
 
 export function ownToolWords(name: string | undefined, input: any): { done: string; doing: string; cat: string } | null {
   // Antigravity CLI says "MCP Tool run_check".
