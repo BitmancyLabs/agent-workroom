@@ -683,6 +683,8 @@ impl Engine {
             );
             self.set_task(task_id, TaskState::Merged, "merged");
         }
+        // Done a second time, after a stop, it finds nothing left to do.
+        self.own_words_went_in(task_id, sha);
         self.finish_cut_here("merged");
         if !again.is_some_and(|since| self.after_finish_began(task_id, since)) {
             self.after_finish_start(task, project, sha);

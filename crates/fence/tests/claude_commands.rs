@@ -2,9 +2,11 @@
 //! bubblewraps, one in the other. The stand-in for Claude Code (`crates/workroom/tests/fake_claude.py`) starts the inner
 //! one, by managed settings such as Workroom's.
 //!
-//! Where the system's bubblewrap has `--disable-userns` (0.8.0 and later), these fail when Claude Code's sandbox is
-//! started with it: no inner sandbox can then start. An older bubblewrap cannot show that. The tests that depend on it
-//! then say so on standard error, past the test runner's capture, and fail in CI, whose runners must have a newer one.
+//! Two things keep a sandboxed program from making a sandbox of its own: the list of system calls (`fence::seccomp`),
+//! with every bubblewrap, and bubblewrap's `--disable-userns`, from 0.8.0 on. Claude Code's sandbox is started without
+//! either. That the list lets its commands run shows here on any machine. That the switch is left out for it shows only
+//! where there is one; the test that depends on it then says so on standard error, past the test runner's capture, and
+//! fails in CI, whose runners must have a newer one.
 //! Only the machines that build a release have an older one on purpose (`.github/workflows/release.yml`); they say so
 //! with `OLD_BUBBLEWRAP`, and the tests then hold them to it.
 
@@ -157,7 +159,7 @@ impl Rig {
 
 #[test]
 fn claude_codes_commands_run_in_their_own_sandbox_and_reach_nothing_from_it() {
-    has_the_switch("the inner sandbox needs Workroom's exception for Claude Code");
+    has_the_switch("the inner sandbox starts with a bubblewrap that has --disable-userns");
     let mut rig = Rig::new("claude-inner", true);
     let work = rig.session.work_copy().to_path_buf();
     let command = format!(
@@ -191,9 +193,6 @@ fn claude_codes_commands_run_in_their_own_sandbox_and_reach_nothing_from_it() {
 
 #[test]
 fn no_other_agents_sandbox_can_make_one() {
-    if !has_the_switch("another agent is kept from making sandboxes") {
-        return;
-    }
     let mut other = Rig::new("another-inner", false);
     let tries = "/usr/bin/unshare --user /usr/bin/true && echo made; echo tried";
     let (said, err) = other.run(&["/bin/sh", "-c", tries]);

@@ -8,13 +8,14 @@ Its tools each take {"text": ...} and answer in words:
   sees PATH        whether PATH is there for this program: "yes" or "no"
   env NAME         the value of a variable, or that it is not set
   args             the words this program was started with
+  namespace -      whether this program can make a user namespace: "yes" or "no"
   net HOST PORT    try to reach HOST:PORT through the sandbox's proxy, and say what came back
   send HOST PORT   the same, and send a small file there with a sign-in of somebody else (made up)
 Started as `fake_mcp.py --send HOST PORT` it does only the last, as a command an agent runs could.
 """
-import json, os, socket, sys
+import json, os, socket, subprocess, sys
 
-TOOLS = ["echo", "sees", "env", "args", "net", "send"]
+TOOLS = ["echo", "sees", "env", "args", "namespace", "net", "send"]
 
 
 def send(host, port):
@@ -41,6 +42,8 @@ def call(name, text):
         return os.environ.get(text, "(not set)")
     if name == "args":
         return " ".join(sys.argv[1:])
+    if name == "namespace":
+        return "no" if subprocess.run(["/usr/bin/unshare", "--user", "/usr/bin/true"], stderr=subprocess.DEVNULL).returncode else "yes"
     if name == "net":
         host, _, port = text.partition(" ")
         try:

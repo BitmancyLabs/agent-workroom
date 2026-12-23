@@ -26,13 +26,13 @@ check, in folders of this suite's own) and judges from the host side.
              not at its own path as well. Control: without the option it is at its own path and nothing is at
              /workroom
   userns     what `workroom-fence describe` says about nested user namespaces is what a fenced program finds.
-             On a bubblewrap without --disable-userns the namespace can be made: reported as a KNOWN GAP
+             It is refused on every bubblewrap: by the list of system calls where there is no --disable-userns
 
 The swap and no-fence checks need something to act between the fence's check and bubblewrap's start. Nothing in
 the product pauses for a test: the request names a stand-in `--bwrap` (a small shell script made here) that does
 the swap, or fails, and then runs the real /usr/bin/bwrap.
 
-usage: live.py FENCE-PROGRAM      exit 1 if a check fails (a known gap does not fail it; it is counted and named)
+usage: live.py FENCE-PROGRAM      exit 1 if a check fails
 """
 import json, os, pathlib, shutil, socket, subprocess, sys, tempfile
 
@@ -59,7 +59,7 @@ def records(path):
 def main():
     if len(sys.argv) != 2:
         print("usage: live.py FENCE-PROGRAM", file=sys.stderr); return 2
-    binary = str(pathlib.Path(sys.argv[1]).resolve()); gaps = []
+    binary = str(pathlib.Path(sys.argv[1]).resolve())
     # Under /var/tmp: a unix socket's path may hold at most 107 bytes, and the fence puts an empty /tmp of its own.
     base = pathlib.Path(tempfile.mkdtemp(prefix="workroom-live-", dir="/var/tmp")).resolve()
     try:
@@ -296,14 +296,11 @@ def main():
         kept = ": yes" in line
         r = run(binary, W, ["/usr/bin/unshare", "-U", "/bin/true"])
         made = r.returncode == 0
-        check(line != "" and kept != made, f"userns: describe says the program is kept from making user namespaces: {'yes' if kept else 'no'}; a fenced program trying it: {'made one' if made else 'was refused'}")
-        if made:
-            gaps.append("a fenced program can make a user namespace of its own on this bubblewrap (no --disable-userns)")
+        check(kept and not made, f"userns: describe says the program is kept from making user namespaces: {'yes' if kept else 'no'}; a fenced program trying it: {'made one' if made else 'was refused'}")
     finally:
         shutil.rmtree(base, ignore_errors=True)
     bad = results.count(False)
-    for g in gaps: print("  GAP   " + g)
-    print(f"bwrap live: {len(results) - bad} of {len(results)} checks hold; {bad} fail; {len(gaps)} known gap(s) on this bubblewrap")
+    print(f"bwrap live: {len(results) - bad} of {len(results)} checks hold; {bad} fail")
     return 1 if bad else 0
 
 
