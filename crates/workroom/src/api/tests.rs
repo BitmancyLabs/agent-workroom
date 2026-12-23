@@ -1251,3 +1251,153 @@ fn a_query_value_is_decoded() {
     assert_eq!(percent_decode("100%"), "100%");
     assert_eq!(percent_decode("%zz"), "%zz");
 }
+
+/// Every request of the API, as `routes.rs` lists them: its method, and its path with a number for each part that varies.
+fn every_request() -> Vec<(String, Vec<String>)> {
+    let text = include_str!("routes.rs");
+    let shape = |line: &str| {
+        let (method, rest) = line.trim().strip_prefix("(\"")?.split_once("\", [")?;
+        let (parts, _) = rest.split_once("])")?;
+        let parts = parts
+            .split(", ")
+            .map(|p| p.strip_prefix('"').map_or("7", |p| p.trim_end_matches('"')));
+        Some((method.to_string(), parts.map(str::to_string).collect()))
+    };
+    let found: Vec<_> = text.lines().filter_map(shape).collect();
+    // One written over several lines would be missed.
+    assert_eq!(found.len(), text.matches("[\"api\"").count());
+    found
+}
+
+/// A request that nobody said the place of could answer with another organization's things, and nothing would tell.
+#[test]
+fn every_request_says_what_it_is_about() {
+    let all = every_request();
+    assert!(all.len() > 150, "only {} requests were found", all.len());
+    let none = HashMap::new();
+    let silent: Vec<String> = all
+        .iter()
+        .filter(|(method, parts)| {
+            let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+            place::about(method, &parts, &none, &json!({})).is_none()
+        })
+        .map(|(method, parts)| format!("{method} /{}", parts.join("/")))
+        .collect();
+    assert!(
+        silent.is_empty(),
+        "say in api/place.rs what these are about: {silent:?}"
+    );
+}
+
+#[test]
+fn a_request_is_about_what_its_path_its_query_and_its_body_name() {
+    use crate::engine::Thing::{Budget, Folder, Notice, Org, Project, Room, Task};
+    use place::About::{Computer, List, Things};
+    let about = |method: &str, path: &str, query: &[(&str, &str)], body: Value| {
+        let query = query
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let parts: Vec<&str> = path.split('/').collect();
+        place::about(method, &parts, &query, &body)
+    };
+    let none = || json!({});
+    assert_eq!(
+        about("GET", "api/tasks/4/diff", &[], none()),
+        Some(Things(vec![Task(4)]))
+    );
+    // A link has two ends, and a task made from a chat has two places: each is asked for.
+    assert_eq!(
+        about(
+            "POST",
+            "api/tasks/4/links",
+            &[],
+            json!({"task": 5, "as": "blocks"})
+        ),
+        Some(Things(vec![Task(4), Task(5)]))
+    );
+    assert_eq!(
+        about(
+            "POST",
+            "api/tasks",
+            &[],
+            json!({"project_id": 2, "from_chat": 9})
+        ),
+        Some(Things(vec![Project(2), Task(9)]))
+    );
+    assert_eq!(
+        about(
+            "POST",
+            "api/projects/2/folder-files",
+            &[],
+            json!({"room": 3})
+        ),
+        Some(Things(vec![Project(2), Room(3)]))
+    );
+    assert_eq!(about("GET", "api/tasks", &[], none()), Some(List));
+    assert_eq!(
+        about("GET", "api/tasks", &[("project", "2")], none()),
+        Some(Things(vec![Project(2)]))
+    );
+    assert_eq!(
+        about("GET", "api/record", &[("task", "4")], none()),
+        Some(Things(vec![Task(4)]))
+    );
+    // What is made without a word of where goes to the built-in one.
+    assert_eq!(
+        about("POST", "api/chats", &[], none()),
+        Some(Things(vec![Org("default".into())]))
+    );
+    assert_eq!(
+        about("POST", "api/chats", &[], json!({"org": "press"})),
+        Some(Things(vec![Org("press".into())]))
+    );
+    // An organization is the computer's to change and to remove; what is in it is its own.
+    assert_eq!(
+        about("POST", "api/orgs/press/remove", &[], none()),
+        Some(Computer)
+    );
+    assert_eq!(
+        about("GET", "api/orgs/press/agents", &[], none()),
+        Some(Things(vec![Org("press".into())]))
+    );
+    // What a request does beside the thing in its path: the notices it marks, the folder it shares, whom a budget counts.
+    assert_eq!(
+        about("POST", "api/notices/read", &[], json!({"ids": [7, 8]})),
+        Some(Things(vec![Notice(7), Notice(8)]))
+    );
+    assert_eq!(
+        about("POST", "api/notices/read", &[], json!({"all": true})),
+        Some(List)
+    );
+    assert_eq!(
+        about(
+            "POST",
+            "api/shares/6/allow",
+            &[],
+            json!({"folder": "/srv/press"})
+        ),
+        Some(Things(vec![
+            crate::engine::Thing::Share(6),
+            Folder("/srv/press".into())
+        ]))
+    );
+    assert_eq!(
+        about(
+            "POST",
+            "api/budgets",
+            &[],
+            json!({"scope": "workflow:press/letters"})
+        ),
+        Some(Things(vec![Org("press".into())]))
+    );
+    assert_eq!(
+        about("POST", "api/budgets", &[], json!({"scope": "item"})),
+        Some(Computer)
+    );
+    assert_eq!(
+        about("POST", "api/budgets/month/remove", &[], none()),
+        Some(Things(vec![Budget("month".into())]))
+    );
+    assert_eq!(about("GET", "api/nothing-like-it", &[], none()), None);
+}

@@ -139,6 +139,7 @@ RULES = [
     (ENGINE + "news.rs", "page:whatsnew"),
     # The rest of the program.
     (SRC + "api/*", "flow:walk page:sign-in page:live"),
+    (SRC + "api/place.rs", "flow:places page:org-apart page:org-switch"),
     (SRC + "api/restart.rs", "flow:restart_waits page:restart"),
     (SRC + "api/secure.rs", "flow:https page:https page:plain-http"),
     (SRC + "api/http.rs", "flow:intake page:plain-http"),
