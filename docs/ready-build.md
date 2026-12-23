@@ -15,14 +15,13 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
 - It does so when that branch has moved, or the command has. One at a time for all projects, at the lowest priority, and
   behind every other command that waits for room on the machine ([agents.md](agents.md#heavy-commands-wait-for-each-other)).
   The next one goes on from the one before, so it takes as long as what changed; after a file was removed or renamed it
-  is made from nothing. Once it has begun it is a heavy command
-  like any other, and may take 45 minutes at most.
+  is made from nothing. Once it has begun it is a heavy command like any other, and may take 45 minutes at most.
 - No task is at hand, so the folders that a check carries in from one, such as installed packages, are not there. A build
   that needs them has the check's prepare step install them.
 - What it keeps is what the command leaves in folders at the top of the project that its ignore rules leave out
   (`target/`, `build/`, `out/`). A build that goes elsewhere has to be told to go there.
 - A new build takes the place of the last once it is whole. One that failed, or was cut off, changes nothing: the
-  settings say why and show what it printed, and it is tried again when the branch moves.
+  settings say why and show what it printed, and it is tried again, from nothing, when the branch moves.
 - A task gets its copy at its agent's first test run, and the conversation says so. The copy is the task's own: nothing
   done to it reaches the kept build or another task.
 - **The project's check never uses any of it.** It starts from the commit, as before.
@@ -30,9 +29,9 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
 ## What it takes
 
 Disk space: one build for each project that has the command (two while the next is made) with the files of the commit it
-was made from, and a copy for each open task
-whose agent runs tests, which is what such a task kept before as well. The build goes when you take the command away; a
-task's copy goes when the task is finished or discarded. With too little room on the disk no build is made and no copy is
+was made from, and a copy for each open task whose agent runs tests, which is what such a task kept before as well. The
+build goes when you take the command away, and is made from nothing when you set it again; a task's copy goes when the
+task is finished or discarded. With too little room on the disk no build is made and no copy is
 taken; the settings, or the task's conversation, say so, and the tests build what they need themselves.
 
 ## If your build tool builds everything again
@@ -46,13 +45,16 @@ Workroom does two things so that a tool finds the copy good, and most tools need
   place, `/workroom/work`, whichever task it is.
 
 A tool that also goes by something else, such as a file's number on the disk, builds again. And where no time can say what
-changed, nothing of the copy is used and the task's first test run builds everything, as it would without one:
+changed, nothing of the copy is used: the test run builds everything, as a task's first one does without a ready-made
+build, and the task goes on from that. The same holds for the next ready-made build. So it is when
 
 - a link is new, or leads elsewhere than it did when the build was made (one inside a folder of installed packages that
   stays in there is fine);
 - a file that the build saw is gone, or was never there because the task began before it came;
+- a makefile is new or has changed, as `make` does not look at its own file;
 - the task's own copy has something the ignore rules leave out that is older than the task and is no installed package; or
-  a folder of the same name as one in the build that lacks something the build's has.
+  a folder of the same name as one in the build that lacks something the build's has;
+- the task's ignore rules do not leave out what the build made.
 
 A tool that looks for files once and keeps the list, such as CMake's `file(GLOB)`, does not see a file the task added, as
 in any folder that was built in before: a new test may be left out until the tool is told to look again.

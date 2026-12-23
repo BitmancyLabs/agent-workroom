@@ -160,12 +160,17 @@ def ready_build(base, others):
     (repo / "more.txt").write_text("more\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "more")
     made("the build with one more")
     more = "more.txt" in (kept / "build/out/list").read_text()
-    five = task("Five")
+    five, rules = task("Five"), task("Rules")
+    run(five, "echo nothing built")  # so that this is not its first run
     told = run(five, "make; cat out/list || echo none", "helper rm more.txt\n")
     git(repo, "rm", "-q", "more.txt"); git(repo, "commit", "-q", "-m", "no more")
     after = made("the build with one less")
     check(more and "none" in told and "built b" in told and after["from_nothing"] and "more.txt" not in (kept / "build/out/list").read_text(),
           "nothing that was built is used once a file it was built with is gone, in a task and on the base branch", json.dumps([more, told, after]))
+
+    # What is kept is by the ignore rules of its commit. A task with others has it nowhere among its own files.
+    told = run(rules, "ls out || echo none; make", "writenow .gitignore nothing/\n")
+    check("none" in told and "built a" in told and "built b" in told, "a task whose ignore rules do not leave the build out gets none of it", told)
 
     # What goes, and when.
     own = [builds / f"a{one}", builds / f"a{one}.files"]
