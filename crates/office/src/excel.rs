@@ -388,6 +388,54 @@ fn clip(formula: &str) -> String {
     }
 }
 
+/// What one part of a number format holds, up to a `;`: numbers, days and text cannot be shown by one.
+#[derive(Default)]
+struct Holds {
+    digits: bool,
+    days: bool,
+    text: bool,
+    /// `General`: a number as it is.
+    general: bool,
+    colour: bool,
+    condition: Option<String>,
+    /// Digits after an `E`.
+    power: bool,
+    fraction: bool,
+    /// The commas one after the other: each leaves out three digits.
+    left_out: usize,
+}
+
+impl Holds {
+    fn kinds(&self) -> usize {
+        [self.digits, self.days, self.text, self.general]
+            .iter()
+            .filter(|k| **k)
+            .count()
+    }
+
+    /// Whether this part, the `n`th of `all`, would hide what a cell holds: it shows words in place of the number (or a
+    /// 0 for all that is smaller than a billion), and is for more than one number.
+    fn hides(&self, n: usize, all: &[Holds]) -> bool {
+        let shows = self.kinds() > 0 && self.left_out <= 3;
+        // The fourth part is for words, as is one with `@`; the last one before gets every number left.
+        let last = all.iter().take(3).rposition(|p| !p.text) == Some(n);
+        if shows || self.text || n > 2 {
+            return false;
+        }
+        let conditions: Vec<&str> = all.iter().filter_map(|p| p.condition.as_deref()).collect();
+        match &self.condition {
+            // Words for one number, such as `[=0]"none"`.
+            Some(c) => !c.starts_with('=') || last,
+            // The third part is for 0, as long as the first two are for what is above and below it.
+            None => {
+                n < 2
+                    || !(conditions.len() < 2
+                        || matches!(conditions[..], [">0", "<0"] | ["<0", ">0"]))
+            }
+        }
+    }
+}
+
 /// A number format as the file has it, and whether it shows days or hours; or why Excel would not take it: it calls the
 /// whole workbook damaged for one it cannot read. Signs of money and the like are put in quotes; words have to be in
 /// quotes already.
@@ -398,49 +446,29 @@ fn format_of(said: &str) -> Result<(String, bool), String> {
     if said.eq_ignore_ascii_case("general") {
         return Ok(("General".into(), false));
     }
-    /// What a section of the format holds: numbers, days and text cannot be shown by one.
-    #[derive(Default)]
-    struct Holds {
-        digits: bool,
-        days: bool,
-        text: bool,
-        colour: bool,
-        condition: bool,
-        /// Digits after an `E`.
-        power: bool,
-        /// The commas after its last digit: each leaves out three digits.
-        left_out: usize,
-        /// It is for one number only, such as `[=0]"none"`.
-        one: bool,
-    }
-    impl Holds {
-        /// Whether a person sees the number itself and not only words, or a 0 for all that is smaller than a billion.
-        fn shows(&self) -> bool {
-            (self.digits || self.days || self.text) && self.left_out <= 3
-        }
-    }
     let none = || format!("{said:?} is no number format");
     let (mut out, mut rest) = (String::new(), said);
-    let (mut holds, mut sections, mut any_days) = (Holds::default(), 1, false);
-    let mut conditions = 0;
-    // The parts that are for more than one number and do not show it: they would hide what a cell holds.
-    let mut hiding = Vec::new();
+    let (mut holds, mut parts) = (Holds::default(), Vec::new());
+    // Whether a digit here is what a fraction is a part of: `# ?/16`.
+    let mut under = false;
     while let Some(c) = rest.chars().next() {
         let whole = |end: char, what: &str| {
             let at = rest[1..].find(end).map(|at| at + 2);
             at.ok_or_else(|| format!("{what} is not closed in {said:?}"))
         };
+        under = c == '/' && holds.digits || under && c.is_ascii_digit();
+        if c != ',' && holds.left_out <= 3 {
+            holds.left_out = 0;
+        }
         let end = match c {
             '"' => whole('"', "a \"")?,
             '[' => {
                 let end = whole(']', "a [")?;
                 let before = match bracket(&rest[1..end - 1]) {
                     Some(Bracket::Colour) => std::mem::replace(&mut holds.colour, true),
-                    // Two parts may have one; the third is for all others.
                     Some(Bracket::Condition) => {
-                        conditions += 1;
-                        holds.one = rest.starts_with("[=");
-                        std::mem::replace(&mut holds.condition, true) || conditions > 2
+                        let said = rest[1..end - 1].replace(' ', "");
+                        holds.condition.replace(said).is_some()
                     }
                     Some(Bracket::Money) => false,
                     Some(Bracket::Hours) => {
@@ -455,7 +483,8 @@ fn format_of(said: &str) -> Result<(String, bool), String> {
                 end
             }
             '\\' | '_' | '*' => match rest[1..].chars().next() {
-                Some(next) if !next.is_control() => 1 + next.len_utf8(),
+                // A digit that fills the cell reads as part of the number.
+                Some(next) if !(c == '*' && next.is_ascii_digit()) => 1 + next.len_utf8(),
                 _ => return Err(format!("something is missing after {c:?} in {said:?}")),
             },
             '0' | '#' | '?' => {
@@ -467,7 +496,6 @@ fn format_of(said: &str) -> Result<(String, bool), String> {
                     return Err(none());
                 }
                 holds.digits |= !(c == '0' && parts);
-                holds.left_out = 0;
                 1
             }
             'd' | 'D' | 'm' | 'M' | 'y' | 'Y' | 'h' | 'H' | 's' | 'S' => {
@@ -494,34 +522,30 @@ fn format_of(said: &str) -> Result<(String, bool), String> {
             }
             ';' => {
                 // Text has the last part.
-                if holds.text {
+                if holds.text || parts.len() == 3 {
                     return Err(none());
                 }
-                if !holds.shows() && !holds.one {
-                    hiding.push(sections);
-                }
-                sections += 1;
-                holds = Holds::default();
+                parts.push(std::mem::take(&mut holds));
                 1
             }
             ',' => {
                 holds.left_out += 1;
                 1
             }
-            // What a fraction is a part of: `# ?/16`.
-            '1'..='9'
-                if holds.digits
-                    && out
-                        .trim_end_matches(|c: char| c.is_ascii_digit())
-                        .ends_with('/') =>
-            {
+            '1'..='9' if under => 1,
+            '/' if holds.digits => {
+                if std::mem::replace(&mut holds.fraction, true) {
+                    return Err(none());
+                }
                 1
             }
             _ if rest
                 .get(..7)
                 .is_some_and(|t| t.eq_ignore_ascii_case("general")) =>
             {
-                holds.digits = true;
+                if std::mem::replace(&mut holds.general, true) {
+                    return Err(none());
+                }
                 7
             }
             _ if rest.get(..3).is_some_and(|t| t.eq_ignore_ascii_case("a/p")) => {
@@ -540,19 +564,18 @@ fn format_of(said: &str) -> Result<(String, bool), String> {
                 continue;
             }
         };
-        any_days |= holds.days;
-        if u8::from(holds.digits) + u8::from(holds.days) + u8::from(holds.text) > 1 || sections > 4
-        {
+        if holds.kinds() > 1 || (holds.general && ".,/%".contains(c)) {
             return Err(none());
         }
         out.push_str(&rest[..end]);
         rest = &rest[end..];
     }
-    if !holds.shows() && !holds.one {
-        hiding.push(sections);
+    parts.push(holds);
+    // Two parts may have a condition; the third is for all others.
+    if parts.iter().filter(|p| p.condition.is_some()).count() > 2 {
+        return Err(none());
     }
-    // Without conditions the third part is for 0 and the fourth for words.
-    if hiding.iter().any(|n| *n < 3 || conditions > 0) {
+    if parts.iter().enumerate().any(|(n, p)| p.hides(n, &parts)) {
         return Err(format!(
             "{said:?} does not show the number: 0 or # stands for it"
         ));
@@ -561,7 +584,8 @@ fn format_of(said: &str) -> Result<(String, bool), String> {
     if out.encode_utf16().count() > 255 {
         return Err("the number format is too long".into());
     }
-    Ok((out, any_days))
+    let days = parts.iter().any(|p| p.days);
+    Ok((out, days))
 }
 
 /// What may stand in [ ].
@@ -593,7 +617,10 @@ fn bracket(inside: &str) -> Option<Bracket> {
             .all(|p| (2..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()));
     let known = listed || language;
     // White on white is not seen.
-    let numbered = small.strip_prefix("color").and_then(|n| n.parse().ok());
+    let numbered = small.strip_prefix("color").and_then(|n| {
+        let digits = n.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| n.parse().ok())?
+    });
     if inside.starts_with('$') && !inside.contains(['"', '[']) && known {
         Some(Bracket::Money)
     } else if colours.contains(&small.as_str())
@@ -719,6 +746,20 @@ fn looks_like_an_amount(words: &str) -> bool {
         && ((sign && letters == 0) || (grouped && letters == 0) || (sign && letters <= 3))
 }
 
+/// How many characters a number format puts beside the number: its words in quotes, and a month or a weekday in words.
+fn said_beside(format: &str) -> usize {
+    let first = format.split(';').next().unwrap_or("");
+    let quoted: usize = first
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|w| w.chars().count())
+        .sum();
+    let small = first.to_lowercase();
+    let named = ["mmm", "ddd"].iter().filter(|n| small.contains(*n)).count();
+    quoted + named * 8
+}
+
 #[allow(clippy::too_many_arguments)]
 fn page(
     n: usize,
@@ -839,7 +880,9 @@ fn page(
                 }
             };
             // A number with a format is often a little longer than its digits.
-            let more = usize::from(own.is_some()) * 4;
+            let more = own.map_or(0, |_| {
+                4 + sheet.formats.get(&c).map_or(0, |f| said_beside(f))
+            });
             widest[c] = widest[c].max(shown.chars().count() + more);
             cells.push_str(&xml);
         }

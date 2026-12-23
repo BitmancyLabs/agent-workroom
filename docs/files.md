@@ -64,7 +64,7 @@ Workroom makes the file in the agent's work copy. No program is written for it, 
   and so is INDIRECT, which can.
 - **What Excel cannot read is refused where Workroom can tell**, such as a formula with a missing part or a function
   Excel does not have or a number format with words not in quotes: Excel would call the whole workbook damaged. So is a
-  number format that hides the number. The agent is told what is wrong with which cell.
+  number format that shows no number, such as `;;;`; how each column is shown stands at the top of the card. The agent is told what is wrong with which cell.
 - One call takes about 250 KB: long reports fit, and tables of some ten thousand cells. A document's table has at most
   63 columns; a workbook at most 30 sheets, and a sheet 20,000 rows and 200 columns.
 
