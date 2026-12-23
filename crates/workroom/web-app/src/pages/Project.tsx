@@ -21,7 +21,7 @@ import { loadState, useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { go, place, useRoute } from "../lib/route";
 import { ago } from "../lib/time";
-import { finishPlace, stageOf } from "../lib/words";
+import { finishPlace, isResting, notStarted, restWhy, restWords, stageOf } from "../lib/words";
 import { newTask } from "../lib/newTask";
 import { taskBody } from "../views/NewTask";
 import { openProjectSettings } from "../lib/openSettings";
@@ -44,7 +44,8 @@ import { ProjectSettingsTab } from "./ProjectSettingsTab";
 
 type Task = any;
 // The groups a project's tasks are shown in, in the order they are read: what waits on the person first, what is
-// finished last. Each stage of a task (lib/words.ts stageOf) is in one of them.
+// finished last. Each stage of a task (lib/words.ts stageOf) is in one of them;
+// one that rests before its first turn stands with those not started, as on the Overview.
 export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox; stages: string[]; about: string }[] = [
   { id: "you", words: "Waiting on you", tone: "amber", icon: Hand, stages: ["asks", "held", "yours", "failed"], about: "It asks you something, waits for your next message, or its last turn failed" },
   { id: "finish", words: "Ready to finish", tone: "green", icon: CircleCheck, stages: ["finish"], about: "Done in its workflow: Finish adds its work to the base branch" },
@@ -52,10 +53,10 @@ export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox
   { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running"], about: "Its agent is taking a turn" },
   { id: "line", words: "Waiting in line", tone: "muted", icon: Clock, stages: ["line"], about: "Its next turn starts by itself when there is room for it" },
   { id: "new", words: "Not started", tone: "muted", icon: CircleDot, stages: ["new"], about: "Made, with no turn yet" },
-  { id: "quiet", words: "Idle", tone: "muted", icon: Clock, stages: ["resting", "ended", "chat", "other"], about: "Nothing waits on you: resting until its account's limit resets, or done with nothing to finish" },
+  { id: "quiet", words: "Idle", tone: "muted", icon: Clock, stages: ["resting", "ended", "chat", "other"], about: "Not at work: its next turn starts by itself later, for the reason beside it, or it is done with nothing to finish" },
   { id: "finished", words: "Finished", tone: "muted", icon: CircleCheck, stages: ["finished"], about: "Its work was added to the base branch" },
 ];
-export const groupOf = (t: Task) => GROUPS.find((g) => g.stages.includes(stageOf(t)))?.id ?? "quiet";
+export const groupOf = (t: Task) => notStarted(t) ? "new" : GROUPS.find((g) => g.stages.includes(stageOf(t)))?.id ?? "quiet";
 // A project's tasks in their groups, newest change first in each, and those in line to finish in the order they go in:
 // the coordinator's own conversation is not one of them.
 export function grouped(tasks: Task[]): Record<string, Task[]> {
@@ -78,6 +79,7 @@ function TaskRow({ t }: { t: Task }) {
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{t.title}</span>
         {t.pending > 0 ? <Pill tone="amber">asks you</Pill> : stageOf(t) === "failed" ? <Pill tone="red">turn failed</Pill>
           : t.line ? <span className="flex-none text-xs text-muted-foreground" title={t.line.why}>{t.line.words}</span>
+          : isResting(t) ? <span className="flex-none text-xs text-muted-foreground" title={restWhy(t)}>{restWords(t)}</span>
           : t.finish_line ? <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground" title={[t.finish_line.words, t.finish_line.why].filter(Boolean).join(" · ")}>{t.finish_line.words}</span> : null}
         {isArchived(t) ? <span className="flex-none font-mono text-[11px] text-muted-foreground">archived</span> : null}
         <span className="w-8 flex-none text-right font-mono text-[11px] text-muted-foreground wb-num" title="Since it last changed">{ago(t.state_ts ?? t.created_ts)}</span>

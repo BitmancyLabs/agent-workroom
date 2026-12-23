@@ -12,7 +12,7 @@ import { go, place } from "../lib/route";
 import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishLabel, finishPlace, finishWaits, finishWords, flowOf, local, stageOf, turnCut, waitsOnYou } from "../lib/words";
+import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishLabel, finishPlace, finishWaits, finishWords, flowOf, local, notStarted, restWords, stageOf, turnCut, waitsOnYou } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
@@ -341,8 +341,9 @@ export function Overview({ el }: { el: HTMLElement }) {
   const hasProjects = (st?.projects ?? []).length > 0;
   const today = startOfToday();
   const col: Record<string, Task[]> = {
-    // One that waits in line for room has not started its turn either, and its card says so.
-    new: tasks.filter((t) => ["new", "line"].includes(stageOf(t))), needs: needs.filter((t) => !here?.otherOfTask(t.id)),
+    // One that waits in line for room, or whose first turn waits for something else, has not started its turn either,
+    // and its card says so.
+    new: tasks.filter((t) => notStarted(t) || stageOf(t) === "line"), needs: needs.filter((t) => !here?.otherOfTask(t.id)),
     // Finished, with its work on its way into the project by itself: it is under way too, and its card says so.
     running: tasks.filter((t) => ["running", "finishing"].includes(stageOf(t))),
     finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today),
@@ -411,7 +412,7 @@ export function Overview({ el }: { el: HTMLElement }) {
             <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
             {col[key].length ? col[key].map((t) => (
               <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? plainWhy(failWords(t.last_turn)).head : undefined} {...opens(t.id)}>
-                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.line ? ` · ${t.line.words}` : ""}${t.finish_line ? ` · ${t.finish_line.words}` : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}`}</span>{t.title}
+                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.line ? ` · ${t.line.words}` : ""}${stageOf(t) === "resting" ? ` · ${restWords(t)}` : ""}${t.finish_line ? ` · ${t.finish_line.words}` : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}`}</span>{t.title}
               </div>
             )) : <div className="col-empty">Nothing here</div>}
           </div>

@@ -349,7 +349,7 @@ impl Engine {
                     .version(t["workflow_sha"].as_str().unwrap_or(""))
                     .ok()?;
                 let id = t["step"].as_str().unwrap_or("");
-                let step = super::workflows::step_of(&parsed, id)?;
+                let step = super::task_facts::step_of(&parsed, id)?;
                 Some(step["name"].as_str().unwrap_or(id).to_string())
             });
         // A merged item that a message reopened does new work: named after that message.

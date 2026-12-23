@@ -22,7 +22,7 @@ import { projectsIn } from "../lib/here";
 import { againGoals, goalsPath, rollUp, STATUS_WORDS, tasksOfGoal, useAllGoals, useGoalsLive, useOrgGoals, type Goal } from "../lib/goals";
 import { useOrgPlace } from "../lib/org";
 import { go } from "../lib/route";
-import { stageOf } from "../lib/words";
+import { restWords, stageOf } from "../lib/words";
 import { newTask } from "../lib/newTask";
 import { OtherOrgs } from "./OtherOrgs";
 import { Page } from "./Page";
@@ -85,7 +85,8 @@ function GoalCard({ g, org, st, delay, onEdit, onRemove }: { g: Goal; org: strin
       {open.length ? (
         <ul className="goal-tasks divide-y rounded-xl border">
           {open.slice(0, 6).map((t) => {
-            const [w, tone] = STAGE_WORDS[stageOf(t)] ?? [stageOf(t), "muted" as Tone];
+            const s = stageOf(t);
+            const [w, tone] = STAGE_WORDS[s] ?? [s === "resting" ? restWords(t) : s, "muted" as Tone];
             return (
               <li key={t.id}>
                 <button type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}
