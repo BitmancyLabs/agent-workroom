@@ -23,6 +23,10 @@ use std::collections::VecDeque;
 use std::sync::Condvar;
 use std::time::Instant;
 
+/// For how long a project's ready-made build lets every command that comes after it go first. On a busy machine one
+/// always comes, and until the build is there each new task builds that much more itself.
+const LETS_OTHERS: Duration = Duration::from_secs(5 * 60);
+
 /// How long a call stays open for something that may take longer, before it comes back without it: long enough for a
 /// short command to give its result at once, short enough that what the agent asked for beside it hardly waits.
 pub(super) const HELD: Duration = Duration::from_secs(3);
@@ -81,8 +85,9 @@ struct Run {
     /// The project's quick check (`quick_check.rs`), not a check.
     quick: bool,
     stage: Stage,
-    /// Set when it is to end now, and there from the moment it joins, so that no stop comes too early for it. Only a
-    /// quick check is ended so ([`Lines::stop_quick`]).
+    /// Set when it is to end now, and there from the moment it joins, so that no stop comes too early for it. A
+    /// quick check is ended so with its turn ([`Lines::stop_quick`]), any run when a person stops the task's work
+    /// ([`Lines::stop_every`]).
     stop: Arc<AtomicBool>,
 }
 
@@ -126,7 +131,8 @@ pub(super) struct Lines {
 struct Heavy {
     id: u64,
     task: i64,
-    /// It lets every other go first (a project's ready-made build, `ready.rs`), also those asked for after it.
+    /// It lets every other go first (a project's ready-made build, `ready.rs`), also those asked for after it: until
+    /// it has waited long enough.
     last: bool,
     /// Whose command it is, as the page names it: "The project's check".
     what: &'static str,
@@ -314,9 +320,18 @@ impl Lines {
 
     /// End the quick check of `task` that goes, if one does, however short a time ago it began.
     pub(super) fn stop_quick(&self, task: i64) {
+        self.stop_going(task, |r| r.quick);
+    }
+
+    /// End the run of `task` that goes, whichever it is.
+    pub(super) fn stop_every(&self, task: i64) {
+        self.stop_going(task, |_| true);
+    }
+
+    fn stop_going(&self, task: i64, which: impl Fn(&Run) -> bool) {
         if let Some(l) = lock(&self.lines).get(&task) {
             for r in &l.runs {
-                if r.quick && matches!(r.stage, Stage::Going { .. }) {
+                if which(r) && matches!(r.stage, Stage::Going { .. }) {
                     r.stop.store(true, Ordering::SeqCst);
                 }
             }
@@ -400,28 +415,31 @@ impl Lines {
         gone: &dyn Fn() -> bool,
         waits: &dyn Fn(),
     ) -> Option<Place<'_>> {
-        self.place_in(task, what, false, has, gone, waits)
+        self.place_in(task, what, None, has, gone, waits)
     }
 
-    /// The same for a command that lets every other go first: it stands behind all that wait, whenever they came.
+    /// The same for a command that lets every other go first: it stands behind all that wait, whenever they came. After
+    /// `lets` it keeps its place in the line, as any other.
     pub(super) fn last_place(
         &self,
         what: &'static str,
+        lets: Duration,
         has: &dyn Fn() -> Has,
         gone: &dyn Fn() -> bool,
     ) -> Option<Place<'_>> {
-        self.place_in(0, what, true, has, gone, &|| {})
+        self.place_in(0, what, Some(lets), has, gone, &|| {})
     }
 
     fn place_in(
         &self,
         task: i64,
         what: &'static str,
-        last: bool,
+        lets: Option<Duration>,
         has: &dyn Fn() -> Has,
         gone: &dyn Fn() -> bool,
         waits: &dyn Fn(),
     ) -> Option<Place<'_>> {
+        let (came, last) = (Instant::now(), lets.is_some());
         let place = {
             let mut heavy = lock(&self.heavy);
             let id = heavy.iter().map(|h| h.id).max().unwrap_or(0) + 1;
@@ -450,6 +468,11 @@ impl Lines {
                 return None;
             }
             let mut heavy = lock(&self.heavy);
+            if lets.is_some_and(|l| came.elapsed() >= l) {
+                if let Some(h) = heavy.iter_mut().find(|h| h.id == place.id) {
+                    h.last = false;
+                }
+            }
             // Only the first that waits may go, and what is free is read while no other can start.
             let first = heavy.iter().position(|h| h.went.is_none());
             if let Some(at) = first.filter(|at| heavy[*at].id == place.id) {
@@ -669,13 +692,14 @@ impl Engine {
         place
     }
 
-    /// A place for a project's ready-made build (`ready.rs`), which lets every other command go first.
+    /// A place for a project's ready-made build (`ready.rs`), which lets every other command go first for a while.
     pub(super) fn last_heavy_place(
         &self,
         what: &'static str,
         gone: &dyn Fn() -> bool,
     ) -> Option<Place<'_>> {
-        self.check_line.last_place(what, &|| self.has_room(), gone)
+        self.check_line
+            .last_place(what, LETS_OTHERS, &|| self.has_room(), gone)
     }
 
     /// Every task with a heavy command that waits for the machine: which, its place and what it waits for, in words.
@@ -855,6 +879,16 @@ mod tests {
 
     #[test]
     fn a_ready_made_build_lets_those_that_came_after_it_go_first() {
+        assert_eq!(order_with(LETS_OTHERS), [3, 4, 0]);
+    }
+
+    #[test]
+    fn a_ready_made_build_that_has_waited_long_enough_keeps_its_place() {
+        assert_eq!(order_with(Duration::ZERO), [0, 3, 4]);
+    }
+
+    /// The order in which a ready-made build (0) and the commands of tasks 3 and 4, which come after it, get their place.
+    fn order_with(lets: Duration) -> Vec<i64> {
         let lines = Lines::default();
         let one = || Has {
             most: 1,
@@ -872,7 +906,7 @@ mod tests {
         };
         std::thread::scope(|s| {
             s.spawn(|| {
-                let _place = lines.last_place("The project's ready-made build", &one, &never);
+                let _place = lines.last_place("The project's ready-made build", lets, &one, &never);
                 lock(&order).push(0);
             });
             until(1);
@@ -886,7 +920,7 @@ mod tests {
             }
             drop(first);
         });
-        assert_eq!(*lock(&order), [3, 4, 0]);
+        order.into_inner().unwrap()
     }
 
     #[test]
@@ -940,6 +974,9 @@ mod tests {
         lines.stop_quick(2);
         assert!(lines.stop_of(1, quick).load(Ordering::SeqCst));
         assert!(!lines.stop_of(2, check).load(Ordering::SeqCst));
+        // A person's stop ends any run that goes.
+        lines.stop_every(2);
+        assert!(lines.stop_of(2, check).load(Ordering::SeqCst));
         // The task's next one is not stopped with it.
         lines.end(1, quick, passed("quick"));
         let next = lines.join_as(1, "quick", true).unwrap();

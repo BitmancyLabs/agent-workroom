@@ -131,7 +131,8 @@ impl Engine {
                 None,
                 format!("it was ended by signal {signal}"),
             ),
-            FencedEnd::TimedOut => (
+            // Only an agent's run is ended for its silence.
+            FencedEnd::TimedOut | FencedEnd::Silent => (
                 COMMAND_FAILED,
                 None,
                 format!("it ran longer than {timeout} seconds and was ended"),

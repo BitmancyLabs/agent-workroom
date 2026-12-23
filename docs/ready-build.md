@@ -14,8 +14,10 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
   work, nor what is not committed. It runs in the sandbox the project's check runs in, after the check's prepare step.
 - It does so when that branch has moved, or the command has. One at a time for all projects, at the lowest priority, and
   behind every other command that waits for room on the machine ([agents.md](agents.md#heavy-commands-wait-for-each-other)).
-  The next one goes on from the one before, so it takes as long as what changed; after a file was removed or renamed it
-  is made from nothing. Once it has begun it is a heavy command like any other, and may take 45 minutes at most.
+  After five minutes it lets no more go first and keeps its place in the line: the tasks that start meanwhile would each
+  build what it is to save them. The next one goes on from the one before, so it takes as long as what changed; after a
+  file was removed or renamed it is made from nothing, but for what [Cargo](#what-cargo-built) built. Once it has begun it
+  is a heavy command like any other, and may take 45 minutes at most.
 - No task is at hand, so the folders that a check carries in from one, such as installed packages, are not there. A build
   that needs them has the check's prepare step install them.
 - What it keeps is what the command leaves in folders at the top of the project that its ignore rules leave out
@@ -54,7 +56,8 @@ Workroom does two things so that a tool finds the copy good, and most tools need
 
 A tool that also goes by something else, such as a file's number on the disk, builds again. And where no time can say what
 changed, nothing of the copy is used: the test run builds everything, as a task's first one does without a ready-made
-build, and the task goes on from that. The same holds for the next ready-made build. So it is when
+build, and the task goes on from that. The same holds for the next ready-made build. What [Cargo](#what-cargo-built) built
+is an exception to the second and the third. So it is when
 
 - a link is new, or leads elsewhere than it did when the build was made (one inside a folder of installed packages that
   stays in there is fine);
@@ -73,6 +76,27 @@ A file that your command itself writes anew, though it belongs to the project, c
 An agent that builds by itself in its own work copy, in the same folders, has its test runs use that build and not the
 copy. What those runs build in other folders is not kept then. Give your command a folder of its own (as this repository does) where you
 want the copy to be used all the same.
+
+## What Cargo built
+
+Cargo, the build tool of Rust, writes down which files it built each thing from, and goes by no makefile. So where a file
+is gone or a makefile is another one, which is often so when the project moved on between the build and the task, the
+folders Cargo built in are used all the same, and the conversation says so. To be sure that nothing is tried that was built
+from a file that is gone:
+
+- only what Cargo itself puts in such a folder is used. Everything beside it goes, also the programs by their plain names
+  (`target/debug/NAME`), which Cargo puts back where it still has their source;
+- the build scripts of the project's own packages run again, in empty folders. So do those of packages from elsewhere
+  that name a folder of the project, and all of them where the project's `.cargo/config.toml` gives them variables, or
+  has changed, or where something lies beside what Cargo built that one of them may have put there;
+- where a file is gone, all that was built from files in the project goes, and is built again. What stays is what comes
+  from elsewhere, which is most of the work in most projects. Packages kept in the project (`cargo vendor`) are built
+  again too, also when a file of one has changed: Cargo does not look at those.
+
+It is the same when a task gets another makefile or loses a file later, or brings the base branch in.
+
+What Cargo itself does not notice in a folder it built in before, it does not notice here: a macro or a build script that
+reads a file which has changed, and does not say so. The project's check starts from nothing and finds it.
 
 ## This repository's own
 

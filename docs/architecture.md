@@ -306,13 +306,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
-   check use, for 9 minutes at most; its work copy is not changed, and the folders a run builds that the project ignores
-   (`target/`) are kept for its next run, at the same place (`check::built_out`), so a build with nothing new is quick.
+   check use, for as long as the check itself may run, and no longer than 10 minutes with nothing written (it is stuck
+   then; time it is paused in for want of memory does not count: `check::Limits`). Its work copy is not changed, and the
+   folders a run builds that the project ignores (`target/`) are kept for its next run, at the same place
+   (`check::built_out`), so a build with nothing new is quick.
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
-   that goes ends by itself, and the next turn can still ask for its result.
+   that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent or discards the
+   task, it is ended too.
    Just before its sandbox starts, a run takes a place on the machine (`Lines::place`), and so do the project's check,
    its setup, the command that writes its made files and a workflow's command: with too little memory free for one more they wait, oldest first, before their
    time begins (`flow_heavy_commands.py`; [agents.md](agents.md#heavy-commands-wait-for-each-other)).
@@ -354,7 +357,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    name, `/workroom/work` (`fence`, `--work-same-place`), since tools write whole paths into what they build; it shows
    nothing more, and the fence refuses a read-only folder shown on, in or above that place. The project's own check does
    neither. A build that failed or was cut off is never used, nor is one for files with a link that is new
-   or leads elsewhere, or that lack one the build saw; where a link leads is never looked up, or the sandbox could learn what this machine has. A
+   or leads elsewhere, or that lack one the build saw, but for what Cargo
+   made of it (`engine/cargos.rs`), as Cargo notes itself what it built from which file; where a link leads is never looked up, or the sandbox could learn what this machine has. A
    file counts as the one the build saw only when its content is the same and the agent has not written it since its
    first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
    `engine/ready.rs`).
@@ -536,6 +540,7 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/signin` | Signing in to the page: the password and how it is stored, the kept sign-ins, the limit on wrong guesses and the first-time setup code. It knows of no request: the page's server (`api/gate.rs`) reads the cookie, asks it, and passes its answers on. Where it differs from Latchwise's rules is said at its top |
 | `crates/settings` | The settings: what the file and the environment say, every check of it, and writing it back. A budget and the web search service are here as the file says them; counting and searching are the program's |
 | `crates/chat-agent` | Model only: Workroom's own small agent program around a bare model, with its tools and the task's tool servers. `workroom chat-agent` runs it in the sandbox ([below](#accounts-on-a-model-server)) |
+| `crates/office` | Makes a Word document from Markdown and an Excel workbook from rows of cells, with the results of its formulas. It reads no file and uses no network ([files.md](files.md#making-a-word-document-or-an-excel-workbook)) |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
