@@ -44,9 +44,9 @@ def team_project(base, others):
     def shares(agent):
         return [(s["at"], s["by"]) for s in h.ok("GET", f"/api/tasks/{chats[agent]}/shares")["shares"]]
 
-    at = shares("alpha")[0][0]
+    at, own = "/opt/ref/project", ("/opt/ref/project", "room")
     said = ask(f"cat {at}/brief.md\nbash echo mine > {at}/brief.md\nargv")
-    check(made["room"]["project"] == {"id": spring, "name": "Spring launch"} and shares("alpha") == shares("beta") == [(at, "room")]
+    check(made["room"]["project"] == {"id": spring, "name": "Spring launch"} and shares("alpha") == shares("beta") == [own]
           and all("the brief of Spring launch" in said[a] and "the project “Spring launch”, which this team chat is about" in said[a] for a in chats)
           and (base / "Spring launch/brief.md").read_text() == "the brief of Spring launch\n",
           "every agent of a team chat about a project reads its folder at once, at one place, is told so, and cannot write there", json.dumps([made["room"], shares("beta"), said])[-1500:])
@@ -54,19 +54,32 @@ def team_project(base, others):
     # Another project, and none: the folder of the one before is not shown any more, and what the person shared stays.
     h.ok("POST", "/api/shares", {"task_id": chats["beta"], "folder": str(notes)})
     now = h.ok("POST", f"/api/rooms/{rid}/project", {"project": autumn})
-    other = shares("alpha")[0][0]
-    said = ask(f"@alpha\ncat {at}/brief.md\ncat {other}/brief.md")
+    said = ask(f"@alpha\ncat {at}/brief.md")
     none = h.ok("POST", f"/api/rooms/{rid}/project", {"project": None})
     left = [shares("alpha"), shares("beta")]
     told = [e["detail"]["name"] for e in h.entries("room.project")]
-    check(now["room"]["project"]["id"] == autumn and "could not read" in said["alpha"] and "the brief of Autumn launch" in said["alpha"]
+    check(now["room"]["project"]["id"] == autumn and "the brief of Spring" not in said["alpha"] and "the brief of Autumn launch" in said["alpha"]
           and none["room"]["project"] is None and left == [[], [("/opt/ref/price-list", "person")]] and told == ["Autumn launch", "no project"],
           "another project takes the place of the first, none leaves only what the person shared, and the record says each", json.dumps([now["room"], said, left, told])[:900])
     said = ask("@alpha\nargv")
     check("no project to read" in said["alpha"], "with no project the agents are told there is none", said["alpha"][-600:])
 
-    # A project of another organization, a number that is none, and a folder nobody may share: refused, nothing made.
+    # Archived, or moved to another organization, it is shown no more, and is again once it is back.
     h.ok("POST", "/api/orgs", {"name": "Studio"})
+    h.ok("POST", f"/api/rooms/{rid}/project", {"project": spring})
+    stands = lambda: (h.ok("GET", f"/api/rooms/{rid}")["room"]["project"], own in shares("alpha"), own in shares("beta"))
+    seen = [stands()]
+    for path, there, back in ((f"/api/projects/{spring}/archive", {"archived": True}, {"archived": False}),
+                              (f"/api/projects/{spring}/settings", {"key": "org", "value": "studio"}, {"key": "org", "value": "default"})):
+        h.ok("POST", path, there); seen.append(stands())
+        if "settings" in path:
+            said = ask(f"@alpha\ncat {at}/brief.md")
+        h.ok("POST", path, back); seen.append(stands())
+    on, off = ({"id": spring, "name": "Spring launch"}, True, True), (None, False, False)
+    check(seen == [on, off, on, off, on] and "the brief of" not in said["alpha"], "a project that is archived or moved to another organization is read by nobody until it is back", json.dumps([seen, said])[:900])
+    h.ok("POST", f"/api/rooms/{rid}/project", {"project": None})
+
+    # A project of another organization, a number that is none, and a folder nobody may share: refused, nothing made.
     theirs = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "studio-site"))})["id"]
     h.ok("POST", f"/api/projects/{theirs}/settings", {"key": "org", "value": "studio"})
     rooms = len(h.ok("GET", "/api/rooms")["rooms"])
@@ -76,22 +89,23 @@ def team_project(base, others):
           and len(h.ok("GET", "/api/rooms")["rooms"]) == rooms and h.ok("GET", f"/api/rooms/{rid}")["room"]["project"] is None,
           "a project of another organization, or none at all, is refused, and nothing is made or changed", json.dumps(refused)[:700])
 
-    # An agent asks for a folder in the team chat; the person lets everyone read it, and the one that asked goes on there.
+    # An agent asks for a folder in the team chat; Beta has another of that name already. The person lets everyone read it, and the one that asked goes on there.
+    prices = base / "sales" / "price-list"; prices.mkdir(parents=True); (prices / "prices.txt").write_text("a refill is 12\n")
     want = "wr ask_for_folder " + json.dumps({"what": "the price list", "why": "for the budget"})
     ask(f"@alpha\n{want}")
     v = h.ok("GET", f"/api/rooms/{rid}")
     asks = h.ok("GET", "/api/state")["shares"]
     n = len(v["lines"])
-    wrong = h.call("POST", f"/api/rooms/{rid + 1}/shares/{asks[0]['id']}/allow", {"folder": str(notes), "all": True})
-    did = h.ok("POST", f"/api/rooms/{rid}/shares/{asks[0]['id']}/allow", {"folder": str(notes), "all": True})
+    wrong = h.call("POST", f"/api/rooms/{rid + 1}/shares/{asks[0]['id']}/allow", {"folder": str(prices), "all": True})
+    did = h.ok("POST", f"/api/rooms/{rid}/shares/{asks[0]['id']}/allow", {"folder": str(prices), "all": True})
     lines = until(lambda: over(n), "the round after the answer", 60)[0]["lines"][n:]
     check([a["asks_folder"] for a in v["agents"]] == [True, False] and asks[0]["room"] == str(rid) and wrong[0] == 404 and did["told"] is True and did["left_out"] == []
-          and lines[0]["who"] == "person" and did["at"] in lines[0]["text"] and [l["agent"] for l in lines if l["who"] == "agent"] == ["alpha"]
-          and shares("alpha") == [("/opt/ref/price-list", "agent")] and len(shares("beta")) == 1
+          and lines[0]["who"] == "person" and "with everyone here, read-only" in lines[0]["text"] and "/opt/ref" not in lines[0]["text"] and [l["agent"] for l in lines if l["who"] == "agent"] == ["alpha"]
+          and shares("alpha") == [("/opt/ref/price-list", "agent")] and shares("beta") == [("/opt/ref/price-list", "person"), ("/opt/ref/price-list-2", "person")]
           and not any(a["asks_folder"] for a in h.ok("GET", f"/api/rooms/{rid}")["agents"]),
           "one answer lets the whole team read a folder one of them asked for, and that one goes on in the team chat", json.dumps([asks, wrong, did, lines])[:1500])
-    said = ask("cat /opt/ref/price-list/prices.txt")
-    check(all("a candle is 24" in said[a] for a in chats), "each of them reads it", str(said))
+    said = [ask("@alpha\ncat /opt/ref/price-list/prices.txt")["alpha"], ask("@beta\ncat /opt/ref/price-list-2/prices.txt")["beta"]]
+    check(all("a refill is 12" in x for x in said), "each of them reads it", str(said))
 
     # Only the one that asked, in its own chat: it goes on in that, and the others see nothing.
     more = base / "photos"; more.mkdir(); (more / "list.txt").write_text("three photos\n")

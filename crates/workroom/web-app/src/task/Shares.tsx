@@ -18,7 +18,8 @@ import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
 import { toast } from "../lib/toast";
-import { CardButton, Fold, FromTask, WaitCard } from "./WaitCard";
+import { Markdown } from "../lib/Markdown";
+import { CardButton, Fold, FromTask, MD_IN_CARD, WaitCard } from "./WaitCard";
 
 export const shareAsksOf = (st: any): any[] => st?.shares ?? [];
 
@@ -67,7 +68,8 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
     setBusy(true); setWhy("");
     try {
       const r: any = await (team ? api("POST", `/api/rooms/${s.room}/shares/${s.id}/allow`, { folder, all: scope === "team" }) : api("POST", `/api/shares/${s.id}/allow`, { folder, for: scope }));
-      toast(r.told === true ? `Shared at ${r.at}, read-only. The agent goes on with it now.` : `Shared at ${r.at}, read-only.${typeof r.told === "string" ? ` The agent was not told: ${r.told}` : ""}${r.left_out?.length ? ` Not shared with ${r.left_out.join("; ")}` : ""}`);
+      const not = r.left_out?.length ? ` Not shared with ${r.left_out.join("; ")}.` : "";
+      toast((r.told === true ? `Shared at ${r.at}, read-only. The agent goes on with it now.` : `Shared at ${r.at}, read-only.${typeof r.told === "string" ? ` The agent was not told: ${r.told}` : ""}`) + not);
       again();
     } catch (e) { setWhy((e as Error).message); }
     setBusy(false);
@@ -86,7 +88,7 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
         {chat ? null : <CardButton className="share-allow-project" disabled={busy || !folder.trim()} onClick={() => void allow("project")}>Allow for the whole project</CardButton>}
         <CardButton quiet className="share-decline" disabled={busy} onClick={() => void decline()}>Not now</CardButton>
       </>}>
-      {s.why ? <Fold><div className="msg-text whitespace-pre-wrap text-sm leading-5 text-muted-foreground wrap-anywhere">{s.why}</div></Fold> : null}
+      {s.why ? <Fold><Markdown answered className={MD_IN_CARD} text={s.why} /></Fold> : null}
       {s.guess ? <div className="text-xs text-muted-foreground wrap-anywhere">{`It thinks it is at ${s.guess}.`}</div> : null}
       <FolderField id={`share-${s.id}`} value={folder} set={(v) => { setFolder(v); setWhy(""); }} st={st} skip={s.project_id} />
       <div className="text-pretty text-xs text-muted-foreground">The agent sees everything in the folder, read-only, at /opt/ref/… from its next turn, and cannot change anything in it. Its sign-ins and private folders such as ~/.ssh are never shared.</div>
@@ -127,7 +129,8 @@ export function SharedFolders({ id, taskId, projectId, st }: { id: string; taskI
         <div key={s.id} className="row shared-row" data-share={s.id} data-scope={s.scope}>
           <span className="mono grow truncate" title={s.folder}>{s.at}</span>
           <span className="dim small truncate" title={s.folder}>{`${s.what ? `${s.what} · ` : ""}${s.folder}${taskId && s.scope === "project" ? " · every task" : ""}${s.there ? "" : " · gone"}`}</span>
-          <button className="share-remove" type="button" onClick={() => void remove(s)}>Stop sharing</button>
+          {/* The project its team chat is about: shown to all of the team, and changed there. */}
+          {s.by === "room" ? null : <button className="share-remove" type="button" onClick={() => void remove(s)}>Stop sharing</button>}
         </div>
       )) : <div className="dim small">{q.isPending ? "…" : taskId ? "None yet. Its agent can ask for one, or share one here." : "No folders are shared with every task of this project."}</div>}
       {adding ? (

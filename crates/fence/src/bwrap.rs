@@ -143,6 +143,35 @@ until socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null && socat -u OPEN:/d
 done\n\
 exec \"$@\"\n";
 
+/// Put before the last line of either wrapper when the request asks for it ([`Spec::say_bridge`]): before the command
+/// begins, the script says on the relay socket which processes the bridge is, and waits for a yes. The proxy there
+/// learns so which process the command is, and lets nothing else of the fence have a tunnel
+/// (`crates/proxy/src/opener.rs`). Without a yes the command is not run.
+const SAY_BRIDGE: &str = "said=$(printf 'WORKROOM-BRIDGE %s %s\\r\\n\\r\\n' \"$bridge\" \"${second:-0}\" | \
+socat -t 10 - UNIX-CONNECT:/run/workroom/relay.sock 2>/dev/null)\n\
+case \"$said\" in\n\
+  'HTTP/1.1 200 '*) ;;\n\
+  *)\n\
+    echo \"workroom-fence: the agent program was not started: Workroom could not tell its processes apart, so it could not hold its network to it alone (${said##*workroom: })\" >&2\n\
+    kill \"$bridge\" ${second:+\"$second\"} 2>/dev/null\n\
+    exit 70 ;;\n\
+esac\n";
+
+/// The script a fenced command is wrapped in when the bridge is on.
+fn bridge_wrapper(second_port: bool, say: bool) -> String {
+    let wrapper = if second_port {
+        SOCAT_WRAPPER_WORKROOM
+    } else {
+        SOCAT_WRAPPER
+    };
+    if !say {
+        return wrapper.to_string();
+    }
+    let start = "exec \"$@\"\n";
+    let before = wrapper.strip_suffix(start).unwrap_or(wrapper);
+    format!("{before}{SAY_BRIDGE}{start}")
+}
+
 /// Why a fence could not be described or started.
 #[derive(Debug)]
 pub enum Error {
@@ -640,6 +669,9 @@ pub struct Spec {
     /// With the bridge, listen on its second port too ([`SANDBOX_WORKROOM_URL`]), for Workroom's own tools. Only a
     /// session that has them asks: the port is then taken inside the fence. Needs the bridge.
     pub workroom_port: bool,
+    /// Before the command begins, say on the relay socket which processes the bridge is, so that the proxy there can
+    /// give tunnels to the command's own process alone. The command does not run without its yes. Needs the bridge.
+    pub say_bridge: bool,
     /// Leave `--disable-userns` out: the fenced program may make user namespaces, and so sandboxes, of its own. Only
     /// for a project's check whose person asked for it, and refused together with a relay; an agent's own fence never
     /// has it.
@@ -776,6 +808,9 @@ impl Spec {
         }
         if self.workroom_port {
             add(&["--workroom-port".as_ref()]);
+        }
+        if self.say_bridge {
+            add(&["--say-bridge".as_ref()]);
         }
         if self.nested {
             add(&["--nested".as_ref()]);
@@ -1111,6 +1146,9 @@ pub fn build_argv(
     if spec.socat_bridge && spec.relay.is_none() {
         return refused("the socat bridge needs a relay socket".to_string());
     }
+    if spec.say_bridge && !spec.socat_bridge {
+        return refused("saying who the bridge is needs the bridge".to_string());
+    }
     if spec.workroom_port && !spec.socat_bridge {
         return refused("the bridge's second port needs the bridge".to_string());
     }
@@ -1360,12 +1398,8 @@ pub fn build_argv(
     }
 
     if spec.socat_bridge {
-        let wrapper = if spec.workroom_port {
-            SOCAT_WRAPPER_WORKROOM
-        } else {
-            SOCAT_WRAPPER
-        };
-        push(&mut argv, &["/bin/sh", "-c", wrapper, "_"]);
+        let wrapper = bridge_wrapper(spec.workroom_port, spec.say_bridge);
+        push(&mut argv, &["/bin/sh", "-c", &wrapper, "_"]);
     }
     argv.extend(cmd.iter().cloned());
     Ok(argv)
@@ -1492,6 +1526,28 @@ mod tests {
         let (code, err, ran) = wrapper_with_socat(SOCAT_WRAPPER_WORKROOM, "bridge-up", fake);
         assert_eq!(code, Some(0), "{err}");
         assert!(ran, "the command runs once its bridge answers");
+    }
+
+    #[test]
+    fn a_command_does_not_run_until_the_proxy_knows_the_bridge() {
+        let fake = |answer: &str| {
+            format!(
+                "case \"$1\" in -u) exit 0 ;; -t) cat >/dev/null; printf '{answer}' ;; *) exec sleep 3 ;; esac"
+            )
+        };
+        for (second, name) in [(false, "bridge-said"), (true, "bridge-said-2")] {
+            let wrapper = bridge_wrapper(second, true);
+            let yes = fake("HTTP/1.1 200 OK\\r\\n\\r\\n");
+            let (code, err, ran) = wrapper_with_socat(&wrapper, name, &yes);
+            assert_eq!((code, ran), (Some(0), true), "{err}");
+            // Refused with a reason, and no answer at all.
+            let refused = "HTTP/1.1 403 Forbidden\\r\\n\\r\\nworkroom: refused: why not\\n";
+            for (answer, why) in [(refused, "why not"), ("", "not started")] {
+                let (code, err, ran) = wrapper_with_socat(&wrapper, name, &fake(answer));
+                assert_eq!((code, ran), (Some(70), false), "{err}");
+                assert!(err.contains(why), "{err}");
+            }
+        }
     }
 
     fn scratch(name: &str) -> PathBuf {

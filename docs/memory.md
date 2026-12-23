@@ -41,7 +41,9 @@ only its own project's. The memory is not a setting, so "Before you start" does 
 ## On the page
 
 The project's page (its name in the side column) has **Memory**: each file with what it says it is and when it
-changed. Open one to read it whole, change it and save, or take it away; **Add a note** writes one of your own.
+changed. Open one to read it whole, formatted: the names and values it begins with as a list, and a link to another
+note opens that note. **Edit** changes its text, **See it formatted** shows how it will read, and it can be taken away;
+**Add a note** writes one of your own.
 
 ## The API
 

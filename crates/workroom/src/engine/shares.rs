@@ -35,6 +35,11 @@ const MAX_PER_TURN: i64 = 3;
 const MAX_OPEN: i64 = 5;
 /// How many shares one task may have in all (its own and its project's).
 const MAX_SHARES: usize = 20;
+/// The most folders one agent is shown: those, and the project its team chat is about.
+const MAX_SHOWN: usize = MAX_SHARES + 1;
+/// The name of that project's folder below [`SHARE_ROOT`], the same for each agent of the team chat, and who shared it.
+const TEAMS_PROJECT: &str = "project";
+const BY_ROOM: &str = "room";
 
 /// What the server's instructions say of the tool.
 pub(super) const SHARE_INSTRUCTIONS: &str = "ask_for_folder asks the person to let you read a folder or repository \
@@ -266,19 +271,18 @@ impl Engine {
     /// A name for a new share of `project_id` that no share of the project has; of a quick chat's, no other share of the
     /// chat: the others are not shown in it.
     fn free_name(&self, project_id: i64, task_id: i64, folder: &str) -> R<String> {
-        let alone = if self.is_chats_project(project_id) {
-            task_id
+        let shown = if self.is_chats_project(project_id) {
+            self.task_shares_rows(project_id, task_id)?
         } else {
-            0
-        };
-        let mut taken: Vec<String> = self
-            .db(|c| {
+            self.db(|c| {
                 db::rows(
                     c,
-                    "SELECT name FROM shares WHERE project_id = ?1 AND state = 'allowed' AND (?2 = 0 OR task_id = ?2)",
-                    params![project_id, alone],
+                    "SELECT name FROM shares WHERE project_id = ?1 AND state = 'allowed'",
+                    params![project_id],
                 )
             })?
+        };
+        let mut taken: Vec<String> = shown
             .iter()
             .filter_map(|r| r["name"].as_str().map(str::to_string))
             .collect();
@@ -440,23 +444,17 @@ impl Engine {
         if self.is_shared(project_id, task_id, &folder)? {
             return Err(no(409, format!("{folder} is shared here already")));
         }
-        let (id, at) = self.new_share(project_id, task_id, &folder, &what, "person")?;
+        let (id, at) = self.new_share(project_id, task_id, &folder, &what)?;
         Ok(json!({"ok": true, "share": id, "at": at}))
     }
 
-    /// Share a folder with one quick chat for its team chat (`room_project.rs`); one it reads already stays as it is.
-    /// `by` is who shared it: the person, or the team chat they said it to.
-    pub(super) fn share_with_chat(
-        &self,
-        task_id: i64,
-        folder: &str,
-        what: &str,
-        by: &str,
-    ) -> R<()> {
+    /// Share a folder the person allowed for a whole team chat with one of its chats (`room_project.rs`); one that was
+    /// shared with it already stays as it is.
+    pub(super) fn share_with_chat(&self, task_id: i64, folder: &str, what: &str) -> R<()> {
         let project_id = self.task(task_id)?.project_id;
         let folder = self.shareable(project_id, folder)?;
         if !self.is_shared(project_id, task_id, &folder)? {
-            self.new_share(project_id, task_id, &folder, what, by)?;
+            self.new_share(project_id, task_id, &folder, what)?;
         }
         Ok(())
     }
@@ -465,7 +463,7 @@ impl Engine {
         Ok(self
             .task_shares_rows(project_id, task_id)?
             .iter()
-            .any(|r| r["folder"] == folder))
+            .any(|r| r["folder"] == folder && r["by"] != BY_ROOM))
     }
 
     /// Keep a new share of a checked folder: with one task, or with every task of the project where `task_id` is 0.
@@ -476,11 +474,11 @@ impl Engine {
         task_id: i64,
         folder: &str,
         what: &str,
-        by: &str,
     ) -> R<(i64, String)> {
         let scope = if task_id != 0 { "task" } else { "project" };
         let mine = self.task_shares_rows(project_id, task_id)?;
-        if task_id != 0 && mine.len() >= MAX_SHARES {
+        let mine = mine.iter().filter(|r| r["by"] != BY_ROOM).count();
+        if task_id != 0 && mine >= MAX_SHARES {
             return Err(no(
                 409,
                 format!("a task has at most {MAX_SHARES} shared folders"),
@@ -491,8 +489,8 @@ impl Engine {
             db::insert(
                 c,
                 "INSERT INTO shares (project_id, task_id, scope, folder, name, what, state, by, ts, decided_ts) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'allowed', ?7, ?8, ?8)",
-                params![project_id, task_id, scope, folder, name, what, by, now()],
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'allowed', 'person', ?7, ?7)",
+                params![project_id, task_id, scope, folder, name, what, now()],
             )
         })?;
         let at = format!("{SHARE_ROOT}/{name}");
@@ -549,10 +547,32 @@ impl Engine {
         Ok(json!({"ok": true}))
     }
 
-    /// The shares a task of `project_id` has (`task_id`, or 0 for the project's alone): every share of the project,
-    /// and the task's own.
+    /// The project the team chat of this task's agent is about, while its agents may read it ([`Self::room_reads`]).
+    pub(super) fn project_of_team(&self, task_id: i64) -> Option<rows::Project> {
+        let id: i64 = self.task(task_id).ok()?.room.parse().ok()?;
+        let room = self
+            .db(|c| {
+                let sql = "SELECT org, project FROM rooms WHERE id = ?1";
+                db::one(c, sql, params![id])
+            })
+            .ok()??;
+        self.room_reads(&room)
+    }
+
+    /// The project a team chat is about, while it is one of the same organization that is not archived: moved or put
+    /// away, its folder is shown to none of the team chat's agents, until it is back.
+    pub(super) fn room_reads(&self, room: &Value) -> Option<rows::Project> {
+        let id = room["project"].as_i64().filter(|p| *p != 0)?;
+        let project = self.project(id).ok()?;
+        let here = self.agents().org_of(project.folder()) == room["org"].as_str()?;
+        (here && project.archived_ts == 0).then_some(project)
+    }
+
+    /// The shares a task of `project_id` has (`task_id`, or 0 for the project's alone): the folder of the project its
+    /// team chat is about, every share of the project, and the task's own. The first is kept nowhere but in the team
+    /// chat's row, so it is shown exactly while the team chat is about that project.
     fn task_shares_rows(&self, project_id: i64, task_id: i64) -> R<Vec<Value>> {
-        self.db(|c| {
+        let kept = self.db(|c| {
             db::rows(
                 c,
                 "SELECT id, project_id, task_id, scope, folder, name, what, by, ts, decided_ts FROM shares \
@@ -560,7 +580,18 @@ impl Engine {
                  ORDER BY id",
                 params![project_id, task_id],
             )
-        })
+        })?;
+        let team = self.project_of_team(task_id).map(|p| {
+            let names: Vec<String> = kept
+                .iter()
+                .filter_map(|r| r["name"].as_str().map(str::to_string))
+                .collect();
+            let project = clip(&p.name.replace(char::is_control, " "), 80);
+            json!({"id": 0, "project_id": project_id, "task_id": task_id, "scope": "task", "folder": p.folder(),
+                "name": unique(TEAMS_PROJECT, &names), "by": BY_ROOM, "ts": 0, "decided_ts": 0,
+                "what": format!("the folder of the project \u{201c}{project}\u{201d}, which this team chat is about")})
+        });
+        Ok(team.into_iter().chain(kept).collect())
     }
 
     /// The folders a task is shown, with where, for its details.
@@ -595,7 +626,7 @@ impl Engine {
             .task_shares_rows(task.project_id, task_id)
             .unwrap_or_default();
         let mut out = Vec::new();
-        for r in rows.iter().take(MAX_SHARES) {
+        for r in rows.iter().take(MAX_SHOWN) {
             let folder = r["folder"].as_str().unwrap_or("");
             let name = r["name"].as_str().unwrap_or("");
             if name.is_empty() || name_of(name) != name {
@@ -644,7 +675,7 @@ impl Engine {
         }
         let lines: Vec<String> = rows
             .iter()
-            .take(MAX_SHARES)
+            .take(MAX_SHOWN)
             .map(|r| {
                 let what = r["what"].as_str().unwrap_or("").trim();
                 format!(

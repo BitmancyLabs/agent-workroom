@@ -8,6 +8,7 @@
 //!   service. An answer of any kind, a refusal too, is never asked for again.
 //! - SearXNG is the person's own server, at the address they typed (`web.searxng`), asked for its JSON, once.
 
+use crate::settings::web_search::Service;
 use proxy::{Web, WebAddress, WebAnswer, WebAsk, WEB_TIME};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -55,35 +56,6 @@ impl From<String> for Failed {
             ..Failed::default()
         }
     }
-}
-
-/// Where searches go.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Service {
-    Exa,
-    Parallel,
-    /// The person's own server, at this address.
-    Searxng(WebAddress),
-}
-
-impl Service {
-    /// The service and the place its searches go to, as the person is told: `Exa (mcp.exa.ai)`.
-    pub fn said(&self) -> String {
-        match self {
-            Service::Exa => "Exa (mcp.exa.ai)".into(),
-            Service::Parallel => "Parallel (mcp.parallel.ai)".into(),
-            Service::Searxng(at) => format!("your own SearXNG server ({})", at.authority()),
-        }
-    }
-}
-
-/// The address of the person's own SearXNG server, as they typed it. It may be on this machine or their network.
-pub fn own_address(text: &str) -> Result<WebAddress, String> {
-    let at = WebAddress::parse(text)?;
-    if at.has_query() {
-        return Err("give the server's address alone, without a ? and what follows it".into());
-    }
-    Ok(at)
 }
 
 /// Search the web for `query` with `service`: the results as text, or why there are none. When a hosted service gives no
@@ -464,21 +436,5 @@ mod tests {
         );
         assert_eq!(listed(&[], 5, ""), "No results.");
         assert_eq!(in_query("a b&c=\u{e9}"), "a%20b%26c%3D%C3%A9");
-    }
-
-    #[test]
-    fn a_persons_own_address_is_a_server_and_nothing_more() {
-        let at = own_address("http://100.64.0.4:8888/searx/").unwrap();
-        assert_eq!(
-            at.under("/search?q=x").to_string(),
-            "http://100.64.0.4:8888/searx/search?q=x"
-        );
-        assert_eq!(
-            Service::Searxng(at).said(),
-            "your own SearXNG server (100.64.0.4:8888)"
-        );
-        for bad in ["searx.local", "http://me:pw@searx.local/", "http://a/?q=1"] {
-            assert!(own_address(bad).is_err(), "{bad}");
-        }
     }
 }

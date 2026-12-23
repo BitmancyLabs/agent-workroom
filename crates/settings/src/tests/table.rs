@@ -45,6 +45,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "agent.args",
             "agent.login_file",
             "agent.egress",
+            "agent.commands_egress",
             "agent.tools",
             "agent.extra_ro",
             "rules.edits",
@@ -61,8 +62,8 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
     );
     assert_eq!(
         PROJECT_KEYS.join(", "),
-        "agent.kind, agent.program, agent.args, agent.egress, agent.tools, agent.extra_ro, rules.edits, \
-         rules.commands, rules.read_commands, rules.other_tools"
+        "agent.kind, agent.program, agent.args, agent.egress, agent.commands_egress, agent.tools, agent.extra_ro, \
+         rules.edits, rules.commands, rules.read_commands, rules.other_tools"
     );
     assert_eq!(
         FOLLOW_THE_KIND,
@@ -237,7 +238,7 @@ fn messages_reach_is_one_of_its_words_and_another_is_refused() {
 
 #[test]
 fn searches_go_to_the_service_that_is_named_and_never_to_another_in_its_place() {
-    use crate::web::Service;
+    use crate::web_search::Service;
     if std::env::var_os("WORKROOM_WEB_SEARCH").is_some()
         || std::env::var_os("WORKROOM_WEB_SEARXNG").is_some()
     {
@@ -414,11 +415,11 @@ fn readme_table() -> String {
     out
 }
 
-/// The README's table of settings is the one [`SETTINGS`] makes. `WORKROOM_WRITE_README=1 cargo test -p workroom
+/// The README's table of settings is the one [`SETTINGS`] makes. `WORKROOM_WRITE_README=1 cargo test -p settings
 /// readme_says` writes it there.
 #[test]
 fn readme_says_every_setting_as_the_table_does() {
-    const START: &str = "<!-- settings: made from SETTINGS in crates/workroom/src/settings/table.rs; WORKROOM_WRITE_README=1 cargo test -p workroom readme_says writes it -->\n";
+    const START: &str = "<!-- settings: made from SETTINGS in crates/settings/src/table.rs; WORKROOM_WRITE_README=1 cargo test -p settings readme_says writes it -->\n";
     const END: &str = "<!-- end of settings -->";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
     let text = std::fs::read_to_string(&path).unwrap();
@@ -435,7 +436,7 @@ fn readme_says_every_setting_as_the_table_does() {
     }
     assert_eq!(
         now, made,
-        "README.md's settings table is not the one SETTINGS makes: WORKROOM_WRITE_README=1 cargo test -p workroom \
+        "README.md's settings table is not the one SETTINGS makes: WORKROOM_WRITE_README=1 cargo test -p settings \
          readme_says writes it"
     );
 }

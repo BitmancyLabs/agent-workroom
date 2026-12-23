@@ -124,7 +124,30 @@ copy of your files. What it wrote comes back through one checked path, and you r
    part. Nothing is converted or opened on the host. The folder holds an ignore file of its own, so the file is in no
    commit.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
-   the list of the agent the task runs, which is also what the agent is told it can reach. An agent chosen for one task (`agent.kinds`) gets its own list, never the
+   the list of the agent the task runs, which is also what the agent is told it can reach.
+   **Only the agent program itself gets to those places** (`crates/proxy/src/opener.rs`), so that a command cannot send
+   files to somebody else's account there: the very process Workroom started, not one that runs the same file. The proxy
+   tells from outside the sandbox, by what the kernel says. Before the agent program begins, the script that starts the
+   sandbox's bridge says on the socket which processes the bridge is; nothing else runs in there yet. Each connection to a
+   listed place must then come from a process that bridge made for it, and the socket at its other end must be open in
+   the agent program and in no other process, and not be one a command would inherit. Processes are known by number and
+   start time. It is looked at when the connection is asked for and again when its first bytes are here, before any is
+   sent on. What cannot be told is refused, after at most two seconds of looking again while a program is just being
+   started. A program whose open files are closed to others, as the helper Claude Code starts each command with, ends in
+   that refusal too, unless it is in another network than the agent program and comes from something started before the
+   connection was opened. What is left open there: the agent program itself could hand such a program its connection. Places in `agent.commands_egress` (none by default), and the one place of an account on a model server of
+   your own or with an API key, are open to every program of the sandbox; Workroom's own tools (`/.workroom/`) are too.
+   A program that turns out to be only a launcher of the real one is said by name (`engine/launchers.rs`), and a turn of
+   Copilot's is refused when a file of the project would have it connect to such a place (`engine/own_lists.rs`).
+   What this does not hold: it says which program connects, not who had it connect. A command that gets the agent program
+   to make a request (a server it runs on `localhost`; the debugger a Node program opens at the signal SIGUSR1, as Copilot
+   CLI does; its memory, where `kernel.yama.ptrace_scope` is 0) is not seen, nor is your own sign-in used in a public
+   place. [agents.md](agents.md#who-gets-to-the-network) has the whole list. Tests hold it:
+   `crates/fence/tests/opener.rs` in the real sandbox (a connection handed on or inherited, the relay's socket used
+   straight, a second copy of the program, a command that hides itself in a network of its own, many at once, a program
+   that ends before its first byte; the same tries get out where the place is open, so the tests see a leak) and
+   `crates/workroom/tests/flow_own_login.py` with whole turns.
+   An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
    (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address
    written in the list reaches those, and `localhost` (or a name under it) reaches loopback alone. A list that names
@@ -491,17 +514,19 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)) |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
+| `crates/basics` | Small helpers most of it uses: what a name may be, where the data folder and its files are, lists and long texts in a sentence, files written whole or not at all |
+| `crates/settings` | The settings: what the file and the environment say, every check of it, and writing it back. A budget and the web search service are here as the file says them; counting and searching are the program's |
 | `crates/chat-agent` | Model only: Workroom's own small agent program around a bare model, with its tools and the task's tool servers. `workroom chat-agent` runs it in the sandbox ([below](#accounts-on-a-model-server)) |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
 
 Inside `crates/workroom` the modules depend on one another one way, so that a change in one does not break another that
-it never names. At the bottom are parts that need nothing of Workroom's: `names.rs`, `words.rs`, `clock.rs`,
-`paths.rs`, `fsutil.rs`, `budget_table.rs`. The settings file (`settings/`) stands on those; the files beside it
-(`orgs.rs`, `workflows/`, `agent_files.rs`) on the settings; the engine on all of them; the page's server (`api/`) on
-the engine. A command such as `workroom config` is a file of its own (`config_cli.rs`), apart from
-the module whose data it shows.
+it never names. At the bottom are crates of their own, which cannot name the program at all: `crates/basics` and, on it,
+`crates/settings`. The program reads them as `crate::paths` or `crate::settings`, like modules of its own. The files
+beside the settings file (`orgs.rs`, `workflows/`, `agent_files.rs`) stand on the settings; the engine on all of them;
+the page's server (`api/`) on the engine. A command such as `workroom config` is a file of its own (`config_cli.rs`),
+apart from the module whose data it shows.
 `tests/checks/test_module_loops.py` refuses any loop.
 
 Where a project's work is (its folder, its base branch, the history Workroom keeps for a plain folder) is known in one
@@ -1049,7 +1074,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   settings leaves that agent out. What a tool runs or reaches is written where the machine's settings are, and
   "Before you start" names each tool and asks again when one is added or changed.
 - **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
-  files, and no network but the task's list. Its one file is shown read-only when the sandbox does not show it
+  files, and no network but the places opened to commands and tool programs (`agent.commands_egress`): the task's list is
+  for the agent program itself (step 4 above). Its one file is shown read-only when the sandbox does not show it
   already (`/usr/local/bin` included, over which the sandbox puts a folder of its own), and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
   sandbox could not run (a name on PATH that links out of what the sandbox shows, a script whose runner it does not
   show) is refused when the task starts, as the agent program is.
@@ -1060,7 +1086,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   (`Proxy::allow_also`) only once the program has said at `initialize` that it takes remote servers, before any
   prompt is sent; a program that does not is not given the tool and is refused its place. Only the places the sandbox
   was made with are opened: a tool whose address changed in the settings since ends the turn, and its new place
-  waits for the next sandbox. A tool's address that is
+  waits for the next sandbox. The place is for the agent program itself, not for its commands or its tools that are
+  programs, for every account, one on a model server of your own too. A tool's address that is
   this page is refused, as a model server's is.
 - **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
   is written or recorded. The proxy still adds nothing.
@@ -1071,8 +1098,9 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   included while that is shown, and answers the agent: the wall keeps Claude Code's own tools from the sign-in, and
   its hook looks at an MCP tool's input as at any other, but a server is not held by rules on paths. The check for
   keys goes by shape. An ACP agent's own lists of MCP servers in the work copy are not kept out: ACP cannot say
-  "no other", so what a repository brings to those programs runs inside the same sandbox, with the same network
-  list. A test in `crates/workroom/tests/flow_mcp_tools.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
+  "no other", so a program a repository brings to them runs inside the same sandbox and reaches what a command does. An
+  address it brings is reached by the agent program itself: Copilot's files are looked at for that (step 4 above),
+  another program's are not. A test in `crates/workroom/tests/flow_mcp_tools.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
   is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
   program does not see a file of the host.
 

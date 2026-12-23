@@ -244,7 +244,7 @@ page password.
 `workroom config set KEY VALUE` writes `~/.config/workroom/config.toml`; `workroom config list` shows every setting and
 where it comes from. An environment variable of the same meaning wins over the file, and a flag wins over both.
 
-<!-- settings: made from SETTINGS in crates/workroom/src/settings/table.rs; WORKROOM_WRITE_README=1 cargo test -p workroom readme_says writes it -->
+<!-- settings: made from SETTINGS in crates/settings/src/table.rs; WORKROOM_WRITE_README=1 cargo test -p settings readme_says writes it -->
 
 | Setting | Variable | What it is | A project may set it |
 |---|---|---|---|
@@ -263,6 +263,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `agent.args` | `WORKROOM_AGENT_ARGS` | For an ACP agent, the words that start its ACP mode, split at spaces (default: the kind's, such as `acp`) | yes |
 | `agent.login_file` | `WORKROOM_AGENT_LOGIN_FILE` | Its sign-in file, or `none` (default: the kind's, such as ~/.claude/.credentials.json, when it is there) | |
 | `agent.egress` | `WORKROOM_AGENT_EGRESS` | The places an agent may reach, host:port,... (default: the kind's, api.anthropic.com:443 for claude; empty: none) | yes |
+| `agent.commands_egress` | `WORKROOM_AGENT_COMMANDS_EGRESS` | The places the commands an agent runs, and tools that are programs, may reach too, host:port,... (default none: only the agent program itself connects anywhere). Whatever they can read can be sent there, to any account of that place. Claude Code's own commands still connect nowhere; an account on a model server of your own is not changed | yes |
 | `agent.tools` | `WORKROOM_AGENT_TOOLS` | Folders with tools every agent may use, DIR:DIR..., shown read-only | yes |
 | `agent.extra_ro` | `WORKROOM_AGENT_EXTRA_RO` | More read-only binds, SRC=DST,... | yes |
 | `agent.fallback` | `WORKROOM_AGENT_FALLBACK` | Accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas. With none, or one alone, an item waits for the reset (default none) | |

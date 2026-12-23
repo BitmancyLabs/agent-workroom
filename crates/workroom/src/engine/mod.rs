@@ -39,7 +39,7 @@ use crate::recorder::{Entry, Recorder, Waits};
 use crate::rows;
 use crate::task_state::TaskState;
 pub use crate::words::{clip, clip_ends};
-use agent::entry::{self, AgentEntry};
+use agent::entry::{self, AgentEntry, ToldNetwork};
 use agent::guards::{has_token, names_sign_in, redact, say_where, tokens_in_file};
 use agent::kinds::{AgentKind, Protocol};
 use agent::rules::{self, Decision};
@@ -83,6 +83,7 @@ mod instructions;
 mod intake;
 mod kept;
 mod lapses;
+mod launchers;
 mod lead_choices;
 mod leads;
 mod levels;
@@ -101,6 +102,7 @@ mod office;
 mod org_examples;
 mod org_files;
 mod orgs;
+mod own_lists;
 mod packages;
 mod parts;
 mod per_turn;
@@ -223,19 +225,39 @@ pub(in crate::engine) fn for_folder(note: &str, kept: bool) -> String {
 /// Where the notes above say what the sandbox's network reaches: [`network_note`] of the agent's own list.
 const NETWORK_MARK: &str = "{network}";
 
-/// What the agent is told of the network, from the very list its sandbox is given (`AgentEntry::told_reaches`): a
+/// What the agent is told of the network, from the very list its sandbox is given (`AgentEntry::told_network`): a
 /// sentence that said "closed except for your model" while the list held GitHub made an agent tell the person it
 /// could not reach what it could.
-pub(in crate::engine) fn network_note(reaches: &[String]) -> String {
-    if reaches.is_empty() {
-        "The network is closed: no place outside the sandbox can be reached, by you or by a command you run.".to_string()
-    } else {
-        format!(
-            "The network is closed except for these places, which you can reach: {}. Nothing else can be reached; \
-             a place on this list can be, so try it before you say it cannot.",
-            reaches.join(", ")
-        )
+pub(in crate::engine) fn network_note(told: &ToldNetwork) -> String {
+    if told.reaches.is_empty() {
+        return "The network is closed: no place outside the sandbox can be reached, by you or by a command you run."
+            .to_string();
     }
+    let mut note = format!(
+        "The network is closed except for these places, which you can reach: {}. Nothing else can be reached; \
+         a place on this list can be, so try it before you say it cannot.",
+        told.reaches.join(", ")
+    );
+    if !told.alone.is_empty() {
+        let opened = told.opened.join(", ");
+        note.push_str(" That is for you yourself, the program Workroom started: ");
+        note.push_str(&match (told.opened.is_empty(), told.commands_closed) {
+            (true, _) => {
+                "a command you run, or a tool that is a program, reaches none of them".to_string()
+            }
+            (false, false) => {
+                format!("a command you run, or a tool that is a program, reaches only {opened}")
+            }
+            (false, true) => format!(
+                "a command you run reaches none of them, and a tool that is a program only {opened}"
+            ),
+        });
+        note.push_str(
+            ", and is refused elsewhere. When the work needs such a program to reach a place, say so to the person: \
+             the setting agent.commands_egress opens one to them.",
+        );
+    }
+    note
 }
 
 /// Where [`AUTHOR_NOTE_ACP`] says how the agent gets a decision from the person.
@@ -258,10 +280,10 @@ pub(in crate::engine) fn with_decide(note: &str, asks: bool) -> String {
 /// with (`web.rs`): the network is closed to its commands all the same.
 pub(in crate::engine) fn with_network(
     note: &str,
-    reaches: &[String],
+    told: &ToldNetwork,
     web: Option<&web::WebTools>,
 ) -> String {
-    let mut network = network_note(reaches);
+    let mut network = network_note(told);
     if let Some(web) = web {
         network.push(' ');
         network.push_str(&web.note());
@@ -644,6 +666,8 @@ enum Pending {
 pub struct Live {
     fence: Mutex<Session>,
     egress: Option<Proxy>,
+    /// The agent program it was made for, for what is said when that is only a launcher (`launchers.rs`).
+    started: launchers::Started,
     turn: Mutex<Option<TurnHandle>>,
     /// A person asked to stop the turn that is running or starting. The turn's thread reads it around the start
     /// of the program, so a stop that comes before the program exists still ends it.
@@ -671,6 +695,9 @@ pub struct Live {
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
     /// since is made anew before the next turn.
     handed_from: Mutex<String>,
+    /// The next turn gets a new sandbox: this one's work copy holds a file a turn was refused for (`own_lists.rs`),
+    /// which the person puts right in the task's worktree.
+    remake: AtomicBool,
     /// The program kept ready after the last turn, held still (`warm.rs`); none when programs are not kept.
     warm: Mutex<Option<warm::Kept>>,
     /// The project's setup ran on this sandbox's work copy and ended with 0, or the project has none (`setup.rs`):

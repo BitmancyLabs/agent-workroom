@@ -29,7 +29,7 @@ by typing a path (`~` is your home folder), picking one of your projects, or Bro
 - **Not now**: nothing is shared. The agent is not told by itself; say why in a message if you like.
 
 Allowed, the folder is shown read-only at `/opt/ref/NAME` (NAME from the folder's own name, made unique in the
-project) from the agent's next turn. Workroom then sends the task a message, as yours, that says where it is: at once
+project, or in the quick chat) from the agent's next turn. Workroom then sends the task a message, as yours, that says where it is: at once
 when the agent is idle, after its turn when it is working, never to a task that has ended. Over the API:
 `POST /api/shares/ID/allow` with `{"folder": "/path", "for": "task"}` (`"tell": false` sends no message) and
 `POST /api/shares/ID/decline`.

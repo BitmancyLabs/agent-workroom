@@ -65,7 +65,7 @@ export function ProposalCard({ p, st }: { p: any; st: any }) {
       </>}>
       {p.goal ? <div className="proposal-goal text-xs text-muted-foreground wrap-anywhere">{`Asks the goal “${p.goal}”${p.wait === "1" ? ", and waits for its answer" : ""}. Started, it is a task of that goal; its answer goes back to the agent that asked.`}</div> : null}
       {chosenWords(p.chosen) ? <div className="proposal-chosen text-xs text-muted-foreground wrap-anywhere">{chosenWords(p.chosen)}</div> : null}
-      <Fold><Markdown className={MD_IN_CARD} text={p.prompt} /></Fold>
+      <Fold><Markdown answered className={MD_IN_CARD} text={p.prompt} /></Fold>
     </WaitCard>
   );
 }

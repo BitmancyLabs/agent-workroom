@@ -506,7 +506,7 @@ function NewRoomDialog({ open, onClose }: { open: boolean; onClose: () => void }
       <Field id="team-name" label="Name" optional>
         {(p) => <TextInput {...p} value={name} maxLength={120} autoComplete="off" placeholder="e.g. Launch plan" onChange={(e) => setName(e.target.value)} />}
       </Field>
-      <Field label="Project" optional hint={READS}>{() => <ProjectChoice id="team-about" org={org} value={project} onChange={(v) => { setProject(v); setWhy(""); }} />}</Field>
+      <Field label="Project" optional hint={READS}>{(p) => <div role="group" aria-label="Project" aria-describedby={p["aria-describedby"]}><ProjectChoice id="team-about" org={org} value={project} onChange={(v) => { setProject(v); setWhy(""); }} /></div>}</Field>
       <Refusal id="team-why" text={why} />
     </FormDialog>
   );

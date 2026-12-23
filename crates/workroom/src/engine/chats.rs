@@ -98,7 +98,7 @@ impl Engine {
         if let Some(note) = self.lead_note(task_id) {
             format!("\n\n{note}")
         } else if self.in_a_team(task_id) {
-            let about = if self.reads_a_project(task_id) {
+            let about = if self.project_of_team(task_id).is_some() {
                 ROOM_PROJECT
             } else {
                 ROOM_ALONE

@@ -630,8 +630,8 @@ impl Engine {
             // The agent the step it is in put on it, whose file says what it runs as: the task cannot be moved then.
             "step_agent": step_agent,
             // What a command the agent runs reaches: Claude Code's own command sandbox, switched on by the wall,
-            // takes the network from its commands (`wall::settings`); another program's commands reach what it does.
-            "commands_network": agent.as_ref().map(|a| if a.protocol() == Protocol::ClaudeStream { Vec::new() } else { a.reaches() }),
+            // takes the network from its commands (`wall::settings`); another program's reach what is open to them.
+            "commands_network": agent.as_ref().map(|a| if a.protocol() == Protocol::ClaudeStream { Vec::new() } else { a.commands_reach() }),
             "workflow": workflow,
             "queued": queued,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,

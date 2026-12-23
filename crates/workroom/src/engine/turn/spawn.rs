@@ -179,7 +179,7 @@ impl Engine {
             "{}{}",
             with_network(
                 &for_folder(AUTHOR_NOTE, self.task_is_kept(ctx.task_id)),
-                &agent.told_reaches(),
+                &agent.told_network(),
                 web.as_ref(),
             ),
             self.chat_note(ctx.task_id)
@@ -544,7 +544,17 @@ impl Engine {
         // turn went well enough to keep it.
         let mut asked_to_keep = false;
         let mut parked = false;
+        // An agent program that only starts another one never reaches its model (`launchers.rs`).
+        let mut launcher = launchers::Watch::new(!again);
+        let ran_a_tool = |end: &TurnEnd| end.parts.tools > 0 || end.acp.ran_a_tool();
         loop {
+            if end.error.is_none() {
+                if let Some(why) = launcher.look(live, ran_a_tool(&end)) {
+                    end.error = Some(why);
+                    end_program(&child);
+                    end_at_once(live);
+                }
+            }
             match lines.recv_timeout(Duration::from_millis(100)) {
                 Ok(warm::Out::Line(buf)) => {
                     heard.store(since.elapsed().as_millis() as u64, Ordering::SeqCst);
@@ -578,6 +588,13 @@ impl Engine {
                 // Not kept: the turn ends as any other, its program with it.
                 close_input(live);
             }
+        }
+        let answered = end
+            .result
+            .as_ref()
+            .is_some_and(|r| !r["is_error"].as_bool().unwrap_or(false));
+        if end.error.is_none() && !answered && !live.stop_asked.load(Ordering::SeqCst) {
+            end.error = launcher.at_the_end(live, ran_a_tool(&end));
         }
         watching.end();
         if let Some(watcher) = watcher {

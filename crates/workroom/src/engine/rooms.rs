@@ -27,7 +27,7 @@ const MAX_LINE_KEPT: usize = 24_000;
 const MAX_CATCH_UP: usize = 24_000;
 
 /// One room is moved on by one thread at a time: the person's message, a turn's end and a stop.
-pub(super) static TURNING: Mutex<()> = Mutex::new(());
+static TURNING: Mutex<()> = Mutex::new(());
 
 /// An @word of a text: `@` then letters, digits, `-` and `_`, not after a letter or digit (so an address `a@b.c` <!-- leak-gate: allow an example address, names nobody -->
 /// names nobody), and not in `code` (between backticks, a fenced block too). `path` says the word goes on as a path
@@ -230,25 +230,20 @@ impl Engine {
             db::insert(
                 c,
                 "INSERT INTO rooms (name, org, project, created_ts) VALUES (?1, ?2, ?3, ?4)",
-                params![name, org, about.as_ref().map_or(0, |p| p.id), now()],
+                params![name, org, about, now()],
             )
         })?;
         let mut members = Vec::new();
-        let made = self
-            .fill_room(
-                room,
-                &name,
-                &org,
-                &ids,
-                &agents,
-                project,
-                about.as_ref().map(|p| p.id),
-                &mut members,
-            )
-            .and_then(|()| match &about {
-                Some(p) => self.show_project(&members, p),
-                None => Ok(()),
-            });
+        let made = self.fill_room(
+            room,
+            &name,
+            &org,
+            &ids,
+            &agents,
+            project,
+            about,
+            &mut members,
+        );
         if let Err(e) = made {
             // Nothing half made is left, whichever step failed: the chats made so far go, and so does the room. A
             // second try makes the team chat once.
@@ -280,7 +275,7 @@ impl Engine {
         ids: &[String],
         agents: &[crate::agent_files::NamedAgent],
         project: i64,
-        about: Option<i64>,
+        about: i64,
         members: &mut Vec<i64>,
     ) -> R<()> {
         for (pos, a) in agents.iter().enumerate() {
@@ -353,7 +348,7 @@ impl Engine {
                 let task = self.row("tasks", tid).unwrap_or(Value::Null);
                 json!({"id": m["agent"], "name": m["name"], "task": tid, "state": task["state"],
                     "answering": tid == current,
-                    "asks_folder": self.db(|c| db::one(c, "SELECT id FROM shares WHERE task_id = ?1 AND state = 'asked' LIMIT 1", params![tid])).ok().flatten().is_some(),
+                    "asks_folder": task["state"] != "discarded" && self.db(|c| db::one(c, "SELECT id FROM shares WHERE task_id = ?1 AND state = 'asked' LIMIT 1", params![tid])).ok().flatten().is_some(),
                     "waits_for_person": self.db(|c| db::one(c, "SELECT id FROM permissions WHERE task_id = ?1 AND state = 'pending' LIMIT 1", params![tid])).ok().flatten().is_some()})
             })
             .collect();

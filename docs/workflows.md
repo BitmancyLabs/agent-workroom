@@ -898,6 +898,9 @@ work to merge. Its address keeps where the board is: `#board?project=N&workflow=
 {"schema": 1, "positions": {"todo": {"x": 0, "y": 0}, "build": {"x": 240, "y": 0}}}
 ```
 
+Only the boxes have places. The way of each arrow is worked out from them every time the graph is drawn: around the
+boxes, on a line of its own, crossing another only where it must.
+
 It is optional and safe to delete. Nothing but drawing reads it: a wrong layout file is said and the boxes are laid
 out by the page. A step it names that the workflow does not have is passed over.
 

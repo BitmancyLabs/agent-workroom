@@ -61,7 +61,9 @@ A team chat can be about a project of its organization: pick it when you make th
 its head. Then each of its agents reads the project's folder, read-only, from its next answer on, so the brief you put there
 is the brief all of them have; none has to ask for it. They are shown the folder as it is on this computer, with
 everything in it, and can change nothing there. What they make is the team's, and you put it into the project with
-**Files**, which offers that project first. Pick another project, or none, and the first one's folder is taken back.
+**Files**, which offers that project first. Pick another project, or none, and they stop reading
+the first one's from their next turn. The same goes for a project you archive or move to another organization: its team chats
+are about no project until it is back. In the agents' sandbox the folder is `/opt/ref/project`.
 
 An agent that needs another folder asks for it ([shares.md](shares.md)), and the request shows in the team chat. **Allow
 for the whole team** lets every agent of the team chat read it, **Only for this agent** the one that asked. That one then
