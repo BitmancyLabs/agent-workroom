@@ -718,7 +718,15 @@ impl Engine {
             Ok(_) => {
                 if let Some(keep) = &mut keep {
                     let names = top_names(fence.work_copy());
-                    keep.settle(fence.work_copy(), copy);
+                    if keep.same_place() {
+                        // A commit's files are all its own.
+                        let ignored = if keep.of_a_commit() {
+                            Ok(Vec::new())
+                        } else {
+                            worktree::ignored_in(repo, fence.work_copy())
+                        };
+                        keep.settle(fence.work_copy(), copy, ignored.ok());
+                    }
                     built_in(&keep.folder, fence.work_copy(), &names);
                     handed = Some(names);
                 }

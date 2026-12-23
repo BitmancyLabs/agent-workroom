@@ -36,13 +36,14 @@ taken; the settings, or the task's conversation, say so, and the tests build wha
 Workroom does two things so that a tool finds the copy good, and most tools need no more:
 
 - Tools that go by the times of files: a file that is as the build saw it has the time it had then, and one the task
-  changed has a later one. This is done in the run's own copy of the work, which is thrown away.
+  changed has a later one than anything in the build. This is done in the run's own copy of the work, which is thrown
+  away. What the project's ignore rules leave out there, such as the agent's own build, keeps its times.
 - Tools that write whole paths into what they build: the build and the runs that start from it see the work at the same
   place, `/workroom/work`, whichever task it is.
 
 A tool that also goes by something else, such as a file's number on the disk, builds again. So does everything in a task
-that has a link lead elsewhere than it did when the build was made: the time of the file behind a link says nothing of
-that, so nothing of the copy is used.
+with a new link, or one that leads elsewhere than it did when the build was made: the time of the file behind a link says
+nothing of that, so nothing of the copy is used.
 
 An agent that builds by itself in its own work copy, in the same folders, has its test runs use that build and not the
 copy. What those runs build in other folders is not kept then. Give your command a folder of its own (as this repository does) where you

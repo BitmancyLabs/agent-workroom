@@ -143,6 +143,12 @@ pub fn ignored_in_copy(worktree: &Path, copy: &Path, index: &Path) -> Result<Vec
         .collect())
 }
 
+/// The same of a copy of the worktree as it is now, committed or not.
+pub fn ignored_in(worktree: &Path, copy: &Path) -> Result<Vec<String>, String> {
+    let index = one_line(worktree, &["rev-parse", "--absolute-git-dir"])?;
+    ignored_in_copy(worktree, copy, &Path::new(&index).join("index"))
+}
+
 /// Take a task's worktree out of the repository again. The branch stays.
 pub fn worktree_remove(repo: &Path, worktree: &Path) -> Result<(), String> {
     let wt = worktree.to_string_lossy();
