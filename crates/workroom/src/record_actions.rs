@@ -74,6 +74,14 @@ pub const ACTIONS: &[Action] = &[
     a("workroom.restart", "restarted Workroom"),
     a("workroom.recover", "picked up after a restart"),
     a("workroom.backup", "made the backup {name}"),
+    a(
+        "database.change",
+        "changed its database for this version, after a copy of it: {copy}",
+    ),
+    a(
+        "database.put_back",
+        "put a copy of the database back: {copy}",
+    ),
     a("workroom.tidy", "tidied up after finished tasks"),
     a(
         "workroom.clear_repeats",

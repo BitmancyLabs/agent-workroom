@@ -296,6 +296,12 @@ holds. If they were lost too, choose the password again (`workroom password set`
 back; Workroom makes its own https certificates again by itself, and each device that trusted the old one must trust
 the new one.
 
+A new version that has to change Workroom's database copies it first, into the `database-copies` folder of the data
+folder (the newest two are kept), and the page says so meanwhile. To go back to such a copy, stop Workroom, then
+`workroom database copies` lists them and `workroom database put-back NAME` says what would be lost; with `--yes` it does
+it. The database until then is kept beside them, so that can be undone the same way. An older Workroom does not open a
+database that a newer one changed: it says so on its page, and goes on by itself once a copy it can read is put back.
+
 The `rules.*` settings are yours: Workroom ships no rules of its own beyond the defaults above, which ask you about
 everything but a command that only reads files, as the agent's own reading tools do not ask either. That command is
 judged by its shape (each program in it, joined by `|`, `;`, `&&` or `||`, with no redirection but to `/dev/null`, no

@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 ///
 /// Earlier versions kept the decisions agents reported in three more tables (`decisions`, `decision_reversals`,
 /// `decision_levels`) and a column `projects.decision_areas`. This version makes none of them and reads none: a
-/// database that has them keeps them, with every row, untouched (`migrate` does not name them).
+/// database that has them keeps them, with every row, untouched (`missing_columns` does not name them).
 ///
 /// `workflow_files` holds the SHA-256 of each workflow file as Workroom last saw it, so that a file changed by hand
 /// is noticed and written to the record once. `hook_seen` holds the `webhook-id` of each request a hook took, for
@@ -47,8 +47,10 @@ use serde_json::{json, Map, Value};
 /// `room_lines` what was said in it, by the person, an agent or Workroom. `notices` holds what the page's bell
 /// lists (`engine::notices`): each once by its key, with when the person read and cleared it. `news_told` holds
 /// the entries of What's new already told (`engine::news`). `upkeep` holds work done once on an installation's data, how
-/// far it is and how much it cleared (`engine::repeats`: 'clearing', 'cleared', 'done').
+/// far it is and how much it cleared (`engine::repeats`: 'clearing', 'cleared', 'done'). `database_log` holds what was
+/// done to the database itself (`crate::database`) until the record has it: written in the same step as the change.
 pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS database_log (id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS upkeep (name TEXT PRIMARY KEY, stage TEXT NOT NULL, lines INTEGER NOT NULL DEFAULT 0,
   bytes INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, from_turn INTEGER NOT NULL,
@@ -200,14 +202,173 @@ fn err(e: rusqlite::Error) -> String {
     format!("database: {e}")
 }
 
-pub fn open(path: &Path) -> Result<Connection, String> {
+/// One change of the database that an earlier Workroom would not understand (a table taken apart, a column that means
+/// something else), made in the transaction it is given.
+pub(crate) type Step = fn(&Connection) -> Result<(), String>;
+
+/// These changes, oldest first: the step at place N brings a database of version N to version N + 1. The database keeps
+/// its version in SQLite's `user_version`, 0 in every database from before it was kept.
+///
+/// A new table, or a new column with a default, is no step: it goes in [`SCHEMA`] or in [`missing_columns`], which are gone
+/// through at every start whatever the version, and an earlier Workroom goes on working beside it. A step is added at
+/// the end, never changed or taken out once it was in a Workroom that somebody ran.
+const STEPS: &[Step] = &[
+    // The first number: a database of any age is brought here by what is missing in it alone.
+    |_| Ok(()),
+];
+
+/// The database version this program knows.
+pub const VERSION: i64 = STEPS.len() as i64;
+
+/// Why the database is not opened.
+#[derive(Debug, PartialEq)]
+pub enum Trouble {
+    /// A newer Workroom changed it: its version. Nothing was changed.
+    Newer(i64),
+    /// There is no room for the copy that is made before a change. Nothing was changed.
+    NoRoom(String),
+    /// Anything else, in words.
+    Other(String),
+}
+
+impl From<String> for Trouble {
+    fn from(why: String) -> Trouble {
+        Trouble::Other(why)
+    }
+}
+
+/// The version of an open database.
+pub fn version(conn: &Connection) -> Result<i64, String> {
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(err)
+}
+
+/// What tells whether anything in the database was changed on this connection: its tables, its rows, its version.
+fn mark(conn: &Connection) -> Result<(i64, u64, i64), String> {
+    let tables = conn
+        .query_row("PRAGMA schema_version", [], |r| r.get(0))
+        .map_err(err)?;
+    Ok((tables, conn.total_changes(), version(conn)?))
+}
+
+/// A number that changes when another connection changes the database.
+fn others(conn: &Connection) -> Result<i64, String> {
+    conn.query_row("PRAGMA data_version", [], |r| r.get(0))
+        .map_err(err)
+}
+
+/// Bring the database to what this program needs, inside the caller's transaction. Says whether anything was changed.
+fn bring_up(conn: &Connection, steps: &[Step]) -> Result<bool, String> {
+    let before = mark(conn)?;
+    conn.execute_batch(SCHEMA).map_err(err)?;
+    missing_columns(conn)?;
+    for step in steps.iter().skip(before.2 as usize) {
+        step(conn)?;
+    }
+    if before.2 < steps.len() as i64 {
+        conn.pragma_update(None, "user_version", steps.len() as i64)
+            .map_err(err)?;
+    }
+    Ok(mark(conn)? != before)
+}
+
+/// Open the database, made when it is not there, as this program needs it.
+///
+/// When that takes a change, `copy` is called first, with the database as it was and nothing of the change in it; what
+/// it gives is handed to `log`, whose words go into `database_log` with the change. The change is made whole or not at
+/// all, and not at all when `copy` fails. A database that needs no change, or that holds nothing yet, is not copied. One
+/// that a newer Workroom changed is not opened.
+pub fn open_with<T>(
+    path: &Path,
+    copy: impl FnOnce(&Connection, i64) -> Result<T, Trouble>,
+    log: impl FnOnce(&T) -> Value,
+) -> Result<Connection, Trouble> {
+    open_by(STEPS, path, copy, log)
+}
+
+pub(crate) fn open_by<T>(
+    steps: &[Step],
+    path: &Path,
+    copy: impl FnOnce(&Connection, i64) -> Result<T, Trouble>,
+    log: impl FnOnce(&T) -> Value,
+) -> Result<Connection, Trouble> {
     let mut conn = Connection::open(path).map_err(err)?;
     store::giving_way::wait_politely(&mut conn).map_err(err)?;
+    let from = version(&conn)?;
+    if from > steps.len() as i64 {
+        return Err(Trouble::Newer(from));
+    }
     conn.pragma_update(None, "journal_mode", "WAL")
         .map_err(err)?;
-    conn.execute_batch(SCHEMA).map_err(err)?;
-    migrate(&conn)?;
+    {
+        // Tried first: what needs no change is known only by going through it, and a copy of all there is takes a while.
+        let tx = write_tx(&conn)?;
+        let empty = one(
+            &tx,
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'",
+            [],
+        )?
+        .is_none();
+        let changed = bring_up(&tx, steps)?;
+        if !changed || empty {
+            tx.commit().map_err(err)?;
+            return Ok(conn);
+        }
+        tx.rollback().map_err(err)?;
+    }
+    let was = others(&conn)?;
+    let copied = copy(&conn, from)?;
+    let tx = write_tx(&conn)?;
+    if others(&tx)? != was {
+        return Err(Trouble::Other(
+            "another program changed the database while it was copied, so it was left as it is: is another Workroom running on the same data folder?".into(),
+        ));
+    }
+    bring_up(&tx, steps)?;
+    #[cfg(debug_assertions)]
+    if std::env::var_os("WORKROOM_TEST_STOP_IN_CHANGE").is_some() {
+        std::process::abort();
+    }
+    let mut detail = log(&copied);
+    detail["from"] = json!(from);
+    detail["to"] = json!(steps.len());
+    exec(
+        &tx,
+        "INSERT INTO database_log (actor, action, detail) VALUES ('workroom', 'database.change', ?1)",
+        [detail.to_string()],
+    )?;
+    tx.commit().map_err(err)?;
     Ok(conn)
+}
+
+/// The database as this program needs it, with no copy made: for tests, whose data is nobody's.
+#[cfg(test)]
+pub fn open(path: &Path) -> Result<Connection, String> {
+    open_with(path, |_, _| Ok(()), |()| json!({})).map_err(|e| format!("{e:?}"))
+}
+
+/// An open database whose data is there already, for a command that only reads it: nothing is made or changed, also when
+/// this program would change it at its next start.
+pub fn open_to_read(path: &Path) -> Result<Connection, Trouble> {
+    let flags =
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags).map_err(err)?;
+    conn.busy_timeout(store::giving_way::WAIT).map_err(err)?;
+    match version(&conn)? {
+        v if v > VERSION => Err(Trouble::Newer(v)),
+        _ => Ok(conn),
+    }
+}
+
+/// For a command that writes one entry beside Workroom: an error when the database is a newer Workroom's.
+pub fn refuse_newer(path: &Path) -> Result<(), String> {
+    match path.exists().then(|| open_to_read(path)) {
+        Some(Err(Trouble::Newer(v))) => Err(format!(
+            "a newer Workroom has changed the database (it is version {v}, this one knows {VERSION}): use that Workroom's own `workroom`. Nothing was written."
+        )),
+        // Anything else is said by whoever opens it to write.
+        _ => Ok(()),
+    }
 }
 
 /// A transaction that takes the write lock when it begins, waiting for it as long as the busy timeout allows. Use it
@@ -218,29 +379,32 @@ pub fn write_tx(conn: &Connection) -> Result<rusqlite::Transaction<'_>, String> 
         .map_err(err)
 }
 
-/// Columns that came after the first build. A database made by an earlier build gets them added.
+/// [`missing_columns`] in a transaction of its own, for a test that made its tables itself.
+#[cfg(test)]
 pub fn migrate(conn: &Connection) -> Result<(), String> {
+    let tx = write_tx(conn)?;
+    missing_columns(&tx)?;
+    tx.commit().map_err(err)
+}
+
+/// Columns that came after the first build. A database made by an earlier build gets them added.
+fn missing_columns(tx: &Connection) -> Result<(), String> {
     let mut cols_by_table: std::collections::HashMap<&str, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
-    let mut has_col = |tx: &rusqlite::Transaction<'_>,
-                       table: &'static str,
-                       column: &str|
-     -> Result<bool, String> {
-        let cols = match cols_by_table.entry(table) {
-            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::hash_map::Entry::Vacant(e) => {
-                let names = rows(tx, &format!("PRAGMA table_info({table})"), [])?
-                    .into_iter()
-                    .filter_map(|r| r["name"].as_str().map(str::to_string))
-                    .collect();
-                e.insert(names)
-            }
+    let mut has_col =
+        |tx: &Connection, table: &'static str, column: &str| -> Result<bool, String> {
+            let cols = match cols_by_table.entry(table) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let names = rows(tx, &format!("PRAGMA table_info({table})"), [])?
+                        .into_iter()
+                        .filter_map(|r| r["name"].as_str().map(str::to_string))
+                        .collect();
+                    e.insert(names)
+                }
+            };
+            Ok(!cols.insert(column.to_string()))
         };
-        Ok(!cols.insert(column.to_string()))
-    };
-    // IMMEDIATE: it reads the columns and then writes. A deferred transaction would be refused at the write, at once
-    // and with no wait, when another connection (the page's server) wrote after the read.
-    let tx = write_tx(conn)?;
     for (table, column) in [
         // the commit a reviewer of an earlier version was shown. Nothing writes it now; kept so that a database
         // of any age has the same columns
@@ -405,7 +569,7 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("turns", "principal"),
         ("turns", "request"),
     ] {
-        if !has_col(&tx, table, column)? {
+        if !has_col(tx, table, column)? {
             tx.execute_batch(&format!(
                 "ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
             ))
@@ -462,16 +626,15 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // 1 for a turn that never ran: it was to start while Workroom waited to restart (`engine::restart`)
         ("resume_after_limit", "held", "INTEGER NOT NULL DEFAULT 0"),
     ] {
-        if !has_col(&tx, table, column)? {
+        if !has_col(tx, table, column)? {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
                 .map_err(err)?;
         }
     }
     tx.execute_batch("CREATE INDEX IF NOT EXISTS tasks_parent ON tasks (parent_id);")
         .map_err(err)?;
-    retired_states(&tx)?;
-    workflows(&tx)?;
-    tx.commit().map_err(err)
+    retired_states(tx)?;
+    workflows(tx)
 }
 
 /// Earlier versions ran a review of their own, and a task could be `reviewing` (the review's turn was running) or
