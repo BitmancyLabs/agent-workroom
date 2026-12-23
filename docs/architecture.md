@@ -15,8 +15,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    no hook, no question and a 10-second limit (`engine/base_remote.rs`, `worktree::fetch_upstream`). When the base
    is behind it, the task says so in its conversation (`task.base_behind`). It says nothing when all that is online is
    here already, as other commits: whether bringing it in would change a file is worked out beside the project
-   (`worktree::online_brings`). The number it gives is that of the changes that are new here, and there is none where
-   that cannot be told. The fetch writes only
+   (`worktree::online_brings`). A change that was here and was later changed, or partly removed, on the same lines
+   counts as here. The number it gives is that of the changes that are new here, and there is none where that cannot be
+   told, or would take long to tell (many commits, or many files that both sides changed). The fetch writes only
    that branch's remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
    merged or reset by the look. The note has an Update button: pressed, Workroom fetches again and moves the base
    forward to the remote branch as a fast-forward (`worktree::fast_forward`, as `git pull --ff-only`): refused
@@ -53,6 +54,15 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`task.version`). The words name the other task where the history says which one it was, "you" only for the person's
    own change, else "a newer version". A version that was not kept, or that the agent combined, stays in the project's
    history store and is fetched from the line of the conversation that names it, with no time limit.
+   Where one side removed a file, or gave a part of it away, Workroom looks for the lost text in the files that came or
+   changed on that side (`engine/moved.rs`: lines of a text, paragraphs of a `.docx`, rows of an `.xlsx`). It counts as
+   found when at least half of it, by letters, stands in them. Then the agent is told what the other side changed and
+   where the text is now, and is asked to bring the change over: the file counts as settled when each added passage is
+   new in one of those files, as often as the change has it or with all its new words together in one passage, each
+   removed one is gone from them, and a line that was moved deeper stands as deep there. A change that also puts the text
+   in another order is asked about. The conversation says which file it went to, and the changed version can still be
+   fetched. If it is not brought over, or the text was not found, the person is asked, sees what would be lost, and can
+   have the agent look in the whole project (`{"look": true}` on Update).
    A text the agent combined in a turn that ended well, with no line of the marks left in it, is settled at the end of
    that turn also where the update has to wait for another file, so the person's choice ends the update with no further
    turn. A text that holds even one such line, that the agent did not touch, or that it was at when its turn was cut
@@ -327,8 +337,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
-   that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent or discards the
-   task, it is ended too.
+   that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent, or finishes or
+   discards the task, it is ended too.
    Just before its sandbox starts, a run takes a place on the machine (`Lines::place`), and so do the project's check,
    its setup, the command that writes its made files and a workflow's command: with too little memory free for one more they wait, oldest first, before their
    time begins (`flow_heavy_commands.py`; [agents.md](agents.md#heavy-commands-wait-for-each-other)).
@@ -370,7 +380,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    name, `/workroom/work` (`fence`, `--work-same-place`), since tools write whole paths into what they build; it shows
    nothing more, and the fence refuses a read-only folder shown on, in or above that place. The project's own check does
    neither. A build that failed or was cut off is never used, nor is one for files with a link that is new
-   or leads elsewhere, or that lack one the build saw; where a link leads is never looked up, or the sandbox could learn what this machine has. A
+   or leads elsewhere, or that lack one the build saw, but for what Cargo
+   made of it (`engine/cargos.rs`), as Cargo notes itself what it built from which file; where a link leads is never looked up, or the sandbox could learn what this machine has. A
    file counts as the one the build saw only when its content is the same and the agent has not written it since its
    first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
    `engine/ready.rs`).
@@ -482,12 +493,19 @@ copy of your files. What it wrote comes back through one checked path, and you r
    Finished work goes into a project one task at a time (`engine/finish_line.rs`, table `finish_line`). With nothing
    ahead a Finish goes in at once. Else the task takes a place, kept in the database, and goes in by itself: the line
    is looked along when something about it changes, at the end of every turn and with the clock's look. It goes in only
-   as the commit the person read. A changed commit, a check that fails or is not known to have passed, a clash or a
-   versions choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs
-   is passed meanwhile. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
+   as the commit the person read. A changed commit, a check that fails or is not known to have passed, or a versions
+   choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs is passed
+   meanwhile. One that clashes goes to its agent, as with the person's own Update, and is passed too
+   (`engine/finish_combine.rs`, state `combines`). What comes of it is new work nobody has read: it is shown to the
+   person, who finishes it, and it keeps its place for that. Where the person said so for the project
+   (`projects.after_combine`), it goes in by itself once its check has passed; never in a project with a command after
+   Finish, which runs outside the sandbox and so only on work somebody read. That is asked again right before it goes in,
+   and holds for what combining and the repair of its own check made, nothing else: another turn's work in it, or a
+   question of its agent's, and it is shown (`may_go_unseen`). Its agent is asked twice at most. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
    one with an edit of the person's own in the way. This line is not the one of turns that wait for room
    (`engine/turn_line.rs`). Only the page's requests and `workroom task finish` put work in it or move it (`POST
-   /api/tasks/N/finish-line/first|out|take-back`): no agent tool and no workflow action does, which a test in
+   /api/tasks/N/finish-line/first|out|take-back|go-on|run-again`), and only the page's request sets what becomes of combined work (`POST
+   /api/projects/N/after-combine`): no agent tool and no workflow action does, which a test in
    `engine/finish_line_tests.rs` holds. While something stands in the way, a look only asks whether it still does.
    After a restart, and after any error of a finish, the commit in the project is the proof of what went in: it is
    looked for among the commits made since the place kept just before, so nothing goes in twice and what follows a
@@ -512,6 +530,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    One that did not end well offers Run it again (`POST /api/tasks/N/after-finish`, the person's button only): the
    project's command as it is set now runs on the merge commit of the task's last Finish, read from the record's
    `task.merge`, and is refused while a run of the task has not ended.
+   The next finished task waits for that command (`engine/finish_command.rs`, table `finish_command`), so it never sends
+   out another task's work: it goes in when the command has ended well, also when Workroom was stopped meanwhile. When
+   it did not end well, or that is not known, the line stands still and offers Run it again and Go on anyway; the person
+   can go on without waiting while it runs, too, or switch the waiting off for the project
+   (`projects.after_finish_waits`; off for a command that was set before there was this choice). A second command
+   (`projects.after_group`) runs once for all that were finished together: when nobody waits in the line any more, or
+   when the first of them has waited as long as the person set (`after_group_wait`, 20 minutes). It gets `WORKROOM_TASKS` (numbers with blanks between) and `WORKROOM_TITLES` (one a
+   line) in place of the task and its branch, holds the line in the same way, and each of its tasks says how it ended.
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
    events a task's conversation is read from stay. The conversation an ACP agent sends again while it is loaded is
    not stored a second time (`engine/repeats.rs`): the request, its answer and every line that is no piece of that
@@ -551,6 +577,7 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/signin` | Signing in to the page: the password and how it is stored, the kept sign-ins, the limit on wrong guesses and the first-time setup code. It knows of no request: the page's server (`api/gate.rs`) reads the cookie, asks it, and passes its answers on. Where it differs from Latchwise's rules is said at its top |
 | `crates/settings` | The settings: what the file and the environment say, every check of it, and writing it back. A budget and the web search service are here as the file says them; counting and searching are the program's |
 | `crates/chat-agent` | Model only: Workroom's own small agent program around a bare model, with its tools and the task's tool servers. `workroom chat-agent` runs it in the sandbox ([below](#accounts-on-a-model-server)) |
+| `crates/office` | Makes a Word document from Markdown and an Excel workbook from rows of cells, with the results of its formulas. It reads no file and uses no network ([files.md](files.md#making-a-word-document-or-an-excel-workbook)) |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
@@ -566,7 +593,16 @@ apart from the module whose data it shows.
 
 Where a project's work is (its folder, its base branch, the history Workroom keeps for a plain folder) is known in one
 file, `project_folder.rs`: everything else asks the project, and `tests/checks/test_project_folder.py` refuses a read
-of those columns anywhere else.
+or a write of those columns anywhere else.
+
+A folder is a row of its own (`folders`, `db/folders.rs`) with what belongs to the place: where it is on the disk, its
+base branch, its check, setup and quick check, its ready-made build, its made files and the command after Finish. The
+project keeps what belongs to the work: its name, instructions, coordinator, rules and who may do what. It names its one
+main folder, which the database itself insists on; `project_folders` says which folders a project uses, and whether its
+agents may change or only read each. Today that is the main one alone, and a folder is one project's. Reads go through
+the view `project_rows`, a project with its main folder's columns, so an answer of the API is what it was, and
+`project_folder::set` is the one writer. `finish_half`, which a half-done Finish leaves, stays with the project, and a
+folder shared for reading (`shares`) is not a row of `folders` yet.
 
 The engine is one of those modules, of many files that still lead back to one another. They are sorted into areas, from
 the database and the record at the bottom to backups at the top, and an area may use the ones below it.
@@ -841,7 +877,8 @@ every task's branch.
 
 The database has a version, SQLite's `user_version` (`db.rs`; 0 is every database from before it was kept). A start goes
 through what the program needs in one transaction: new tables and columns, which an older program does not mind, and
-the steps from the database's version to the program's, for what it would misread. When that would change anything, the
+the steps from the database's version to the program's, for what it would misread. (Version 2 gave
+a project's folder a table of its own.) When that would change anything, the
 transaction is taken back and the whole database is copied first (`database/`): `VACUUM INTO` a private file in
 `database-copies/` of the data folder, read through (`quick_check`, the same version, the same tables), written to the
 disk, renamed. Then the change is made, whole or not at all, with a row in `database_log` from which the start writes
@@ -1134,8 +1171,14 @@ above. What is promised of it:
 A tool (`agent/src/mcp.rs`, `engine/mcp.rs`, [agents.md](agents.md#tools-mcp-servers)) is an MCP server of this
 machine, a table `[mcp.ID]` of the settings file: a program, or a remote server over HTTPS. What is promised of them:
 
-- **A task is given its agent's servers and no other.** A named agent's file names tools by id; the task keeps those
-  ids, and each turn takes what the ids are from the settings as they are then. Claude Code is started with
+- **A task is given the servers for every agent and its named agent's, and no other.** A person gives a tool to every agent
+  (`agents = "every"` of its table) or to named agents, whose files name tools by id. A task keeps its agent's ids;
+  each turn takes from the settings, as they are then, what the ids are and which tools are for every agent, and leaves
+  out one taken back from the agent since (`Engine::tools_of_task`). So a task with no named agent, a quick chat and a
+  task started by a schedule have a tool only when the person gave it to every agent. A turn that only reads the work
+  (`access: read`) is not given a tool for every agent; one its own named agent's file names it still has. A turn
+  that runs keeps the set its sandbox was made with (`Live.given`): giving a tool mid-turn adds nothing to it, and
+  one taken out of the settings refuses its requests. Claude Code is started with
   `--mcp-config` on a list Workroom wrote, shown read-only in the sandbox, and always with `--strict-mcp-config`:
   a `.mcp.json` in the work copy, the program's own lists and a plugin's are not loaded. With no tools there is no
   list and no server. An ACP agent is given the same servers in `session/new`, a remote one only when it said it
@@ -1144,22 +1187,29 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
 - **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
   the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each
-  request is decided with the task's tools as the settings have them then: one taken out mid-turn refuses them all.
+  request is decided with the turn's tools as the settings have them then: one taken out mid-turn refuses them all.
+  A tool that becomes every agent's, or stops being so, takes out the ACP agents' answers by kind of every task and
+  project, since "other" would now cover it. One taken from a named agent on the page takes its answers out too
+  (`change_named_agent`): given again, it asks first.
 - **An "always allow" answers what already waits.** An agent often asks for several things at once. When the person
   allows one always, the other requests that wait, in the task or in every task of the project as they chose, are
   decided again by the whole gate, on their whole input (`Engine::allow_covered`). Only one that comes out as allowed
   goes ahead, recorded as `permission.rule`; the rest go on waiting for the person.
 - **The files of an organization cannot bring one.** An agent's file holds ids only; an id that is no table of the
   settings leaves that agent out. What a tool runs or reaches is written where the machine's settings are, and
-  "Before you start" names each tool and asks again when one is added or changed.
+  "Before you start" names each tool and who may use it, and asks again when one is added, changed or given to more
+  agents (`consent::tool_users_within`). An acceptance without that fact was given when only named agents could have
+  a tool: it covers those, and never "every agent". A test (`a_tool_given_to_more_agents_asks_again_and_one_taken_back_does_not`)
+  fails without it.
 - **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
   files, and no network but the places opened to commands and tool programs (`agent.commands_egress`): the task's list is
   for the agent program itself (step 4 above). Its one file is shown read-only when the sandbox does not show it
   already (`/usr/local/bin` included, over which the sandbox puts a folder of its own), and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
   sandbox could not run (a name on PATH that links out of what the sandbox shows, a script whose runner it does not
   show) is refused when the task starts, as the agent program is.
-- **A remote server widens one task's list by one place, and only when its agent is given it.** Its host and port
-  are added to the network list of the entry built for a task whose agent names it (`AgentEntry::with_mcp`), never
+- **A remote server widens a task's list by one place, and only when the task is given it.** One for every agent opens its
+  place to the agent program of every task that takes remote tools, and to no command. Its host and port
+  are added to the network list of the entry built for a task that is given it (`AgentEntry::with_mcp`), never
   to the settings' own entries: another agent, or the same project's task without that tool, is refused the place
   by the proxy. For an ACP agent the place is held back when the sandbox is made, and the session's proxy opens it
   (`Proxy::allow_also`) only once the program has said at `initialize` that it takes remote servers, before any
@@ -1179,7 +1229,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   keys goes by shape. An ACP agent's own lists of MCP servers in the work copy are not kept out: ACP cannot say
   "no other", so a program a repository brings to them runs inside the same sandbox and reaches what a command does. An
   address it brings is reached by the agent program itself: Copilot's files are looked at for that (step 4 above),
-  another program's are not. A test in `crates/workroom/tests/flow_mcp_tools.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
+  another program's are not. `crates/workroom/tests/flow_every_agents_tool.py` holds who is given a tool, for each kind of
+  agent, and `flow_mcp_tools.py` the rest: only the agent's servers are passed, a repository's `.mcp.json`
   is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
   program does not see a file of the host.
 

@@ -684,13 +684,7 @@ mod tests {
         let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
         let eng = crate::engine::tests::engine_with(dir, &settings, Some(&dir.join("me")));
         let project = eng
-            .db(|c| {
-                db::insert(
-                    c,
-                    "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('p', '/tmp/no-such-proj', 'main', 1)",
-                    [],
-                )
-            })
+            .db(|c| project_folder::for_a_test(c, "p", "/tmp/no-such-proj"))
             .unwrap();
         (eng, project)
     }

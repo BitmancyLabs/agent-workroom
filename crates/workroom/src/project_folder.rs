@@ -2,15 +2,22 @@
 //! ([`WorksIn`]) or the functions here, and names no column of it: `tests/checks/test_project_folder.py` refuses another
 //! way. So the day a project has several folders, this file changes and its callers do not.
 //!
-//! A project's whole row holds its folder too, so whole rows are read here as well.
+//! The folder is a row of its own (`db/folders.rs`). A project's whole row, which holds what is about its main folder too,
+//! is read from the view `project_rows`; what is about the folder is written with [`set`].
 
 use rusqlite::{params, Connection, Params};
 use serde_json::Value;
 
 use crate::db;
 
-/// What the whole row of a project is read from, for a query that joins it to another table.
-pub const ROWS: &str = "projects";
+/// What the whole row of a project is read from, for a query that joins it to another table. Nothing is written to it.
+pub const ROWS: &str = "project_rows";
+
+/// The statement that changes what is about a project's main folder: `columns` is what stands after SET, and the project's
+/// number is the value at place `project`.
+pub fn set(columns: &str, project: usize) -> String {
+    format!("UPDATE folders SET {columns} WHERE id = (SELECT main_folder FROM projects WHERE id = ?{project})")
+}
 
 /// Where a project's work is: asked of its row, typed (`rows::Project`) or as JSON.
 pub trait WorksIn {
@@ -69,18 +76,44 @@ pub struct New<'a> {
 
 /// Add a project; gives its id. A folder is one project's: a second one on it is refused.
 pub fn add(c: &Connection, new: &New) -> Result<i64, String> {
-    db::insert(
-        c,
-        "INSERT INTO projects (name, path, base_branch, created_ts, history, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            new.name,
-            new.folder,
-            new.base_branch,
-            crate::clock::now(),
-            new.history,
-            new.kind
-        ],
-    )
+    let both = || {
+        let folder = db::insert(
+            c,
+            "INSERT INTO folders (name, path, base_branch, history) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                db::folders::name_of(new.folder),
+                new.folder,
+                new.base_branch,
+                new.history
+            ],
+        )?;
+        db::insert(
+            c,
+            "INSERT INTO projects (name, main_folder, created_ts, kind) VALUES (?1, ?2, ?3, ?4)",
+            params![new.name, folder, crate::clock::now(), new.kind],
+        )
+    };
+    // Both rows or neither, inside a transaction of the caller's or without one.
+    db::exec(c, "SAVEPOINT adding", [])?;
+    let made = both();
+    if made.is_err() {
+        db::exec(c, "ROLLBACK TO adding", [])?;
+    }
+    db::exec(c, "RELEASE adding", [])?;
+    made
+}
+
+/// A project of a test's own, on the branch `main`.
+#[cfg(test)]
+pub fn for_a_test(c: &Connection, name: &str, folder: &str) -> Result<i64, String> {
+    let new = New {
+        name,
+        folder,
+        base_branch: "main",
+        history: "",
+        kind: "",
+    };
+    add(c, &new)
 }
 
 #[cfg(test)]

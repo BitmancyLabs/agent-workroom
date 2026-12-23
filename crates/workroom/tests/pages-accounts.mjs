@@ -706,8 +706,11 @@ esac
   await w.open("tools");
   ok((await b.text("#view-tools")).startsWith("Tools"), "the Tools page opens with its title");
   await b.click("#tool-add"); await b.wait("#tool-form");
-  await b.type("#tool-form input[name=id]", "docs");
+  await b.type("#tool-form input[name=name]", "Our documents");
+  await b.click("#tool-form [data-value=stdio]");
   await b.type("#tool-form input[name=command]", "/bin/cat");
+  await b.click("#tool-more");
+  await b.type("#tool-form input[name=id]", "docs");
   await b.type("#tool-form textarea[name=args]", "--root\n/srv/docs");
   await b.type("#tool-form textarea[name=env]", "DOCS_LANG=en");
   await b.click("#tool-form-save");

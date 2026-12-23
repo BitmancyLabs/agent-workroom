@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "04:20",
+  "kind": "fixed",
+  "title": "Finish says so when nothing in your folder changed",
+  "body": "If you keep your own version of a document and the task changed nothing else, the conversation now says that nothing in your folder changed. Before, it said the task's work was in your folder.",
+  "open": "",
+  "moved": []
+}

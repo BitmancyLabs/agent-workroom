@@ -37,7 +37,8 @@ fn task(e: &Engine, id: i64, state: &str, turn: &str, cut_why: &str) {
     sql(
         e,
         &format!(
-            "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES ({id}, 'p', '/nonexistent/{id}', 'main', 1);
+            "INSERT INTO folders (id, name, path, base_branch) VALUES ({id}, 'p', '/nonexistent/{id}', 'main');
+             INSERT INTO projects (id, name, main_folder, created_ts) VALUES ({id}, 'p', {id}, 1);
              INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES ({id}, {id}, 't', 'p', '{state}', 1);
              INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES ({id}, {id}, 'author', 'claude', 'idle', 1);"
         ),

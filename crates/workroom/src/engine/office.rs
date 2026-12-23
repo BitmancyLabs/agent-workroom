@@ -11,10 +11,10 @@ use serde_json::{json, Value};
 /// The most one part of the file may unzip to.
 const PART: usize = 32 << 20;
 /// The most paragraphs, sheets, rows and columns shown.
-const PARAGRAPHS: usize = 3000;
-const SHEETS: usize = 20;
+pub(super) const PARAGRAPHS: usize = 3000;
+pub(super) const SHEETS: usize = 20;
 const ROWS: usize = 500;
-const COLUMNS: usize = 60;
+pub(super) const COLUMNS: usize = 60;
 /// The most text one file is read as, in bytes: a small file can name one long string in every cell.
 const TEXT: usize = 4 << 20;
 /// The most a workbook's list of sheets may unzip to, the most strings its cells share, and the longest name of a sheet

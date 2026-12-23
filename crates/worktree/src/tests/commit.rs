@@ -9,12 +9,22 @@ fn a_commits_parent_is_the_commit_it_was_made_on() {
     assert_eq!(parent(&dir, &first), None, "a first commit has none");
     std::fs::write(dir.join("b.txt"), "two\n").unwrap();
     let second = commit_all(&dir, "second", "test").unwrap().unwrap();
-    assert_eq!(parent(&dir, &second), Some(first));
+    assert_eq!(parent(&dir, &second), Some(first.clone()));
     assert_eq!(
         parent(&dir, "0000000000000000000000000000000000000000"),
         None
     );
     assert_eq!(parent(&dir, "not a commit"), None);
+    assert!(!changed_nothing(&dir, &second));
+    assert!(
+        !changed_nothing(&dir, &first),
+        "a first commit has nothing before it"
+    );
+    assert!(!changed_nothing(&dir, "not a commit"));
+    let me = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    let nothing = ["commit", "-q", "--allow-empty", "-m", "nothing"];
+    git(&dir, &[&me[..], &nothing[..]].concat()).unwrap();
+    assert!(changed_nothing(&dir, "HEAD"));
 }
 
 #[test]

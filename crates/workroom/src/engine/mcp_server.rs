@@ -18,6 +18,7 @@
 //! - `check_fix`: `run_check` (the project's check, its quick check (`quick_check`), or a command of the agent's, in
 //!   the check's sandbox)
 //! - `web`: `read_web_page` (every agent), `web_search` (agents with no working search of their own)
+//! - `office_files`: `make_word_file`, `make_excel_file` (every agent)
 //! - `wait_for`: `wait_for` (what a slow call started: a run's result, another agent's answer), and which tools say
 //!   that they change nothing
 //!
@@ -25,6 +26,7 @@
 //! one wait is the agent program, which may keep a call back while another is open (`wait_for.rs`): so a tool that may
 //! take long comes back early.
 
+use super::allowed::Called;
 use super::*;
 use proxy::{LocalAnswer, LocalRequest};
 
@@ -89,6 +91,7 @@ fn instructions_for(
     }
     out.push(PROPOSE_INSTRUCTIONS);
     out.push(shares::SHARE_INSTRUCTIONS);
+    out.push(office_files::INSTRUCTIONS);
     out.join(" ")
 }
 
@@ -99,7 +102,7 @@ pub(super) struct Given {
     pub messages: Option<bool>,
     pub reads: bool,
     pub asks: bool,
-    /// What every agent with the server has: `propose_task`, `ask_for_folder`.
+    /// What every agent with the server has: `propose_task`, `ask_for_folder`, `make_word_file`, `make_excel_file`.
     pub server: bool,
     /// The project's base, and whether it is a plain folder.
     pub newest: Option<(String, bool)>,
@@ -132,6 +135,7 @@ impl Given {
         if self.server {
             l.push(proposals::propose_tool());
             l.push(shares::share_tool());
+            l.extend(office_files::tools());
         }
         if let Some((base, kept)) = &self.newest {
             l.push(update_waits::newest_tool(base, *kept));
@@ -342,11 +346,22 @@ impl Engine {
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
             }
-            "web_search" | "read_web_page" => {
-                let found = self
-                    .running_turn(sid)
-                    .and_then(|turn_id| self.web_call(sid, task_id, turn_id, &caller, name, args));
-                match found {
+            "web_search" | "read_web_page" | "make_word_file" | "make_excel_file" => {
+                let done = self.running_turn(sid).and_then(|turn_id| {
+                    let called = Called {
+                        sid,
+                        task_id,
+                        turn_id,
+                        caller: &caller,
+                    };
+                    match name {
+                        "make_word_file" | "make_excel_file" => {
+                            self.office_call(&called, name, args)
+                        }
+                        _ => self.web_call(&called, name, args),
+                    }
+                });
+                match done {
                     Ok(text) => (said(text, false), proxy::Sent::default()),
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
@@ -462,6 +477,7 @@ mod tests {
         assert!(!plain.contains("project_status"));
         assert!(plain.contains("propose_task"));
         assert!(plain.contains("ask_for_folder"));
+        assert!(plain.contains("make_excel_file"));
         assert!(!plain.contains("memory_write"));
         assert!(!plain.contains("project_file_save"));
         assert!(instructions_for(true, false, false, false, true).contains("memory_write"));

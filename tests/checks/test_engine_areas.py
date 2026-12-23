@@ -32,12 +32,12 @@ AREAS = [
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
         launchers model_server offers probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
-    ("Project setup", """adding examples goals guidance instructions kept lead_choices levels links memory
-        org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
-    ("Checks", "check check_ci check_fix check_line memory_watch own_words quick_check ready setup verdict"),
+    ("Project setup", """adding allowed examples goals guidance instructions kept lead_choices levels links memory
+        office_files org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
+    ("Checks", "cargos check check_ci check_fix check_line memory_watch own_words quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
-    ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish tasks tidy unkeep update_waits
-        versions"""),
+    ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
+        made moved publish tasks tidy unkeep update_waits versions"""),
     ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
         session_reading wait_for messages/"""),
     ("Workflow", "chat_files intake rooms starts_after workflows writer actions/"),
@@ -65,6 +65,9 @@ actions/project_check Engine::bringing_back
 actions/status Engine::bringing_back
 actions/status Engine::send_queued
 agents_page orgs::usable
+allowed Engine::gate_permission
+allowed Engine::require_consent
+allowed Engine::wait_for_person
 big_copy Engine::commit_rest
 budgets Engine::notice
 budgets Engine::save_settings
@@ -79,12 +82,13 @@ check_fix Engine::lead_news
 check_fix Engine::prompt_for
 check_fix Engine::queued
 check_fix Engine::waits_for_check
-check_line Engine::line_changed
 check_line turn_line::memory
 check_line turn_line::place_words
 disk_room Engine::bringing_back
-disk_room Engine::starts_no_turns
 examples Engine::add_workflow
+finish_line Engine::after_making
+finish_line Engine::bringing_back
+finish_line Engine::not_while_flowing
 finish_line turn_line::place_words
 guidance Engine::reading_for
 health Engine::bringing_back_count
@@ -93,7 +97,6 @@ lead_choices Engine::load_workflow
 lead_choices Engine::project_workflow_view
 lead_choices Engine::with_referred
 lead_choices Engine::workflows_view
-leads Engine::starts_no_turns
 leads Engine::waits_view
 links Engine::after_soon
 links Engine::unblocked_soon
@@ -111,7 +114,6 @@ memory_watch turn_line::memory
 messages/deliver Engine::begin_turn_with
 messages/deliver Engine::not_while_flowing
 messages/deliver Engine::send
-messages/deliver Engine::starts_no_turns
 messages/deliver actions::Flow::of
 messages/deliver actions::Flow::waiting_for_person
 messages/mod actions::Flow::of
@@ -137,7 +139,6 @@ new_task composer::Extra::stored
 new_task composer::attachments::attachments_of
 new_task composer::valid_choice
 notices Engine::lead_news
-notices Engine::turn_held
 notices Engine::waits_for_check
 notices actions::Flow::of
 notices actions::Flow::why
@@ -148,6 +149,7 @@ project_controls Engine::check_waits_again
 project_controls Engine::stop_running
 project_controls composer::valid_choice
 quick_check Engine::remove_kept
+reading Engine::finish_view
 reading Engine::flow_view
 reading Engine::open_proposals
 reading Engine::requests_now
@@ -160,7 +162,6 @@ reading actions::show_own_agent
 reading composer::Extra::stored_in
 reading composer::queue::queued_in
 ready Engine::remove_kept
-ready Engine::starts_no_turns
 rest Engine::ask_taken_up
 rest Engine::asked_again_in
 rest Engine::asks_now
@@ -168,14 +169,12 @@ rest Engine::begin_turn_with
 rest Engine::bringing_back
 rest Engine::cut_why
 rest Engine::send_queued
-rest Engine::starts_no_turns
 rest Engine::with_the_steps_behind
 rest Engine::would_rest
 rest composer::Extra::stored_ask
 rest composer::Extra::whole_in
 rest restart::told_cut_on_purpose
 rooms Engine::begin_turn_with
-rooms Engine::starts_no_turns
 rooms composer::Extra::add
 rooms composer::Extra::attached
 rooms composer::Extra::from_stored
@@ -197,7 +196,6 @@ shares Engine::prompt_or_queue
 shares Engine::versions_bind
 shares Engine::versions_note
 starts_after Engine::line_view
-starts_after Engine::starts_no_turns
 task_agent Engine::org_limits
 task_agent Engine::org_of_task
 task_agent Engine::packages_bind
@@ -227,10 +225,7 @@ track orgs::usable
 update_waits Engine::not_while_flowing
 versions Engine::commit_rest
 versions Engine::not_while_flowing
-web Engine::gate_permission
-web Engine::require_consent
 web Engine::running_turn
-web Engine::wait_for_person
 who_runs Engine::forget_writers_conversation
 who_runs Engine::line_moved
 writer Engine::begin_turn_with
@@ -319,8 +314,13 @@ def without_tests(tokens: Tokens) -> Tokens:
         at += 7
         while tokens[at:at + 1] == ["#"]:
             at = past(tokens, at + 1)
-        at = until(tokens, at, {";", "{"})
-        at = past(tokens, at) if tokens[at:at + 1] == ["{"] else at + 1
+        # A marked field ends at its comma, or with the braces it stands in; a marked item at its `;` or its own braces.
+        item = {"enum", "fn", "impl", "let", "mod", "struct", "trait", "use"} & set(tokens[at:at + 8])
+        at = until(tokens, at, {";", "{"} if item else {";", "{", ",", "}"})
+        if tokens[at:at + 1] == ["{"]:
+            at = past(tokens, at)
+        elif tokens[at:at + 1] != ["}"]:
+            at += 1
     return Tokens(kept)
 
 
@@ -1008,6 +1008,14 @@ class EngineAreas(unittest.TestCase):
                      "impl Engine { fn f(self: &Arc<Self>) { let me = Arc::clone(self); run(move || me.go()); } }",
                      "fn f(l: queue::Lines) { let e = Arc::new(Engine { lines: l }); e.go(); }"):
             self.assertEqual(self.up_from_check(code), ["check Engine::go"], code)
+
+    def test_code_after_something_marked_for_tests_is_still_read(self):
+        call = "impl Engine { fn f(&self) { self.wait_in_line(); } }"
+        for code in ("struct A { a: i64, #[cfg(test)] b: Mutex<&'static str>, }\n",
+                     "struct A { #[cfg(test)] b: (i64, i64) }\n", "#[cfg(test)]\nuse super::turn::cut;\n",
+                     "fn g() { #[cfg(test)] if a { turn::cut(\"\"); } }\n",
+                     "#[cfg(test)]\npub(super) fn g<A, B>(a: A) { turn::cut(\"\"); }\n"):
+            self.assertEqual(self.up_from_check(code + call), ["check Engine::wait_in_line"], code)
 
     def test_two_methods_with_one_name_are_not_mixed_up(self):
         self.assertEqual(self.up_from_check("fn f(e: &Engine) { e.lines.go(); }"), ["check queue::Lines::go"])

@@ -526,6 +526,10 @@ impl Engine {
         // The same lock a turn starts under: no turn of this task starts while it is being merged.
         let one_at_a_time = self.starting.of(task_id);
         let (task, project) = self.ready_to_finish(task_id, seen)?;
+        // Of the project as it is used here, its command after Finish too: a setting saved since the line looked counts.
+        if !self.may_go_unseen(task_id, &project) {
+            return Err(no(409, "Not finished: look at the combined work first."));
+        }
         let head = seen.to_string();
         let base = project.base_branch();
         // `versions::finished_task` reads the task's number back from it.
@@ -611,6 +615,8 @@ impl Engine {
         let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
         let folder = Path::new(project.folder());
         let plain = kept::is_kept(project);
+        // The person kept their own version of all of it, or the project had the same already.
+        let nothing_new = worktree::changed_nothing(folder, sha);
         if !plain {
             // The base holds the task as one commit; its turns stay readable in Workroom, never on a branch.
             let name = format!("T{task_id}-{}", &head[..head.len().min(12)]);
@@ -632,6 +638,8 @@ impl Engine {
                 params![sha, head, task_id],
             )
         })?;
+        // Nobody waits for what a run of its agent's says any more, and it holds a place on the machine.
+        self.stop_runs(task_id);
         self.drop_task_lives(task_id);
         // Its check copy's build output seeds the first check of the project's next tasks.
         self.keep_as_seed(task_id);
@@ -655,12 +663,7 @@ impl Engine {
         }
         self.finish_cut_here("recorded");
         // Workroom's own source with no command for after Finish: the person is told how to run the new version.
-        let after = project["after_finish"]
-            .as_str()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let own_source = if after.is_empty() {
+        let own_source = if self::after_finish::commands(project).is_empty() {
             std::env::current_exe()
                 .ok()
                 .and_then(|exe| own_source_words(&exe, folder))
@@ -675,7 +678,9 @@ impl Engine {
                 task_id,
                 0,
                 "note",
-                json!({"text": if plain {
+                json!({"text": if plain && nothing_new {
+                    "The task is finished. Nothing in your folder changed: none of this task's changes were left to add.".to_string()
+                } else if plain {
                     "The task's work is in your folder now.".to_string()
                 } else {
                     format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
@@ -689,7 +694,7 @@ impl Engine {
         if !again.is_some_and(|since| self.after_finish_began(task_id, since)) {
             self.after_finish_start(task, project, sha);
         }
-        Ok(json!({"ok": true, "merge_commit": sha}))
+        Ok(json!({"ok": true, "merge_commit": sha, "changed": !nothing_new}))
     }
 
     /// Whether the entry for the finish that made the commit `sha` is written, or waits beside the record to be. An
@@ -724,8 +729,9 @@ impl Engine {
     /// the author is asked to resolve it, and the commit at the end of that turn concludes the merge. Asked for again
     /// while such a merge is not concluded (the turn failed, or left a file with both sides marked), the author is
     /// asked again.
-    pub fn update(self: &Arc<Self>, task_id: i64) -> R<Value> {
-        let updated = self.update_by(task_id, "person")?;
+    /// `look`: the person wants its agent to look where the text of a removed file belongs that Workroom found nowhere.
+    pub fn update(self: &Arc<Self>, task_id: i64, look: bool) -> R<Value> {
+        let updated = self.update_and_look(task_id, "person", look)?;
         // What it was sent back out of the line of finished work for is seen to now.
         self.finish_updated(task_id);
         Ok(updated)
@@ -733,8 +739,12 @@ impl Engine {
 
     /// [`Engine::update`], asked for by `by`: the person, or the task's agent (`bring_in_newest`).
     pub(super) fn update_by(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
+        self.update_and_look(task_id, by, false)
+    }
+
+    fn update_and_look(self: &Arc<Self>, task_id: i64, by: &str, look: bool) -> R<Value> {
         let ran = std::cell::Cell::new(false);
-        let done = self.update_now(task_id, by, &ran);
+        let done = self.update_now(task_id, by, look, &ran);
         if ran.get() {
             self.after_making(task_id);
         }
@@ -746,12 +756,19 @@ impl Engine {
         self: &Arc<Self>,
         task_id: i64,
         by: &str,
+        look: bool,
         ran: &std::cell::Cell<bool>,
     ) -> R<Value> {
         self.not_for_a_chat(task_id, "update from")?;
         // Before the merge: an update with conflicts starts the author, and a refusal after the merge would leave
         // the worktree in a merge nobody concludes.
         self.require_consent()?;
+        // For the line of finished work: the person may take the task out of it, or stop it, at any time before its
+        // agent begins.
+        let called_off = || by == finish_combine::FOR_THE_LINE && !self.finish_combining(task_id);
+        // Whether its agent can do something about a file that has no marks: else the person is asked at once.
+        let for_the_agent =
+            |t: &versions::TwoVersions| t.for_the_agent() || (look && t.can_be_looked_for());
         let mut ask_instead = None;
         // Files with two versions and no marks in them, and as the agent is told of them.
         let mut open: Vec<versions::TwoVersions> = Vec::new();
@@ -762,6 +779,9 @@ impl Engine {
         let mut who = String::new();
         let (base, files, again) = 'merged: {
             let one_at_a_time = self.starting.of(task_id);
+            if called_off() {
+                return self.task_view(task_id);
+            }
             let task = self.row("tasks", task_id)?;
             let state = task["state"].as_str().unwrap_or("");
             // While a turn runs, the update waits for it to end and happens then, before a waiting message goes:
@@ -802,12 +822,13 @@ impl Engine {
                 let marked = worktree::still_marked(wt).map_err(|e| no(500, e))?;
                 unsure = left.clone();
                 unsure.retain(|f| !marked.contains(f));
-                if left.is_empty() && !open.iter().any(versions::TwoVersions::both_have_it) {
+                if left.is_empty() && !open.iter().any(for_the_agent) {
                     self.ask_which_version(task_id, 0, &open);
                     return self.task_view(task_id);
                 }
-                self.put_versions(&task, &open).map_err(|e| no(500, e))?;
-                unmarked = Self::told_of_versions(wt, &open);
+                self.put_versions(&task, &open, look)
+                    .map_err(|e| no(500, e))?;
+                unmarked = Self::told_of_versions(wt, &open, look);
                 left.extend(open.iter().map(|t| t.file.clone()));
                 who = format!("Not combined yet: {}", left.join(", "));
                 (base.to_string(), left, true)
@@ -839,6 +860,10 @@ impl Engine {
                 // The base may have moved while the command ran.
                 let mut base_tip =
                     worktree::head_of(Path::new(project.folder()), base).map_err(|e| no(409, e))?;
+                // The look online and the command may have taken long.
+                if called_off() && !matches!(made, made::AtUpdate::Wrote(..)) {
+                    return self.task_view(task_id);
+                }
                 let mut wrote = None;
                 let outcome = match &made {
                     made::AtUpdate::Wrote(sha, tip, note) => {
@@ -941,9 +966,9 @@ impl Engine {
                             .map_err(|e| no(500, e))?;
                         who = self.who_changed_words(&task, &project, &files);
                         let texts = without(files.clone(), &open);
-                        // One side removed each of them: there is nothing to combine, so the person is asked at once.
-                        if texts.is_empty() && !open.iter().any(versions::TwoVersions::both_have_it)
-                        {
+                        // One side removed each of them, and its text is nowhere else: there is nothing to combine, so
+                        // the person is asked at once.
+                        if texts.is_empty() && !open.iter().any(for_the_agent) {
                             self.ask_which_version(task_id, 0, &open);
                             self.set_task(
                                 task_id,
@@ -952,13 +977,22 @@ impl Engine {
                             );
                             return self.task_view(task_id);
                         }
-                        self.put_versions(&task, &open).map_err(|e| no(500, e))?;
-                        unmarked = Self::told_of_versions(wt, &open);
+                        self.put_versions(&task, &open, look)
+                            .map_err(|e| no(500, e))?;
+                        unmarked = Self::told_of_versions(wt, &open, look);
                         (base.to_string(), files, false)
                     }
                 }
             }
         };
+        if called_off() {
+            self.tell(
+                task_id,
+                0,
+                &format!("{who}. Its agent was not asked to combine the two: press Update when you want that."),
+            );
+            return self.task_view(task_id);
+        }
         let git = "Do not run git: Workroom concludes the merge when your turn ends.";
         let mut marked = without(files.clone(), &open);
         marked.retain(|f| !unsure.contains(f));
@@ -974,6 +1008,13 @@ impl Engine {
                 format!("{told}\n\n{unmarked}")
             };
         }
+        let parts = if marked.is_empty() {
+            String::new()
+        } else {
+            let task = self.row("tasks", task_id)?;
+            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+            self.told_of_parts(&task, &project, &marked)
+        };
         let not_yet = if again {
             "it is not concluded yet: "
         } else {
@@ -991,7 +1032,7 @@ impl Engine {
                  In each of them both sides are marked with lines that start with <<<<<<<, ======= and >>>>>>>. Resolve every \
                  conflict so that the result keeps what both sides meant, remove every marker line, and change nothing else. \
                  Make a file that a build writes again with that build, from the combined sources, rather than by hand. \
-                 {git}{}{}{unmarked}",
+                 {git}{}{parts}{}{unmarked}",
                 marked.join(", "),
                 self.due_told(task_id),
                 if unmarked.is_empty() { "" } else { "\n\n" },
@@ -1006,6 +1047,7 @@ impl Engine {
             .map_or_else(|| "The agent".to_string(), |c| c.name);
         let started = self.ask_writer(task_id, &text, writer::Ask::Combine);
         // Said once it is known whether the agent has begun.
+        let doing = versions::doing(&files, &open);
         let (why, does, to_do) = if only_unmade {
             let it = files.join(", ");
             (
@@ -1015,9 +1057,9 @@ impl Engine {
             )
         } else {
             (
-                format!("{who}. "),
-                "combines the two versions".to_string(),
-                "combine the two versions".to_string(),
+                format!("{who}. {}", doing.found),
+                doing.does.to_string(),
+                doing.to_do.to_string(),
             )
         };
         let then = match &started {
@@ -1027,7 +1069,7 @@ impl Engine {
             Ok(restart::HELD) => Some(format!("{agent} {does} once Workroom has restarted.")),
             // The note on the command said already that the agent is asked.
             Ok(_) if only_unmade => None,
-            Ok(_) => Some(format!("{agent} is combining the two versions.")),
+            Ok(_) => Some(format!("{agent} is {}.", doing.now)),
             Err(e) => Some(format!("{agent} could not start to {to_do}: {}.", e.text)),
         };
         if let Some(then) = then {
@@ -1132,9 +1174,10 @@ impl Engine {
                 ));
             }
             if !open.is_empty() {
-                self.put_versions(&task, &open).map_err(|e| no(500, e))?;
+                self.put_versions(&task, &open, false)
+                    .map_err(|e| no(500, e))?;
                 preface.push_str("\n\n");
-                preface.push_str(&Self::told_of_versions(&wt, &open));
+                preface.push_str(&Self::told_of_versions(&wt, &open, false));
             }
             (
                 format!(

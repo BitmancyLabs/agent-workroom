@@ -356,7 +356,7 @@ pub(super) fn failures_list(f: &Failures, output: &str) -> String {
 }
 
 /// How [`fix_prompt`] begins, by which a turn that was sent a failed check is known ([`Engine::fix_rounds_used`]).
-const FIX_OPENING: &str =
+pub(super) const FIX_OPENING: &str =
     "Workroom ran the project's check on your last commit, in a sandbox of its own as it does \
                            after each of your turns, and it failed: `";
 
@@ -889,7 +889,7 @@ impl Engine {
         self.check_line.stop_quick(task_id);
     }
 
-    /// A person stopped the agent, or gave the task up: nobody waits for what its runs say any more, so the one that
+    /// A person stopped the agent, or finished the task or gave it up: nobody waits for what its runs say any more, so the one that
     /// goes ends too, and with it its hold on the machine.
     pub(super) fn stop_runs(&self, task_id: i64) {
         self.end_runs(task_id);
@@ -1128,12 +1128,13 @@ impl Engine {
 
     /// One of the project's check columns of this module, written.
     fn save_project_word(&self, project_id: i64, column: &str, value: &str) -> R<()> {
-        let sql = match column {
-            "check_fix" => "UPDATE projects SET check_fix = ?1 WHERE id = ?2",
-            "check_ci" => "UPDATE projects SET check_ci = ?1 WHERE id = ?2",
-            _ => "UPDATE projects SET check_needs = ?1 WHERE id = ?2",
+        let word = match column {
+            "check_fix" => "check_fix = ?1",
+            "check_ci" => "check_ci = ?1",
+            _ => "check_needs = ?1",
         };
-        self.db(|c| db::exec(c, sql, params![value, project_id]))?;
+        let sql = project_folder::set(word, 2);
+        self.db(|c| db::exec(c, &sql, params![value, project_id]))?;
         self.emit(0, 0, "state", json!({"project": project_id}));
         Ok(())
     }
