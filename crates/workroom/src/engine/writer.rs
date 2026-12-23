@@ -203,7 +203,7 @@ impl Engine {
             .next_account(&task, extra)
             .unwrap_or_else(|| self.agent_id(task_id));
         let (until, _) = self.resting(&account)?;
-        self.fallback_from(&account, &self.dir_of(&task))
+        self.fallback_from(&account, task_id)
             .is_none()
             .then_some((account, until))
     }
@@ -280,7 +280,9 @@ impl Engine {
             return Some("this project's tasks cannot run its account any more".into());
         };
         if let Some((until, _)) = self.resting(&account.id) {
-            let moves = self.fallback_from(&account.id, &dir).is_some();
+            let moves = self
+                .fallback_from(&account.id, task["id"].as_i64().unwrap_or(0))
+                .is_some();
             return (!moves).then(|| {
                 format!(
                     "its account {} rests until {} after its usage limit",

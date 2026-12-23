@@ -28,6 +28,15 @@ impl Engine {
         ))
     }
 
+    /// [`Engine::login_in_org`] for a quick chat; any other task goes by what its project is offered. A project's
+    /// coordinator speaks in a chat too, which is the project's, wherever that is now.
+    pub(super) fn chat_may_use(&self, task: &rows::Task, account: &str) -> R<()> {
+        if self.is_chats_project(task.project_id) && task.lead_of == 0 {
+            self.login_in_org(account, &task.org)?;
+        }
+        Ok(())
+    }
+
     /// Every agent as the settings file says now. The file is read again when it has changed since the last read,
     /// whoever changed it (this page, `workroom config`, a text editor), so a change needs no restart: a turn that
     /// starts after it runs with it. A file that cannot be used leaves the agents as they were, and says why
@@ -181,10 +190,7 @@ impl Engine {
         let mut agent = self
             .agent_of_kind(project.folder(), kind)
             .ok_or_else(|| no(409, self.turned_off_words(kind)))?;
-        // A project's coordinator speaks in a chat too, which is the project's, wherever that is now.
-        if self.is_chats_project(task.project_id) && task.lead_of == 0 {
-            self.login_in_org(&agent.id, &task.org)?;
-        }
+        self.chat_may_use(&task, &agent.id)?;
         // The task's organization may hold its rules stricter than the settings, never looser.
         let org = if task.org.is_empty() {
             orgs_default()

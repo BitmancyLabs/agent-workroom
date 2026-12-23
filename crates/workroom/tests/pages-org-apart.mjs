@@ -21,7 +21,7 @@ const view = (id) => get(`/api/tasks/${id}`);
 const refused = async (p, body) => { try { await post(p, body); return ""; } catch (e) { return e.message; } };
 
 // One of each kind, in organization `org`: each carries `word`.
-async function settle(org, word) {
+async function settle(org, word, project) {
   const W = word[0].toUpperCase() + word.slice(1);
   // A program of its own: two accounts of one program and one login folder are the same login.
   const program = `${w.base}/${word}-agent.py`;
@@ -31,6 +31,7 @@ async function settle(org, word) {
   await post("/api/mcp", { id: `${word}-tool`, command: "/bin/cat" });
   await post(`/api/mcp/${word}-tool/users`, { agents: [{ org, id: `${word}-scribe` }] });
   await post(`/api/orgs/${org}/goals`, { name: `${W} launch` });
+  await post(`/api/projects/${project}/settings`, { key: "rules.edits", value: "ask" });
   await post("/api/budgets", { id: `${word}-month`, scope: `org:${org}`, measure: "turns", limit: 100, period: "month" });
 }
 async function work(org, word, project, place) {
@@ -46,7 +47,8 @@ async function work(org, word, project, place) {
   const idea = await start("ideas", `wr propose_task ${JSON.stringify({ title: `${W} idea`, prompt: word })}`);
   const folder = await start("folder", `wr ask_for_folder {"what": "the ${word} folder", "why": "${word} why"}`);
   const chat = (await post("/api/chats", { org, title: `${W} small talk`, prompt: `say ${word} hi` })).id;
-  await post("/api/rooms", { org, name: `${W} round table`, agents: [`${word}-scribe`, `${word}-critic`] });
+  const room = (await post("/api/rooms", { org, name: `${W} round table`, agents: [`${word}-scribe`, `${word}-critic`] })).room.id;
+  await post(`/api/rooms/${room}/say`, { text: `@${word}-scribe say ${word} round` });
   await post(`/api/tasks/${asks}/links`, { task: letter, as: "blocked_by" });
   await Promise.all([letter, one, two, idea, folder, chat].map(rest));
   // Two agents that answer each other until Workroom holds the message for the person.
@@ -54,7 +56,7 @@ async function work(org, word, project, place) {
   const mine = (list, key) => list.some((x) => [one, two, idea, folder].includes(x[key]));
   await waitFor(async () => (await view(asks)).permissions?.length && (await view(failed)).turns.at(-1)?.state === "failed", `${word}'s ask and its failed task`, 20000);
   await waitFor(async () => { const st = await get("/api/state"); return mine(st.held_messages, "to_task") && mine(st.proposals, "from_task") && mine(st.shares, "task_id"); }, `what waits in ${org}`, 30000);
-  return { asks, letter, failed, chat };
+  return { asks, letter, failed, chat, room };
 }
 
 // Where `word` is on the page now: the words and the attributes of every element, shown or not.
@@ -76,7 +78,7 @@ try {
   const dir = `${w.base}/quokka-press`;
   fs.mkdirSync(dir); git(dir, "init", "-q", "-b", "main"); fs.writeFileSync(`${dir}/README.md`, "# x\n"); git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "first");
   const press = (await post("/api/projects", { path: dir, start_tracking: false, org: LAB })).id;
-  await settle("default", "garden"); await settle(LAB, "quokka"); await accept();
+  await settle("default", "garden", home); await settle(LAB, "quokka", press); await accept();
   const OF = { default: { word: "garden", other: "quokka", name: "Default", project: home }, [LAB]: { word: "quokka", other: "garden", name: "Quokka lab", project: press } };
   [OF.default.has, OF[LAB].has] = await Promise.all([work("default", "garden", home, w.project.name), work(LAB, "quokka", press, "quokka-press")]);
   await accept();
@@ -95,6 +97,11 @@ try {
       const css = v.startsWith("task-") ? "#app" : `#view-${v.split(/[?/]/)[0]}`;
       if (v === "sandbox") await b.wait("#view-sandbox .sandbox-project", 15000); else await own(css, v);
       await b.settle();
+      if (v === `task-${its.letter}`) {
+        await b.click("[data-tab=record]"); await b.wait("#record-all", 10000); await b.click("#record-all");
+        await b.until("document.querySelectorAll('#record-body tbody tr').length > 60", "every entry", 10000); await b.settle();
+        await clean("a task's Record tab with every entry");
+      }
       await clean(v.startsWith("task-") ? (v.endsWith(its.chat) ? "a quick chat" : "a task") : v.split(/[?/]/)[0]);
       if (["needs", "accounts"].includes(v)) { ok(await fits(), `${at}, ${v} fits`); await w.shot(`apart-${org}-${v}-${at.replace(/\W+/g, "-")}.png`); }
     }
@@ -114,12 +121,32 @@ try {
   const clean = async (where) => { const found = await look("quokka"); ok(!found.length, `${where} names nothing of the other`, found.join(" | ")); };
   await b.type("#jump", "letter"); await b.wait("#jump-menu [data-task]", 5000);
   ok(/Garden letter/.test(await b.text("#jump-menu")), "the search finds the open organization's task", await b.text("#jump-menu")); await clean("the search");
+  await b.type("#jump", "said"); await b.wait("#jump-menu [data-said]", 10000);
+  ok(/garden said/.test(await b.text("#jump-menu")), "and what was said in it", await b.text("#jump-menu")); await clean("the search of what was said");
   await b.key("Escape"); await b.key("Escape");
   await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-form", 5000); await b.settle(); await clean("New task");
   await b.click("#task-cancel");
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) #settings-find", 10000);
   await b.wait("#kinds-garden-login", 10000); await clean("Settings");
   ok(/1 more account is only for other organizations/.test(await b.text("[data-kinds-elsewhere]")), "which says that another organization has an account of its own", await b.text("[data-kinds-elsewhere]"));
+
+  await b.click("#settings [data-section=changes]"); await b.wait("#settings-changes [data-action]", 10000); await b.settle(); await clean("Settings, Changes");
+  ok(/garden-login/.test(await b.text("#settings-changes")) && /[1-9]\d* more in other organizations/.test(await b.text("#settings-changes")), "which has its own changes and says how many the others have", (await b.text("#settings-changes")).slice(0, 300));
+  await b.click("#settings-changes-scope"); await b.until("/quokka-login/.test(document.querySelector('#settings-changes').innerText)", "every organization's changes", 10000);
+  ok(true, "and shows them when asked");
+  await b.click("#settings-changes-scope"); await b.until("!/quokka/.test(document.querySelector('#settings-changes').innerText)", "its own changes again", 10000);
+
+  // A restart that waits for work in both, by the open one's titles and the other's number.
+  await post("/api/restart"); await b.wait("#restart-for", 15000); await b.evaluate("document.querySelector('#settings-close')?.click()"); await b.settle();
+  ok(/Garden asks/.test(await b.text("#restart-for")) && /1 task in another organization \(1 waits for your answer\)/.test(await b.text("#restart-for")), "a restart that waits names the open organization's task and counts the other's", await b.text("#restart-for"));
+  await clean("the line of a restart that waits");
+  await post("/api/restart/cancel"); await b.gone("#restart-for", 10000);
+
+  // A team chat of the other, opened by its address: its organization opens first, and it never shows inside this one.
+  await b.evaluate(`(() => { window.__wrong = 0; new MutationObserver(() => { const s = document.querySelector('#org-switch')?.innerText ?? ''; if (document.querySelector('#room') && /Default/.test(s)) window.__wrong++; }).observe(document.body, { subtree: true, childList: true, characterData: true }); location.hash = 'team/${OF[LAB].has.room}'; })()`);
+  await b.wait("#room", 15000); await b.settle();
+  ok(await b.evaluate("window.__wrong") === 0 && /Quokka lab/.test(await b.text("#org-switch")), "a team chat's address opens its organization before the team chat shows", String(await b.evaluate("window.__wrong")));
+  await b.evaluate("localStorage.setItem('workroom.org', 'default')");
 
   // A page about the whole computer says it shows a part, and shows the rest on the person's word, until they switch.
   for (const [v, line] of [["accounts", "#accounts-scope"], ["tools", "#tools-scope"], ["triggers", "#triggers-scope"], ["usage", "#usage-scope"], ["record", "#record-scope"]]) {
@@ -136,7 +163,7 @@ try {
   // Asked for one organization, an answer holds nothing of the other, and says only how much there is.
   for (const org of ["default", LAB]) {
     const { word, other, name } = OF[org];
-    for (const p of ["notices", "record?limit=2000", "budgets", "usage?by=item", "usage?by=org", "usage?by=account"]) {
+    for (const p of ["notices", "record?limit=2000", "budgets", "usage?by=item", "usage?by=org", "usage?by=account", "find?q=said"]) {
       const answer = await get(`/api/${p}${p.includes("?") ? "&" : "?"}org=${org}`);
       if (answer.entries) answer.entries = answer.entries.filter((e) => e.action !== "consent.accept");
       const said = JSON.stringify(answer), at = said.search(new RegExp(other, "i"));

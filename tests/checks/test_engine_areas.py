@@ -30,8 +30,8 @@ AREAS = [
     ("Base", """acting glance mod named_files office org_files per_turn push_refused repeats said shell starting task_facts
         work_file parts/"""),
     ("Sandboxes", "git_view scratch"),
-    ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
-        launchers model_server offers placing probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
+    ("Accounts and agents", """account_keys account_runs account_users accounts agents_page before_start budgets
+        copilot_login launchers model_server offers placing probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding allowed examples goals guidance instructions kept lead_choices levels links memory
         office_files org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
     ("Checks", "cargos check check_ci check_fix check_line memory_watch own_words quick_check ready setup verdict"),
@@ -39,7 +39,7 @@ AREAS = [
     ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
         made moved publish tasks tidy unkeep update_waits versions"""),
     ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
-        session_reading wait_for messages/"""),
+        find_said session_reading wait_for messages/"""),
     ("Workflow", "chat_files intake room_project rooms starts_after workflows writer actions/"),
     ("Turns", """acp asking cuts gate lapses own_lists recover restart session standing stopping turn_line warm waits
         turn/ composer/"""),
@@ -53,7 +53,6 @@ KNOWN = """
 account_users Engine::line_moved
 account_users Engine::stop_running
 accounts Engine::change_setting_from
-accounts Engine::require_consent
 accounts Engine::save_settings
 accounts Engine::settings_view
 actions/agents Engine::begin_turn_with
@@ -66,7 +65,6 @@ actions/status Engine::bringing_back
 actions/status Engine::send_queued
 agents_page orgs::usable
 allowed Engine::gate_permission
-allowed Engine::require_consent
 allowed Engine::wait_for_person
 big_copy Engine::commit_rest
 budgets Engine::notice
@@ -191,7 +189,6 @@ runs_as Engine::not_while_flowing
 runs_as Engine::task_view
 runs_as actions::own_agent_of
 settings_page Engine::project_workflow_view
-settings_page Engine::require_consent
 settings_page Engine::set_project_workflow
 shares Engine::prompt_or_queue
 shares Engine::versions_bind
