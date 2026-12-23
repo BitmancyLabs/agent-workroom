@@ -18,7 +18,8 @@ import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { namesTask, readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
-import { spentWords, timeSpent, useNow } from "../lib/time";
+import { mayBeCut } from "../lib/restart";
+import { restEnds, spentWords, timeSpent, useNow } from "../lib/time";
 import { agentName, checkWaits, choiceWaits, choiceWords, combiner, combinesOf, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
@@ -358,6 +359,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? restWhy(task)
     : choiceWaits(task) ? choiceWords(task) : turnFailed(task) ? failWords(task.last_turn) : cut ? cutWords(task) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+  // A restart that waits may cut it; else, for a turn that goes on with one a restart cut, how often that was.
+  const restart = mayBeCut(st?.restart?.waiting, id, restEnds)
+    || (running && task.last_turn?.state === "interrupted" && task.last_turn.outcome ? `${task.last_turn.outcome}.` : "");
   const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
 
   // The reply box: the page's own commands are the task's buttons.
@@ -458,6 +462,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {place && !(heavy && place.state === "going") ? <FinishLine id={id} place={place} combines={combines} onFinish={ready ? () => void merge() : undefined} onDone={readAgain} /> : null}
         {heavy ? <PlaceInLine words={heavy.words} why={`${heavy.why}. It starts by itself.`} /> : null}
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={line ? "" : note} /></div>
+        {restart ? <div id="t-restart" className="dim small">{restart}</div> : null}
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
           <CheckPill c={check} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}

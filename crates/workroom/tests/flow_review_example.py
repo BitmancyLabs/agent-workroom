@@ -176,7 +176,9 @@ def review_example(base, others):
         (root / "prompts" / "review.md").write_text("md Not yet: work.txt needs a second line.\noutcome changes\n")
         b = new("Sent back")
         h.ok("POST", f"/api/tasks/{b}/move", {"step": "build"})
-        v = h.wait(b, at("needs-me"), secs=180)
+        # The move into the step and the step's own asking are written one after the other, and a view read between
+        # the two can show the item there and not yet waiting: wait for what the check reads.
+        v = h.wait(b, lambda v: at("needs-me")(v) and v["workflow"]["waiting"], secs=180)
         visits = json.loads(v["task"]["visits"])
         w = v["workflow"]
         capped = h.entries("task.move", task=b)[-1]["detail"]
@@ -185,7 +187,8 @@ def review_example(base, others):
               and capped.get("capped") == {"wanted": "build", "visits": 3, "max_visits": 3} and capped["word"] == "changes"
               and w["waiting"] and [o["word"] for o in w["offered"]] == ["retry", "stop"] and v["task"]["state"] == "idle",
               "a review that asks for changes sends the item back to the builder, and the loop ends at the steps' max_visits: after three builds and three reviews the item waits for the person",
-              json.dumps({"visits": visits, "agents": agents, "last": capped})[:600])
+              json.dumps({"state": v["task"]["state"], "turns": len(v["turns"]), "waiting": w["waiting"], "offered": [o["word"] for o in w["offered"]],
+                          "visits": visits, "agents": agents, "last": capped})[:900])
         told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
         check(len(told) == 6 and all('(Reviewer in the step "In review")' in t and "Not yet: work.txt needs a second line." in t for t in (told[2], told[4]))
               and not (pathlib.Path(v["task"]["worktree"]) / "REVIEW.md").exists() and "REVIEW.md" not in git(pathlib.Path(v["task"]["worktree"]), "log", "--name-only", "--format=").split(),

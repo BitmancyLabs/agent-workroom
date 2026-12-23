@@ -249,6 +249,10 @@ pub const ACTIONS: &[Action] = &[
     a("settings.budget.remove", "removed the budget {id}"),
     a("settings.mcp.add", "added the tool {id}"),
     a("settings.mcp.change", "changed the tool {id}"),
+    a(
+        "settings.mcp.users",
+        "gave the tool {id} to every agent, or took it back (every agent: {every})",
+    ),
     a("settings.mcp.remove", "removed the tool {id}"),
     a(
         "settings.mcp.grants_dropped",
@@ -551,6 +555,7 @@ pub const ACTIONS: &[Action] = &[
     a("share.remove", "stopped sharing {folder}"),
     // Team chats (docs/team-chats.md).
     a("room.make", "made the team chat {name}"),
+    a("room.project", "said what a team chat is about: {name}"),
     a("room.say", "wrote to a team chat: {text}"),
     a("room.stop", "stopped the team chat"),
     a("room.turn", "an agent answered in the team chat"),

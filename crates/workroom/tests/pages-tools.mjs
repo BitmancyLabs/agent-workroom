@@ -1,12 +1,18 @@
-// seconds: 15
+// seconds: 30
+// fits: crates/workroom/web-app/src/pages/added-tools.tsx
 // The Tools page as a person goes through it, on a phone and at a desktop's width: a new install shows what every agent
 // can already do; a row opens to its calls and leads to the setting that decides it; that setting changed there changes
-// the row; and a tool of one's own is added and removed below.
+// the row; and a tool of one's own is added in plain words, given to an agent and then to every agent, seen on the
+// agent's own page, and removed.
 //   node pages-tools.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-tools");
 const { b, ok, get, post, pick, press, answer, noDialog, fits } = w;
+const tool = async (id) => (await get("/api/mcp")).tools.find((t) => t.id === id);
+const accept = async () => post("/api/consent", { hash: (await get("/api/consent")).hash });
+const dialog = () => b.text("[data-slot=dialog-content]");
+const DOCS = "#tool-list li[data-tool=company-documents]";
 const row = (id) => `#abilities li[data-ability="${id}"]`;
 const setting = (key) => `#settings .setting[data-key="${key}"]`;
 const says = (id, words) => b.until(`document.querySelector(${JSON.stringify(row(id))})?.innerText.includes(${JSON.stringify(words)})`, `${id} to say ${words}`, 10000);
@@ -20,9 +26,11 @@ async function walk(width, height, at) {
     `${at}: a new install opens with what agents can already do, before what the person added`, page);
   ok(["Search the web", "Read a web page", "Ask you a question", "Message other agents"].every((x) => page.includes(x)) && !page.includes("web_search") && !page.includes("No tool yet"),
     `${at}: each ability has a name in plain words, and no call's own name shows`, page);
-  ok(/Claude Code with an Anthropic account uses its own search/.test(await b.text(row("search"))) && /Asks you first/.test(await b.text(row("search")))
-    && /its own question tool/.test(await b.text(row("question"))) && /in projects with a check/.test(await b.text(row("check"))),
-    `${at}: a row says how it stands, and where agents differ`, page);
+  ok(/Finds pages and what they say/.test(await b.text(row("search"))) && /Asks you first/.test(await b.text(row("search"))) && /in projects with a check/.test(await b.text(row("check"))),
+    `${at}: a closed row says what it is and how it stands, in one line each`, page);
+  // On a phone the whole list was more than three screens long when each row showed everything.
+  const tall = await b.evaluate(`document.querySelector("#abilities").getBoundingClientRect().height`);
+  ok(tall < (width < 600 ? 1400 : 800), `${at}: all of them take little room`, `${tall}px`);
   ok(!(await b.evaluate(`!!document.querySelector(${JSON.stringify(`${row("notes")} [data-setting]`)})`)) && !/setting/i.test(await b.text(row("notes"))),
     `${at}: a row nothing decides says nothing of settings`, await b.text(row("notes")));
   ok(/You have added none/.test(await b.text("#tool-list")) && (await b.evaluate("document.querySelectorAll('#view-tools #tool-add').length")) === 1 && !/file lists|tools: \[/.test(page),
@@ -32,6 +40,11 @@ async function walk(width, height, at) {
 
   await b.click(`${row("search")} button[aria-expanded]`);
   await says("search", "web_search");
+  await b.click(`${row("question")} button[aria-expanded]`);
+  await says("question", "its own question tool");
+  await b.click(`${row("messages")} button[aria-expanded]`);
+  await b.wait(`${row("messages")} [data-setting="messages.reach"]`);
+  ok(/Claude Code with an Anthropic account uses its own search/.test(await b.text(row("search"))), `${at}: an open row says where agents differ`, await b.text(row("search")));
   ok(true, `${at}: a row opens to the calls it is made of, by their own names`);
   ok(await fits(), `${at}: nor does an open row`);
 
@@ -53,30 +66,94 @@ async function walk(width, height, at) {
   await post("/api/settings", { key: "messages.reach", unset: true });
   await post("/api/consent", { hash: (await get("/api/consent")).hash });
 
-  // A tool of one's own.
+  // A tool of one's own, by a person who knows its name and its address and nothing more.
   await w.open("tools");
   await b.click("#tool-add"); await b.wait("#tool-form");
-  await b.type("#tool-form input[name=id]", "docs");
-  await b.type("#tool-form input[name=command]", "/bin/cat");
+  ok(/Where it runs/.test(await dialog()) && !/\bId\b|Arguments|Variables|stdio|MCP servers of/.test(await dialog()), `${at}: the form asks for a name, where it runs and who may use it; the rest is under More`, await dialog());
   await b.click("#tool-form-save");
+  ok(/Give it a name first/.test(await dialog()) && /Give the service’s address/.test(await dialog()) && !(await get("/api/mcp")).tools.length, `${at}: with nothing filled in it says what is missing, and adds nothing`, await dialog());
+  await b.type("#tool-form input[name=name]", "Company documents");
+  await b.type("#tool-form input[name=url]", "https://mcp.example.com/mcp");
+  ok(/Nobody may use it until you pick/.test(await dialog()), `${at}: it says that nobody may use the tool yet`, await dialog());
+  await b.settle();
+  ok(!(await b.evaluate("!!document.querySelector('#tool-form [aria-invalid=true]')")), `${at}: a field filled in is no longer marked`);
+  ok(await fits(), `${at}: the form does not run off the side`);
+  await w.shot(`tools-add-${width}.png`);
+  await b.click("#tool-form-save");
+  await b.until("/asks you again/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the note that Before you start asks again");
   await press("Later"); await noDialog();
-  await b.wait("#tool-list li[data-tool=docs]", 10000);
-  ok(!(await b.evaluate("!!document.querySelector('#tools-none')")) && /Choose agents/.test(await b.text("#tool-list")), `${at}: a tool added is in the list, which leads to the agents that may use it`, await b.text("#tool-list"));
+  await b.wait(DOCS, 10000);
+  let t = await tool("company-documents");
+  ok(t?.name === "Company documents" && t.url === "https://mcp.example.com/mcp" && !t.every && !t.agents.length, `${at}: the tool has its name, an id made from it, and nobody who may use it`, JSON.stringify(t));
+  ok(/Company documents/.test(await b.text(DOCS)) && /No agent may use it yet/.test(await b.text(DOCS)) && /Not in use/.test(await b.text(DOCS)), `${at}: its row says so`, await b.text(DOCS));
   ok(await fits(), `${at}: nothing runs off the side with a tool added`);
-  await b.evaluate("document.querySelector('#tool-list li[data-tool=docs]').scrollIntoView({ block: 'center' })"); await b.settle();
-  await b.tap("#tool-list li[data-tool=docs] button[aria-label^='More for']");
-  await b.click("#tool-remove-docs");
-  await b.wait("[data-slot=alert-dialog-content]");
+  await accept();
+
+  // Given to one agent, from the row.
+  await b.click(`${DOCS} [data-choose]`); await b.wait("#tool-who-form");
+  await b.click(`#tool-who-form li[data-agent="default/ada"] [role=switch]`);
+  await w.shot(`tools-who-${width}.png`);
+  await b.click("#tool-who-form-save");
+  await b.until("/asks you again/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the note after giving it");
+  await press("Later"); await noDialog();
+  await b.until(`/For Ada/.test(document.querySelector(${JSON.stringify(DOCS)})?.innerText ?? '')`, "the row to name Ada", 10000);
+  t = await tool("company-documents");
+  ok(t.agents.length === 1 && t.agents[0].id === "ada" && (await get("/api/orgs/default/agents")).agents.find((a) => a.id === "ada").tools.includes("company-documents"),
+    `${at}: given to Ada, it stands in Ada's own file and in the row`, JSON.stringify(t));
+  await accept();
+
+  // To every agent, from its menu; the agent's own page then shows it on, and says where it is changed.
+  const menu = async (action) => {
+    await b.evaluate(`document.querySelector(${JSON.stringify(DOCS)}).scrollIntoView({ block: 'center' })`); await b.settle();
+    await b.tap(`${DOCS} button[aria-label^='More for']`);
+    await b.click(`#tool-${action}-company-documents`);
+  };
+  await menu("who"); await b.wait("#tool-who-form");
+  await b.click("#tool-who-form [data-value=every]");
+  await b.until("/every quick chat/.test(document.querySelector('#tool-who-form')?.innerText ?? '')", "what every agent means");
+  await b.click("#tool-who-form-save");
+  await b.until("/asks you again/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the note after giving it to all");
+  await press("Later"); await noDialog();
+  await b.until(`/For every agent/.test(document.querySelector(${JSON.stringify(DOCS)})?.innerText ?? '')`, "the row to say every agent", 10000);
+  await b.click(`${DOCS} button[aria-expanded]`);
+  await b.until(`document.querySelector(${JSON.stringify(DOCS)}).innerText.includes("mcp.example.com")`, "the row's address");
+  ok((await tool("company-documents")).every && /Ready/.test(await b.text(DOCS)), `${at}: given to every agent, the row says so`, await b.text(DOCS));
+  ok(await fits(), `${at}: nor does an open tool run off the side`);
+  await w.shot(`tools-added-${width}.png`);
+  await accept();
+  await w.open("agents");
+  await b.evaluate("location.hash = '#agents/default/bo'");
+  const onBo = "#ag-uses li[data-tool=company-documents]";
+  await b.wait(onBo, 10000);
+  ok(/Company documents/.test(await b.text(onBo)) && /For every agent/.test(await b.text(onBo))
+    && (await b.evaluate("(() => { const s = document.querySelector('#ag-uses li[data-tool=company-documents] [role=switch]'); return s.getAttribute('aria-checked') === 'true' && (s.disabled || s.getAttribute('aria-disabled') === 'true' || s.hasAttribute('data-disabled')); })()")),
+    `${at}: another agent's page shows it on, for every agent, and leads to Tools to change it`, await b.text(onBo));
+
+  // Taken back from all but Ada, it is Ada's alone again; one still given is not removed, and says what to do.
+  await w.open("tools"); await b.wait(DOCS, 10000);
+  await menu("who"); await b.wait("#tool-who-form");
+  await b.click("#tool-who-form [data-value=picked]");
+  await b.wait("#tool-who-form li[data-agent]");
+  ok((await b.evaluate(`document.querySelector('#tool-who-form li[data-agent="default/ada"] [role=switch]').getAttribute("aria-checked")`)) === "true", `${at}: the agents picked before are still picked`);
+  await b.click("#tool-who-form-save"); await noDialog();
+  t = await tool("company-documents");
+  ok(!t.every && t.agents.length === 1 && (await get("/api/consent")).accepted, `${at}: taking it back asks nothing again`, JSON.stringify(t));
+  await menu("remove"); await b.wait("[data-slot=alert-dialog-content]");
+  ok(/Ada still has it/.test(await b.text("[data-slot=alert-dialog-content]")), `${at}: removing it says first that Ada still has it`, await b.text("[data-slot=alert-dialog-content]"));
+  await answer("Cancel");
+  await menu("who"); await b.wait("#tool-who-form");
+  await b.click(`#tool-who-form li[data-agent="default/ada"] [role=switch]`);
+  await b.click("#tool-who-form-save"); await noDialog();
+  await menu("remove"); await b.wait("[data-slot=alert-dialog-content]");
   await answer("Remove tool");
   await b.wait("#tools-none", 10000);
   ok(!(await get("/api/mcp")).tools.length, `${at}: and removed, it is gone`);
-  await b.click("#tools-agents");
-  await b.wait("#view-agents:not([hidden])", 10000);
-  ok(true, `${at}: which agents may use a tool leads to the Agents page`);
+  await accept();
 }
 
 let error;
 try {
+  for (const name of ["Ada", "Bo"]) await post("/api/orgs/default/agents", { name, kind: "claude" });
   await walk(390, 844, "phone");
   await walk(1280, 900, "desktop");
 } catch (e) { error = e; }

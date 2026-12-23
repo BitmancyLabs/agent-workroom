@@ -608,6 +608,7 @@ impl Engine {
         }
         let mut a = agent_files::NamedAgent::from_json(id, body);
         let mut kept_effort = None;
+        let mut had = Vec::new();
         // A page that does not know accounts sends none: the file's account stays, when the kind stays.
         // The same for its tools, whatever its kind: a page that does not know tools takes none away.
         if let Ok(was) = agent_files::NamedAgent::parse(id, &before) {
@@ -617,6 +618,7 @@ impl Engine {
             if body.get("account").is_none() && was.kind == a.kind {
                 a.account = was.account;
             }
+            had.clone_from(&was.tools);
             if body.get("tools").is_none() {
                 a.tools = was.tools;
             }
@@ -632,6 +634,17 @@ impl Engine {
         if before == a.render() {
             return Ok(json!({"ok": true, "agent": a.json(), "same": true}));
         }
+        // A tool taken away takes its "always allow" answers with it, so that a tool given again asks first. Before
+        // the file: one taken out for a change the file then does not take asks again, which is the safe side.
+        let mut detail = a.json();
+        let taken: Vec<&String> = had.iter().filter(|t| !a.tools.contains(t)).collect();
+        if !taken.is_empty() {
+            let mut dropped = 0;
+            for tool in taken {
+                dropped += self.drop_tool_grants(tool, false)?;
+            }
+            detail["grants_dropped"] = json!(dropped);
+        }
         agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
         let at = OrgFile {
             org,
@@ -640,7 +653,7 @@ impl Engine {
             action: "named_agent.change",
             subject: "agents",
         };
-        self.record_org_file(at, Some(&before), a.json())?;
+        self.record_org_file(at, Some(&before), detail)?;
         self.agent_file_now(org, &a);
         Ok(json!({"ok": true, "agent": a.json()}))
     }

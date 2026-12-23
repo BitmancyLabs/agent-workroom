@@ -610,9 +610,12 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("resume_after_limit", "why"),
         // of a turn kept until Workroom has restarted (`held`, below): what goes with its prompt, as JSON
         ("resume_after_limit", "extra"),
-        // of a turn a restart cut on purpose (an update, Restart Workroom on the page): why, in words; empty for one a
-        // crash or a stop cut, and for one that was not cut (`engine::restart`)
+        // of a turn cut by an end that Workroom knew of (an update, Restart Workroom on the page, its service stopped):
+        // why, in words; empty for one a crash or a kill cut, and for one that was not cut (`engine::cuts`)
         ("turns", "cut_why"),
+        // of a change of a tool (MCP server): `every` when the tool is, or was before it, one every agent gets, so
+        // that the change is every task's (`engine::mcp`); empty when it is only for the named agents that name it
+        ("mcp_changes", "who"),
         // of a turn: who started it (the record's actor: `person`, `workroom`, `workflow:ORG/ID`, ...), who set that
         // off (the record's principal, empty when nothing did), and what was asked, without the words a start again
         // put around it: a turn that a restart cuts is started again with these (`engine::recover`)
@@ -672,6 +675,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // when the person paused the project, and when they archived it (`engine/project_controls.rs`); 0 when not
         ("projects", "paused_ts", "INTEGER NOT NULL DEFAULT 0"),
         ("projects", "archived_ts", "INTEGER NOT NULL DEFAULT 0"),
+        // the project a team chat is about (`engine::room_project`); 0 is none
+        ("rooms", "project", "INTEGER NOT NULL DEFAULT 0"),
         // of a quick chat that is a project's coordinator: that project; 0 for every other task
         ("tasks", "lead_of", "INTEGER NOT NULL DEFAULT 0"),
         // the item that made this one by a create_items action of its workflow; 0 for one a person made

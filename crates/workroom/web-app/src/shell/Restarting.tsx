@@ -1,5 +1,6 @@
 // A restart of Workroom that waits for running work to end, such as for an update: a line under the top bar says so,
 // which tasks it waits for (each a way to it, since one may only wait for an answer), and when it happens at the latest.
+// A turn cut before is waited for longer: new turns start as usual at first then, and the line says until when.
 // The person may have it at once, which cuts what runs, or call it off. A restart that could not be made says why.
 import { useState } from "react";
 import { Hourglass, RefreshCw, TriangleAlert, X } from "lucide-react";
@@ -8,7 +9,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { api } from "../lib/api";
 import { loadState } from "../lib/appState";
-import { GONE_WORDS, movedTo, restartWorkroom, workWords, type Restart } from "../lib/restart";
+import { GONE_WORDS, movedTo, restartWorkroom, waitedFor, workWords, type Restart } from "../lib/restart";
 import { restEnds } from "../lib/time";
 import { toast } from "../lib/toast";
 import { plural } from "../lib/words";
@@ -32,7 +33,8 @@ export function Restarting({ now }: { now: Restart | undefined }) {
       </div>
     );
   }
-  const { until, update, port, at_work: work } = now.waiting;
+  const { until, closing, closes, update, port, at_work: work } = now.waiting;
+  const named = waitedFor(now.waiting);
   const turns = work.filter((w) => w.what === "turn").length;
   const next = movedTo(port);
   const go = async () => {
@@ -57,10 +59,10 @@ export function Restarting({ now }: { now: Restart | undefined }) {
       <Hourglass className="size-4 flex-none text-muted-foreground" aria-hidden="true" />
       <div className="min-w-0 flex-1 basis-72 text-pretty">
         <span className="font-medium">{update ? "An update of Workroom is waiting for running work to end." : "Workroom restarts once running work has ended."}</span>{" "}
-        {work.length ? <span id="restart-for">Waiting for {work.slice(0, NAMED).map((w, i) => (
+        {named.length ? <span id="restart-for">Waiting for {named.slice(0, NAMED).map((w, i) => (
           <span key={w.task}>{i ? ", " : ""}<a className="underline underline-offset-2" href={`#task-${w.task}`}>{w.title || `#${w.task}`}</a> ({workWords(w)})</span>
-        ))}{work.length > NAMED ? ` and ${work.length - NAMED} more` : ""}.</span> : null}{" "}
-        <span className="text-muted-foreground">No new turn starts until then. At {restEnds(until)} at the latest it restarts, and cuts what still runs; that goes on by itself afterwards.</span>
+        ))}{named.length > NAMED ? ` and ${named.length - NAMED} more` : ""}.</span> : null}{" "}
+        <span className="text-muted-foreground">{closing ? "No new turn starts until then." : `New turns start as usual until ${restEnds(closes)} at the latest.`} At {restEnds(until)} at the latest it restarts, and cuts what still runs; that goes on by itself afterwards.</span>
         {next ? <>{" "}<span>The page is then at <a className="underline underline-offset-2" href={next}>{next.replace(/#.*$/, "")}</a>.</span></> : null}
       </div>
       <div className="flex flex-none gap-2">

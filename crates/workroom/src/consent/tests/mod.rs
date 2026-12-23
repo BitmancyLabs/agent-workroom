@@ -27,6 +27,7 @@ fn facts() -> Facts {
         choices: vec![],
         new_work: None,
         mcp: vec![],
+        mcp_users: BTreeMap::new(),
         each_project: BTreeMap::new(),
         intake: vec![],
         searches: None,

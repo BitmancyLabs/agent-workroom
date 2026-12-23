@@ -38,6 +38,8 @@ const NOT_IN_CHATS: Stands = ("on", "On, not in quick chats");
 struct Ability {
     id: &'static str,
     name: &'static str,
+    /// What it is, in the few words the closed row has room for.
+    short: &'static str,
     about: &'static str,
     stands: Stands,
     /// Where agents differ, or why it is off; empty for nothing to say.
@@ -82,6 +84,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "search",
             name: "Search the web",
+            short: "Finds pages and what they say",
             about: "Look something up and get the titles, addresses and extracts of what was found.",
             stands: search,
             differs: searches,
@@ -91,6 +94,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "page",
             name: "Read a web page",
+            short: "Reads the text of one address",
             about: "Get the text of one public web page.",
             stands: by_rule(set.others),
             differs: if refused { REFUSED.into() } else { String::new() },
@@ -100,6 +104,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "question",
             name: "Ask you a question",
+            short: "Waits for your answer, then goes on",
             about: "Ask when it needs a decision from you, and wait for your answer.",
             stands: ON,
             differs: "Claude Code asks with its own question tool.".into(),
@@ -109,6 +114,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "messages",
             name: "Message other agents",
+            short: "Asks or tells the agent of another task",
             about: "Tell or ask the agent of another task something, and read what others sent.",
             stands: if set.messages { NOT_IN_CHATS } else { OFF },
             differs: String::new(),
@@ -123,6 +129,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "conversations",
             name: "Look at earlier conversations",
+            short: "Sees what was said and done before",
             about: "Read what other tasks were asked, and what their agents said and did.",
             stands: if set.sessions { NOT_IN_CHATS } else { OFF },
             differs: if set.sessions { NOT_LEADS.into() } else { String::new() },
@@ -136,6 +143,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "notes",
             name: "Keep notes for the project",
+            short: "What later tasks should know",
             about: "Write down what later tasks of the project should know, and read what earlier ones wrote.",
             stands: NOT_IN_CHATS,
             differs: String::new(),
@@ -150,6 +158,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "files",
             name: "Use the project's files",
+            short: "Reads what you added, saves finished work",
             about: "Read the files you added to the project, and save finished work there for you.",
             stands: NOT_IN_CHATS,
             differs: String::new(),
@@ -163,6 +172,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "office",
             name: "Make Word and Excel files",
+            short: "Writes them itself, without code",
             about: "Turn its text into a Word document, or its tables and sums into an Excel workbook, without writing code.",
             stands: by_rule(set.edits),
             differs: if set.edits == Answer::Deny {
@@ -179,6 +189,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "check",
             name: "Run the project's check",
+            short: "Tests its own work before it is done",
             about: "Test its own work with the check you gave the project, before it says it is done.",
             stands: ("on", "On, in projects with a check"),
             differs: format!("{NOT_LEADS} The check is set in each project's own settings."),
@@ -191,6 +202,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "newest",
             name: "Bring in the project's newest version",
+            short: "Takes in what other tasks finished",
             about: "Take what other tasks finished meanwhile into its own copy of the work.",
             stands: ("on", "On, in a project's tasks"),
             differs: String::new(),
@@ -200,6 +212,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "suggest",
             name: "Suggest a task",
+            short: "You decide whether it starts",
             about: "Put work it found before you as a new task, which you start or dismiss.",
             stands: ON,
             differs: String::new(),
@@ -209,6 +222,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "folder",
             name: "Ask for a folder",
+            short: "You pick the folder, and it is only read",
             about: "Ask to read a folder of yours that it cannot see; you pick the folder.",
             stands: ASKS,
             differs: String::new(),
@@ -218,6 +232,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "coordinate",
             name: "Coordinate a project",
+            short: "Starts tasks, or suggests them to you",
             about: "See how the project's tasks stand, and start new ones or suggest them to you.",
             stands: ("some", "Only a project's coordinator"),
             differs: "You turn a coordinator on in each project's own settings.".into(),
@@ -264,7 +279,7 @@ fn view(set: &Set) -> Value {
         .iter()
         .map(|a| {
             json!({
-                "id": a.id, "name": a.name, "about": a.about, "state": a.stands.0, "said": a.stands.1,
+                "id": a.id, "name": a.name, "short": a.short, "about": a.about, "state": a.stands.0, "said": a.stands.1,
                 "differs": a.differs, "settings": led_to(a.settings),
                 "calls": a.calls.iter().map(|(name, words)| json!({"name": name, "words": words})).collect::<Vec<_>>(),
             })
@@ -434,6 +449,7 @@ mod tests {
         let mut s = set();
         for a in abilities(&s) {
             assert_eq!(led_to(a.settings).len(), a.settings.len(), "{}", a.id);
+            assert!(a.short.len() <= 42, "{}: the row has one line for it", a.id);
         }
         assert!(view(&s)["note"].is_null());
         s.ruled = vec!["Antigravity CLI", "Hermes Agent"];

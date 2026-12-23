@@ -2,7 +2,7 @@
 //! back by itself when the program ends with a fault.
 //!
 //!   workroom service install [--name NAME] [--dry-run]
-//!   workroom service restart [--now | --wait MINUTES] [--name NAME]
+//!   workroom service restart [--now | [--wait MINUTES] [--at-most MINUTES]] [--name NAME]
 //!   workroom service uninstall | status | start | stop [--name NAME]
 //!   workroom service logs [-f] [--name NAME]
 //!
@@ -200,9 +200,9 @@ fn restart_kindly(w: &Words, unit: &str) -> Result<bool, String> {
     let next = match Client::new(None) {
         Ok(page) => {
             let page = page.answered_within(Duration::from_secs(10));
-            restart::ask(&page, &w.name, w.now, w.wait, default)?
+            restart::ask(&page, &w.name, w.wait, default)?
         }
-        Err(_) if w.now => restart::Next::Systemd,
+        Err(_) if w.wait.now => restart::Next::Systemd,
         Err(why) => return Err(why),
     };
     match next {
@@ -306,10 +306,8 @@ struct Words {
     name: String,
     dry_run: bool,
     follow: bool,
-    /// Restart without waiting for running agents.
-    now: bool,
-    /// The most minutes a restart waits for them, in place of the setting.
-    wait: Option<u64>,
+    /// How long a restart waits for running agents.
+    wait: restart::Wait,
 }
 
 fn parse(verb: &str, args: &[String]) -> Result<Words, String> {
@@ -317,8 +315,7 @@ fn parse(verb: &str, args: &[String]) -> Result<Words, String> {
         name: "workroom".into(),
         dry_run: false,
         follow: false,
-        now: false,
-        wait: None,
+        wait: restart::Wait::default(),
     };
     let restarts = matches!(verb, "install" | "restart");
     let mut words = crate::cmdline::Words::new(args);
@@ -330,28 +327,39 @@ fn parse(verb: &str, args: &[String]) -> Result<Words, String> {
             }
             "--dry-run" if verb == "install" => w.dry_run = true,
             "-f" | "--follow" if verb == "logs" => w.follow = true,
-            "--now" if restarts => w.now = true,
-            "--wait" if restarts => {
-                let minutes = words.value_or("--wait needs a number of minutes")?;
-                w.wait = Some(
-                    minutes
-                        .parse()
-                        .ok()
-                        .filter(|m| *m <= 24 * 60)
-                        .ok_or("--wait needs a whole number of minutes, at most 1440")?,
-                );
+            "--now" if restarts => w.wait.now = true,
+            "--wait" | "--at-most" if restarts => {
+                let word = a.to_string();
+                let minutes = words
+                    .value_or("--wait and --at-most need a number of minutes")?
+                    .parse()
+                    .ok()
+                    .filter(|m| *m <= 24 * 60)
+                    .ok_or(format!(
+                        "{word} needs a whole number of minutes, at most 1440"
+                    ))?;
+                if word == "--wait" {
+                    w.wait.minutes = Some(minutes);
+                } else {
+                    w.wait.at_most = Some(minutes);
+                }
             }
             other => return Err(format!("unknown word {other}")),
         }
     }
-    if w.now && w.wait.is_some() {
-        return Err("--now does not wait: give it or --wait MINUTES, not both".into());
+    if w.wait.now && (w.wait.minutes.is_some() || w.wait.at_most.is_some()) {
+        return Err(
+            "--now does not wait: give it, or --wait and --at-most MINUTES, not both".into(),
+        );
     }
     Ok(w)
 }
 
-const USAGE: &str = "usage: workroom service install [--dry-run] [--now | --wait MINUTES] | restart [--now | --wait MINUTES] | uninstall | status | start | stop | logs [-f]  (each takes --name NAME)
-  restart, and install over a service that runs, wait for running agents to end their turns; --now does not wait";
+const USAGE: &str = "usage: workroom service install [--dry-run] [WAIT] | restart [WAIT] | uninstall | status | start | stop | logs [-f]  (each takes --name NAME)
+  WAIT: --now | [--wait MINUTES] [--at-most MINUTES]
+  restart, and install over a service that runs, wait for running agents to end their turns, longer for a turn that
+  an earlier restart already cut. --now does not wait. --wait: for how many minutes no new turn starts before it.
+  --at-most: no longer than this in all, whatever runs";
 
 /// `workroom service`.
 pub fn main(args: &[String]) -> ExitCode {
@@ -617,14 +625,17 @@ mod tests {
         assert_eq!(read("install", &["-f"]).err().unwrap(), "unknown word -f");
         let w = read("restart", &[]).unwrap();
         assert_eq!(
-            (w.now, w.wait),
-            (false, None),
+            w.wait,
+            restart::Wait::default(),
             "it waits unless told not to"
         );
-        assert!(read("restart", &["--now"]).unwrap().now);
-        assert_eq!(read("install", &["--wait", "40"]).unwrap().wait, Some(40));
+        assert!(read("restart", &["--now"]).unwrap().wait.now);
+        let w = read("install", &["--wait", "40", "--at-most", "50"]).unwrap();
+        assert_eq!((w.wait.minutes, w.wait.at_most), (Some(40), Some(50)));
         for (verb, words) in [
             ("restart", vec!["--now", "--wait", "5"]),
+            ("restart", vec!["--now", "--at-most", "5"]),
+            ("restart", vec!["--at-most"]),
             ("restart", vec!["--wait"]),
             ("restart", vec!["--wait", "soon"]),
             ("restart", vec!["--wait", "1441"]),

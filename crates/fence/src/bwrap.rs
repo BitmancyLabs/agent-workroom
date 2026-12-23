@@ -77,6 +77,12 @@ pub const SIGN_IN_DIR: &str = "/run/workroom-login";
 pub const CLAUDE_SETTINGS_DIR: &str = "/etc/claude-code";
 pub const DEFAULT_MEMORY_MAX: &str = "512M";
 pub const DEFAULT_TASKS_MAX: u32 = 128;
+/// The port a Node runtime's debugger opens on `127.0.0.1` when the process is sent `SIGUSR1`; the inspector's one
+/// fixed port, with no fallback. [`Spec::hold_inspector`] holds it so the inspector cannot open there.
+pub const INSPECTOR_PORT: u16 = 9229;
+/// The `workroom` subcommand that holds [`INSPECTOR_PORT`] and then becomes the fenced program: run as
+/// `<workroom> HOLD_PORTS -- <program> <args>` (see [`Spec::hold_inspector`] and `sys::hold_port`).
+pub const HOLD_PORTS: &str = "hold-ports";
 
 /// The bubblewrap options the profile cannot be built without. A bubblewrap whose help does not list one of them
 /// is refused with the names of the missing ones.
@@ -723,6 +729,14 @@ pub struct Spec {
     /// Folders below `/tmp` that stay in memory, empty and this user's alone (0700): where a program is known to put
     /// what must not reach the disk. Only with a scratch folder; without one all of `/tmp` is in memory.
     pub memory_dirs: Vec<String>,
+    /// Before the fenced program begins, hold the Node debugger's port on the fence's loopback, so that a Node runtime's
+    /// inspector is refused it and the signal-only path a command could use to drive the agent out with its sign-in is
+    /// shut. The value is the absolute path, as it is inside the fence, of the `workroom` binary that does the hold: it
+    /// is run as `PATH hold-ports -- <program> <args>`, binds [`INSPECTOR_PORT`] on `127.0.0.1`, keeps that socket open
+    /// and then becomes the program (`sys::hold_port`, whose doc says what the hold rests on and does not by itself
+    /// guarantee). Only for a start with egress, where the door leads somewhere; harmless for a program that is not Node
+    /// and for Claude Code, which ends at the signal. `None` holds nothing.
+    pub hold_inspector: Option<String>,
 }
 
 /// Where the relay's socket is on this machine: a folder the agent cannot reach, and a plain file name in it.
@@ -867,6 +881,9 @@ impl Spec {
         }
         for dir in &self.memory_dirs {
             add(&["--memory-dir".as_ref(), dir.as_ref()]);
+        }
+        if let Some(holder) = &self.hold_inspector {
+            add(&["--hold-inspector".as_ref(), holder.as_ref()]);
         }
         if let Some(scope) = &self.scope {
             add(&["--scope".as_ref()]);
@@ -1436,6 +1453,15 @@ pub fn build_argv(
         let wrapper = bridge_wrapper(spec.workroom_port, spec.say_bridge);
         push(&mut argv, &["/bin/sh", "-c", &wrapper, "_"]);
     }
+    // Hold the Node debugger's port before the program begins: run it under `<workroom> hold-ports -- …`, which binds
+    // the port inside the fence (right loopback, right netns) and keeps it so past the exec into the program, so a Node
+    // inspector is refused it (what the hold rests on is in `sys::hold_port`). The holder is the last thing the bridge
+    // wrapper execs (`$@`), or the program bubblewrap execs when there is no wrapper, so the port is held in the fence's
+    // own network either way.
+    if let Some(holder) = &spec.hold_inspector {
+        argv.push(holder.into());
+        push(&mut argv, &[HOLD_PORTS, "--"]);
+    }
     argv.extend(cmd.iter().cloned());
     Ok(argv)
 }
@@ -1664,6 +1690,41 @@ mod tests {
             .position(|a| a == "/etc/passwd")
             .expect("the passwd bind");
         assert_eq!(&argv[at - 2..at], ["--ro-bind-data", "10"]);
+    }
+
+    #[test]
+    fn asking_to_hold_the_debugger_port_runs_the_command_under_the_holder() {
+        let work = scratch("hold-port");
+        // Without the ask, the command is the tail as it always was.
+        let plain = list(
+            &spec(&work),
+            &["/bin/agent", "--go"],
+            &fds(),
+            &Caps::default(),
+        )
+        .expect("a list");
+        assert_eq!(
+            &plain[plain.len() - 2..],
+            ["/bin/agent", "--go"],
+            "with no hold the command is the plain tail"
+        );
+        // With it, the holder binary runs the command: `<holder> hold-ports -- <command>`.
+        let asked = Spec {
+            hold_inspector: Some("/opt/workroom/wall/workroom".into()),
+            ..spec(&work)
+        };
+        let argv = list(&asked, &["/bin/agent", "--go"], &fds(), &Caps::default()).expect("a list");
+        assert_eq!(
+            &argv[argv.len() - 5..],
+            [
+                "/opt/workroom/wall/workroom",
+                HOLD_PORTS,
+                "--",
+                "/bin/agent",
+                "--go"
+            ],
+            "the holder, its subcommand and a separator come right before the command: {argv:?}"
+        );
     }
 
     #[test]

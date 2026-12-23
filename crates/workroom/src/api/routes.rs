@@ -244,6 +244,11 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             req.query.get("at").map_or("", |q| q.as_str()),
         ),
         ("POST", ["api", "rooms", id, "say"]) => engine.room_say(id_of(id)?, &body),
+        // The project it is about, and a folder one of its agents asked for (`engine::room_project`).
+        ("POST", ["api", "rooms", id, "project"]) => engine.room_project(id_of(id)?, &body),
+        ("POST", ["api", "rooms", id, "shares", share, "allow"]) => {
+            engine.allow_in_room(id_of(id)?, id_of(share)?, &body)
+        }
         ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => {
             engine.merge(id_of(id)?, body["head"].as_str(), body.get("choices"))
@@ -428,6 +433,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "mcp"]) => engine.mcp_view(),
         ("POST", ["api", "mcp"]) => engine.add_mcp(&body),
         ("POST", ["api", "mcp", id]) => engine.change_mcp(id, &body),
+        ("POST", ["api", "mcp", id, "users"]) => engine.set_mcp_users(id, &body),
         ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id),
         // A key account's key: kept outside every sandbox, and in no answer.
         ("POST", ["api", "accounts", id, "key"]) => engine.set_account_key(id, &body),

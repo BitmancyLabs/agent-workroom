@@ -366,6 +366,7 @@ pub fn mcp_of(
         let text = settings.mcp_text(&id).unwrap_or_default();
         let server =
             McpServer::parse(&id, &text.command, &text.args, &text.env, &text.url).map_err(at)?;
+        mcp_name_ok(&text.name).map_err(at)?;
         if text.command.starts_with('/') {
             let login_file = settings
                 .var("WORKROOM_AGENT_LOGIN_FILE")
@@ -383,6 +384,20 @@ pub fn mcp_of(
         out.push(server);
     }
     Ok(out)
+}
+
+/// What a person may call a tool: one line of plain text, or nothing.
+fn mcp_name_ok(name: &str) -> Result<(), String> {
+    if name.chars().count() > MAX_MCP_NAME {
+        return Err(format!("name is longer than {MAX_MCP_NAME} characters"));
+    }
+    if name.chars().any(char::is_control) {
+        return Err("name is one line of plain text".into());
+    }
+    if agent::mcp::looks_like_secret(name) {
+        return Err("name looks like a key, a token or a password".into());
+    }
+    Ok(())
 }
 
 /// A key account's place, from `api`, or `base_url` with `key_header`, of its table.
@@ -485,6 +500,8 @@ pub struct Agents {
     pub warm_secs: u64,
     /// `restart.wait_minutes`, in seconds: how long a restart waits for running work to end; 0 for not at all.
     pub restart_wait_secs: u64,
+    /// `restart.wait_longer_minutes`, in seconds: the most it takes in all for a turn that a restart already cut.
+    pub restart_longer_secs: u64,
     /// `backup.keep`: how many daily backups are kept; 0 makes none.
     pub backup_keep: usize,
     /// `rules.project_allow_days`, in seconds: how long an "always allow" for a project holds; 0 for until taken back.
@@ -509,6 +526,10 @@ pub struct Agents {
     pub machine_builds_days: u64,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
     pub mcp: Vec<McpServer>,
+    /// Those of them every agent gets, in every task (`agents = "every"`), by their ids.
+    pub mcp_every: Vec<String>,
+    /// What the person calls each of them that has a name of its own.
+    pub mcp_names: BTreeMap<String, String>,
     /// The settings say the agent's sign-in file is none (`agent.login_file`, or WORKROOM_AGENT_LOGIN_FILE): a
     /// person who set it meant it (an agent on a model server of their own, or with an API key, needs none). This
     /// is not the same as no sign-in file being found, which "Before you start" says apart.
@@ -560,6 +581,8 @@ impl Agents {
             account_orgs,
             sign_in_none,
             budgets: settings.budgets()?,
+            mcp_every: settings.mcp_every(),
+            mcp_names: settings.mcp_names(),
             mcp,
             workflows: settings.project_workflows(),
             intakes: settings.project_intakes(),
@@ -572,6 +595,7 @@ impl Agents {
             quiet_secs: settings.quiet_secs(),
             warm_secs: settings.warm_secs(),
             restart_wait_secs: settings.restart_wait_secs(),
+            restart_longer_secs: settings.restart_longer_secs(),
             backup_keep: settings.backup_keep(),
             project_allow_secs: settings.project_allow_secs(),
             fallback: settings.fallback(),
@@ -1019,7 +1043,7 @@ pub fn task_agents(
 pub fn model_only_program(kind: AgentKind) -> Option<String> {
     (kind == AgentKind::Model)
         .then(|| {
-            std::env::current_exe()
+            agent::entry::this_program()
                 .ok()
                 .map(|p| p.display().to_string())
         })
