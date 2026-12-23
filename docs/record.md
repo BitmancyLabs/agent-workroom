@@ -101,6 +101,7 @@ prints it as it is. Another document that names an action names one of these.
 | `settings.budget.remove` | removed the budget {id} | Workroom |
 | `settings.mcp.add` | added the tool {id} | Workroom |
 | `settings.mcp.change` | changed the tool {id} | Workroom |
+| `settings.mcp.users` | gave the tool {id} to every agent, or took it back (every agent: {every}) | Workroom |
 | `settings.mcp.remove` | removed the tool {id} | Workroom |
 | `settings.mcp.grants_dropped` | took out the "always allow" answers of the tool {id}, changed in the settings file | Workroom |
 | `account.key.set` | kept a key for the account {account} | Workroom |

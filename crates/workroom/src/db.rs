@@ -575,6 +575,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // of a turn a restart cut on purpose (an update, Restart Workroom on the page): why, in words; empty for one a
         // crash or a stop cut, and for one that was not cut (`engine::restart`)
         ("turns", "cut_why"),
+        // of a change of a tool (MCP server): `every` when the tool is, or was before it, one every agent gets, so
+        // that the change is every task's (`engine::mcp`); empty when it is only for the named agents that name it
+        ("mcp_changes", "who"),
         // of a turn: who started it (the record's actor: `person`, `workroom`, `workflow:ORG/ID`, ...), who set that
         // off (the record's principal, empty when nothing did), and what was asked, without the words a start again
         // put around it: a turn that a restart cuts is started again with these (`engine::recover`)

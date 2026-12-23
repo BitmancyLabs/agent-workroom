@@ -446,7 +446,7 @@ impl Engine {
     pub(super) fn live_for(&self, sid: i64, task: &Value, read_only: bool) -> R<Arc<Live>> {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
-        let agent = self.task_agent(task["id"].as_i64().unwrap_or(0))?;
+        let agent = self.task_agent_for(task["id"].as_i64().unwrap_or(0), read_only)?;
         // Workroom's own server (`messages/`): its message tools, and `ask_user` for an agent with no question tool
         // of its own (`asking.rs`). Reached through the sandbox's proxy, so the sandbox has the proxy when it is
         // given, with no place on its list if the agent has none.
@@ -1202,6 +1202,7 @@ impl Engine {
             sign_in,
             built_for,
             held: agent.held_places(),
+            given: agent.mcp.iter().map(|m| m.server.id.clone()).collect(),
             handed_from: Mutex::new(handed_from),
             remake: AtomicBool::new(false),
             warm: Mutex::new(None),

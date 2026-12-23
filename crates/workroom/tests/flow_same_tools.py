@@ -100,6 +100,33 @@ def web_guards(h, web, project, kind):
     to("exa")
 
 
+def every_kind(base, others, named, env, server, chat, first=lambda w: None):
+    """A Workroom for each way an agent program takes tools, and every kind of agent in them: (its name in words, the
+    Workroom, what a task runs as). `named` keeps the parts' folders apart; `first` is done in each new Workroom."""
+    me = base / f"{named}-home"
+    launcher, path = stand_in_pi(me)
+    hermes = stand_in_hermes(me)
+    env = {"HOME": str(me), "PATH": path + ":/usr/local/bin:/usr/bin:/bin", **env}
+
+    def workroom(name, more):
+        w = Workroom(base / f"h-{named}-{name}", {**env, "WORKROOM_CONFIG": str(base / f"{named}-{name}" / "config.toml"), **more}).start()
+        others.append(w)
+        first(w)
+        return w
+
+    w = workroom("own", {})
+    for one in ({"id": "hq", "kind": "hermes", "program": str(hermes), "base_url": f"http://127.0.0.1:{server.port}", "model": "stand-in-qwen"},
+                {"id": "pq", "kind": "pi", "program": str(launcher), "base_url": f"http://127.0.0.1:{server.port}", "model": "stand-in-qwen"},
+                {"id": "mo", "kind": "model", "base_url": f"http://127.0.0.1:{chat.port}", "model": "stand-in-chat", "context_tokens": 65536},
+                {"id": "cq", "kind": "claude", "base_url": f"http://127.0.0.1:{server.port}", "model": "stand-in-qwen"}):
+        w.ok("POST", "/api/accounts", {**one, "label": one["id"]})
+    w.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "claude,hq,pq,mo,cq"})
+    acp = {"WORKROOM_AGENT_KIND": "acp", "WORKROOM_AGENT_PROGRAM": FAKE_ACP}
+    return [("Claude Code", w, "claude"), ("Claude Code on a model server", w, "cq"), ("Hermes Agent", w, "hq"), ("Pi", w, "pq"), ("Model only", w, "mo"),
+            ("an ACP agent that takes remote tools", workroom("http", {**acp, "WORKROOM_AGENT_ARGS": "acp --mcp-http"}), "acp"),
+            ("an ACP agent that takes none", workroom("none", {**acp, "WORKROOM_AGENT_ARGS": "acp"}), "acp")]
+
+
 # seconds: 24
 def same_tools(base, others):
     """Every kind of agent is given the same tools of Workroom's, however its program takes tools: Claude Code and an
@@ -112,36 +139,18 @@ def same_tools(base, others):
     server, chat, web = ModelServer(), ChatServer(), FakeWeb(base / "same-web")
     try:
         me = base / "same-home"
-        launcher, path = stand_in_pi(me)
-        hermes = stand_in_hermes(me)
         tool = base / "same-programs" / "fake_mcp.py"
         tool.parent.mkdir(); shutil.copy(FAKE_MCP, tool); tool.chmod(0o755)
-        env = {"HOME": str(me), "PATH": path + ":/usr/local/bin:/usr/bin:/bin", **web.env}
-
-        def workroom(name, more):
-            w = Workroom(base / f"h-same-{name}", {**env, "WORKROOM_CONFIG": str(base / f"same-{name}" / "config.toml"), **more}).start()
-            others.append(w)
-            w.ok("POST", "/api/mcp", {"id": "echo", "command": str(tool)})
-            return w
-
-        w = workroom("own", {})
-        for one in ({"id": "hq", "kind": "hermes", "program": str(hermes), "base_url": f"http://127.0.0.1:{server.port}", "model": "stand-in-qwen"},
-                    {"id": "pq", "kind": "pi", "program": str(launcher), "base_url": f"http://127.0.0.1:{server.port}", "model": "stand-in-qwen"},
-                    {"id": "mo", "kind": "model", "base_url": f"http://127.0.0.1:{chat.port}", "model": "stand-in-chat", "context_tokens": 65536},
-                    {"id": "cq", "kind": "claude", "base_url": f"http://127.0.0.1:{server.port}", "model": "stand-in-qwen"}):
-            w.ok("POST", "/api/accounts", {**one, "label": one["id"]})
-        w.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "claude,hq,pq,mo,cq"})
-        acp = {"WORKROOM_AGENT_KIND": "acp", "WORKROOM_AGENT_PROGRAM": FAKE_ACP}
-        runs = [("Claude Code", w, "claude"), ("Claude Code on a model server", w, "cq"), ("Hermes Agent", w, "hq"), ("Pi", w, "pq"), ("Model only", w, "mo"),
-                ("an ACP agent that takes remote tools", workroom("http", {**acp, "WORKROOM_AGENT_ARGS": "acp --mcp-http"}), "acp"),
-                ("an ACP agent that takes none", workroom("none", {**acp, "WORKROOM_AGENT_ARGS": "acp"}), "acp")]
+        runs = every_kind(base, others, "same", web.env, server, chat, first=lambda w: w.ok("POST", "/api/mcp", {"id": "echo", "command": str(tool)}))
+        w = runs[0][1]
         given, added = {}, {}
         for name, h, kind in runs:
-            h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
             project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"repo-same-{len(given)}"))})["id"]
             h.ok("POST", f"/api/projects/{project}/check-command", {"command": "true"})
             runs_on = {"kind": {"hq": "hermes", "pq": "pi", "mo": "model", "cq": "claude"}[kind], "account": kind} if len(kind) == 2 else {"kind": kind}
             agent = h.ok("POST", "/api/orgs/default/agents", {"name": f"With echo {kind}", **runs_on, "tools": ["echo"]})["agent"]["id"]
+            # "Before you start" names the agents a tool is for: read again with this one.
+            h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
             # Claude Code has a question tool of its own, whichever server it asks.
             asks, searches = kind not in ("claude", "cq"), kind != "claude"
             if kind == "mo":

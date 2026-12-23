@@ -293,8 +293,8 @@ impl HookText {
     }
 }
 
-/// `[mcp.ID]` tables: each named by a short id, each with only the keys a tool has: `command` and `url` strings,
-/// `args` a list of strings, `env` a table of strings. What the values mean is checked with the rest of the
+/// `[mcp.ID]` tables: each named by a short id, each with only the keys a tool has: `name`, `command` and `url`
+/// strings, `args` a list of strings, `env` a table of strings, `agents` the word `every`. What the values mean is checked with the rest of the
 /// settings ([`mcp_of`]).
 pub(super) fn check_mcp(item: &Item, path: &Path) -> Result<(), String> {
     let at = path.display();
@@ -309,7 +309,8 @@ pub(super) fn check_mcp(item: &Item, path: &Path) -> Result<(), String> {
         ))?;
         for (key, item) in table.iter() {
             let ok = match key {
-                "command" | "url" => item.as_str().is_some(),
+                "name" | "command" | "url" => item.as_str().is_some(),
+                "agents" => item.as_str() == Some(EVERY_AGENT),
                 "args" => item
                     .as_array()
                     .is_some_and(|a| a.iter().all(|v| v.as_str().is_some())),
@@ -329,6 +330,9 @@ pub(super) fn check_mcp(item: &Item, path: &Path) -> Result<(), String> {
                     match key {
                         "args" => "a list of strings in quotes, as [\"--root\", \"/srv/docs\"]",
                         "env" => "a table of strings in quotes, as { NAME = \"value\" }",
+                        "agents" => {
+                            "\"every\", for a tool every agent gets; without it the tool is for the named agents whose files name it"
+                        }
                         _ => "a string in quotes",
                     }
                 ));
@@ -341,10 +345,14 @@ pub(super) fn check_mcp(item: &Item, path: &Path) -> Result<(), String> {
 /// A tool as its table says it. Empty is not set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct McpText {
+    /// What the person calls it.
+    pub name: String,
     pub command: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub url: String,
+    /// Every agent gets it (`agents = "every"`), not only the named agents whose files name it.
+    pub every: bool,
 }
 
 /// An account as its table says it, each value a string. Empty is not set.

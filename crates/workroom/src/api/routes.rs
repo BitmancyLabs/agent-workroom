@@ -378,6 +378,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "mcp"]) => engine.mcp_view(),
         ("POST", ["api", "mcp"]) => engine.add_mcp(&body),
         ("POST", ["api", "mcp", id]) => engine.change_mcp(id, &body),
+        ("POST", ["api", "mcp", id, "users"]) => engine.set_mcp_users(id, &body),
         ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id),
         // A key account's key: kept outside every sandbox, and in no answer.
         ("POST", ["api", "accounts", id, "key"]) => engine.set_account_key(id, &body),

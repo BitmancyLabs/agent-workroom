@@ -215,6 +215,10 @@ pub const ACTIONS: &[Action] = &[
     a("settings.budget.remove", "removed the budget {id}"),
     a("settings.mcp.add", "added the tool {id}"),
     a("settings.mcp.change", "changed the tool {id}"),
+    a(
+        "settings.mcp.users",
+        "gave the tool {id} to every agent, or took it back (every agent: {every})",
+    ),
     a("settings.mcp.remove", "removed the tool {id}"),
     a(
         "settings.mcp.grants_dropped",

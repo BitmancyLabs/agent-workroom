@@ -847,23 +847,50 @@ fn say_added_folders(s: &Setup, say: &mut Abilities) {
 
 /// Only when the settings name tools (MCP servers).
 fn say_tools(s: &Setup, say: &mut Abilities) {
-    let tool_ids: Vec<String> = s
+    const FIRST: &str = "Each call of a tool comes to your rules for other tools first";
+    let every: Vec<String> = s
         .facts
-        .mcp
+        .mcp_users
         .iter()
-        .map(|line| {
-            line.split_once(": ")
-                .map_or(line.as_str(), |(id, _)| id)
-                .to_string()
-        })
+        .filter(|(_, may)| may.every)
+        .map(|(id, may)| called(id, may))
         .collect();
-    if !tool_ids.is_empty() {
+    if !every.is_empty() {
         say.can.push(format!(
-            "Use the tools (MCP servers) you set up, {}, in a task of a named agent whose file lists them. Each call \
-             of a tool comes to your rules for other tools first",
-            and_list(&tool_ids)
+            "Use {}, which you added for every agent, in any task and any quick chat, but not in a step that only \
+             reads the work. {FIRST}",
+            and_list(&every)
         ));
     }
+    for (id, may) in &s.facts.mcp_users {
+        if !may.every && !may.agents.is_empty() {
+            say.can.push(format!(
+                "Use {}, which you added, in the tasks of {}. {FIRST}",
+                called(id, may),
+                and_list(&agents_of(may))
+            ));
+        }
+    }
+}
+
+/// A tool by the name the person gave it, with its id; by its id alone when it has no name.
+fn called(id: &str, may: &MayUse) -> String {
+    if may.name.is_empty() || may.name == id {
+        format!("the tool {id}")
+    } else {
+        format!("the tool {:?} ({id})", may.name)
+    }
+}
+
+/// The named agents that may use a tool, by their names; one of another organization than the built-in one with it.
+fn agents_of(may: &MayUse) -> Vec<String> {
+    may.agents
+        .iter()
+        .map(|(place, name)| match place.split_once('/') {
+            Some((org, _)) if org != crate::orgs::DEFAULT => format!("{name} (of {org})"),
+            _ => name.clone(),
+        })
+        .collect()
 }
 
 /// What Workroom does on the web for an agent: searches only when the settings turn them on, pages always.
@@ -1044,7 +1071,7 @@ fn details(s: &Setup) -> Vec<Value> {
         rows.push(detail("Other folders, read-only", f.extra_ro.clone(), true));
     }
     rows.extend(f.choices.iter().map(|line| account_detail(f, line)));
-    rows.extend(f.mcp.iter().map(|line| tool_detail(line)));
+    rows.extend(f.mcp.iter().map(|line| tool_detail(f, line)));
     rows.extend(f.projects.iter().map(|line| project_detail(line)));
     if !f.intake.is_empty() {
         rows.push(detail("Starts by itself", f.intake.clone(), true));
@@ -1142,9 +1169,26 @@ fn account_detail(f: &Facts, line: &str) -> Value {
 }
 
 /// One tool (MCP server).
-fn tool_detail(line: &str) -> Value {
+fn tool_detail(f: &Facts, line: &str) -> Value {
     let (id, rest) = line.split_once(": ").unwrap_or((line, ""));
-    let label = format!("Tool (MCP server) {id}, for a named agent that lists it");
+    let (name, who) = match f.mcp_users.get(id) {
+        Some(may) => (
+            if may.name.is_empty() || may.name == id {
+                String::new()
+            } else {
+                format!(" ({:?})", may.name)
+            },
+            if may.every {
+                "for every agent".to_string()
+            } else if may.agents.is_empty() {
+                "for no agent yet".to_string()
+            } else {
+                format!("for {}", and_list(&agents_of(may)))
+            },
+        ),
+        None => (String::new(), "for no agent yet".to_string()),
+    };
+    let label = format!("Tool (MCP server) {id}{name}, {who}");
     detail(&label, parts_of(rest), true)
 }
 
