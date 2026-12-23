@@ -184,7 +184,7 @@ pub fn shell_word(path: &str) -> String {
 }
 
 /// A list of paths in words, the first few of them, and how many more.
-fn some_paths(paths: &[String]) -> String {
+pub(crate) fn some_paths(paths: &[String]) -> String {
     const SHOWN: usize = 8;
     let mut words: Vec<String> = paths.iter().take(SHOWN).cloned().collect();
     if paths.len() > SHOWN {
@@ -198,10 +198,11 @@ fn some_paths(paths: &[String]) -> String {
 }
 
 /// Why a merge into what `repo` has checked out would walk over work of the person's that is in no commit: the files
-/// the merge would write (`writes`, two commits as `git diff` takes them) that are changed there (or new there, not
-/// ignored), in words that say what to do. None when nothing is in the way.
-pub(crate) fn in_the_way(repo: &Path, writes: &str, again: &str) -> Result<Option<String>, String> {
-    let writes = changed_since(repo, writes)?;
+/// the merge would write (`range`, two commits as `git diff` takes them) that are changed there (or new there, not
+/// ignored), and what the ignore rules leave out there and git would write over without a word ([`never_saved`]), in words
+/// that say what to do. None when nothing is in the way.
+pub(crate) fn in_the_way(repo: &Path, range: &str, again: &str) -> Result<Option<String>, String> {
+    let writes = changed_since(repo, range)?;
     if writes.is_empty() {
         return Ok(None);
     }
@@ -209,8 +210,14 @@ pub(crate) fn in_the_way(repo: &Path, writes: &str, again: &str) -> Result<Optio
     let new = untracked_files(repo)?;
     let changed: Vec<String> = changed.into_iter().filter(|f| writes.contains(f)).collect();
     let new: Vec<String> = new.into_iter().filter(|f| writes.contains(f)).collect();
+    let unsaved = never_saved(repo, range)?;
     if changed.is_empty() && new.is_empty() {
-        return Ok(None);
+        return Ok((!unsaved.is_empty()).then(|| {
+            format!(
+                "Not merged: {}. Nothing was changed",
+                never_saved_words(repo, &unsaved, again)
+            )
+        }));
     }
     let mut words = vec![
         "Not merged: the project folder has changes that are in no commit, to files this merge would change"
@@ -228,6 +235,12 @@ pub(crate) fn in_the_way(repo: &Path, writes: &str, again: &str) -> Result<Optio
         words.push(format!(
             "New there, not committed: {}. Move them out of the project folder, or commit them",
             some_paths(&new)
+        ));
+    }
+    if !unsaved.is_empty() {
+        words.push(format!(
+            "There, in no commit because an ignore rule leaves them out: {}. Move or rename them, or they would be written over for good",
+            some_paths(&unsaved)
         ));
     }
     words.push(format!("Then {again}. Nothing was changed"));

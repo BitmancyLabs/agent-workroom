@@ -174,6 +174,7 @@ RULES = [
     ("crates/worktree/src/view.rs", "flow:git_view"),
     ("crates/worktree/src/changes.rs", "flow:git_view flow:quick_check"),
     ("crates/worktree/src/merge.rs", "flow:combine flow:base_remote"),
+    ("crates/worktree/src/never_saved.rs", "flow:kept flow:combine flow:base_remote"),
     ("crates/worktree/src/remote.rs", "flow:base_remote page:base"),
     ("crates/worktree/src/aside.rs", "flow:base_remote page:base"),
     ("crates/worktree/src/worktrees.rs", "flow:tidy flow:archive"),

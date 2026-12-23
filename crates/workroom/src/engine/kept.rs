@@ -108,13 +108,17 @@ impl Engine {
             &project,
             &format!("the keep of task {task_id}'s work was undone"),
         )?;
-        let undone = worktree::undo_keep(&folder, &keep, &format!("Undo keeping task {task_id}'s work (Workroom)"))
-            .map_err(|e| {
-                no(
-                    409,
-                    format!("Not undone: {e}. Nothing in your folder changed. Put those files back as they were, or keep them as they are."),
-                )
-            })?;
+        let undone = worktree::undo_keep(
+            &folder,
+            &keep,
+            &format!("Undo keeping task {task_id}'s work (Workroom)"),
+        )
+        .map_err(|e| {
+            no(
+                409,
+                format!("Not undone: {e}. Nothing in your folder changed."),
+            )
+        })?;
         // The task gets its own copy back, with its work, as it was before the keep.
         let (branch, base) = (
             task["branch"].as_str().unwrap_or(""),
