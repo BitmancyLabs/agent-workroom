@@ -210,7 +210,7 @@ export function PlanCard({ p, place, reads = false }: { p: any; place: Place; re
     <div className="ask-card perm plan" data-perm={p.id}>
       <div className="head"><h4>{`${agentName("author")} wants to start work on this plan`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
       <AskNew p={p} />
-      {plan ? <div className="say md-say plan-text"><Markdown text={plan} /></div>
+      {plan ? <div className="say md-say plan-text"><Markdown answered text={plan} /></div>
         : <div className="ask-why plan-none">No plan text was sent with this request. Read what the agent said above before you let it start, or ask it for its plan.</div>}
       {reads
         ? <div className="note plan-reads">This step only reads the work, so the agent can read here and change no file: every change it tries is refused. Go on: it goes on in this turn, reading only, and reports what it found and what it would change. The task keeps its mode for the next step that changes the work. Keep planning: it hears what you write.</div>
@@ -255,7 +255,7 @@ export function QuestionCard({ p }: { p: any }) {
       <div className="dim small">{oneClick ? "The agent asks you. Pick an answer, or write your own and send it." : "The agent asks you"}</div>
       {questions.map((q) => (
         <div key={q.question}>
-          <h4>{q.question}</h4>
+          <div className="q-text" role="heading" aria-level={4}><Markdown answered text={String(q.question ?? "")} /></div>
           <div className="row">
             {(q.options ?? []).map((o: any) => {
               const on = (chosen[q.question] ?? []).includes(o.label);

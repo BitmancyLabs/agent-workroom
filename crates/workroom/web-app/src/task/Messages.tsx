@@ -17,6 +17,7 @@ import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { later, reread, useLiveReread, type Later } from "../lib/soon";
 import { ago, clockTime } from "../lib/time";
+import { Markdown } from "../lib/Markdown";
 import { CardButton, Fold, FromTask, WaitCard } from "./WaitCard";
 
 export type Message = {
@@ -108,7 +109,9 @@ function MessageRow({ m, st, confirm }: { m: Message; st: any; confirm: ReturnTy
           {m.needs_reply ? <AsksAnswer /> : null}
           <span data-slot="msg" className="ml-auto font-mono text-xs text-muted-foreground wb-num" title={clockTime(m.created_ts)}>{`#${m.id} · ${ago(m.created_ts)} ago`}</span>
         </div>
-        <p data-slot="msg" className="m-0 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.text}</p>
+        {/* Held, it waits for the person's yes: shown exactly as written, so nothing in it (where a link leads) is out of sight. */}
+        {m.state === "held" ? <p data-slot="msg" className="m-0 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.text}</p>
+          : <Markdown className="text-sm" text={m.text} />}
         {m.reply_to ? <span data-slot="msg" className="text-xs text-muted-foreground">{`Answers message #${m.reply_to}`}</span> : null}
         {m.state === "held" ? (
           <div data-slot="msg" className="mt-1 flex flex-col gap-2 rounded-xl bg-card p-3">
@@ -194,7 +197,7 @@ export function MessagesPane({ id }: { id: number }) {
 }
 
 // A held message in Needs you: what it says, who sent it to whom, why it is held, and the two answers.
-// Its words are plain text, exactly as the agent wrote them.
+// Its words are plain text, exactly as the agent wrote them: formatted, where a link leads would be out of sight.
 export function HeldCard({ m, st, confirm, onOpen }: { m: any; st: any; confirm: ReturnType<typeof useConfirm>[1]; onOpen: () => void }) {
   const at = st?.tasks?.find((t: any) => t.id === m.to_task)?.project_id;
   const nameOf = useHere()?.nameOf ?? ((id: number) => placeName(st, id));

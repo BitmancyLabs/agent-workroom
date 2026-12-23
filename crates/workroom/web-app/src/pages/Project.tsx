@@ -36,6 +36,8 @@ const fixLine = (fix: unknown) => {
 import { Page } from "./Page";
 import { Field, FormDialog, TextInput } from "@/components/app/form";
 import { MemoryCard } from "./ProjectMemory";
+import { Markdown } from "../lib/Markdown";
+import { Fold, MD_IN_CARD } from "../task/WaitCard";
 import { heldOf, setProjectHeld } from "./ProjectControls";
 import { ProjectFiles } from "./ProjectFiles";
 import { ProjectSettingsTab } from "./ProjectSettingsTab";
@@ -347,7 +349,7 @@ export default function ProjectPage() {
               ) : <p className="text-xs text-muted-foreground">Off. Turned on, an agent of your choosing reads what you say here and turns it into tasks of this project, as a project's coordinator does in Claude.</p>}
             </Side>
             <Side id="pp-instructions" icon={FileText} title="Instructions" edit={() => void openProjectSettings(p.id, "instructions")} editWords={p.instructions ? "Edit" : "Write"}>
-              {p.instructions ? <p id="pp-instructions-text" className="line-clamp-6 whitespace-pre-wrap text-pretty text-xs">{p.instructions}</p>
+              {p.instructions ? <Fold><Markdown id="pp-instructions-text" className={cn(MD_IN_CARD, "text-xs text-foreground")} text={p.instructions} /></Fold>
                 : <p className="text-xs text-muted-foreground">None yet. What you write is told to every agent of this project each turn: what it is for, how work is checked, what needs your go-ahead.</p>}
             </Side>
             <Side id="pp-new-tasks" icon={Cpu} title="New tasks" edit={() => void openProjectSettings(p.id, "new-tasks")} editWords={runs ? "Change" : "Choose"}>

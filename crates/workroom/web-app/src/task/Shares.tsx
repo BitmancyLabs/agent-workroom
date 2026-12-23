@@ -18,7 +18,8 @@ import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
 import { toast } from "../lib/toast";
-import { CardButton, Fold, FromTask, WaitCard } from "./WaitCard";
+import { Markdown } from "../lib/Markdown";
+import { CardButton, Fold, FromTask, MD_IN_CARD, WaitCard } from "./WaitCard";
 
 export const shareAsksOf = (st: any): any[] => st?.shares ?? [];
 
@@ -83,7 +84,7 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
         {chat ? null : <CardButton className="share-allow-project" disabled={busy || !folder.trim()} onClick={() => void allow("project")}>Allow for the whole project</CardButton>}
         <CardButton quiet className="share-decline" disabled={busy} onClick={() => void decline()}>Not now</CardButton>
       </>}>
-      {s.why ? <Fold><div className="msg-text whitespace-pre-wrap text-sm leading-5 text-muted-foreground wrap-anywhere">{s.why}</div></Fold> : null}
+      {s.why ? <Fold><Markdown answered className={MD_IN_CARD} text={s.why} /></Fold> : null}
       {s.guess ? <div className="text-xs text-muted-foreground wrap-anywhere">{`It thinks it is at ${s.guess}.`}</div> : null}
       <FolderField id={`share-${s.id}`} value={folder} set={(v) => { setFolder(v); setWhy(""); }} st={st} skip={s.project_id} />
       <div className="text-pretty text-xs text-muted-foreground">The agent sees everything in the folder, read-only, at /opt/ref/… from its next turn, and cannot change anything in it. Its sign-ins and private folders such as ~/.ssh are never shared.</div>

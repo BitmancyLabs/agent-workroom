@@ -33,6 +33,12 @@ pub(super) fn line(text: &str, max: usize) -> String {
     shorten(&heading, max)
 }
 
+/// One line of Markdown in plain words, whole: a heading or a list item without its mark, code, emphasis and links
+/// without theirs.
+pub(super) fn words(line: &str) -> String {
+    plain(block(line.trim()))
+}
+
 /// `text` cut to at most `max` characters at the end of a word, with "…" where something was left out. Unlike `clip`
 /// it does not count what is missing: for a person's glance, never for a record or an agent.
 pub(super) fn shorten(text: &str, max: usize) -> String {
