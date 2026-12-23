@@ -31,6 +31,11 @@ out. It keeps what the shared check does not do, the rule on rewriting and a con
 a clone without the shared check. The shared check does not read a push to a private repository or to a folder on the
 same machine, so with it those pushes get no text check.
 
+The leak gate of a maintainer's clone reads the whole tree, so one false hit on `main` refuses every push from there. A
+line that was read and holds no secret is excused in `.leakgate-line-allow`, by its hash, its file and a reason, and
+only as long as it stays exactly as it is. `tests/checks/test_leak_gate_list.py` fails when an entry excuses no line any
+more, in the change that edited or moved the line.
+
 ## What is checked
 
 `scripts/check_public_text.py` describes every rule at its top. A file that matches no line of
