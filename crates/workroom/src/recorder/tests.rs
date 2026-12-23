@@ -429,7 +429,8 @@ fn no_step_that_happened_is_written_with_the_way_in_that_may_lose_it() {
     // step that happened: it is lost then, and belongs to `happened`.
     let mut wrong = Vec::new();
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut folders = vec![src.clone()];
+    let chat = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../chat-agent/src");
+    let mut folders = vec![src.clone(), chat.clone()];
     while let Some(folder) = folders.pop() {
         for f in fs::read_dir(folder).unwrap() {
             let path = f.unwrap().path();
@@ -437,7 +438,10 @@ fn no_step_that_happened_is_written_with_the_way_in_that_may_lose_it() {
                 folders.push(path);
                 continue;
             }
-            let name = path.strip_prefix(&src).unwrap().display().to_string();
+            let name = path
+                .strip_prefix(&src)
+                .or_else(|_| path.strip_prefix(&chat));
+            let name = name.unwrap().display().to_string();
             // `space.rs` says how much space it gave back to the disk: nothing anybody did.
             if name.contains("tests") || name == "engine/space.rs" {
                 continue;

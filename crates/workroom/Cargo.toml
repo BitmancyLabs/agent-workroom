@@ -10,6 +10,7 @@ publish.workspace = true
 agent = { path = "../agent" }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 base64ct = { version = "1.8.3", features = ["alloc"] }
+chat-agent = { path = "../chat-agent" }
 fence = { path = "../fence" }
 hmac = "0.13.0"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
