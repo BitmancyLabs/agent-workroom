@@ -779,6 +779,7 @@ try {
       "cat <<< 'x > y.txt'",
       "python3 -c \"import sys; sys.stdout.write(open('a.txt').read())\"",
       "bash -c 'cat notes.txt | head'",
+      "grep -rn \"writeFileSync('a.txt'\" src",
     ]) assert.equal(wrote(line), null, line);
     for (const [line, files] of [
       ["echo hi > notes.txt", "notes.txt"],
@@ -795,6 +796,8 @@ try {
       ["echo hi > \"$DIR/a.txt\"", "+"],
       ["python3 - <<'EOF'\nf = open(os.path.join(a, b), mode)\nf.write('x')\nEOF", "+"],
       ["bash -lc 'echo hi > a.txt'", "a.txt"],
+      ["ts-node -e \"fs.writeFileSync('a.txt', 'x')\"", "a.txt"],
+      ["npx tsx -e \"fs.writeFileSync(name, 'x')\"", "+"],
       ["for f in one.css; do sed -i 's/a/b/' two.css; done", "two.css"],
       ["cd out && timeout 60 uv run python3 -c \"open('a.csv', 'w')\"", "a.csv"],
     ]) assert.equal(wrote(line), files, line);

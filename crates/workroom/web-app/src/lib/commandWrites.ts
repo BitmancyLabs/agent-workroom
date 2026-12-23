@@ -71,9 +71,9 @@ const ANY_WRITE = new RegExp(String.raw`\bopen\([^()\n]*${WRITE_MODE}|\.write_(?
 // A file opened somewhere else in the code, unless it is only the program's own output.
 const WRITES_ON = /(?<!\bstd(?:out|err)(?:\.buffer)?)\.write\(/;
 // What stands before the program that does the work: a loop's words, and programs that start another.
-const BEFORE = /^(?:do|then|else|if|elif|while|until|!|\{|sudo|env|time|nice|nohup|exec|command|timeout|xargs|uv|run|-.*|\w+=.*|\d+[smh]?)$/;
+const BEFORE = /^(?:do|then|else|if|elif|while|until|!|\{|sudo|env|time|nice|nohup|command|timeout|xargs|uv|poetry|pipenv|npx|bunx|pnpx|pnpm|npm|yarn|exec|dlx|run|-.*|\w+=.*|\d+[smh]?)$/;
 const SHELL = /^(?:ba|da|z)?sh$/;
-const RUNS_CODE = /^(?:python[\d.]*|node|deno|bun|perl|ruby|php)$/;
+const RUNS_CODE = /^(?:python[\d.]*|node|nodejs|ts-node|tsx|deno|bun|perl|ruby|php|Rscript|lua[\d.]*|swift|osascript|pwsh)$/;
 
 /** The files a command writes by its text; `more` when it writes one it does not name. Null when it shows no write. */
 export function writtenBy(line: string, deep = 0): { files: string[]; more: boolean } | null {
