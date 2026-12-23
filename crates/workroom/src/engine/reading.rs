@@ -3,14 +3,34 @@
 
 use super::*;
 
-/// When a turn of the task starts by itself, from its row of `resume_after_limit`: at `resumes_at` for one its
-/// account's usage limit cut; for one kept until Workroom has restarted (`restart.rs`) as soon as it has, which has no
-/// time to say (`starts_after_restart`). A kept one whose account rests since then waits for that reset as well.
+/// When a turn of the task starts by itself, from its row of `resume_after_limit`: at `resumes_at` for one that was cut;
+/// for one kept until Workroom has restarted (`restart.rs`) as soon as it has, which has no time to say
+/// (`starts_after_restart`). A kept one whose account rests since then waits for that reset as well. Neither says why
+/// the task waits, which is `waits` (`waits.rs`).
 fn say_resumes(task: &mut Value, row: Option<&Value>) {
     let at = row.map_or(Value::Null, |r| r["at"].clone());
     let kept = row.is_some_and(|r| r["held"] == 1) && at.as_i64().is_some_and(|at| at <= now());
     task["resumes_at"] = if kept { Value::Null } else { at };
     task["starts_after_restart"] = json!(kept);
+}
+
+/// What of an open task that is not at work may start by itself, one row a task (`?1`: that task alone, 0 for all): the
+/// turn kept in `resume_after_limit`, the one message of the person's that `send_waiting` would take, picked as it does
+/// (those behind it start nothing), and whether another agent's waits.
+const TO_START: &str = "SELECT t.id AS task_id, r.at, r.held, r.restart, r.tries, r.since, r.cut_turn, \
+     q.now AS message_now, q.rest AS message_rest, q.created_ts AS message_since, \
+     t.id IN (SELECT to_task FROM messages WHERE state = 'waiting') AS told \
+   FROM tasks t \
+   LEFT JOIN (SELECT task_id, MAX(at) AS at, MAX(held) AS held, MAX(why = 'restart') AS restart, MAX(tries) AS tries, \
+     MAX(since) AS since, MAX(cut_turn) AS cut_turn FROM resume_after_limit GROUP BY task_id) r ON r.task_id = t.id \
+   LEFT JOIN queued q ON q.id = (SELECT w.id FROM queued w WHERE w.task_id = t.id AND (w.held = 0 OR w.now = 1) \
+     ORDER BY w.now DESC, w.pos, w.id LIMIT 1) \
+   WHERE t.state IN ('new', 'idle') AND (?1 = 0 OR t.id = ?1) \
+     AND (r.at IS NOT NULL OR q.id IS NOT NULL OR t.id IN (SELECT to_task FROM messages WHERE state = 'waiting'))";
+
+/// What a task's next turn waits for is made of it in `waits.rs`.
+pub(super) fn to_start(c: &Connection, task_id: i64) -> Result<Vec<Value>, String> {
+    db::rows(c, TO_START, params![task_id])
 }
 
 /// The rows of the state's projects, tasks, requests and held messages. They are read in one go
@@ -43,8 +63,8 @@ struct BesideTasks {
     act_events: Vec<Value>,
     /// Its agent's last turn, when that has ended.
     ended: Vec<Value>,
-    /// The turn that starts again by itself.
-    resumes: Vec<Value>,
+    /// What starts by itself: the turn that was cut or kept, or a message (`waits.rs`).
+    to_start: Vec<Value>,
 }
 
 impl StateRows {
@@ -106,11 +126,7 @@ impl StateRows {
              LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
             [],
         )?;
-        let resumes = db::rows(
-            c,
-            "SELECT task_id, MAX(at) AS at, MAX(held) AS held FROM resume_after_limit GROUP BY task_id",
-            [],
-        )?;
+        let to_start = to_start(c, 0)?;
         Ok(StateRows {
             projects,
             tasks,
@@ -125,7 +141,7 @@ impl StateRows {
                 state_events,
                 act_events,
                 ended,
-                resumes,
+                to_start,
             },
         })
     }
@@ -139,7 +155,7 @@ struct TaskFacts {
     state_events: HashMap<i64, Value>,
     act_events: HashMap<i64, Value>,
     ended: HashMap<i64, Value>,
-    resumes: HashMap<i64, Value>,
+    to_start: HashMap<i64, Value>,
     /// How many messages to the task are held for the person.
     held: HashMap<i64, usize>,
 }
@@ -164,7 +180,7 @@ impl TaskFacts {
             state_events: by_task(rows.state_events),
             act_events: by_task(rows.act_events),
             ended: by_task(rows.ended),
-            resumes: by_task(rows.resumes),
+            to_start: by_task(rows.to_start),
             held,
         }
     }
@@ -179,8 +195,8 @@ impl TaskFacts {
             None => task["created_ts"].clone(),
         };
         task["activity"] = self.act_events.get(&tid).map_or(Value::Null, activity_of);
-        // One whose last turn its account's usage limit cut: Workroom starts it again by itself at this time.
-        say_resumes(task, self.resumes.get(&tid));
+        // One with a turn that was cut or kept: Workroom starts it by itself at this time.
+        say_resumes(task, self.to_start.get(&tid));
         let waiting = self.pending.get(&tid).and_then(|p| p["n"].as_i64());
         task["pending"] = json!(waiting.unwrap_or(0));
         task["messages_held"] = json!(self.held.get(&tid).copied().unwrap_or(0));
@@ -356,6 +372,7 @@ impl Engine {
         let mut in_line = self.line_view();
         // And those with a heavy command that waits for the machine (`check_line.rs`).
         let mut heavy = self.heavy_view();
+        let all = waits::HoldsAll::default();
         // And those whose finished work waits to go into the project (`finish_line.rs`).
         let mut finished = self.finish_view();
         for task in tasks.iter_mut() {
@@ -363,7 +380,9 @@ impl Engine {
             // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
             task["ended_in"] = self.ended_in_flow(task, &mut versions);
             let tid = task["id"].as_i64().unwrap_or(0);
-            task["line"] = in_line.remove(&tid).unwrap_or(Value::Null);
+            let line = in_line.remove(&tid).unwrap_or(Value::Null);
+            task["line"] = self.say_line(tid, line, &all);
+            task["waits"] = self.waits_for(task, facts.to_start.get(&tid), &all);
             task["command_waits"] = heavy.remove(&tid).unwrap_or(Value::Null);
             task["finish_line"] = finished.remove(&tid).unwrap_or(Value::Null);
             actions::show_own_agent(task);
@@ -485,7 +504,7 @@ impl Engine {
         // The task, its turns and the messages that wait in it are read in one go, as they are written (a waiting
         // message leaves the line as its turn begins and the task works): a view never shows a turn running in a task
         // read a moment before as idle, with the message it sends gone from the line.
-        let (task, sessions, turns, mut perms, events, queued, resumes_row, attached_row, last_turn_row) = self.db(|c| {
+        let (task, sessions, turns, mut perms, events, queued, to_start, attached_row, last_turn_row) = self.db(|c| {
             Ok((
                 db::one(c, "SELECT * FROM tasks WHERE id = ?1", params![task_id])?,
                 db::rows(c, "SELECT * FROM sessions WHERE task_id = ?1 ORDER BY id", params![task_id])?,
@@ -516,11 +535,7 @@ impl Engine {
                     )?
                 },
                 composer::queued_in(c, task_id)?,
-                db::one(
-                    c,
-                    "SELECT MAX(at) AS at, MAX(held) AS held FROM resume_after_limit WHERE task_id = ?1",
-                    params![task_id],
-                )?,
+                to_start(c, task_id)?,
                 db::one(
                     c,
                     "SELECT extra FROM task_attachments WHERE task_id = ?1",
@@ -536,9 +551,12 @@ impl Engine {
             ))
         })?;
         let mut task = task.ok_or_else(|| not_found("task", task_id))?;
-        // A turn its account's usage limit cut starts again by itself at this time; the page says so, not "failed".
-        say_resumes(&mut task, resumes_row.as_ref());
-        task["line"] = self.line_view().remove(&task_id).unwrap_or(Value::Null);
+        // A turn that was cut or kept starts by itself; the page says that and what it waits for, not "failed".
+        let all = waits::HoldsAll::default();
+        say_resumes(&mut task, to_start.first());
+        task["waits"] = self.waits_for(&task, to_start.first(), &all);
+        let line = self.line_view().remove(&task_id).unwrap_or(Value::Null);
+        task["line"] = self.say_line(task_id, line, &all);
         task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
         task["finish_line"] = self.finish_view().remove(&task_id).unwrap_or(Value::Null);
         // What went with the task's own prompt, by name and size: what the person attached, or, for a task the

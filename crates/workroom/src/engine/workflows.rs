@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use super::agents_page::SAVING_ORG_FILES;
 use super::orgs::{root, usable};
+use super::task_facts::step_of;
 use super::*;
 use crate::workflows::{self, Listed, Said, BUILTIN};
 
@@ -75,10 +76,6 @@ pub(super) fn board_steps(parsed: &Value) -> Vec<Value> {
     let mut steps: Vec<Value> = parsed["steps"].as_array().cloned().unwrap_or_default();
     steps.sort_by_key(|s| workflows::category_rank(s["category"].as_str().unwrap_or("")));
     steps
-}
-
-pub(super) fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
-    parsed["steps"].as_array()?.iter().find(|s| s["id"] == id)
 }
 
 /// A task's count of visits to each step, from its row.
@@ -279,29 +276,6 @@ impl Engine {
         let parsed = self.version(task["workflow_sha"].as_str().unwrap_or(""))?;
         Ok(step_of(&parsed, task["step"].as_str().unwrap_or(""))
             .is_some_and(|s| s["access"] == crate::workflows::ACCESS_READ))
-    }
-
-    pub(super) fn version(&self, sha: &str) -> R<Value> {
-        let row = self
-            .db(|c| {
-                db::one(
-                    c,
-                    "SELECT parsed FROM workflow_versions WHERE sha = ?1",
-                    params![sha],
-                )
-            })?
-            .ok_or_else(|| {
-                no(
-                    500,
-                    format!("the workflow version {sha} is not in the database"),
-                )
-            })?;
-        serde_json::from_str(row["parsed"].as_str().unwrap_or("")).map_err(|e| {
-            no(
-                500,
-                format!("the workflow version {sha} cannot be read: {e}"),
-            )
-        })
     }
 
     /// Where a new task starts: on the workflow it names, else its project's default, as the file is now. A
@@ -704,7 +678,7 @@ impl Engine {
         // Looked at again under them.
         let files = lock(&SAVING_ORG_FILES);
         let one = lock(&settings_page::SAVING_SETTINGS);
-        let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
+        let before = crate::settings::Settings::load().map_err(unusable)?;
         let org = before.project_org(&dir);
         if let Some(id) = new {
             usable(&org)?;

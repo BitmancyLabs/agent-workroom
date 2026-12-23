@@ -7,7 +7,6 @@
 //! its word counts only when it is stricter than the value that would win without it. A task then runs with what
 //! its project has here; its own choices (agent, model, mode) are on its page.
 
-use super::settings_page::unusable;
 use super::*;
 use crate::settings::{self, Settings, PROJECT_KEYS};
 use serde_json::{json, Value};

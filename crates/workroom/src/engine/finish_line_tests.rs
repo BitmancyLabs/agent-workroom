@@ -138,6 +138,23 @@ impl Place {
         self.e.merge(id, Some(&head), None)
     }
 
+    /// Until nobody is at the line: what a look did can be seen before that look is over. It only watches, as asking
+    /// for the line makes the one at it look once more.
+    fn until_free(&self) {
+        let since = std::time::Instant::now();
+        while lock(&self.e.finish_line.going).contains_key(&self.project) {
+            assert!(since.elapsed() < SOON, "the line is never free");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A Finish with nobody at the line, so that it goes in at once; pressed during a look, it waits for the next one.
+    fn finish_at_once(&self, id: i64) {
+        self.until_free();
+        let done = self.finish(id).unwrap();
+        assert!(done["merge_commit"].is_string(), "{done} {}", self.now());
+    }
+
     fn state(&self, id: i64) -> String {
         text(&self.e.row("tasks", id).unwrap(), "state").to_string()
     }
@@ -178,12 +195,11 @@ impl Place {
     fn walk(&self) {
         let since = std::time::Instant::now();
         let _moving = loop {
+            self.until_free();
             if let Some(m) = self.e.finish_begin(self.project) {
                 break m;
             }
             assert!(since.elapsed() < SOON, "the line is never free");
-            // Each ask makes the one at it look once more, so not in one go.
-            std::thread::sleep(Duration::from_millis(300));
         };
         self.e.finish_walk(self.project);
     }
@@ -373,7 +389,7 @@ fn work_that_changed_or_was_written_to_or_stopped_leaves_and_a_discarded_task_to
     }
     assert_eq!(p.read("d.txt"), "");
     // Finished again as it is now, it goes in.
-    p.finish(changed).unwrap();
+    p.finish_at_once(changed);
     assert_eq!(p.read("d.txt"), "not read\n");
 }
 
@@ -417,7 +433,7 @@ fn a_check_that_runs_is_waited_for_and_others_pass() {
         assert_eq!(p.view(t)["words"], "In line to finish: waits for its check");
     }
     // Nobody who could go is ahead of it.
-    assert!(p.finish(other).unwrap()["merge_commit"].is_string());
+    p.finish_at_once(other);
     p.set(ends, passes);
     p.wait("it passed", || p.state(passes) == "merged");
     p.set(fails, bad);
@@ -428,7 +444,7 @@ fn a_check_that_runs_is_waited_for_and_others_pass() {
     );
     assert_eq!(p.e.standing_word(bad), "check_failed");
     // Known to have failed, it is the person's to finish all the same.
-    assert!(p.finish(bad).unwrap()["merge_commit"].is_string());
+    p.finish_at_once(bad);
 }
 
 /// A check that ends without an error and is not known to have passed: whoever finished the task has not seen that.
@@ -445,7 +461,7 @@ fn a_check_that_ends_unsure_sends_the_work_back_and_the_person_decides() {
         "Left the line: its check is not known to have passed"
     );
     assert_eq!(p.went_in(t), 0);
-    assert!(p.finish(t).unwrap()["merge_commit"].is_string());
+    p.finish_at_once(t);
 }
 
 /// The check fails at any moment while the line is looked along: its work never goes in.

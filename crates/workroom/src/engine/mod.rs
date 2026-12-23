@@ -51,6 +51,7 @@ mod account_runs;
 mod account_users;
 mod accounts;
 mod acp;
+mod acting;
 mod actions;
 mod adding;
 mod after_finish;
@@ -136,6 +137,7 @@ mod space;
 mod standing;
 mod starting;
 mod task_agent;
+mod task_facts;
 use task_agent::*;
 mod tasks;
 mod tidy;
@@ -145,6 +147,7 @@ mod update_waits;
 mod verdict;
 mod versions;
 mod wait_for;
+mod waits;
 mod warm;
 mod web;
 mod who_runs;
@@ -297,6 +300,14 @@ pub fn no(status: u16, text: impl Into<String>) -> Refusal {
         text: text.into(),
         api: None,
     }
+}
+
+/// What is said when a change needs the settings file and the file as it is cannot be read.
+fn unusable(why: String) -> Refusal {
+    no(
+        409,
+        format!("the settings file cannot be used: {why}. Fix it in a text editor or with `workroom config`."),
+    )
 }
 
 // The statuses of a refusal, by what is wrong (docs/architecture.md, "The HTTP API's answers"):
@@ -1331,7 +1342,7 @@ impl Engine {
         };
         // An entry written while a workflow's list of actions runs says who or what set that run off.
         if !detail.contains_key("principal") {
-            if let Some(principal) = actions::acting_for() {
+            if let Some(principal) = acting::acting_for() {
                 detail.insert("principal".into(), LValue::Str(principal));
             }
         }

@@ -477,7 +477,7 @@ impl Engine {
         )?;
         let id = made["id"].as_i64().unwrap_or(0);
         self.note_referred(id, &actor, &referred);
-        let started = actions::with_principal(&principal, || self.start_task_as(id, &actor));
+        let started = acting::with_principal(&principal, || self.start_task_as(id, &actor));
         self.emit(
             lead,
             0,

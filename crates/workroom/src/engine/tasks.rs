@@ -372,27 +372,6 @@ impl Engine {
         Ok(sid)
     }
 
-    pub(super) fn author_session(&self, task_id: i64) -> R<Value> {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT * FROM sessions WHERE task_id = ?1 AND role = 'author' ORDER BY id LIMIT 1",
-                params![task_id],
-            )
-        })?
-        .ok_or_else(|| no(409, "this task has not been started"))
-    }
-
-    pub(super) fn running_session(&self, task_id: i64) -> R<Option<Value>> {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT * FROM sessions WHERE task_id = ?1 AND state = 'running' ORDER BY id DESC LIMIT 1",
-                params![task_id],
-            )
-        })
-    }
-
     /// The person's Stop. Finished work that waits to go into the project leaves its line, whether anything runs or not.
     pub fn stop(&self, task_id: i64) -> R<Value> {
         let waited = self.finish_stopped(task_id);

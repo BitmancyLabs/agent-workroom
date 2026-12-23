@@ -433,6 +433,23 @@ impl Engine {
         });
     }
 
+    /// Why the last start of the task's kept turn was refused: `resume_tick` leaves it in the note that says so.
+    pub(super) fn start_refused(&self, task_id: i64, since: Option<i64>) -> String {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT json_extract(data, '$.start_refused') AS why FROM events WHERE task_id = ?1 AND kind = 'note' \
+                 AND ts >= ?2 AND json_valid(data) AND json_extract(data, '$.start_refused') IS NOT NULL \
+                 ORDER BY id DESC LIMIT 1",
+                params![task_id, since.unwrap_or(0)],
+            )
+        })
+        .ok()
+        .flatten()
+        .and_then(|r| r["why"].as_str().map(str::to_string))
+        .unwrap_or_default()
+    }
+
     /// Start again each turn that its account's limit cut, once the limit has reset. A session a person has gone on
     /// with meanwhile (a turn started since, or one running), or whose item is finished, is left as it is, and its
     /// row goes. One whose account rests again (another turn's limit moved the reset later) waits for that reset;
@@ -456,7 +473,7 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT r.session_id, r.task_id, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries, r.why,
-                   r.held, r.extra, r.cut_turn, t.state AS task_state,
+                   r.held, r.extra, r.cut_turn, r.since AS began, t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
                      WHERE s.task_id = r.task_id AND u.started_ts >= r.since AND u.id > r.cut_turn) AS since
                  FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1
@@ -551,7 +568,7 @@ impl Engine {
             let started = if principal.is_empty() {
                 start()
             } else {
-                actions::with_principal(&principal, start)
+                acting::with_principal(&principal, start)
             };
             match started {
                 // It waits in line for room, which the task says, and goes on from there.
@@ -582,9 +599,17 @@ impl Engine {
                                 params![now + RETRY_SECS, tries, sid],
                             )
                         });
-                        // Said once: the tries after it say nothing more until the last.
-                        if tries == 1 {
-                            self.tell_failed(task_id, sid, &format!("{}, but the cut turn could not start again: {}. Workroom tries again every {} minutes, {} times more, or send a message to go on.", why_again(restart), e.text, RETRY_SECS / 60, MOST_TRIES - tries));
+                        // Said once: the tries after it say nothing more until the last, unless another reason
+                        // refuses it. `start_refused` keeps the reason, for where the task says why it waits.
+                        if tries == 1 || self.start_refused(task_id, r["began"].as_i64()) != e.text
+                        {
+                            let text = format!("{}, but the cut turn could not start again: {}. Workroom tries again every {} minutes, {} times more, or send a message to go on.", why_again(restart), e.text, RETRY_SECS / 60, MOST_TRIES - tries);
+                            self.emit(
+                                task_id,
+                                sid,
+                                "note",
+                                json!({"text": text, "error": true, "start_refused": e.text}),
+                            );
                         }
                     }
                 }
