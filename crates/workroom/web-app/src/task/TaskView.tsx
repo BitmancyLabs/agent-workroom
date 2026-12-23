@@ -27,7 +27,7 @@ import { cost } from "../lib/figures";
 import { AskCard } from "./Asks";
 import { chatView, contextOf, pastTasks, reportOf, steersIn } from "./chatView";
 import { AttachedChip, BlockView } from "./Conversation";
-import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversation";
+import { buildConversation, nowDoing, STREAM_KINDS, type Block, type Ev } from "./conversation";
 import { Details } from "./Details";
 import { FlowBar } from "./FlowBar";
 import { PlaceInLine } from "./PlaceInLine";
@@ -39,7 +39,8 @@ import { ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
 import { carry, progress, settle, toast } from "../lib/toast";
-import type { Tab } from "../lib/openTask";
+import type { Place, Tab, Want } from "../lib/openTask";
+import { SHOWN_MS, showPlace } from "./showPlace";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
 import { checkAwaited } from "../lib/workflows";
@@ -131,6 +132,25 @@ export function stillPending(pending: Pending[], events: Ev[], queued: any[]): P
   });
 }
 
+// A long conversation is read from its last events only. A place asked for that lies before them (`first`: the first event
+// there is) is read with what was said around it, and shown above the rest.
+type EarlyPart = { events: Ev[]; earlier: boolean; speaker: string };
+function useEarlyPart(id: number, place: (Place & { n: number }) | undefined, first: number | undefined): EarlyPart | undefined {
+  const [part, setPart] = useState<EarlyPart>();
+  const missing = !!place?.entry && first !== undefined && place.entry < first;
+  useEffect(() => {
+    if (!missing) return;
+    let on = true;
+    api<EarlyPart>("GET", `/api/tasks/${id}/around?entry=${place.entry}`)
+      .then((r) => { if (on) setPart(r); }, (e: Error) => { if (on) toast(`That part of the conversation could not be read: ${e.message}`, true); });
+    return () => { on = false; };
+  }, [id, place, missing]);
+  return useMemo(() => {
+    const events = part?.events.filter((e) => first !== undefined && e.id < first);
+    return part && events?.length ? { ...part, events } : undefined;
+  }, [part, first]);
+}
+
 // The diff of the task's branch, read again when the branch moves.
 function useDiff(id: number, head: string | undefined, on: boolean) {
   return useQuery({ queryKey: ["diff", id, head ?? ""], queryFn: () => api("GET", `/api/tasks/${id}/diff`), enabled: on });
@@ -157,7 +177,7 @@ function isNarrow(frame: HTMLElement) {
   return window.innerWidth <= 640 || main.clientWidth <= NARROW_PX;
 }
 
-export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; want?: { tab: Tab; n: number } }) {
+export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; want?: Want }) {
   const st = useAppState();
   const here = useHere();
   const { v, events, error, textBack, preparing, setPreparing } = useTask(id);
@@ -166,7 +186,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Runtime both count from it.
   const now = useNow(1000, v?.task?.state === "working") / 1000;
   const [tab, setTab] = useState<Tab>(want?.tab ?? "session");
-  useEffect(() => { if (want) setTab(want.tab); }, [want?.n]);
+  useEffect(() => { if (want) setTab(want.tab); if (want?.place) setInfo(false); }, [want?.n]);
   // "Before you start" was accepted, or asks again: what the task waits for is another thing, and no event says so.
   useEffect(() => { void queryClient.invalidateQueries({ queryKey: ["task", id] }); }, [id, st?.consent_needed]);
   // A quick chat has no Messages tab: asked for it, the conversation shows.
@@ -195,6 +215,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const whereProject = v?.task && !v.chat ? Number(v.task.project_id) : 0;
   const blocks = useMemo(() => buildConversation(events, roles, v?.task?.speaker, whereProject ? { project: whereProject, task: id } : undefined),
     [events, roles, v?.task?.speaker, whereProject, id]);
+  const asked = useMemo(() => (want?.place ? { ...want.place, n: want.n } : undefined), [want?.n]);
+  const early = useEarlyPart(id, asked, v?.events_cut ? events[0]?.id : undefined);
+  const earlyBlocks = useMemo(() => (early ? buildConversation(early.events, roles, early.speaker) : []), [early, roles]);
   // How long the conversation was after the agent's last answer: a long one is what a wait for its first word is.
   const held = contextOf(task ? reportOf(st, task) : null)?.used ?? null;
   // A long wait is said once it has gone on a while: looked at every ten seconds, not with every tick of the clock.
@@ -466,7 +489,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
           <CheckPill c={check} finished={task.state === "merged"} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
-        <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
+        <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} early={early && { blocks: earlyBlocks, more: early.earlier }} place={asked} doing={doing} projectName={projectName}
           view={withPendingQueue(chatView(st, v, textBack, agentMenu(st, v)), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} onFinish={show.merge ? () => void actions.merge() : undefined} now={now} />
       </div>
@@ -536,8 +559,8 @@ function PendingMsg({ p, preparing }: { p: Pending; preparing: string }) {
   </div>;
 }
 
-function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop, onFinish, now, pending, preparing }: {
-  hidden: boolean; v: any; st: any; events: Ev[]; blocks: ReturnType<typeof buildConversation>; doing: ReturnType<typeof nowDoing>; projectName: string;
+function SessionPane({ hidden, v, st, events, blocks, early, place, doing, projectName, view, bridge, onStop, onFinish, now, pending, preparing }: {
+  hidden: boolean; v: any; st: any; events: Ev[]; blocks: Block[]; early?: { blocks: Block[]; more: boolean }; place?: Place & { n: number }; doing: ReturnType<typeof nowDoing>; projectName: string;
   view: View; bridge: Bridge; onStop: () => void; onFinish?: () => void; now: number; pending: Pending[]; preparing: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -594,7 +617,22 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
     if (el.scrollHeight <= el.clientHeight + 1) asks.current?.scrollIntoView({ block: "center" });
     else el.scrollTop = el.scrollHeight;
   }, [askKey]);
-  const any = events.some((e) => STREAM_KINDS.has(e.kind));
+  // A place asked for: shown as soon as the conversation has it, and once; again only where the message was drawn anew
+  // while it is still marked (the page read the conversation afresh). It is read there, so the end no longer pulls.
+  const shown = useRef<{ n: number; el: HTMLElement; ts: number }>(undefined);
+  useEffect(() => {
+    if (!place) return;
+    const was = shown.current?.n === place.n ? shown.current : undefined;
+    if (was && (was.el.isConnected || Date.now() - was.ts > SHOWN_MS)) return;
+    const el = box.current?.querySelector<HTMLElement>(`[data-entry="${place.entry}"]`);
+    if (!el) return;
+    shown.current = { n: place.n, el, ts: Date.now() };
+    atEnd.current = false;
+    showPlace(el, place.words);
+  }, [place, blocks, early?.blocks]);
+  // The task's own text, which is in no message yet, or in none of the person's (a workflow started the agent).
+  const unstarted = !events.some((e) => STREAM_KINDS.has(e.kind)) || task.state === "new";
+  const ownText = <div className="say prompt-preview" data-entry="0">{task.prompt ?? ""}</div>;
   const s = timeSpent(v, now).current;
   const who = agentName("author", task.speaker);
   const what = doing?.words === "check" ? "Workroom is running the project's check" : `${who} is ${doing?.words ?? "working"}`;
@@ -606,8 +644,17 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
   return (
     <section id="pane-session" className="pane-chat" hidden={hidden}>
       <div id="stream" className="chat" aria-live="polite" ref={box}>
-        {v.events_cut ? <div className="cutnote">Earlier output of this task is not shown here. The Record tab has every step.</div> : null}
-        {!any || task.state === "new" ? <div className="chat-empty"><p>{v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:"
+        {/* What is shown for a place that was looked for is not new: it is not read out as it comes, only the place is,
+            which gets the keyboard. It is always there, so that its own word on that is known before anything is in it. */}
+        <div id="early" aria-live="off">
+        {early ? <>
+          <div className="cutnote">{early.more ? "An early part of this conversation, around what you looked for. What was said before it is not shown here." : "The beginning of this conversation."}</div>
+          {early.blocks.map((b) => <BlockView key={`early-${b.key}`} b={b} />)}
+          <div className="cutnote" id="early-end">What was said between that part and the next may not be shown here. The Record tab has every step.</div>
+        </> : v.events_cut ? <div className="cutnote">Earlier output of this task is not shown here. The Record tab has every step.</div> : null}
+        {place?.entry === 0 && !unstarted ? <div className="chat-empty"><p>The task’s own text:</p>{ownText}</div> : null}
+        </div>
+        {unstarted ? <div className="chat-empty"><p>{v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:"
           : v.workflow?.held ? "It came from outside and waits for you to let it in. Nothing of it runs until you do. Read what it brought first:"
           : v.workflow?.needs_person ? `It is in ${v.workflow.step?.name || "its step"} and waits for you: ${String(v.workflow.why || "the workflow could not go on by itself").replace(/\.$/, "")}. Run the step again, or move it to another step. Its text:`
           : v.workflow && !v.workflow.builtin ? `${waitsWords(v.workflow)} Its text:`
@@ -615,7 +662,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
           : v.project?.history ? "The agent has not started. Start the agent, and it gets its own copy of your folder to work in, inside a sandbox. Your folder changes only when you keep its work. It will be asked:"
           : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
           {task.prompt_attachments?.length ? <div className="sent-with" id="prompt-attachments">{task.prompt_attachments.map((a: any, i: number) => <AttachedChip key={`${i}-${a.name}`} a={a} />)}</div> : null}
-          <div className="say prompt-preview">{task.prompt ?? ""}</div></div> : null}
+          {ownText}</div> : null}
         {blocks.map((b) => <BlockView key={b.key} b={b} />)}
         {pending.map((p, i) => <PendingMsg key={p.key} p={p} preparing={i === pending.length - 1 ? preparing : ""} />)}
       </div>
