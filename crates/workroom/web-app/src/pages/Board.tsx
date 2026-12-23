@@ -16,6 +16,7 @@ import { queryClient } from "../lib/query";
 import { go, place, replace, useRoute } from "../lib/route";
 import { useOrgAgents } from "../lib/queries";
 import { ago, useNow } from "../lib/time";
+import { isResting, restWhy } from "../lib/words";
 import { CATEGORY_DOT, nextMoveWords, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
 import { toast } from "../lib/toast";
 import { openProjectDialog } from "../views/AddProject";
@@ -359,6 +360,7 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
         <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{card.status.why}</p>
       )}
       {app?.line && <p data-in-line className="mt-1.5 line-clamp-3 text-xs text-muted-foreground">{`${app.line.words} · ${app.line.why}`}</p>}
+      {app && isResting(app) && <p data-waits className="mt-1.5 line-clamp-3 text-xs text-muted-foreground">{restWhy(app)}</p>}
       {app?.finish_line && <p data-finish-line className="mt-1.5 line-clamp-3 text-xs text-muted-foreground">{app.finish_line.words}</p>}
       <div className="mt-2.5 flex items-center gap-2">
         {agent && <AgentAvatar name={agent} className="size-6 text-[10px]" />}
