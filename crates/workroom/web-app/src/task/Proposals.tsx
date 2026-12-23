@@ -5,6 +5,7 @@ import { Lightbulb } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { act, api } from "../lib/api";
 import { isChatProject, placeName } from "../lib/chats";
+import { useHere } from "../lib/here";
 import { Markdown } from "../lib/Markdown";
 import { toast } from "../lib/toast";
 import { openTask } from "../lib/openTask";
@@ -26,6 +27,7 @@ function chosenWords(c: any): string {
 
 export function ProposalCard({ p, st }: { p: any; st: any }) {
   const projects: any[] = (st?.projects ?? []).filter((x: any) => !isChatProject(st, x.id));
+  const nameOf = useHere()?.nameOf ?? ((id: number) => placeName(st, id));
   const [project, setProject] = useState<string>(p.project_id ? String(p.project_id) : "");
   const [busy, setBusy] = useState(false);
   // The project it came from: the menu says where it would start.
@@ -47,7 +49,7 @@ export function ProposalCard({ p, st }: { p: any; st: any }) {
   };
   return (
     <WaitCard className="proposal" data-proposal={p.id} data-task={p.from_task} tone="blue" icon={Lightbulb} kind={p.goal ? "Request to a goal" : "Proposed task"}
-      project={placeName(st, home)} ts={p.ts} title={p.title}
+      project={nameOf(home)} ts={p.ts} title={p.title}
       from={<><FromTask className="proposal-open" id={p.from_task} title={p.from_title} />{p.project_named && String(p.project_id) !== project ? ` · it named “${p.project_named}”` : ""}</>}
       actions={<>
         <CardButton main className="proposal-start" disabled={busy} onClick={() => void start()}>Start it</CardButton>
@@ -56,8 +58,8 @@ export function ProposalCard({ p, st }: { p: any; st: any }) {
           <span className="flex-none text-xs text-muted-foreground" aria-hidden>in</span>
           <Select value={project} onValueChange={(v: string | null) => setProject(v ?? "")}>
             <SelectTrigger className="proposal-project min-w-0 max-w-full rounded-full border-solid pl-3.5 data-[size=default]:h-10 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate" aria-label="The project to start it in" title="The project to start it in">
-              <SelectValue placeholder="Choose a project">{projects.find((x) => String(x.id) === project)?.name ?? "Choose a project"}</SelectValue></SelectTrigger>
-            <SelectContent align="end" className="w-auto min-w-(--anchor-width) max-w-(--available-width)">{projects.map((x) => <SelectItem key={x.id} value={String(x.id)}>{x.name}</SelectItem>)}</SelectContent>
+              <SelectValue placeholder="Choose a project">{projects.some((x) => String(x.id) === project) ? nameOf(Number(project)) : "Choose a project"}</SelectValue></SelectTrigger>
+            <SelectContent align="end" className="w-auto min-w-(--anchor-width) max-w-(--available-width)">{projects.map((x) => <SelectItem key={x.id} value={String(x.id)}>{nameOf(x.id)}</SelectItem>)}</SelectContent>
           </Select>
         </div>
       </>}>

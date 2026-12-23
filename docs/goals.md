@@ -36,11 +36,11 @@ on the network.
 
 ## On the page
 
-The Goals page (Organization, in the side column) shows the open organization's goals, each with what waits on you,
+The Goals page shows the open organization's goals, each with what waits on you,
 what runs, what is open and what is finished, in how many projects, and its open tasks. New goal, Edit and Remove
 write the files above; New task in it opens New task with the goal chosen. New task has a Goal menu whenever the
-project's organization has an active goal, and the Overview lists every active goal of every organization the same
-way, each row opening its organization's Goals page.
+project's organization has an active goal, and the Overview lists the open organization's active goals the same way, each
+row opening the Goals page.
 
 ## A task's goal
 

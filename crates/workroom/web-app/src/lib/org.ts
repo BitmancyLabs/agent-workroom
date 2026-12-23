@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { useAppState } from "./appState";
+import { queryClient } from "./query";
 import { getRoute, replace, useRoute, type View } from "./route";
 
 // Organizations: folders of agents and workflows that projects belong to (GET /api/orgs). The page shows one at a time
@@ -19,9 +20,10 @@ export type Org = {
 };
 export type Orgs = { folder: string; orgs: Org[] };
 
-export function useOrgs() {
-  return useQuery<Orgs>({ queryKey: ["orgs"], queryFn: () => api("GET", "/api/orgs"), staleTime: 10_000 });
-}
+const ORGS = { queryKey: ["orgs"], queryFn: () => api<Orgs>("GET", "/api/orgs"), staleTime: 10_000 };
+export const useOrgs = () => useQuery<Orgs>(ORGS);
+// Read as the page opens, so its lists show the open organization's things from the first.
+export const readOrgs = () => queryClient.prefetchQuery(ORGS);
 
 const KEY = "workroom.org";
 let current: string | null = (() => { try { return localStorage.getItem(KEY); } catch { return null; } })();

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { act, api } from "../lib/api";
 import { rel } from "../lib/time";
 import { Icon } from "../lib/icons";
+import { useOrg } from "../lib/org";
 import { byId, hide, show } from "../lib/overlay";
 import { seconds } from "../lib/words";
 import type { Check } from "../lib/queries";
@@ -230,7 +231,8 @@ export async function checkFolder(path: string): Promise<any | null> {
 }
 // Add a folder that was checked. A plain folder is kept by Workroom (its history in Workroom's own data folder, nothing
 // written into the folder), so nobody needs to know what git is. The project added, or null.
-export const addChecked = (v: any) => act(() => api("POST", "/api/projects", { path: v.path, keep_history: !!v.keep }), "Project added.");
+// It is put in the organization given: the open one, whose lists the person adds it from.
+export const addChecked = (v: any, org: string) => act(() => api("POST", "/api/projects", { path: v.path, keep_history: !!v.keep, org }), "Project added.");
 
 export function openProjectDialog() {
   opened++;
@@ -269,9 +271,10 @@ export function AddProjectDialog() {
 export function ProjectCheckDialog() {
   useStore();
   const v = checked;
+  const { id: org } = useOrg();
   if (!v) return null;
   const add = async () => {
-    const p = await addChecked(v);
+    const p = await addChecked(v, org);
     if (p) {
       const typed = byId("project-path") as HTMLInputElement | null;
       if (typed) typed.value = "";

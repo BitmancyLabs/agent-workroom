@@ -7,6 +7,7 @@ import { Link2, ListChecks } from "lucide-react";
 import { act, api } from "../lib/api";
 import { Choose, type Option } from "../lib/Choose";
 import { isChatProject, placeName } from "../lib/chats";
+import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
@@ -36,10 +37,11 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
   const [busy, setBusy] = useState(false);
   const links = q.data?.links ?? [];
   const linked = new Set(links.map((l) => `${l.as}:${l.task.id}`));
+  const nameOf = useHere()?.nameOf ?? ((id: number) => placeName(st, id));
   const candidates: Option[] = (st?.tasks ?? [])
     .filter((t: any) => t.id !== taskId && t.state !== "discarded" && !isChatProject(st, t.project_id))
     .sort((a: any, b: any) => (b.state_ts ?? 0) - (a.state_ts ?? 0))
-    .map((t: any): Option => [String(t.id), t.title, placeName(st, t.project_id)]);
+    .map((t: any): Option => [String(t.id), t.title, nameOf(t.project_id)]);
   const otherNow = candidates.some(([v]) => v === other) ? other : "";
   const add = async () => {
     if (!otherNow || busy) return;
