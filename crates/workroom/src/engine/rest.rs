@@ -212,25 +212,28 @@ impl Engine {
     }
 
     /// Where an item whose account rests goes on, by `agent.fallback`: the next account of the list after its own
-    /// (going round) that does not rest and that the settings offer for the item's project. None when its account
+    /// (going round) that does not rest and that the settings offer for the item's project, or a quick chat's organization. None when its account
     /// does not rest, is not in the list, or no other account can take it.
     pub(super) fn fallback_to(&self, task_id: i64) -> Option<(String, String, i64)> {
         let from = self.agent_id(task_id);
         let (until, _) = self.resting(&from)?;
-        let task = self.task(task_id).ok()?;
-        let project = self.project(task.project_id).ok()?;
-        let to = self.fallback_from(&from, project.folder())?;
+        let to = self.fallback_from(&from, task_id)?;
         Some((from, to, until))
     }
 
-    /// The account of `agent.fallback` that takes over in the project at `path` from the account `from`, which rests.
-    pub(super) fn fallback_from(&self, from: &str, path: &str) -> Option<String> {
+    /// The account of `agent.fallback` that takes over the item from the account `from`, which rests.
+    pub(super) fn fallback_from(&self, from: &str, task_id: i64) -> Option<String> {
+        let task = self.task(task_id).ok()?;
+        let project = self.project(task.project_id).ok()?;
+        let offered = |a: &str| {
+            self.agent_of_kind(project.folder(), a).is_some() && self.chat_may_use(&task, a).is_ok()
+        };
         let order = self.agents().fallback.clone();
         let at = order.iter().position(|a| a == from)?;
         order[at + 1..]
             .iter()
             .chain(order[..at].iter())
-            .find(|a| self.resting(a).is_none() && self.agent_of_kind(path, a).is_some())
+            .find(|a| self.resting(a).is_none() && offered(a))
             .cloned()
     }
 

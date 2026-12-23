@@ -76,13 +76,16 @@ export default function TeamPage() {
   const rooms = useRooms();
   const here = useHere();
   const list = here ? (rooms.data?.rooms ?? []).filter((r) => here.holdsOrg(r.org)) : [];
+  // A team chat opened by its address is drawn once it is known whose it is, and that organization is open (`useOrgOfPlace`).
+  const row = open === null ? undefined : rooms.data?.rooms.find((r) => r.id === open);
+  const known = !!here && (rooms.isError || (!!rooms.data && (!row || here.holdsOrg(row.org))));
   const showList = !phone || open === null;
   // On a phone an open room is the whole view, as a task is: it fills the frame above the tab bar (the Shell makes #main
   // full), its own head says where it is and leads back, and only what was said scrolls, so the box stays in view.
   if (phone && open !== null) {
     return (
       <>
-        <RoomView key={open} id={open} />
+        {known ? <RoomView key={open} id={open} /> : <RoomLoading />}
         <NewRoomDialog open={making} onClose={() => setMaking(false)} />
       </>
     );
@@ -130,7 +133,7 @@ export default function TeamPage() {
           </nav>
         )}
         {open !== null ? (
-          <RoomView key={open} id={open} />
+          known ? <RoomView key={open} id={open} /> : <RoomLoading />
         ) : !phone || list.length === 0 ? (
           <div className="rounded-2xl bg-card wb-lift">
             <EmptyState icon={<MessagesSquare className="size-5" />} title={list.length ? "Open a team chat" : "No team chat yet"}
@@ -142,6 +145,10 @@ export default function TeamPage() {
       <NewRoomDialog open={making} onClose={() => setMaking(false)} />
     </Page>
   );
+}
+
+function RoomLoading() {
+  return <div className={cn("bg-card p-5", useIsMobile() ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
 }
 
 function RoomView({ id }: { id: number }) {
@@ -161,7 +168,7 @@ function RoomView({ id }: { id: number }) {
   const asking = v?.agents.filter((a) => a.waits_for_person || a.asks_folder).map((a) => a.id).join() ?? "";
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [count, asking]);
   if (q.isError) return <div className={cn(phone && "overflow-y-auto p-3")}><ErrorState name="room" title="This team chat didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>;
-  if (!v) return <div className={cn("bg-card p-5", phone ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
+  if (!v) return <RoomLoading />;
   const busy = v.answering !== null || v.next.length > 0;
   const listed = new Set(v.files.map((f) => f.path));
   // Whether the team has a file still. Beyond what is listed it may: opening it says so where it has not.

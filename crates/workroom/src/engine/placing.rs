@@ -11,6 +11,8 @@ use crate::orgs::{self, DEFAULT};
 pub(super) struct Placing {
     known: HashSet<String>,
     projects: HashMap<i64, String>,
+    /// The same by each project's folder.
+    folders: HashMap<String, String>,
     tasks: HashMap<i64, String>,
     rooms: HashMap<i64, String>,
     /// The organizations that this computer's accounts, tools and hooks are for, by `account/ID`, `tool/ID` and
@@ -82,8 +84,9 @@ impl Placing {
         seen_from(org, at)
     }
 
-    /// Where an entry of the record is: at the task or project it is about, at the organization it was written with,
-    /// or at the ones it names (an account that only some may use, a budget of one). One about none is this computer's.
+    /// Where an entry of the record is: at the task, project or team chat it is about, at the organization it was
+    /// written with, or at the ones it names (an account that only some may use, a budget of one, a project's folder).
+    /// One about none is this computer's.
     pub(super) fn of_entry(&self, entry: &Value, org: &str) -> Place {
         let subject = entry["subject"].as_str().unwrap_or("");
         let detail = &entry["detail"];
@@ -95,14 +98,23 @@ impl Placing {
         let about = number("task/")
             .and_then(|t| self.of_task(t))
             .or_else(|| number("project/").and_then(|p| self.of_project(p)))
+            .or_else(|| number("room/").and_then(|r| self.rooms.get(&r).map(String::as_str)))
             .or_else(|| detail["org"].as_str())
             .or_else(|| {
-                subject
-                    .strip_prefix("org/")
+                ["org/", "workflow/", "prompt/", "schedule/"]
+                    .iter()
+                    .find_map(|kind| subject.strip_prefix(kind))
                     .and_then(|rest| rest.split('/').next())
             })
-            .or_else(|| detail["scope"].as_str().and_then(|s| self.of_scope(s)));
-        if about.is_some() || number("task/").is_some() || number("project/").is_some() {
+            .or_else(|| detail["scope"].as_str().and_then(|s| self.of_scope(s)))
+            // A folder made, copied or tracked before it was a project.
+            .or_else(|| {
+                self.folders
+                    .get(detail["path"].as_str()?)
+                    .map(String::as_str)
+            });
+        let of_some = ["task/", "project/", "room/"];
+        if about.is_some() || of_some.iter().any(|kind| number(kind).is_some()) {
             return seen_from(org, about);
         }
         // As it is now; one that is gone, as the entry has it.
@@ -168,6 +180,7 @@ impl Engine {
         let mut placing = Placing {
             known,
             projects: HashMap::new(),
+            folders: HashMap::new(),
             tasks: HashMap::new(),
             rooms: HashMap::new(),
             only: HashMap::new(),
@@ -175,6 +188,7 @@ impl Engine {
         let id = |row: &Value, key: &str| row[key].as_i64().unwrap_or(0);
         for p in projects.iter().filter(|p| p["kind"] != chats::CHATS) {
             let at = placing.listed(&self.org_of_project(p));
+            placing.folders.insert(p.folder().to_string(), at.clone());
             placing.projects.insert(id(p, "id"), at);
         }
         for t in &tasks {
@@ -245,6 +259,7 @@ mod tests {
         Placing {
             known: ["default", "press"].iter().map(|o| o.to_string()).collect(),
             projects: of(&[(1, "default"), (2, "press")]),
+            folders: [("/srv/press".to_string(), "press".to_string())].into(),
             tasks: of(&[(10, "default"), (20, "press")]),
             rooms: of(&[(5, "press")]),
             only: ["account/press-login", "tool/printer", "hook/letters"]
@@ -285,6 +300,30 @@ mod tests {
         assert_eq!(
             at(json!({"subject": "task/99", "detail": {}})),
             (there, there)
+        );
+        // A team chat's words, which name no organization themselves; one that is gone cannot be placed.
+        assert_eq!(
+            at(json!({"subject": "room/5", "detail": {"text": "hello"}})),
+            (there, here)
+        );
+        assert_eq!(
+            at(json!({"subject": "room/9", "detail": {"text": "hello"}})),
+            (there, there)
+        );
+        for subject in [
+            "workflow/press/letters",
+            "prompt/press/prompts/a.md",
+            "schedule/press/letters/morning",
+        ] {
+            assert_eq!(
+                at(json!({"subject": subject, "detail": {}})),
+                (there, here),
+                "{subject}"
+            );
+        }
+        assert_eq!(
+            at(json!({"subject": "page", "detail": {"path": "/srv/press"}})),
+            (there, here)
         );
         assert_eq!(
             at(json!({"subject": "agents", "detail": {"org": "press"}})),
