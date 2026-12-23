@@ -446,10 +446,10 @@ for each open task. So that a disk does not fill with files that can be made aga
   a run. The copy of a finished task that stays for a file that is in no commit keeps that file. Its build folders are
   moved out, kept for one day, and deleted after it; until then a button in the task puts them back.
 
-Apart from what a cut-off run left, a task that works, is being checked, waits in a line or is acted on by its workflow is never touched. What goes is only
-what Workroom's own runs made in Workroom's own data folder: not a task's work, its branch or its conversation, nor what
-an agent has not saved yet. The next run in the task builds it again and takes longer. The task says in one line what went
-and how much, and so does the record (`builds.cleared`).
+Apart from what a cut-off run left, a task that works, is being checked, waits in a line or is acted on by its
+workflow is never touched. What goes is only what Workroom's own runs made in Workroom's own data folder: not a task's
+work, its branch or its conversation, nor what an agent has not saved yet. The next run in the task builds it again
+and takes longer. The task says in one line what went and how much, and so does the record (`builds.cleared`).
 
 When there is still too little room, a new task says so before its agent starts: how much is free, and which tasks hold
 the most, each with a button that removes the build files there, those in the task's own copy of the project too

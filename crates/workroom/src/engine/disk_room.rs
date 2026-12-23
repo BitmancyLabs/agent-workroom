@@ -13,7 +13,8 @@
 //! - `quick-checks/tN`: what the project's quick check keeps to be quicker the next time (`quick_check.rs`);
 //! - `check-copies/tN` and `wN`: the copy of the commit that the check, or a workflow's command, runs on (`check.rs`);
 //! - `checks/aN`, `checks/cN` and `commands/tN`: the sandbox's folder of a run, left when Workroom ended in its middle.
-//!   At a start, when no run goes on, all of these go, also those of a task at work ([`Engine::clear_cut_runs`]).
+//!   At a start, when no run goes on, all of these and `setups/` go, also those of a task at work
+//!   ([`Engine::clear_cut_runs`]).
 //!
 //! Nobody's work is in any of them: a task's own copy of the project (`worktrees/`), an agent's sandbox (`sessions/`), what
 //! was moved out of a copy and promised for a day (`set-aside/`), backups and the ready-made builds of projects are not on
@@ -64,6 +65,8 @@ pub(super) struct Room {
     seen: Mutex<Seen>,
     /// A look is under way: one at a time.
     looking: AtomicBool,
+    /// What a thread counts and deletes already ([`Engine::clear_cut_runs`]): the daily look passes over it.
+    pub(super) going: Mutex<BTreeSet<PathBuf>>,
 }
 
 #[derive(Default)]
@@ -243,7 +246,7 @@ impl Engine {
     /// so that a new run finds the place free; deleted after, on a thread.
     pub(super) fn clear_cut_runs(self: &Arc<Self>) {
         let mut runs = Vec::new();
-        for folder in ["checks", "commands"] {
+        for folder in ["checks", "commands", "setups"] {
             let dir = self.home.join(folder);
             for name in check::top_names(&dir) {
                 let (at, name) = (dir.join(&name), name.to_string_lossy().into_owned());
@@ -258,15 +261,17 @@ impl Engine {
         if runs.is_empty() {
             return;
         }
+        lock(&self.disk_room.going).extend(runs.iter().map(|(_, aside)| aside.clone()));
         let engine = Arc::clone(self);
-        // Where no thread can be started the next daily look deletes them.
-        let _ = std::thread::Builder::new()
+        let started = std::thread::Builder::new()
             .name("cut-runs".into())
             .spawn(move || {
                 let mut bytes = 0;
                 for (_, aside) in &runs {
                     bytes += frees(aside);
                     tidy::delete_now(aside);
+                    // What could not be deleted is the next daily look's.
+                    lock(&engine.disk_room.going).remove(aside);
                 }
                 if bytes > 0 {
                     let runs: Vec<&String> = runs.iter().map(|(run, _)| run).collect();
@@ -278,6 +283,9 @@ impl Engine {
                     );
                 }
             });
+        if started.is_err() {
+            lock(&self.disk_room.going).clear();
+        }
     }
 
     /// Look whether what can be made again is to go: once a day and at the first look after a start, and every minute

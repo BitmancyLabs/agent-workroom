@@ -299,7 +299,14 @@ fn what_cut_off_runs_left_goes_at_the_start_also_of_a_task_at_work() {
     let kept = task(&e, 1, "working", 0);
     let mut stay = vec![kept];
     stay.extend(["check-copies/t1", "quick-checks/t1", "sessions/s1/work"].map(|f| holds(&e, f)));
-    let left = ["checks/a1", "checks/c10", "checks/ready-1", "commands/t1"].map(|f| holds(&e, f));
+    let left = [
+        "checks/a1",
+        "checks/c10",
+        "checks/ready-1",
+        "commands/t1",
+        "setups/t1",
+    ]
+    .map(|f| holds(&e, f));
     // A folder that its run took the permissions from, and a link in the place of one.
     let shut = left[0].join("target");
     std::fs::set_permissions(&shut, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
@@ -325,15 +332,27 @@ fn what_cut_off_runs_left_goes_at_the_start_also_of_a_task_at_work() {
     assert_eq!(said["detail"]["why"], "cut");
     assert_eq!(
         said["detail"]["runs"].as_array().unwrap().len(),
-        4,
+        5,
         "{said}"
     );
     assert!(
-        said["detail"]["bytes"].as_u64().unwrap() >= 4 * HELD as u64,
+        said["detail"]["bytes"].as_u64().unwrap() >= 5 * HELD as u64,
         "{said}"
     );
-    let aside = std::fs::read_dir(e.home.join("worktrees")).unwrap();
-    assert_eq!(aside.count(), 0);
+    let aside = || std::fs::read_dir(e.home.join("worktrees")).unwrap().count();
+    assert_eq!(aside(), 0);
+    // The daily look leaves alone what a thread still counts, and takes what nobody does.
+    let (counted, forgotten) = (
+        holds(&e, "worktrees/.cut-a1.removing-1"),
+        holds(&e, "worktrees/.cut-a2.removing-2"),
+    );
+    lock(&e.disk_room.going).insert(counted.clone());
+    e.tidy_tick(now());
+    let began = std::time::Instant::now();
+    while forgotten.exists() && began.elapsed().as_secs() < 20 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(counted.join("target/debug/a.o").is_file() && aside() == 1);
     for at in stay.iter().chain([&outside]) {
         assert!(at.join("target/debug/a.o").is_file(), "{}", at.display());
     }
