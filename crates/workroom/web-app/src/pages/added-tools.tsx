@@ -156,6 +156,9 @@ const whoStart = (t: Tool | null): Who => ({ every: t?.every ?? false, picked: (
 /** As the server takes it. For every agent, the picked ones are left as they are, for when it is taken back. */
 const whoBody = (w: Who) => (w.every ? { every: true } : { agents: w.picked.map((k) => ({ org: k.slice(0, k.indexOf("/")), id: k.slice(k.indexOf("/") + 1) })) });
 
+// How many agents the list shows whole before it scrolls.
+const SHOWN = 5;
+
 function WhoPicker({ who, onChange }: { who: Who; onChange: (w: Who) => void }) {
   const orgs = useOrgs().data?.orgs ?? [];
   const agents = useAgentsOf(orgs.map((o) => o.id), { staleTime: 10_000 }).filter((a) => a.name);
@@ -169,7 +172,10 @@ function WhoPicker({ who, onChange }: { who: Who; onChange: (w: Who) => void }) 
         : agents.length === 0 ? (
           <p className="text-pretty text-xs text-muted-foreground">You have no agents of your own yet. <button type="button" className={LINK} onClick={() => go("agents")}>Make one</button>, or give it to every agent.</p>
         ) : (
-          <ul className="max-h-60 divide-y overflow-y-auto rounded-xl border">
+          <>
+          {/* Cut through a row, not between two: a list that goes on looks like one. */}
+          {agents.length > SHOWN && <p id="tool-who-more" className="text-xs text-muted-foreground">{agents.length} agents. Scroll the list to see them all.</p>}
+          <ul className="max-h-[16.75rem] divide-y overflow-y-auto rounded-xl border">
             {agents.map((a) => {
               const k = keyOf(a), id = `tool-who-${a.org}-${a.id}`;
               return (
@@ -183,6 +189,7 @@ function WhoPicker({ who, onChange }: { who: Who; onChange: (w: Who) => void }) 
               );
             })}
           </ul>
+          </>
         )}
       {nobody && <p id="tool-nobody" className="text-xs font-medium text-wb-s-amber">Nobody may use it until you pick an agent, or every agent.</p>}
     </div>
@@ -279,7 +286,7 @@ export function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () =
   return (
     <FormDialog id="tool-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} wide
       title={editing ? `Edit ${toolName(tool)}` : "Add a tool"} submit={editing ? "Save" : "Add tool"}
-      description="No key, token or password goes here: there is no place for one yet, and a value that looks like one is refused.">
+      description={editing ? undefined : "A tool lets agents use something outside Workroom, such as your documents or a tracker. Whoever makes it says how to add it: an address, or a program to run."}>
       <Field label="Name" error={missing.name} hint="What you call it, such as Company documents.">
         {(p) => <TextInput {...p} name="name" autoComplete="off" maxLength={60} value={f.name} onChange={(e) => set("name", e.target.value)} />}
       </Field>
@@ -297,12 +304,13 @@ export function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () =
         </div>
       ) : (
         <div className="grid gap-2">
-          <Field label="Address" error={missing.url} hint="The address the service gives for its tools (its MCP server). It starts with https://.">
+          <Field label="Address" error={missing.url} hint="The service’s help pages give it: look for “MCP server”. It starts with https://.">
             {(p) => <TextInput {...p} name="url" mono autoComplete="off" spellCheck={false} placeholder="https://mcp.example.com/mcp" value={f.url} onChange={(e) => set("url", e.target.value)} />}
           </Field>
           <RemoteNote />
         </div>
       )}
+      <p id="tool-no-key" className="text-pretty text-xs text-muted-foreground">For now only tools that need no sign-in, key or password work. Don’t type one in here: it would be refused.</p>
       {!editing && <WhoPicker who={who} onChange={setWho} />}
       {(program || !editing) && (
         <Collapsible open={more} onOpenChange={setMore}>
