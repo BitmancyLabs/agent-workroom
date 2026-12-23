@@ -25,7 +25,8 @@
 //!
 //! FENCE-OPTIONS: --work-copy DIR (needed)  --work-read-only  --work-same-place  --login-dir DIR  --sock-dir DIR
 //!                --relay-sock-name NAME
-//!                --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --nested  --node-bin PATH
+//!                --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --say-bridge  --nested
+//!                --node-bin PATH
 //!                --claude-commands  --bwrap PATH
 //!                --status-file FILE (once)  --scratch DIR  --home-on-disk  --memory-dir DIR
 //!                --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N  --scope-prop NAME=VALUE
@@ -130,8 +131,9 @@ fn number(arg: &OsString, option: &str) -> Result<i32, Fail> {
 /// same words two ways.
 fn values_after(option: &OsStr) -> Option<usize> {
     Some(match option.to_str()? {
-        "--socat-bridge" | "--workroom-port" | "--nested" | "--claude-commands" | "--scope"
-        | "--work-read-only" | "--work-same-place" | "--home-on-disk" => 0,
+        "--socat-bridge" | "--workroom-port" | "--say-bridge" | "--nested"
+        | "--claude-commands" | "--scope" | "--work-read-only" | "--work-same-place"
+        | "--home-on-disk" => 0,
         "--ro-bind" | "--setenv" => 2,
         "--work-copy" | "--login-dir" | "--sock-dir" | "--relay-sock-name" | "--node-bin"
         | "--bwrap" | "--status-file" | "--scope-unit" | "--memory-max" | "--tasks-max"
@@ -195,6 +197,7 @@ fn parse_fence(args: &[OsString]) -> Result<FenceArgs, Fail> {
             }
             "--socat-bridge" => out.spec.socat_bridge = true,
             "--workroom-port" => out.spec.workroom_port = true,
+            "--say-bridge" => out.spec.say_bridge = true,
             "--nested" => out.spec.nested = true,
             "--claude-commands" => out.spec.claude_commands = true,
             "--work-read-only" => out.spec.work_read_only = true,
@@ -761,8 +764,8 @@ fn dispatch(args: &[OsString]) -> Result<u8, Fail> {
             println!("workroom-fence describe [--bwrap PATH]");
             println!("workroom-fence run|argv FENCE-OPTIONS -- COMMAND...   |   workroom-fence env looks|pass|build ...");
             println!("FENCE-OPTIONS: --work-copy DIR  --work-read-only  --work-same-place  --login-dir DIR  --sock-dir DIR  --relay-sock-name NAME");
-            println!("  --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --node-bin PATH");
-            println!("  --bwrap PATH");
+            println!("  --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --say-bridge");
+            println!("  --node-bin PATH  --bwrap PATH");
             println!("  --status-file FILE  --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N");
             println!("  --scope-prop NAME=VALUE  --scratch DIR  --home-on-disk  --memory-dir DIR");
             println!("argv only: --etc-fds A,B,C,D  --work-fd N  --login-fd N  --status-fd N  --assume-caps LIST");
@@ -874,6 +877,7 @@ mod tests {
             ]),
             socat_bridge: true,
             workroom_port: true,
+            say_bridge: true,
             nested: true,
             claude_commands: true,
             scope: Some(Scope {
@@ -1114,6 +1118,7 @@ mod tests {
             "--setenv",
             "--socat-bridge",
             "--workroom-port",
+            "--say-bridge",
             "--scope",
             "--scope-unit",
             "--memory-max",

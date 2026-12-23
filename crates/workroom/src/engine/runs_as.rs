@@ -125,7 +125,7 @@ impl Engine {
         }
         self.not_while_flowing(task_id)?;
         let project = self.row("projects", task.project_id)?;
-        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let dir = project.folder().to_string();
         let Some(agent) = self.agent_of_kind(&dir, &want) else {
             let offered: Vec<String> = self
                 .agents_offered(&dir)

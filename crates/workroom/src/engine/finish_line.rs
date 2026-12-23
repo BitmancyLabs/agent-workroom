@@ -116,7 +116,7 @@ pub(super) fn into_words(project: &Value) -> String {
     if kept::is_kept(project) {
         "your folder".into()
     } else {
-        text(project, "base_branch").to_string()
+        project.base_branch().to_string()
     }
 }
 
@@ -146,9 +146,9 @@ fn reason(words: &str) -> String {
 /// The commits the project got since just before the task of `row` began to go in.
 fn finish_commits(row: &Value, project: &Value) -> Result<Vec<(String, String)>, String> {
     worktree::commits_after(
-        Path::new(text(project, "path")),
+        Path::new(project.folder()),
         text(row, "tip"),
-        text(project, "base_branch"),
+        project.base_branch(),
     )
 }
 
@@ -347,11 +347,8 @@ impl Engine {
         // A choice between two versions holds for the versions the person saw.
         let choices = match choices.filter(|c| !c.is_null()) {
             Some(files) => {
-                let tip = worktree::head_of(
-                    Path::new(text(project, "path")),
-                    text(project, "base_branch"),
-                )
-                .map_err(|e| no(409, e))?;
+                let tip = worktree::head_of(Path::new(project.folder()), project.base_branch())
+                    .map_err(|e| no(409, e))?;
                 json!({"tip": tip, "files": files}).to_string()
             }
             None => String::new(),
@@ -739,8 +736,8 @@ impl Engine {
     /// is left out of what is saved (a `.env`, say) is, in both kinds of project.
     fn finish_way(&self, row: &Value, project: &Value) -> R<Option<String>> {
         let (folder, base, seen) = (
-            Path::new(text(project, "path")),
-            text(project, "base_branch"),
+            Path::new(project.folder()),
+            project.base_branch(),
             text(row, "seen"),
         );
         if kept::is_kept(project) {
@@ -813,10 +810,9 @@ impl Engine {
 
     /// The versions a person chose from are still the ones in the folder.
     fn finish_choice_holds(&self, kept: &Value, project: &Value) -> R<()> {
-        let folder = Path::new(text(project, "path"));
+        let folder = Path::new(project.folder());
         self.save_kept(project, "finished work went in")?;
-        let now =
-            worktree::head_of(folder, text(project, "base_branch")).map_err(|e| no(409, e))?;
+        let now = worktree::head_of(folder, project.base_branch()).map_err(|e| no(409, e))?;
         let chosen = kept["files"].as_object();
         let moved: Vec<String> = chosen
             .into_iter()
@@ -1134,7 +1130,7 @@ impl Engine {
         let Some(half) = self.finish_half(project_id) else {
             return Err(conflict("nothing half done is left to take back"));
         };
-        let repo = Path::new(text(&project, "path"));
+        let repo = Path::new(project.folder());
         let not_back = |e: String| no(409, format!("It could not be taken back: {e}"));
         let found = self.finish_compare(&half, &project);
         if found == worktree::HalfDone::Ours {
@@ -1370,7 +1366,7 @@ impl Engine {
     fn finish_half_left(&self, project: &Value) -> Option<Value> {
         let project_id = int(project, "id");
         let mut half = self.finish_half(project_id)?;
-        let repo = Path::new(text(project, "path"));
+        let repo = Path::new(project.folder());
         let look = worktree::look_of(repo).ok();
         let known = lock(&self.finish_line.compared)
             .get(&project_id)
@@ -1405,9 +1401,9 @@ impl Engine {
 
     fn finish_compare(&self, half: &Value, project: &Value) -> worktree::HalfDone {
         let sides = worktree::Sides {
-            repo: Path::new(text(project, "path")),
+            repo: Path::new(project.folder()),
             was: text(half, "was"),
-            base: text(project, "base_branch"),
+            base: project.base_branch(),
             tip: text(half, "tip"),
             work: text(half, "seen"),
             made: &[],

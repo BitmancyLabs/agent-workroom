@@ -232,6 +232,8 @@ pub enum Trouble {
     Newer(i64),
     /// There is no room for the copy that is made before a change. Nothing was changed.
     NoRoom(String),
+    /// Another program wrote to it while it was copied, so the copy is not what would be changed. Nothing was changed.
+    Meanwhile,
     /// Anything else, in words.
     Other(String),
 }
@@ -325,9 +327,7 @@ pub(crate) fn open_by<T>(
     let copied = copy(&conn, from)?;
     let tx = write_tx(&conn)?;
     if others(&tx)? != was {
-        return Err(Trouble::Other(
-            "another program changed the database while it was copied, so it was left as it is: is another Workroom running on the same data folder?".into(),
-        ));
+        return Err(Trouble::Meanwhile);
     }
     bring_up(&tx, steps)?;
     #[cfg(debug_assertions)]
@@ -394,6 +394,19 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
 
 /// Columns that came after the first build. A database made by an earlier build gets them added.
 fn missing_columns(tx: &Connection) -> Result<(), String> {
+    // What `crate::track` keeps; made after the columns of `meter` are there. `agent_versions` is ordered by its id:
+    // the live ones count up from 1, and what the record tells of the time before lies below 0. A mark's id is that of
+    // the event it was read from; below 0 it is a task with turns from before the meter.
+    const TRACK: &str = "
+CREATE TABLE IF NOT EXISTS agent_versions (id INTEGER PRIMARY KEY, org TEXT NOT NULL, agent TEXT NOT NULL,
+  life INTEGER NOT NULL, how TEXT NOT NULL, said TEXT NOT NULL, name TEXT NOT NULL, ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS agent_versions_of ON agent_versions (org, agent, id);
+CREATE TABLE IF NOT EXISTS work_marks (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, turn_id INTEGER NOT NULL,
+  ts INTEGER NOT NULL, kind TEXT NOT NULL, by TEXT NOT NULL DEFAULT '', step TEXT NOT NULL DEFAULT '',
+  word TEXT NOT NULL DEFAULT '', head TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS work_marks_task ON work_marks (task_id, kind);
+CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
+";
     let mut cols_by_table: std::collections::HashMap<&str, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
     let mut has_col =
@@ -653,6 +666,14 @@ fn missing_columns(tx: &Connection) -> Result<(), String> {
         ),
         // 1 for a turn that never ran: it was to start while Workroom waited to restart (`engine::restart`)
         ("resume_after_limit", "held", "INTEGER NOT NULL DEFAULT 0"),
+        // who took the turn (`crate::track`): its named agent's id, empty for none and null where nobody knows; which
+        // agent of that id, and which version of its file, each 0 when not known; 1 when all of its use was counted
+        ("meter", "agent", "TEXT"),
+        ("meter", "agent_life", "INTEGER NOT NULL DEFAULT 0"),
+        ("meter", "agent_version", "INTEGER NOT NULL DEFAULT 0"),
+        ("meter", "whole", "INTEGER NOT NULL DEFAULT 0"),
+        // the version of its named agent's file the task runs with, by its id in `agent_versions`; empty is not known
+        ("tasks", "agent_file", "TEXT NOT NULL DEFAULT ''"),
     ] {
         if !has_col(tx, table, column)? {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
@@ -661,6 +682,7 @@ fn missing_columns(tx: &Connection) -> Result<(), String> {
     }
     tx.execute_batch("CREATE INDEX IF NOT EXISTS tasks_parent ON tasks (parent_id);")
         .map_err(err)?;
+    tx.execute_batch(TRACK).map_err(err)?;
     retired_states(tx)?;
     workflows(tx)
 }

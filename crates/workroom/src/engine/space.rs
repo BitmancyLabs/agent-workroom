@@ -119,7 +119,7 @@ type Disk = (Option<u64>, Option<u64>);
 fn disk(dir: &Path) -> Disk {
     (
         std::fs::metadata(dir).ok().map(|m| m.dev()),
-        crate::doctor::free_bytes(dir),
+        crate::disk::free_bytes(dir),
     )
 }
 

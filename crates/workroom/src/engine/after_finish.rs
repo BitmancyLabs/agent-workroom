@@ -211,8 +211,7 @@ impl Engine {
         again: bool,
     ) -> Result<PathBuf, String> {
         let command = project["after_group"].as_str().unwrap_or("").trim();
-        let dir = Path::new(project["path"].as_str().unwrap_or(""));
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let (dir, base) = (Path::new(project.folder()), project.base_branch());
         let tip = worktree::head_of(dir, base).unwrap_or_default();
         self.after_finish_launch(&For::Group(tasks), command, project, &tip, again)
     }
@@ -368,7 +367,7 @@ impl Engine {
         }
         let project_id = project["id"].as_i64().unwrap_or(0);
         let group = matches!(of, For::Group(_));
-        let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let dir = PathBuf::from(project.folder());
         let started = now();
         // A folder of its own for each run, also for two in the same second (a run again right after one that failed
         // at once): a second run in the first's folder would find its ending there and never say its own.
@@ -426,10 +425,7 @@ impl Engine {
                     }
                 };
                 vars.extend([
-                    (
-                        "WORKROOM_BASE",
-                        project["base_branch"].as_str().unwrap_or("").to_string(),
-                    ),
+                    ("WORKROOM_BASE", project.base_branch().to_string()),
                     ("WORKROOM_MERGE_COMMIT", merged.to_string()),
                     ("WORKROOM_PROJECT", dir.to_string_lossy().into_owned()),
                     ("WORKROOM_AFTER_FINISH", line),

@@ -116,8 +116,8 @@ impl Engine {
         if project.is_chats() || project.is_kept() {
             return;
         }
-        let dir = project.path.clone();
-        let base = project.base_branch.clone();
+        let dir = project.folder().to_string();
+        let base = project.base_branch().to_string();
         if dir.is_empty() || base.is_empty() {
             return;
         }
@@ -192,8 +192,8 @@ impl Engine {
         if !by_itself || project["kind"] == chats::CHATS || super::kept::is_kept(project) {
             return None;
         }
-        let dir = project["path"].as_str().unwrap_or("");
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let dir = project.folder();
+        let base = project.base_branch();
         if dir.is_empty() || base.is_empty() {
             return None;
         }
@@ -340,8 +340,8 @@ impl Engine {
         if task_id > 0 && self.task(task_id)?.project_id != project_id {
             return Err(no(400, "that task is not in this project"));
         }
-        let dir = project.path.as_str();
-        let base = project.base_branch.as_str();
+        let dir = project.folder();
+        let base = project.base_branch();
         let repo = Path::new(dir);
         let up = worktree::upstream_of(repo, base).ok_or_else(|| {
             no(

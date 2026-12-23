@@ -25,12 +25,19 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
   Every part of the command counts, not only its last: one that may fail is written `PART || true`.
 - A task gets its copy at its agent's first test run, and the conversation says so. The copy is the task's own: nothing
   done to it reaches the kept build or another task.
+- A task can start from the build of the version it began from, but often not from the next one: that saw files the task
+  does not have. So before a new build takes the place of the last, each task at work that has made no test run yet, and
+  that the new one does not fit, is given the last one. At work means that its agent works, waits in line, or stopped less
+  than an hour ago.
+- Whether a build fits a task is looked at before anything is copied. Where it does not, the conversation says why, and
+  the first test run builds everything.
 - **The project's check never uses any of it.** It starts from the commit, as before.
 
 ## What it takes
 
 Disk space: one build for each project that has the command (two while the next is made) with the files of the commit it
-was made from, and a copy for each open task whose agent runs tests, which is what such a task kept before as well. The
+was made from, and a copy for each open task whose agent runs tests, which is what such a task kept before as well (a task
+at work may get it before its first test run, as said above). The
 build goes when you take the command away, and is made from nothing when you set it again; a task's copy goes when the
 task is finished or discarded. With too little room on the disk no build is made and no copy is
 taken; the settings, or the task's conversation, say so, and the tests build what they need themselves.
@@ -51,7 +58,8 @@ build, and the task goes on from that. The same holds for the next ready-made bu
 
 - a link is new, or leads elsewhere than it did when the build was made (one inside a folder of installed packages that
   stays in there is fine);
-- a file that the build saw is gone, or was never there because the task began before it came;
+- a file that the build saw is gone, or was never there because the task began before it came and was not at work when
+  that build was made;
 - a makefile is new or has changed, also one that the ignore rules leave out, as `make` does not look at its own file;
 - the task's own copy has something the ignore rules leave out that is older than the task and is no installed package; or
   a folder of the same name as one in the build that lacks something the build's has;

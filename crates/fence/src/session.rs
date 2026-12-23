@@ -87,6 +87,9 @@ pub struct Start {
     pub socat_bridge: bool,
     /// With the bridge, its second port too (`bwrap::SANDBOX_WORKROOM_URL`), for Workroom's own tools.
     pub workroom_port: bool,
+    /// With the bridge, tell the proxy which processes it is before the program begins (`bwrap::Spec::say_bridge`):
+    /// for a proxy that gives tunnels to the program itself alone (`proxy::Proxy::start_checked`).
+    pub say_bridge: bool,
     /// The fenced program may make sandboxes of its own (`bwrap::Spec::nested`): only for a project's check that
     /// the person allowed it.
     pub nested: bool,
@@ -134,6 +137,7 @@ impl Start {
             relay: false,
             socat_bridge: false,
             workroom_port: false,
+            say_bridge: false,
             nested: false,
             claude_commands: false,
             ro_binds: Vec::new(),
@@ -301,6 +305,9 @@ impl Session {
                 if start.socat_bridge && !start.relay {
                     return refused("the bridge needs a relay");
                 }
+                if start.say_bridge && !start.socat_bridge {
+                    return refused("saying who the bridge is needs the bridge");
+                }
                 if start.workroom_port && !start.socat_bridge {
                     return refused("the bridge's second port needs the bridge");
                 }
@@ -386,6 +393,7 @@ impl Session {
             env: start.env,
             socat_bridge: start.socat_bridge,
             workroom_port: start.workroom_port,
+            say_bridge: start.say_bridge,
             nested: start.nested,
             claude_commands: start.claude_commands,
             scope: start.scope,

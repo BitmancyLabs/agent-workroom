@@ -722,8 +722,8 @@ impl Engine {
         seen: &str,
         files: &[String],
     ) -> String {
-        let repo = Path::new(project["path"].as_str().unwrap_or(""));
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let repo = Path::new(project.folder());
+        let base = project.base_branch();
         let tip = worktree::head_of(repo, base).unwrap_or_default();
         let m = self.meeting(repo, task, project, seen, &tip);
         let named: Vec<(String, Who)> = files
@@ -1381,8 +1381,8 @@ impl Engine {
     ) -> Refusal {
         match why {
             worktree::KeepRefused::BothChanged(files) => {
-                let folder = Path::new(project["path"].as_str().unwrap_or(""));
-                let base = project["base_branch"].as_str().unwrap_or("");
+                let folder = Path::new(project.folder());
+                let base = project.base_branch();
                 let tip = worktree::head_of(folder, base).unwrap_or_default();
                 let m = self.meeting(folder, task, project, seen, &tip);
                 let two: Vec<TwoVersions> =
@@ -1443,8 +1443,8 @@ impl Engine {
         seen: &str,
         given: Option<&Value>,
     ) -> R<BTreeMap<String, Choice>> {
-        let folder = Path::new(project["path"].as_str().unwrap_or(""));
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let folder = Path::new(project.folder());
+        let base = project.base_branch();
         let tip = worktree::head_of(folder, base).map_err(|e| no(409, e))?;
         self.choices(&self.meeting(folder, task, project, seen, &tip), given)
     }
@@ -1524,7 +1524,7 @@ impl Engine {
         sha: &str,
         choices: &BTreeMap<String, Choice>,
     ) {
-        let folder = Path::new(project["path"].as_str().unwrap_or(""));
+        let folder = Path::new(project.folder());
         let Some(before) = worktree::parent(folder, sha).filter(|_| !choices.is_empty()) else {
             return;
         };
@@ -1706,7 +1706,7 @@ impl Engine {
             serde_json::from_str(event["data"].as_str().unwrap_or("")).unwrap_or(Value::Null);
         let v =
             Version::kept_as(data["get"][n]["object"].as_str().unwrap_or("")).ok_or_else(gone)?;
-        let repo = Path::new(project["path"].as_str().unwrap_or(""));
+        let repo = Path::new(project.folder());
         let (bytes, cut) = worktree::read(repo, &v, MAX_GIVEN)
             .map_err(|_| no(410, "this version is no longer in the project's history"))?;
         if cut {

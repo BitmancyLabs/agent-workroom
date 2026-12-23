@@ -58,13 +58,13 @@ pub(super) fn too_big(why: &str) -> bool {
 /// The bytes free on the disk of Workroom's data; none when that cannot be read. A flow check can say how much it is
 /// (`WORKROOM_TEST_FREE_BYTES`, `test_hooks.rs`).
 pub(super) fn free_now(home: &Path) -> Option<u64> {
-    number(test_hook!("WORKROOM_TEST_FREE_BYTES")).or_else(|| crate::doctor::free_bytes(home))
+    number(test_hook!("WORKROOM_TEST_FREE_BYTES")).or_else(|| crate::disk::free_bytes(home))
 }
 
 /// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it
 /// again? One whose free space cannot be read counts as short.
 pub(super) fn disk_short(home: &Path, bytes: u64) -> bool {
-    free_now(home).is_none_or(|free| free < crate::doctor::LOW_SPACE.saturating_add(bytes))
+    free_now(home).is_none_or(|free| free < crate::disk::LOW_SPACE.saturating_add(bytes))
 }
 
 /// How much of a copy's limits something takes.
@@ -710,7 +710,7 @@ impl Engine {
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .unwrap_or(Value::Null);
-        let folder = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let folder = PathBuf::from(project.folder());
         let limits = limits();
         let tree = Tree {
             worktree,
@@ -745,7 +745,7 @@ impl Engine {
         let enough = !offered.is_empty() && without.share(&limits) <= 1.0;
 
         let kept = kept::is_kept(&project);
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let base = project.base_branch();
         let new = task["state"] == TaskState::New;
         let again = if new {
             "press “Start the agent” again"

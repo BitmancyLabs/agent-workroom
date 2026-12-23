@@ -6,7 +6,7 @@ export const PROJECT_PARTS: [id: string, name: string, what: string, more: strin
   ["new-tasks", "New tasks", "Which agent and model new tasks start with", "account login default runs as"],
   ["coordinator", "Coordinator", "An agent that turns what you say into tasks", "lead manager wakes"],
   ["rules", "What agents may do", "Changing files, running commands, other tools", "permissions"],
-  ["network", "Internet", "The places agents may reach", "network sites websites"],
+  ["network", "Internet", "The places agents may reach, and which of them their commands may", "network sites websites commands"],
   ["agent", "Tools and folders", "Tool folders and more read-only folders", ""],
   ["setup", "Setup before the agent starts", "A command run in each task's copy first", "install prepare"],
   ["packages", "Python packages", "Download what the project lists, once, for agents and checks", "pip requirements wheels"],

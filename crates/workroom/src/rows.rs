@@ -8,27 +8,32 @@
 
 use rusqlite::Row;
 
+use crate::project_folder::WorksIn;
 use crate::task_state::TaskState;
 
-/// A struct with one field per column, each read by its own name, and the list of those names.
+/// A struct with one field per column, each read by its own name, and the list of those names. The columns `asked for`
+/// are fields only this file reads: others ask a method.
 macro_rules! row_struct {
-    ($(#[$meta:meta])* $name:ident { $($(#[$field_meta:meta])* $field:ident: $ty:ty,)* }) => {
+    ($(#[$meta:meta])* $name:ident { $($(#[$field_meta:meta])* $field:ident: $ty:ty,)* }
+     $(asked for { $($own:ident: $own_ty:ty,)* })?) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq)]
         pub struct $name {
             $($(#[$field_meta])* pub $field: $ty,)*
+            $($($own: $own_ty,)*)?
         }
 
         impl $name {
             /// The columns read, by name, in the order of the fields.
             #[allow(dead_code)]
-            pub const COLUMNS: &'static [&'static str] = &[$(stringify!($field)),*];
+            pub const COLUMNS: &'static [&'static str] = &[$(stringify!($field),)* $($(stringify!($own),)*)?];
 
             /// Read a row that has every column of [`Self::COLUMNS`]. A column it lacks, or one of another type, is
             /// an error, never a default.
             pub fn from_row(row: &Row) -> rusqlite::Result<$name> {
                 Ok($name {
                     $($field: row.get(stringify!($field))?,)*
+                    $($($own: row.get(stringify!($own))?,)*)?
                 })
             }
         }
@@ -83,18 +88,18 @@ row_struct! {
         lead_of: i64,
         archived_ts: i64,
         step_ts: i64,
+        agent_file: String,
     }
 }
 
 row_struct! {
     /// A row of `projects`: a folder of the person's that tasks work on, with what the person set for it. What each
-    /// column holds is said where it is added (`db::missing_columns`); an empty text is "none set" in all of them.
+    /// column holds is said where it is added (`db::missing_columns`); an empty text is "none set" in all of them. Its
+    /// folder is not read as fields: it is asked for (`project_folder::WorksIn`).
     #[allow(dead_code)]
     Project {
         id: i64,
         name: String,
-        path: String,
-        base_branch: String,
         created_ts: i64,
         check_command: String,
         check_carry: String,
@@ -123,12 +128,16 @@ row_struct! {
         lead_may: String,
         lead_seen: String,
         kind: String,
-        history: String,
         lead_on: i64,
         lead_task: i64,
         lead_wakes: i64,
         paused_ts: i64,
         archived_ts: i64,
+    }
+    asked for {
+        path: String,
+        base_branch: String,
+        history: String,
     }
 }
 
@@ -140,10 +149,19 @@ impl Project {
     pub fn is_chats(&self) -> bool {
         self.kind == CHATS
     }
+}
 
-    /// A plain folder whose history Workroom keeps itself (`engine/kept.rs`), not a git repository of the person's.
-    pub fn is_kept(&self) -> bool {
-        !self.history.is_empty()
+impl WorksIn for Project {
+    fn folder(&self) -> &str {
+        &self.path
+    }
+
+    fn base_branch(&self) -> &str {
+        &self.base_branch
+    }
+
+    fn history(&self) -> &str {
+        &self.history
     }
 }
 
@@ -304,7 +322,7 @@ mod tests {
         };
         let own = project("site", "", "");
         assert!(!own.is_chats() && !own.is_kept());
-        assert_eq!((own.path.as_str(), own.lead_wakes), ("/tmp/site", 24));
+        assert_eq!((own.folder(), own.lead_wakes), ("/tmp/site", 24));
         assert!(project("chats", CHATS, "").is_chats());
         assert!(project("notes", "", "/data/history/notes.git").is_kept());
     }

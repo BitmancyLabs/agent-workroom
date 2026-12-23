@@ -33,12 +33,13 @@ pub use crate::clock::now;
 use crate::db;
 use crate::folders::PROJECT_NOTE_FILES;
 use crate::page_reads::{self, Reads};
+use crate::project_folder::{self, WorksIn};
 use crate::record_entry::to_ledger;
 use crate::recorder::{Entry, Recorder, Waits};
 use crate::rows;
 use crate::task_state::TaskState;
 pub use crate::words::{clip, clip_ends};
-use agent::entry::{self, AgentEntry};
+use agent::entry::{self, AgentEntry, ToldNetwork};
 use agent::guards::{has_token, names_sign_in, redact, say_where, tokens_in_file};
 use agent::kinds::{AgentKind, Protocol};
 use agent::rules::{self, Decision};
@@ -83,6 +84,7 @@ mod instructions;
 mod intake;
 mod kept;
 mod lapses;
+mod launchers;
 mod lead_choices;
 mod leads;
 mod levels;
@@ -102,6 +104,7 @@ mod office;
 mod org_examples;
 mod org_files;
 mod orgs;
+mod own_lists;
 mod packages;
 mod parts;
 mod per_turn;
@@ -143,6 +146,7 @@ mod task_facts;
 use task_agent::*;
 mod tasks;
 mod tidy;
+pub mod track;
 mod turn;
 mod turn_line;
 mod update_waits;
@@ -221,19 +225,39 @@ pub(in crate::engine) fn for_folder(note: &str, kept: bool) -> String {
 /// Where the notes above say what the sandbox's network reaches: [`network_note`] of the agent's own list.
 const NETWORK_MARK: &str = "{network}";
 
-/// What the agent is told of the network, from the very list its sandbox is given (`AgentEntry::told_reaches`): a
+/// What the agent is told of the network, from the very list its sandbox is given (`AgentEntry::told_network`): a
 /// sentence that said "closed except for your model" while the list held GitHub made an agent tell the person it
 /// could not reach what it could.
-pub(in crate::engine) fn network_note(reaches: &[String]) -> String {
-    if reaches.is_empty() {
-        "The network is closed: no place outside the sandbox can be reached, by you or by a command you run.".to_string()
-    } else {
-        format!(
-            "The network is closed except for these places, which you can reach: {}. Nothing else can be reached; \
-             a place on this list can be, so try it before you say it cannot.",
-            reaches.join(", ")
-        )
+pub(in crate::engine) fn network_note(told: &ToldNetwork) -> String {
+    if told.reaches.is_empty() {
+        return "The network is closed: no place outside the sandbox can be reached, by you or by a command you run."
+            .to_string();
     }
+    let mut note = format!(
+        "The network is closed except for these places, which you can reach: {}. Nothing else can be reached; \
+         a place on this list can be, so try it before you say it cannot.",
+        told.reaches.join(", ")
+    );
+    if !told.alone.is_empty() {
+        let opened = told.opened.join(", ");
+        note.push_str(" That is for you yourself, the program Workroom started: ");
+        note.push_str(&match (told.opened.is_empty(), told.commands_closed) {
+            (true, _) => {
+                "a command you run, or a tool that is a program, reaches none of them".to_string()
+            }
+            (false, false) => {
+                format!("a command you run, or a tool that is a program, reaches only {opened}")
+            }
+            (false, true) => format!(
+                "a command you run reaches none of them, and a tool that is a program only {opened}"
+            ),
+        });
+        note.push_str(
+            ", and is refused elsewhere. When the work needs such a program to reach a place, say so to the person: \
+             the setting agent.commands_egress opens one to them.",
+        );
+    }
+    note
 }
 
 /// Where [`AUTHOR_NOTE_ACP`] says how the agent gets a decision from the person.
@@ -256,10 +280,10 @@ pub(in crate::engine) fn with_decide(note: &str, asks: bool) -> String {
 /// with (`web.rs`): the network is closed to its commands all the same.
 pub(in crate::engine) fn with_network(
     note: &str,
-    reaches: &[String],
+    told: &ToldNetwork,
     web: Option<&web::WebTools>,
 ) -> String {
-    let mut network = network_note(reaches);
+    let mut network = network_note(told);
     if let Some(web) = web {
         network.push(' ');
         network.push_str(&web.note());
@@ -642,6 +666,8 @@ enum Pending {
 pub struct Live {
     fence: Mutex<Session>,
     egress: Option<Proxy>,
+    /// The agent program it was made for, for what is said when that is only a launcher (`launchers.rs`).
+    started: launchers::Started,
     turn: Mutex<Option<TurnHandle>>,
     /// A person asked to stop the turn that is running or starting. The turn's thread reads it around the start
     /// of the program, so a stop that comes before the program exists still ends it.
@@ -669,6 +695,9 @@ pub struct Live {
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
     /// since is made anew before the next turn.
     handed_from: Mutex<String>,
+    /// The next turn gets a new sandbox: this one's work copy holds a file a turn was refused for (`own_lists.rs`),
+    /// which the person puts right in the task's worktree.
+    remake: AtomicBool,
     /// The program kept ready after the last turn, held still (`warm.rs`); none when programs are not kept.
     warm: Mutex<Option<warm::Kept>>,
     /// The project's setup ran on this sandbox's work copy and ended with 0, or the project has none (`setup.rs`):
@@ -847,7 +876,7 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `restarting`, `tidied`, the one in `disk_room`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `restarting`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -1023,20 +1052,15 @@ impl Engine {
         // and the settings say why. The start is not refused for it: no project is taken out of the database, so
         // a Workroom that knew such a project before the rule would not start again, and the account could not be
         // changed from the page.
-        let projects: Vec<PathBuf> = db::rows(&conn, "SELECT path FROM projects", [])?
+        let in_database = project_folder::all(&conn)?;
+        let projects: Vec<PathBuf> = in_database
             .iter()
-            .filter_map(|r| r["path"].as_str().map(PathBuf::from))
+            .map(|p| PathBuf::from(p.folder()))
             .collect();
         // The plain folders whose history Workroom keeps: from here on, every git call on one of them uses its
         // repository in the data folder (`engine/kept.rs`).
-        for r in db::rows(
-            &conn,
-            "SELECT path, history FROM projects WHERE history != ''",
-            [],
-        )? {
-            if let (Some(path), Some(git_dir)) = (r["path"].as_str(), r["history"].as_str()) {
-                worktree::keep_history(Path::new(path), Path::new(git_dir));
-            }
+        for p in in_database.iter().filter(|p| p.is_kept()) {
+            worktree::keep_history(Path::new(p.folder()), Path::new(p.history()));
         }
         let mut agents_now = cfg.agents.clone();
         let login_problem = crate::settings::without_logins_in(&mut agents_now, &projects);
@@ -1133,6 +1157,7 @@ impl Engine {
         // Before anything else can happen to a task whose work was going into its project.
         engine.finish_after_restart();
         engine.drop_cut_making();
+        engine.start_track();
         // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
         engine.settle_programs(None);
         engine.flow_recover(None);
@@ -1186,10 +1211,15 @@ impl Engine {
     }
 
     fn row(&self, table: &str, id: i64) -> R<Value> {
+        let from = if table == "projects" {
+            project_folder::ROWS
+        } else {
+            table
+        };
         self.db(|c| {
             db::one(
                 c,
-                &format!("SELECT * FROM {table} WHERE id = ?1"),
+                &format!("SELECT * FROM {from} WHERE id = ?1"),
                 params![id],
             )
         })?
@@ -1214,7 +1244,7 @@ impl Engine {
         self.db(|c| {
             db::typed_one(
                 c,
-                "SELECT * FROM projects WHERE id = ?1",
+                &format!("SELECT * FROM {} WHERE id = ?1", project_folder::ROWS),
                 params![id],
                 rows::Project::from_row,
             )

@@ -25,11 +25,13 @@ use std::time::{Duration, Instant};
 
 use fence::session::SYSTEMCTL;
 
-use crate::doctor::{self, Status};
+use crate::checks::{render, Status};
+use crate::doctor;
 use crate::installed::{
     linger_lines, lingers, manager_answers, name_flag, on_path, state_of, summary, unit_file,
     user_name,
 };
+use crate::machine_checks::commands_problem;
 use crate::settings::{self, Settings};
 use crate::task_cli::client::Client;
 
@@ -427,8 +429,8 @@ fn install(w: &Words) -> Result<bool, String> {
         checks.retain(|c| c.name != "port");
     }
     // Told, and no reason to stop: Workroom starts where Claude Code's commands cannot run, and other agents work there.
-    let commands = doctor::commands_problem(&checks).cloned();
-    eprint!("{}", doctor::render(commands.as_slice()));
+    let commands = commands_problem(&checks).cloned();
+    eprint!("{}", render(commands.as_slice()));
     let blocking: Vec<_> = checks
         .iter()
         .filter(|c| commands.as_ref().is_none_or(|told| c.name != told.name))
@@ -436,7 +438,7 @@ fn install(w: &Words) -> Result<bool, String> {
         .cloned()
         .collect();
     if !blocking.is_empty() {
-        eprint!("{}", doctor::render(&blocking));
+        eprint!("{}", render(&blocking));
         return Err(
             "not installed: the service would not start. Fix the above and run this again".into(),
         );
@@ -543,7 +545,7 @@ fn status(w: &Words) -> Result<bool, String> {
         );
         return Ok(false);
     };
-    print!("{}", doctor::render(std::slice::from_ref(&check)));
+    print!("{}", render(std::slice::from_ref(&check)));
     if let Ok(settings) = Settings::load() {
         if let Ok((at, port)) = page_place(&settings) {
             match health(at, port) {

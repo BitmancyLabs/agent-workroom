@@ -714,10 +714,10 @@ impl Engine {
         // The agent's own runs (`run_check`, no check copy of their own): what an earlier run built is put back (see
         // `built_in` and `built_out`), so a run where nothing to build changed does not build it all again. The folder
         // is made before the run, and never after it: once a task's copies are dropped, nothing makes it again.
+        // A run that uses none of it makes it too: the task has made its first run (`ready.rs`, `no_run_yet`).
         let mut keep = match &mut keeps {
-            Keeps::Folder(kept) if !waits => {
-                Some(&mut **kept).filter(|k| crate::fsutil::private_dir(&k.folder).is_ok())
-            }
+            Keeps::Folder(kept) => Some(&mut **kept)
+                .filter(|k| crate::fsutil::private_dir(&k.folder).is_ok() && !waits),
             _ => None,
         };
         let mut handed: Option<Vec<std::ffi::OsString>> = None;
@@ -729,22 +729,8 @@ impl Engine {
             )),
             Ok(_) => {
                 if let Some(keep) = &mut keep {
-                    self.start_from_ready(keep);
                     let names = top_names(fence.work_copy());
-                    if keep.same_place() {
-                        // A commit's files are all its own.
-                        let ignored = if keep.of_a_commit() {
-                            Ok(Vec::new())
-                        } else {
-                            let work = fence.work_copy();
-                            if keep.all_ignored(|name| worktree::ignores_in(repo, work, name)) {
-                                worktree::ignored_in(repo, work)
-                            } else {
-                                Err("the task keeps what was built among its own files".into())
-                            }
-                        };
-                        keep.settle(fence.work_copy(), copy, ignored.ok());
-                    }
+                    self.settle_kept(keep, fence.work_copy(), copy, repo);
                     built_in(&keep.folder, fence.work_copy(), &names);
                     handed = Some(names);
                 }

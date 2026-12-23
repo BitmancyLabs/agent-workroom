@@ -405,6 +405,8 @@ impl Engine {
             let rest = self.resting(row["id"].as_str().unwrap_or(""));
             row["resting_until"] = json!(rest.as_ref().map(|r| r.0));
             row["resting_kind"] = json!(rest.map(|r| r.1));
+            // Its program only starts another one, which could not connect (`launchers.rs`); null when it does not.
+            row["launcher"] = json!(self.launcher_of(row["id"].as_str().unwrap_or("")));
         }
         Ok(json!({
             "accounts": out,
@@ -904,9 +906,9 @@ impl Engine {
 
 /// Every project's folder.
 pub(super) fn project_paths(c: &Connection) -> Result<Vec<PathBuf>, String> {
-    Ok(db::rows(c, "SELECT path FROM projects", [])?
+    Ok(project_folder::all(c)?
         .iter()
-        .filter_map(|r| r["path"].as_str().map(PathBuf::from))
+        .map(|p| PathBuf::from(p.folder()))
         .collect())
 }
 

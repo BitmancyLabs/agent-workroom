@@ -350,32 +350,24 @@ impl Engine {
     /// Whether some project of the organization carries the word (one, or more than one).
     fn carried_in(&self, org: &str, word: &str) -> bool {
         let agents = self.agents();
-        self.db(|c| db::rows(c, "SELECT * FROM projects ORDER BY id", []))
+        self.db(project_folder::all)
             .unwrap_or_default()
             .iter()
             .any(|p| {
                 p["kind"] != chats::CHATS
-                    && agents
-                        .intakes
-                        .get(p["path"].as_str().unwrap_or(""))
-                        .is_some_and(|w| w == word)
+                    && agents.intakes.get(p.folder()).is_some_and(|w| w == word)
                     && self.org_of_project(p) == org
             })
     }
 
     fn project_for(&self, org: &str, word: &str) -> Result<Value, String> {
         let agents = self.agents();
-        let rows = self
-            .db(|c| db::rows(c, "SELECT * FROM projects ORDER BY id", []))
-            .map_err(|r| r.text)?;
+        let rows = self.db(project_folder::all).map_err(|r| r.text)?;
         let mut carrying: Vec<Value> = rows
             .into_iter()
             .filter(|p| {
                 p["kind"] != chats::CHATS
-                    && agents
-                        .intakes
-                        .get(p["path"].as_str().unwrap_or(""))
-                        .is_some_and(|w| w == word)
+                    && agents.intakes.get(p.folder()).is_some_and(|w| w == word)
                     && self.org_of_project(p) == org
             })
             .collect();
@@ -587,13 +579,7 @@ impl Engine {
     /// workflow. Gives the project.
     fn hook_project(&self, hook: &HookText) -> Result<Value, String> {
         let project = self
-            .db(|c| {
-                db::one(
-                    c,
-                    "SELECT * FROM projects WHERE path = ?1",
-                    params![hook.project],
-                )
-            })
+            .db(|c| project_folder::at(c, &hook.project))
             .map_err(|r| r.text)?
             .filter(|p| p["kind"] != chats::CHATS)
             .ok_or_else(|| format!("{} is not a project of this Workroom", hook.project))?;
@@ -671,7 +657,7 @@ impl Engine {
             if project["kind"] == chats::CHATS {
                 return Err(no(400, "a hook makes its items in a project of yours"));
             }
-            hook.project = project["path"].as_str().unwrap_or("").to_string();
+            hook.project = project.folder().to_string();
             // The organization it is made for is its project's now. A project put in another one later stops
             // the hook until the person has looked at it again.
             hook.org = self.org_of_project(&project);
