@@ -40,13 +40,14 @@ impl Both {
         fetch_upstream(&self.here, &self.up, WAIT).unwrap();
     }
 
-    /// What it answers, and that asking changed nothing of the project: not a file, a branch or the index.
+    /// What it answers, and that asking changed nothing of the project: not a file, a branch, the index or an object.
     fn asked(&self) -> Online {
         let state = || {
             let refs = git(&self.here, &["for-each-ref"]).unwrap();
             let status = git(&self.here, &["status", "--porcelain"]).unwrap();
             let index = std::fs::read(self.here.join(".git/index")).unwrap();
-            (refs, status, index)
+            let objects = git(&self.here, &["count-objects"]).unwrap();
+            (refs, status, index, objects)
         };
         let before = state();
         let said = online_brings(&self.here, "main", &self.up).unwrap();
@@ -158,6 +159,57 @@ fn the_same_lines_changed_in_two_ways_are_something_new_without_a_number() {
     assert_eq!(p.asked(), Online::Something);
 }
 
+/// Other lines of the same file: what is here of it already is told apart from what is not.
+#[test]
+fn a_file_that_both_changed_is_compared_line_by_line() {
+    let p = Both::new("online-lines");
+    let text = |first: &str, last: &str| format!("{first}\n\n\n\n\n\n\n\n{last}\n");
+    p.online(&[("list.txt", &text("a", "z"))]);
+    fast_forward(&p.here, "main", &p.up).unwrap();
+    p.here(&[("list.txt", &text("A", "z"))]);
+    p.here(&[("list.txt", &text("A", "Z"))]);
+    p.online(&[("list.txt", &text("A", "z"))]);
+    assert_eq!(p.asked(), Online::Nothing);
+    p.online(&[("list.txt", &text("A", "zz"))]);
+    assert_eq!(p.asked(), Online::Something);
+    p.online(&[("list.txt", &text("A", "Z"))]);
+    assert_eq!(p.asked(), Online::Nothing);
+}
+
+/// Two requests that change one file, joined online: the merge has a text neither side has, and nothing of its own.
+#[test]
+fn a_file_that_two_requests_changed_is_joined_online_without_a_change_of_its_own() {
+    let p = Both::new("online-joined");
+    let text = |a: &str, b: &str| format!("{a}\n\n\n\n\n\n\n\n{b}\n");
+    p.online(&[("list.txt", &text("a", "z"))]);
+    fast_forward(&p.here, "main", &p.up).unwrap();
+    p.here(&[("list.txt", &text("A", "z"))]);
+    p.here(&[("list.txt", &text("A", "Z"))]);
+    p.here(&[("list.txt", &text("A, and more", "Z"))]);
+    git(&p.seed, &["checkout", "-q", "-b", "request"]).unwrap();
+    save(&p.seed, &[("list.txt", &text("a", "Z"))]);
+    git(&p.seed, &["checkout", "-q", "main"]).unwrap();
+    save(&p.seed, &[("list.txt", &text("A", "z"))]);
+    merge_in_seed(&p.seed, "request", "--no-edit");
+    p.push();
+    assert_eq!(p.asked(), Online::Nothing);
+}
+
+/// No line of it can be compared: the same file is the same, another one is told, and a later one here is not missed.
+#[test]
+fn a_picture_is_compared_as_a_whole() {
+    let p = Both::new("online-picture");
+    p.online(&[("logo.png", "\0first")]);
+    fast_forward(&p.here, "main", &p.up).unwrap();
+    p.here(&[("logo.png", "\0second")]);
+    p.online(&[("logo.png", "\0second")]);
+    assert_eq!(p.asked(), Online::Nothing);
+    p.here(&[("logo.png", "\0third")]);
+    assert_eq!(p.asked(), Online::Nothing);
+    p.online(&[("logo.png", "\0another")]);
+    assert_eq!(p.asked(), Online::Something);
+}
+
 #[test]
 fn a_change_made_in_a_merge_itself_is_not_passed_over() {
     let p = Both::new("online-evil");
@@ -168,5 +220,57 @@ fn a_change_made_in_a_merge_itself_is_not_passed_over() {
     git(&p.seed, &["checkout", "-q", "main"]).unwrap();
     merge_in_seed(&p.seed, "side", "--no-commit");
     p.online(&[("only-in-the-merge.txt", "3\n")]);
+    assert_eq!(p.asked(), Online::Something);
+}
+
+#[test]
+fn a_change_taken_back_here_is_missing_also_with_other_work_in_its_place() {
+    let p = Both::new("online-replaced");
+    p.here(&[("a.py", "top\n")]);
+    p.online(&[("a.py", "top\n")]);
+    p.here(&[("a.py", "top\ndef f(): pass\n")]);
+    p.online(&[("a.py", "top\ndef f(): pass\n")]);
+    p.here(&[("a.py", "top\n")]);
+    assert_eq!(p.asked(), Online::Changes(1));
+    p.here(&[("a.py", "top\ndef g(): pass\n")]);
+    assert_eq!(p.asked(), Online::Something);
+}
+
+#[test]
+fn a_change_of_which_half_was_taken_back_in_the_same_file_is_missing() {
+    let p = Both::new("online-half");
+    let text = |a: &str, b: &str| format!("{a}\n1\n2\n3\n4\n5\n6\n7\n8\n9\n{b}\n");
+    p.here(&[("a.txt", &text("x", "y"))]);
+    p.online(&[("a.txt", &text("x", "y"))]);
+    p.here(&[("a.txt", &text("x1", "y1"))]);
+    p.online(&[("a.txt", &text("x1", "y1"))]);
+    p.here(&[("a.txt", &text("x2", "y"))]);
+    assert_eq!(p.asked(), Online::Changes(1));
+}
+
+/// White space counts: in some languages another indent is another program.
+#[test]
+fn a_line_that_differs_only_in_its_indent_is_another_line() {
+    let p = Both::new("online-indent");
+    let start = "for x in y:\n    a()\n";
+    p.here(&[("a.py", start)]);
+    p.online(&[("a.py", start)]);
+    p.here(&[("a.py", &format!("{start}save()\n"))]);
+    p.online(&[("a.py", &format!("{start}    save()\n"))]);
+    assert_eq!(p.asked(), Online::Something);
+}
+
+#[test]
+fn a_file_made_runnable_online_is_something_new() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Both::new("online-runnable");
+    p.here(&[("a.sh", "one\n")]);
+    p.online(&[("a.sh", "one\n")]);
+    p.here(&[("a.sh", "two\n")]);
+    let run = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(p.seed.join("a.sh"), run).unwrap();
+    p.online(&[("a.sh", "two\n")]);
+    assert_eq!(p.asked(), Online::Something);
+    p.here(&[("a.sh", "three\n")]);
     assert_eq!(p.asked(), Online::Something);
 }

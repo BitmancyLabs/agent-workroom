@@ -26,7 +26,7 @@ pub(crate) fn is_ancestor(repo: &Path, a: &str, b: &str) -> Result<bool, String>
 }
 
 /// A commit of Workroom's own, on no branch, with the files of `tree_of` and these parents.
-pub(crate) fn loose_commit(
+fn loose_commit(
     repo: &Path,
     tree_of: &str,
     parents: &[&str],

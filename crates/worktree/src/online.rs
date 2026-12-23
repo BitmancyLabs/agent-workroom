@@ -1,13 +1,17 @@
 //! Whether the remote branch a base follows holds anything the base lacks. Told by the files, not by the commits: work
 //! finished here often comes back from the remote as other commits (a pull request that was squashed, or redone).
 //!
-//! The merges are only tried out, among git's objects (`git merge-tree`): no file, branch or index is touched. Git
-//! before 2.38 (Ubuntu 22.04 has 2.34) cannot do that, which is an error here.
+//! What a merge would do is worked out file by file, from what git has of them: no file, branch or index of the project
+//! is touched, and nothing is written into its repository. Not with `git merge-tree`, which merges only since git 2.38
+//! (Ubuntu 22.04 has 2.34).
 
 use super::*;
+use std::collections::HashMap;
 
-/// The most commits that are looked at one by one, to say how many hold something new.
-const MOST_LOOKED_AT: u64 = 50;
+/// The most commits of the remote branch that are looked at one by one, and the most looks back at how the project stood
+/// before, for all of them together. Past these it cannot be told.
+const MOST_COMMITS: u64 = 50;
+const MOST_LOOKS: u32 = 100;
 
 /// What the remote branch would bring into the base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,75 +24,228 @@ pub enum Online {
     Something,
 }
 
-/// What a merge that was tried out would do to the files of its first side.
+/// The largest file that is compared line by line.
+const LARGEST_FILE: usize = 8 << 20;
+
+/// What taking a change over would do to the files that are here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tried {
+enum Taken {
     /// Not one would change.
     Same,
     /// Some would.
     Differs,
-    /// None would but those that both sides changed on the same lines.
+    /// None would, but both sides changed the same lines, each in its own way.
     Clash,
 }
 
-fn try_merge(repo: &Path, ours: &str, theirs: &str) -> Result<Tried, String> {
-    let (code, out, err) = run(
-        repo,
-        &[
-            "merge-tree",
-            "--write-tree",
-            "--name-only",
-            "--no-messages",
-            "-z",
-            ours,
-            theirs,
-        ],
-    )?;
-    if code != 0 && code != 1 {
-        return Err(format!("git merge-tree failed: {}", err.trim()));
-    }
-    let mut said = out.split('\0').filter(|s| !s.is_empty());
-    let tree = said.next().ok_or("git merge-tree named no files")?;
-    let clash: Vec<&str> = said.collect();
-    let changed = git(
+/// A file as a commit has it: its mode and its blob, all zeros where there is none.
+type Entry = (String, String);
+
+/// The files in which two commits differ, each as it is in the one and in the other.
+fn between(repo: &Path, one: &str, other: &str) -> Result<HashMap<String, (Entry, Entry)>, String> {
+    let raw = git(
         repo,
         &[
             "diff-tree",
             "-r",
+            "--raw",
+            "--no-abbrev",
             "--no-renames",
-            "--name-only",
             "-z",
-            ours,
-            tree,
+            one,
+            other,
         ],
     )?;
-    let clean = changed
-        .split('\0')
-        .filter(|f| !f.is_empty())
-        .all(|f| clash.contains(&f));
-    Ok(match (clean, code) {
-        (false, _) => Tried::Differs,
-        (true, 0) => Tried::Same,
-        (true, _) => Tried::Clash,
-    })
+    let mut parts = raw.split('\0');
+    let mut files = HashMap::new();
+    // ":MODE MODE BLOB BLOB STATUS", then the path.
+    while let (Some(head), Some(path)) = (parts.next(), parts.next()) {
+        let words: Vec<&str> = head.trim_start_matches(':').split(' ').collect();
+        let [mode, new_mode, blob, new_blob, _] = words[..] else {
+            return Err("git diff-tree said something else than files".into());
+        };
+        let entry = |mode: &str, blob: &str| (mode.to_string(), blob.to_string());
+        files.insert(
+            path.to_string(),
+            (entry(mode, blob), entry(new_mode, new_blob)),
+        );
+    }
+    Ok(files)
 }
 
-/// Whether the merge commit `merge` is what git makes of its two sides by itself, so that it holds no change of its own.
+/// A folder only this user can read, for the versions of one file, removed with it.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Scratch, String> {
+        use std::os::unix::fs::DirBuilderExt;
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("workroom-compare-{}-{n}", std::process::id()));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(Scratch(dir))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The bytes of a blob; None where it is larger than [`LARGEST_FILE`].
+fn blob(repo: &Path, id: &str) -> Result<Option<Vec<u8>>, String> {
+    let size = one_line(repo, &["cat-file", "-s", id])?;
+    if size.parse::<usize>().map_or(true, |n| n > LARGEST_FILE) {
+        return Ok(None);
+    }
+    let out = command(repo, &["cat-file", "blob", id])
+        .output()
+        .map_err(|e| format!("git could not be started: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("the blob {id} could not be read"));
+    }
+    Ok(Some(out.stdout))
+}
+
+/// One text that both sides changed, merged line by line.
+struct Merged {
+    ours: Vec<u8>,
+    /// What it becomes. Where both sides changed the same lines, ours stand.
+    text: Vec<u8>,
+    clash: bool,
+}
+
+/// Merge what both sides made of `was`. None where that cannot be done by lines: one side has no such file, it is a
+/// link, no text or too large, or its mode changed.
+fn merged(
+    repo: &Path,
+    was: &Entry,
+    ours: &Entry,
+    theirs: &Entry,
+) -> Result<Option<Merged>, String> {
+    if !was.0.starts_with("100") || was.0 != ours.0 || was.0 != theirs.0 {
+        return Ok(None);
+    }
+    let dir = Scratch::new()?;
+    let mut mine = Vec::new();
+    for (name, (_, id)) in [("was", was), ("theirs", theirs), ("ours", ours)] {
+        let Some(bytes) = blob(repo, id)? else {
+            return Ok(None);
+        };
+        std::fs::write(dir.0.join(name), &bytes).map_err(|e| format!("{name}: {e}"))?;
+        mine = bytes;
+    }
+    let merge = |how: &[&str]| {
+        let args = [&["merge-file", "-p", "-q"], how, &["ours", "was", "theirs"]].concat();
+        command(&dir.0, &args)
+            .output()
+            .map_err(|e| format!("git could not be started: {e}"))
+    };
+    // It ends with the number of places both changed, and past 127 where it could not merge: no text.
+    let out = merge(&[])?;
+    match out.status.code() {
+        Some(0) => Ok(Some(Merged {
+            ours: mine,
+            text: out.stdout,
+            clash: false,
+        })),
+        Some(1..=127) => {
+            let out = merge(&["--ours"])?;
+            Ok((out.status.code() == Some(0)).then_some(Merged {
+                ours: mine,
+                text: out.stdout,
+                clash: true,
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// What the change from `was` to `theirs` would do to the files of `ours`.
+fn take_over(repo: &Path, was: &str, ours: &str, theirs: &str) -> Result<Taken, String> {
+    let change = between(repo, was, theirs)?;
+    let mut apart = between(repo, ours, theirs)?;
+    let mut said = Taken::Same;
+    for (path, (was, theirs)) in change {
+        // Not among those that differ: it is here as it is there.
+        let Some((ours, _)) = apart.remove(&path) else {
+            continue;
+        };
+        if ours == was {
+            return Ok(Taken::Differs);
+        }
+        match merged(repo, &was, &ours, &theirs)? {
+            Some(m) if m.text != m.ours => return Ok(Taken::Differs),
+            Some(m) if !m.clash => {}
+            _ => said = Taken::Clash,
+        }
+    }
+    Ok(said)
+}
+
+/// Whether the merge commit `merge` holds no change of its own: every file is as one of its sides has it, or as git puts
+/// the two together by itself.
 fn by_itself(repo: &Path, merge: &str, sides: &[&str]) -> Result<bool, String> {
     let [ours, theirs] = sides else {
         return Ok(false);
     };
-    let (code, out, _) = run(repo, &["merge-tree", "--write-tree", ours, theirs])?;
-    let tree = one_line(repo, &["rev-parse", &format!("{merge}^{{tree}}")])?;
-    Ok(code == 0 && out.trim() == tree)
+    let forks = git(repo, &["merge-base", "--all", ours, theirs])?;
+    let [fork] = forks.lines().collect::<Vec<_>>()[..] else {
+        return Ok(false);
+    };
+    let (change, mut other) = (between(repo, ours, merge)?, between(repo, theirs, merge)?);
+    let (since, mut there) = (between(repo, fork, ours)?, between(repo, fork, theirs)?);
+    for (path, (_, made)) in change {
+        if other.remove(&path).is_none() {
+            continue;
+        }
+        // Neither side has it so: both changed it.
+        let (Some((was, ours)), Some((_, theirs))) = (since.get(&path), there.remove(&path)) else {
+            return Ok(false);
+        };
+        match merged(repo, was, ours, &theirs)? {
+            Some(m) if !m.clash && blob(repo, &made.1)?.as_ref() == Some(&m.text) => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// Whether a change that clashes with what is here now was here before, as it is there, and gave way only to later work
+/// on the same lines. The project is looked at as it stood after each of its `own` commits, newest first: a time at
+/// which the change was simply missing means that it was taken back. `looks`: how many more may be made.
+fn was_here(
+    repo: &Path,
+    own: &[&str],
+    parent: &str,
+    commit: &str,
+    looks: &mut u32,
+) -> Result<bool, String> {
+    for then in own {
+        if *looks == 0 {
+            return Ok(false);
+        }
+        *looks -= 1;
+        match take_over(repo, parent, then, commit)? {
+            Taken::Same => return Ok(true),
+            Taken::Differs => return Ok(false),
+            Taken::Clash => {}
+        }
+    }
+    Ok(false)
 }
 
 /// What the remote-tracking ref of `up` holds that `base` does not. Fetch first ([`fetch_upstream`]).
 ///
-/// - Where merging it in would change no file, nothing: whatever its commits are called.
-/// - Where both changed the same lines, each of its commits is asked for alone. When the base has the same change among
-///   its own commits, what stands there now is later work of the base's, and the remote's is not missed.
+/// - Where taking it over would change no file, nothing: whatever its commits are called.
+/// - Where both changed the same lines, each of its commits is asked for alone: one that was here just so, before later
+///   work here on those lines ([`was_here`]), is not missed.
 /// - A change that was here and was taken back is not here: it counts as new.
+/// - What cannot be told is [`Online::Something`].
 pub fn online_brings(repo: &Path, base: &str, up: &Upstream) -> Result<Online, String> {
     let ours = head_of(repo, base)?;
     let theirs = up.tracking.as_str();
@@ -99,24 +256,27 @@ pub fn online_brings(repo: &Path, base: &str, up: &Upstream) -> Result<Online, S
     if commits_between(repo, theirs, &ours)? == 0 {
         return Ok(Online::Changes(count));
     }
-    let whole = try_merge(repo, &ours, theirs)?;
-    if whole == Tried::Same {
+    let forks = git(repo, &["merge-base", "--all", &ours, theirs])?;
+    let [fork] = forks.lines().collect::<Vec<_>>()[..] else {
+        return Ok(Online::Something);
+    };
+    let whole = take_over(repo, fork, &ours, theirs)?;
+    if whole == Taken::Same {
         return Ok(Online::Nothing);
     }
-    if count > MOST_LOOKED_AT {
+    if count > MOST_COMMITS {
         return Ok(Online::Something);
     }
-    // The commits whose very change is one of the base's own.
-    let cherry = git(repo, &["cherry", &ours, theirs])?;
-    let taken: Vec<&str> = cherry
-        .lines()
-        .filter_map(|l| l.strip_prefix("- "))
-        .collect();
+    let own = git(
+        repo,
+        &["rev-list", "--first-parent", &format!("{theirs}..{ours}")],
+    )?;
+    let own: Vec<&str> = own.lines().collect();
     let commits = git(
         repo,
         &["rev-list", "--parents", &format!("{ours}..{theirs}")],
     )?;
-    let mut new = 0;
+    let (mut new, mut looks) = (0, MOST_LOOKS);
     for line in commits.lines() {
         let mut line = line.split(' ');
         let commit = line.next().unwrap_or("");
@@ -127,17 +287,15 @@ pub fn online_brings(repo: &Path, base: &str, up: &Upstream) -> Result<Online, S
             }
             return Ok(Online::Something);
         };
-        // The one commit put on the base: the base's files as if they too came from the commit before it.
-        let here = loose_commit(repo, &ours, &[parent], "the base, to compare with")?;
-        match try_merge(repo, &here, commit)? {
-            Tried::Same => {}
-            Tried::Differs => new += 1,
-            Tried::Clash if taken.contains(&commit) => {}
-            Tried::Clash => return Ok(Online::Something),
+        match take_over(repo, parent, &ours, commit)? {
+            Taken::Same => {}
+            Taken::Differs => new += 1,
+            Taken::Clash if was_here(repo, &own, parent, commit, &mut looks)? => {}
+            Taken::Clash => return Ok(Online::Something),
         }
     }
     Ok(match (whole, new) {
-        (Tried::Clash, 0) => Online::Nothing,
+        (Taken::Clash, 0) => Online::Nothing,
         (_, 0) => Online::Something,
         (_, new) => Online::Changes(new),
     })
