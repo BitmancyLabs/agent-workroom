@@ -6,12 +6,16 @@
 //! (Ubuntu 22.04 has 2.34).
 
 use super::*;
+use std::cell::Cell;
 use std::collections::HashMap;
 
 /// The most commits of the remote branch that are looked at one by one, and the most looks back at how the project stood
 /// before, for all of them together. Past these it cannot be told.
 const MOST_COMMITS: u64 = 50;
 const MOST_LOOKS: u32 = 100;
+/// The most files that are merged line by line for one answer: each costs git a few starts. What is not merged any more
+/// counts as one that cannot be.
+const MOST_MERGED: u32 = 100;
 
 /// What the remote branch would bring into the base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,16 +124,21 @@ struct Merged {
 }
 
 /// Merge what both sides made of `was`. None where that cannot be done by lines: one side has no such file, it is a
-/// link, no text or too large, or its mode changed.
+/// link, no text or too large, or its mode changed; or as many as may be were merged (`left`).
 fn merged(
     repo: &Path,
     was: &Entry,
     ours: &Entry,
     theirs: &Entry,
+    left: &Cell<u32>,
 ) -> Result<Option<Merged>, String> {
+    if left.get() == 0 {
+        return Ok(None);
+    }
     if !was.0.starts_with("100") || was.0 != ours.0 || was.0 != theirs.0 {
         return Ok(None);
     }
+    left.set(left.get() - 1);
     let dir = Scratch::new()?;
     let mut mine = Vec::new();
     for (name, (_, id)) in [("was", was), ("theirs", theirs), ("ours", ours)] {
@@ -166,7 +175,13 @@ fn merged(
 }
 
 /// What the change from `was` to `theirs` would do to the files of `ours`.
-fn take_over(repo: &Path, was: &str, ours: &str, theirs: &str) -> Result<Taken, String> {
+fn take_over(
+    repo: &Path,
+    was: &str,
+    ours: &str,
+    theirs: &str,
+    left: &Cell<u32>,
+) -> Result<Taken, String> {
     let change = between(repo, was, theirs)?;
     let mut apart = between(repo, ours, theirs)?;
     let mut said = Taken::Same;
@@ -178,7 +193,7 @@ fn take_over(repo: &Path, was: &str, ours: &str, theirs: &str) -> Result<Taken, 
         if ours == was {
             return Ok(Taken::Differs);
         }
-        match merged(repo, &was, &ours, &theirs)? {
+        match merged(repo, &was, &ours, &theirs, left)? {
             Some(m) if m.text != m.ours => return Ok(Taken::Differs),
             Some(m) if !m.clash => {}
             _ => said = Taken::Clash,
@@ -189,7 +204,7 @@ fn take_over(repo: &Path, was: &str, ours: &str, theirs: &str) -> Result<Taken, 
 
 /// Whether the merge commit `merge` holds no change of its own: every file is as one of its sides has it, or as git puts
 /// the two together by itself.
-fn by_itself(repo: &Path, merge: &str, sides: &[&str]) -> Result<bool, String> {
+fn by_itself(repo: &Path, merge: &str, sides: &[&str], left: &Cell<u32>) -> Result<bool, String> {
     let [ours, theirs] = sides else {
         return Ok(false);
     };
@@ -207,7 +222,7 @@ fn by_itself(repo: &Path, merge: &str, sides: &[&str]) -> Result<bool, String> {
         let (Some((was, ours)), Some((_, theirs))) = (since.get(&path), there.remove(&path)) else {
             return Ok(false);
         };
-        match merged(repo, was, ours, &theirs)? {
+        match merged(repo, was, ours, &theirs, left)? {
             Some(m) if !m.clash && blob(repo, &made.1)?.as_ref() == Some(&m.text) => {}
             _ => return Ok(false),
         }
@@ -224,13 +239,14 @@ fn was_here(
     parent: &str,
     commit: &str,
     looks: &mut u32,
+    left: &Cell<u32>,
 ) -> Result<bool, String> {
     for then in own {
         if *looks == 0 {
             return Ok(false);
         }
         *looks -= 1;
-        match take_over(repo, parent, then, commit)? {
+        match take_over(repo, parent, then, commit, left)? {
             Taken::Same => return Ok(true),
             Taken::Differs => return Ok(false),
             Taken::Clash => {}
@@ -244,7 +260,8 @@ fn was_here(
 /// - Where taking it over would change no file, nothing: whatever its commits are called.
 /// - Where both changed the same lines, each of its commits is asked for alone: one that was here just so, before later
 ///   work here on those lines ([`was_here`]), is not missed.
-/// - A change that was here and was taken back is not here: it counts as new.
+/// - A change that was here and was taken back is not here: it counts as new. One that was here and was later changed, or
+///   partly removed, on the same lines counts as here: nothing in the history tells the two apart.
 /// - What cannot be told is [`Online::Something`].
 pub fn online_brings(repo: &Path, base: &str, up: &Upstream) -> Result<Online, String> {
     let ours = head_of(repo, base)?;
@@ -260,7 +277,8 @@ pub fn online_brings(repo: &Path, base: &str, up: &Upstream) -> Result<Online, S
     let [fork] = forks.lines().collect::<Vec<_>>()[..] else {
         return Ok(Online::Something);
     };
-    let whole = take_over(repo, fork, &ours, theirs)?;
+    let left = Cell::new(MOST_MERGED);
+    let whole = take_over(repo, fork, &ours, theirs, &left)?;
     if whole == Taken::Same {
         return Ok(Online::Nothing);
     }
@@ -282,15 +300,15 @@ pub fn online_brings(repo: &Path, base: &str, up: &Upstream) -> Result<Online, S
         let commit = line.next().unwrap_or("");
         let parents: Vec<&str> = line.collect();
         let [parent] = parents[..] else {
-            if by_itself(repo, commit, &parents)? {
+            if by_itself(repo, commit, &parents, &left)? {
                 continue;
             }
             return Ok(Online::Something);
         };
-        match take_over(repo, parent, &ours, commit)? {
+        match take_over(repo, parent, &ours, commit, &left)? {
             Taken::Same => {}
             Taken::Differs => new += 1,
-            Taken::Clash if was_here(repo, &own, parent, commit, &mut looks)? => {}
+            Taken::Clash if was_here(repo, &own, parent, commit, &mut looks, &left)? => {}
             Taken::Clash => return Ok(Online::Something),
         }
     }

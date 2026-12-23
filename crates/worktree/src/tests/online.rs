@@ -274,3 +274,31 @@ fn a_file_made_runnable_online_is_something_new() {
     p.here(&[("a.sh", "three\n")]);
     assert_eq!(p.asked(), Online::Something);
 }
+
+/// Each file that both sides changed costs git a few starts: past a number of them it is not told any more, and never
+/// taken for nothing.
+#[test]
+fn more_files_than_are_merged_are_something() {
+    for (files, said) in [(20, Online::Nothing), (120, Online::Something)] {
+        let p = Both::new(&format!("online-many-{files}"));
+        // The first line of every file is another one here all along, so each has to be merged to tell.
+        for (online, first, last) in [
+            (false, "a", "b"),
+            (true, "a", "b"),
+            (false, "mine", "b"),
+            (false, "mine", "b2"),
+            (true, "a", "b2"),
+            (false, "mine", "b3"),
+        ] {
+            let text = format!("{first}\n1\n2\n3\n4\n5\n6\n{last}\n");
+            let names: Vec<String> = (0..files).map(|n| format!("{n}.txt")).collect();
+            let all: Vec<(&str, &str)> = names.iter().map(|n| (&n[..], &text[..])).collect();
+            if online {
+                p.online(&all);
+            } else {
+                p.here(&all);
+            }
+        }
+        assert_eq!(p.asked(), said);
+    }
+}
