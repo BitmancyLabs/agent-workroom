@@ -632,6 +632,7 @@ What is refused, in every sandbox:
 | The kernel's key store (`keyctl`, `add_key`, `request_key`) | `keyctl` does not work |
 | New namespaces, mounts, `chroot` | A program cannot make a sandbox or a container, with the two exceptions [below](#claude-codes-sandbox-inside-workrooms) |
 | Rare ones: `bpf`, `userfaultfd`, `kcmp`, `fanotify_init`, `pidfd_getfd`, `process_madvise`, loading kernel modules, sockets of kinds such as `AF_ALG` and `AF_VSOCK` | Hardly anything |
+| SCTP sockets, and attaching a BPF program to a reuseport group | Nothing ordinary; both reach kernel parts nothing here uses (see below) |
 | 32-bit programs, x32 on x86-64 included | See below |
 
 A refused call answers "Operation not permitted" (`EPERM`), as in Docker, so a program can go on another way. `clone3`,
@@ -643,6 +644,15 @@ falls back.
 program is ended at its first call: a shell says "Bad system call" and gives 159 (128 and signal 31), and Workroom says
 in a check's result that the sandbox runs no 32-bit programs. Building one (`gcc -m32`) works; running it does not. Run
 it outside the sandbox, or build it for 64 bits.
+
+**Two kinds of socket are refused by their arguments**, stricter than Docker, because each reaches a part of the kernel
+nothing an agent does needs and where a fault has lately let a program out of its sandbox. An SCTP socket is refused —
+asked for by the protocol number `IPPROTO_SCTP`, or by `SOCK_SEQPACKET` on an internet family, which also makes one,
+through either `socket` or `socketpair` (CVE-2026-64564); a `SOCK_SEQPACKET` socket of any other family, the Unix ones
+ordinary programs use among them, is left alone, and the type's flags (`SOCK_CLOEXEC`, `SOCK_NONBLOCK`) do not hide the
+kind. Attaching a classic-BPF or eBPF program to a reuseport group through `setsockopt` at `SOL_SOCKET`
+(`SO_ATTACH_REUSEPORT_CBPF` or its eBPF twin; CVE-2026-52910, a use-after-free exploited in the wild) is refused; every
+other socket option, `SO_REUSEPORT` among them, which servers use, and every other level, is allowed.
 
 One thing is open here that Docker refuses: a program may switch off the randomising of its own memory addresses
 (`personality`), which `gdb`, `setarch -R` and ThreadSanitizer do. Debuggers work on programs in the same sandbox, from

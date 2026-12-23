@@ -43,6 +43,69 @@ tries("io_uring_setup", 425, 0, 0)
 tries("clone3", 435, 0, 0)
 "#;
 
+/// One line for each try of a socket that reaches a part of the kernel nothing here uses: whether the list refused it
+/// before the kernel saw it ("EPERM"), or it got through to the kernel ("reached", whatever the kernel then said). SCTP,
+/// asked for by its protocol and by SOCK_SEQPACKET on an internet family, and the two reuseport BPF-attach options, are
+/// refused; ordinary sockets and SO_REUSEPORT, which servers use, get through. The fd for setsockopt need not be good:
+/// the list looks at the option, not the socket.
+const SOCKET_TRIES: &str = r#"
+import ctypes, errno, os, platform
+libc = ctypes.CDLL(None, use_errno=True)
+x86 = platform.machine() == "x86_64"
+SOCKET = 41 if x86 else 198
+SOCKETPAIR = 53 if x86 else 199
+SETSOCKOPT = 54 if x86 else 208
+def tries(name, number, *args):
+    pid = os.fork()
+    if pid == 0:
+        done = libc.syscall(number, *args) != -1
+        os._exit(0 if done else ctypes.get_errno())
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    print(name, "EPERM" if code == errno.EPERM else "reached", flush=True)
+fd = libc.socket(2, 1, 0)
+tries("sctp", SOCKET, 2, 1, 132)
+tries("sctp seqpacket", SOCKET, 2, 5, 0)
+tries("sctp socketpair", SOCKETPAIR, 2, 1, 132)
+tries("reuseport cbpf", SETSOCKOPT, fd, 1, 51, 0, 0)
+tries("reuseport ebpf", SETSOCKOPT, fd, 1, 52, 0, 0)
+tries("tcp", SOCKET, 2, 1, 0)
+tries("udp", SOCKET, 2, 2, 0)
+tries("unix seqpacket", SOCKET, 1, 5, 0)
+tries("unix socketpair", SOCKETPAIR, 1, 1, 0)
+tries("reuseport", SETSOCKOPT, fd, 1, 15, 0, 0)
+"#;
+
+const SOCKETS_REFUSED: &str = "sctp EPERM\n\
+                               sctp seqpacket EPERM\n\
+                               sctp socketpair EPERM\n\
+                               reuseport cbpf EPERM\n\
+                               reuseport ebpf EPERM\n\
+                               tcp reached\n\
+                               udp reached\n\
+                               unix seqpacket reached\n\
+                               unix socketpair reached\n\
+                               reuseport reached\n";
+
+#[test]
+fn sctp_and_reuseport_bpf_attach_are_refused_while_ordinary_sockets_are_left_alone() {
+    let place = Place::new("sockets");
+    let mut session = Session::start(start(&place)).expect("a session");
+    let (_, said, err) = run(&mut session, &[PYTHON, "-I", "-c", SOCKET_TRIES]);
+    assert_eq!(said, SOCKETS_REFUSED, "stderr: {err}");
+    // The control: outside the sandbox every try reaches the kernel, so none of the EPERMs above is the kernel's own.
+    if in_a_filter() {
+        cannot_tell("whether the refused sockets reach the kernel outside: these tests run under such a list");
+        return;
+    }
+    let out = Command::new(PYTHON)
+        .args(["-I", "-c", SOCKET_TRIES])
+        .output();
+    let said = String::from_utf8(out.expect("it runs").stdout).expect("text");
+    for line in said.lines() {
+        assert!(line.ends_with("reached"), "outside: {said}");
+    }
+}
+
 /// Say that `what` cannot be told here, past the test runner's capture; in CI that is a failure.
 fn cannot_tell(what: &str) {
     let said = format!("CANNOT TELL {what}");
