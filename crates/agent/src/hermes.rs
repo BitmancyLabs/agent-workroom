@@ -14,10 +14,10 @@
 //!
 //! Hermes keeps its provider sign-ins and keys beside its own settings, in `~/.hermes` (`.env`, `auth.json`). None of
 //! that folder is shown but the install's own folders, and no folder that holds a `.env` or an `auth.json`, at any depth
-//! ([`private_file_in`]), is shown at all. Its home folder in the sandbox (`HERMES_HOME`) is the session's own. What Workroom sets for it (its model
-//! server, and that it asks before an edit and before a command it finds dangerous) is written as Hermes' managed
-//! settings: a folder of Workroom's shown read-only at [`FENCED_MANAGED_DIR`], whose values win over every setting
-//! the agent could write for itself.
+//! (`shown.rs`), is shown at all. Its home folder in the sandbox (`HERMES_HOME`) is the session's own. What Workroom
+//! sets for it (its model server, and that it asks before an edit and before a command it finds dangerous) is written
+//! as Hermes' managed settings: a folder of Workroom's shown read-only at [`FENCED_MANAGED_DIR`], whose values win over
+//! every setting the agent could write for itself.
 
 use std::path::{Path, PathBuf};
 
@@ -35,16 +35,6 @@ const MAX_FACTS: u64 = 1024 * 1024;
 /// package manager builds, and the Pythons it downloads. A folder elsewhere in `~/.hermes` (its settings, sessions,
 /// memories, profiles, keys) is never shown.
 const INSTALL_PLACES: [&str; 3] = ["hermes-agent", "installs", "tools"];
-
-/// Files that hold Hermes' keys and sign-ins. No folder that holds one of them, by that name, anywhere in it, is
-/// shown.
-const PRIVATE_FILES: [&str; 2] = [".env", "auth.json"];
-
-/// How deep, and through how many entries, a folder that would be shown is looked through for [`PRIVATE_FILES`]. A
-/// folder deeper or larger than that is refused: what was not looked at is not shown. A real install (its code, its
-/// environment and its Python) is a few tens of thousands of entries.
-pub const MAX_LOOK_DEPTH: usize = 40;
-pub const MAX_LOOK_ENTRIES: usize = 300_000;
 
 /// A Hermes install, as found from its launcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,137 +299,42 @@ fn base_prefix(env: &Path) -> Result<PathBuf, String> {
     Ok(prefix)
 }
 
-/// Why `folder` may not be shown to the agent, or `None`. `hermes_data` is Hermes' own folder (`~/.hermes`): a
-/// folder in it is shown only in its install places ([`INSTALL_PLACES`]), and never that folder itself or one that
-/// holds it. `private` is every other place the rules on tool folders keep out (`entry/`): the home folder, the
-/// well-known private folders in it, Workroom's data folder, and every sign-in. A folder that holds a `.env` or an
-/// `auth.json`, at any depth, is refused too ([`private_file_in`]).
-pub fn folder_problem(
+/// Why `folder` may not be shown to the agent, or `None`: the rules for every agent's install
+/// ([`crate::shown::folder_problem`]), and one for Hermes' own folder `hermes_data` (`~/.hermes`): a folder in it is
+/// shown only in its install places ([`INSTALL_PLACES`]), and never that folder itself or one that holds it.
+pub(crate) fn folder_problem(
     folder: &Path,
     home: &Path,
     hermes_data: &Path,
     private: &[PathBuf],
 ) -> Option<String> {
-    let named = folder.to_path_buf();
-    let real = crate::entry::settled(folder);
-    let mut both = vec![named];
-    if !both.contains(&real) {
-        both.push(real);
-    }
-    let home_real = crate::entry::settled(home);
     let data_real = crate::entry::settled(hermes_data);
-    for f in &both {
-        if [home, &home_real].iter().any(|h| h.starts_with(f)) {
-            return Some(format!("{} holds your whole home folder", folder.display()));
-        }
-        for data in [hermes_data, &data_real] {
-            if data.starts_with(f) {
-                return Some(format!(
-                    "{} is or holds Hermes' own folder {}, where its keys and sign-ins are",
-                    folder.display(),
-                    hermes_data.display()
-                ));
-            }
-            if let Ok(rest) = f.strip_prefix(data) {
-                let first = rest.components().next().map(|c| c.as_os_str().to_owned());
-                if !first.is_some_and(|n| INSTALL_PLACES.iter().any(|p| n == *p)) {
-                    return Some(format!(
-                        "{} lies in Hermes' own folder outside its install ({}), where its settings and keys are",
-                        folder.display(),
-                        INSTALL_PLACES.join(", ")
-                    ));
-                }
-            }
-        }
-        for p in private {
-            let p_real = crate::entry::settled(p);
-            if [p, &p_real]
-                .iter()
-                .any(|p| p.starts_with(f) || f.starts_with(p))
-            {
-                return Some(format!(
-                    "{} meets {}, which an agent is shown nothing of",
-                    folder.display(),
-                    p.display()
-                ));
-            }
-        }
-    }
-    match private_file_in(folder) {
-        Ok(None) => None,
-        Ok(Some(file)) => Some(format!(
-            "{} holds a file named {}, which can hold keys ({})",
-            folder.display(),
-            file.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            file.display()
-        )),
-        Err(why) => Some(why),
-    }
-}
-
-/// The first file named as one of [`PRIVATE_FILES`] anywhere in `folder` (whatever it is: a file, a link, a folder),
-/// looked for without following links, down to [`MAX_LOOK_DEPTH`] and through at most [`MAX_LOOK_ENTRIES`]
-/// entries; a folder past either, or one that cannot be read, is an error. The whole folder is shown, so the whole
-/// folder is looked through. A folder in the system's `/usr`, which the sandbox shows anyway, is not.
-pub fn private_file_in(folder: &Path) -> Result<Option<PathBuf>, String> {
-    if folder.starts_with("/usr") {
-        return Ok(None);
-    }
-    let mut seen = 0usize;
-    let mut todo = vec![(folder.to_path_buf(), 0usize)];
-    while let Some((dir, depth)) = todo.pop() {
-        let entries = std::fs::read_dir(&dir).map_err(|e| {
-            format!(
-                "{} cannot be looked through for files that hold keys: {e}",
-                dir.display()
-            )
-        })?;
-        for entry in entries {
-            let entry = entry.map_err(|e| {
-                format!(
-                    "{} cannot be looked through for files that hold keys: {e}",
-                    dir.display()
-                )
-            })?;
-            seen += 1;
-            if seen > MAX_LOOK_ENTRIES {
-                return Err(format!(
-                    "{} holds more than {MAX_LOOK_ENTRIES} entries, more than Workroom looks through for files that \
-                     hold keys",
-                    folder.display()
-                ));
-            }
-            let path = entry.path();
-            if PRIVATE_FILES.iter().any(|n| entry.file_name() == *n) {
-                return Ok(Some(path));
-            }
-            // A link is not followed: the sandbox shows the link, not what it leads to outside the folder.
-            if is_folder(entry.file_type(), &path)? {
-                if depth + 1 > MAX_LOOK_DEPTH {
-                    return Err(format!(
-                        "{} is more than {MAX_LOOK_DEPTH} folders deep, deeper than Workroom looks for files that \
-                         hold keys",
-                        folder.display()
-                    ));
-                }
-                todo.push((path, depth + 1));
-            }
-        }
-    }
-    Ok(None)
-}
-
-/// Is an entry a folder to look through? One whose kind cannot be told is refused, not passed over: it may be a
-/// folder, and the whole of what is shown is looked through.
-fn is_folder(kind: std::io::Result<std::fs::FileType>, path: &Path) -> Result<bool, String> {
-    kind.map(|t| t.is_dir()).map_err(|e| {
-        format!(
-            "{} cannot be looked through for files that hold keys: what it is cannot be told ({e})",
-            path.display()
-        )
+    crate::shown::folder_problem(folder, home, private, |f| {
+        [hermes_data, &data_real]
+            .iter()
+            .find_map(|data| own_folder_problem(f, folder, data, hermes_data))
     })
+}
+
+/// Why the place `f` may not be shown because of Hermes' own folder `data`, or `None`. The folder is spoken of as
+/// `named`, and Hermes' as `data_named`.
+fn own_folder_problem(f: &Path, named: &Path, data: &Path, data_named: &Path) -> Option<String> {
+    if data.starts_with(f) {
+        return Some(format!(
+            "{} is or holds Hermes' own folder {}, where its keys and sign-ins are",
+            named.display(),
+            data_named.display()
+        ));
+    }
+    let first = f.strip_prefix(data).ok()?.components().next();
+    if first.is_some_and(|c| INSTALL_PLACES.iter().any(|p| c.as_os_str() == *p)) {
+        return None;
+    }
+    Some(format!(
+        "{} lies in Hermes' own folder outside its install ({}), where its settings and keys are",
+        named.display(),
+        INSTALL_PLACES.join(", ")
+    ))
 }
 
 /// The install the launcher at `launcher` starts. `home` is the person's home folder; `private` the places
@@ -533,18 +428,6 @@ pub fn managed_config(server: &crate::server::ModelServer, base_url: &str) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_entry_whose_kind_cannot_be_told_is_refused_not_passed_over() {
-        let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
-        let said = is_folder(Err(gone), Path::new("/opt/a/venv/x")).unwrap_err();
-        assert!(
-            said.contains("/opt/a/venv/x") && said.contains("cannot be told"),
-            "{said}"
-        );
-        let dir = std::fs::symlink_metadata("/").unwrap().file_type();
-        assert_eq!(is_folder(Ok(dir), Path::new("/")), Ok(true));
-    }
 
     /// A launcher as Hermes writes one (`_launchers._write_shell`: `shlex.join`), shortened.
     fn launcher(python: &str, root: &str) -> String {
@@ -790,7 +673,7 @@ mod tests {
         std::fs::remove_file(deep.join(".env")).unwrap();
         // Deeper than is looked through: refused, not shown unlooked at.
         let mut far = data.join("hermes-agent");
-        for i in 0..=MAX_LOOK_DEPTH {
+        for i in 0..=crate::shown::MAX_LOOK_DEPTH {
             far = far.join(format!("d{i}"));
         }
         std::fs::create_dir_all(&far).unwrap();

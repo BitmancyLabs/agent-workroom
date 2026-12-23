@@ -1,5 +1,150 @@
+//! What of an agent program's own install may be shown in the sandbox. Hermes and Pi are installed as folders, and an
+//! install can lie anywhere: in the home folder, beside sign-ins, over a file with keys. So each folder (and Pi's
+//! runtime, a single file) is held against the same rules here, when the install is found and again before every
+//! turn. A rule that only one program needs stays with it and is handed in ([`folder_problem`]).
+
+use std::path::{Path, PathBuf};
+
+/// Files that hold an agent program's or a provider's keys and sign-ins. No folder that holds one of them, by that name, anywhere in it, is
+/// shown.
+const PRIVATE_FILES: [&str; 2] = [".env", "auth.json"];
+
+/// How deep, and through how many entries, a folder that would be shown is looked through for [`PRIVATE_FILES`]. A
+/// folder deeper or larger than that is refused: what was not looked at is not shown. A real install (its code, its
+/// environment and its Python) is a few tens of thousands of entries.
+pub(crate) const MAX_LOOK_DEPTH: usize = 40;
+const MAX_LOOK_ENTRIES: usize = 300_000;
+
+/// Why `folder` may not be shown to the agent, or `None`. `private` is every place the rules on tool folders keep out
+/// (`entry/`): the well-known private folders of the home folder, Workroom's data folder, and every sign-in. The home
+/// folder itself, or a folder that holds it, is refused, and so is a folder that holds a `.env` or an `auth.json` at
+/// any depth ([`private_file_in`]).
+///
+/// The folder is held against the rules by the name it was given and by its real path. `own` is the rule of the
+/// program whose install it is, asked about each of the two after the home folder and before the private places.
+pub(crate) fn folder_problem(
+    folder: &Path,
+    home: &Path,
+    private: &[PathBuf],
+    own: impl Fn(&Path) -> Option<String>,
+) -> Option<String> {
+    let real = crate::entry::settled(folder);
+    let home_real = crate::entry::settled(home);
+    for f in [folder, &real] {
+        if [home, &home_real].iter().any(|h| h.starts_with(f)) {
+            return Some(format!("{} holds your whole home folder", folder.display()));
+        }
+        if let Some(why) = own(f).or_else(|| meets_private(f, folder, private)) {
+            return Some(why);
+        }
+    }
+    match private_file_in(folder) {
+        Ok(None) => None,
+        Ok(Some(file)) => Some(format!(
+            "{} holds a file named {}, which can hold keys ({})",
+            folder.display(),
+            file.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            file.display()
+        )),
+        Err(why) => Some(why),
+    }
+}
+
+/// Why the file `file` may not be shown by itself, or `None`: it may not lie in a private place.
+pub(crate) fn file_problem(file: &Path, home: &Path, private: &[PathBuf]) -> Option<String> {
+    if file == home {
+        return Some(format!("{} is your home folder", file.display()));
+    }
+    meets_private(file, file, private)
+}
+
+/// Why the place `f` may not be shown because it lies in a private place or holds one, or `None`. It is spoken of as
+/// `named`.
+fn meets_private(f: &Path, named: &Path, private: &[PathBuf]) -> Option<String> {
+    for p in private {
+        let p_real = crate::entry::settled(p);
+        if [p, &p_real]
+            .iter()
+            .any(|p| p.starts_with(f) || f.starts_with(p))
+        {
+            return Some(format!(
+                "{} meets {}, which an agent is shown nothing of",
+                named.display(),
+                p.display()
+            ));
+        }
+    }
+    None
+}
+
+/// The first file named as one of [`PRIVATE_FILES`] anywhere in `folder` (whatever it is: a file, a link, a folder),
+/// looked for without following links, down to [`MAX_LOOK_DEPTH`] and through at most [`MAX_LOOK_ENTRIES`]
+/// entries; a folder past either, or one that cannot be read, is an error. The whole folder is shown, so the whole
+/// folder is looked through. A folder in the system's `/usr`, which the sandbox shows anyway, is not.
+fn private_file_in(folder: &Path) -> Result<Option<PathBuf>, String> {
+    if folder.starts_with("/usr") {
+        return Ok(None);
+    }
+    let mut seen = 0usize;
+    let mut todo = vec![(folder.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = todo.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| {
+            format!(
+                "{} cannot be looked through for files that hold keys: {e}",
+                dir.display()
+            )
+        })?;
+        for entry in entries {
+            let entry = entry.map_err(|e| {
+                format!(
+                    "{} cannot be looked through for files that hold keys: {e}",
+                    dir.display()
+                )
+            })?;
+            seen += 1;
+            if seen > MAX_LOOK_ENTRIES {
+                return Err(format!(
+                    "{} holds more than {MAX_LOOK_ENTRIES} entries, more than Workroom looks through for files that \
+                     hold keys",
+                    folder.display()
+                ));
+            }
+            let path = entry.path();
+            if PRIVATE_FILES.iter().any(|n| entry.file_name() == *n) {
+                return Ok(Some(path));
+            }
+            // A link is not followed: the sandbox shows the link, not what it leads to outside the folder.
+            if is_folder(entry.file_type(), &path)? {
+                if depth + 1 > MAX_LOOK_DEPTH {
+                    return Err(format!(
+                        "{} is more than {MAX_LOOK_DEPTH} folders deep, deeper than Workroom looks for files that \
+                         hold keys",
+                        folder.display()
+                    ));
+                }
+                todo.push((path, depth + 1));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Is an entry a folder to look through? One whose kind cannot be told is refused, not passed over: it may be a
+/// folder, and the whole of what is shown is looked through.
+fn is_folder(kind: std::io::Result<std::fs::FileType>, path: &Path) -> Result<bool, String> {
+    kind.map(|t| t.is_dir()).map_err(|e| {
+        format!(
+            "{} cannot be looked through for files that hold keys: what it is cannot be told ({e})",
+            path.display()
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use super::is_folder;
     use crate::{hermes, pi};
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
@@ -205,5 +350,17 @@ mod tests {
         }
         // To Pi it is a folder like any other: Workroom names it among the private places.
         assert_eq!(pi::folder_problem(&data.join("tools"), &home, &[]), None);
+    }
+
+    #[test]
+    fn an_entry_whose_kind_cannot_be_told_is_refused_not_passed_over() {
+        let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let said = is_folder(Err(gone), Path::new("/opt/a/venv/x")).unwrap_err();
+        assert!(
+            said.contains("/opt/a/venv/x") && said.contains("cannot be told"),
+            "{said}"
+        );
+        let dir = std::fs::symlink_metadata("/").unwrap().file_type();
+        assert_eq!(is_folder(Ok(dir), Path::new("/")), Ok(true));
     }
 }

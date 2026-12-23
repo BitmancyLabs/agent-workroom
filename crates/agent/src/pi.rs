@@ -157,7 +157,7 @@ impl Install {
                 return Some(unusable(why));
             }
         }
-        if let Some(why) = file_problem(&self.runtime, &self.home, &self.private) {
+        if let Some(why) = crate::shown::file_problem(&self.runtime, &self.home, &self.private) {
             return Some(unusable(why));
         }
         None
@@ -266,58 +266,9 @@ pub fn says_part_missing(words: &str) -> bool {
         .any(|w| words.contains(w))
 }
 
-/// Why `folder` may not be shown to the agent, or `None`. `private` is every place the rules on tool folders keep out
-/// (`entry/`): the well-known private folders of the home folder, Workroom's data folder, and every sign-in. The home
-/// folder itself, or a folder that holds it, is refused, and so is a folder that holds a `.env` or an `auth.json` at
-/// any depth ([`crate::hermes::private_file_in`]).
-pub fn folder_problem(folder: &Path, home: &Path, private: &[PathBuf]) -> Option<String> {
-    let real = crate::entry::settled(folder);
-    let home_real = crate::entry::settled(home);
-    for f in [folder, real.as_path()] {
-        if [home, home_real.as_path()].iter().any(|h| h.starts_with(f)) {
-            return Some(format!("{} holds your whole home folder", folder.display()));
-        }
-        if let Some(why) = meets_private(f, folder, private) {
-            return Some(why);
-        }
-    }
-    match crate::hermes::private_file_in(folder) {
-        Ok(None) => None,
-        Ok(Some(file)) => Some(format!(
-            "{} holds a file named {}, which can hold keys ({})",
-            folder.display(),
-            file.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            file.display()
-        )),
-        Err(why) => Some(why),
-    }
-}
-
-/// Why the file `file` may not be shown by itself, or `None`: it may not lie in a private place.
-fn file_problem(file: &Path, home: &Path, private: &[PathBuf]) -> Option<String> {
-    if file == home {
-        return Some(format!("{} is your home folder", file.display()));
-    }
-    meets_private(file, file, private)
-}
-
-fn meets_private(f: &Path, named: &Path, private: &[PathBuf]) -> Option<String> {
-    for p in private {
-        let p_real = crate::entry::settled(p);
-        if [p, &p_real]
-            .iter()
-            .any(|p| p.starts_with(f) || f.starts_with(p))
-        {
-            return Some(format!(
-                "{} meets {}, which an agent is shown nothing of",
-                named.display(),
-                p.display()
-            ));
-        }
-    }
-    None
+/// Why `folder` may not be shown to the agent, or `None`: Pi's install has no rule beside those for every agent's.
+pub(crate) fn folder_problem(folder: &Path, home: &Path, private: &[PathBuf]) -> Option<String> {
+    crate::shown::folder_problem(folder, home, private, |_| None)
 }
 
 /// The install the launcher at `launcher` (a real path) starts, with the adapter at `adapter` (a real path), each
@@ -370,7 +321,7 @@ pub fn find(
             ));
         }
     }
-    if let Some(why) = file_problem(&runtime, home, private) {
+    if let Some(why) = crate::shown::file_problem(&runtime, home, private) {
         return Err(format!("Pi's install cannot be shown to the agent: {why}"));
     }
     Ok(Install {
