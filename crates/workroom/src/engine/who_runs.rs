@@ -581,7 +581,9 @@ mod tests {
             ),
         ];
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut folders = vec![src.clone()];
+        // Model only's program, a crate of its own, writes none of it either.
+        let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("../chat-agent/src");
+        let mut folders = vec![src.clone(), chat.clone()];
         let (mut files, mut seen, mut wrong) = (0, HashSet::new(), Vec::new());
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
@@ -592,6 +594,7 @@ mod tests {
                 }
                 let name = path
                     .strip_prefix(&src)
+                    .or_else(|_| path.strip_prefix(&chat))
                     .unwrap()
                     .to_string_lossy()
                     .into_owned();

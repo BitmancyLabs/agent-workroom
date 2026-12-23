@@ -16,10 +16,6 @@ use std::collections::HashSet;
 
 use super::*;
 
-/// The key of a `usage_update`'s `_meta` under which Workroom's own program for a model alone (`chat_agent.rs`) says
-/// what one request to its model used, in the names of Claude Code's `usage`.
-pub const ASK_USED: &str = "workroom/ask-used";
-
 /// A program's running total, as far as it says one.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Total {
