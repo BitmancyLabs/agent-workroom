@@ -783,3 +783,27 @@ fn finished_work_that_waited_to_go_in_does_not_and_a_folder_is_as_it_is_now() {
         [json!({"project_id": 2, "seen": "now"})]
     );
 }
+
+#[test]
+fn what_a_finish_left_that_was_cut_and_not_looked_at_since_stays_known() {
+    let t = TestDir::new("wr-database", "finish-cut");
+    let home = data(&t);
+    let copy = went_on(&home);
+    raw(&home)
+        .execute_batch(
+            "UPDATE tasks SET base_sha = 'was' WHERE id = 7; \
+             INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, tip) \
+             VALUES (7, 1, 1, 1, 1, 'going', 'work', 'before'); \
+             INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, tip, still) \
+             VALUES (2, 3, 2, 1, 1, 'going', 'in', 'before', 'the command after Finish');",
+        )
+        .unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(all(&home, "SELECT * FROM finish_line").len(), 0);
+    assert_eq!(
+        all(&home, "SELECT * FROM finish_half"),
+        [
+            json!({"project_id": 1, "task_id": 7, "seen": "work", "was": "was", "tip": "before", "files": ""})
+        ]
+    );
+}
