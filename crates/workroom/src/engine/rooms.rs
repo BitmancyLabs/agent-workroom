@@ -953,18 +953,23 @@ impl Engine {
         for r in rooms {
             let id = r["id"].as_i64().unwrap_or(0);
             let current = r["current"].as_i64().unwrap_or(0);
-            if only.is_some_and(|t| t != current)
-                || matches!(self.running_session(current), Ok(Some(_)))
-            {
+            if only.is_some_and(|t| t != current) {
                 continue;
             }
             {
                 let _one = lock(&TURNING);
+                if matches!(self.running_session(current), Ok(Some(_))) {
+                    continue;
+                }
                 // The person may have stopped it, or asked somebody else, while this waited.
-                let turn = r["turn"].as_i64();
-                if !self.room_row(id).is_ok_and(|now| {
-                    now["current"].as_i64() == Some(current) && now["turn"].as_i64() == turn
-                }) {
+                let moved_on = self.room_row(id).is_ok_and(|now| {
+                    now["current"].as_i64() != Some(current)
+                        || now["turn"].as_i64() != r["turn"].as_i64()
+                });
+                if moved_on {
+                    if let Some((room, task_id)) = only.and_then(|t| self.stopped_answer(t)) {
+                        self.team_files_from(room, task_id, None);
+                    }
                     continue;
                 }
                 let _ = self.room_line(

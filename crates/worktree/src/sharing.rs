@@ -137,7 +137,7 @@ pub fn take_theirs(
     label: &str,
     message: &str,
 ) -> Result<String, String> {
-    drop_joining(worktree);
+    drop_joining(worktree, worktree);
     let here = head(worktree)?;
     if here == theirs || is_ancestor(worktree, theirs, &here)? {
         return Ok(here);
@@ -226,11 +226,11 @@ fn joining(worktree: &Path) -> PathBuf {
     PathBuf::from(side)
 }
 
-/// Take away the folder of a [`take_theirs`] of this worktree that was cut short. Nothing is only there.
-pub fn drop_joining(worktree: &Path) {
+/// Take away the folder of a [`take_theirs`] of this worktree of `repo` that was cut short. Nothing is only there.
+pub fn drop_joining(repo: &Path, worktree: &Path) {
     let side = joining(worktree);
     if std::fs::symlink_metadata(&side).is_ok() {
-        drop_join(worktree, &side);
+        drop_join(repo, &side);
     }
 }
 

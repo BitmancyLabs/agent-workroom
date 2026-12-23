@@ -83,7 +83,7 @@ impl Engine {
     /// Take a task's worktree away: out of the repository at once, its files deleted after, with no lock held
     /// (`delete_aside`). Where it cannot be moved aside, it is removed as git removes it, here and now.
     pub(super) fn remove_worktree(&self, repo: &Path, wt: &Path) -> Result<(), String> {
-        worktree::drop_joining(wt);
+        worktree::drop_joining(repo, wt);
         let aside = aside_of(wt);
         match worktree::worktree_set_aside(repo, wt, &aside) {
             Ok(()) => {
