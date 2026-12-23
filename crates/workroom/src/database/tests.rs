@@ -759,6 +759,8 @@ fn finished_work_that_waited_to_go_in_does_not_and_a_folder_is_as_it_is_now() {
     let half = |project: i64, seen: &str| {
         format!("INSERT INTO finish_half (project_id, task_id, seen, was, tip) VALUES ({project}, 1, '{seen}', 'w', 't');")
     };
+    let waited_for = "INSERT INTO finish_command VALUES (1, 'task', '[4]', '/run', 'failed'); \
+                      UPDATE projects SET after_group = 'echo then';";
     let rows = [
         line(1, "going"),
         line(2, "waits"),
@@ -767,11 +769,14 @@ fn finished_work_that_waited_to_go_in_does_not_and_a_folder_is_as_it_is_now() {
     ]
     .concat();
     raw(&home)
-        .execute_batch(&(rows + &half(1, "gone since") + &half(2, "then")))
+        .execute_batch(&(rows + waited_for + &half(1, "gone since") + &half(2, "then")))
         .unwrap();
     let copy = went_on(&home);
     raw(&home)
-        .execute_batch(&("DELETE FROM finish_half;".to_string() + &half(2, "now")))
+        .execute_batch(
+            &("DELETE FROM finish_half; UPDATE projects SET after_group = 'echo now';".to_string()
+                + &half(2, "now")),
+        )
         .unwrap();
     put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
     assert_eq!(
@@ -782,4 +787,8 @@ fn finished_work_that_waited_to_go_in_does_not_and_a_folder_is_as_it_is_now() {
         all(&home, "SELECT project_id, seen FROM finish_half"),
         [json!({"project_id": 2, "seen": "now"})]
     );
+    assert_eq!(all(&home, "SELECT * FROM finish_command").len(), 0);
+    // It runs outside the sandbox: never one that the person has changed since.
+    let commands = all(&home, "SELECT DISTINCT after_group FROM projects");
+    assert_eq!(commands, [json!({"after_group": "echo now"})]);
 }
