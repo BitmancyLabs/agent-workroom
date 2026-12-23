@@ -184,10 +184,10 @@ function WorkflowCommand({ ran, step, current }: { ran: Ran; step: string; curre
   const shown = ran.run.length >= 3 && ran.run[0] === "sh" && ran.run[1] === "-c" ? ran.run.slice(2).join(" ") : ran.run.join(" ");
   return (
     <div id="rv-workflow-command" data-result={ran.result} className="grid gap-1">
-      <div>{`The step ${step} ran a command: ${RAN_WORDS[ran.result] ?? ran.result}${ran.why ? ` (${ran.why})` : ""}`}</div>
+      <div>{`The step ${step} ran a command: ${ran.result === "ok" && ran.why ? "not known whether it passed" : RAN_WORDS[ran.result] ?? ran.result}${ran.why ? ` (${ran.why})` : ""}`}</div>
       <div className="mono dim">{`$ ${shown}`}</div>
       <div className="dim">{`${current ? "on the commit you read" : `on ${short(ran.head).slice(0, 7)}, not the commit you read`} · ${seconds(ran.duration_ms)}`}</div>
-      {ran.output && ran.result !== "ok" ? <pre className="step-out">{ran.output.split("\n").slice(-12).join("\n")}</pre> : null}
+      {ran.output && (ran.result !== "ok" || ran.why) ? <pre className="step-out">{ran.output.split("\n").slice(-12).join("\n")}</pre> : null}
     </div>
   );
 }

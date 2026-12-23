@@ -362,7 +362,10 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   sandbox could not be made or refused it) or that you stopped is neither `ok` nor `failed`: the item waits for
   you. A program that is not there to start ends with something other than 0, so it is `failed`. It has no
   network, but when you had the project's Python packages downloaded (Download packages in its settings), pip and uv
-  find them there, as they do in the project's check. A value the command sets itself, such as
+  find them there, as they do in the project's check. In a line for bash (`["bash", "-c", "make test | tee log"]`)
+  every part counts, so it is `failed` when `make test` fails; write `PART || true` for one that may. Another shell
+  (`sh -c`) cannot be asked how each part ended: a line with a pipe or a row then goes by its last part, and the
+  item says that only that decided. A value the command sets itself, such as
   `["env", "PIP_FIND_LINKS=/other", ...]`, is the one it runs with.
 - `create_items` makes items under this one, in the same project and organization, each on the workflow it names
   (else the one any new task of the project gets), in that workflow's first step, whose `enter` list then runs.

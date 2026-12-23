@@ -101,6 +101,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            names and asks about an MCP tool; if allowed, call it on the `workroom` server of the list
                            (streamable HTTP: initialize, the initialized notice, then tools/call) and say what it said;
                            when that says to wait with `wait_for`, do so, as an agent with nothing else to do does
+  check COMMAND            run COMMAND with run_check the way real agents write it (417 of 458 runs that were looked
+                           at): with its errors in its output, cut to its end by a pipe (`COMMAND 2>&1 | tail -60`)
   wrs [[TOOL, INPUT], ...] ask for several of Workroom's own tools in one step, and say of each when it was sent, when
                            it was answered (seconds from the first) and what it said, as JSON in the order asked for.
                            They are sent as the real program sends them (2.1.354, measured): calls of tools the server
@@ -863,6 +865,8 @@ while True:
             except ValueError as e:
                 arguments = {"not json": str(e)}
             last = wr(name, arguments); say(last)
+        elif verb == "check":
+            last = wr("run_check", {"command": f"{rest} 2>&1 | tail -60"}); say(last)
         elif verb == "wrs":
             last = wrs(json.loads(rest)); say(last)
         elif verb == "answer":

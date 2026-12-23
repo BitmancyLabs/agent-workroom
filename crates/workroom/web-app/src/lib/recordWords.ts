@@ -23,6 +23,9 @@ function settingValue(key: string, value: any) {
 }
 const folderName = (dir: unknown) => String(dir ?? "").split("/").filter(Boolean).pop() ?? "a project";
 
+// How a check ended; any other end is one that could not run.
+const CHECK_ENDS: Record<string, string> = { passed: "passed", failed: "failed", unsure: "not known whether it passed" };
+
 // The page's own sentences, for actions whose words depend on their detail more than the server's list can say
 // (whether a check passed, how a request was answered). Every other action is said with the server's words.
 const ACTION_WORDS: Record<string, (d: any) => string> = {
@@ -50,14 +53,14 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "project.task_setup": (d) => (d.command ? `set the setup before an agent starts to ${d.command}` : "took the setup before an agent starts away"),
   "project.made_files": (d) => (d.command ? `set the files a command writes to ${d.files}, written by ${d.command}` : "took the files a command writes away"),
   "task.made_files": (d) => (d.ok ? `wrote ${d.files} again with ${d.command ?? ""}` : `could not write ${d.files} again with ${d.command ?? ""}: ${d.why ?? ""}`),
-  "task.setup": (d) => `ran the project's setup${d.ok ? "" : ", which did not end with 0"}: ${d.command ?? ""}`,
+  "task.setup": (d) => `ran the project's setup${!d.ok ? ", which did not end well" : d.why ? ", which is not known to have gone well" : ""}: ${d.command ?? ""}`,
   "project.check_prepare": (d) => (d.prepare ? `set the check's prepare step to ${d.prepare}` : "took the check's prepare step away"),
   "project.check_fix": (d) => (String(d.rounds) === "0" ? "let a failed check go back to the agent never" : `let a failed check go back to the agent ${d.rounds} times in a row`),
   "project.check_needs": (d) => `let the check use ${d.needs}`,
   "project.check_ci": (d) => `set where the check runs to ${d.where}`,
-  "check.tried": (d) => `ran ${d.command} in the check's sandbox: ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"}`,
+  "check.tried": (d) => `ran ${d.command} in the check's sandbox: ${CHECK_ENDS[d.state] ?? "could not run"}`,
   "project.quick_check": (d) => (d.command ? `set the quick check to ${d.command}` : "took the quick check away"),
-  "check.quick": (d) => `ran the project's quick check: ${d.state === "nothing" ? "it found nothing in what it looked at" : d.state === "found" ? "it found something" : "it could not run to its end"}`,
+  "check.quick": (d) => `ran the project's quick check: ${d.state === "nothing" ? "it found nothing in what it looked at" : d.state === "found" ? "it found something" : d.state === "unsure" ? "not known whether it looked at everything" : "it could not run to its end"}`,
   "project.check_when": (d) => (d.when === "asked" ? "let the check run only when asked" : "let the check run after each turn"),
   "project.check_carry": (d) => (d.carry ? `let the check carry in ${String(d.carry).split(",").join(", ")}` : "let the check carry nothing in"),
   "project.clone": (d) => `cloned ${d.url ?? "a repository"}`, "project.new_folder": (d) => `made a new folder ${folderName(d.path ?? d.folder)}`,
@@ -67,7 +70,7 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "work.left_out": (d) => `left out of the commit as build output: ${(d.build_output ?? []).join(", ")}`,
   "work.cleared": (d) => `cleared from the task's copy of the project: ${(d.paths ?? []).join(", ")}`,
   "work.put_back": (d) => `put back into the task's copy of the project: ${(d.paths ?? []).join(", ")}`,
-  "check.run": (d) => `check ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"} on ${short(d.head).slice(0, 7)}`,
+  "check.run": (d) => `check ${CHECK_ENDS[d.state] ?? "could not run"} on ${short(d.head).slice(0, 7)}`,
   "workroom.backup": (d) => (d.error ? `could not make a backup: ${d.error}` : `made the backup ${d.name ?? ""}`),
   "budget.allow": (d) => `allowed ${d.turns} more turn${d.turns === 1 ? "" : "s"} past budget ${d.budget}${d.item ? " for this task" : ""}`,
   "task.move": (d) => `moved the task from step ${d.from} to ${d.to}${d.word ? ` (${d.word})` : ""}${d.message ? `: ${String(d.message).split("\n")[0]}` : ""}`,
