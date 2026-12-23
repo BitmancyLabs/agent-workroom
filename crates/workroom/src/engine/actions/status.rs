@@ -160,7 +160,10 @@ impl Engine {
 
     /// Where a task stands in its workflow, for a card: whether it waits for the person and why, the words its
     /// step offers, and what the workflow is doing on it or did last.
-    pub(in crate::engine) fn flow_status(&self, task: &Value) -> Value {
+    ///
+    /// `acting`: whether its workflow was acting on it when `task` was read ([`Engine::with_acted_on`]). Asked only
+    /// now, after the read, a task read in the middle of a move would count as at rest once the move has ended.
+    pub(in crate::engine) fn flow_status(&self, task: &Value, acting: bool) -> Value {
         let flow = Flow::of(task);
         let own = Self::on_own_workflow(task);
         let open = !TaskState::is_closed(task);
@@ -169,7 +172,6 @@ impl Engine {
             .ok()
             .and_then(|p| step_of(&p, task["step"].as_str().unwrap_or("")).cloned())
             .unwrap_or(Value::Null);
-        let acting = lock(&self.flowing).contains(&task["id"].as_i64().unwrap_or(0));
         let offered: Vec<Value> = if own && open && step["final"] != json!(true) {
             words_of(&step)
                 .into_iter()
@@ -201,8 +203,8 @@ impl Engine {
     }
 
     /// The same for a task's own view, with its workflow, the item that made it and the items it made.
-    pub(in crate::engine) fn flow_view(&self, task: &Value) -> Value {
-        let mut v = self.flow_status(task);
+    pub(in crate::engine) fn flow_view(&self, task: &Value, acting: bool) -> Value {
+        let mut v = self.flow_status(task, acting);
         let task_id = task["id"].as_i64().unwrap_or(0);
         v["id"] = task["workflow"].clone();
         v["sha"] = task["workflow_sha"].clone();

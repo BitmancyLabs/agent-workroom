@@ -266,7 +266,10 @@ impl Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        lock(&self.engine.flowing).remove(&self.task_id);
+        // Counted before the set changes, under its lock: whoever sees the count as it was sees the set as it was.
+        let mut flowing = lock(&self.engine.flowing);
+        self.engine.flow_changes.fetch_add(1, Ordering::SeqCst);
+        flowing.remove(&self.task_id);
     }
 }
 
@@ -527,7 +530,12 @@ impl Engine {
     fn flow_try_claim(&self, task_id: i64) -> Option<Claim> {
         let engine = self.me()?;
         // A claim is made only when the task was free: one that is dropped lets the task go.
-        let free = lock(&self.flowing).insert(task_id);
+        let mut flowing = lock(&self.flowing);
+        let free = !flowing.contains(&task_id);
+        if free {
+            self.flow_changes.fetch_add(1, Ordering::SeqCst);
+            flowing.insert(task_id);
+        }
         free.then(|| Claim { engine, task_id })
     }
 
@@ -1308,6 +1316,9 @@ impl Engine {
             )
         })
         .map_err(|r| r.text)?;
+        // The task is in its new step and what that step does on entering has not happened yet: a test holds the
+        // move here to read the task in this moment.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_MOVED_HOLD"));
         let how = if word.is_empty() || limit.is_some() {
             String::new()
         } else {
