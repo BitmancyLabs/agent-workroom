@@ -151,7 +151,13 @@ async function openBrowserOnce(profileParent, args) {
   const settle = (ms = 3000) => evaluate(SETTLED(ms)).catch(() => false);
   const q = (css) => JSON.stringify(css);
   // The middle of the first `sel` in the window, or null when there is none.
-  const mid = (sel) => evaluate(`(() => { const e = document.querySelector(${q(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  // The selector is handed over as a value, not written into the code that runs there.
+  const mid = async (sel) => {
+    const { result: page } = await send("Runtime.evaluate", { expression: "document" });
+    const { result } = await send("Runtime.callFunctionOn", { objectId: page.objectId, returnByValue: true, arguments: [{ value: sel }],
+      functionDeclaration: "function (sel) { const r = this.querySelector(sel)?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }" });
+    return result.value;
+  };
   // A press of the mouse where the element `find` (an expression) is, once it holds still and nothing lies on it.
   async function tapAt(find, what, ms) {
     await until(`(() => { const e = ${find}; return !!e && !e.hidden && !e.disabled && e.getClientRects().length > 0; })()`, `${what} to be there to tap`, ms);
