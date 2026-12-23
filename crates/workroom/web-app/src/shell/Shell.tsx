@@ -271,7 +271,8 @@ const POP = "wb-float m-0 w-[min(380px,calc(100vw-16px))] rounded-2xl border bg-
 // Where agents run, in a few words, with the detail in its popover.
 function wallWords(st: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const a = st?.agent, net = a?.network ?? [];
-  const fenced = !!a?.sandbox && a.sandbox !== "not fenced";
+  const fenced = !!a?.sandbox && a.sandbox !== "not fenced" && !a.some_open;
+  if (a?.some_open) return { fenced, words: "Sandbox off for some work" };
   return { fenced, words: !a ? "Sandbox" : `${fenced ? "Sandboxed" : "Not sandboxed"}, ${net.length ? `reaches ${net.length} place${net.length === 1 ? "" : "s"}` : "no network"}` };
 }
 function WallButton({ st }: { st: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any

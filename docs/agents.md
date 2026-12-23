@@ -871,6 +871,7 @@ Write in plain words. Name a source for every figure.
 | `about` | One line on what it is for. Optional |
 | `rules.edits`, `rules.commands`, `rules.other_tools`, `rules.read_commands` | A limit: the most its agents' rule may allow (`allow`, `ask` or `deny`). Optional |
 | `messages.reach`, `sessions.reach` | A limit: the farthest its agents reach other items (`off`, `family`, `project` or `goal`). Optional |
+| `sandbox.off` | A limit for the whole computer: `never`, no agent on it works without a sandbox, or `attended`, only where a person started the work. Optional |
 
 The rest of the file is the organization's standing notes. The header is read as `key: value` lines, one line each,
 like a named agent's.
@@ -888,6 +889,10 @@ limit of `allow` (or `goal` for a reach) holds nothing back. Limits are read at 
 next step of every task with no restart, and since they only narrow, "Before you start" is not asked again. A
 project's settings, under "Where these settings come from", list what is changed from Workroom's defaults and by whom; opening one shows each level's value and which one holds
 ([settings-levels.md](settings-levels.md)).
+
+`sandbox.off` is the one limit that reaches past its organization. What runs without a sandbox can read every
+organization's files, so the strictest one on the computer holds for all of them, and an `org.md` that cannot be read
+counts as `never` ([Without a sandbox](#without-a-sandbox)).
 
 **A file that is wrong is said and not used, never half-used.**
 
@@ -1524,6 +1529,39 @@ agent program's without Workroom seeing it. In the agent program's own network, 
 Code runs, it makes the agent program's connections refused while it runs; the refusal names it. In a network of its own
 it does not: each command of Claude Code's has one, with a helper of Claude Code's that hides so. A connection opened
 just before such a command starts is still refused once, since the command could have been given it; the next one is not.
+
+## Without a sandbox
+
+Agents work in a sandbox, and that is the default everywhere. You can turn it off, for one project or for all, when an
+agent needs what a sandbox keeps from it, or on a computer that cannot make one. It takes two settings, on the page under
+Settings, Rules, or in a terminal:
+
+```sh
+workroom config set sandbox.off attended                     # this computer lets agents work without a sandbox
+workroom config project DIR set agent.sandbox off            # this project's agents do
+workroom config set agent.sandbox off                        # or: every project's
+```
+
+| `sandbox.off` | What may run without a sandbox |
+|---|---|
+| `never` | Nothing. The default |
+| `attended` | Work that you start yourself. What a schedule, a webhook or another agent starts stays in the sandbox |
+| `always` | That too |
+
+**What you give up.** The agent, and the checks and commands of its tasks, run as you. They can read, change and delete
+whatever you can, connect anywhere, and use Workroom's page as you do, so your rules, approvals and network list hold
+them back no longer. "Before you start" says so and is asked again before the first such agent starts. It is not asked
+again when you turn the sandbox back on.
+
+**What stays.** Each task still works on its own copy of the project, its program still asks as your rules say, and the
+record still says what it did. Such a task says "no sandbox" in its head, and its details claim no wall.
+
+**When it stays on all the same.** An account that uses an [API key](#accounts) keeps the sandbox, since only that keeps
+the key from the agent. So does everything where an organization on this computer has `sandbox.off: never`. The project's
+settings, or the task's conversation, say which it is. Turned back on, or forbidden, while an agent runs without one, its
+turn is ended and its work so far is kept.
+
+Workroom never does without a sandbox by itself: where one cannot be made, the work does not start, unless you chose this.
 
 ## Hermes Agent
 

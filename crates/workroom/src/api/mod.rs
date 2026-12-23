@@ -606,7 +606,8 @@ fn start(words: &[String]) -> Result<(), String> {
     // This start's own copy of the sandbox program, which the check below tries out.
     let fence_bin = crate::programs::keep(&home, &exe);
     // What every agent needs from this machine. A task would fail without it, later and with less to go on.
-    let machine = machine_checks::machine(&fence_bin, &machine_checks::Places::system());
+    let machine =
+        machine_checks::machine_as_set(&fence_bin, &machine_checks::Places::system(), &settings);
     if checks::blocking(&machine) > 0 {
         let failed: Vec<checks::Check> = machine
             .into_iter()
@@ -621,14 +622,25 @@ fn start(words: &[String]) -> Result<(), String> {
     for why in &agents.left_out {
         eprintln!("workroom: warning: {why}");
     }
-    // A warning, not a stop: other agents work without it, and the page says it too.
-    let commands = machine_checks::commands_check(
-        &fence_bin,
-        &machine_checks::Places::system(),
-        &settings,
-        user_home.as_deref(),
-        &home,
-    );
+    // A warning, not a stop: other agents work without it, and the page says it too. Not asked on a computer that makes no
+    // sandbox at all, where the person turned it off.
+    let sandbox = machine
+        .iter()
+        .find(|c| c.name == "sandbox" && c.status != checks::Status::Pass);
+    if let Some(none) = sandbox {
+        let shown = checks::render(std::slice::from_ref(none));
+        eprint!("workroom: warning:\n{shown}");
+    }
+    let commands = match sandbox {
+        Some(_) => None,
+        None => machine_checks::commands_check(
+            &fence_bin,
+            &machine_checks::Places::system(),
+            &settings,
+            user_home.as_deref(),
+            &home,
+        ),
+    };
     if let Some(problem) = machine_checks::commands_problem(commands.as_slice()) {
         let shown = checks::render(std::slice::from_ref(problem));
         eprint!("workroom: warning:\n{shown}");

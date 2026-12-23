@@ -50,7 +50,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::settings::sandbox_off::{When, SANDBOX_OFF};
+use crate::settings::sandbox_off::{SandboxOff, When, SANDBOX_OFF};
 
 use crate::agent_files;
 pub use crate::names::{file_id_ok as id_ok, DEFAULT_ORG as DEFAULT};
@@ -437,6 +437,15 @@ pub fn list(root: &Path) -> Vec<Listed> {
         }
     }
     out
+}
+
+/// What may run with no sandbox on this computer: the settings' word (`off`), held to its organizations. Their files are
+/// read only when the settings let something through.
+pub fn sandbox_off_here(off: SandboxOff) -> SandboxOff {
+    match root() {
+        Some(root) if off.switched_on() => off.held_to(sandbox_off_cap(&root)),
+        _ => off,
+    }
 }
 
 /// The most that the organizations of this computer let run with no sandbox: the word of the strictest one, and `always`

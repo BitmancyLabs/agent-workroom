@@ -59,6 +59,7 @@ export type LevelOpen = (level: Level, row: LevelRow | null) => void;
 // Where a value comes from, as one pill: its words, an icon that repeats them, and a tone.
 type Source = { words: string; icon: LucideIcon; tone: BadgeTone };
 function sourceOf(r: LevelRow, org: string): Source {
+  if (r.held && r.from !== "org") return { words: "Held back on this computer", icon: Lock, tone: "caution" };
   if (r.held) return { words: `Held back by ${org}`, icon: Lock, tone: "caution" };
   if (r.from === "project") return { words: "This project", icon: FolderGit2, tone: "info" };
   if (r.from === "org") return { words: org, icon: Building2, tone: "caution" };
@@ -105,7 +106,8 @@ function Stop({ r, level, org, open }: { r: LevelRow; level: Level; org: string;
 function Chain({ r, org, open }: { r: LevelRow; org: string; open?: LevelOpen }) {
   const levels = (["builtin", "computer", "org", "project"] as Level[]).filter((l) => (l !== "org" || r.org_can) && (l !== "project" || r.project_can));
   const notes: [LucideIcon, string][] = [];
-  if (r.held) notes.push([Lock, `${org} holds this to ${valueWords(r, r.in_use)} for every project in it. Its limits are changed on Organizations.`]);
+  if (r.not_as_set) notes.push([Lock, r.not_as_set]);
+  else if (r.held) notes.push([Lock, `${org} holds this to ${valueWords(r, r.in_use)} for every project in it. Its limits are changed on Organizations.`]);
   if (r.list && r.project_can) notes.push([Info, r.levels.project !== null
     ? "This project's list takes the place of this computer's list: it does not add to it."
     : "Uses this computer's list. A list set for this project would take its place, not add to it."]);

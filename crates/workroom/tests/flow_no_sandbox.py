@@ -11,7 +11,8 @@ def no_sandbox(base, others):
     reach, still in a copy of the project whose changes are brought back and committed, with every tool of Workroom's
     and the same questions before it writes or runs something. Only what a person started runs so where the computer
     says `attended`: work that another agent's message starts is in the sandbox, and says why. An organization that
-    requires the sandbox ends what runs without one. Nobody can choose it yet: a start for tests stands in for that."""
+    requires the sandbox ends what runs without one. The person chooses it in two places, this computer's switch and the
+    project's own word, and reads "Before you start" again first."""
     cfg = base / "open-settings" / "config.toml"
     bin_dir, me = base / "open-bin", base / "open-home"
     for folder in (cfg.parent, bin_dir, me / ".claude"):
@@ -20,8 +21,7 @@ def no_sandbox(base, others):
     sign_in.write_text("not a real sign-in\n")
     outside = base / "open-outside.txt"
     outside.write_text("a file of the person's\n")
-    h = Workroom(base / "h-open", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_AGENT_LOGIN_FILE": str(sign_in), "HOME": str(me),
-                                   "WORKROOM_TEST_SANDBOX_OFF": "attended"}).start(); others.append(h)
+    h = Workroom(base / "h-open", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_AGENT_LOGIN_FILE": str(sign_in), "HOME": str(me)}).start(); others.append(h)
     repo = new_repo(base / "repo-open")
     project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": "grep -q open made.txt"})
@@ -32,6 +32,30 @@ def no_sandbox(base, others):
         before = len(says(h.task(t)))
         h.prompt(t, text)
         return says(answer_all(h, t))[before:]
+
+    # The project's own word alone turns nothing off, asks nothing again, and says why it is not used.
+    row = lambda v, key="agent.sandbox": next(r for r in v["settings"] if r["key"] == key)
+    level = lambda v: next(r for r in v["levels"]["rows"] if r["key"] == "agent.sandbox")
+    own = h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.sandbox", "value": "off"})
+    check(row(own)["value"] == "off" and level(own)["in_use"] == "on" and level(own)["held"] and "this computer does not let" in level(own)["not_as_set"]
+          and own["consent_needed"] is False, "a project's word alone turns no sandbox off, and its settings say why", json.dumps(level(own)))
+    kept = h.new_task(project, f"bash cat {outside}", title="Kept in", start=True)
+    v = answer_all(h, kept)
+    check(ready(v)[0]["text"].startswith("Sandbox ready") and v["no_sandbox"] is False and "a file of the person's" not in json.dumps(v["events"]),
+          "its agents stay in the sandbox", json.dumps(ready(v))[:600])
+    # With the computer's switch it is: "Before you start" is asked again, says what is given up, and nothing starts before.
+    on = h.ok("POST", "/api/settings", {"key": "sandbox.off", "value": "attended"})
+    asked = h.ok("GET", "/api/consent")
+    said = " ".join(asked["text"].get("no_sandbox", []))
+    check(on["consent_needed"] is True and asked["accepted"] is False and asked["changed"] == ["what runs with no sandbox"]
+          and "repo-open" in said and "delete whatever you can" in said, "with this computer's switch, \"Before you start\" is asked again and says what is given up", json.dumps(asked)[:900])
+    t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Too soon", "prompt": "say hi"})["id"]
+    status, why = h.call("POST", f"/api/tasks/{t}/start", {})
+    check(status >= 400 and "Before you start" in json.dumps(why), "no agent starts before that is accepted", f"{status} {why}")
+    h.ok("POST", "/api/consent", {"hash": asked["hash"]})
+    check(h.ok("GET", "/api/state")["agent"]["some_open"] is True and h.task(t)["no_sandbox"] is True, "accepted, the page is told which work has no sandbox")
+    levels = h.ok("GET", f"/api/tasks/{t}/levels")
+    check(levels["task"]["no_sandbox"] is True and next(r for r in levels["rows"] if r["key"] == "agent.sandbox")["from"] == "project", "and the task says that its project chose it")
 
     # What the person started runs with none, and says so in the conversation and the record.
     t = h.new_task(project, f"write made.txt by an open agent\nbash cat {outside}\nenv CLAUDE_SECURESTORAGE_CONFIG_DIR\nenv HTTPS_PROXY\n"
@@ -113,6 +137,9 @@ def no_sandbox(base, others):
     v = h.task(t)
     check(ready(v)[-1]["text"].startswith("Sandbox ready") and any("requires it" in l for l in ready(v)[-1]["lines"]) and any("back" in x for x in said),
           "its next turn goes on in the sandbox", json.dumps(ready(v)[-1])[:600])
+    now = h.ok("GET", f"/api/projects/{project}/settings")
+    check(level(now)["in_use"] == "on" and "an organization on this computer requires it" in level(now)["not_as_set"] and "Clinic" not in json.dumps(level(now)),
+          "the project's settings say that an organization requires it, not which", json.dumps(level(now)))
     check(not settings.parent.exists(), "and nothing that the agent could change before is gone on with")
     h.proc.terminate(); h.proc.wait(timeout=30)
 
@@ -122,7 +149,7 @@ def no_sandbox(base, others):
     rel = ".gemini/antigravity-cli/antigravity-oauth-token"
     a = Workroom(base / "h-open-acp", {"WORKROOM_AGENT_KIND": "antigravity", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": f"acp --sign-in {rel}",
                                        "WORKROOM_AGENT_LOGIN_FILE": str(token), "WORKROOM_CONFIG": str(base / "open-acp-settings" / "config.toml"),
-                                       "WORKROOM_TEST_SANDBOX_OFF": "always"}).start(); others.append(a)
+                                       "WORKROOM_SANDBOX_OFF": "always", "WORKROOM_AGENT_SANDBOX": "off"}).start(); others.append(a)
     project = a.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-open-acp"))})["id"]
     a.ok("POST", f"/api/projects/{project}/check-command", {"command": "echo 3 passed"})
     t = a.new_task(project, f"writenow b.txt hi\nsignin\nmcp\nwr list_peers {{}}\nbash cat {outside}\nbash run-check", title="Open too", start=True)
@@ -143,7 +170,7 @@ def no_sandbox(base, others):
 
     # A task's setup, its check and the commands of its agent run as its agent does.
     c = Workroom(base / "h-open-checks", {"WORKROOM_CONFIG": str(base / "open-checks-settings" / "config.toml"),
-                                          "WORKROOM_TEST_SANDBOX_OFF": "attended"}).start(); others.append(c)
+                                          "WORKROOM_SANDBOX_OFF": "attended", "WORKROOM_AGENT_SANDBOX": "off"}).start(); others.append(c)
     project = c.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-open-checks"))})["id"]
     c.ok("POST", f"/api/projects/{project}/setup", {"command": f"cp {outside} from-setup.txt"})
     # It leaves a program running that holds its output open, as a test that starts a server may.

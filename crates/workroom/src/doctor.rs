@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::checks::{blocking, check, render, Check, Status};
-use crate::machine_checks::{commands_check, commands_problem, commands_unknown, machine, Places};
+use crate::machine_checks::{
+    commands_check, commands_problem, commands_unknown, machine_as_set, Places,
+};
 use crate::settings::{self, Settings};
 use crate::settings_checks::configured;
 
@@ -45,7 +47,7 @@ pub fn every(
     home: Option<&Path>,
     port: Option<u16>,
 ) -> Vec<Check> {
-    let mut checks = machine(fence_bin, at);
+    let mut checks = machine_as_set(fence_bin, at, settings);
     let user_home = crate::paths::user_home();
     let data = home
         .map(Path::to_path_buf)

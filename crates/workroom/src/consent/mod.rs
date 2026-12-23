@@ -19,7 +19,7 @@ use agent::kinds::AgentKind;
 use agent::rules::{Kind, Rules};
 use serde_json::{json, Value};
 
-use crate::settings::sandbox_off::{Open, Projects, When};
+use crate::settings::sandbox_off::{Open, Projects, When, AGENT_SANDBOX};
 use crate::settings::{self, Settings};
 
 // The parts of the module, whose items are named as the module's own.
@@ -340,12 +340,7 @@ impl Facts {
 
     /// With what may run with no sandbox. The organizations' files are read only when the settings allow some.
     pub fn with_no_sandbox(mut self, agents: &crate::settings::Agents) -> Facts {
-        let off = agents.sandbox_off.clone();
-        self.no_sandbox = match crate::orgs::root() {
-            Some(root) if off.switched_on() => off.held_to(crate::orgs::sandbox_off_cap(&root)),
-            _ => off,
-        }
-        .open();
+        self.no_sandbox = crate::orgs::sandbox_off_here(agents.sandbox_off.clone()).open();
         self
     }
 
@@ -377,20 +372,29 @@ impl Facts {
         agents: &BTreeMap<String, AgentEntry>,
         own: &BTreeMap<String, Vec<(&'static str, String)>>,
     ) -> Facts {
+        // A project's own word on the sandbox is no line here: `with_no_sandbox` says which projects have none.
+        let own: BTreeMap<&String, Vec<&str>> = own
+            .iter()
+            .map(|(dir, keys)| {
+                let keys = keys.iter().map(|(k, _)| *k);
+                (dir, keys.filter(|k| *k != AGENT_SANDBOX).collect())
+            })
+            .filter(|(_, keys): &(_, Vec<&str>)| !keys.is_empty())
+            .collect();
         self.projects = own
             .iter()
-            .filter(|(_, keys)| !keys.is_empty())
             .filter_map(|(dir, keys)| {
-                let agent = agents.get(dir)?;
-                let keys: Vec<&str> = keys.iter().map(|(k, _)| *k).collect();
-                Some(project_line(dir, &keys, agent))
+                let agent = agents.get(*dir)?;
+                Some(project_line(dir, keys, agent))
             })
             .collect();
         let data = PathBuf::from(&self.data);
         self.each_project = own
-            .iter()
-            .filter(|(_, keys)| !keys.is_empty())
-            .filter_map(|(dir, _)| Some((dir.clone(), Facts::of(agents.get(dir)?, &data).reach())))
+            .keys()
+            .filter_map(|dir| {
+                let reach = Facts::of(agents.get(*dir)?, &data).reach();
+                Some(((*dir).clone(), reach))
+            })
             .collect();
         self
     }
