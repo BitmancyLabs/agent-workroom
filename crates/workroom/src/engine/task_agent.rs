@@ -522,7 +522,7 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
             // Where its tasks reach, and the one model of an account that fixes it (a model server, or a key with
             // a model named): a menu of other models would change nothing.
             json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": o.id == own_id,
-                "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": composer::fixed_model(o)})
+                "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": offers::fixed_model(o)})
         })
         .collect();
     all.sort_by_key(|k| k["default"] != json!(true));

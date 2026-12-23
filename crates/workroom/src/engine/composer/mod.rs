@@ -1,24 +1,14 @@
-//! The reply box: what the agent says it offers (models, thinking levels, modes, slash commands), the choices a person
-//! makes for the next turn, files of the work copy a message points at, files and images attached to a message, and
-//! messages that wait for the running turn.
-//!
-//! The menus are filled from what the agent program reported, not from a list of Workroom's: Claude Code answers its
-//! `initialize` control request with its models and commands, an ACP agent sends its config options, modes and
-//! commands. The last report is kept with the task, so the menus are there between turns.
+//! The reply box: the choices a person makes for the next turn, among what the agent offers (`offers.rs`), files of the
+//! work copy a message points at, files and images attached to a message, and messages that wait for the running turn.
 
 use super::*;
 
 mod attachments;
-mod offers;
+mod choices;
 mod queue;
 
 pub(super) use attachments::attachments_of;
 use attachments::doc_size;
-pub(crate) use offers::fixed_model;
-pub(super) use offers::{
-    acp_choices, acp_offer, claude_context, claude_offer, commands_of, context_size, context_used,
-    pin_models, server_vision,
-};
 pub(super) use queue::{queue_message, queued_back, queued_in, take_queued};
 
 /// At most this many files and images go with one message.

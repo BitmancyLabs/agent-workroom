@@ -591,7 +591,7 @@ impl Engine {
             }
         };
         let end = run(true);
-        if end.state != "error" || !super::big_copy::too_big(&end.why) {
+        if end.state != "error" || !crate::copy_size::too_big(&end.why) {
             return end;
         }
         // The build output kept from earlier checks (this task's, and the seed of the project it started from) grows

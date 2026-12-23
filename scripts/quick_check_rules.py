@@ -82,6 +82,7 @@ RULES = [
     (ENGINE + "copilot_login.rs", "flow:accounts"),
     (ENGINE + "program_runs.rs", "page:accounts page:setup"),
     (ENGINE + "probe.rs", "flow:local_models flow:accounts page:local-models page:switch-agent"),
+    (ENGINE + "offers.rs", "flow:local_models flow:accounts flow:acp_flow page:local-models page:switch-agent"),
     (ENGINE + "agents_page.rs", "flow:first_install page:first-install page:orgs"),
     (ENGINE + "model_server.rs", "flow:local_models flow:model_chat page:local-models"),
     (ENGINE + "serving.rs", "flow:local_models flow:model_chat"),

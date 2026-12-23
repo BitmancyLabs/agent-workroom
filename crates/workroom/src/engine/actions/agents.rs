@@ -116,7 +116,7 @@ impl Engine {
             self.agent_of_kind(dir, kind)
         };
         entry
-            .and_then(|e| composer::fixed_model(&e))
+            .and_then(|e| offers::fixed_model(&e))
             .unwrap_or_default()
     }
 
