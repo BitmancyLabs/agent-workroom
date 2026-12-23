@@ -27,7 +27,7 @@ use agent::accounts::{self, Account};
 
 use super::account_keys::key_told;
 use super::agents_page::{from_home, kind_logins, kinds_facts, probe, program_of, SignIn};
-use super::settings_page::{unusable, SAVING_SETTINGS};
+use super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::keys;
 use crate::keys_cli;

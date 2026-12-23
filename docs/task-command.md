@@ -75,7 +75,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | 4 | `wait` only: the time is up and the task still works |
 
 A wait does not end between a turn and what follows it: the check, the workflow's next step, a message in the line, or
-a rest until a usage limit resets. It also goes on when Workroom starts again, if it is back within a minute.
+a rest until a usage limit resets. It also goes on when Workroom starts again, if it is back within a minute, and while
+a turn or a message waits for that restart. It ends with 3 when "Before you start" must be accepted first.
 
 ## For a program: `--json`
 
@@ -92,6 +93,8 @@ In both:
 | `needs_you` | `true` when it waits on a person, also to finish it |
 | `runs_as`, `runs_as_name` | The agent program or account that runs it: `claude`, `Claude Code` |
 | `agent`, `model` | The named agent and the model, empty when none was chosen |
+| `waits` | Why its next turn has not started, when it starts by itself: `for` (`limit`, `consent`, `restart`, `refused`), `words` (the reason, in short), `why` in whole sentences, and `at`, when it starts, if that is known. `null` otherwise |
+| `line` | The same for a task in line: `for`, `ahead` (how many are before it), `words` (its place, in short), `why`, and `since`, when it joined. `null` when it is in none |
 | `state` | The state Workroom stores. Use `standing`: `idle` alone does not say whether the work is done |
 
 For one task also:
@@ -114,9 +117,9 @@ The words of `standing`:
 
 | `wait` | Words |
 |---|---|
-| goes on | `working`, `resting` (a usage limit), `in_line` (it waits for room to start), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
+| goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
 | ends with 0 | `ready`, `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished` |
-| ends with 3 | `asks`, `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
+| ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
 | ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `discarded` |
 
 ## Who may use it
