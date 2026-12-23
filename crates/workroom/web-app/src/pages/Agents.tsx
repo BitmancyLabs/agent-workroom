@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
+import { MarkdownArea } from "@/components/app/markdown-area";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
 import { loginOf, loginOptions, preferredLogin, readiness, type Account, type Readiness } from "@/lib/accounts";
@@ -419,7 +419,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
           </Row>
         ) : null}
         <Row label="Standing instructions" htmlFor="ag-instructions" help="Given to it with every task it starts, after its organization’s notes and before the project’s own.">
-          <Textarea id="ag-instructions" rows={6} value={d.instructions} onChange={(e) => set("instructions", e.target.value)}
+          <MarkdownArea id="ag-instructions" rows={6} value={d.instructions} onChange={(e) => set("instructions", e.target.value)}
             placeholder="In your own words, e.g. Look for what a change breaks before what it adds." />
           {/* What it settles by itself, what it asks you about first, and what it never does: three headings in its own
               instructions, which it is told as they are. Offered once, while the instructions have none of them. */}

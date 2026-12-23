@@ -28,6 +28,8 @@ RULES = [
     (ENGINE + "turn/after.rs", "flow:account_limits flow:check_fix flow:messages flow:workflow_actions"),
     (ENGINE + "turn/count.rs", "flow:cut_use flow:budgets"),
     (ENGINE + "mod.rs", "flow:walk flow:live_stream flow:harder"),
+    (ENGINE + "opening.rs", "flow:walk flow:cut_work flow:restart_waits flow:restart_sweeps flow:health"),
+    (ENGINE + "clock.rs", "flow:health flow:intake flow:backups flow:stall flow:account_limits page:triggers"),
     (ENGINE + "session.rs", "flow:walk flow:harder flow:check_fix flow:quick_check flow:guidance"),
     (ENGINE + "tasks.rs", "flow:walk flow:archive flow:tidy flow:task_command flow:attachments"),
     (ENGINE + "starting.rs", "flow:starts flow:walk flow:cut_work"),

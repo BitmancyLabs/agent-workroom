@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, Bot, Building2, FolderGit2, FolderPlus, Pencil, Plus, Trash2, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { MarkdownArea } from "@/components/app/markdown-area";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { Picker } from "@/components/workbench/picker";
@@ -175,7 +175,7 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
           onChange={(e) => setD({ ...d, about: e.target.value })} />}
       </Field>
       <Field id="org-notes" label="Standing notes">
-        {(p) => <Textarea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
+        {(p) => <MarkdownArea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
           placeholder="Told to every agent at work in it, before its own instructions. Your rules still decide what any agent may do." />}
       </Field>
       <fieldset id="org-limits" className="flex flex-col gap-2">

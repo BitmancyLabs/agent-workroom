@@ -31,7 +31,7 @@ pub const CLOCK_BUSY_SECS: i64 = 30 * 60;
 /// its work: `fail`. Fewer is `warn`: the next look may go through.
 pub const CLOCK_FAILED_LOOKS: i64 = 3;
 
-/// What the thread that looks at the clock (`intake.rs`) has done lately, for `clock:looked`.
+/// What the thread that looks at the clock (`clock.rs`) has done lately, for `clock:looked`.
 #[derive(Default)]
 pub(super) struct ClockSeen {
     /// When it last got on: the thread was started, or a look began, or a part of one ended, or a look went through.

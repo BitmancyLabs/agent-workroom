@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { AlertTriangle, CircleCheck, CirclePause, Flag, FolderGit2, Pencil, Plus, Target, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { MarkdownArea } from "@/components/app/markdown-area";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { Picker } from "@/components/workbench/picker";
@@ -150,7 +150,7 @@ function GoalDialog({ org, orgName, draft, onClose }: { org: string; orgName: st
         <Picker name="goal-status" label="Status" options={statuses} value={d.status} onChange={(v) => setD({ ...d, status: v })} />
       </div>
       <Field id="goal-notes" label="Notes for its agents">
-        {(p) => <Textarea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
+        {(p) => <MarkdownArea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
           placeholder="Told to every agent of a task made in it, after the organization's notes. Your rules still decide what any agent may do." />}
       </Field>
     </FormDialog>
