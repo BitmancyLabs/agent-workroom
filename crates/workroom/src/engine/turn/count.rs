@@ -90,7 +90,7 @@ impl Engine {
             Some(said) if start => end.count.starts_at(said),
             Some(said) => {
                 end.asking.waits = false;
-                end.count.stands_at(said);
+                end.count.stands_at_about(said);
                 self.used_so_far(ctx, end);
             }
             // An older version, or words Workroom cannot read.

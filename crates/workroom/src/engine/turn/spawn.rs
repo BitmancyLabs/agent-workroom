@@ -92,10 +92,7 @@ impl Engine {
     /// ends. This runs on the turn's own thread, which lives until the program has ended: the kernel ends the
     /// program when the thread that started it is gone, so a killed Workroom leaves nothing running.
     pub(in crate::engine) fn drive(&self, live: &Arc<Live>, ctx: &TurnCtx) -> TurnEnd {
-        let mut end = TurnEnd {
-            count: crate::budgets::Count::new(ctx.total_before),
-            ..TurnEnd::default()
-        };
+        let mut end = TurnEnd::default();
         // The project's agent: a project can run another program than the rest.
         let agent = match self.agent_in_turn(ctx.task_id, live) {
             Ok(agent) => agent,
@@ -123,11 +120,20 @@ impl Engine {
         if !live.set_up.load(Ordering::SeqCst) {
             self.set_up_sandbox(live, ctx);
         }
+        self.run_turn(live, ctx, &agent)
+    }
+
+    /// Give the turn to the agent's program, one kept ready or a new one, with nothing counted yet.
+    fn run_turn(&self, live: &Arc<Live>, ctx: &TurnCtx, agent: &AgentEntry) -> TurnEnd {
+        let mut end = TurnEnd {
+            count: crate::budgets::Count::new(ctx.total_before),
+            ..TurnEnd::default()
+        };
         let acp = agent.protocol() == Protocol::Acp;
         let argv = if acp {
-            self.acp_argv(live, &agent, ctx, &mut end)
+            self.acp_argv(live, agent, ctx, &mut end)
         } else {
-            self.claude_argv(&agent, ctx)
+            self.claude_argv(agent, ctx)
         };
         let key = self.warm_key(ctx, &argv);
         self.run_agent(live, ctx, argv, acp, end, key)
@@ -534,12 +540,16 @@ impl Engine {
                 break;
             }
         }
+        Self::acp_starts_at(ctx, acp_kept.is_some(), &mut end);
         if let Some(kept) = acp_kept {
             self.acp_again(live, ctx, &mut end, kept);
         }
-        if !acp && end.error.is_none() {
+        // Nothing is sent into a kept program after its prompt before it has said something: it may have ended.
+        let mut steers = !acp && end.error.is_none();
+        if steers && !again {
             *lock(&live.steerable) = Some(ctx.clone());
         }
+        let mut silent = true;
         // Read until the output ends; or, for a program that may be kept, until its answer asks for that and the
         // turn went well enough to keep it.
         let mut asked_to_keep = false;
@@ -558,6 +568,10 @@ impl Engine {
             match lines.recv_timeout(Duration::from_millis(100)) {
                 Ok(warm::Out::Line(buf)) => {
                     heard.store(since.elapsed().as_millis() as u64, Ordering::SeqCst);
+                    silent = false;
+                    if std::mem::take(&mut steers) && again {
+                        *lock(&live.steerable) = Some(ctx.clone());
+                    }
                     let line = String::from_utf8_lossy(&buf);
                     let line = line.trim_end_matches(['\n', '\r']);
                     if acp {
@@ -623,7 +637,7 @@ impl Engine {
                 .ok()
                 .and_then(|s| s["agent_session"].as_str().map(str::to_string))
                 .unwrap_or_default();
-            let acp_kept = acp.then(|| end.acp.kept());
+            let acp_kept = acp.then(|| end.acp.kept(&end.model));
             let secs = self.agents().warm_secs;
             match warm::keep(
                 live,
@@ -664,7 +678,43 @@ impl Engine {
             run,
             scratch,
         };
-        self.program_ended(live, ctx, program, end, Some((quieted, quiet, renewed)))
+        // It died while it was kept ready (its machine short of memory, say, or somebody ended it), which shows only
+        // now that it was let go on: it takes nothing, or takes the prompt and ends without a word. Nobody has read
+        // the prompt, so a new program is started for the turn as if none had been kept.
+        let unread = match &end.error {
+            None => true,
+            Some(why) => why.starts_with(NOT_WRITTEN),
+        };
+        let gone = again
+            && silent
+            && unread
+            && !live.stop_asked.load(Ordering::SeqCst)
+            && !quieted.load(Ordering::SeqCst)
+            && program.scratch.as_ref().and_then(|w| w.ended()).is_none();
+        let ended = self.program_ended(live, ctx, program, end, Some((quieted, quiet, renewed)));
+        if !gone {
+            return ended;
+        }
+        match self.agent_in_turn(ctx.task_id, live) {
+            Ok(agent) => {
+                self.emit(
+                    ctx.task_id,
+                    ctx.sid,
+                    "note",
+                    json!({"text": "The agent that was kept ready had ended meanwhile, so it is started again. Nothing is lost."}),
+                );
+                self.note(
+                    ctx.task_id,
+                    "workroom",
+                    "agent.kept_gone",
+                    json!({"session": ctx.sid, "turn": ctx.turn_id, "stderr": clip(&ended.stderr, 600)}),
+                );
+                // The one that is gone may have asked to be kept after this turn: the new one has not answered yet.
+                live.park.store(0, Ordering::SeqCst);
+                self.run_turn(live, ctx, &agent)
+            }
+            Err(_) => ended,
+        }
     }
 
     /// Start the turn's program behind the session's fence.

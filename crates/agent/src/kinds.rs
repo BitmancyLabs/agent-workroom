@@ -349,6 +349,13 @@ impl AgentKind {
         }
     }
 
+    /// Does the program say its tokens, in its answer to a prompt, as a total since it was started? The protocol's own
+    /// words are "for this turn", and Antigravity CLI keeps to them. Copilot CLI (1.0.129) and Hermes Agent add up from
+    /// 0 in each new program, also in a conversation they load again.
+    pub fn tokens_since_start(self) -> bool {
+        matches!(self, AgentKind::Copilot | AgentKind::Hermes)
+    }
+
     /// Whose terms and account the work counts against, for "Before you start".
     pub fn account(self) -> &'static str {
         match self {

@@ -35,6 +35,26 @@ impl Tokens {
         })
     }
 
+    /// From the `usage` of an ACP agent's answer to a prompt. Its field names say nothing of whether the tokens read
+    /// from a cache are part of `inputTokens` (Copilot, Hermes) or stand beside it, nor whether the thinking is part
+    /// of `outputTokens`; `totalTokens` tells. All 0 is a program that was told nothing by its model's service.
+    pub fn of_acp(usage: &Value) -> Option<Tokens> {
+        let n = |key: &str| usage[key].as_i64().unwrap_or(0).max(0);
+        let (input, output) = (n("inputTokens"), n("outputTokens"));
+        let (cache_read, cache_write) = (n("cachedReadTokens"), n("cachedWriteTokens"));
+        let (cached, thought) = (cache_read + cache_write, n("thoughtTokens"));
+        let beyond = n("totalTokens") - input - output;
+        let beside = cached > input || (cached > 0 && [cached, cached + thought].contains(&beyond));
+        let thought_beside = thought > 0 && beyond == thought + if beside { cached } else { 0 };
+        let t = Tokens {
+            input: if beside { input } else { input - cached },
+            output: output + if thought_beside { thought } else { 0 },
+            cache_read,
+            cache_write,
+        };
+        (t.sum() > 0).then_some(t)
+    }
+
     pub fn plus(self, more: Tokens) -> Tokens {
         Tokens {
             input: self.input + more.input,

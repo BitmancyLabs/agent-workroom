@@ -50,9 +50,11 @@ pub fn usage(conn: &Connection, by: &str, since: i64, tz: &TimeZone) -> Result<V
         // A turn that still runs is counted by what its calls have used so far; what it has not said yet is not missing.
         let running = r["state"] == "running";
         sum.running += i64::from(running);
+        // Nor is anything of a turn whose program never started: it used nothing.
+        let nothing_missing = running || r["state"] == NOT_STARTED;
         match r["cost_usd"].as_f64() {
             Some(c) => sum.cost = Some(sum.cost.unwrap_or(0.0) + c),
-            None if running => {}
+            None if nothing_missing => {}
             None => sum.no_cost += 1,
         }
         match r["input_tokens"].as_i64() {
@@ -65,7 +67,7 @@ pub fn usage(conn: &Connection, by: &str, since: i64, tz: &TimeZone) -> Result<V
                     cache_write: n("cache_write_tokens"),
                 }));
             }
-            None if running => {}
+            None if nothing_missing => {}
             None => sum.no_tokens += 1,
         }
     }
@@ -87,6 +89,27 @@ pub fn usage(conn: &Connection, by: &str, since: i64, tz: &TimeZone) -> Result<V
             row
         })
         .collect())
+}
+
+/// Why what some turns since `since` used is not known, as their programs or Workroom said it, with how many turns of
+/// which account: those without tokens first, then those without a cost, the most turns first.
+pub fn not_known(conn: &Connection, since: i64) -> Result<Vec<Value>, String> {
+    let mut all = Vec::new();
+    for (what, number, why) in [
+        ("tokens", "input_tokens", "no_tokens"),
+        ("cost", "cost_usd", "no_cost"),
+    ] {
+        all.extend(db::rows(
+            conn,
+            &format!(
+                "SELECT '{what}' AS what, account, {why} AS why, COUNT(*) AS turns FROM meter \
+                 WHERE started_ts >= ?1 AND {number} IS NULL AND state NOT IN ('running', '{NOT_STARTED}') \
+                 GROUP BY account, {why} ORDER BY turns DESC, account, why"
+            ),
+            params![since],
+        )?);
+    }
+    Ok(all)
 }
 
 /// The organization of a task's row: the built-in one for a task with none.
@@ -182,6 +205,30 @@ pub fn usage_table(by: &str, rows: &[Value]) -> String {
         out.push('\n');
     }
     out
+}
+
+/// The rows of [`not_known`] as lines for a terminal; empty when there are none.
+pub fn not_known_lines(rows: &[Value]) -> String {
+    let line = |r: &Value| {
+        let (turns, account) = (r["turns"].as_i64().unwrap_or(0), text_of(r, "account"));
+        let s = if turns == 1 { "" } else { "s" };
+        let what = text_of(r, "what");
+        format!(
+            "  {what} of {turns} turn{s} of {account}: {}\n",
+            text_of(r, "why")
+        )
+    };
+    if rows.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nNot known, and why:\n{}",
+        rows.iter().map(line).collect::<String>()
+    )
+}
+
+fn text_of<'a>(row: &'a Value, key: &str) -> &'a str {
+    row[key].as_str().unwrap_or("")
 }
 
 /// One line for a budget, from its [`view`].

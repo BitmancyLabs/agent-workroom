@@ -11,6 +11,11 @@
 //! itself: the `usage` of each message, whose numbers read are exact and whose number written is only the first few
 //! (the program sends the message before its end is counted), and none of a helper agent's last message. Each number
 //! of the two that is larger is the one nearer to what was used: neither can be more than was, but for the rounding.
+//! Once an answer said the exact total, rounded words for the same total change nothing, whichever came first.
+//!
+//! Some ACP agents say their tokens as a total too, but one that begins from nothing with each program, also in a
+//! conversation that goes on: Workroom knows where it stands as the turn begins without being told
+//! ([`Count::program_starts_at`]).
 
 use std::collections::HashSet;
 
@@ -134,11 +139,17 @@ pub struct Count {
     known: Total,
     /// Where the program itself said its total stands as the turn begins. None: it did not say.
     start: Option<Total>,
-    /// The newest total it said.
-    now: Option<Total>,
+    /// Where its count of tokens stands as the turn begins, for a program that counts them from its own start.
+    from: Option<Tokens>,
+    /// The newest total it said to the last digit.
+    exact: Option<Total>,
+    /// The newest total it said in rounded words.
+    words: Option<Total>,
     /// What the messages of this turn said they used, each counted once by its id.
     calls: Option<Tokens>,
     seen: HashSet<String>,
+    /// What the program said the whole turn used until then, the newest.
+    turn: Option<Tokens>,
     /// What the turn's answers (its `result` messages) said they used. Some also for an answer without a number.
     answers: Option<Option<Tokens>>,
 }
@@ -168,13 +179,40 @@ impl Count {
         });
     }
 
-    /// The program said its total within the turn. A total only grows while a program runs.
+    /// The program counts tokens from its own start, and stands at this many as the turn begins: none in a program
+    /// started for the turn, the last answer's total in one kept ready since.
+    pub fn program_starts_at(&mut self, tokens: Tokens) {
+        self.from = Some(tokens);
+    }
+
+    /// The program said its exact total within the turn. A total only grows while a program runs.
     pub fn stands_at(&mut self, said: Total) {
-        let was = self.now.unwrap_or_default();
-        self.now = Some(Total {
-            cost: more(was.cost, said.cost, f64::max),
-            tokens: more(was.tokens, said.tokens, Tokens::most),
-        });
+        self.exact = Some(grown(self.exact, said));
+    }
+
+    /// The program said its total within the turn in words for a person, with rounded numbers.
+    pub fn stands_at_about(&mut self, said: Total) {
+        self.words = Some(grown(self.words, said));
+    }
+
+    /// The newest total: the exact one, and the rounded one only where it shows that more was used since.
+    fn now(&self) -> Total {
+        let exact = self.exact.unwrap_or_default();
+        let Some(words) = self.words else {
+            return exact;
+        };
+        let more_since = match (words.cost, exact.cost) {
+            (Some(words), Some(exact)) => words > exact && !same_cost(words, exact),
+            (words, _) => words.is_some(),
+        };
+        if more_since {
+            grown(Some(exact), words)
+        } else {
+            Total {
+                cost: exact.cost,
+                tokens: exact.tokens.or(words.tokens),
+            }
+        }
     }
 
     /// A message of the model's went by, a helper agent's too. It comes in several lines, one for each part, each with
@@ -195,53 +233,62 @@ impl Count {
         self.calls = Some(self.calls.unwrap_or_default().plus(t));
     }
 
+    /// The program said what the whole turn has used until now: not the conversation, and not one request.
+    pub fn turn_stands_at(&mut self, t: Tokens) {
+        self.turn = more(self.turn, Some(t), Tokens::most);
+    }
+
     /// An answer to the turn's prompt: its exact total, and its own tokens (its `usage` is of that one answer, so
     /// several add up). In the same program the total cannot be below what it said before: one that is belongs to an
-    /// error's message with no numbers in it, and [`Count::stands_at`] keeps the larger.
+    /// error's message with no numbers in it, and the larger is kept.
     pub fn answered(&mut self, result: &Value) {
-        let said = Total::of_result(result);
-        // Exact now: the rounded one said before it may stand a little above.
-        if let (Some(exact), Some(was)) = (said.cost, self.now.and_then(|n| n.cost)) {
-            if same_cost(was, exact) {
-                self.now = None;
-            }
-        }
-        self.stands_at(said);
+        self.stands_at(Total::of_result(result));
         let own = Tokens::of_claude(&result["usage"]);
         self.answers = Some(more(self.answers.flatten(), own, Tokens::plus));
     }
 
-    /// The total to keep for the conversation's next turn: the last exact one. A program that says where it starts says
-    /// its total in rounded words until it answers, and those are not kept; one that does not (an ACP agent) says it
-    /// exactly each time.
+    /// The total to keep for the conversation's next turn: the last exact one, with the kept cost where the turn said
+    /// none. Rounded words are not kept.
     pub fn to_keep(&self) -> Option<Total> {
-        let exact = self.answers.is_some() || self.start.is_none();
-        self.now.filter(|n| exact && n.cost.is_some())
+        let exact = self
+            .exact
+            .filter(|n| n.cost.is_some() || n.tokens.is_some())?;
+        Some(Total {
+            cost: exact.cost.or(self.known.cost),
+            tokens: exact.tokens,
+        })
     }
 
     /// Where the total stood before the turn: as the program said, else as Workroom kept it, unless what came since
     /// shows that the program did not go on from there.
     fn before(&self) -> Total {
-        if let Some(start) = self.start {
-            return start;
-        }
-        let now = self.now.unwrap_or_default();
-        let seen = self.answers.flatten().or(self.calls).unwrap_or_default();
-        let went_on = match (now.tokens, self.known.tokens) {
-            (Some(now), Some(known)) => now.covers(known.plus(seen)),
-            _ => now.cost >= self.known.cost,
+        let now = self.now();
+        let mut before = match self.start {
+            Some(start) => start,
+            None => {
+                let seen = self.answers.flatten().or(self.calls).unwrap_or_default();
+                let went_on = match (now.tokens, self.known.tokens) {
+                    // A program that counts its tokens from its own start says nothing with them of its cost.
+                    (Some(now), Some(known)) if self.from.is_none() => now.covers(known.plus(seen)),
+                    _ => now.cost >= self.known.cost,
+                };
+                if went_on {
+                    self.known
+                } else {
+                    Total::default()
+                }
+            }
         };
-        if went_on {
-            self.known
-        } else {
-            Total::default()
+        if self.from.is_some() {
+            before.tokens = self.from;
         }
+        before
     }
 
     /// What the turn used until now: a cost and tokens, each none when nothing says it. A turn that was not answered
     /// and of which nothing was counted yet is not known, not 0: its first call was under way.
     pub fn used(&self) -> (Option<f64>, Option<Tokens>) {
-        let (now, before) = (self.now.unwrap_or_default(), self.before());
+        let (now, before) = (self.now(), self.before());
         let cost = now.cost.map(|now| match before.cost {
             Some(before) if now >= before => now - before,
             _ => now,
@@ -252,12 +299,25 @@ impl Count {
             None if before.cost.is_some_and(|c| c > 0.0) => Tokens::default(),
             _ => now,
         });
-        let seen = more(self.calls, self.answers.flatten(), Tokens::most);
+        let said = more(self.turn, self.answers.flatten(), Tokens::most);
+        let seen = more(self.calls, said, Tokens::most);
         let tokens = more(added.filter(|t| t.sum() > 0), seen, Tokens::most);
         if self.answers.is_some() {
-            return (cost, tokens);
+            // A model wrote messages, and all of them used 0: its server counts none, which is not 0. A command the
+            // program answers itself asks no model, and used 0.
+            let counted = |t: &Tokens| t.sum() > 0 || self.seen.is_empty();
+            return (cost, tokens.filter(counted));
         }
         (cost.filter(|c| *c > 0.0), tokens.filter(|t| t.sum() > 0))
+    }
+}
+
+/// Two of a program's totals, the larger of each number.
+fn grown(was: Option<Total>, said: Total) -> Total {
+    let was = was.unwrap_or_default();
+    Total {
+        cost: more(was.cost, said.cost, f64::max),
+        tokens: more(was.tokens, said.tokens, Tokens::most),
     }
 }
 
@@ -386,7 +446,7 @@ mod tests {
         assert!(!c.call("", &usage) && !c.call("b", &Value::Null));
         // The message alone: what it read is known, its cost is not.
         assert_eq!(c.used(), (None, Some(t(100, 1, 10_000, 1000))));
-        c.stands_at(words("0.0522", "Usage by model:\n  m:  300 input, 1.5k output, 30.0k cache read, 3.0k cache write ($0.0522)"));
+        c.stands_at_about(words("0.0522", "Usage by model:\n  m:  300 input, 1.5k output, 30.0k cache read, 3.0k cache write ($0.0522)"));
         assert!(near(c.used().0, 0.0522));
         assert_eq!(c.used().1, Some(t(300, 1500, 30_000, 3000)));
         assert_eq!(c.to_keep(), None, "no answer said an exact total");
@@ -431,11 +491,117 @@ mod tests {
         c.starts_at(words("0.0000", NONE));
         c.answered(&result(0.0696, 4, 2));
         assert_eq!(c.used().1, Some(t(400, 2000, 40_000, 4000)));
+        // A model server that counts none says 0 for each message and for the turn: not known. A command that asked no
+        // model used 0.
+        let none = json!({"input_tokens": 0, "output_tokens": 0});
+        let mut c = Count::new(Total::default());
+        c.answered(&json!({"usage": none}));
+        assert_eq!(c.used().1, Some(Tokens::default()));
+        let mut c = Count::new(Total::default());
+        c.call("a", &none);
+        c.answered(&json!({"usage": none}));
+        assert_eq!(c.used().1, None);
         // Said in words first, then exactly: the exact one holds, though the words were rounded up.
         let mut c = Count::new(Total::default());
-        c.stands_at(words("21.25", NONE));
+        c.stands_at_about(words("21.25", NONE));
         c.answered(&json!({"total_cost_usd": 21.2451}));
         assert!(near(c.used().0, 21.2451));
         assert!(near(c.to_keep().and_then(|k| k.cost), 21.2451));
+    }
+
+    /// A real turn: 4,751 written and 748,659 read again, which the program's words round.
+    const ABOUT: &str =
+        "Usage by model:\n  m:  21 input, 4.8k output, 748.7k cache read, 9.2k cache write ($0.42)";
+
+    fn exact() -> Value {
+        json!({"total_cost_usd": 0.4213, "modelUsage": {"m": {"inputTokens": 21, "outputTokens": 4751,
+            "cacheReadInputTokens": 748_659, "cacheCreationInputTokens": 9163}}})
+    }
+
+    #[test]
+    fn once_a_turn_has_its_exact_total_rounded_words_change_nothing_in_either_order() {
+        for words_first in [true, false] {
+            let mut c = Count::new(Total::default());
+            c.starts_at(words("0.0000", NONE));
+            if words_first {
+                c.stands_at_about(words("0.42", ABOUT));
+            }
+            c.answered(&exact());
+            if !words_first {
+                c.stands_at_about(words("0.42", ABOUT));
+            }
+            assert!(near(c.used().0, 0.4213), "{:?}", c.used());
+            assert_eq!(c.used().1, Some(t(21, 4751, 748_659, 9163)));
+            assert_eq!(c.to_keep(), Some(Total::of_result(&exact())));
+        }
+        // The turn went on after its answer and was then cut: what the words say was added is counted, not kept.
+        let mut c = Count::new(Total::default());
+        c.starts_at(words("0.0000", NONE));
+        c.answered(&exact());
+        c.stands_at_about(words(
+            "0.55",
+            "Usage by model:\n  m:  30 input, 6.0k output, 900.0k cache read, 9.2k cache write ($0.55)",
+        ));
+        assert!(near(c.used().0, 0.55), "{:?}", c.used());
+        assert_eq!(c.used().1, Some(t(30, 6000, 900_000, 9200)));
+        assert_eq!(c.to_keep(), Some(Total::of_result(&exact())));
+        // An error's answer without numbers: what the words said before it stands.
+        let mut c = Count::new(Total::default());
+        c.starts_at(words("0.0000", NONE));
+        c.stands_at_about(words("0.42", ABOUT));
+        c.answered(&json!({"total_cost_usd": 0.0}));
+        assert!(near(c.used().0, 0.42), "{:?}", c.used());
+        assert_eq!(c.used().1, Some(t(21, 4800, 748_700, 9200)));
+    }
+
+    fn tokens(t: Tokens) -> Total {
+        Total {
+            cost: None,
+            tokens: Some(t),
+        }
+    }
+
+    #[test]
+    fn a_program_that_counts_tokens_from_its_own_start_is_counted_from_there() {
+        // Its first turn, then a second in the same program: each has its own.
+        let mut c = Count::new(Total::default());
+        c.program_starts_at(Tokens::default());
+        c.stands_at(tokens(t(100, 500, 10_000, 0)));
+        c.answered(&json!({}));
+        assert_eq!(c.used(), (None, Some(t(100, 500, 10_000, 0))));
+        let kept = Total::read(&c.to_keep().unwrap().text());
+        let mut c = Count::new(kept);
+        c.program_starts_at(kept.tokens.unwrap());
+        c.stands_at(tokens(t(150, 700, 25_000, 0)));
+        c.answered(&json!({}));
+        assert_eq!(c.used().1, Some(t(50, 200, 15_000, 0)));
+        // The conversation goes on in a new program, which begins from nothing, though its total passes the kept one.
+        let mut c = Count::new(kept);
+        c.program_starts_at(Tokens::default());
+        c.stands_at(tokens(t(900, 900, 90_000, 0)));
+        c.answered(&json!({}));
+        assert_eq!(c.used().1, Some(t(900, 900, 90_000, 0)));
+        // Its cost goes on from the last program's all the same, and is kept through a turn that said none.
+        let known = Total {
+            cost: Some(0.5),
+            tokens: Some(t(10, 10, 10, 0)),
+        };
+        let mut c = Count::new(known);
+        c.program_starts_at(Tokens::default());
+        c.stands_at(Total {
+            cost: Some(0.7),
+            tokens: Some(t(5, 5, 5, 0)),
+        });
+        assert!(near(c.used().0, 0.2), "{:?}", c.used());
+        assert_eq!(c.used().1, Some(t(5, 5, 5, 0)));
+        let mut c = Count::new(known);
+        c.program_starts_at(Tokens::default());
+        c.stands_at(tokens(t(5, 5, 5, 0)));
+        assert_eq!(c.to_keep().unwrap().cost, Some(0.5));
+        assert_eq!(c.used().0, None);
+        // Cut before it said anything: not known.
+        let mut c = Count::new(known);
+        c.program_starts_at(Tokens::default());
+        assert_eq!((c.used(), c.to_keep()), ((None, None), None));
     }
 }

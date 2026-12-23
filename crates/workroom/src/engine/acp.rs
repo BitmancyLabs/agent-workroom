@@ -117,9 +117,20 @@ pub(super) struct AcpKept {
     mcp: Vec<Value>,
     workroom_tools: bool,
     mode_start: Option<String>,
+    model: String,
 }
 
 impl AcpTurn {
+    /// The agent's id of the conversation; empty until it is known.
+    pub(super) fn conversation(&self) -> &str {
+        &self.session
+    }
+
+    /// The turn's prompt has gone to the agent.
+    pub(super) fn has_prompted(&self) -> bool {
+        self.prompted
+    }
+
     /// No conversation was opened or loaded in the turn.
     pub(super) fn never_opened(&self) -> bool {
         self.session.is_empty()
@@ -131,7 +142,7 @@ impl AcpTurn {
     }
 
     /// What a kept program's next turn goes on from.
-    pub(super) fn kept(&self) -> AcpKept {
+    pub(super) fn kept(&self, model: &str) -> AcpKept {
         AcpKept {
             tells_work: self.tells_work,
             session: self.session.clone(),
@@ -140,6 +151,7 @@ impl AcpTurn {
             mcp: self.mcp.clone(),
             workroom_tools: self.workroom_tools,
             mode_start: self.mode_start.clone(),
+            model: model.to_string(),
         }
     }
 }
@@ -364,6 +376,8 @@ enum Wrote {
     Program,
     /// Nobody: Workroom's extension in Pi says that a message of the model's begins or ends here.
     Mark { begins: bool },
+    /// Nobody: Workroom's extension in Pi says what one request to the model used.
+    Used(Value),
     /// The program said nothing about it.
     Unmarked,
 }
@@ -377,7 +391,10 @@ fn who_wrote(u: &Value, text: &str) -> Wrote {
         return match text {
             agent::pi::MESSAGE_BEGINS => Wrote::Mark { begins: true },
             agent::pi::MESSAGE_ENDS => Wrote::Mark { begins: false },
-            _ => Wrote::Program,
+            _ => match text.strip_prefix(agent::pi::MODEL_USED) {
+                Some(used) => Wrote::Used(serde_json::from_str(used).unwrap_or(Value::Null)),
+                None => Wrote::Program,
+            },
         };
     }
     if meta["workroom"]["program"] == true {
@@ -899,6 +916,7 @@ impl Engine {
                 if let Some(total) = total {
                     result["total_cost_usd"] = json!(total);
                 }
+                self.acp_answer_used(ctx, &v["result"], end);
                 end.count.answered(&result);
                 self.emit(
                     task_id,
@@ -925,8 +943,13 @@ impl Engine {
                         clip(&said(e), 300))}));
                 } else if v["result"]["configOptions"].is_array() {
                     let offer = offers::acp_offer(&v["result"]);
+                    Self::acp_model(end, &offer["model_now"]);
                     self.refresh_offer(task_id, &offer);
                     self.report(task_id, offer);
+                } else if let Some((_, params)) = end.acp.choices.get((n - CHOICE) as usize) {
+                    // `session/set_model` is answered with nothing: the model asked for is the one now.
+                    let model = params["modelId"].clone();
+                    Self::acp_model(end, &model);
                 }
                 self.acp_next(live, ctx, end);
             }
@@ -962,6 +985,7 @@ impl Engine {
                 offer["model_now"].as_str().unwrap_or("its own"))}),
             );
         }
+        Self::acp_model(end, &offer["model_now"]);
         end.acp.mode_start = offer["mode_now"].as_str().map(str::to_string);
         end.acp.choices = offers::acp_choices(&offer, &ctx.model, &ctx.effort, &ctx.mode);
         end.acp.sent_choices = 0;
@@ -1051,6 +1075,7 @@ impl Engine {
                 .iter()
                 .map(|(kind, data, _)| json!({"type": "image", "mimeType": kind, "data": data})),
         );
+        self.acp_before_prompt(ctx, end);
         let prompt = request(
             PROMPT,
             "session/prompt",
@@ -1112,6 +1137,7 @@ impl Engine {
         end.acp.mcp = kept.mcp;
         end.acp.workroom_tools = kept.workroom_tools;
         end.acp.mode_start = kept.mode_start;
+        end.model = kept.model;
         // The note and the project's instructions go ahead of a conversation's first prompt only; the project's note
         // on its work again when it changed since the conversation was last told it.
         end.acp.preamble.clear();
@@ -1204,6 +1230,7 @@ impl Engine {
         let text = text_of(&u["content"]);
         match who_wrote(u, &text) {
             Wrote::Mark { begins } => return self.on_program_mark(ctx, begins, end),
+            Wrote::Used(said) => return self.pi_used(ctx, &said, end),
             Wrote::Program => return self.program_says(ctx, &text, end),
             Wrote::Unmarked if end.acp.writing == Some(false) => {
                 return self.program_says(ctx, &text, end)
@@ -1264,6 +1291,7 @@ impl Engine {
             }
             "config_option_update" => {
                 let offer = offers::acp_offer(u);
+                Self::acp_model(end, &offer["model_now"]);
                 self.refresh_offer(task_id, &offer);
                 self.report(task_id, offer);
             }
@@ -1297,12 +1325,7 @@ impl Engine {
                         end.acp_cost = Some((amount, unit));
                     }
                 }
-                // Workroom's own program for a model alone says what each request to its model used.
-                let asked = &u["_meta"][chat_agent::ASK_USED];
-                if let Some(t) = crate::budgets::Tokens::of_claude(asked) {
-                    end.count.used_more(t);
-                    self.used_so_far(ctx, end);
-                }
+                self.acp_used(ctx, u, end);
             }
             "tool_call" => {
                 self.flush_acp(ctx, end);

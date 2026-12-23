@@ -35,13 +35,71 @@ impl Style {
     }
 }
 
+/// The tokens of one request, each none when the server did not say. What was read from the server's cache, or written
+/// to it, stands beside `input` and is not part of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct Used {
+    pub(super) input: Option<u64>,
+    pub(super) output: Option<u64>,
+    pub(super) cache_read: Option<u64>,
+    pub(super) cache_write: Option<u64>,
+}
+
+impl Used {
+    /// `prompt_tokens` has the cached ones in it. How many they are is said in one of two places.
+    fn openai(u: &Value) -> Used {
+        let details = &u["prompt_tokens_details"];
+        let cache_read = details["cached_tokens"]
+            .as_u64()
+            .or(u["prompt_cache_hit_tokens"].as_u64());
+        let cache_write = details["cache_write_tokens"].as_u64();
+        let cached = cache_read.unwrap_or(0) + cache_write.unwrap_or(0);
+        Used {
+            input: u["prompt_tokens"]
+                .as_u64()
+                .map(|all| all.saturating_sub(cached)),
+            output: u["completion_tokens"].as_u64(),
+            cache_read,
+            cache_write,
+        }
+    }
+
+    fn anthropic(u: &Value) -> Used {
+        Used {
+            input: u["input_tokens"].as_u64(),
+            output: u["output_tokens"].as_u64(),
+            cache_read: u["cache_read_input_tokens"].as_u64(),
+            cache_write: u["cache_creation_input_tokens"].as_u64(),
+        }
+    }
+
+    /// With what the server said later of the same request. Its numbers only grow: a server says them with every piece,
+    /// or those of the request at its start and those of the answer at its end.
+    pub(super) fn and(self, later: Used) -> Used {
+        Used {
+            input: self.input.max(later.input),
+            output: self.output.max(later.output),
+            cache_read: self.cache_read.max(later.cache_read),
+            cache_write: self.cache_write.max(later.cache_write),
+        }
+    }
+
+    /// How many tokens the conversation holds with this answer.
+    pub(super) fn in_all(&self) -> u64 {
+        [self.input, self.output, self.cache_read, self.cache_write]
+            .into_iter()
+            .flatten()
+            .sum()
+    }
+}
+
 /// A piece of the server's answer.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Part {
     Text(String),
     Thought(String),
-    /// Tokens of the request and of the answer, as far as the server said.
-    Usage(Option<u64>, Option<u64>),
+    /// What the request used, as far as the server said.
+    Usage(Used),
     /// A piece of a tool call: which call of the answer (`index`), and what this piece adds to it.
     Call {
         index: usize,
@@ -208,10 +266,7 @@ pub(super) fn event_parts(style: Style, v: &Value) -> (Vec<Part>, Option<&'stati
                 };
             }
             if v["usage"].is_object() {
-                parts.push(Part::Usage(
-                    v["usage"]["prompt_tokens"].as_u64(),
-                    v["usage"]["completion_tokens"].as_u64(),
-                ));
+                parts.push(Part::Usage(Used::openai(&v["usage"])));
             }
         }
         Style::Anthropic => match v["type"].as_str().unwrap_or("") {
@@ -228,13 +283,13 @@ pub(super) fn event_parts(style: Style, v: &Value) -> (Vec<Part>, Option<&'stati
                 }
             }
             "message_start" => {
-                let u = &v["message"]["usage"];
-                parts.push(Part::Usage(
-                    u["input_tokens"].as_u64(),
-                    u["output_tokens"].as_u64(),
-                ));
+                parts.push(Part::Usage(Used::anthropic(&v["message"]["usage"])));
             }
             "message_delta" => {
+                // Only here is the whole answer counted: the beginning has the first few tokens of it.
+                if v["usage"].is_object() {
+                    parts.push(Part::Usage(Used::anthropic(&v["usage"])));
+                }
                 stop = match v["delta"]["stop_reason"].as_str() {
                     Some("max_tokens") => Some("max_tokens"),
                     Some(_) => Some("end_turn"),
@@ -273,10 +328,7 @@ pub(super) fn whole_answer(style: Style, v: &Value) -> (Vec<Part>, &'static str)
             }
             parts.extend(call_parts(&m["tool_calls"]));
             if v["usage"].is_object() {
-                parts.push(Part::Usage(
-                    v["usage"]["prompt_tokens"].as_u64(),
-                    v["usage"]["completion_tokens"].as_u64(),
-                ));
+                parts.push(Part::Usage(Used::openai(&v["usage"])));
             }
             let stop = if v["choices"][0]["finish_reason"] == "length" {
                 "max_tokens"
@@ -298,10 +350,7 @@ pub(super) fn whole_answer(style: Style, v: &Value) -> (Vec<Part>, &'static str)
                 }
             }
             if v["usage"].is_object() {
-                parts.push(Part::Usage(
-                    v["usage"]["input_tokens"].as_u64(),
-                    v["usage"]["output_tokens"].as_u64(),
-                ));
+                parts.push(Part::Usage(Used::anthropic(&v["usage"])));
             }
             (
                 parts,
@@ -331,8 +380,39 @@ mod tests {
             Style::OpenAi,
             &json!({"choices": [{"delta": {}, "finish_reason": "length"}], "usage": {"prompt_tokens": 7, "completion_tokens": 3}}),
         );
-        assert_eq!(p, vec![Part::Usage(Some(7), Some(3))]);
+        let of = |input, output, cache_read, cache_write| Used {
+            input,
+            output,
+            cache_read,
+            cache_write,
+        };
+        assert_eq!(p, vec![Part::Usage(of(Some(7), Some(3), None, None))]);
         assert_eq!(s, Some("max_tokens"));
+        // The cached ones are part of `prompt_tokens`.
+        for usage in [
+            json!({"prompt_tokens": 100, "completion_tokens": 3, "prompt_tokens_details": {"cached_tokens": 60}}),
+            json!({"prompt_tokens": 100, "completion_tokens": 3, "prompt_cache_hit_tokens": 60, "prompt_cache_miss_tokens": 40}),
+        ] {
+            let used = of(Some(40), Some(3), Some(60), None);
+            let (p, _) = event_parts(Style::OpenAi, &json!({"choices": [], "usage": usage}));
+            assert_eq!(p, vec![Part::Usage(used)]);
+            assert_eq!(used.in_all(), 103);
+        }
+        // They stand beside `input_tokens`, and the answer is counted at its end.
+        let (start, _) = event_parts(
+            Style::Anthropic,
+            &json!({"type": "message_start", "message": {"usage": {"input_tokens": 40, "output_tokens": 1,
+                "cache_read_input_tokens": 60, "cache_creation_input_tokens": 5}}}),
+        );
+        let (end, s) = event_parts(
+            Style::Anthropic,
+            &json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 30}}),
+        );
+        assert_eq!(s, Some("end_turn"));
+        let ([Part::Usage(start)], [Part::Usage(end)]) = (&start[..], &end[..]) else {
+            panic!("{start:?} {end:?}");
+        };
+        assert_eq!(start.and(*end), of(Some(40), Some(30), Some(60), Some(5)));
         let (p, _) = event_parts(
             Style::Anthropic,
             &json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "yo"}}),

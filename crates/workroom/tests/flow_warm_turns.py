@@ -1,6 +1,6 @@
 """The flow check's `warm_turns` part, in a Workroom of its own: `flow.py WORKROOM --only warm_turns` runs it alone.
 What the parts share is in flowlib.py."""
-import json, pathlib, signal, time
+import json, os, pathlib, signal, time
 from flowlib import check, FAKE_ACP, idle, new_repo, processes_of, record_of, says, until, Workroom
 
 
@@ -118,6 +118,27 @@ def warm_turns(base, others):
         check(until(lambda: not mine() or None, "the kept program to end", 15) is None or not mine(),
               "a finished task's kept program is ended", str(mine()))
 
+    def gone():
+        """a kept program that was killed between two turns: the next turn starts a new one, and nobody sees a fault"""
+        h.ok("POST", "/api/accounts", {"id": "spoken", "kind": "acp", "label": "An ACP agent", "program": FAKE_ACP})
+        h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "claude,spoken"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        for kind, program in (("claude", "fake_claude"), ("spoken", "fake_acp")):
+            t = h.new_task(project, "pid", title=f"Killed {kind}", kind=kind, start=True)
+            h.wait(t, idle)
+            # The agent's own process alone, below the sandbox's, as a machine short of memory picks one.
+            its = [pid for pid, cmd in processes_of(home, h) if program in cmd and "bwrap" not in cmd and "workroom-fence" not in cmd]
+            for pid in its:
+                os.kill(int(pid), signal.SIGKILL)
+            h.prompt(t, "pid")
+            v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
+            runs, notes = ran_as(v), [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
+            check(len(its) >= 1 and v["turns"][-1]["state"] == "done" and len(runs) == 2 and runs[1][1] == 1 and runs[1][0] != runs[0][0]
+                  and any("is started again" in n for n in notes) and not any("Broken pipe" in n or "could not write" in n for n in notes),
+                  f"a kept program of {kind} that was killed is replaced by a new one, which answers the message",
+                  f"{its} {runs} {v['turns'][-1]} {notes[-4:]}"[:900])
+            check(len(record_of(h, t, "agent.kept_gone")) == 1, "and the record says so")
+
     def expires():
         """a kept program unused for agent.warm_minutes is ended"""
         t = h.new_task(project, "pid", title="Left", start=True)
@@ -145,6 +166,7 @@ def warm_turns(base, others):
     part(kept)
     part(failed)
     part(expires)
+    part(gone)
     h.kill(signal.SIGTERM)
 
     # An ACP agent: kept the same way, and its next turn sends the prompt with no `initialize` and no `session/load`.
