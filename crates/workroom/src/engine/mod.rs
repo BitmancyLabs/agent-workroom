@@ -62,6 +62,7 @@ mod backups;
 mod base_remote;
 mod big_copy;
 mod budgets;
+mod chat_files;
 mod chats;
 mod check;
 mod check_ci;
@@ -156,6 +157,7 @@ mod waits;
 mod warm;
 mod web;
 mod who_runs;
+mod work_file;
 mod workflows;
 use proxy::Proxy;
 

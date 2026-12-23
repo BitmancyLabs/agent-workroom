@@ -340,10 +340,19 @@ pub fn finish_forward(
 
 /// Remove a folder [`join`] made, and what git keeps of it. Nothing of value is ever only there.
 pub fn drop_join(repo: &Path, dir: &Path) {
-    if worktree_remove(repo, dir).is_err() {
-        let _ = std::fs::remove_dir_all(dir);
-        if let Some(beside) = dir.parent() {
-            prune_under(repo, beside);
-        }
+    // Forced twice: git holds one locked whose making was cut short.
+    let wt = dir.to_string_lossy();
+    let remove = || {
+        alone(repo, || {
+            git(repo, &["worktree", "remove", "-f", "-f", &wt]).is_ok()
+        })
+    };
+    if !remove() {
+        let _ = match std::fs::symlink_metadata(dir) {
+            Ok(m) if !m.is_dir() => std::fs::remove_file(dir),
+            _ => std::fs::remove_dir_all(dir),
+        };
+        // What git still has of it, now that its folder is gone.
+        remove();
     }
 }

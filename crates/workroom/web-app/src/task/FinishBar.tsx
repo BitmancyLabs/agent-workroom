@@ -1,8 +1,9 @@
 // The bar of Review & finish: what finishing does, on which commit, and the buttons for it. Its words differ for code
 // (branches and commits), for a plain folder Workroom keeps the history of (neither), and for a quick chat (nothing to finish).
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { CUT_FINISH, short } from "../lib/words";
+import { PutInProject } from "./ChatFiles";
 import { filesWord, type Size } from "./Diff";
 import { HandOn } from "./HandOn";
 
@@ -13,7 +14,7 @@ export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }
   id: number; v: any; diff: any; diffError: Error | null; size: Size; looked: string | null; cut: boolean; offered: Offered;
 }) {
   const { show, words } = offered;
-  if (v.chat) return <ChatBar offered={offered} />;
+  if (v.chat) return <ChatBar id={id} diff={diff} offered={offered} />;
   // A plain folder Workroom keeps the history of: said without branches, commits or merges.
   const kept = !!v.project.history;
   const head = short(looked ?? "").slice(0, 7);
@@ -33,11 +34,18 @@ export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }
   );
 }
 
-function ChatBar({ offered }: { offered: Offered }) {
+/** The files that are there now, without the ones the work took away. */
+export const stillThere = (diff: any): string[] => (diff?.files ?? []).filter((f: any) => f.status !== "D").map((f: any) => f.path);
+
+function ChatBar({ id, diff, offered }: { id: number; diff: any; offered: Offered }) {
+  const [putting, setPutting] = useState(false);
+  const files = stillThere(diff);
   return (
     <div className="box finish-bar">
-      <div className="fb-text"><div>The files the chat's agent left in its scratch folder. A chat has nothing to finish: carry it into a task on a project to work on one.</div></div>
-      <div className="row"><ActionButton name="carry" main offered={offered}>{offered.words.carry}</ActionButton></div>
+      <div className="fb-text"><div>The files this chat's agent made. Open one below and save it, or put them into a project's folder. To have an agent go on with them in a project, make the chat a task.</div></div>
+      <div className="row"><ActionButton name="carry" offered={offered}>{offered.words.carry}</ActionButton>
+        {files.length ? <button id="chat-put" className="primary" type="button" onClick={() => setPutting(true)}>Put in a project…</button> : null}</div>
+      {putting ? <PutInProject of={{ task: id }} org="" at={diff.head} files={files} onClose={() => setPutting(false)} /> : null}
     </div>
   );
 }

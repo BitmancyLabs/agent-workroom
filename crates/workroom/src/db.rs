@@ -545,6 +545,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("tasks", "source"),
         // the team chat an agent's quick chat speaks in, by its id; empty is none (`engine::rooms`)
         ("tasks", "room"),
+        // the commit that holds a team chat's files as its last speaker left them (`engine::chat_files`); empty is none
+        ("rooms", "head"),
         // who asked for an update from the base while a turn ran (`person`), to be made when that turn ends
         // (`engine::update_waits`); empty is none
         ("tasks", "update_after"),

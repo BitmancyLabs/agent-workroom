@@ -112,6 +112,8 @@ pub const ACTIONS: &[Action] = &[
     a("project.keep", "began keeping a plain folder's history, in Workroom's own data folder: {path}"),
     a("project.track", "started tracking a folder with git"),
     a("folder.save", "saved the person's own changes to {path} before {before}"),
+    a("folder.put", "put {count} files from {from} into {path}"),
+    a("folder.take_out", "took files that came from a chat out of {path} again"),
     a(
         "project.base_update",
         "moved the project's {base} forward to {upstream} ({commits} commits)",
