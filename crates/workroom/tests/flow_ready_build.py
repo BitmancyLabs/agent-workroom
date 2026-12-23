@@ -185,9 +185,12 @@ def ready_build(base, others):
     # Also of a project whose build never worked, which has no kept one.
     never = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-never"))})["id"]
     of = f"/api/projects/{never}/check-command"
-    h.ok("POST", of, {"command": "", "quick": "true", "ready": "exit 3"})
+    h.ok("POST", of, {"command": "", "quick": "true", "ready": "sh -c 'exit 3'; mkdir out"})
     until(lambda: list(copies.glob(f"b{never}*")), "the files of its commit")
-    until(lambda: '"failed"' in next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == never)["ready_said"], "its build to fail")
+    ended = lambda: json.loads(next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == never)["ready_said"] or "{}")
+    until(lambda: ended().get("state") == "failed", "its build to fail")
+    why = ended()["why"]
+    check("exit 3" in why and "ended with 3" in why and "|| true" in why and "before" not in why, "each part of the command counts, not only its last", why)
     h.ok("POST", of, {"command": "", "ready": ""})
     until(lambda: not list(copies.glob(f"b{never}*")), "the files of its commit to go", secs=20)
     check(not list(builds.glob(f"s{never}*")), "nothing is left of a project whose build never worked", str(sorted(os.listdir(builds))))

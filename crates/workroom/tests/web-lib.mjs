@@ -252,6 +252,18 @@ try {
     const old = [ev(1, { check_try: "running", command: "a" }), ev(2, { check_try: "failed", command: "a" }), ev(3, { check_try: "running", command: "b" })];
     assert.deepEqual(lines(old), [["a", "failed", ""], ["b", "running", ""]]);
   });
+  check("a check that is not known to have passed is neither a pass nor a failure, and says why", () => {
+    const why = "it ended without an error, but only its last part, `tail -5`, decided";
+    const build = (e) => convo.buildConversation([{ id: 1, ts: 1, ...e }], {}, undefined, { task: 7, project: 1 })[0];
+    const own = build({ kind: "check", data: { state: "unsure", by: "workroom", why, command: "make test | tail -5", head: "abc1234", duration_ms: 1000 } });
+    assert.deepEqual([own.passed, own.failed, own.unsure, own.sent], [false, false, true, true], "there is no failure to send");
+    assert.match(own.words, /^\? It is not known whether the project's check passed: it ended without an error, but only its last part/);
+    const tried = build({ kind: "note", data: { check_try: "unsure", run: 1, command: "x | tail", why } });
+    assert.deepEqual([tried.t, tried.state, tried.why], ["tried", "unsure", why]);
+    const after = build({ kind: "note", data: { after_finish: "unsure", summary: "It is not known to have gone well.", warn: true } });
+    assert.deepEqual([after.t, after.ok, after.unsure], ["afterEnd", false, true]);
+    assert.deepEqual(words.CHECK_WORDS.unsure, ["check not sure", "warn"]);
+  });
   check("Workroom's run_check reads as a check of the work, as either kind of agent names it", () => {
     // An ACP call titled with the tool's bare name, or with its command, reads as the file or the program.
     assert.equal(convo.stepWords("read", { path: "src/app.py" }, "acp:read").done, "Read src/app.py");
@@ -269,7 +281,7 @@ try {
     const started = note(1, { check_quick: "running", output: "letter two.txt:3: a word\n" });
     const runs = convo.buildConversation([started], {}, undefined, { task: 1, project: 1 });
     assert.deepEqual(runs.map((b) => [b.t, b.state, b.output]), [["quick", "running", "letter two.txt:3: a word\n"]], "what it printed so far shows while it runs");
-    for (const state of ["nothing", "found", "error"]) {
+    for (const state of ["nothing", "found", "unsure", "error"]) {
       const blocks = convo.buildConversation([started, note(2, { check_quick: state, duration_ms: 1200, output: "all of it" })], {}, undefined, { task: 1, project: 1 });
       assert.deepEqual(blocks.map((b) => [b.t, b.state, b.output, b.secs]), [["quick", state, "all of it", 1.2]], "its start and its end are one block");
     }

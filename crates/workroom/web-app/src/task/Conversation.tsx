@@ -219,10 +219,11 @@ function CheckEnd({ b, inner }: { b: Block & { t: "check" }; inner?: boolean }) 
     setBusy(false);
     setSent(true);
   };
-  return <div className={`event check ${b.passed ? "ok" : "bad"}${inner ? " inner" : ""}`} data-kind="check">
+  return <div className={`event check ${b.passed ? "ok" : b.unsure ? "ask" : "bad"}${inner ? " inner" : ""}`} data-kind="check">
     <span>{b.words}</span>
     {b.failing.length ? <ul className="check-failing small">{b.failing.map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
     {b.passed ? null : <div className="check-who small">{sent ? "The agent has it: you sent it to fix." : b.who}</div>}
+    {b.unsure ? <div className="check-do small">What you can do: look at what it printed, under Details, and finish anyway if it is fine. To have it say passed or failed the next time, put its lines into a script in the project that begins with <span className="mono">set -euo pipefail</span>, and make that script the check: it then answers with one end of its own.</div> : null}
     {b.passed ? null : <div className="row">
       {b.sent || sent || !b.task ? null : <button type="button" className="link check-send" disabled={busy} onClick={() => void send()}
         title="Sends the agent the tests that failed and the end of the check's output, to fix">{busy ? "Sending…" : "Send it to the agent to fix"}</button>}
@@ -279,13 +280,13 @@ function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
     <span>{b.summary}</span>
     {b.hint ? <div>{b.hint}</div> : null}
     {b.check ? <CheckEnd b={b.check} inner /> : null}
-    {b.ok || b.done ? null : <div className="check-who small">{sentAlready ? "The agent has it: you sent it to fix."
+    {b.ok || b.done || b.unsure ? null : <div className="check-who small">{sentAlready ? "The agent has it: you sent it to fix."
       : b.check?.who.startsWith("The agent has it") ? "The agent has the check's failure; the step after Finish runs again when you press Run it again."
       : "The agent does not know about this: the step after Finish runs outside its sandbox."}</div>}
     <div className="row">
       {b.pulls.map((url) => <a key={url} className="link after-pull" href={url} target="_blank" rel="noreferrer">{`Open ${url.replace(/^https:\/\/[^/]+\//, "")}`}</a>)}
       {b.project ? <button type="button" className="link after-settings" onClick={() => void openProjectSettings(b.project, "after")}>Where it is set</button> : null}
-      {b.ok || b.done || sentAlready || b.check?.who.startsWith("The agent has it") ? null : <button type="button" className="link after-send" disabled={asking} onClick={() => void ask()}
+      {b.ok || b.done || b.unsure || sentAlready || b.check?.who.startsWith("The agent has it") ? null : <button type="button" className="link after-send" disabled={asking} onClick={() => void ask()}
         title="Sends the agent what the step after Finish said, as your message, to fix">{asking ? "Sending…" : "Send it to the agent to fix"}</button>}
       {b.ok || b.done ? null : <button type="button" className="link after-finish-again" disabled={busy} onClick={() => void go()}
         title="Runs the project's command for after Finish again, as it is set now, on the merge this task's Finish made">
@@ -303,12 +304,14 @@ function Tried({ b }: { b: Block & { t: "tried" } }) {
     : b.state === "running" ? "is checking its work…"
     : b.state === "passed" ? "checked its work: all good"
     : b.state === "failed" ? `checked its work: ${b.failing.length ? `${b.failing.length} failed` : "the check failed"}`
+    : b.state === "unsure" ? "checked its work: not known whether it passed"
     : b.state === "dropped" ? "finished before its last check could begin, so that check was not run"
     : "tried to check its work, and the check could not run";
   const plain = ["waiting", "room", "running", "dropped"].includes(b.state);
-  return <details className={`event tried ${b.state === "passed" ? "ok" : plain ? "" : "bad"}`} data-kind="note">
+  return <details className={`event tried ${b.state === "passed" ? "ok" : plain ? "" : b.state === "unsure" ? "ask" : "bad"}`} data-kind="note" data-state={b.state}>
     <summary>{`The agent ${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
     {b.failing.length ? <ul className="check-failing small">{b.failing.slice(0, 8).map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
+    {b.why ? <p className="check-why small">{b.why}</p> : null}
     <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>
   </details>;
 }
@@ -322,10 +325,12 @@ function Quick({ b }: { b: Block & { t: "quick" } }) {
     : b.state === "dropped" ? "Quick check: not run, as the agent finished before it could begin"
     : b.state === "nothing" ? "Quick check: it found nothing in what it looked at"
     : b.state === "found" ? "Quick check: it found something"
+    : b.state === "unsure" ? "Quick check: it is not known whether it looked at everything"
     : `Quick check: it could not run to its end${b.why ? `: ${plainWhy(b.why).head}` : ""}`;
-  return <details key={b.state} className={`event tried quick${b.state === "found" || b.state === "error" ? " ask" : ""}`} data-kind="note" data-state={b.state}
+  return <details key={b.state} className={`event tried quick${["found", "unsure", "error"].includes(b.state) ? " ask" : ""}`} data-kind="note" data-state={b.state}
     open={!["waiting", "room", "dropped", "nothing"].includes(b.state)}>
     <summary>{`${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
+    {(b.state === "found" || b.state === "unsure") && b.why ? <p className="check-why small">{b.why}</p> : null}
     <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>
   </details>;
 }

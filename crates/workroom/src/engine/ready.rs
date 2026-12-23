@@ -759,6 +759,9 @@ fn at_low_priority(command: &str) -> String {
     )
 }
 
+/// What stands here for [`verdict::MAY_FAIL`]: every part of this command has always counted.
+const MAY_FAIL: &str = ". If this part may fail, say so in the command with `|| true` after it";
+
 /// Marks that a ready-made build is being made, and takes the mark away however that ends.
 struct Making(Arc<Engine>);
 
@@ -1140,19 +1143,22 @@ impl Engine {
                 &low("check_prepare"),
                 &low("ready_build"),
                 &check_fix::check_needs(project),
+                true,
             ),
             (None, &|| {}),
         );
         let goes_on = goes_on && !kept.from_nothing;
         let bytes = bytes_of(&build);
         let why = match end.state {
-            "passed" if check::top_names(&build).is_empty() => {
+            "passed" | "unsure" if check::top_names(&build).is_empty() => {
                 "it ended well and left nothing to keep: only folders at the top of the project that its ignore rules \
                  leave out are kept"
                     .to_string()
             }
-            "passed" => String::new(),
-            _ => end.why.clone(),
+            // Not sure that every part went well is no reason to build it all in each task: what a task's own run
+            // finds missing, it builds.
+            "passed" | "unsure" => String::new(),
+            _ => end.why.replace(verdict::MAY_FAIL, MAY_FAIL),
         };
         if !why.is_empty() {
             check::remove_tree(&new);
