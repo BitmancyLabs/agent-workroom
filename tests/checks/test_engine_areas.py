@@ -39,7 +39,7 @@ AREAS = [
         update_waits versions"""),
     ("Team", "chats leads mcp mcp_server new_task proposals reach requests session_reading wait_for messages/"),
     ("Workflow", "intake rooms workflows actions/"),
-    ("Turns", "acp asking gate lapses recover referred restart session standing turn_line warm turn/ composer/"),
+    ("Turns", "acp asking gate lapses recover referred restart session standing turn_line warm waits turn/ composer/"),
     ("Upkeep", "archive backups clock opening space"),
 ]
 
@@ -152,6 +152,8 @@ reading Engine::open_proposals
 reading Engine::reports_by_agent
 reading Engine::requests_now
 reading Engine::restart_view
+reading Engine::say_line
+reading Engine::waits_for
 reading actions::show_own_agent
 reading composer::Extra::stored_in
 reading composer::queue::queued_in

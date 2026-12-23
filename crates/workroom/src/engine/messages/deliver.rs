@@ -182,6 +182,11 @@ impl Engine {
         .unwrap_or_default()
     }
 
+    /// Whether a message that waits for the item starts its agent, once nothing keeps it (`wake`).
+    pub(in crate::engine) fn message_wakes(&self, task_id: i64) -> bool {
+        self.receives(task_id) && self.waiting_for(task_id).iter().any(|m| self.wakes(m))
+    }
+
     /// Several messages as one text for an agent.
     pub(super) fn told_all(&self, messages: &[&Value]) -> String {
         messages
