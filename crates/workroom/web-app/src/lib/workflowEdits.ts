@@ -3,8 +3,8 @@
 // name; how lines are read is in workflowLines.ts.
 
 import {
-  entriesUnder, endUnder, FlowForm, indentOf, insertLines, isListItem, isQuiet, openEmptyMap, readSteps, removeEntry, replaceValue, scalar, spaces,
-  splitKey, stepLines, unquote, withoutQuietEnd, type Entries, type Entry, type StepLines,
+  entriesUnder, endUnder, FlowForm, indentOf, insertLines, isListItem, isQuiet, isText, keyColumn, openEmpty, readSteps, removeEntry, removeLines,
+  replaceValue, scalar, spaces, splitKey, stepLines, unquote, withDeeperNotes, withoutQuietEnd, type Entries, type Entry, type StepLines,
 } from "./workflowLines";
 import type { OpOf } from "./workflowModel";
 
@@ -21,19 +21,19 @@ function setTop(lines: string[], key: string, value: string) {
   const kv = splitKey(lines[line], 0);
   if (!kv) return;
   const entry = { key, line, end: endUnder(lines, line, 0, lines.length), kv };
-  if (value === "" && key === "about") removeEntry(lines, entry);
+  if (value === "" && (key === "about" || key === "start")) removeEntry(lines, entry);
   else replaceValue(lines, entry, scalar(value));
 }
 
 // A new key goes under `name`, or the first of the others that is there.
 function addTop(lines: string[], key: string, value: string) {
-  const above = ["name", "id", "schema"].map((k) => topLine(lines, k)).find((line) => line >= 0) ?? -1;
-  insertLines(lines, above + 1, `${key}: ${scalar(value)}`);
+  const above = ["name", "id", "schema"].map((k) => topLine(lines, k)).find((line) => line >= 0);
+  insertLines(lines, above === undefined ? 0 : endUnder(lines, above, 0, lines.length), `${key}: ${scalar(value)}`);
 }
 
-function startIs(lines: string[], id: string): boolean {
+function startOf(lines: string[]): string {
   const line = topLine(lines, "start");
-  return line >= 0 && unquote(splitKey(lines[line], 0)?.value ?? "") === id;
+  return line < 0 ? "" : unquote(splitKey(lines[line], 0)?.value ?? "");
 }
 
 // ------------------------------------------------------------------------------------------------------------
@@ -43,8 +43,7 @@ export function setStepKey(lines: string[], o: OpOf<"key">) {
   const step = stepLines(lines, o.step);
   const entry = step.keys.get(o.key);
   if (o.value === undefined || o.value === "") {
-    // The key behind the step's dash stays: the dash would go with it.
-    if (entry && entry.line !== step.start) removeEntry(lines, entry);
+    if (entry) removeEntry(lines, entry);
   } else if (entry) {
     replaceValue(lines, entry, scalar(o.value));
   } else {
@@ -54,6 +53,7 @@ export function setStepKey(lines: string[], o: OpOf<"key">) {
 }
 
 export function addStep(lines: string[], o: OpOf<"add">) {
+  openSteps(lines);
   const steps = readSteps(lines);
   const written = (indent: number) => [`- id: ${scalar(o.step)}`, `  name: ${scalar(o.name)}`, `  category: ${o.category}`].map((l) => spaces(indent) + l);
   if (steps) {
@@ -63,19 +63,33 @@ export function addStep(lines: string[], o: OpOf<"add">) {
     while (lines.length && lines[lines.length - 1] === "") lines.pop();
     lines.push("", "steps:", ...written(2), "");
   }
-  if (!lines.some((l) => /^start:\s*\S/.test(l))) setTop(lines, "start", o.step);
+  if (!startOf(lines)) setTop(lines, "start", o.step);
 }
 
-// A step taken away, the arrows into it with it. A file that started there starts at its first step.
+// `steps: []` made `steps:`, so that a step can be written under it.
+function openSteps(lines: string[]) {
+  const line = topLine(lines, "steps");
+  const kv = line < 0 ? null : splitKey(lines[line], 0);
+  if (!kv?.value) return;
+  if (kv.value !== "[]") throw stepsOnOneLine();
+  openEmpty(lines, { key: kv.key, line, end: line + 1, kv });
+}
+
+const stepsOnOneLine = () => new FlowForm("steps written on one line are changed in the Text tab");
+
+// A step taken away, the arrows into it with it. A file that started there starts at its first step, if one is left.
 export function removeStep(lines: string[], o: OpOf<"remove">) {
-  const { start, end } = stepLines(lines, o.step);
+  const step = stepLines(lines, o.step), { start } = step;
+  const end = withDeeperNotes(lines, step.end, step.keyIndent);
   const atGap = end >= lines.length || lines[end] === "" || indentOf(lines[end]) === 0;
   const from = start > 0 && lines[start - 1] === "" && atGap ? start - 1 : start; // one blank line of the two around it
   lines.splice(from, end - from);
+  refuseArrowsOnOneLine(lines, o.step);
   dropArrowsInto(lines, o.step);
-  if (!startIs(lines, o.step)) return;
-  const first = readSteps(lines)?.items[0]?.id;
-  if (first) setTop(lines, "start", first);
+  if (startOf(lines) !== o.step) return;
+  const first = readSteps(lines)?.items[0];
+  if (first && !first.id) throw stepsOnOneLine();
+  setTop(lines, "start", first?.id ?? "");
 }
 
 // A step's id changed, and every place the file names it: `start`, outcomes, `on_cap`, `on_stall` and `move_to`. Only for
@@ -83,6 +97,7 @@ export function removeStep(lines: string[], o: OpOf<"remove">) {
 // layout name.
 export function renameStep(lines: string[], o: OpOf<"rename-step">) {
   const to = scalar(o.to);
+  refuseArrowsOnOneLine(lines, o.step);
   replaceValue(lines, stepLines(lines, o.step).keys.get("id")!, to);
   for (const step of readSteps(lines)?.items ?? []) {
     for (const key of ["on_cap", "on_stall"]) {
@@ -92,21 +107,21 @@ export function renameStep(lines: string[], o: OpOf<"rename-step">) {
     renameOutcomeTargets(lines, step, o.step, to);
     renameMoves(lines, step, o.step, to);
   }
-  if (startIs(lines, o.step)) setTop(lines, "start", o.to);
+  if (startOf(lines) === o.step) setTop(lines, "start", o.to);
 }
 
 function renameOutcomeTargets(lines: string[], step: StepLines, id: string, to: string) {
   const outcomes = step.keys.get("outcomes");
-  if (!outcomes) return;
-  if (!outcomes.kv.value) {
-    for (const entry of entriesUnder(lines, outcomes).list) if (leadsTo(entry, id)) replaceValue(lines, entry, to);
-  } else if (new RegExp(`:\\s*${idPattern(id)}\\s*[,}]`).test(outcomes.kv.value)) throw outcomesOnOneLine();
+  if (!outcomes || outcomes.kv.value) return;
+  for (const entry of entriesUnder(lines, outcomes).list) if (leadsTo(entry, id)) replaceValue(lines, entry, to);
 }
 
 function renameMoves(lines: string[], step: StepLines, id: string, to: string) {
   const onOneLine = new RegExp(`(\\{\\s*move_to:\\s*)${idPattern(id)}(\\s*\\})`, "g");
   const asItem = new RegExp(`^(\\s*-\\s*move_to:\\s*)${idPattern(id)}(\\s*(#.*)?)$`);
-  for (let i = step.start; i < step.end; i++) lines[i] = lines[i].replace(onOneLine, `$1${to}$2`).replace(asItem, `$1${to}$2`);
+  for (let i = step.start; i < step.end; i++) {
+    if (!isText(lines[i])) lines[i] = lines[i].replace(onOneLine, `$1${to}$2`).replace(asItem, `$1${to}$2`);
+  }
 }
 
 // ------------------------------------------------------------------------------------------------------------
@@ -114,7 +129,20 @@ function renameMoves(lines: string[], step: StepLines, id: string, to: string) {
 
 const leadsTo = (e: Entry, id: string) => unquote(e.kv.value) === id;
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
-const idPattern = (id: string) => `["']?${escaped(id)}["']?`; // a word in a line, in quotes or not
+// A word in a line, in quotes or not.
+const idPattern = (id: string) => `(?:${[id, JSON.stringify(id), `'${id.replace(/'/g, "''")}'`].map(escaped).join("|")})`;
+
+// An arrow into the step that is written on one line (`outcomes: {ok: b}`, a whole step in `{...}`) is not one these
+// changes reach: the file would go on naming the step.
+function refuseArrowsOnOneLine(lines: string[], id: string) {
+  const arrow = new RegExp(`:\\s*${idPattern(id)}\\s*[,}]`);
+  const hasArrow = (from: number, end: number) => arrow.test(lines.slice(from, end).filter((l) => !isText(l)).join(" "));
+  for (const step of readSteps(lines)?.items ?? []) {
+    const outcomes = step.keys.get("outcomes");
+    if (outcomes?.kv.value && hasArrow(outcomes.line, outcomes.end)) throw outcomesOnOneLine();
+    if (!step.keys.size && hasArrow(step.start, step.end)) throw stepsOnOneLine();
+  }
+}
 
 // Each arrow taken away moves the lines under it, so the steps are read again for the next.
 function dropArrowsInto(lines: string[], id: string) {
@@ -155,9 +183,11 @@ function dropMoveInto(lines: string[], step: StepLines, id: string): boolean {
   const onOneLine = new RegExp(`\\{\\s*move_to:\\s*${idPattern(id)}\\s*\\}\\s*,?\\s*`);
   const asItem = new RegExp(`^\\s*-\\s*move_to:\\s*${idPattern(id)}\\s*(#.*)?$`);
   for (let i = step.start; i < step.end; i++) {
+    if (isText(lines[i])) continue;
     if (onOneLine.test(lines[i])) {
       lines[i] = lines[i].replace(onOneLine, "").replace(/,\s*\]/, "]");
-      if (/^\s*-\s*$/.test(lines[i])) removeAction(lines, i); // `- {move_to: x}`: the item is gone
+      // `- {move_to: x}`, or the only action of a trigger: the line has nothing left to say.
+      if (/^\s*-\s*(#.*)?$/.test(lines[i]) || splitKey(lines[i], keyColumn(lines[i]))?.value === "[]") removeAction(lines, i);
       return true;
     }
     if (asItem.test(lines[i])) { removeAction(lines, i); return true; }
@@ -186,7 +216,7 @@ export function setOutcome(lines: string[], o: OpOf<"outcome">) {
   const { indent, list } = outcomeEntries(lines, outcomes);
   const hit = list.find((e) => e.key === o.word);
   if (hit) { replaceValue(lines, hit, scalar(o.to)); return; }
-  if (outcomes.kv.value === "{}") openEmptyMap(lines, outcomes);
+  if (outcomes.kv.value === "{}") openEmpty(lines, outcomes);
   insertLines(lines, (list.at(-1) ?? outcomes).line + 1, written(indent >= 0 ? indent : step.keyIndent + 2));
 }
 
@@ -202,8 +232,8 @@ export function renameOutcome(lines: string[], o: OpOf<"rename-outcome">) {
   const outcomes = stepLines(lines, o.step).keys.get("outcomes");
   const hit = outcomes && outcomeEntries(lines, outcomes).list.find((e) => e.key === o.word);
   if (!hit) return;
-  const line = lines[hit.line], at = hit.kv.keyAt;
-  lines[hit.line] = line.slice(0, at) + scalar(o.to) + line.slice(line.indexOf(":", at));
+  const line = lines[hit.line];
+  lines[hit.line] = line.slice(0, hit.kv.keyAt) + scalar(o.to) + line.slice(hit.kv.colonAt);
 }
 
 // ------------------------------------------------------------------------------------------------------------
@@ -236,11 +266,12 @@ function triggerEntries(lines: string[], on: Entry): Entries {
 function addTrigger(lines: string[], step: StepLines, triggers: Entries | undefined, written: string, first: boolean) {
   const on = step.keys.get("on");
   if (!on || !triggers) {
-    const at = step.keys.get("outcomes")?.line ?? step.end;
+    const outcomes = step.keys.get("outcomes");
+    const at = outcomes && outcomes.line > step.start ? outcomes.line : step.end; // never above the step's dash
     insertLines(lines, at, `${spaces(step.keyIndent)}on:`, `${spaces(step.keyIndent + 2)}${written}`);
     return;
   }
-  if (on.kv.value === "{}") openEmptyMap(lines, on);
+  if (on.kv.value === "{}") openEmpty(lines, on);
   const { indent, list } = triggers;
   const last = list.at(-1);
   const at = !last ? on.line + 1 : first ? list[0].line : endUnder(lines, last.line, indent, on.end);
@@ -260,25 +291,16 @@ function setActionOnOneLine(lines: string[], trigger: Entry, o: OpOf<"action">) 
 
 // `enter:` then `- start_agent`, one a line.
 function setActionInBlock(lines: string[], trigger: Entry, indent: number, limit: number, o: OpOf<"action">) {
-  const end = endOfList(lines, trigger.line, indent, limit);
+  const end = endUnder(lines, trigger.line, indent, limit);
   const items: number[] = [];
-  for (let i = trigger.line + 1; i < end; i++) if (isListItem(lines[i]) && indentOf(lines[i]) <= indent + 2) items.push(i);
+  for (let i = trigger.line + 1; i < end; i++) if (isListItem(lines[i]) && (!items.length || indentOf(lines[i]) === indentOf(lines[items[0]]))) items.push(i);
   const written = new RegExp(`^\\s*-\\s*${idPattern(o.action)}\\s*(#.*)?$`);
-  const mine = items.find((i) => written.test(lines[i]));
-  if (!o.on) { if (mine !== undefined) removeAction(lines, mine); return; }
-  if (mine !== undefined) return;
+  const mine = items.filter((i) => written.test(lines[i]));
+  if (!o.on) { for (const line of mine.reverse()) removeAction(lines, line); return; } // from the last up: the others keep their numbers
+  if (mine.length) return;
   const last = items.at(-1);
   if (last === undefined) insertLines(lines, trigger.line + 1, `${spaces(indent + 2)}- ${o.action}`);
   else insertLines(lines, endUnder(lines, last, indentOf(lines[last]), end), `${spaces(indentOf(lines[last]))}- ${o.action}`);
-}
-
-// Where the list under a trigger ends. Its items are deeper than the trigger, or as deep and written as items (YAML
-// takes both).
-function endOfList(lines: string[], trigger: number, indent: number, limit: number): number {
-  const inList = (line: string) => isQuiet(line) || indentOf(line) > indent || (indentOf(line) === indent && isListItem(line));
-  let end = trigger + 1;
-  while (end < limit && inList(lines[end])) end++;
-  return end;
 }
 
 const TRIGGER_KEYS = ["on", "enter", "turn_end", "comment", "children_done", "unblocked"];
@@ -287,16 +309,16 @@ const TRIGGER_KEYS = ["on", "enter", "turn_end", "comment", "children_done", "un
 // program refuses (on.turn_end must be a list), so it goes too, and `on:` when it was the last.
 function removeAction(lines: string[], line: number) {
   let parent = parentOf(lines, line);
-  lines.splice(line, 1);
+  removeLines(lines, line, line + 1);
   while (parent >= 0 && isEmptyTrigger(lines, parent)) {
     const above = parentOf(lines, parent);
-    lines.splice(parent, 1);
+    removeLines(lines, parent, parent + 1);
     parent = above;
   }
 }
 
 function isEmptyTrigger(lines: string[], line: number): boolean {
-  const kv = isListItem(lines[line]) ? null : splitKey(lines[line], indentOf(lines[line]));
+  const kv = splitKey(lines[line], keyColumn(lines[line]));
   return !!kv && kv.value === "" && TRIGGER_KEYS.includes(kv.key) && !hasChildren(lines, line);
 }
 
@@ -308,8 +330,8 @@ function parentOf(lines: string[], line: number): number {
 }
 
 function hasChildren(lines: string[], line: number): boolean {
-  const next = lines.slice(line + 1).find((l) => !isQuiet(l));
-  return next !== undefined && (indentOf(next) > indentOf(lines[line]) || (indentOf(next) === indentOf(lines[line]) && isListItem(next)));
+  const next = lines.slice(line + 1).find((l) => !isQuiet(l)), column = keyColumn(lines[line]);
+  return next !== undefined && (indentOf(next) > column || (indentOf(next) === column && isListItem(next)));
 }
 
 const isUnder = (line: string, above: string) =>

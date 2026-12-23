@@ -10,7 +10,7 @@
 // workflowLines.ts how lines are read. The page's other files import from here.
 
 import * as inText from "./workflowEdits";
-import { indentOf, isQuiet, scalar, withoutQuietEnd } from "./workflowLines";
+import { indentOf, isQuiet, readFile, scalar, withoutQuietEnd, withoutQuotes, writeFile } from "./workflowLines";
 import * as inModel from "./workflowModel";
 import { actionsOn, moveTarget, type Model, type Op, type OpOf, type Step } from "./workflowModel";
 
@@ -38,9 +38,9 @@ const changeOf = (o: Op) => CHANGES[o.op] as Change<Op["op"]>;
 
 // The text with one change made. Throws FlowForm when the lines it is about are written in a form it does not change.
 export function edit(text: string, o: Op): string {
-  const lines = text.split("\n");
-  changeOf(o).text(lines, o);
-  return lines.join("\n");
+  const file = readFile(text);
+  changeOf(o).text(file.lines, o);
+  return writeFile(file);
 }
 
 // The same change on the model, so the graph follows at once.
@@ -163,15 +163,8 @@ function topBlockEnd(lines: string[], at: number): number {
 // How many flow brackets (`[`, `{`) a line opens and leaves open, less those it closes: outside quotes and a comment.
 function flowDepth(line: string): number {
   let depth = 0;
-  let quote = "";
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quote) {
-      if (c === "\\" && quote === '"') i++;
-      else if (c === quote) quote = "";
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) break;
-    else if (c === "[" || c === "{") depth++;
+  for (const c of withoutQuotes(line, true)) {
+    if (c === "[" || c === "{") depth++;
     else if (c === "]" || c === "}") depth--;
   }
   return depth;

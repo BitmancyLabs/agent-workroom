@@ -57,7 +57,8 @@ export const addStep = (m: Model, o: OpOf<"add">): Model =>
   ({ ...m, steps: [...copyOfSteps(m), { id: o.step, name: o.name, category: o.category }], start: m.start || o.step });
 
 export function removeStep(m: Model, o: OpOf<"remove">): Model {
-  const steps = copyOfSteps(m).filter((s) => s.id !== o.step);
+  const steps = copyOfSteps(m), at = steps.findIndex((s) => s.id === o.step);
+  if (at >= 0) steps.splice(at, 1); // the first, as in the text, should a file name two the same
   for (const s of steps) dropArrowsInto(s, o.step);
   return { ...m, steps, start: m.start === o.step ? steps[0]?.id ?? "" : m.start };
 }
@@ -83,9 +84,9 @@ function withoutMovesTo(on: Record<string, unknown[]>, id: string): Record<strin
 
 export function renameStep(m: Model, o: OpOf<"rename-step">): Model {
   const renamed = (id: string) => (id === o.step ? o.to : id);
-  const steps = copyOfSteps(m);
+  const steps = copyOfSteps(m), step = steps.find((s) => s.id === o.step);
+  if (step) step.id = o.to;
   for (const s of steps) {
-    s.id = renamed(s.id);
     if (s.outcomes) s.outcomes = mapEntries(s.outcomes, (word, to) => [word, renamed(String(to))]);
     if (s.on_cap) s.on_cap = renamed(s.on_cap);
     if (s.on_stall) s.on_stall = renamed(s.on_stall);
@@ -110,8 +111,9 @@ export const renameOutcome = (m: Model, o: OpOf<"rename-outcome">): Model =>
 
 export const setAction = (m: Model, o: OpOf<"action">): Model =>
   changeStep(m, o.step, (s) => {
-    const list = actionsOn(s, o.trigger).filter((a) => a !== o.action);
-    if (o.on) list.push(o.action);
+    let list = actionsOn(s, o.trigger);
+    if (!o.on) list = list.filter((a) => a !== o.action);
+    else if (!list.includes(o.action)) list = [...list, o.action]; // one that is there keeps its place, as in the text
     const on: Record<string, unknown[]> = { ...s.on };
     if (list.length) on[o.trigger] = list; else delete on[o.trigger];
     s.on = orNone(on);

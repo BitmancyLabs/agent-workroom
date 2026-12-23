@@ -305,6 +305,7 @@ RULES = [
     (TESTS + "common/*", "unit:workroom"),
     (TESTS + "browser.mjs", "page:frame page:kit checks:browser_find"),
     (TESTS + "kitpage.mjs", "page:kit page:frame page:live"),
+    (TESTS + "workflow_files.mjs", "web-lib.mjs"),
     (TESTS + "overlap.mjs", "page:frame page:layout-narrow page:layout-wide"),
     (TESTS + "layout-check.mjs", "page:layout-narrow page:layout-wide"),
     # Everything else in the repository.
