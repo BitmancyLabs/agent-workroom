@@ -158,7 +158,7 @@ impl Engine {
         let task = self.task(task_id)?;
         let read_only = self.turn(turn_id).is_ok_and(|t| t.read_only != 0);
         let rules = self
-            .task_agent(task_id)
+            .agent_in_turn(task_id, &live)
             .map(|a| a.rules)
             .unwrap_or_default();
         let turn = GateTurn {

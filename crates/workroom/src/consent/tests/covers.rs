@@ -110,8 +110,7 @@ fn the_text_names_each_tool_and_a_new_or_changed_one_asks_again() {
     // The text: each tool by its id, what it runs or reaches, and what that means.
     let shown = text(&two).to_string();
     for part in [
-        "Use the tools (MCP servers) you set up, docs and search",
-        "Tool (MCP server) docs, for a named agent that lists it",
+        "Tool (MCP server) docs, for no agent yet",
         "the program /opt/mcp/docs-server --root /srv/docs in the sandbox",
         "with DOCS_LANG=en",
         "the remote server https://mcp.example.com/mcp",
@@ -165,6 +164,96 @@ fn the_text_names_each_tool_and_a_new_or_changed_one_asks_again() {
     );
     // The tools are no part of what a project's own agent reaches: they are weighed on their own.
     assert!(two.reach().get("mcp").is_none());
+}
+
+/// Who may use a tool is named with it. Giving it to more agents asks again; taking it back, and another name for it,
+/// do not.
+#[test]
+fn a_tool_given_to_more_agents_asks_again_and_one_taken_back_does_not() {
+    let search =
+        agent::mcp::McpServer::parse("search", "", &[], &[], "https://mcp.example.com/mcp")
+            .unwrap();
+    let with = |every: bool, agents: &[(&str, &str)]| {
+        let mut f = facts().with_mcp(std::slice::from_ref(&search));
+        let may = MayUse {
+            name: "Library".into(),
+            every,
+            agents: agents
+                .iter()
+                .map(|(id, name)| (id.to_string(), name.to_string()))
+                .collect(),
+        };
+        f.mcp_users.insert("search".into(), may);
+        f
+    };
+    let accepted = |facts: Value| Last {
+        action: "consent.accept".into(),
+        ts: 1,
+        hash: "of another text".into(),
+        version: VERSION,
+        facts,
+    };
+    let (ada, bo) = (("default/ada", "Ada"), ("shop/bo", "Bo"));
+    let nobody = with(false, &[]);
+    let one = with(false, &[ada]);
+    let two = with(false, &[ada, bo]);
+    let every = with(true, &[]);
+    let every_and_one = with(true, &[ada]);
+    for (then, now, holds) in [
+        (&nobody, &nobody, true),
+        (&nobody, &one, false),
+        (&nobody, &every, false),
+        (&one, &two, false),
+        (&one, &every, false),
+        (&one, &every_and_one, false),
+        (&two, &one, true),
+        (&two, &nobody, true),
+        (&every, &every_and_one, true),
+        (&every, &two, true),
+        (&every, &nobody, true),
+    ] {
+        let last = accepted(then.to_json());
+        assert_eq!(
+            accepts(Some(&last), now),
+            holds,
+            "{:?} then, {:?} now",
+            then.mcp_users,
+            now.mcp_users
+        );
+        let changed = status_of(Some(&last), now)["changed"].clone();
+        let said = if holds {
+            json!([])
+        } else {
+            json!(["who may use a tool you added"])
+        };
+        assert_eq!(changed, said);
+    }
+    let mut renamed = one.clone();
+    renamed.mcp_users.get_mut("search").unwrap().name = "Archive".into();
+    assert!(accepts(Some(&accepted(one.to_json())), &renamed));
+    // An acceptance from before this was kept was of "a named agent whose file lists them": of any of those, and
+    // never of every agent.
+    let mut before = one.to_json();
+    before.as_object_mut().unwrap().remove("mcp_users");
+    assert!(accepts(Some(&accepted(before.clone())), &two));
+    assert!(!accepts(Some(&accepted(before)), &every));
+    // With no tool the facts are what they were, so nothing new is kept.
+    assert!(facts().to_json().get("mcp_users").is_none());
+
+    // The text says who, by name, and never more than there is.
+    let shown = |f: &Facts| text(f).to_string().replace('\\', "");
+    assert!(shown(&two).contains(
+        "Use the tool \"Library\" (search), which you added, in the tasks of Ada and Bo (of shop)."
+    ));
+    assert!(
+        shown(&two).contains("Tool (MCP server) search (\"Library\"), for Ada and Bo (of shop)")
+    );
+    let all = shown(&every);
+    assert!(all.contains("which you added for every agent, in any task and any quick chat"));
+    assert!(all.contains("not in a step that only reads the work"));
+    assert!(all.contains("Tool (MCP server) search (\"Library\"), for every agent"));
+    assert!(!shown(&nobody).contains("which you added"));
+    assert!(shown(&nobody).contains("for no agent yet"));
 }
 
 #[test]

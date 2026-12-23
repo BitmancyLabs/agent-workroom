@@ -707,6 +707,9 @@ pub struct Live {
     /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
     /// settings may name others by then; those are never opened in this sandbox.
     held: Vec<(String, u16)>,
+    /// The tools (MCP servers) the sandbox was made with, by their ids: what the turns in it have, whoever they are
+    /// given to in the settings by then ([`Engine::agent_in_turn`]).
+    given: Vec<String>,
     /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
     /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one

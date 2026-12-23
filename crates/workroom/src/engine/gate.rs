@@ -299,7 +299,7 @@ impl Engine {
             rules: if asked.names.sign_in_refusal(Some(&work)).is_some() {
                 Ok(ctx.rules.clone())
             } else {
-                self.task_agent(task_id)
+                self.agent_in_turn(task_id, live)
                     .map(|agent| agent.rules.stricter(ctx.rules))
                     .map_err(|e| e.text)
             },
@@ -428,7 +428,7 @@ impl Engine {
             let work = lock(&live.fence).work_copy().to_path_buf();
             let standing = Standing {
                 rules: self
-                    .task_agent(of)
+                    .agent_in_turn(of, &live)
                     .map(|agent| agent.rules.stricter(&held.rules))
                     .map_err(|e| e.text),
                 grants: &grants,

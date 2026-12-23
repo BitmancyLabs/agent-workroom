@@ -48,16 +48,19 @@
 //!
 //! A tool is an MCP server of this machine (`agent::mcp`), a table named by a short id: a program that runs in
 //! the agent's sandbox (`command`, with `args` and `env`), or a remote server over HTTPS (`url`). A named agent's
-//! file names the tools it uses by their ids; an agent that names none is given none. The tables hold no key,
-//! token or password: there is no place for one, and a value that looks like one is refused.
+//! file names the tools it uses by their ids; an agent that names none is given none but those for every agent
+//! (`agents = "every"`), which each task gets, with or without a named agent. `name` is what the person calls it.
+//! The tables hold no key, token or password: there is no place for one, and a value that looks like one is refused.
 //!
 //!   [mcp.docs]
+//!   name = "Company documents"
 //!   command = "/opt/mcp/docs-server"
 //!   args = ["--root", "/srv/docs"]
 //!   env = { DOCS_LANG = "en" }
 //!
 //!   [mcp.search]
 //!   url = "https://mcp.example.com/mcp"
+//!   agents = "every"
 //!
 //! A project belongs to one organization (`orgs.rs`): `org = "ID"` in the project's table, the built-in one when
 //! the key is not there. It is the one thing of an organization that is a machine setting, because a project is
@@ -321,7 +324,14 @@ const MCP: &str = "mcp";
 
 /// What a tool's table may hold: `command` with `args` (a list of words) and `env` (a table of plain values) for a
 /// program in the sandbox, or `url` for a remote server. None of them is for a key or a header.
-pub const MCP_KEYS: [&str; 4] = ["command", "args", "env", "url"];
+pub const MCP_KEYS: [&str; 6] = ["name", "command", "args", "env", "url", "agents"];
+
+/// The one word `agents` of a tool may hold: every agent gets the tool, in every task. A tool without it is for the
+/// named agents whose files name it.
+pub const EVERY_AGENT: &str = "every";
+
+/// The longest name a person may give a tool, in characters.
+const MAX_MCP_NAME: usize = 60;
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok()

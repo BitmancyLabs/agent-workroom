@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "08:46",
+  "kind": "new",
+  "title": "Give a tool to every agent, or to the ones you pick",
+  "body": "Add a tool on the Tools page by its name and address, then say who may use it: every agent, or the agents you pick. Quick chats and tasks without a named agent can have tools now too. Each call still asks you first.",
+  "open": "tools",
+  "moved": []
+}

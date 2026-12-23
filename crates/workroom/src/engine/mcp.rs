@@ -9,46 +9,22 @@
 //!   the record could not take is taken back.
 //! - No request takes a key, a token, a password or a header: there is no place for one, and a value that looks
 //!   like one is refused, so none reaches the file or the record.
-//! - A tool is used by a task only when its named agent's file names it. Adding or changing one shows "Before you
-//!   start" again; removing one asks nothing, and is refused while a named agent still names it.
+//! - A tool is used by a task only when its named agent's file names it, or when the person gave it to every agent
+//!   (`agents = "every"` of its table). `POST /api/mcp/ID/users` says who may use it, and writes both: the table, and
+//!   the named agents' files as their own page does. A new tool is for nobody unless the request says for whom.
+//! - Adding or changing a tool, and giving it to more agents, shows "Before you start" again. Taking it back and
+//!   removing it ask nothing; it is not removed while a named agent still names it.
 
 use std::sync::Arc;
 
 use super::settings_page::SAVING_SETTINGS;
 use super::*;
+use crate::orgs::ToolUser;
 use crate::settings::{self, McpText, Settings, MCP_KEYS};
 
-/// A named agent that names a tool: where it is, and what it is called.
-struct User {
-    org: String,
-    agent: String,
-    name: String,
-    tools: Vec<String>,
-}
-
-/// Every named agent file that can be read, of every organization, with the tools it names.
-fn users() -> Vec<(User, PathBuf)> {
-    let Some(root) = crate::orgs::root() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for org in crate::orgs::list(&root) {
-        for listed in org.agents {
-            if let Ok(a) = listed.agent {
-                let file = super::org_files::relative(&root, &listed.file).to_path_buf();
-                out.push((
-                    User {
-                        org: org.id.clone(),
-                        agent: a.id,
-                        name: a.name,
-                        tools: a.tools,
-                    },
-                    file,
-                ));
-            }
-        }
-    }
-    out
+/// Every named agent file that can be read, of every organization, that names a tool.
+fn users() -> Vec<ToolUser> {
+    crate::orgs::root().map_or_else(Vec::new, |root| crate::orgs::tool_users(&root))
 }
 
 /// A tool's values from the page's JSON. With `was`, a key the body does not hold keeps its value; a body that
@@ -60,7 +36,7 @@ fn text_of(body: &Value, was: Option<&McpText>) -> R<McpText> {
         Some(Value::String(s)) => Ok(Some(s.trim().to_string())),
         Some(_) => Err(no(400, format!("{key} is a string"))),
     };
-    let (command, url) = (word("command")?, word("url")?);
+    let (name, command, url) = (word("name")?, word("command")?, word("url")?);
     let args = match body.get("args") {
         None | Some(Value::Null) => None,
         Some(Value::Array(words)) => Some(
@@ -91,7 +67,14 @@ fn text_of(body: &Value, was: Option<&McpText>) -> R<McpText> {
     let mut text = was.cloned().unwrap_or_default();
     let set = |v: &Option<String>| v.as_ref().is_some_and(|v| !v.is_empty());
     if set(&url) && !set(&command) {
-        text = McpText::default();
+        text = McpText {
+            name: text.name,
+            every: text.every,
+            ..McpText::default()
+        };
+    }
+    if let Some(name) = name {
+        text.name = name;
     }
     if set(&command) && url.is_none() {
         text.url = String::new();
@@ -117,7 +100,9 @@ impl Engine {
         let here = self.agents();
         let users = users();
         let mut problems: Vec<Value> = Vec::new();
-        for (user, file) in &users {
+        let root = crate::orgs::root().unwrap_or_default();
+        for user in &users {
+            let file = super::org_files::relative(&root, &user.file);
             if let Some(id) = user
                 .tools
                 .iter()
@@ -134,16 +119,18 @@ impl Engine {
             .iter()
             .map(|server| {
                 let mut v = server.json();
+                v["name"] = json!(here.mcp_names.get(&server.id));
+                v["every"] = json!(here.mcp_every.contains(&server.id));
                 v["agents"] = users
                     .iter()
                     // Those that are used: an agent that also names a tool this machine does not have is not.
-                    .filter(|(u, _)| {
+                    .filter(|u| {
                         u.tools.contains(&server.id)
                             && u.tools
                                 .iter()
                                 .all(|id| here.mcp.iter().any(|m| m.id == *id))
                     })
-                    .map(|(u, _)| json!({"org": u.org, "id": u.agent, "name": u.name}))
+                    .map(|u| json!({"org": u.org, "id": u.agent, "name": u.name}))
                     .collect();
                 // As the agent every project runs would be shown it. A project with tool folders of its own may
                 // find a program this one does not.
@@ -169,6 +156,8 @@ impl Engine {
         Ok(json!({
             "tools": tools,
             "problems": problems,
+            // The programs offered here that take no tool on the internet, in words: the page says so.
+            "programs_only": self.programs_only(),
             "file": settings::file_path().map(|p| p.display().to_string()),
             "keys": MCP_KEYS,
             "problem": self.agents_problem(),
@@ -206,49 +195,25 @@ impl Engine {
         // the file then does not take asks again, which is the safe side.
         self.save_settings_with(before, after, change, |detail| {
             if let Some(id) = changed {
-                detail["grants_dropped"] = json!(self.drop_tool_grants(id)?);
+                let every = |s: &Settings| s.mcp_text(id).is_some_and(|t| t.every);
+                let every = every(before) || every(after);
+                detail["grants_dropped"] = json!(self.drop_tool_grants(id, every)?);
             }
             Ok(())
         })
     }
 
-    /// Take out every "always allow" answer for a tool of the server `id`, of every task and every project. Its
-    /// tools are named `mcp__ID__TOOL`; the name is compared as text, so the `_` of the name is no pattern. An ACP
-    /// agent's answers name the kind of a call (`acp:other`), not its tool, so those of every task that has the tool
-    /// (`tasks.agent_tools`), and of the projects of such tasks, go too. When it happened is kept (`mcp_changes`):
-    /// a request asked before it is not allowed always for what the tool is now ([`Engine::tool_changed_since`]).
-    pub(crate) fn drop_tool_grants(&self, id: &str) -> R<usize> {
-        let prefix = format!("mcp__{id}__");
-        self.db(|c| {
-            db::exec(
-                c,
-                "INSERT OR REPLACE INTO mcp_changes (id, ts) VALUES (?1, ?2)",
-                params![id, now()],
-            )?;
-            let tasks = db::exec(
-                c,
-                "DELETE FROM rules WHERE substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' AND \
-                 task_id IN (SELECT id FROM tasks WHERE instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0))",
-                params![prefix, id],
-            )?;
-            let projects = db::exec(
-                c,
-                "DELETE FROM project_rules WHERE substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' \
-                 AND project_id IN (SELECT project_id FROM tasks WHERE \
-                 instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0))",
-                params![prefix, id],
-            )?;
-            Ok(tasks + projects)
-        })
-        .map_err(|e| {
-            no(
-                500,
-                format!(
-                    "the tool's \"always allow\" answers could not be taken out: {}",
-                    e.text
-                ),
-            )
-        })
+    /// The agent programs offered here that take only tools that are programs, by their names: Pi, which Workroom
+    /// hands its tools itself, and Model only, Workroom's own agent (`chat-agent`). What another program takes is
+    /// known only once it runs.
+    fn programs_only(&self) -> Vec<&'static str> {
+        let here = self.agents();
+        let offered = here.offered("");
+        [AgentKind::Pi, AgentKind::Model]
+            .into_iter()
+            .filter(|kind| offered.iter().any(|a| a.kind == *kind))
+            .map(|kind| kind.name())
+            .collect()
     }
 
     /// The tool whose change since `asked` (a time) means a request of the task `task_id` for `tool` is not to be
@@ -274,7 +239,7 @@ impl Engine {
                 db::one(
                     c,
                     "SELECT m.id AS id FROM mcp_changes m JOIN tasks t ON t.id = ?1 WHERE m.ts >= ?2 AND \
-                     instr(',' || t.agent_tools || ',', ',' || m.id || ',') > 0 LIMIT 1",
+                     (m.who = 'every' OR instr(',' || t.agent_tools || ',', ',' || m.id || ',') > 0) LIMIT 1",
                     params![task_id, asked],
                 )
             })?
@@ -284,12 +249,13 @@ impl Engine {
         Ok(row.and_then(|r| r["id"].as_str().map(str::to_string)))
     }
 
-    /// The tools changed or taken out in the settings file by something other than this page (a text editor,
-    /// `workroom config`), seen when the file is read again: their "always allow" answers go as a change here takes
-    /// them, and the record says how many. A change made here has taken them already, and is not said twice.
-    pub(crate) fn tools_changed_by_hand(&self, ids: &[String]) {
-        for id in ids {
-            match self.drop_tool_grants(id) {
+    /// The tools changed, taken out or given to every agent in the settings file by something other than this page (a
+    /// text editor, `workroom config`), seen when the file is read again, each with whether it is or was every
+    /// agent's: their "always allow" answers go as a change here takes them, and the record says how many. A change
+    /// made here has taken them already, and is not said twice.
+    pub(crate) fn tools_changed_by_hand(&self, changed: &[(String, bool)]) {
+        for (id, every) in changed {
+            match self.drop_tool_grants(id, *every) {
                 Ok(0) => {}
                 Ok(n) => {
                     self.happened(
@@ -297,7 +263,7 @@ impl Engine {
                         "settings.mcp.grants_dropped",
                         "settings",
                         json!({"id": id, "grants_dropped": n,
-                            "why": "the tool was changed or taken out in the settings file outside this page"}),
+                            "why": "the tool was changed, taken out or given to every agent in the settings file outside this page"}),
                     );
                 }
                 Err(e) => eprintln!(
@@ -312,37 +278,70 @@ impl Engine {
     /// The tool `id` as the file `s` has it, read and checked: what the record and the answer show.
     fn mcp_in(&self, s: &Settings, id: &str) -> R<Value> {
         let text = s.mcp_text(id).unwrap_or_default();
-        agent::mcp::McpServer::parse(id, &text.command, &text.args, &text.env, &text.url)
-            .map(|server| server.json())
-            .map_err(|why| no(400, format!("not saved: [mcp.{id}]: {why}")))
+        let server =
+            agent::mcp::McpServer::parse(id, &text.command, &text.args, &text.env, &text.url)
+                .map_err(|why| no(400, format!("not saved: [mcp.{id}]: {why}")))?;
+        let mut shown = server.json();
+        if !text.name.is_empty() {
+            shown["name"] = json!(text.name);
+        }
+        if text.every {
+            shown["every"] = json!(true);
+        }
+        Ok(shown)
     }
 
-    /// A new tool: `{"id", "command", "args", "env"}` or `{"id", "url"}`.
+    /// A new tool: `{"name", "command", "args", "env"}` or `{"name", "url"}`, with its `id` or one made from the name,
+    /// and `users` as [`Engine::set_mcp_users`] takes them. Without `users` it is for nobody yet.
     pub fn add_mcp(self: &Arc<Self>, body: &Value) -> R<Value> {
-        let id = body["id"].as_str().unwrap_or("").trim().to_string();
-        agent::mcp::id_ok(&id).map_err(|why| no(400, why))?;
-        let text = text_of(body, None)?;
+        let mut text = text_of(body, None)?;
+        let users = match body.get("users") {
+            None | Some(Value::Null) => None,
+            Some(users) => Some(Wanted::of(users)?),
+        };
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
+        let id = match body["id"].as_str().unwrap_or("").trim() {
+            "" => free_id(&text, |id| before.mcp_text(id).is_some()),
+            id => id.to_string(),
+        };
+        agent::mcp::id_ok(&id).map_err(|why| no(400, why))?;
         if before.mcp_text(&id).is_some() {
             return Err(no(409, format!("there is a tool {id} already")));
         }
+        // Every agent asked for is looked at before anything is written.
+        let changes = match &users {
+            Some(wanted) => {
+                text.every = wanted.every;
+                self.agents_to_change(&id, wanted)?
+            }
+            None => Vec::new(),
+        };
         let mut after = before.clone();
         after.put_mcp(&id, Some(&text));
         let shown = self.mcp_in(&after, &id)?;
-        let file = self.save_mcp(&before, &after, "settings.mcp.add", shown.clone(), None)?;
-        Ok(json!({
-            "ok": true, "tool": shown,
-            "said": format!(
-                "Tool {id} saved to {}. Switch it on for an agent on that agent's page, under Agents; \
-                 \"Before you start\" asks you again first.",
-                file.display()
-            ),
-            "consent_needed": self.require_consent().is_err(),
-        }))
+        let given_to_all = text.every.then_some(id.as_str());
+        let file = self.save_mcp(
+            &before,
+            &after,
+            "settings.mcp.add",
+            shown.clone(),
+            given_to_all,
+        )?;
+        self.change_agents(&id, &changes)?;
+        let consent_needed = self.require_consent().is_err();
+        let mut said = format!("{} saved to {}.", called(&text, &id), file.display());
+        if !text.every && changes.is_empty() {
+            said.push_str(" No agent may use it yet: say who may, under Tools.");
+        }
+        if consent_needed {
+            said.push_str(" \"Before you start\" asks you again before the next agent starts.");
+        }
+        Ok(json!({"ok": true, "tool": shown, "said": said, "consent_needed": consent_needed}))
     }
 
-    /// A tool changed in place. A key the body leaves out stays as it is.
+    /// A tool changed in place. A key the body leaves out stays as it is. Who may use it is not changed here
+    /// ([`Engine::set_mcp_users`]).
     pub fn change_mcp(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
@@ -351,6 +350,11 @@ impl Engine {
         if text == was {
             return Ok(json!({"ok": true, "same": true, "tool": self.mcp_in(&before, id)?}));
         }
+        // Another name is the same tool: what was allowed always for it stays.
+        let same_tool = McpText {
+            name: was.name.clone(),
+            ..text.clone()
+        } == was;
         let mut after = before.clone();
         after.put_mcp(id, Some(&text));
         let shown = self.mcp_in(&after, id)?;
@@ -359,11 +363,12 @@ impl Engine {
             &after,
             "settings.mcp.change",
             shown.clone(),
-            Some(id),
+            (!same_tool).then_some(id),
         )?;
         let consent_needed = self.require_consent().is_err();
         let mut said = format!(
-            "Tool {id} saved to {}. Tasks that use it get it as it is now, from their next turn.",
+            "{} saved to {}. Tasks that use it get it as it is now, from their next turn.",
+            called(&text, id),
             file.display()
         );
         if consent_needed {
@@ -372,18 +377,90 @@ impl Engine {
         Ok(json!({"ok": true, "tool": shown, "said": said, "consent_needed": consent_needed}))
     }
 
+    /// Who may use a tool: `{"every": true}` for every agent, else `{"agents": [{"org", "id"}, ...]}`, exactly these
+    /// named agents (none: nobody). With `every` and no `agents`, the named agents' files stay as they are, so what was
+    /// picked is there again when it is not for every agent any more. The same is written as an agent's own page
+    /// writes: each agent's file, by [`Engine::change_named_agent`], with its entry in the record.
+    pub fn set_mcp_users(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+        let wanted = Wanted::of(body)?;
+        let _one = lock(&SAVING_SETTINGS);
+        let before = Settings::load().map_err(unusable)?;
+        let was = before.mcp_text(id).ok_or_else(|| not_found("tool", id))?;
+        let changes = self.agents_to_change(id, &wanted)?;
+        if was.every != wanted.every {
+            let mut after = before.clone();
+            let text = McpText {
+                every: wanted.every,
+                ..was
+            };
+            after.put_mcp(id, Some(&text));
+            let detail = json!({"id": id, "every": wanted.every});
+            // Given to every agent: what an ACP agent was allowed always was answered when it had no such tool.
+            // Taken back from every agent: an "always allow" goes with it, as it does when an agent's file loses
+            // the tool (`change_named_agent`), so that one given the tool again later asks first.
+            self.save_mcp(&before, &after, "settings.mcp.users", detail, Some(id))?;
+        }
+        self.change_agents(id, &changes)?;
+        Ok(json!({"ok": true, "consent_needed": self.require_consent().is_err()}))
+    }
+
+    /// The named agents whose files are to change so that exactly the wanted ones name the tool `id`, each as its
+    /// organization, its id and its file's new values. All are read here, before anything is written; one that
+    /// cannot be read refuses the whole change.
+    fn agents_to_change(&self, id: &str, wanted: &Wanted) -> R<Vec<(String, String, Value)>> {
+        let Some(agents) = &wanted.agents else {
+            return Ok(Vec::new());
+        };
+        let has: Vec<(String, String)> = users()
+            .into_iter()
+            .filter(|u| u.tools.iter().any(|t| t == id))
+            .map(|u| (u.org, u.agent))
+            .collect();
+        let gives = agents.iter().filter(|a| !has.contains(a));
+        let takes = has.iter().filter(|a| !agents.contains(a));
+        takes
+            .chain(gives)
+            .map(|(org, agent)| {
+                let mut a = super::agents_page::named_agent(org, agent)?;
+                if a.tools.iter().any(|t| t == id) {
+                    a.tools.retain(|t| t != id);
+                } else {
+                    a.tools.push(id.to_string());
+                }
+                a.check()
+                    .map_err(|why| no(400, format!("{}: {why}", a.name)))?;
+                Ok((org.clone(), agent.clone(), a.json()))
+            })
+            .collect()
+    }
+
+    fn change_agents(&self, id: &str, changes: &[(String, String, Value)]) -> R<()> {
+        for (n, (org, agent, file)) in changes.iter().enumerate() {
+            self.change_named_agent(org, agent, file).map_err(|e| {
+                no(
+                    e.status,
+                    format!(
+                        "the agent {agent} could not be changed: {}. Of {} agents to change for the tool {id}, {n} \
+                         are changed",
+                        e.text,
+                        changes.len()
+                    ),
+                )
+            })?;
+        }
+        Ok(())
+    }
+
     /// A tool taken out of the file. Refused while a named agent's file names it: that agent would be left out, and
     /// its tasks would not start.
     pub fn remove_mcp(self: &Arc<Self>, id: &str) -> R<Value> {
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
-        if before.mcp_text(id).is_none() {
-            return Err(not_found("tool", id));
-        }
+        let was = before.mcp_text(id).ok_or_else(|| not_found("tool", id))?;
         let named: Vec<String> = users()
             .into_iter()
-            .filter(|(u, _)| u.tools.iter().any(|t| t == id))
-            .map(|(u, _)| {
+            .filter(|u| u.tools.iter().any(|t| t == id))
+            .map(|u| {
                 if u.org == crate::orgs::DEFAULT {
                     u.agent
                 } else {
@@ -395,18 +472,13 @@ impl Engine {
             return Err(no(
                 409,
                 format!(
-                    "the tool {id} is named by {} {}: switch it off on {} first, under Agents",
+                    "the tool {id} is named by {} {}: take it back first, under \"Who may use it\" on the Tools page",
                     if named.len() == 1 {
                         "the named agent"
                     } else {
                         "the named agents"
                     },
                     named.join(", "),
-                    if named.len() == 1 {
-                        "its page"
-                    } else {
-                        "their pages"
-                    },
                 ),
             ));
         }
@@ -418,12 +490,87 @@ impl Engine {
         let file = self.save_mcp(&before, &after, "settings.mcp.remove", shown, Some(id))?;
         Ok(json!({
             "ok": true,
-            "said": format!(
-                "Tool {id} taken out of {}. A task made as an agent that had it does not run until the tool is back.",
-                file.display()
-            ),
+            "said": format!("{} taken out of {}.", called(&was, id), file.display()),
         }))
     }
+}
+
+/// What a person calls a tool: its name, else its id.
+fn called(text: &McpText, id: &str) -> String {
+    match text.name.trim() {
+        "" => format!("Tool {id}"),
+        name => name.to_string(),
+    }
+}
+
+/// Who may use a tool, as a request says it.
+struct Wanted {
+    every: bool,
+    /// Exactly these named agents, by organization and id; none said: their files stay as they are.
+    agents: Option<Vec<(String, String)>>,
+}
+
+impl Wanted {
+    fn of(body: &Value) -> R<Wanted> {
+        const SHAPE: &str =
+            "who may use it is {\"every\": true}, or {\"agents\": [{\"org\", \"id\"}, ...]}";
+        let every = match body.get("every") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(every)) => *every,
+            Some(_) => return Err(no(400, SHAPE)),
+        };
+        let agents = match body.get("agents") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(list)) => {
+                let one = |a: &Value| {
+                    Some((
+                        a["org"].as_str()?.to_string(),
+                        a["id"].as_str()?.to_string(),
+                    ))
+                };
+                let mut agents: Vec<(String, String)> = list
+                    .iter()
+                    .map(one)
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| no(400, SHAPE))?;
+                agents.sort();
+                agents.dedup();
+                Some(agents)
+            }
+            Some(_) => return Err(no(400, SHAPE)),
+        };
+        // A request that says neither would take the tool from nobody and give it to nobody: a slip, not a wish.
+        if !every && agents.is_none() {
+            return Err(no(400, SHAPE));
+        }
+        Ok(Wanted { every, agents })
+    }
+}
+
+/// An id for a new tool that has none: made from its name, else from its address or program, with a number when it is
+/// `taken` or one Workroom keeps.
+fn free_id(text: &McpText, taken: impl Fn(&str) -> bool) -> String {
+    let from = [&text.name, &text.url, &text.command]
+        .into_iter()
+        .find(|t| t.chars().any(|c| c.is_ascii_alphanumeric()))
+        .map_or("", |t| t.trim_start_matches("https://"));
+    let id = crate::agent_files::id_from(from);
+    let base = if agent::mcp::id_ok(&id).is_ok() {
+        id
+    } else {
+        let short: String = id.chars().take(24).collect();
+        format!("tool-{}", short.trim_matches('-'))
+    };
+    if !taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| {
+            let front: String = base.chars().take(28).collect();
+            format!("{}-{n}", front.trim_end_matches('-'))
+        })
+        .find(|id| !taken(id))
+        .unwrap_or(base)
 }
 
 #[cfg(test)]
@@ -436,6 +583,8 @@ mod tests {
             command: "/opt/mcp/docs-server".into(),
             args: vec!["--root".into(), "/srv/docs".into()],
             env: vec![("DOCS_LANG".into(), "en".into())],
+            name: "Our papers".into(),
+            every: true,
             url: String::new(),
         };
         let more = text_of(&json!({"args": ["--root", "/srv/other"]}), Some(&was)).unwrap();
@@ -446,12 +595,14 @@ mod tests {
         );
         let cleared = text_of(&json!({"env": {}, "args": []}), Some(&was)).unwrap();
         assert!(cleared.env.is_empty() && cleared.args.is_empty());
-        // Made remote: the program and its words go with it.
+        // Made remote: the program and its words go with it; its name, and whom it is for, stay.
         let remote = text_of(&json!({"url": "https://mcp.example.com/mcp"}), Some(&was)).unwrap();
         assert_eq!(
             remote,
             McpText {
                 url: "https://mcp.example.com/mcp".into(),
+                name: "Our papers".into(),
+                every: true,
                 ..McpText::default()
             }
         );
@@ -482,6 +633,58 @@ mod tests {
             json!({"env": {"A": 1}}),
         ] {
             assert_eq!(text_of(&bad, None).unwrap_err().status, 400, "{bad}");
+        }
+    }
+
+    #[test]
+    fn who_may_use_a_tool_is_said_in_full_or_refused() {
+        let every = Wanted::of(&json!({"every": true})).unwrap();
+        assert!(every.every && every.agents.is_none());
+        let nobody = Wanted::of(&json!({"agents": []})).unwrap();
+        assert_eq!((nobody.every, nobody.agents), (false, Some(vec![])));
+        let twice =
+            json!({"agents": [{"org": "default", "id": "bo"}, {"org": "default", "id": "bo"}]});
+        assert_eq!(Wanted::of(&twice).unwrap().agents.unwrap().len(), 1);
+        for bad in [
+            json!({}),
+            json!({"every": false}),
+            json!({"every": "yes"}),
+            json!({"agents": "every"}),
+            json!({"agents": ["bo"]}),
+        ] {
+            assert_eq!(Wanted::of(&bad).err().map(|e| e.status), Some(400), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_tool_without_an_id_gets_one_from_its_name() {
+        let named = |name: &str, url: &str| McpText {
+            name: name.into(),
+            url: url.into(),
+            ..McpText::default()
+        };
+        let free = |text: &McpText, taken: &[&str]| free_id(text, |id| taken.contains(&id));
+        let papers = named("Our papers", "");
+        assert_eq!(free(&papers, &[]), "our-papers");
+        assert_eq!(
+            free(&papers, &["our-papers", "our-papers-2"]),
+            "our-papers-3"
+        );
+        assert_eq!(
+            free(&named("", "https://a.example/mcp"), &[]),
+            "a-example-mcp"
+        );
+        assert_eq!(
+            free(&named("文書", "https://a.example/mcp"), &[]),
+            "a-example-mcp"
+        );
+        // Names Workroom or an agent program keeps, and one that is too long, still make an id that may be used.
+        let long = "A very long name for a tool that goes on and on";
+        for name in ["Workroom", "workspace", long] {
+            let id = free(&named(name, ""), &[]);
+            assert!(agent::mcp::id_ok(&id).is_ok(), "{name}: {id}");
+            let next = free(&named(name, ""), &[&id]);
+            assert!(agent::mcp::id_ok(&next).is_ok() && next != id, "{next}");
         }
     }
 }
