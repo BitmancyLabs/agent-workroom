@@ -1112,7 +1112,10 @@ it was before. What is promised of them:
   no sandbox is shown it, only the one file; and `workroom-fence` is held to the rule on where it may lie
   (`check_program_place`) twice, the installed file before it is copied and the copy for every sandbox. An installed
   one that is a link, or lies in the data folder, where sandboxes have the folders they write, is not copied: the
-  installed path is used, and refused as it always was. The next start removes the copies of processes that are gone. Where they cannot be made, the
+  installed path is used, and refused as it always was. The next start removes the copies of processes that are gone.
+  A debug build that is asked to (`WORKROOM_TEST_PROGRAMS_LINKED`, for the tests, which start a Workroom several hundred
+  times a run) gives the two files a second name there instead of a copy, with the installed files' own rights; no
+  release build reads that. Where they cannot be made, the
   installed programs are used as before, the start says so, and there is no open part. The test is `flow_restart_cuts.py`:
   a task starts while the installed sandbox program is one that cannot run.
 - **Work that a restart cut comes back beside the page.**

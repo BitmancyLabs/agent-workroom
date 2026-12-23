@@ -73,14 +73,23 @@ pub fn keep(home: &Path, installed: &Path) -> PathBuf {
     }
 }
 
+/// How a second name for a file is made: `std::fs::hard_link` outside the tests of this file.
+type Link = fn(&Path, &Path) -> std::io::Result<()>;
+
 fn copies(home: &Path, installed: &Path, beside: &Path) -> Result<Kept, String> {
-    let linked = test_hook!("WORKROOM_TEST_PROGRAMS_LINKED").is_some();
+    let link: Link = |from, to| std::fs::hard_link(from, to);
+    let linked = test_hook!("WORKROOM_TEST_PROGRAMS_LINKED").map(|_| link);
     copies_as(home, installed, beside, linked)
 }
 
 /// [`copies`]; with `linked`, each is a second name for the installed file where one can be made, and a copy where not
 /// (another disk, a system that forbids it).
-fn copies_as(home: &Path, installed: &Path, beside: &Path, linked: bool) -> Result<Kept, String> {
+fn copies_as(
+    home: &Path,
+    installed: &Path,
+    beside: &Path,
+    linked: Option<Link>,
+) -> Result<Kept, String> {
     let all = home.join(FOLDER);
     crate::fsutil::private_dir(home)?;
     crate::fsutil::private_dir(&all)?;
@@ -96,9 +105,14 @@ fn copies_as(home: &Path, installed: &Path, beside: &Path, linked: bool) -> Resu
     crate::fsutil::private_dir(&dir)?;
     let copy = |from: &Path, name: &str| {
         let to = dir.join(name);
-        // A second name has the file's own rights, which are the installed program's and stay as they are.
-        if linked && std::fs::hard_link(from, &to).is_ok() {
-            return Ok(to);
+        if let Some(link) = linked {
+            // A second name has the file's own rights, which are the installed program's and stay as they are.
+            if link(from, &to).is_ok() {
+                return Ok(to);
+            }
+            // A name that lies here all the same could be the installed file's own: the copy below would write
+            // into that file and take its rights away. The name goes, which leaves the file as it is.
+            let _ = std::fs::remove_file(&to);
         }
         std::fs::copy(from, &to)
             .and_then(|_| std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o500)))
@@ -167,6 +181,8 @@ fn drop_left(all: &Path) {
 mod tests {
     use super::*;
 
+    const LINK: Link = |from, to| std::fs::hard_link(from, to);
+
     #[test]
     fn a_start_keeps_both_and_drops_what_no_running_one_uses() {
         let dir = testdir::TestDir::new("workroom-programs", "keep");
@@ -179,7 +195,13 @@ mod tests {
         for left in ["4194999", "1"] {
             std::fs::create_dir_all(home.join(FOLDER).join(left)).unwrap();
         }
-        let k = copies(&home, &bin.join("workroom"), &bin.join("workroom-fence")).unwrap();
+        let k = copies_as(
+            &home,
+            &bin.join("workroom"),
+            &bin.join("workroom-fence"),
+            None,
+        )
+        .unwrap();
         // The installed ones are replaced: the kept ones are what they were.
         for name in ["workroom", "workroom-fence"] {
             std::fs::write(bin.join(name), "the next version").unwrap();
@@ -200,7 +222,13 @@ mod tests {
         // Again in the same process, as after a restart in place: made anew.
         std::fs::copy("/bin/true", bin.join("workroom-fence")).unwrap();
         std::fs::copy("/bin/true", bin.join("workroom")).unwrap();
-        copies(&home, &bin.join("workroom"), &bin.join("workroom-fence")).unwrap();
+        copies_as(
+            &home,
+            &bin.join("workroom"),
+            &bin.join("workroom-fence"),
+            None,
+        )
+        .unwrap();
     }
 
     /// Two installs whose sandbox program `fence` refuses: one named through a link, one in a folder a sandbox can
@@ -224,7 +252,9 @@ mod tests {
             (&session, "where the fenced program can write"),
         ] {
             let (installed, beside) = (bin.join("workroom"), bin.join("workroom-fence"));
-            let said = copies(&home, &installed, &beside).err().unwrap_or_default();
+            let said = copies_as(&home, &installed, &beside, None)
+                .err()
+                .unwrap_or_default();
             assert!(said.contains(why), "{why:?} in {said:?}");
             assert_eq!(keep(&home, &installed), beside);
             let left = std::fs::read_dir(home.join(FOLDER)).unwrap().count();
@@ -249,11 +279,15 @@ mod tests {
                 .unwrap();
         }
         let file = |p: &Path| std::fs::metadata(p).unwrap();
+        if std::fs::hard_link(bin.join("workroom"), dir.join("probe")).is_err() {
+            eprintln!("no second name can be made for a file here: only the copies are tested");
+            return;
+        }
         let k = copies_as(
             &home,
             &bin.join("workroom"),
             &bin.join("workroom-fence"),
-            true,
+            Some(LINK),
         )
         .unwrap();
         for (kept, name) in [(&k.workroom, "workroom"), (&k.fence, "workroom-fence")] {
@@ -295,11 +329,69 @@ mod tests {
             &home,
             &bin.join("workroom"),
             &bin.join("workroom-fence"),
-            false,
+            None,
         )
         .unwrap();
         assert_ne!(file(&k.workroom).ino(), file(&bin.join("workroom")).ino());
         assert_eq!(file(&k.workroom).permissions().mode() & 0o777, 0o500);
+    }
+
+    /// Where no second name can be made (another disk, a system that forbids it) the two are copied, and the installed
+    /// files stay as they are: also when the name was made and the making still said no, so that the installed file's
+    /// own second name lies where the copy is to go.
+    #[test]
+    fn linked_where_no_second_name_can_be_made_they_are_copied_and_the_installed_ones_stay() {
+        use std::os::unix::fs::MetadataExt;
+        let refused: Link = |_, _| Err(std::io::Error::other("no second name here"));
+        let made_and_refused: Link = |from, to| {
+            std::fs::hard_link(from, to)?;
+            Err(std::io::Error::other("made, and said no"))
+        };
+        for (n, link) in [refused, made_and_refused].into_iter().enumerate() {
+            let dir = testdir::TestDir::new("workroom-programs", &format!("unlinked-{n}"));
+            let (bin, home) = (dir.join("bin"), dir.join("home"));
+            std::fs::create_dir_all(&bin).unwrap();
+            let was = std::fs::read("/bin/true").unwrap();
+            for name in ["workroom", "workroom-fence"] {
+                std::fs::copy("/bin/true", bin.join(name)).unwrap();
+                std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+            }
+            let k = copies_as(
+                &home,
+                &bin.join("workroom"),
+                &bin.join("workroom-fence"),
+                Some(link),
+            )
+            .unwrap();
+            for (kept, name) in [(&k.workroom, "workroom"), (&k.fence, "workroom-fence")] {
+                let (ours, theirs) = (
+                    std::fs::metadata(kept).unwrap(),
+                    std::fs::metadata(bin.join(name)).unwrap(),
+                );
+                assert_ne!(
+                    (ours.dev(), ours.ino()),
+                    (theirs.dev(), theirs.ino()),
+                    "{name} is no copy ({n})"
+                );
+                assert_eq!(
+                    ours.permissions().mode() & 0o777,
+                    0o500,
+                    "the kept {name} ({n})"
+                );
+                assert_eq!(
+                    theirs.permissions().mode() & 0o777,
+                    0o755,
+                    "the installed {name} got other rights ({n})"
+                );
+                assert_eq!(
+                    std::fs::read(bin.join(name)).unwrap(),
+                    was,
+                    "the installed {name} was written ({n})"
+                );
+                assert_eq!(std::fs::read(kept).unwrap(), was, "the kept {name} ({n})");
+            }
+        }
     }
 
     #[test]
@@ -310,7 +402,13 @@ mod tests {
         std::fs::copy("/bin/true", bin.join("workroom")).unwrap();
         std::fs::copy("/bin/false", bin.join("workroom-fence")).unwrap();
         let home = dir.join("home");
-        assert!(copies(&home, &bin.join("workroom"), &bin.join("workroom-fence")).is_err());
+        assert!(copies_as(
+            &home,
+            &bin.join("workroom"),
+            &bin.join("workroom-fence"),
+            None
+        )
+        .is_err());
         let left = std::fs::read_dir(home.join(FOLDER)).unwrap().count();
         assert_eq!(left, 0, "nothing half made is left");
     }
