@@ -126,7 +126,7 @@ async function walk(width, height, at) {
   const onBo = "#ag-uses li[data-tool=company-documents]";
   await b.wait(onBo, 10000);
   ok(/Company documents/.test(await b.text(onBo)) && /For every agent/.test(await b.text(onBo))
-    && (await b.evaluate(`(() => { const s = document.querySelector(${JSON.stringify(`${onBo} [role=switch]`)}); return s.getAttribute("aria-checked") === "true" && (s.disabled || s.getAttribute("aria-disabled") === "true" || s.hasAttribute("data-disabled")); })()`)),
+    && (await b.evaluate("(() => { const s = document.querySelector('#ag-uses li[data-tool=company-documents] [role=switch]'); return s.getAttribute('aria-checked') === 'true' && (s.disabled || s.getAttribute('aria-disabled') === 'true' || s.hasAttribute('data-disabled')); })()")),
     `${at}: another agent's page shows it on, for every agent, and leads to Tools to change it`, await b.text(onBo));
 
   // Taken back from all but Ada, it is Ada's alone again; one still given is not removed, and says what to do.
