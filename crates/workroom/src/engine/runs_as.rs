@@ -181,14 +181,13 @@ impl Engine {
         if begun {
             self.flow_keep(task_id, MOVED_KEY, &json!({"from": from, "to": agent.id}));
         }
-        self.rec(
+        self.happened(
             "person",
             "task.runs_as",
             &subject(task_id),
             json!({"from": from, "to": agent.id, "kind": kind, "model_reset": other_kind, "goes_on": undone.is_some(),
                 "mode": if mode != task.mode { json!(mode) } else { Value::Null }}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let to_name = self.account_name(&agent.id);
         let reset = if other_kind {
             " It is another agent program, so the model and thinking level are its own defaults."

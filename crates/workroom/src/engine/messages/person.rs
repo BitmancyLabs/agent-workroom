@@ -72,13 +72,12 @@ impl Engine {
                 params![id],
             )
         })?;
-        self.rec(
+        self.happened(
             "person",
             "message.release",
             &subject(to),
             json!({"message": id, "from": m["from_task"], "to": to}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.tell_state(
             to,
             &m,
@@ -121,14 +120,12 @@ impl Engine {
             if closed == 0 {
                 continue;
             }
-            if let Err(e) = self.rec(
+            self.happened(
                 "workroom",
                 "message.drop",
                 &subject(task_id),
                 json!({"message": id, "from": m["from_task"], "to": task_id, "was": m["state"], "why": why}),
-            ) {
-                eprintln!("workroom: message {id} was closed but the record could not take it: {e}");
-            }
+            );
             self.tell_state(
                 task_id,
                 &m,
@@ -157,13 +154,12 @@ impl Engine {
             )
         })?;
         let to = m["to_task"].as_i64().unwrap_or(0);
-        self.rec(
+        self.happened(
             "person",
             "message.drop",
             &subject(to),
             json!({"message": id, "from": m["from_task"], "to": to, "was": m["state"]}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.tell_state(
             to,
             &m,

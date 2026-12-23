@@ -142,6 +142,7 @@ pub(super) fn end_of(end: check::FencedEnd, output: String, limit: Duration) -> 
         FencedEnd::NotStarted(why) => ("error", None, why),
         FencedEnd::Unread => ("error", None, "its end could not be read".into()),
         FencedEnd::Stopped => ("error", None, "it was ended with the agent's turn".into()),
+        FencedEnd::DiskFull(why) => ("error", None, format!("Workroom stopped it: {why}")),
         FencedEnd::TimedOut => (
             "error",
             None,
@@ -440,6 +441,7 @@ mod tests {
             ran(127),
             FencedEnd::TimedOut,
             FencedEnd::Unread,
+            FencedEnd::DiskFull("the disk was almost full".into()),
             FencedEnd::NotStarted("no".into()),
             FencedEnd::Ended(Outcome::Fence("no".into())),
             FencedEnd::Ended(Outcome::Killed(9)),

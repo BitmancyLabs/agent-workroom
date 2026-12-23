@@ -841,7 +841,7 @@ impl Engine {
         // A key goes with its account: one left behind would be given to an account of the same name made later.
         let key_said = match keys::remove(&self.home, id) {
             Ok(true) => {
-                let _ = self.rec(
+                self.happened(
                     "person",
                     "account.key.remove",
                     keys_cli::SUBJECT,

@@ -62,13 +62,12 @@ impl Engine {
         };
         self.db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]))?;
         self.line_message_dropped(task_id)?;
-        self.rec(
+        self.happened(
             "person",
             "prompt.unqueue",
             &subject(task_id),
             json!({"queued": id}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             task_id,
             0,
@@ -104,13 +103,12 @@ impl Engine {
             }
             Ok(())
         })?;
-        self.rec(
+        self.happened(
             "person",
             "prompt.queue.move",
             &subject(task_id),
             json!({"queued": id, "to": to}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             task_id,
             0,
@@ -139,13 +137,12 @@ impl Engine {
         if n == 0 {
             return Err(no(404, "that message is not waiting any more"));
         }
-        self.rec(
+        self.happened(
             "person",
             "prompt.queue.edit",
             &subject(task_id),
             json!({"queued": id, "text": clip(&text, 2000)}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             task_id,
             0,

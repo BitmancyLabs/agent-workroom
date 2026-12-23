@@ -315,14 +315,13 @@ impl Engine {
             task = id;
             started = s;
         }
-        self.rec(
+        self.happened(
             "person",
             "lead.set",
             &format!("project/{project_id}"),
             json!({"project": project_id, "name": project["name"], "on": on, "agent": agent, "may": may,
                    "wakes": wakes, "task": task, "new": make}),
-        )
-        .map_err(|e| no(500, format!("the change could not be written to the record: {e}")))?;
+        );
         self.emit(0, 0, "state", json!({"project": project_id}));
         Ok(
             json!({"ok": true, "project": self.row("projects", project_id)?, "task": task, "started": started}),
@@ -822,7 +821,7 @@ impl Engine {
                     params!["nothing changed since the coordinator last looked", id],
                 )
             });
-            let _ = self.rec(
+            self.happened(
                 "workroom",
                 "lead.skip",
                 &subject(lead),
@@ -839,7 +838,7 @@ impl Engine {
                     params![NEWS_WAITS, id],
                 )
             });
-            let _ = self.rec(
+            self.happened(
                 "workroom",
                 "lead.capped",
                 &subject(lead),
@@ -855,7 +854,7 @@ impl Engine {
                 params![digest, project_id],
             )
         });
-        let _ = self.rec(
+        self.happened(
             "workroom",
             "lead.wake",
             &subject(lead),

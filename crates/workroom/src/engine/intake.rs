@@ -447,7 +447,7 @@ impl Engine {
             if let Some((last, false)) = self.last_made(&who) {
                 // Said once for each run of skips, not at every time the cron line names.
                 if lock(&self.intake).skipping.insert(who.clone()) || principal == "person" {
-                    let _ = self.rec(
+                    self.happened(
                         &who,
                         "schedule.skip",
                         &f.subject(),
@@ -512,9 +512,7 @@ impl Engine {
             "task": task["id"], "project": project["id"], "cron": f.s.cron,
             "tz": if f.s.tz.is_empty() { "UTC" } else { &f.s.tz }, "due": due, "overlap": f.s.overlap,
         });
-        if let Err(e) = self.rec(&who, "schedule.fire", &f.subject(), detail) {
-            eprintln!("workroom: NOT RECORDED (schedule.fire): {e}");
-        }
+        self.happened(&who, "schedule.fire", &f.subject(), detail);
         Ok(json!({"ok": true, "task": task}))
     }
 
@@ -907,7 +905,7 @@ impl Engine {
             lock(&self.intake)
                 .counters
                 .refused(id, "could not be placed", at);
-            let _ = self.rec(
+            self.happened(
                 &who,
                 "hook.refuse",
                 &format!("hook/{id}"),
@@ -961,16 +959,14 @@ impl Engine {
                 params![id, msg_id, sent.max(at) + hooks::SEEN_SECS, task["id"].as_i64().unwrap_or(0)],
             )
         });
-        if let Err(e) = self.rec(
+        self.happened(
             &who,
             "hook.receive",
             &format!("hook/{id}"),
             json!({"id": id, "principal": who, "task": task["id"], "msg_id": msg_id, "sent_ts": sent,
                 "bytes": body.len(), "body_sha256": ledger::hex::sha256_hex(String::from_utf8_lossy(body).as_bytes()),
                 "held": !run, "workflow": task["workflow"], "workflow_sha": task["workflow_sha"]}),
-        ) {
-            eprintln!("workroom: NOT RECORDED (hook.receive): {e}");
-        }
+        );
         let tid = task["id"].as_i64().unwrap_or(0);
         self.notice(notices::Notice {
             key: format!("made-{tid}"),

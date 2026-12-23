@@ -127,6 +127,8 @@ impl Engine {
                 "the command's end could not be read".into(),
             ),
             FencedEnd::Stopped => ("stopped", None, "it was stopped by a person".into()),
+            // The disk's fault and not the command's: no word on the work, as for one that could not start.
+            FencedEnd::DiskFull(why) => ("not run", None, format!("Workroom stopped it: {why}")),
         };
         // The command ran on the commit `head`. Its word is about that commit and no other.
         let head_after = worktree::head(&worktree).unwrap_or_default();
@@ -230,6 +232,12 @@ impl Engine {
             return failed(e);
         }
         let mut start = Start::new(Backend::Bwrap, "command", &dir, &self.cfg.fence_bin);
+        start.scratch = match self.scratch_root() {
+            Ok(root) => root,
+            Err(why) => return failed(why),
+        };
+        // In memory all the same when the step gives the command something that can be a key (`Spec::gets_a_secret`).
+        start.home_on_disk = true;
         start.limits.link_roots = agent::entry::LINK_ROOTS;
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
@@ -295,13 +303,12 @@ impl Engine {
             return Ok(false);
         };
         stop.store(true, Ordering::SeqCst);
-        self.rec(
+        self.happened(
             "person",
             "workflow.stop",
             &subject(task_id),
             json!({"what": if self.is_making(task_id) { "made_files" } else { "run_command" }}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.tell(
             task_id,
             0,

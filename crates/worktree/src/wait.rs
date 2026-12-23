@@ -40,16 +40,17 @@ pub fn wait_bounded(
     stop: Option<&AtomicBool>,
     end: impl FnOnce(&mut Child),
 ) -> std::io::Result<Waited> {
-    wait_beside(child, timeout, || Duration::ZERO, stop, end)
+    let stopped = || stop.is_some_and(|s| s.load(Ordering::SeqCst));
+    wait_beside(child, timeout, || Duration::ZERO, stopped, end)
 }
 
-/// The same for a program that may be held still meanwhile: `held` says for how long it was so far, which is not a part
-/// of its time.
+/// The same for a program that may be held still meanwhile, and for a caller with more than one reason to stop: `held`
+/// says for how long it was held so far, which is not a part of its time, and `stopped` is asked at every look.
 pub fn wait_beside(
     child: &mut Child,
     timeout: Duration,
     held: impl Fn() -> Duration,
-    stop: Option<&AtomicBool>,
+    stopped: impl Fn() -> bool,
     end: impl FnOnce(&mut Child),
 ) -> std::io::Result<Waited> {
     let started = Instant::now();
@@ -57,7 +58,7 @@ pub fn wait_beside(
         if let Some(status) = child.try_wait()? {
             return Ok(Waited::Ended(status));
         }
-        let stopped = stop.is_some_and(|s| s.load(Ordering::SeqCst));
+        let stopped = stopped();
         if stopped || started.elapsed() >= timeout.saturating_add(held()) {
             end(child);
             let _ = child.kill();
@@ -169,7 +170,7 @@ mod tests {
         let mut child = sh("sleep 0.5");
         let held = || Duration::from_secs(20);
         let time = Duration::from_millis(50);
-        let waited = wait_beside(&mut child, time, held, None, |_| {}).unwrap();
+        let waited = wait_beside(&mut child, time, held, || false, |_| {}).unwrap();
         assert!(matches!(waited, Waited::Ended(_)), "{waited:?}");
     }
 

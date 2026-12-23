@@ -79,7 +79,7 @@ impl Engine {
         // After the agents' lock: the database has a lock of its own.
         drop(now);
         // Done before anyone runs with the changed tool; it takes the database's and the record's lock, no other.
-        self.tools_changed_by_hand(&changed_tools);
+        page_reads::writing(|| self.tools_changed_by_hand(&changed_tools));
         if read_anew {
             self.settle_soon();
         }
@@ -487,10 +487,7 @@ impl Engine {
                 if let (Some(d), Some(o)) = (detail.as_object_mut(), owner.as_object()) {
                     d.extend(o.clone());
                 }
-                if let Err(e) = self.rec("workroom", "permission.rule_dropped", &subject_of, detail)
-                {
-                    eprintln!("workroom: NOT RECORDED (permission.rule_dropped): {e}");
-                }
+                self.happened("workroom", "permission.rule_dropped", &subject_of, detail);
             }
         }
     }

@@ -424,7 +424,7 @@ fn handle(
     }
     if req.method == "POST" && req.path == "/api/signout" {
         gate.sign_out(&req);
-        let _ = engine.rec(
+        engine.happened(
             "person",
             "page.sign_out",
             "page",

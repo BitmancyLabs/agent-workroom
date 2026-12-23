@@ -461,13 +461,12 @@ impl Engine {
             // the item's last turn came to, as the person was told.
             let rest = (resting || restarts || making) && !running && !in_line;
             let id = self.db(|c| queue_message(c, task_id, &text, &stored, rest))?;
-            self.rec(
+            self.happened(
                 "person",
                 "prompt.queue",
                 &subject(task_id),
                 json!({"queued": id, "text": clip(&text, 2000), "attachments": extra.shown()}),
-            )
-            .map_err(|e| no(500, e))?;
+            );
             self.emit(
                 task_id,
                 0,

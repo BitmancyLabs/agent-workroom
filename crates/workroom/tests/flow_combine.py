@@ -4,7 +4,7 @@ import json, pathlib, time
 from flowlib import check, git, idle, new_repo, record_of, says, Workroom
 
 
-# seconds: 8
+# seconds: 10
 def combine(base, others):
     """The project got newer work on the files a task changed. The task's agent brings the newest version in by itself
     (`bring_in_newest`), once its turn ends, and combines the two where both changed the same lines; the person only
@@ -57,6 +57,22 @@ def combine(base, others):
     status, d = h.finish(t)
     check(status == 200 and (repo / "both.txt").read_text() == "both-sides\n" and (repo / "more.txt").exists(),
           "the person finishes, with no step between", f"{status} {str(d)[:300]}")
+
+    # A file git leaves out of the project is in no commit. A task that makes one of the same name is not finished over it.
+    on_main(".gitignore", "local.env")
+    (repo / "local.env").write_text("the only copy\n")
+    tip = git(repo, "rev-parse", "main")
+    own = h.new_task(p, "writenow .gitignore none\nwritenow local.env the-agents", title="Same name", start=True)
+    h.wait(own, lambda v: idle(v) and v["check"] and v["check"]["state"] == "passed")
+    status, d = h.finish(own)
+    check(status == 409 and "local.env in the project folder is in no commit" in str(d) and (repo / "local.env").read_text() == "the only copy\n"
+          and git(repo, "rev-parse", "main") == tip,
+          "a Finish that would write over a file an ignore rule leaves out is refused, names it, and changes nothing", f"{status} {str(d)[:400]}")
+    (repo / "local.env").rename(repo / "mine.txt")
+    status, d = h.finish(own)
+    check(status == 200 and (repo / "local.env").read_text() == "the-agents\n" and (repo / "mine.txt").read_text() == "the only copy\n",
+          "once the person has moved theirs, the same work is finished", f"{status} {str(d)[:300]}")
+    (repo / "mine.txt").unlink()
 
     # A clean update changes what the task holds, so it is checked; one that brings nothing is not.
     t = h.new_task(p, "writenow own.txt x", title="Clean", start=True)

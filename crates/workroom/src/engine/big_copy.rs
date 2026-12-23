@@ -70,20 +70,23 @@ pub(super) fn limits() -> Limits {
     limits
 }
 
-/// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it
-/// again? One whose free space cannot be read counts as short. A flow check can say how much is free
+/// The bytes free on the disk of Workroom's data; none when that cannot be read. A flow check can say how much it is
 /// (`WORKROOM_TEST_FREE_BYTES`, in a debug build only).
-fn disk_short(home: &Path, bytes: u64) -> bool {
-    #[allow(unused_mut)]
-    let mut free = crate::doctor::free_bytes(home);
+pub(super) fn free_now(home: &Path) -> Option<u64> {
     #[cfg(debug_assertions)]
     if let Some(said) = std::env::var("WORKROOM_TEST_FREE_BYTES")
         .ok()
         .and_then(|v| v.trim().parse().ok())
     {
-        free = Some(said);
+        return Some(said);
     }
-    free.is_none_or(|free| free < crate::doctor::LOW_SPACE.saturating_add(bytes))
+    crate::doctor::free_bytes(home)
+}
+
+/// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it
+/// again? One whose free space cannot be read counts as short.
+fn disk_short(home: &Path, bytes: u64) -> bool {
+    free_now(home).is_none_or(|free| free < crate::doctor::LOW_SPACE.saturating_add(bytes))
 }
 
 /// How much of a copy's limits something takes.
@@ -150,7 +153,7 @@ impl Size {
     }
 }
 
-fn bytes_words(bytes: u64) -> String {
+pub(super) fn bytes_words(bytes: u64) -> String {
     const MB: f64 = (1 << 20) as f64;
     let mb = bytes as f64 / MB;
     if mb >= 1024.0 {
@@ -980,13 +983,12 @@ impl Engine {
             Ok((name, size, measure(&worktree, "", &HashSet::new())))
         });
         let (name, size, left) = done?;
-        self.rec(
+        self.happened(
             "person",
             "work.cleared",
             &subject(task_id),
             json!({"paths": [path], "bytes": size.bytes}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let fits = left.share(&limits()) <= 1.0;
         let next = if fits {
             "It is small enough for the agent now: send your message again, or press again what you pressed."
@@ -1072,13 +1074,12 @@ impl Engine {
         self.drop_task_lives(task_id);
         // The gate is held here, so the look that lets old ones go (`forget_set_aside`) is not at it.
         move_back(&worktree, &path, &kept).map_err(not)?;
-        self.rec(
+        self.happened(
             "person",
             "work.put_back",
             &subject(task_id),
             json!({"paths": [path], "bytes": size.bytes}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             task_id,
             0,

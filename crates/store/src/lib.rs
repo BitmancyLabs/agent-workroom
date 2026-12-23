@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS ledger_intent (one INTEGER PRIMARY KEY CHECK (one = 1
 
 pub struct Store {
     conn: Connection,
+    /// When a write gives up waiting for a busy database (`give_up_at`).
+    until: giving_way::Until,
 }
 
 fn err(e: rusqlite::Error) -> String {
@@ -26,11 +28,21 @@ impl Store {
     /// Open (or make) the database for writing.
     pub fn open(path: &Path) -> Result<Store, String> {
         let mut conn = Connection::open(path).map_err(err)?;
-        giving_way::wait_politely(&mut conn).map_err(err)?;
+        let until = giving_way::Until::default();
+        giving_way::wait_politely_until(&mut conn, until.clone()).map_err(err)?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(err)?;
         conn.execute_batch(SCHEMA).map_err(err)?;
-        Ok(Store { conn })
+        Ok(Store { conn, until })
+    }
+
+    /// From now on, wait for a busy database until `at` and no longer, however many writes are made until then; None:
+    /// up to 5 s for each write.
+    pub fn give_up_at(&self, at: Option<std::time::Instant>) {
+        *self
+            .until
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = at;
     }
 
     /// Open an existing database for reading only (what `workroom record verify` uses: it changes nothing).
@@ -42,7 +54,10 @@ impl Store {
         .map_err(err)?;
         conn.busy_timeout(std::time::Duration::from_millis(5000))
             .map_err(err)?;
-        Ok(Store { conn })
+        Ok(Store {
+            conn,
+            until: giving_way::Until::default(),
+        })
     }
 
     /// Every anchored entry: number to hash.
