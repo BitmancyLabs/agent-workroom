@@ -216,6 +216,11 @@ const PROJECTS: &str = "projects";
 /// tasks are offered (`orgs.rs`). Without it a project is in the built-in organization.
 pub const PROJECT_ORG: &str = "org";
 
+/// The workspace of its organization a project is in (`workspaces.rs`): one more key of a project's table,
+/// `workspace = "ID"`. Like `org` it is not one of `PROJECT_KEYS`, and changes nothing an agent can reach or do. Without it
+/// the project is the organization's own.
+pub const PROJECT_WORKSPACE: &str = "workspace";
+
 /// The workflow a project's new tasks get: one more key of a project's table, `workflow = "ID"`, naming a
 /// workflow of the project's organization (`workflows/`). Like `org` it is not one of `PROJECT_KEYS`. Without it
 /// they get the organization's default.

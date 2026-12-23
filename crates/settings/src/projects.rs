@@ -39,7 +39,13 @@ impl Settings {
                 let only_org = entries::entry(&self.doc, PROJECTS, &dir).is_some_and(|p| {
                     !p.is_empty()
                         && p.iter().all(|(k, _)| {
-                            [PROJECT_ORG, PROJECT_WORKFLOW, PROJECT_INTAKE].contains(&k)
+                            [
+                                PROJECT_ORG,
+                                PROJECT_WORKSPACE,
+                                PROJECT_WORKFLOW,
+                                PROJECT_INTAKE,
+                            ]
+                            .contains(&k)
                         })
                 });
                 (dir, only_org)
@@ -82,6 +88,17 @@ impl Settings {
             .unwrap_or_else(|| basics::names::DEFAULT_ORG.to_string())
     }
 
+    /// The workspace each project names, by the project's folder.
+    pub fn project_workspaces(&self) -> BTreeMap<String, String> {
+        self.project_tables()
+            .into_iter()
+            .filter_map(|(dir, _)| {
+                let workspace = self.project_word(&dir, PROJECT_WORKSPACE)?;
+                Some((dir, workspace))
+            })
+            .collect()
+    }
+
     /// The workflow the project in `dir` names for its new tasks, when it names one.
     pub fn project_workflow(&self, dir: &str) -> Option<String> {
         self.project_word(dir, PROJECT_WORKFLOW)
@@ -103,8 +120,12 @@ impl Settings {
         self.put_project_word(dir, PROJECT_WORKFLOW, new)
     }
 
-    /// Put the project in `dir` in an organization, or (none) back in the built-in one.
+    /// Put the project in `dir` in an organization, or (none) back in the built-in one. The workspace it was in is the
+    /// other organization's: the word goes with the move, so that it does not name one of the same id there.
     pub fn put_project_org(&mut self, dir: &str, new: Option<&str>) {
+        if self.project_org(dir) != new.unwrap_or(basics::names::DEFAULT_ORG) {
+            self.put_project_word(dir, PROJECT_WORKSPACE, None);
+        }
         self.put_project_word(dir, PROJECT_ORG, new)
     }
 

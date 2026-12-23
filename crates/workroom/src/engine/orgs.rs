@@ -11,6 +11,7 @@ use super::agents_page::SAVING_ORG_FILES;
 use super::*;
 use crate::agent_files;
 use crate::orgs::{self, Org, DEFAULT};
+use crate::workspaces;
 
 /// The settings folder, where the organizations are.
 pub(super) fn root() -> R<PathBuf> {
@@ -198,15 +199,31 @@ impl Engine {
                     },
                 )
                 .collect();
-            v["builtin"] = json!(l.id == DEFAULT && l.folder == root);
+            // `orgs/default` is not the built-in organization: that one's workspaces are not shown a second time.
+            let builtin = l.id == DEFAULT && l.folder == root;
+            let workspaces = match l.id == DEFAULT && !builtin {
+                true => Vec::new(),
+                false => workspaces::list(&root, &l.id),
+            };
+            let projects = self.projects_in(&l.id)?;
+            let word = |p: &Value| here.workspaces.get(p.folder()).map(String::as_str);
+            for w in &workspaces {
+                if let Err(why) = &w.workspace {
+                    problems.push(json!({"file": inside(&root, &w.file), "problem": why}));
+                }
+            }
+            v["workspaces"] = json!(workspaces
+                .iter()
+                .map(|w| {
+                    let its = projects.iter().filter(|p| word(p) == Some(&w.id));
+                    w.json(&its.map(|p| p["id"].clone()).collect::<Vec<_>>())
+                })
+                .collect::<Vec<_>>());
+            v["builtin"] = json!(builtin);
             v["folder"] = json!(l.folder.display().to_string());
             v["agents"] = json!(agents);
             v["problems"] = json!(problems);
-            v["projects"] = json!(self
-                .projects_in(&l.id)?
-                .iter()
-                .map(|p| p["id"].clone())
-                .collect::<Vec<_>>());
+            v["projects"] = json!(projects.iter().map(|p| p["id"].clone()).collect::<Vec<_>>());
             out.push(v);
         }
         Ok(json!({"folder": root.join("orgs").display().to_string(), "orgs": out}))

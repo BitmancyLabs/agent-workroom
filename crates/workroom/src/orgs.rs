@@ -126,8 +126,8 @@ pub fn stricter_reach<'a>(a: &'a str, b: &'a str) -> &'a str {
 pub const SCHEMA_VERSION: &str = "1";
 /// The longest standing notes.
 pub const MAX_NOTES: usize = agent_files::MAX_INSTRUCTIONS;
-const MAX_NAME: usize = 60;
-const MAX_ABOUT: usize = 300;
+pub(crate) const MAX_NAME: usize = 60;
+pub(crate) const MAX_ABOUT: usize = 300;
 /// The most organizations read from the folder.
 const MAX_ORGS: usize = 100;
 

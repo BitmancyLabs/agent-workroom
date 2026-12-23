@@ -1052,6 +1052,11 @@ agents, has the organization's id as `detail.org`; an agent at work outside the 
 machine. (Each entry's own top-level `org`, which the record has had from its first entry, is still `local` for
 every entry of this machine: it names the installation, not one of the person's organizations.)
 
+A workspace (`workspaces.rs`, [agents.md](agents.md#organizations)) is a part of an organization, for its projects: a folder
+in the organization's `workspaces/` with a header (`schema_version`, `name`, `about`) and nothing else. A project names it by
+the key `workspace` of its table. An earlier Workroom does not start with a settings file that holds a word it does not know, so a
+new word of that file is read one version before anything writes it: this one is read, and written by hand only.
+
 A person (`people.rs`, [record.md](record.md#which-person)) is a row of the table `people`: an id no other Workroom gives,
 and a name that may be empty. The first start makes one, for whoever runs the computer, and asks nobody for a name. Which
 person a request is from is answered in one place, `person_of` in `api/mod.rs`: today it is always that one. From there the

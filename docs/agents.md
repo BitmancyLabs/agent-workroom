@@ -786,6 +786,7 @@ orgs/
     agents/              its named agents, one file each, in the format below
     workflows/           its workflows
     goals/               its goals
+    workspaces/          its workspaces, one folder each
 ```
 
 The settings folder itself is the organization `default`. A setup from before there were organizations is that
@@ -866,6 +867,21 @@ another's. A quick chat has no project of yours, so it is in the built-in organi
 starts it names one (`"org": "newsroom"`). A task keeps the organization it was made in: putting its project in
 another one later changes the next task, not this one.
 
+**A workspace is a part of an organization**, such as its marketing or its research, and holds some of its projects. It is a
+folder in the organization's `workspaces/` (for the built-in one, `workspaces/` beside the settings file) with one file,
+`workspace.md`: a header with `schema_version: 1`, `name` and, if you like, `about`. Its projects name it beside their organization:
+
+```
+[projects."/srv/work/letter"]
+org = "newsroom"
+workspace = "weekly"
+```
+
+So far Workroom only reads this: `GET /api/orgs` and `workroom config orgs` list the workspaces, and nothing on the page shows
+them yet. A workspace changes nothing its agents are told or may do, so a file with any other key, or with text after the header,
+is said and not used. It keeps nothing apart either: that is what an organization is for. A project that moves to another
+organization leaves its workspace.
+
 **The notes reach the author.** The author agent of each task made in an organization is told that organization's
 standing notes: with Workroom's own note, before its named agent's instructions and the project's `CLAUDE.md` and
 `AGENTS.md`, the same way a named agent's instructions are given. A task with no named agent is told them too. The task keeps the
@@ -902,7 +918,7 @@ Over the API, each change in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
+| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), its `workspaces` (`id`, `name`, `about` and `projects`, or `ok: false` with the `problem`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
 | `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about`, `notes` or `limits`; a key left out stays. In `limits` a key with an empty word (or `null`) takes that limit out, and one not named stays; a key that is not a limit, or a word its setting does not know, is refused (400). For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/initiative` | Setup's question, how much its agents decide on their own: `{"choice": "finish" | "ask" | ""}` writes that answer as the first paragraph of its notes ("How much agents decide on their own: ..."), replacing the one there, or takes it out; the record has it as a change of the notes. `GET /api/orgs` gives each organization's `initiative`: the choice, `own` for a paragraph the person reworded, or empty. Workroom has no answer of its own |
