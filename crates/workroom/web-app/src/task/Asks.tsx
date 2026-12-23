@@ -1,13 +1,13 @@
 // What the agent waits on: a permission to use a tool, or a question for the person. One card a request.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { CHAT_WORDS } from "../lib/chats";
+import { writtenBy } from "../lib/commandWrites";
 import { Markdown } from "../lib/Markdown";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { agentName, capital, local, ordinal } from "../lib/words";
 import { toast } from "../lib/toast";
 import { ago, useNow } from "../lib/time";
-import { writtenBy } from "../lib/commandWrites";
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const COMMAND_TOOLS = ["Bash", "acp:execute"];
