@@ -68,6 +68,17 @@ def ready_build(base, others):
     told = run(plain, "make; pwd")
     check("built a" in told and "built b" in told and f"checks/a{plain}/work" in told and not kept.exists(),
           "a project with no such command notices nothing: its runs build in their own folder, from nothing", told)
+    # Such a task's runs go on from each other. A file that the agent put back has its old time again, and one that it
+    # changed while a run went has a time before that run's end: a tool that goes by times would take both for built.
+    run(plain, "make", "writenow a.txt odd a\n")
+    told = run(plain, "make; cat out/a out/b", "writenow a.txt first a\nhelper touch -r b.txt a.txt\n")
+    check("built a" in told and "built b" not in told and "first a\nfirst b\n" in told, "a file the agent put back with its old time is built again, and nothing else", told)
+    then = int(time.time()) + 1
+    run(plain, "sleep 2; make", "writenow b.txt odd b\n")
+    told = run(plain, "make; cat out/a out/b", f"writenow b.txt late b\nhelper touch -d @{then} b.txt\n")
+    check("built b" in told and "built a" not in told and "first a\nlate b\n" in told, "so is one that was changed while the run before went", told)
+    told = run(plain, "make; echo done")
+    check("built" not in told and "done" in told, "and the next run builds nothing", told)
     bad = [h.call("POST", url, {"command": "", "ready": x})[0] for x in (3, "x" * 2001, ["make"])]
     check(bad == [400, 400, 400], "it is one command; anything else is refused", str(bad))
 

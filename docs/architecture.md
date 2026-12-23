@@ -384,7 +384,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    made of it (`engine/cargos.rs`), as Cargo notes itself what it built from which file; where a link leads is never looked up, or the sandbox could learn what this machine has. A
    file counts as the one the build saw only when its content is the same and the agent has not written it since its
    first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
-   `engine/ready.rs`).
+   `engine/ready.rs`). In a task with no ready-made build the runs that go on from each other are given their files by the
+   same list, so a file put back with its old time, or written while the run before went, is new to the next.
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits

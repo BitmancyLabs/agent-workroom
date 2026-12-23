@@ -98,6 +98,22 @@ It is the same when a task gets another makefile or loses a file later, or bring
 What Cargo itself does not notice in a folder it built in before, it does not notice here: a macro or a build script that
 reads a file which has changed, and does not say so. The project's check starts from nothing and finds it.
 
+## What a task's own test runs built
+
+Without a ready-made build too, a task's test runs go on from what the runs before them built, so that a small change
+costs a small wait. A tool that goes by the times of files would then miss two things: a file the agent changed and put
+back, which can have its old time again, and one it wrote while the run before was still going. So Workroom notes for each
+run which files it was given, and gives a file that is another one than then a time after all that was built. This holds in
+any project, also for the folders its ignore rules leave out. In one with 50,000 files and 100,000 more in installed
+packages it takes a second or so a run, less than the copying of those files does. The run after an update of
+Workroom from a version without this builds the project's own files once more.
+
+Where a link leads elsewhere than it did, or is new, nothing that was built before is used, as no time can say so; and so
+where a file changed or went in a package that Cargo keeps in the project (`cargo vendor`), as Cargo does not look.
+
+It does not go further than that. Another makefile, a file that is gone, and what an agent built by itself in its own copy
+are as in any folder you build in again and again. The project's check does not go on from any of this.
+
 ## This repository's own
 
 `python3 scripts/quick_check.py --build`: all the programs and unit tests that this repository's quick check builds, in the
