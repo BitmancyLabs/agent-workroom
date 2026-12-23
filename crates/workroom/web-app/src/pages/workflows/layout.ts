@@ -4,7 +4,8 @@ import type { Edge, Step } from "../../lib/workflowText";
 
 export type Positions = Record<string, { x: number; y: number }>;
 
-export const GAP_X = 236, GAP_Y = 120;
+// From one box to the next: a box and room beside or under it for arrows and their words.
+export const GAP_X = 296, GAP_Y = 176;
 
 // Where a box goes that the person has not placed yet: in rows by the arrows that go forward in the file (each step
 // one row below the furthest step that leads to it), the start on top; a row's boxes in the file's order. Boxes

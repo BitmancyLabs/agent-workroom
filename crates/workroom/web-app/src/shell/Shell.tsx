@@ -138,6 +138,8 @@ export function Shell() {
   // An open team chat fills the frame, so its box stays docked under what was said (pages/Team.tsx): on a phone as a task
   // does, on a wider screen under the page's head.
   const teamRoom = route.view === "team" && !!route.path[0];
+  // An open workflow takes the frame's height too, for its graph (pages/Workflows.tsx); on a phone it scrolls as a page.
+  const workflow = route.view === "workflows" && !!route.path[1];
   // The side column stays as it was left in this browser: hidden by its button in the top bar or Ctrl B, it stays
   // hidden after a reload too.
   const [sideOpen, setSideOpen] = useKeptOpen(SIDE_KEY);
@@ -152,7 +154,7 @@ export function Shell() {
         <Restarting now={st?.restart} />
         <NotWritten />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
-        <main id="main" className={cn(isReady && (route.view === "task" || (phone && teamRoom)) && "full", isReady && !phone && teamRoom && "room")}>
+        <main id="main" className={cn(isReady && (route.view === "task" || (phone && teamRoom)) && "full", isReady && !phone && (teamRoom || workflow) && "room")}>
           <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && <Overview el={overview} />}</section>
           <section id="view-needs" className="view kit wb-enter fill-mode-backwards" hidden={!shows("needs")}><NeedsView /></section>
           <section id="view-tasks" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("tasks")}><TasksView /></section>
