@@ -26,6 +26,24 @@ use std::time::Instant;
 /// How long a call stays open for something that may take longer, before it comes back without it: long enough for a
 /// short command to give its result at once, short enough that what the agent asked for beside it hardly waits.
 pub(super) const HELD: Duration = Duration::from_secs(3);
+
+/// [`HELD`], or the milliseconds of `WORKROOM_TEST_HELD_MS` (`test_hooks.rs`), for the flow check.
+fn held_for() -> Duration {
+    crate::test_hooks::number(test_hook!("WORKROOM_TEST_HELD_MS"))
+        .map_or(HELD, Duration::from_millis)
+}
+
+/// With a limit on free memory, how long after one start the next one waits, of a heavy command here and of a turn
+/// (`turn_line.rs`): what has just started has not taken its memory yet, and a whole line would start on what is free
+/// only until it has.
+pub(super) const SETTLE: Duration = Duration::from_secs(15);
+
+/// [`SETTLE`], or the milliseconds of `WORKROOM_TEST_SETTLE_MS` (`test_hooks.rs`), for the flow check.
+pub(super) fn settle() -> Duration {
+    crate::test_hooks::number(test_hook!("WORKROOM_TEST_SETTLE_MS"))
+        .map_or(SETTLE, Duration::from_millis)
+}
+
 /// The most runs of one task that may wait behind the one that goes.
 pub(super) const MOST_WAITING: usize = 4;
 /// How many ended runs of a task keep their result for `wait_for`.
@@ -157,7 +175,8 @@ fn short(has: &Has, going: &[Duration]) -> Option<Short> {
         return Some(Short::Places);
     }
     let free = has.free.filter(|_| has.need > 0)?;
-    let new = going.iter().filter(|g| **g < turn_line::SETTLE).count() as u64;
+    let settle = settle();
+    let new = going.iter().filter(|g| **g < settle).count() as u64;
     if free < has.need {
         Some(Short::Memory)
     } else if free < has.need.saturating_mul(1 + new) {
@@ -550,7 +569,7 @@ impl Lines {
                 });
             let left = match (&seen, copied) {
                 (Seen::Going(_), None) => LOOK,
-                (Seen::Going(_), Some(at)) => HELD.saturating_sub(at.elapsed()),
+                (Seen::Going(_), Some(at)) => held_for().saturating_sub(at.elapsed()),
                 _ => return seen,
             };
             if left.is_zero() {
@@ -682,6 +701,11 @@ mod tests {
     use super::*;
 
     const GB: u64 = turn_line::GB;
+
+    #[test]
+    fn a_call_for_a_long_run_comes_back_after_3_seconds() {
+        assert_eq!(held_for(), Duration::from_secs(3));
+    }
 
     #[test]
     fn a_heavy_command_starts_beside_another_only_when_there_is_room_for_it() {

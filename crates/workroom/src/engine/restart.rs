@@ -190,7 +190,7 @@ impl Engine {
         let _ = std::thread::Builder::new()
             .name("held-turns".into())
             .spawn(move || {
-                me.resume_tick(now());
+                me.resume_tick(crate::clock::clock());
                 me.rooms_in_line();
                 me.flow_recover_waiting(None);
                 me.check_waits_again(None);

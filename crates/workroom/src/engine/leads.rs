@@ -56,10 +56,30 @@ pub(super) const NEWS: &str = "lead:news";
 pub(super) const NEWS_WAITS: &str = "lead:note";
 
 /// How long news waits for more before it is told: 20 seconds, or the milliseconds of `WORKROOM_TEST_LEAD_SETTLE_MS`
-/// (`test_hooks.rs`), for the flow check.
+/// (`test_hooks.rs`), for the flow check. The variable may name a file that holds them instead, which is read all through
+/// the wait: a check so holds news back until it lets it go.
 fn settle() -> Duration {
-    let told = crate::test_hooks::number(test_hook!("WORKROOM_TEST_LEAD_SETTLE_MS"));
+    let told = test_hook!("WORKROOM_TEST_LEAD_SETTLE_MS").and_then(|said| {
+        let ms = |text: &str| text.trim().parse().ok();
+        ms(&said).or_else(|| ms(&std::fs::read_to_string(&said).ok()?))
+    });
     Duration::from_millis(told.unwrap_or(20_000))
+}
+
+/// Wait for more news, as long as [`settle`] says.
+fn wait_for_more() {
+    let began = std::time::Instant::now();
+    loop {
+        let left = settle().saturating_sub(began.elapsed());
+        if left.is_zero() {
+            return;
+        }
+        std::thread::sleep(if cfg!(debug_assertions) {
+            left.min(Duration::from_millis(50))
+        } else {
+            left
+        });
+    }
 }
 
 /// What Workroom's MCP server says of the coordinator's tools at `initialize`.
@@ -806,7 +826,7 @@ impl Engine {
         let spawned = std::thread::Builder::new()
             .name(format!("lead-{project_id}"))
             .spawn(move || {
-                std::thread::sleep(settle());
+                wait_for_more();
                 lock(&me.lead_settling).remove(&project_id);
                 me.lead_wake(project_id);
             });

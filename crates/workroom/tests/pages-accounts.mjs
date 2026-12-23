@@ -1,13 +1,18 @@
-// seconds: 56
+// seconds: 35
 // The Accounts, Usage and budgets, and Tools pages: add an account of each way through the page and find it in the
 // API, see a refusal in the server's own words, keep a key that no page then shows, add a budget, add and remove a
 // tool, and a phone's width with nothing pushed out sideways.
 //   node pages-accounts.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
 import http from "node:http";
-import { startWorkroom, sleep } from "./kitpage.mjs";
+import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-accounts");
+// Three sections, side by side, each in a Workroom of its own: this file runs the first, accounts added, changed and
+// removed; pages-account-programs.mjs (a program's own sign-in and update) and pages-usage-tools.mjs (usage, budgets and
+// tools) run the others by setting ACCOUNTS_PART.
+const PART = process.env.ACCOUNTS_PART ?? "";
+if (!["", "account-programs", "usage-tools"].includes(PART)) throw new Error(`pages-accounts.mjs has no part ${PART}`);
+const w = await startWorkroom(PART ? `pages-${PART}` : "pages-accounts");
 const { b, ok, get, post, answer, choose, dialogText, noDialog, press } = w;
 // A button by the words on it, inside what `within` names (the open dialog by default).
 // The menu's Allow more turns, by its words.
@@ -19,6 +24,7 @@ const budgetMenu = async (id) => {
   await b.wait(`#budget-edit-${id}`, 5000);
 };
 try {
+  if (PART === "usage-tools") {
   // A budget of each item, before any turn has run: there is no item to let past it, so its menu offers no "Allow
   // more turns" (which could only have sent item 0).
   await post("/api/budgets", { id: "each-item", scope: "item", measure: "turns", limit: "5", period: "day" });
@@ -27,8 +33,10 @@ try {
   await budgetMenu("each-item");
   ok(!(await b.evaluate(`!!${ALLOW_ITEM}`)), "a budget of each item with no item counted yet offers no Allow more turns", await b.text("[role=menu]"));
   await b.key("Escape");
+  }
 
   // ---------------------------------------------------------------------------------------------- accounts
+  if (PART === "") {
   await w.open("accounts");
   await b.wait("#account-list li[data-account=claude]", 20000);
   ok((await b.text("#view-accounts")).startsWith("Accounts"), "the Accounts page opens with its title");
@@ -366,7 +374,7 @@ try {
   ok(/You set More agents to choose for a task (to |back to the default)/.test(first) && !/off-plan/.test(first),
     "Settings lists the change that turned it off first, by the setting's label and who made it", first);
   ok(/You set More agents to choose for a task to .*off-plan/.test(second), "and the change that turned it on, below it", second);
-  await press("Done").catch(() => b.click("#settings-close"));
+  await b.click("#settings-close");
   // The fix in place: the person picks another agent the project offers, and the task runs as it from its next turn.
   await b.goto(`${w.url}#task-${offTask.id}`);
   await b.wait("#agent-off-fix", 20000);
@@ -378,6 +386,10 @@ try {
   await b.until("/You moved this task to/.test(document.body.innerText)", "the conversation to say the person moved it", 10000);
   await post("/api/accounts/off-plan/remove");
 
+  }
+
+  // ------------------------------------------------ an agent program's own account, and a server that answers little
+  if (PART === "account-programs") {
   // A login a project's own agent runs (its agent.kind) is offered there without agent.kinds naming it: its switch
   // says what agent.kinds says, which is what it changes, and the row says the project runs it.
   // A copilot program on the PATH, for a project to run: one that says its version, and nothing more.
@@ -550,6 +562,9 @@ esac
   await b.reload();
   await b.wait("#account-list li[data-account=claude]", 20000);
 
+  // An account added here is what new work runs as, since no other can run a turn; such a one is not removed.
+  const forget = async (id) => { await post("/api/settings", { key: "agent.default", unset: true }); await post(`/api/accounts/${id}/remove`); };
+
   // A model the server does not list: said when the account is added, with the models the server offers, and on
   // its row. The account is kept as typed.
   const models = http.createServer((req, res) => {
@@ -570,7 +585,7 @@ esac
   await press("Done"); await noDialog();
   await b.until("/Model not listed/.test(document.querySelector('#account-list li[data-account=qwen-typo]')?.innerText ?? '')", "the row to say the model is not listed");
   ok(/it offers qwen3-coder/.test(await b.text("#account-list li[data-account=qwen-typo]")), "its row says the server does not list its model, and what it offers", await b.text("#account-list li[data-account=qwen-typo]"));
-  await post("/api/accounts/qwen-typo/remove");
+  await forget("qwen-typo");
   models.close();
 
   // A server that answers one agent at a time (llama.cpp's --parallel 1) says so on its row, with the room each agent
@@ -600,10 +615,19 @@ esac
   await b.until(`/gives each agent room for 32,768/.test(document.querySelector('${oneRow}')?.innerText ?? '')`, "the row to say the context size is too large");
   ok(/says its model takes 131,072 tokens, but the server gives each agent room for 32,768: set its context size to 32,768/.test(await b.text(oneRow)),
     "an account whose context size is more than the server gives each agent is told to make it smaller", await b.text(oneRow));
-  await post("/api/accounts/one-at-a-time/remove");
+  await forget("one-at-a-time");
   slots.close();
+  }
 
   // ---------------------------------------------------------------------------------------------- usage
+  if (PART === "usage-tools") {
+  await post("/api/accounts", { id: "llama-on-this-machine", kind: "claude", label: "Llama on this machine", base_url: "http://127.0.0.1:8011", model: "llama-3.3-70b", offer: true });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  // The one turn there is: the account's usage limit cuts it.
+  const cut = await post("/api/tasks", { project_id: w.project.id, title: "Cut by the limit", prompt: "limit 3600" });
+  await post(`/api/tasks/${cut.id}/start`);
+  await waitFor(async () => (await get("/api/accounts")).accounts.some((a) => a.resting_until), "the limit to cut the turn");
+  await b.reload();
   await w.open("usage");
   ok((await b.text("#view-usage")).startsWith("Usage and budgets"), "the Usage page opens with its title");
   // The turn cut by the limit above is the one turn metered, and its program reported nothing above 0: the days say
@@ -731,10 +755,11 @@ esac
   padded = (await get("/api/mcp")).tools.find((t) => t.id === "padded");
   ok(JSON.stringify(padded?.args) === '["--a",""," --b"]' && padded.command === "/bin/ls", "arguments typed on the page are kept as written", JSON.stringify(padded));
   await post("/api/mcp/padded/remove");
+  }
 
   // ---------------------------------------------------------------------------------------------- a phone
   await b.viewport(390, 844);
-  for (const view of ["accounts", "usage", "tools"]) {
+  for (const view of { "": ["accounts"], "usage-tools": ["usage", "tools"] }[PART] ?? []) {
     await w.open(view);
     const over = await b.evaluate(`Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector('#view-${view}').scrollWidth - document.querySelector('#view-${view}').clientWidth)`);
     ok(over <= 0, `on a phone, the ${view} page is not wider than the screen`, `${over}px too wide`);
