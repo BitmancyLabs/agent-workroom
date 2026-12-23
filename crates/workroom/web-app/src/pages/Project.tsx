@@ -36,6 +36,7 @@ const fixLine = (fix: unknown) => {
 };
 import { Page } from "./Page";
 import { Field, FormDialog, TextInput } from "@/components/app/form";
+import { ClashingFile } from "./ProjectClash";
 import { MemoryCard } from "./ProjectMemory";
 import { Markdown } from "../lib/Markdown";
 import { Fold, MD_IN_CARD } from "../task/WaitCard";
@@ -339,7 +340,10 @@ export default function ProjectPage() {
                   onClick={() => go(place("project", k === "tasks" ? [String(p.id)] : [String(p.id), k]))}>{words}</button>
               ))}
             </div>
-            {tab === "files" ? <ProjectFiles projectId={p.id} folder={p.history ? p.path : null} /> : tab === "settings" ? <ProjectSettingsTab p={p} /> : <Threads tasks={tasks.filter((t) => t.lead_of !== p.id)} />}
+            {tab === "files" ? <ProjectFiles projectId={p.id} folder={p.history ? p.path : null} /> : tab === "settings" ? <ProjectSettingsTab p={p} /> : <>
+              {!held ? <ClashingFile key={p.id} projectId={p.id} finished={tasks.filter((t) => t.state === "merged").length} /> : null}
+              <Threads tasks={tasks.filter((t) => t.lead_of !== p.id)} />
+            </>}
           </div>
           <aside className="flex min-w-0 flex-col gap-4" aria-label="What every task of this project starts with">
             <Side id="pp-coordinator" icon={Bot} title="Coordinator" edit={() => void openProjectSettings(p.id, "coordinator")} editWords={leadOn ? "Change" : "Turn on"}>

@@ -36,8 +36,8 @@ AREAS = [
         office_files org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
     ("Checks", "cargos check check_ci check_fix check_line memory_watch own_words quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
-    ("Finish", """after_finish base_remote big_copy disk_room finish_combine finish_command finish_line made moved
-        publish tasks tidy unkeep update_waits versions"""),
+    ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
+        made moved publish tasks tidy unkeep update_waits versions"""),
     ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
         session_reading wait_for messages/"""),
     ("Workflow", "chat_files intake rooms starts_after workflows writer actions/"),
