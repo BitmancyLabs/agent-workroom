@@ -312,7 +312,10 @@ impl Extra {
             }
         }
         if !self.folders.is_empty() {
-            text.push_str(&format!("\n\n[Workroom] {}", self.folders));
+            text.push_str(&format!(
+                "\n\n[Workroom, not part of the message above] {}",
+                self.folders
+            ));
         }
         if !self.messages.is_empty() {
             text = format!(

@@ -139,15 +139,13 @@ impl Engine {
         Ok(did)
     }
 
-    /// What an agent of a team chat is told, as each turn of its begins, of the person's folders it can read: some
+    /// What an agent of a team chat is told, as each turn of its begins, of the person's folders its sandbox shows (`shown`): some
     /// agent programs are told the rest only when their conversation begins, and this may have changed since. Empty for
     /// a task of no team chat.
-    pub(super) fn folders_told(&self, task: &Value) -> String {
-        let id = task["id"].as_i64().unwrap_or(0);
+    pub(super) fn folders_told(&self, task: &Value, shown: &[Value]) -> String {
         if task["room"].as_str().unwrap_or("").is_empty() {
             return String::new();
         }
-        let shown = self.shares_shown(id);
         if shown.is_empty() {
             return "No folder of the person's is shared with you now.".into();
         }
@@ -161,7 +159,7 @@ impl Engine {
         format!(
             "Folders of the person's you can read now, read-only:\n{}\n{project}Another agent may find the same folder \
              under another name.",
-            share_lines(&shown).join("\n")
+            share_lines(shown).join("\n")
         )
     }
 

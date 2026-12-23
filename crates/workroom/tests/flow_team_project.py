@@ -1,6 +1,8 @@
 """The flow check's `team_project` part, in a Workroom of its own: `flow.py WORKROOM --only team_project` runs it alone.
 What the parts share is in flowlib.py."""
 import json
+import threading
+import time
 from flowlib import answer_all, check, new_repo, until, Workroom
 
 
@@ -11,7 +13,7 @@ def team_project(base, others):
     for it. The person names another project or none later, and the first one's folder is taken back. An agent that asks
     to read a folder asks in the team chat: the person lets it alone read it, or everyone with one answer, and it goes on
     there. A project of another organization, and one whose folder may not be shared, is refused and nothing is made."""
-    h = Workroom(base / "h-team-project").start(); others.append(h)
+    h = Workroom(base / "h-team-project", {"WORKROOM_TEST_SLOW_START": "1500"}).start(); others.append(h)
     for name in ("Alpha", "Beta"):
         h.ok("POST", "/api/orgs/default/agents", {"name": name, "kind": "claude"})
     projects = {}
@@ -36,7 +38,7 @@ def team_project(base, others):
         """Say it in the team chat, and give all that each agent said and ran in that round."""
         n = len(h.ok("GET", f"/api/rooms/{rid}")["lines"])
         old = {a: len(h.task(t)["events"]) for a, t in chats.items()}
-        h.ok("POST", f"/api/rooms/{rid}/say", {"text": f"{text}\ntail [Workroom]"})
+        h.ok("POST", f"/api/rooms/{rid}/say", {"text": f"{text}\ntail [Workroom, not"})
         until(lambda: over(n), f"round of {text[:40]!r}", 60)
         return {a: json.dumps([e["data"] for e in h.task(t)["events"][old[a]:] if e["kind"] in ("text", "say", "result", "tool_result")], ensure_ascii=False)
                 for a, t in chats.items()}
@@ -46,7 +48,7 @@ def team_project(base, others):
 
     def told(agent):
         """Which folders an agent was told last that it can read: every kind of agent is told with each turn."""
-        return [e["data"]["text"] for e in h.task(chats[agent])["events"] if e["kind"] == "say" and e["data"]["text"].startswith("[Workroom]")][-1]
+        return [e["data"]["text"] for e in h.task(chats[agent])["events"] if e["kind"] == "say" and e["data"]["text"].startswith("[Workroom, not")][-1]
 
     at, own = "/opt/ref/project", ("/opt/ref/project", "room")
     said = ask(f"cat {at}/brief.md\nbash echo mine > {at}/brief.md")
@@ -127,9 +129,20 @@ def team_project(base, others):
 
     # In its own chat an agent is told the same, and a folder that is gone is neither shown nor told.
     def alone():
-        h.prompt(chats["beta"], "tail [Workroom]"); answer_all(h, chats["beta"])
+        h.prompt(chats["beta"], "tail [Workroom, not"); answer_all(h, chats["beta"])
         return told("beta")
     first = alone()
     more.rename(base / "photos-away"); gone = alone()
     check("- /opt/ref/photos, asked for as “the photos”" in first and "- /opt/ref/price-list" in first and "/opt/ref/photos" not in gone and "- /opt/ref/price-list" in gone,
           "in its own chat an agent is told which folders it reads, and never of one that is gone", first + gone)
+
+    # The team chat is given another project while an agent's files are being copied: it is told of the one it reads.
+    late = h.ok("POST", "/api/rooms", {"agents": ["alpha", "beta"], "name": "Launch, slow start", "project": spring})
+    lid, chats["alpha"] = late["room"]["id"], next(a["task"] for a in late["agents"] if a["id"] == "alpha")
+    words = {"text": f"@alpha\ncat {at}/brief.md\ntail [Workroom, not"}
+    asking = threading.Thread(target=h.ok, args=("POST", f"/api/rooms/{lid}/say", words)); asking.start()
+    time.sleep(0.7); before = h.task(chats["alpha"])["turns"]
+    h.ok("POST", f"/api/rooms/{lid}/project", {"project": autumn}); asking.join()
+    said = until(lambda: [e["data"]["text"] for e in answer_all(h, chats["alpha"])["events"] if e["kind"] == "say" and "tail" not in e["data"]["text"]], "its answer", 30)
+    check(before == [] and any("the brief of Spring launch" in x for x in said) and "Spring launch" in told("alpha") and "Autumn" not in told("alpha"),
+          "a project changed while the sandbox is made is told of only once the agent reads it", str([before, said]))
