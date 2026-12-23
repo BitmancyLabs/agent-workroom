@@ -424,7 +424,10 @@ impl Engine {
             return failed.map_or_else(|| Ok("No messages wait for you.".into()), Err);
         }
         if let Some(why) = failed {
-            eprintln!("workroom: a message could not be read and waits on: {why}");
+            eprintln!(
+                "workroom: a message could not be read and waits on: {}",
+                why.text
+            );
         }
         self.given(caller.task_id, caller.turn_id, &given, "read");
         Ok(self.told_all(&given))
