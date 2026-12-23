@@ -13,14 +13,15 @@
 //! machine just before their sandbox starts, and give it back when they end. While another has one, the next starts only when the person's limits have room for it (`machine.commands`,
 //! `machine.command_memory`); the rest wait, oldest first, and start by themselves. One alone always goes, so none
 //! waits for ever for memory that other programs hold (make's `--load-average` lets one job go in the same way).
-//! A command that is known to be small (`command_memory.rs`) needs only its own little, goes past bigger ones that wait
-//! for memory, and does not count as another beside which a big one has to find room.
+//! A command that is known to be small (`command_memory.rs`) needs only its own little, takes none of the big ones'
+//! places and goes past those that wait, and does not count as another beside which a big one has to find room. Of
+//! small ones as many go at once as of big ones.
 //! The commands wait, not the agents: turns have a line of their own (`turn_line.rs`), kept in the database, as a turn
 //! that waits has no thread yet and outlives a restart. A command that waits is a thread that waits here.
 //!
 //! All of it is kept in memory: a restart of Workroom ends the runs, and with them the line.
 
-use super::command_memory::{Needs, Whose};
+use super::command_memory::{Needs, Run as Took, Whose};
 use super::*;
 use std::collections::VecDeque;
 use std::sync::Condvar;
@@ -202,15 +203,20 @@ pub(super) struct Waits {
     pub asked: i64,
     pub ahead: usize,
     pub short: Option<Short>,
-    /// How much memory must be free for it.
+    /// How much memory must be free for it, and whether it is known to be small.
     pub must: u64,
+    pub small: bool,
 }
 
 /// What keeps a heavy command, which needs `small` when it is known to be small, from starting beside those that go.
 /// What a command needs shows in the free memory only after a while, so each one that has just started counts as still
 /// needing its part: two never start on the same free memory.
 fn short(has: &Has, going: &[Goes], small: Option<u64>) -> Option<Short> {
-    if has.most > 0 && !going.is_empty() && going.len() as u64 >= has.most {
+    // As many big ones as the person said, and as many small ones beside them.
+    let same = going
+        .iter()
+        .filter(|g| g.small.is_some() == small.is_some());
+    if has.most > 0 && same.count() as u64 >= has.most {
         return Some(Short::Places);
     }
     // One alone goes whatever is free. Small ones do not keep a big one waiting: while they come one after another it
@@ -248,16 +254,15 @@ fn going(heavy: &[Heavy]) -> Vec<Goes> {
         .collect()
 }
 
-/// Whether the command at `at` may go now: the first that waits when there is room for it; and while memory is short
-/// for all before it, a small one there is room for.
+/// Whether the command at `at` may go now: the first that waits when there is room for it; and while there is none for
+/// the big ones before it, the first small one there is room for, and the other way round.
 fn may_go(has: &Has, heavy: &[Heavy], at: usize) -> bool {
-    let goes = going(heavy);
-    let memory = |s| matches!(s, Some(Short::Memory | Short::Settling));
+    let (goes, small) = (going(heavy), heavy[at].small.is_some());
     short(has, &goes, heavy[at].small).is_none()
         && heavy[..at]
             .iter()
             .filter(|h| h.went.is_none())
-            .all(|h| memory(short(has, &goes, h.small)) && h.small.is_none())
+            .all(|h| h.small.is_some() != small && short(has, &goes, h.small).is_some())
 }
 
 /// A heavy command's place on the machine, or in the line for one. Dropping it gives it back, however its command ended.
@@ -278,15 +283,14 @@ impl Place<'_> {
     /// never looked at (it could not be started) says nothing.
     pub(super) fn ran(&self, whose: Whose, command: &str, well: bool) {
         let heavy = lock(&self.lines.heavy);
-        let Some((most, small)) = heavy
-            .iter()
-            .find(|h| h.id == self.id)
-            .and_then(|h| Some((h.most?, h.small)))
-        else {
+        let Some((took, small)) = heavy.iter().find(|h| h.id == self.id).and_then(|h| {
+            let (most, time) = (h.most?, h.went?.elapsed());
+            Some((Took { most, time }, h.small))
+        }) else {
             return;
         };
         drop(heavy);
-        self.lines.needs.ran(whose, command, most, well, small);
+        self.lines.needs.ran(whose, command, took, well, small);
     }
 }
 
@@ -620,9 +624,9 @@ impl Lines {
             .enumerate()
             .map(|(at, h)| {
                 let short = short(&has, &goes, h.small);
-                // A small one that waits for memory goes past the big ones that do.
+                // A small one goes past the big ones, but not where all wait for the memory the person set.
                 let passes =
-                    h.small.is_some() && has.floor.is_some() && short != Some(Short::Places);
+                    h.small.is_some() && (has.floor.is_some() || short == Some(Short::Places));
                 let before = waits[..at].iter();
                 Waits {
                     task: h.task,
@@ -631,6 +635,7 @@ impl Lines {
                     ahead: before.filter(|b| !passes || b.small.is_some()).count(),
                     short,
                     must: has.must(h.small),
+                    small: h.small.is_some(),
                 }
             })
             .collect()
@@ -750,7 +755,7 @@ fn gb(bytes: u64) -> String {
 }
 
 /// What a heavy command waits for, in words.
-fn short_words(short: Option<Short>, has: &Has, must: u64) -> String {
+fn short_words(short: Option<Short>, has: &Has, must: u64, small: bool) -> String {
     let one = if must < has.need {
         "this one, which took little the last times"
     } else {
@@ -763,8 +768,9 @@ fn short_words(short: Option<Short>, has: &Has, must: u64) -> String {
     match short {
         None => "there is room, and it is starting".into(),
         Some(Short::Places) => format!(
-            "this machine runs {} heavy command{} at once",
+            "this machine runs {} {} command{} at once",
             has.most,
+            if small { "small" } else { "heavy" },
             if has.most == 1 { "" } else { "s" }
         ),
         Some(Short::Memory) => format!("{must}: {} is free now", gb(has.free.unwrap_or(0))),
@@ -865,7 +871,7 @@ impl Engine {
         for w in waiting {
             view.entry(w.task).or_insert_with(|| {
                 json!({"words": format!("{} waits for room: {}", w.what, turn_line::place_words(w.ahead)),
-                    "what": w.what, "ahead": w.ahead, "why": short_words(w.short, &has, w.must), "since": w.asked})
+                    "what": w.what, "ahead": w.ahead, "why": short_words(w.short, &has, w.must, w.small), "since": w.asked})
             });
         }
         view
@@ -953,8 +959,15 @@ mod tests {
         // A big one is alone beside small ones, or they could keep it waiting for ever; a small one is not.
         assert_eq!(short(&has(0, 0), &[little, little], None), None);
         assert_eq!(short(&has(0, 0), &[little], small), Some(Short::Memory));
-        // The person's limits hold for a small one as for any: their number, and memory they set.
+        // As many small ones as big ones, each beside the other; and memory the person set holds for both.
         assert_eq!(short(&has(1, 60), &[little], small), Some(Short::Places));
+        assert_eq!(short(&has(2, 60), &[little, new], small), None);
+        assert_eq!(short(&has(1, 60), &[old], small), None);
+        assert_eq!(short(&has(1, 60), &[little], None), None);
+        assert_eq!(
+            short(&has(1, 60), &[little, old], None),
+            Some(Short::Places)
+        );
         let theirs = Has {
             floor: None,
             ..has(0, 7)
@@ -997,17 +1010,28 @@ mod tests {
             [true, false, false],
             "nobody goes past one there is room for"
         );
-        assert_eq!(
-            may(has(1, 60)),
-            [false; 3],
-            "nor when the places are what is short"
-        );
+        let beside = "it takes no place of the big ones";
+        assert_eq!(may(has(1, 60)), [false, true, false], "{beside}");
         assert_eq!(may(has(2, 5)), [false, true, false]);
         let theirs = Has {
             floor: None,
             ..has(0, 5)
         };
         assert_eq!(may(theirs), [false; 3]);
+        // Beside a small one that goes: a big one, but no more small ones than big ones may.
+        lock(&lines.heavy).push(heavy(5, true, small));
+        assert_eq!(may(has(1, 60)), [false; 3]);
+        assert_eq!(may(has(2, 60)), [true, false, false]);
+        lock(&lines.heavy).pop();
+        // A big one there is room for does not wait behind small ones that have no place.
+        let behind = [
+            heavy(1, true, small),
+            heavy(2, false, small),
+            heavy(3, false, None),
+            heavy(4, false, None),
+        ];
+        let big = [1, 2, 3].map(|at| may_go(&has(1, 60), &behind, at));
+        assert_eq!(big, [false, true, false]);
         let seen = |has: Has| {
             lines
                 .waiting(&|| has)
@@ -1016,9 +1040,9 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(seen(has(0, 3)), [(0, 8), (0, 4), (1, 4)]);
-        assert_eq!(seen(has(1, 60)), [(0, 8), (1, 4), (2, 4)]);
+        assert_eq!(seen(has(1, 60)), [(0, 8), (0, 4), (1, 4)]);
         assert_eq!(seen(theirs), [(0, 8), (1, 8), (2, 8)]);
-        assert_eq!(short_words(Some(Short::Memory), &has(0, 3), 4 * GB),
+        assert_eq!(short_words(Some(Short::Memory), &has(0, 3), 4 * GB, true),
             "another heavy command is running, and 4 GB of memory must be free for this one, which took little the last times: 3 GB is free now");
     }
 
@@ -1059,11 +1083,15 @@ mod tests {
             free: Some(5 * GB + GB / 2),
             ..has(1, 0)
         };
-        assert_eq!(short_words(Some(Short::Memory), &has, has.need),
+        assert_eq!(short_words(Some(Short::Memory), &has, has.need, false),
             "another heavy command is running, and 8 GB of memory must be free for one more: 5.5 GB is free now");
         assert_eq!(
-            short_words(Some(Short::Places), &has, has.need),
+            short_words(Some(Short::Places), &has, has.need, false),
             "this machine runs 1 heavy command at once"
+        );
+        assert_eq!(
+            short_words(Some(Short::Places), &Has { most: 2, ..has }, 4 * GB, true),
+            "this machine runs 2 small commands at once"
         );
     }
 
