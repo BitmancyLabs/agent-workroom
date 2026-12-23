@@ -100,6 +100,9 @@ impl Place {
                     "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (?1, 'author', 'claude', 'idle', 1)",
                     params![t],
                 )?;
+                // Its workflow too: a database that needs nothing more is opened again without a copy of it, which
+                // the engine that is still there would write into.
+                db::migrate(c)?;
                 Ok(t)
             })
             .unwrap();
