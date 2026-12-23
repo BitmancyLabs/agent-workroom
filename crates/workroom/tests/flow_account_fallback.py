@@ -72,6 +72,15 @@ def account_fallback(base, others):
         # account, is refused (a budget): no turn's end looks at the items then, so the refusal does.
         h.ok("POST", "/api/accounts", {"id": "c", "kind": "claude", "label": "Third plan", "login_dir": "~/logins/c", "offer": True})
         h.ok("POST", "/api/settings", {"key": "agent.fallback", "value": "claude,b,c"})
+        # A quick chat of another organization passes over an account that this one alone may use.
+        h.ok("POST", "/api/orgs", {"name": "Lab"})
+        h.ok("POST", "/api/accounts/b", {"orgs": ["default"]})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        asked = h.ok("POST", "/api/chats", {"title": "In the lab", "prompt": "say hello", "org": "lab"})["id"]
+        v = h.wait(asked, lambda v: idle(v) and v["turns"])
+        check(v["turns"][-1]["state"] == "done" and v["task"]["kind"] == "c",
+              "a quick chat whose account rests goes on as the next account its organization may use, not as one only another may",
+              str([v["turns"][-1]["state"], v["turns"][-1].get("error"), v["task"].get("kind")]))
         add(workflow_yaml("piece", "open", step_yaml("open", "Open", "backlog"), step_yaml("closed", "Closed", "done")))
         add(workflow_yaml("maker", "split",
             step_yaml("split", "Splitting", "active", on={"enter": ["create_items: [{title: Piece, workflow: piece}]", "start_agent"],

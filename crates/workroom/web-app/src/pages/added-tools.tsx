@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
 import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/components/app/form";
 import { Pill } from "@/components/app/pill";
+import type { Scope } from "@/components/app/scope";
 import { send } from "@/lib/api";
 import { loadConsent } from "@/lib/consent";
 import { openSettings } from "@/lib/openSettings";
@@ -33,23 +34,28 @@ const COMMAND_PLACES: LedTo[] = [{ key: "agent.commands_egress", label: "Places 
 
 export const toolName = (t: { id: string; name?: string | null }) => t.name || t.id;
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
-const whoOf = (t: Tool) => (t.every ? "For every agent" : t.agents.length ? `For ${listed(t.agents.map((a) => a.name))}` : "No agent may use it yet");
+/** The agents that have a tool, in words: those of the shown organizations by name, of the others how many. */
+const agentsOf = (t: Tool, scope: Scope): string => {
+  const names = t.agents.filter((a) => scope.shows(a.org)).map((a) => a.name), more = t.agents.length - names.length;
+  return listed(more ? [...names, `${more} ${more === 1 ? "agent" : "agents"} in other organizations`] : names);
+};
+const whoOf = (t: Tool, scope: Scope) => (t.every ? "For every agent" : t.agents.length ? `For ${agentsOf(t, scope)}` : "No agent may use it yet");
 const mcpPath = (id: string) => `/api/mcp/${encodeURIComponent(id)}`;
 
 // What a tool's change makes the page read again: who may use one stands in the agents' files too.
 const KEYS = [["mcp"], ["org-agents"]];
 type Saved = { said?: string; consent_needed?: boolean; tool?: { id: string } };
 
-export function AddedTools({ q }: { q: UseQueryResult<Tools> }) {
+// `tools`: those of the list that are shown (Tools.tsx).
+export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tools: Tool[]; scope: Scope }) {
   const [editing, setEditing] = useState<Tool | null>(null);
   const [choosing, setChoosing] = useState<Tool | null>(null);
   const [dialog, confirm] = useConfirm();
-  const tools = q.data?.tools ?? [];
   const remove = async (t: Tool) => {
     const yes = await confirm({
       name: "tool-remove", danger: true, yes: "Remove tool", title: `Remove the tool ${toolName(t)}?`,
       body: t.agents.length
-        ? `${listed(t.agents.map((a) => a.name))} still ${t.agents.length === 1 ? "has" : "have"} it, so Workroom will refuse: take it back first, under “Who may use it”.`
+        ? `${agentsOf(t, scope)} still ${t.agents.length === 1 ? "has" : "have"} it, so Workroom will refuse: take it back first, under “Who may use it”.`
         : t.every ? "Every agent has it now. Tasks go on without it from their next turn." : "No agent may use it, so nothing else changes.",
     });
     if (yes) await send(`${mcpPath(t.id)}/remove`, {}, KEYS);
@@ -67,19 +73,19 @@ export function AddedTools({ q }: { q: UseQueryResult<Tools> }) {
         ) : (
           <>
             <ul className="divide-y border-t">
-              {tools.map((t) => <ToolRow key={t.id} t={t} onWho={() => setChoosing(t)} onEdit={() => setEditing(t)} onRemove={() => void remove(t)} />)}
+              {tools.map((t) => <ToolRow key={t.id} t={t} scope={scope} onWho={() => setChoosing(t)} onEdit={() => setEditing(t)} onRemove={() => void remove(t)} />)}
             </ul>
             <p className="border-t px-5 py-3 text-xs text-muted-foreground">Every call of a tool goes by your rule for other tools, which asks you first unless you changed it. For a service you can choose for each of its tools: open its row.</p>
           </>
         )}
-      {editing && <ToolDialog tool={editing} onClose={() => setEditing(null)} />}
-      {choosing && <WhoDialog tool={choosing} onClose={() => setChoosing(null)} />}
+      {editing && <ToolDialog tool={editing} scope={scope} onClose={() => setEditing(null)} />}
+      {choosing && <WhoDialog tool={choosing} scope={scope} onClose={() => setChoosing(null)} />}
       {dialog}
     </ListCard>
   );
 }
 
-function ToolRow({ t, onWho, onEdit, onRemove }: { t: Tool; onWho: () => void; onEdit: () => void; onRemove: () => void }) {
+function ToolRow({ t, scope, onWho, onEdit, onRemove }: { t: Tool; scope: Scope; onWho: () => void; onEdit: () => void; onRemove: () => void }) {
   const remote = t.kind === "http";
   const Icon = remote ? Globe : Terminal;
   const what = remote ? t.url ?? "" : [t.command, ...(t.args ?? []).map((a) => (/\s/.test(a) ? JSON.stringify(a) : a))].join(" ");
@@ -94,7 +100,7 @@ function ToolRow({ t, onWho, onEdit, onRemove }: { t: Tool; onWho: () => void; o
           <span className="flex min-w-0 flex-1 flex-col gap-1 @min-[40rem]/main:flex-row @min-[40rem]/main:items-center @min-[40rem]/main:gap-4">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-semibold">{toolName(t)}</span>
-              <span className="line-clamp-2 text-xs text-muted-foreground" data-who>{whoOf(t)}{offersWords(t)}</span>
+              <span className="line-clamp-2 text-xs text-muted-foreground" data-who>{whoOf(t, scope)}{offersWords(t)}</span>
             </span>
             {!t.ok ? <Pill tone="red" icon={CircleAlert} className="self-start @min-[40rem]/main:self-auto">Not usable</Pill>
               : note ? <Pill tone={note.tone} icon={CircleAlert} className="self-start @min-[40rem]/main:self-auto">{note.words}</Pill>
@@ -159,8 +165,10 @@ const whoBody = (w: Who) => (w.every ? { every: true } : { agents: w.picked.map(
 // How many agents the list shows whole before it scrolls.
 const SHOWN = 5;
 
-function WhoPicker({ who, onChange }: { who: Who; onChange: (w: Who) => void }) {
-  const orgs = useOrgs().data?.orgs ?? [];
+// The agents of the shown organizations to pick from. Those picked in another one stay picked, and are said by number.
+function WhoPicker({ who, scope, onChange }: { who: Who; scope: Scope; onChange: (w: Who) => void }) {
+  const orgs = (useOrgs().data?.orgs ?? []).filter((o) => scope.shows(o.id));
+  const elsewhere = who.picked.filter((k) => !scope.shows(k.slice(0, k.indexOf("/")))).length;
   const agents = useAgentsOf(orgs.map((o) => o.id), { staleTime: 10_000 }).filter((a) => a.name);
   const nobody = !who.every && who.picked.length === 0;
   return (
@@ -191,12 +199,13 @@ function WhoPicker({ who, onChange }: { who: Who; onChange: (w: Who) => void }) 
           </ul>
           </>
         )}
+      {!who.every && elsewhere > 0 && <p id="tool-who-elsewhere" className="text-xs text-muted-foreground">{`${elsewhere} ${elsewhere === 1 ? "agent" : "agents"} in other organizations ${elsewhere === 1 ? "has" : "have"} it too, and ${elsewhere === 1 ? "keeps" : "keep"} it.`}</p>}
       {nobody && <p id="tool-nobody" className="text-xs font-medium text-wb-s-amber">Nobody may use it until you pick an agent, or every agent.</p>}
     </div>
   );
 }
 
-function WhoDialog({ tool, onClose }: { tool: Tool; onClose: () => void }) {
+function WhoDialog({ tool, scope, onClose }: { tool: Tool; scope: Scope; onClose: () => void }) {
   const [who, setWho] = useState<Who>(() => whoStart(tool));
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -212,7 +221,7 @@ function WhoDialog({ tool, onClose }: { tool: Tool; onClose: () => void }) {
   return (
     <FormDialog id="tool-who-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} submit="Save"
       title={`Who may use ${toolName(tool)}?`} description="Taking it back holds from a task’s next turn. Giving it to more agents asks “Before you start” again.">
-      <WhoPicker who={who} onChange={setWho} />
+      <WhoPicker who={who} scope={scope} onChange={setWho} />
       <Refusal text={refused} />
     </FormDialog>
   );
@@ -240,7 +249,7 @@ const argsOf = (text: string) => (text === "" ? [] : text.split("\n"));
 const envLines = (text: string) => text.split("\n").filter((l) => l.trim() !== "");
 const envOf = (text: string) => Object.fromEntries(envLines(text).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
 
-export function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () => void }) {
+export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope: Scope; onClose: () => void }) {
   const editing = tool !== null;
   const start = useMemo(() => formOf(tool), [tool]);
   const [f, setF] = useState<TForm>(start);
@@ -311,7 +320,7 @@ export function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () =
         </div>
       )}
       <p id="tool-no-key" className="text-pretty text-xs text-muted-foreground">For now only tools that need no sign-in, key or password work. Don’t type one in here: it would be refused.</p>
-      {!editing && <WhoPicker who={who} onChange={setWho} />}
+      {!editing && <WhoPicker who={who} scope={scope} onChange={setWho} />}
       {(program || !editing) && (
         <Collapsible open={more} onOpenChange={setMore}>
           <CollapsibleTrigger id="tool-more" className="group flex min-h-10 items-center gap-1.5 rounded text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

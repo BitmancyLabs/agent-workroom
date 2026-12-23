@@ -13,6 +13,7 @@ import { ListCard, ProblemNote } from "./accounts-shared";
 import { AddedTools, LINK, SettingLinks, ToolDialog } from "./added-tools";
 import { ConsentNote } from "@/components/app/consent";
 import { Pill, type Tone } from "@/components/app/pill";
+import { ScopeLine, useScope } from "@/components/app/scope";
 
 // Tools: first what every agent can already do with Workroom's own tools (GET /api/abilities: the rows and their words
 // are the server's, so they are what agents are given), then the tools a person added (added-tools.tsx, GET /api/mcp).
@@ -75,6 +76,12 @@ function AbilityRow({ a }: { a: Ability }) {
 export default function ToolsPage() {
   const q = useTools({ refetchOnMount: "always" });
   const [adding, setAdding] = useState(false);
+  const scope = useScope();
+  const problems = q.data?.problems ?? [];
+  const named = problems.filter((p) => scope.shows(p.org)), unnamed = problems.length - named.length;
+  // A tool that only agents of other organizations have is theirs: here it is counted, not named.
+  const tools = q.data?.tools ?? [];
+  const shown = tools.filter((t) => t.every || !t.agents.length || t.agents.some((a) => scope.shows(a.org)));
   return (
     <Page
       title="Tools"
@@ -83,17 +90,19 @@ export default function ToolsPage() {
     >
       <ConsentNote needed={q.data?.consent_needed} />
       <ProblemNote problem={q.data?.problem} />
-      {(q.data?.problems ?? []).length > 0 && (
+      {problems.length > 0 && (
         <div role="alert" className="rounded-2xl bg-wb-s-red/10 px-4 py-3 text-sm">
           <p className="flex items-center gap-2 font-semibold"><CircleAlert className="size-4 text-wb-s-red" /> An agent names a tool this machine does not have, so that agent is not used</p>
           <ul className="mt-1.5 space-y-1 pl-6 text-muted-foreground">
-            {q.data!.problems.map((p) => <li key={p.file} className="break-words"><button type="button" className={`${LINK} font-mono`} onClick={() => go(place("agents", [p.org, p.agent]))}>{p.org}/{p.agent}</button>: {p.problem}</li>)}
+            {named.map((p) => <li key={p.file} className="break-words"><button type="button" className={`${LINK} font-mono`} onClick={() => go(place("agents", [p.org, p.agent]))}>{p.org}/{p.agent}</button>: {p.problem}</li>)}
+            {unnamed > 0 && <li>{unnamed} in other organizations.</li>}
           </ul>
         </div>
       )}
       <Abilities />
-      <AddedTools q={q} />
-      {adding && <ToolDialog tool={null} onClose={() => setAdding(false)} />}
+      {q.data && <ScopeLine id="tools-scope" scope={scope} more={scope.all ? undefined : tools.length - shown.length} />}
+      <AddedTools q={q} tools={shown} scope={scope} />
+      {adding && <ToolDialog tool={null} scope={scope} onClose={() => setAdding(false)} />}
     </Page>
   );
 }

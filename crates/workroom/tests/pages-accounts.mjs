@@ -215,8 +215,9 @@ try {
   // An agent is set to run as that account by its own name, in one menu of every login, under its program's name (a
   // model server of the person's own under "Your own models", which says where it is): no
   // program is picked first, and a program that runs only on a model server is not offered with no server.
-  await w.open("agents");
-  await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-runs button", 10000);
+  // Read anew: the page still has the account as one of the other organization's, for it was changed behind its back.
+  await w.open("agents"); await b.reload();
+  await b.click("#ag-new", 20000); await b.wait("#ag-form #ag-runs button", 10000);
   await b.type("#ag-name", "Server helper");
   await b.click("#ag-runs button");
   await b.wait("[cmdk-item]", 5000);

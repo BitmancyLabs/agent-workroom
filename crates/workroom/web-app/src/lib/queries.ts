@@ -166,5 +166,7 @@ export type Budget = Partial<BudgetStatus> & {
 // `cannot`: for each account offered for tasks, why a measure cannot count its turns (null: it can), and whether a
 // budget in that measure is refused outright (`usd_refused`: certain before any turn).
 export type Cannot = { usd: string | null; tokens: string | null; usd_refused: boolean; tokens_refused: boolean };
-export type Budgets = { budgets: Budget[]; problem: string | null; keys: string[]; cannot?: Record<string, Cannot> };
-export const useBudgets = (eager: Eager = {}) => useQuery<Budgets>({ queryKey: ["budgets"], queryFn: () => api("GET", "/api/budgets"), ...eager });
+export type Budgets = { budgets: Budget[]; problem: string | null; keys: string[]; cannot?: Record<string, Cannot>; elsewhere?: number };
+/** The budgets; with `org` ("&org=ID", components/app/scope.tsx) those of one organization and of this computer. */
+export const useBudgets = (eager: Eager = {}, org = "") =>
+  useQuery<Budgets>({ queryKey: ["budgets", org], queryFn: () => api("GET", `/api/budgets${org && `?${org.slice(1)}`}`), ...eager });

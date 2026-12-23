@@ -1,7 +1,8 @@
 // seconds: 40
 // fits: crates/workroom/web-app/src/lib/here.ts crates/workroom/web-app/src/lib/org.ts crates/workroom/web-app/src/pages/OtherOrgs.tsx
 // Switching organization switches the whole page: with two organizations, each list of projects and tasks shows only the
-// open one's, what waits on the person still shows from both, and opening a thing of the other opens that organization.
+// open one's, what waits on the person in the other is a number that names nothing, and an address of the other's opens
+// that organization. That nothing of the other shows on any page is pages-org-apart.mjs.
 // With one organization the page does not speak of organizations. Walked at a desktop's width and at a phone's.
 //   node pages-org-switch.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
@@ -96,18 +97,19 @@ try {
     await shut();
     only(await b.text("#board"), "the Overview's board shows");
     const sum = await b.text("#overview-sum");
-    ok(sum.startsWith(`${mine.length - 1} task${mine.length === 2 ? "" : "s"} across 1 project`) && /1 needs you/.test(sum) && /in another organization/.test(sum) === (name === "Default"),
-      `${at}, the Overview counts its tasks, and says where what waits is`, sum);
+    ok(sum.startsWith(`${mine.length - 1} task${mine.length === 2 ? "" : "s"} across 1 project`) && (name === "Default" ? / 0 need you · 1 more in other organizations$/ : / 1 needs you$/).test(sum),
+      `${at}, the Overview counts its tasks and what waits in it, and says how much waits elsewhere`, sum);
     // Nor does the record's last few lines name what was done in the other.
     await b.until("document.querySelectorAll('#happened .what').length > 0", "what just happened", 10000);
     const happened = await b.text("#happened");
     ok(![...other.slice(1), `added a project ${other[0]}`].some((x) => happened.includes(x)), `${at}, with ${name} open, what just happened is not the other's`, happened);
-    const n = other.length - 1, there = name === "Default" ? DESK : "default";
+    const n = other.length - 1;
     const line = await b.text("#overview-elsewhere");
-    ok(line.includes(`${n} open task${n === 1 ? "" : "s"} in other organizations`) && await has(`#overview-elsewhere [data-switch-org=${there}]`),
-      `${at}, one line says how many open tasks the other has, with a way there`, line);
-    ok(await has(`#needs-cards .need[data-task="${invite}"] .need-allow`) && /Write the invitation/.test(await b.text("#needs-cards"))
-      && /Letters desk/.test(await b.text("#needs-cards")) === (name === "Default"), `${at}, what waits on the person shows in both, and names its organization in the other`, await b.text("#needs-cards"));
+    ok(line.includes(`${n} open task${n === 1 ? "" : "s"} in other organizations`) && await has("#overview-elsewhere [data-switch]") && !line.includes(name === "Default" ? "Letters desk" : "Default"),
+      `${at}, one line says how many open tasks the others have, with a way to switch, and names none`, line);
+    const cards = await b.text("#needs-cards");
+    ok(name === "Default" ? /Nothing waits on you/.test(cards) : await has(`#needs-cards .need[data-task="${invite}"] .need-allow`) && /Write the invitation/.test(cards),
+      `${at}, with ${name} open, only what waits in it is asked`, cards);
     ok(await fits(), `${at}, the Overview fits`);
     if (name === "Default") await w.shot(`overview-${at.replace(/\W+/g, "-")}.png`);
     await w.open("tasks");
@@ -134,22 +136,30 @@ try {
   const follow = async (at) => {
     await w.open("overview"); await open("Default"); await shut();
     ok(await side().then(() => b.text("#org-waiting")).then((t) => /1$/.test(t.trim())), `${at}, the switcher shows that something waits in the other organization`);
-    ok((await b.text("#needs-count")) === "1", `${at}, and Needs you counts it`, await b.text("#needs-count"));
+    ok(/^0?$/.test(await b.evaluate("document.querySelector('#needs-count')?.innerText ?? ''")), `${at}, which Needs you does not count`, await b.text("#needs-count").catch(() => ""));
     await shut();
-    // The search: a task of the other organization, with that organization's name.
-    const [box, row] = await phone() ? ["#more-find", `#more-found [data-task="${thanks}"]`] : ["#jump", `#jump-menu [data-task="${thanks}"]`];
+    // The search finds what the open organization holds.
+    const [box, row] = await phone() ? ["#more-find", `#more-found [data-task="${mow}"]`] : ["#jump", `#jump-menu [data-task="${mow}"]`];
     if (await phone()) await side();
-    await b.type(box, "printers"); await b.wait(row, 5000);
-    ok(/letters · Letters desk/.test(await b.text(row)), `${at}, the search finds a task of the other organization and says whose it is`, await b.text(row));
+    await b.type(box, "garden"); await b.wait(row, 5000);
+    ok(/List the garden jobs/.test(await b.text(row)), `${at}, the search finds a task of the open organization`, await b.text(row));
+    await b.type(box, "printers"); await b.gone(row, 5000); await b.settle();
+    ok(!(await has(row.replace(`"${mow}"`, `"${thanks}"`))), `${at}, and none of another`);
     if (await phone()) await shut(); else { await b.key("Escape"); await b.key("Escape"); }
-    // From Needs you.
-    await w.open("needs"); await b.wait(`#needs-list .need[data-task="${invite}"]`, 10000);
-    ok(/letters · Letters desk/.test(await b.text(`#needs-list .need[data-task="${invite}"]`)) && (await opened()) === "default", `${at}, Needs you says which organization a card is of`, await b.text("#needs-list"));
-    await b.evaluate(`[...document.querySelectorAll('#needs-list .need[data-task="${invite}"] .need-open')].at(-1).click()`);
+    // Needs you says that one waits elsewhere, and switches there.
+    await w.open("needs"); await b.wait("#needs-elsewhere", 10000);
+    ok(/Showing Default\. 1 waits in other organizations\./.test(await b.text("#needs-elsewhere")) && !/invitation|Letters/.test(await b.text("#view-needs")),
+      `${at}, Needs you says how much waits elsewhere, and names nothing of it`, await b.text("#view-needs"));
+    await b.click("#needs-elsewhere [data-switch]"); await b.wait(`[role=menuitem][data-org=${DESK}] [data-waiting]`, 5000);
+    ok((await b.text(`[role=menuitem][data-org=${DESK}] [data-waiting]`)) === "1", `${at}, and the menu it opens says in which one`);
+    await b.click(`[role=menuitem][data-org=${DESK}]`); await b.wait(`#needs-list .need[data-task="${invite}"]`, 10000);
+    // By its address, as a browser's notification or a bookmark opens it, from the other organization.
+    await open("Default"); await shut();
+    await b.evaluate(`location.hash = '#task-${invite}'`);
     await b.until(`location.hash === '#task-${invite}' && localStorage.getItem('workroom.org') === '${DESK}'`, "the task, and its organization").catch(() => {});
     await side();
     ok((await opened()) === DESK && /Letters desk/.test(await b.text("#org-switch")) && /Write the invitation/.test(await b.text("#projects")),
-      `${at}, opening it opens its organization, and the side column shows where the person is`, `${await opened()} ${await b.text("#projects")}`);
+      `${at}, opening its address opens its organization, and the side column shows where the person is`, `${await opened()} ${await b.text("#projects")}`);
     // Switching away does not leave that task open under the other's lists.
     await open("Default"); await b.until("location.hash === '#overview'", "the Overview").catch(() => {});
     ok((await b.evaluate("location.hash")) === "#overview", `${at}, switching from a task goes to the Overview of the one chosen`, await b.evaluate("location.hash"));
@@ -164,9 +174,9 @@ try {
   await walk("Default", "on a phone"); await walk("Letters desk", "on a phone"); await follow("on a phone");
   await b.viewport();
 
-  // The bell names the other organization too.
-  await w.open("overview"); await b.click("#bell"); await b.wait("#notices [data-notice]", 10000);
-  ok(/Letters desk/.test(await b.text("#notices")), "a notice of the other organization says whose it is", await b.text("#notices"));
+  // The bell holds the open organization's.
+  await w.open("overview"); await b.click("#bell"); await b.wait("#notices", 10000); await b.settle();
+  ok(/Nothing new/.test(await b.text("#notices")), "the bell has no notice of the other organization", await b.text("#notices"));
   await b.key("Escape");
 
   // ----------------------------------------------------------------------------------- what the page does not do by itself

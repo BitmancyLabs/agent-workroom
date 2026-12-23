@@ -5,6 +5,8 @@ import { getAppState } from "../../lib/appState";
 import { queryClient } from "../../lib/query";
 import { Choose, type Option } from "../../lib/Choose";
 import { CHOICE_WORDS, choiceLabel } from "../../lib/settingWords";
+import { usableIn } from "../../lib/accounts";
+import { useHere } from "../../lib/here";
 import { looserThan } from "../../lib/levels";
 import { Lock } from "lucide-react";
 import { toast } from "../../lib/toast";
@@ -74,12 +76,16 @@ function TextControl({ own, inherited, label, fid, save }: { own: string | null;
 
 // What agent.kinds can name, as the server lists it: each program that runs with its own default login, then each
 // account, with whether its program is found on this machine.
-type KindChoice = { word: string; name: string; kind: string; account: boolean; program: string; found: boolean };
+type KindChoice = { word: string; name: string; kind: string; account: boolean; program: string; found: boolean; orgs?: string[] | null };
 
 // agent.kinds as one switch for each program and account, each saying whether its program is installed. A word the
 // list names that is neither (a typing mistake, an account taken out) is shown too, so it can be switched off. The
 // default login's own program is offered always, so its switch is on and cannot be turned off here.
 function KindsControl({ items, options, own, label, fid, busy, save }: { items: string[]; options: KindChoice[]; own: string; label: string; fid: (p: string) => string; busy: boolean; save: (list: string[]) => void }) {
+  // An account that only other organizations may use is not named here, and stays as it is.
+  const here = useHere();
+  const usable = options.filter((o) => !here || usableIn({ orgs: o.orgs ?? undefined }, here.id));
+  const more = options.length - usable.length;
   const unknown = items.filter((w) => !options.some((o) => o.word === w));
   const set = (word: string, on: boolean) => save(on ? [...items.filter((w) => w !== word), word] : items.filter((w) => w !== word));
   const row = (word: string, name: string, status: React.ReactNode, found: boolean | null) => {
@@ -98,9 +104,10 @@ function KindsControl({ items, options, own, label, fid, busy, save }: { items: 
   };
   return (
     <ul className="plain grid gap-1" role="group" aria-label={label}>
-      {options.map((o) => row(o.word, o.account ? `${o.name} (account)` : o.name,
+      {usable.map((o) => row(o.word, o.account ? `${o.name} (account)` : o.name,
         o.found ? <span className="text-wb-s-green">{`Installed: ${o.program}`}</span> : `Not installed: ${o.program} was not found on this machine`, o.found))}
       {unknown.map((w) => row(w, w, "Neither an agent program nor an account: switch it off, or add the account", null))}
+      {more ? <li data-kinds-elsewhere className="py-1.5 text-xs text-muted-foreground">{`${more} more ${more === 1 ? "account is" : "accounts are"} only for other organizations.`}</li> : null}
     </ul>
   );
 }

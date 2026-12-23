@@ -925,17 +925,34 @@ Settings, General, "Organizations" (or "Organizations" in the search). From then
 side column names the one that is open, and goes again when the second is removed. An organization whose file cannot be
 used counts too, so you can reach it and put it right.
 
-Switching switches the whole page. The side column, the Overview, Tasks, the board, the project menu of New task,
-Goals, Agents, Workflows, Schedules and webhooks show the open organization's projects and tasks and no other's; one
-without a project says so, and a project you add is put in the open one (`"org": "ID"` in `POST /api/projects`, refused
-with nothing made where that organization cannot be used). Quick chats and team chats belong to no project and are
-listed whichever is open. Some places show every organization's things on purpose, so that nothing that waits is
-hidden, and name the organization of what is not the open one's: Needs you and its count, the bell, the search, and the
-places about this whole computer (Organizations, the Record, Usage, Accounts, Settings). The switcher shows how many
-things wait on you in the others; the Overview and Tasks say how many open tasks the others have, with a switch to each.
+Switching switches the whole page: every list, count, menu and search shows what the open organization holds and nothing
+of another. That is its projects and their tasks, the quick chats begun in it, its team chats, goals, agents, workflows,
+schedules and webhooks, and what waits on you in it: Needs you and its count, the notifications, the search. One without
+a project says so, and a project you add is put in the open one (`"org": "ID"` in `POST /api/projects`, refused with
+nothing made where that organization cannot be used).
 
-Opening a task or a project of another organization, from Needs you, the search, a notice or a link, opens that
-organization too. Only going there does: a turn that ends elsewhere never moves the page.
+What the others hold is a number with no name to it: how many things wait on you there (on the switcher, the Overview and
+Needs you), how many open tasks they have, how many notifications are unread. Only the menu that switches, the
+Organizations page and the choice of which organizations may use an account name an organization that is not open. A
+browser's own notification about something elsewhere says only that it waits in another organization.
+
+The pages about this whole computer (Accounts, Usage and budgets, Tools, Schedules and webhooks, the Record, the projects
+under Settings) start with the open organization's part and what belongs to none, say how much more there is, and show
+all of it when you press "Show all", until you switch. "Before you start" is about the whole computer and is never cut:
+it names every program, tool and account that is set up, whichever organization uses it.
+
+Opening the address of a task, a project or a team chat of another organization, from a notification or a bookmark, opens
+that organization first. Only going there does: a turn that ends elsewhere never moves the page.
+
+This is what the page shows, for one person with several organizations. It does not keep people apart: whoever is signed
+in to the page is this computer's one person, and the server answers them about every organization. These requests give
+one organization's part when asked with `?org=ID`, with `elsewhere`, the number left out: `GET /api/notices` (and its
+`read` and `clear`, whose `all` is then that organization's alone), `GET /api/record`, `GET /api/budgets` and
+`GET /api/usage`. `GET /api/find`, the search of what was said, looks only at that organization's conversations then, so
+it cannot say what the others hold. An organization that is not there is not found (404).
+
+Some things are refused across two organizations, whoever asks: a link between their tasks (409), a named agent, goal or
+workflow of the other, a quick chat that runs as an account only the other may use, and an agent's message.
 
 The Organizations view ("Manage organizations" in the switcher) makes, changes, opens and removes organizations and
 puts each project in one; the Agents view shows the named agents of the one that is open. The New task form offers the

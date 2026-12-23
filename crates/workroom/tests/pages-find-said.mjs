@@ -7,8 +7,8 @@
 // so. A task's own text is found where no message says it: one never started, one that waits for another, one whose
 // workflow started its agent. An answer that comes late does not replace a newer one's. Choosing a place, with the keyboard alone too, opens the
 // conversation there and marks it for a moment, also where a long conversation is not read that far back. Every page of the
-// side column is found by its name, and so is the change between light and dark. A place in
-// another organization says so, on a phone too, whose box finds the same.
+// side column is found by its name, and so is the change between light and dark. What was
+// said in another organization is found with that one open, and not before, on a phone too, whose box finds the same.
 //   node pages-find-said.mjs WORKROOM [PICTURE-FOLDER]
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -206,23 +206,39 @@ con.commit()`, `${home}/workroom.db`, String(site)]));
   const letters = await post("/api/projects", { path: dir });
   await post("/api/orgs", { name: "Night shift" });
   await post(`/api/projects/${letters.id}/settings`, { key: "org", value: "night-shift" });
-  const twin = await made("Not begun", "Describe the badger sett.", { project_id: letters.id });
-  await w.open("overview"); await b.wait("#org-switch", 10000);
-  const where = (inside, t) => b.evaluate(`document.querySelector('${inside} [data-said][data-task="${t}"] [data-where]')?.innerText`);
-  await search("badger sett");
-  let [here, there] = [await where("#jump-menu", never), await where("#jump-menu", twin)];
-  ok(/letters · Night shift/.test(there) && there.includes(`#${twin}`) && !/Night shift|Default/.test(here) && here.includes(`#${never}`),
-    "a place in another organization says which, and two tasks of one title are told apart", `${here} | ${there}`);
-  await w.shot("found-in-two-organizations.png");
+  const twin = await made("Not begun", "say A nightjar calls.\nDescribe the badger sett.", { project_id: letters.id });
+  await post(`/api/tasks/${twin}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${twin}`)).turns.length > 0, "the other organization's task to start");
+  const open = async (org) => { await b.evaluate(`localStorage.setItem('workroom.org', '${org}')`); await w.open("overview"); await b.evaluate("location.reload()"); await b.wait("#org-switch", 10000); };
+  await open("default");
+  got = await search("badger sett");
+  ok(got.length === 1 && got[0].task === String(never) && got[0].words.includes(`#${never}`), "what was said in another organization is not found", JSON.stringify(got));
+  got = await search("nightjar");
+  ok(!got.length && /Nobody said it in a conversation of this organization/.test(await b.text("#jump-menu")), "and with nothing found it says where it looked", await b.text("#jump-menu"));
+  await open("night-shift");
+  got = await search("badger sett");
+  ok(got.length === 1 && got[0].task === String(twin) && /letters · #/.test(got[0].words), "with that organization open it is, and nothing of the first", JSON.stringify(got));
+  // The server says no more than the page: asked for one organization, it looks at that one's alone.
+  const given = async (q, org) => (await get(`/api/find?q=${encodeURIComponent(q)}${org ? `&org=${org}` : ""}`)).hits.map((h) => h.task);
+  const [first, second, both] = [await given("badger sett", "default"), await given("badger sett", "night-shift"), await given("badger sett")];
+  ok(String(first) === String(never) && new Set(second).size === 1 && second[0] === twin && both.includes(never) && both.includes(twin) && !(await given("nightjar", "default")).length && (await given("nightjar", "night-shift")).length > 0,
+    "asked for one organization, the server gives nothing of the other, of a task's own text and of what was said", JSON.stringify([first, second, both]));
+  ok(await get("/api/find?q=badger&org=nowhere").then(() => false, (e) => /404/.test(e.message)), "an organization that is not there is not found");
+  await open("default");
+
+  // In a small window, beside the side column, the menu ends inside the window.
+  await b.viewport(710, 865, false); await search("badger sett");
+  ok(await b.evaluate("(() => { const r = document.querySelector('#jump-menu').getBoundingClientRect(); return r.width > 300 && r.left >= 0 && r.right <= innerWidth; })()"), "in a small window nothing of the menu is cut off");
+  await w.shot("found-in-a-small-window.png");
 
   // ------------------------------------------------------------------------------------------ a phone
   await b.viewport(390, 844);
   await w.open("overview");
   await b.click("#tab-more"); await b.wait("#more-find", 5000);
   ok(await b.evaluate("(() => { const e = document.querySelector('#more-find'); return /what was said/.test(e.placeholder) && /what was said/.test(e.getAttribute('aria-label')); })()"), "a phone's box says that it finds what was said");
-  await b.type("#more-find", "badger sett"); await b.wait(`#more-found [data-said][data-task="${twin}"]`, 10000);
-  [here, there] = [await where("#more-found", never), await where("#more-found", twin)];
-  ok(/letters · Night shift/.test(there) && !/Night shift/.test(here) && await w.fits(), "there too a place in another organization says which", `${here} | ${there}`);
+  await b.type("#more-find", "badger sett"); await b.wait(`#more-found [data-said][data-task="${never}"]`, 10000);
+  got = await rows("#more-found");
+  ok(got.length === 1 && got[0].task === String(never) && await w.fits(), "there too only what the open organization holds is found", JSON.stringify(got));
   await b.type("#more-find", "heron banner"); await b.wait(`#more-found [data-said="${agent.entry}"]`, 10000);
   await w.shot("found-on-a-phone.png");
   await choose(`#more-found [data-said="${agent.entry}"]`);

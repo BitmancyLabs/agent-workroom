@@ -4,6 +4,7 @@
 // Nothing moves the task by itself: only the person's choice here.
 import { openSettings } from "@/lib/openSettings";
 import { whoWords } from "../lib/recordWords";
+import { useHere } from "../lib/here";
 import { othersFor, RunAsPick } from "./RunsAs";
 
 export type AgentOffFacts = {
@@ -27,7 +28,9 @@ export function offWords(off: AgentOffFacts): string {
 export function AgentOff({ off, st, task }: { off: AgentOffFacts; st: any; task: any }) {
   const gone = off.action === "settings.account.remove";
   // What the project offers now: the agent that is off is not among them.
-  const options = othersFor(st, task);
+  const here = useHere();
+  // A quick chat can run only as what its organization may use.
+  const options = othersFor(task.chat ? here?.st ?? st : st, task);
   return (
     <div id="agent-off" className="banner bad" role="status" data-kind={off.kind}>
       <p><b>{off.name} is turned off, so this task can't take a turn.</b>{" "}

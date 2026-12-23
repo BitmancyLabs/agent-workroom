@@ -303,10 +303,11 @@ impl Engine {
         Ok(found)
     }
 
-    /// The person's search of all conversations (`GET /api/find?q=WORDS&page=NAME&n=NUMBER`): a few hits of each task,
-    /// the task of the newest hit first. A newer search of the same page ends this one ([`Finding`]), which then says
+    /// The person's search of all conversations (`GET /api/find?q=WORDS&page=NAME&n=NUMBER`), or of one organization's
+    /// (`&org=ID`, which the page gives: the texts of another are not looked at): a few hits of each task, the task of
+    /// the newest hit first. A newer search of the same page ends this one ([`Finding`]), which then says
     /// so (`ended`) and gives nothing.
-    pub fn find(&self, query: &str, page: &str, n: u64) -> R<Value> {
+    pub fn find(&self, org: Option<&str>, query: &str, page: &str, n: u64) -> R<Value> {
         let query = query.trim();
         if query.chars().count() < MIN_FIND {
             return Err(no(400, format!("q: at least {MIN_FIND} characters")));
@@ -314,8 +315,15 @@ impl Engine {
         if page.len() > MAX_PAGE_NAME {
             return Err(no(400, format!("page: at most {MAX_PAGE_NAME} bytes")));
         }
+        let placing = org.map(|org| self.placing(org)).transpose()?;
+        let within = |task: i64| {
+            placing
+                .as_ref()
+                .is_none_or(|placing| placing.of_task(task) == org)
+        };
         let mine = self.finding.begin(page, n);
-        let hits = self.searching(|| self.hits(&Words::new(query), &|| mine.ended()))??;
+        let words = Words::new(query);
+        let hits = self.searching(|| self.hits(&words, &within, &|| mine.ended()))??;
         Ok(if mine.ended() {
             json!({ "hits": [], "ended": true })
         } else {
@@ -323,8 +331,13 @@ impl Engine {
         })
     }
 
-    fn hits(&self, words: &Words, ended: &dyn Fn() -> bool) -> R<Vec<Value>> {
-        // The tasks the page lists (`StateRows::read`).
+    fn hits(
+        &self,
+        words: &Words,
+        within: &dyn Fn(i64) -> bool,
+        ended: &dyn Fn() -> bool,
+    ) -> R<Vec<Value>> {
+        // The tasks the page lists (`StateRows::read`), of those that are searched.
         let tasks: HashMap<i64, Value> = self
             .db(|c| {
                 db::rows(
@@ -335,6 +348,7 @@ impl Engine {
             })?
             .into_iter()
             .filter_map(|t| Some((t["id"].as_i64()?, t)))
+            .filter(|(id, _)| within(*id))
             .collect();
         let look = Look {
             words,
@@ -345,7 +359,7 @@ impl Engine {
             ended,
         };
         let mut found = self.find_said(&look, words_for_person)?;
-        found.extend(self.own_texts(words, ended)?);
+        found.extend(self.own_texts(words, &tasks, ended)?);
         // The newest of both, with the limits over both.
         found.sort_by_key(|s| std::cmp::Reverse((s.ts, s.entry)));
         let mut of_task: HashMap<i64, usize> = HashMap::new();
@@ -384,11 +398,16 @@ impl Engine {
         Ok(hits)
     }
 
-    /// The tasks whose own text holds the words, the newest first, but for those where a message of the person's says
+    /// Those of `tasks` whose own text holds the words, the newest first, but for those where a message of the person's says
     /// the same text: that one is found as a message. Each at the prompt that first told an agent the text, where
     /// one did (a workflow's prompt holds the item's text), else at no event: the page shows the text itself. The
     /// texts Workroom wrote, of a coordinator's chat and of a team chat's, are left out.
-    fn own_texts(&self, words: &Words, ended: &dyn Fn() -> bool) -> R<Vec<Said>> {
+    fn own_texts(
+        &self,
+        words: &Words,
+        tasks: &HashMap<i64, Value>,
+        ended: &dyn Fn() -> bool,
+    ) -> R<Vec<Said>> {
         let rows = self.db(|c| {
             db::rows(
                 c,
@@ -399,6 +418,10 @@ impl Engine {
         })?;
         let mut found = Vec::new();
         for row in rows {
+            let task = row["id"].as_i64().unwrap_or(0);
+            if !tasks.contains_key(&task) {
+                continue;
+            }
             if found.len() >= MAX_FOUND || ended() {
                 break;
             }
@@ -407,7 +430,6 @@ impl Engine {
             let Some(at) = words.find(&text) else {
                 continue;
             };
-            let task = row["id"].as_i64().unwrap_or(0);
             // As it stands in an event's JSON.
             let quoted = Value::from(whole).to_string();
             let told = self.db(|c| {
@@ -562,7 +584,7 @@ mod tests {
 
     /// The hits' entries.
     fn found(e: &Engine, query: &str) -> Vec<i64> {
-        let got = e.find(query, "", 0).unwrap();
+        let got = e.find(None, query, "", 0).unwrap();
         got["hits"]
             .as_array()
             .unwrap()
@@ -620,7 +642,7 @@ mod tests {
             json!({"text": "no", "note": "landing page"}),
         );
         assert_eq!(found(&e, "landing page"), [old, said, asked]);
-        let hits = e.find("landing page", "", 0).unwrap()["hits"].clone();
+        let hits = e.find(None, "landing page", "", 0).unwrap()["hits"].clone();
         assert_eq!(
             (
                 &hits[0]["title"],
@@ -656,7 +678,7 @@ mod tests {
         );
         assert_eq!(found(&e, "teal"), [answer, question]);
         assert_eq!(found(&e, "nowhere at all"), Vec::<i64>::new());
-        assert_eq!(e.find(" x ", "", 0).unwrap_err().status, 400);
+        assert_eq!(e.find(None, " x ", "", 0).unwrap_err().status, 400);
     }
 
     /// A task with a text of its own.
@@ -673,7 +695,7 @@ mod tests {
 
     /// Each hit's task, entry and whose words it is said to be.
     fn whose(e: &Engine, query: &str) -> Vec<(i64, i64, String)> {
-        let got = e.find(query, "", 0).unwrap();
+        let got = e.find(None, query, "", 0).unwrap();
         let hits = got["hits"].as_array().unwrap().iter();
         hits.map(|h| {
             let n = |k: &str| h[k].as_i64().unwrap();
@@ -791,7 +813,7 @@ mod tests {
             })
             .unwrap();
         }
-        let hits = e.find("teal door", "", 0).unwrap()["hits"].clone();
+        let hits = e.find(None, "teal door", "", 0).unwrap()["hits"].clone();
         let roles: Vec<&Value> = hits
             .as_array()
             .unwrap()
@@ -830,15 +852,15 @@ mod tests {
             asked.set(asked.get() + 1);
             asked.get() > 1
         };
-        e.searching(|| e.hits(&Words::new("a needle"), &ended))
+        e.searching(|| e.hits(&Words::new("a needle"), &|_| true, &ended))
             .unwrap()
             .unwrap();
         assert!(asked.get() <= 3, "it went on for {} batches", asked.get());
         let _newer = e.finding.begin("page", 5);
-        let got = e.find("nothing", "page", 4).unwrap();
+        let got = e.find(None, "nothing", "page", 4).unwrap();
         assert_eq!(got, json!({"hits": [], "ended": true}));
         assert_eq!(
-            e.find("nothing", "another", 1).unwrap()["hits"][0]["task"],
+            e.find(None, "nothing", "another", 1).unwrap()["hits"][0]["task"],
             json!(t)
         );
     }
@@ -885,7 +907,7 @@ mod tests {
             json!({"text": format!("the key was {token} there")}),
         );
         assert_eq!(found(&e, "Zz9_Yy8"), Vec::<i64>::new());
-        let hit = e.find("key was", "", 0).unwrap()["hits"][0].to_string();
+        let hit = e.find(None, "key was", "", 0).unwrap()["hits"][0].to_string();
         assert!(
             !hit.contains("Zz9_Yy8") && hit.contains("was removed"),
             "{hit}"
