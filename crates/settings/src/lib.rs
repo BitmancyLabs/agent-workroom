@@ -101,6 +101,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
 pub mod budget_table;
+pub mod sandbox_off;
 pub mod web_search;
 
 mod file;

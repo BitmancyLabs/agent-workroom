@@ -22,6 +22,18 @@ field is from before Workroom kept this, or about nobody's work, such as a start
 There is one person so far, the one who runs this computer, and everyone who is let in to the page is taken for them. Nobody
 can say who a person is in a request or in an agent's tool call: a `person_id` there is refused.
 
+## Which task or project
+
+`subject` names a task or a project by its number (`task/12`), which every Workroom counts from 1. Beside it the detail has
+the id that this task or project has everywhere, so that an entry read on another computer still means the same thing:
+
+```json
+"uid": "01a2a1f4-b0c3-7d11-9a40-5c1e7b0f2d86"
+```
+
+It is the row's `uid` ([architecture.md](architecture.md)). An entry about the Workroom itself (`workroom`), such as its
+start, has the Workroom's own. An agent that reads a conversation's record is shown neither. Entries from before Workroom kept these ids have none.
+
 ## A step written down later
 
 When the record cannot be written for a while (the disk stalls or is full, another program holds the database), Workroom

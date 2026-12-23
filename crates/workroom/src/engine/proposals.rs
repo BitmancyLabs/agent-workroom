@@ -177,7 +177,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT p.id, p.from_task, p.project_id, p.project_named, p.title, p.prompt, p.ts, p.goal, p.wait, p.chosen, t.title AS from_title \
+                    "SELECT p.id, p.uid, p.from_task, p.project_id, p.project_named, p.title, p.prompt, p.ts, p.goal, p.wait, p.chosen, t.title AS from_title \
                      FROM proposals p LEFT JOIN tasks t ON t.id = p.from_task WHERE p.state = 'open' ORDER BY p.id",
                     params![],
                 )

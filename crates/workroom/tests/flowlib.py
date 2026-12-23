@@ -351,6 +351,17 @@ def persons_kept(base):
                 "SELECT count(*) FROM frames f JOIN people p ON instr(f.body, p.id)").fetchone()[0]
         nobody = sorted({e["action"] for e in steps if e["detail"].get("person_id") not in people})
         check(not nobody, f"every step of a person in {record.parents[1].name}'s record says which person", nobody)
+        with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+            uids = {f"{kind}/{n}": uid for kind in ("task", "project") if frames
+                    for n, uid in conn.execute(f"SELECT id, uid FROM {kind}s")}
+            if frames:
+                uids["workroom"] = conn.execute("SELECT uid FROM workroom").fetchone()[0]
+            shown = [n for n, uid in uids.items() if conn.execute(
+                "SELECT 1 FROM frames WHERE instr(body, ?) LIMIT 1", (uid,)).fetchone()]
+        named = [e for e in map(json.loads, record.read_text().splitlines()) if e["subject"] in uids]
+        wrong = sorted({e["action"] for e in named if e["detail"].get("uid") != uids[e["subject"]]})
+        check(not wrong, f"each step on a task, a project or Workroom in {record.parents[1].name}'s record names the id it has everywhere", wrong)
+        check(not shown, f"no agent of {record.parents[1].name} was shown an id that is for other computers", shown)
         check(not told, f"no agent of {record.parents[1].name} was told a person's id", told)
 
 

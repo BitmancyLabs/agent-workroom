@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use rusqlite::params;
 
 use super::Engine;
-use crate::{db, people};
+use crate::{db, people, uid};
 
 thread_local! {
     /// The person or event that set off the list of actions this thread is carrying out, while it does.
@@ -38,6 +38,22 @@ impl Engine {
             return people::at_hand();
         }
         self.person_of_task(task_id)
+    }
+
+    /// The id that the task, the project or the Workroom an entry is about has on every computer (`crate::uid`).
+    pub(super) fn uid_of_subject(&self, subject: &str) -> Option<String> {
+        if subject == uid::WORKROOM {
+            return self.db(uid::own).ok()?;
+        }
+        let (kind, number) = subject.split_once('/')?;
+        let sql = match kind {
+            "task" => "SELECT uid FROM tasks WHERE id = ?1",
+            "project" => "SELECT uid FROM projects WHERE id = ?1",
+            _ => return None,
+        };
+        let id: i64 = number.parse().ok()?;
+        let row = self.db(|c| db::one(c, sql, params![id])).ok()??;
+        row[uid::FIELD].as_str().map(str::to_string)
     }
 
     /// Whose task it is.

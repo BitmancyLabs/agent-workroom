@@ -291,6 +291,7 @@ fn bring_up(conn: &Connection, steps: &[Step]) -> Result<bool, String> {
     for step in steps.iter().skip(before.2 as usize) {
         step(conn)?;
     }
+    crate::uid::bring_up(conn)?;
     folders::whole_rows(conn)?;
     if before.2 < steps.len() as i64 {
         conn.pragma_update(None, "user_version", steps.len() as i64)
@@ -410,6 +411,7 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
     let tx = write_tx(conn)?;
     missing_columns(&tx)?;
     folders::apart(&tx)?;
+    crate::uid::bring_up(&tx)?;
     folders::whole_rows(&tx)?;
     tx.commit().map_err(err)
 }

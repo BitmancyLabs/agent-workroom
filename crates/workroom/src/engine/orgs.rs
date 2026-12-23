@@ -86,10 +86,7 @@ impl Engine {
             Err(_) => Org {
                 limits: orgs::LIMIT_KEYS
                     .iter()
-                    .map(|k| {
-                        let word = if k.ends_with(".reach") { "off" } else { "ask" };
-                        (k.to_string(), word.to_string())
-                    })
+                    .map(|k| (k.to_string(), orgs::strictest(k).to_string()))
                     .collect(),
                 ..Org::builtin()
             },

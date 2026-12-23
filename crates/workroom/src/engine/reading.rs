@@ -122,7 +122,7 @@ impl StateRows {
         )?;
         let held = db::rows(
             c,
-            "SELECT m.id, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
+            "SELECT m.id, m.uid, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
              t.title AS to_title, f.title AS from_title FROM messages m JOIN tasks t ON t.id = m.to_task \
              LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
             [],

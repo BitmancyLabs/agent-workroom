@@ -488,6 +488,8 @@ pub struct Agents {
     /// `intake.schedules` is on; `intake.hooks_start` is run.
     pub schedules_on: bool,
     pub hooks_run: bool,
+    /// What the settings let run with no sandbox, before the organizations of this computer are asked.
+    pub sandbox_off: sandbox_off::SandboxOff,
     /// `messages.reach`: `project`, `family` or `off`.
     pub messages_reach: &'static str,
     /// `sessions.reach`: `goal`, `project`, `family` or `off`.
@@ -589,6 +591,7 @@ impl Agents {
             hooks: settings.hooks(),
             schedules_on: settings.schedules_on(),
             hooks_run: settings.hooks_run(),
+            sandbox_off: settings.sandbox_off(),
             messages_reach: settings.messages_reach(),
             sessions_reach: settings.sessions_reach(),
             searches: settings.searches(),
