@@ -300,7 +300,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    errors), and starts a turn of its own (by `workroom` in the record) that sends the agent the command, those tests
    and the end of the output, so it fixes the work and the check runs again on its next commit. It does so up to the
    project's number of times in a row (2 when it says nothing, 0 never); a message of yours starts the count again,
-   and a failed check that was not sent has a button that sends it as your message. The agent is told that the check
+   and a failed check that was not sent has a button that sends it as your message. Where the task's workflow waits for
+   the check in its step (`run_check`), Workroom sends nothing: the workflow decides
+   ([workflows.md](workflows.md#the-projects-check-in-a-step)). The agent is told that the check
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the

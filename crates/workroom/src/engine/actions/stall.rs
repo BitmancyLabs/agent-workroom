@@ -58,6 +58,10 @@ impl Engine {
         {
             return None;
         }
+        // Waiting for the project's check, which runs: something does run. It has a time limit of its own.
+        if flow.waits_for_check() && lock(&self.checking).contains_key(&task_id) {
+            return None;
+        }
         // A paused project runs nothing, its workflow's moves included.
         let paused = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))

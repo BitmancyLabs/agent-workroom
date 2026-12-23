@@ -40,6 +40,7 @@ import { carry, progress, settle, toast } from "../lib/toast";
 import type { Tab } from "../lib/openTask";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
+import { checkAwaited } from "../lib/workflows";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { Button } from "@/components/ui/button";
@@ -55,7 +56,8 @@ function useTask(id: number) {
   // asks again each second, or it would keep showing the item as busy and offer no outcome until something else moved.
   const q = useQuery({
     queryKey: ["task", id], queryFn: () => readTask(id),
-    refetchInterval: (query) => ((query.state.data as any)?.workflow?.busy ? 1000 : false), // eslint-disable-line @typescript-eslint/no-explicit-any -- the task's shape is untyped here
+    // A wait for the project's check can last long and ends with an event: it is not asked for each second.
+    refetchInterval: (query) => { const flow = (query.state.data as any)?.workflow; return flow?.busy ? (checkAwaited(flow) ? 10_000 : 1000) : false; }, // eslint-disable-line @typescript-eslint/no-explicit-any -- the task's shape is untyped here
   });
   const [extra, setExtra] = useState<Ev[]>([]);
   const [textBack, setTextBack] = useState<View["textBack"]>(null);

@@ -394,6 +394,10 @@ impl Engine {
             if self.out_of_line(task_id)? {
                 return Ok(json!({"ok": true}));
             }
+            // An item that waits in its step for the project's check waits no more.
+            if self.stop_check_wait(task_id)? {
+                return Ok(json!({"ok": true}));
+            }
             // It may have been written between the two looks.
             running = self.running_session(task_id)?;
         }

@@ -100,6 +100,8 @@ RULES = [
     (ENGINE + "actions/*", "flow:workflow_actions flow:workflow_edges flow:blank_endings"),
     (ENGINE + "actions/stall.rs", "flow:stall"),
     (ENGINE + "actions/limits.rs", "flow:fresh_rounds"),
+    (ENGINE + "actions/project_check.rs", "flow:check_step"),
+    (ENGINE + "actions/project_check.rs", "page:check-step"),
     (ENGINE + "actions/command.rs", "flow:packages"),
     (ENGINE + "intake.rs", "page:triggers"),
     (ENGINE + "rooms.rs", "flow:team_chat page:team flow:team_files"),

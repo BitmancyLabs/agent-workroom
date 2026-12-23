@@ -125,6 +125,7 @@ impl Reader {
                     "start_agent" => Some(Action::StartAgent),
                     "use_outcome" => Some(Action::UseOutcome),
                     "wait_for_person" => Some(Action::WaitForPerson),
+                    "run_check" => Some(Action::RunCheck),
                     w if VALUE_ACTIONS.contains(&w) => {
                         self.no(item.line, format!("{w} needs a value ({w}: ...)"));
                         None

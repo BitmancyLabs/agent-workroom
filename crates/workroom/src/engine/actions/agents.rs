@@ -455,7 +455,8 @@ impl Engine {
         // What the step asks to have added (`show`), in the order it names them. Each is said to be what it is:
         // the work, another agent's words, a command's output. None of it is the person's instruction.
         let mut shown: Vec<Value> = Vec::new();
-        let told_command = chain.command.is_some();
+        let told_check = std::mem::take(&mut chain.told_check);
+        let told_command = chain.command.is_some() && !told_check;
         if let Some(command) = chain.command.take() {
             parts.push(command);
         }
@@ -484,6 +485,14 @@ impl Engine {
                         )
                     });
                     shown.push(json!({"what": "diff", "base": base, "head": head, "files": d.files.len(), "cut": d.cut}));
+                }
+                "check" => {
+                    let (told, kept) = self.check_shown(&now_task);
+                    // The check that led here in this same run of actions was told above already.
+                    if !told_check {
+                        parts.push(told);
+                    }
+                    shown.push(kept);
                 }
                 "last_message" => {
                     let note = self.flow_kept(task_id, "note");

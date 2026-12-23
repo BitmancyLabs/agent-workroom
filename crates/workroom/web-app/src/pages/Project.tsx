@@ -50,7 +50,7 @@ export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox
   { id: "you", words: "Waiting on you", tone: "amber", icon: Hand, stages: ["asks", "held", "yours", "failed"], about: "It asks you something, waits for your next message, or its last turn failed" },
   { id: "finish", words: "Ready to finish", tone: "green", icon: CircleCheck, stages: ["finish"], about: "Done in its workflow: Finish adds its work to the base branch" },
   { id: "finishing", words: "In line to finish", tone: "green", icon: CircleCheck, stages: ["finishing"], about: "Finished by you: its work goes into the project by itself when its turn comes" },
-  { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running"], about: "Its agent is taking a turn" },
+  { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running", "checking"], about: "Its agent is taking a turn, or its workflow waits for the project's check" },
   { id: "line", words: "Waiting to start", tone: "muted", icon: Clock, stages: ["line"], about: "It starts by itself: when there is room for it, or once the tasks it waits for are finished" },
   { id: "new", words: "Not started", tone: "muted", icon: CircleDot, stages: ["new"], about: "Made, with no turn yet" },
   { id: "quiet", words: "Idle", tone: "muted", icon: Clock, stages: ["resting", "ended", "chat", "other"], about: "Not at work: its next turn starts by itself later, for the reason beside it, or it is done with nothing to finish" },

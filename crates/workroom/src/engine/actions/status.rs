@@ -43,6 +43,11 @@ impl Engine {
             {
                 continue;
             }
+            // A wait for the project's check is nothing that ran: it goes on (`check_waits_again`).
+            if running["action"] == "run_check" {
+                self.check_wait_kept(task_id);
+                continue;
+            }
             let what = match running["action"].as_str().unwrap_or("") {
                 "start_agent" => "a turn the workflow had started".to_string(),
                 "run_command" => "a command of the workflow".to_string(),

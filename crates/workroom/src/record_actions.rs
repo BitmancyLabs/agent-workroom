@@ -536,7 +536,7 @@ pub const ACTIONS: &[Action] = &[
         "nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to}",
     ),
     a("workflow.prompt", "told the agent the prompt {path}"),
-    a("workflow.stop", "stopped the workflow's command"),
+    a("workflow.stop", "stopped what the workflow ran or waited for"),
     a("prompt.write", "wrote the prompt {path}"),
     a("prompt.remove", "removed the prompt {path}"),
     // Hooks and schedules (docs/intake.md).

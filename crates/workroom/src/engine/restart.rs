@@ -193,6 +193,7 @@ impl Engine {
                 me.resume_tick(now());
                 me.rooms_in_line();
                 me.flow_recover_waiting(None);
+                me.check_waits_again(None);
                 me.line_soon();
             });
     }

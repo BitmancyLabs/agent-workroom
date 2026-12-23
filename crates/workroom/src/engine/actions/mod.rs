@@ -53,6 +53,7 @@ mod children;
 mod command;
 mod limits;
 mod outcomes;
+mod project_check;
 mod stall;
 pub(super) mod status;
 
@@ -151,8 +152,13 @@ pub(super) struct Chain {
     came: Option<String>,
     /// The limit that sent the task to the step it is in, and what went wrong before, for the person who is asked there.
     capped: Option<String>,
-    /// The ends of the commands this run of actions ran, in order, for the agent that is started after them.
+    /// The ends of the commands this run of actions ran, in order, for the agent that is started after them; or what the
+    /// project's check said, where that led here.
     command: Option<String>,
+    /// `command` is what the project's check said: `show: [check]` does not tell it a second time.
+    told_check: bool,
+    /// The next move is no try of the step it leads to: the project's check could not run, which is not the work's doing.
+    no_try: bool,
 }
 
 impl Chain {
@@ -168,6 +174,8 @@ impl Chain {
             came: None,
             capped: None,
             command: None,
+            told_check: false,
+            no_try: false,
         }
     }
 }
@@ -623,6 +631,12 @@ impl Engine {
 
     /// What waited while the task was held ([`Claim`]) goes on now.
     fn let_go(self: &Arc<Self>, task_id: i64) {
+        self.check_look_after_list(task_id);
+        self.let_go_rest(task_id);
+    }
+
+    /// The same without a look at the project's check, for that look itself.
+    fn let_go_rest(self: &Arc<Self>, task_id: i64) {
         self.children_check(task_id);
         self.unblocked_check(task_id);
         self.send_queued(task_id);
@@ -1163,6 +1177,13 @@ impl Engine {
                 },
                 Err(why) => Did::Flag(why),
             },
+            "run_check" => match self.act_run_check(at, chain) {
+                Ok(()) => Did::Rest,
+                Err(why) => {
+                    self.flow_log(at, chain, name, "not run", &why, json!({"why": why}));
+                    Did::Flag(why)
+                }
+            },
             "create_items" => match self.act_create_items(at, value, chain) {
                 Ok(()) => Did::Next,
                 Err(why) => Did::Flag(why),
@@ -1178,7 +1199,10 @@ impl Engine {
         // The same lock a turn starts under: no turn of this task starts while it is being moved.
         let _one_at_a_time = self.starting.of(at.task_id);
         let task = self.row("tasks", at.task_id).map_err(|r| r.text)?;
-        let flow = Flow::of(&task);
+        let mut flow = Flow::of(&task);
+        if std::mem::take(&mut chain.no_try) {
+            flow = flow.no_try(to);
+        }
         if flow.moves() >= MAX_AUTO_MOVES {
             return Err(format!(
                 "the workflow has moved this item {MAX_AUTO_MOVES} times by itself, which is the most it may; from here it goes on only by your hand"

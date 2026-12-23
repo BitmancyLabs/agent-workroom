@@ -19,7 +19,7 @@ import { go } from "../lib/route";
 import { ago, hm } from "../lib/time";
 import { agentName, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, lineOf, turnFailed } from "../lib/words";
 import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
-import { CATEGORY_DOT } from "../lib/workflows";
+import { CATEGORY_DOT, checkAwaited } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
 import { joinSpoken, stopDictation } from "../chat/dictation";
 import { MIC_ROUND, MicButton } from "../chat/MicButton";
@@ -227,7 +227,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   const events: Ev[] = v.events ?? [];
   const said = useMemo(() => lastSaid(events), [events]);
   const lines = useMemo(() => activity(events), [events]);
-  const running = card.status.busy || v.task?.state === "working";
+  const running = (card.status.busy && !checkAwaited(card.status)) || v.task?.state === "working";
   const fresh = v.task?.state === "new";
   const ended = ["merged", "discarded"].includes(v.task?.state);
   const queued: { id: number; text: string }[] = v.queued ?? [];

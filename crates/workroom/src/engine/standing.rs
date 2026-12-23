@@ -188,6 +188,9 @@ impl Engine {
         if !flow.waiting_for_person().is_empty() {
             return Ok("decide");
         }
+        if flow.waits_for_check() {
+            return Ok("working");
+        }
         if flow.waits_for_items() {
             return Ok("waits_for_items");
         }

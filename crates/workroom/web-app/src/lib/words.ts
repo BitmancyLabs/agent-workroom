@@ -90,12 +90,18 @@ export const cutWords = (t: any) => (turnCut(t) === "interrupted"
   : "Stopped by you: send a follow-up to go on.");
 export const CUT_FINISH = "The last turn did not finish: Finish would merge its work as it was cut.";
 // What a task's own workflow says of it now (the `flow` column, as the state sends it): empty on the built-in one.
-export function flowOf(t: any): { waiting?: string; why?: string } {
+export function flowOf(t: any): { waiting?: string; why?: string; running?: { action?: string } | null } {
   if (t?.flow && typeof t.flow === "object") return t.flow;
   try { return typeof t?.flow === "string" && t.flow ? JSON.parse(t.flow) ?? {} : {}; } catch { return {}; }
 }
 // An item that came from outside and waits to be let in: nothing of it runs until the person has read it.
 export const isHeld = (t: any) => t.state === "new" && flowOf(t).waiting === "held";
+// An item that waits in a step of its workflow for the project's own check: it goes on by itself, so nothing waits on
+// the person meanwhile.
+export const waitsForCheck = (t: any) => (t.state === "idle" || t.state === "new") && flowOf(t).running?.action === "run_check";
+export const CHECK_WAIT = "waits for its check";
+// The stages in which work goes on without the person: its agent works, or its workflow waits for the check.
+export const goesOn = (t: any) => ["running", "checking"].includes(stageOf(t));
 // An item whose own workflow ended in a final step of the done kind, its work neither merged nor discarded: what is left
 // is the person's Finish, which merges it (docs/workflows.md: no step merges). With no change on its branch there is
 // nothing to finish (`endedDone`). `ended_in` is what the program sends, in the state's tasks and in a task's own view.
@@ -119,6 +125,7 @@ export function stageOf(t: any) {
   // own status asks the same: open and waiting).
   if (t.state !== "working" && !["merged", "discarded"].includes(t.state) && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
   if (isResting(t)) return "resting";
+  if (waitsForCheck(t)) return "checking";
   if (t.state === "new") return "new";
   if (t.state === "working") return "running";
   if (turnFailed(t)) return "failed";

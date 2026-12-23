@@ -98,12 +98,13 @@ pub const STEP_KEYS: [&str; 17] = [
 pub const ACCESS: [&str; 2] = ["write", "read"];
 pub const ACCESS_READ: &str = "read";
 /// What a step can have added to what its agent is told: the change on the item's branch against its base, the
-/// last message of the agent that worked on the item before, and the end of the last command's output.
-pub const SHOWS: [&str; 4] = ["diff", "last_message", "command_output", "notes"];
+/// last message of the agent that worked on the item before, the end of the last command's output, how the project's
+/// check stands for the work as it is, and the last note of each step.
+pub const SHOWS: [&str; 5] = ["diff", "last_message", "command_output", "check", "notes"];
 /// What a step's actions may hang on.
 pub const TRIGGERS: [&str; 5] = ["enter", "turn_end", "comment", "children_done", "unblocked"];
 /// The actions that are one word.
-pub const PLAIN_ACTIONS: [&str; 3] = ["start_agent", "use_outcome", "wait_for_person"];
+pub const PLAIN_ACTIONS: [&str; 4] = ["start_agent", "use_outcome", "wait_for_person", "run_check"];
 /// The actions that take a value.
 pub const VALUE_ACTIONS: [&str; 3] = ["move_to", "run_command", "create_items"];
 /// How often an item may come into a step, where the step does not say.
@@ -133,6 +134,9 @@ pub const OUTCOME_LINE: &str = "OUTCOME: ";
 /// The words a command's end is reported with.
 pub const COMMAND_OK: &str = "ok";
 pub const COMMAND_FAILED: &str = "failed";
+/// The word for a project's check that could not run, or is not known to have passed (`run_check`), beside `ok` and
+/// `failed`.
+pub const CHECK_NOT_RUN: &str = "not-run";
 const MAX_STEPS: usize = 50;
 const MAX_NAME: usize = 60;
 const MAX_ABOUT: usize = 300;
@@ -229,6 +233,7 @@ pub enum Action {
     StartAgent,
     UseOutcome,
     WaitForPerson,
+    RunCheck,
     MoveTo(String),
     RunCommand { run: Vec<String>, timeout: i64 },
     CreateItems(Vec<NewItem>),
@@ -240,6 +245,7 @@ impl Action {
             Action::StartAgent => json!("start_agent"),
             Action::UseOutcome => json!("use_outcome"),
             Action::WaitForPerson => json!("wait_for_person"),
+            Action::RunCheck => json!("run_check"),
             Action::MoveTo(step) => json!({"move_to": step}),
             Action::RunCommand { run, timeout } => {
                 json!({"run_command": {"run": run, "timeout": timeout}})
@@ -303,10 +309,17 @@ impl Step {
         is_final(&self.category)
     }
 
+    /// Does an item wait here for the project's own check?
+    pub fn runs_check(&self) -> bool {
+        self.on
+            .iter()
+            .any(|(_, acts)| acts.contains(&Action::RunCheck))
+    }
+
     /// Who has the next move when an item comes into this step, worked out from what the file says the step does,
     /// never written in it (so there is no second list to fall out of step): `nobody` on a final step; else what
     /// the first action of its `enter` list that does something leads to: `agent` for `start_agent`, `person` for
-    /// `wait_for_person`, `workroom` for a command, a move or made items; and `person` where `enter` has none of
+    /// `wait_for_person`, `workroom` for a command, the project's check, a move or made items; and `person` where `enter` has none of
     /// these, because then the item stays until someone moves it, writes to it or chooses an outcome.
     pub fn next_move(&self) -> &'static str {
         if self.is_final() {
@@ -322,9 +335,10 @@ impl Step {
             match a {
                 Action::StartAgent => return NEXT_AGENT,
                 Action::WaitForPerson => return NEXT_PERSON,
-                Action::RunCommand { .. } | Action::MoveTo(_) | Action::CreateItems(_) => {
-                    return NEXT_WORKROOM
-                }
+                Action::RunCommand { .. }
+                | Action::RunCheck
+                | Action::MoveTo(_)
+                | Action::CreateItems(_) => return NEXT_WORKROOM,
                 Action::UseOutcome => {}
             }
         }
@@ -557,7 +571,10 @@ impl Workflow {
                 let ends = actions.iter().position(|a| {
                     matches!(
                         a,
-                        Action::StartAgent | Action::WaitForPerson | Action::MoveTo(_)
+                        Action::StartAgent
+                            | Action::WaitForPerson
+                            | Action::RunCheck
+                            | Action::MoveTo(_)
                     )
                 });
                 if ends.is_some_and(|at| at + 1 < actions.len()) {
@@ -565,7 +582,7 @@ impl Workflow {
                         line: s.line,
                         step: s.id.clone(),
                         text: format!(
-                            "on {trigger}: start_agent, wait_for_person and move_to end their list, so what is written after one is never carried out (what follows a turn belongs under turn_end)"
+                            "on {trigger}: start_agent, wait_for_person, run_check and move_to end their list, so what is written after one is never carried out (what follows a turn belongs under turn_end, and what the check says is followed by the step's outcomes)"
                         ),
                     });
                 }
@@ -598,6 +615,20 @@ impl Workflow {
                     line: s.line,
                     step: s.id.clone(),
                     text: "use_outcome is asked for and the step has no outcomes".into(),
+                });
+            }
+            let silent: Vec<&str> = [COMMAND_OK, COMMAND_FAILED]
+                .into_iter()
+                .filter(|w| !s.outcomes.iter().any(|(word, _)| word == w))
+                .collect();
+            if s.runs_check() && !silent.is_empty() {
+                out.push(Said {
+                    line: s.line,
+                    step: s.id.clone(),
+                    text: format!(
+                        "run_check goes on by the outcomes ok (the check passed) and failed, and this step does not say where {} leads: an item waits for you then",
+                        silent.join(" and ")
+                    ),
                 });
             }
             for (_, actions) in &s.on {

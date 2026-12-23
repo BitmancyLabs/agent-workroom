@@ -254,7 +254,7 @@ prints it as it is. Another document that names an action names one of these.
 | `workflow.note` | the agent left a note in step {step} | Workroom |
 | `workflow.stalled` | nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to} | Workroom |
 | `workflow.prompt` | told the agent the prompt {path} | Workroom |
-| `workflow.stop` | stopped the workflow's command | Workroom |
+| `workflow.stop` | stopped what the workflow ran or waited for | Workroom |
 | `prompt.write` | wrote the prompt {path} | Workroom |
 | `prompt.remove` | removed the prompt {path} | Workroom |
 | `hook.add` | added the hook {id} | Workroom |
