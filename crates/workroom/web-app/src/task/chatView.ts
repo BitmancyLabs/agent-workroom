@@ -1,9 +1,11 @@
 // What the reply box shows, in the page's words. The menus are filled from what the task's agent said it offers (its
 // models, thinking levels and commands), kept by the server with the task. A message written while the agent works
 // waits, and goes when that turn ends (Claude Code takes it in after its current step).
+// `chatView`, near the end, puts it together; each part of it is a function of its own above it, where the first
+// condition that holds decides the words.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { attachWords, MAX_ATTACH } from "../chat/attach";
-import type { PastTask, View } from "../chat/Composer";
+import type { Choice, PastTask, View } from "../chat/Composer";
 import { placeName } from "../lib/chats";
 import { runsAsName } from "../lib/runsAs";
 import { agentName, capital, kTokens, ordinal, plural, turnFailed } from "../lib/words";
@@ -15,6 +17,7 @@ const MODE_WORDS: Record<string, [string, string]> = { ask: ["Asks before edits"
 const MODE_ICON: Record<string, string> = { ask: "◐", "accept-edits": "●", plan: "◇" };
 const MODE_SHORT: Record<string, string> = { "Asks before edits": "Asks first", "Edits go ahead": "Edits go", "Plan first": "Plan" };
 
+// ---- what the task's agent said of itself
 const projectAgent = (st: any, projectId: number) => st?.projects?.find((p: any) => p.id === projectId)?.agent ?? {};
 // What the task's agent offers: its own last report, else the newest report of the same agent from another task. The
 // agent is the one chosen for the task (agent.kinds), whose id is its kind's word, else its project's.
@@ -48,88 +51,236 @@ export function contextOf(report: any) {
   if (c?.summarised && !Number.isFinite(c.used)) return { used: null, size: size as number | null, pct: null, compactsAt: null, level: "" };
   if (!c || !Number.isFinite(c.used)) return null;
   const pct = size ? Math.round((100 * c.used) / size) : null;
-  return { used: c.used as number, size: size as number | null, pct, compactsAt: c.compacts && Number.isFinite(c.compacts_at) ? (c.compacts_at as number) : null, level: pct == null ? "" : pct >= 80 ? "full" : pct >= 60 ? "warn" : "" };
+  return { used: c.used as number, size: size as number | null, pct, compactsAt: c.compacts && Number.isFinite(c.compacts_at) ? (c.compacts_at as number) : null, level: levelOf(pct) };
+}
+function levelOf(pct: number | null): string {
+  if (pct == null) return "";
+  if (pct >= 80) return "full";
+  return pct >= 60 ? "warn" : "";
 }
 
+// ---- where the task stands, as far as the reply box's words depend on it
+type Standing = {
+  state: string;
+  running: boolean;
+  // A message written now goes into the turn at work (`steersIn`): so only while the agent works.
+  steers: boolean;
+  // Nothing can be written to it any more.
+  closed: boolean;
+  failed: boolean;
+};
+function standingOf(st: any, v: any): Standing {
+  const { task } = v;
+  return {
+    state: task.state,
+    running: task.state === "working",
+    steers: steersIn(st, task),
+    // A finished or discarded task still takes a message: it reopens the task. Only one discarded before it ever ran is shut.
+    closed: task.state === "discarded" && !(v.turns ?? []).length,
+    failed: turnFailed(task),
+  };
+}
+
+// ---- the box itself: what it says while it is empty, and its Send button
+function placeholderOf(v: any, now: Standing): string {
+  if (now.state === "new") return notStartedWords(v.workflow);
+  if (now.state === "merged") return `Finished. Write to keep going from ${v.project?.base_branch ?? "the base branch"}`;
+  if (now.closed) return "This task was discarded before it started";
+  if (now.state === "discarded") return "Discarded. A message brings it back, with its work";
+  if (now.steers) return "Write now: it goes in when the agent's current step ends";
+  if (now.running) return "Write now: it waits, and goes when this turn ends";
+  return `Reply to ${replyToWords(v)}, / for commands, @ for files`;
+}
+// What a task that has not started waits for. On the built-in workflow, or none, that is the person's Start.
+function notStartedWords(workflow: any): string {
+  if (workflow?.held) return "Let it in first";
+  if (workflow?.needs_person) return "Run the step again, or move it, first";
+  if (!workflow || workflow.builtin) return "Start the agent first";
+  if (workflow.step?.starts) return "Its agent has not started: see above";
+  return "This step starts no agent by itself: see above";
+}
+// Who a message written now goes to, as the server says it: the step's agent, else the item's own.
+function replyToWords(v: any): string {
+  const to = v.workflow?.reply_to;
+  const name = to?.name || agentName("author", v.task.speaker);
+  return to?.access === "read" ? `${name} (it only reads in this step)` : name;
+}
+function sendTitleOf(now: Standing): string {
+  if (now.steers) return "It goes in when the agent's current step ends";
+  if (now.running) return "Queue: it goes when this turn ends";
+  return "Send";
+}
+
+// ---- how the agent works: the task's mode, under the person's rules for edits
+type Rules = { edits?: string };
+const refusedByRules = (rules: Rules, mode: string) => mode === "accept-edits" && rules.edits === "deny";
+function modeButton(rules: Rules, taskMode: string): View["mode"] {
+  const mode = refusedByRules(rules, taskMode) ? "ask" : taskMode;
+  const words = modeWords(rules, mode);
+  return { ico: MODE_ICON[mode] ?? "◐", words, short: MODE_SHORT[words] ?? "", cls: modeClass(rules, mode), title: "How the agent works in this task. Your rules in Settings still win." };
+}
+// A rule that lets edits go ahead, or refuses them, is said instead of the mode; but Plan first is said as it is.
+function modeWords(rules: Rules, mode: string): string {
+  if (mode !== "plan" && rules.edits === "allow") return "Edits go ahead";
+  if (mode !== "plan" && rules.edits === "deny") return "No edits";
+  return MODE_WORDS[mode]?.[0] ?? mode;
+}
+function modeClass(rules: Rules, mode: string): string {
+  if (mode === "plan") return "plan";
+  return mode === "accept-edits" || rules.edits === "allow" ? "edits" : "";
+}
+function modeMenu(rules: Rules, taskMode: string): View["modeMenu"] {
+  const choice = (mode: string): Choice => ({ value: mode, ico: MODE_ICON[mode], name: MODE_WORDS[mode][0], on: taskMode === mode,
+    disabled: refusedByRules(rules, mode), sub: modeChoiceWords(rules, mode) });
+  return { head: "How the agent works · your rules in Settings still win", items: ["ask", "accept-edits", "plan"].map(choice) };
+}
+function modeChoiceWords(rules: Rules, mode: string): string {
+  if (refusedByRules(rules, mode)) return "Your rules refuse every change to a file";
+  if (mode === "ask" && rules.edits === "allow") return "Your rules let edits go ahead anyway";
+  return MODE_WORDS[mode][1];
+}
+
+// ---- the model, and how hard it thinks: a small menu of its own beside the model, when the agent said which levels
+// the model has. With none, a level the task names is said on the model's button.
+type Levels = [value: string, name: string][];
+function modelButton(report: any, task: any, levels: Levels): View["model"] {
+  return {
+    main: task.model ? modelName(report, task.model) : "Default model",
+    sub: task.effort && !levels.length ? `· ${task.effort}` : "",
+    short: task.model ? "" : "Default",
+    title: levels.length ? "The model, from the next turn" : "The model and how hard it thinks, from the next turn",
+  };
+}
+function effortButton(task: any, levels: Levels): View["effort"] {
+  if (!levels.length) return null;
+  const name = levels.find(([value]) => value === task.effort)?.[1] ?? capital(task.effort);
+  return { main: task.effort ? `Thinking: ${name}` : "Thinking", title: "How hard the model thinks, from the next turn" };
+}
+function effortChoices(task: any, levels: Levels): Choice[] {
+  if (!levels.length) return [];
+  return [{ value: "", name: "Default", sub: "What the agent uses when no level is named", on: !task.effort },
+    ...levels.map(([value, name]) => ({ value, name, on: task.effort === value }))];
+}
+function modelMenu(report: any, task: any, agent: string, levels: Levels): View["modelMenu"] {
+  const dflt = (report?.models ?? []).find((m: any) => m.value === "default");
+  return {
+    head: report ? `${agent}'s models · as it reported them` : `${agent} has not said which models it offers yet`,
+    items: [{ value: "", name: dflt?.name ?? "Agent's default", sub: dflt?.description || "Whatever the agent program is set to use", on: !task.model },
+      ...modelsOf(report).map((m: any) => ({ value: m.value, name: m.name ?? m.value, sub: m.description ?? "", on: task.model === m.value, inUse: report.model_now === m.value }))],
+    note: report ? "" : "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn.",
+    efforts: effortChoices(task, levels),
+    foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."],
+  };
+}
+
+// ---- how full the conversation is: nothing before the agent said it, nor in a task nobody can write to
+type Context = NonNullable<ReturnType<typeof contextOf>>;
+function contextRing(report: any, closed: boolean): View["ctx"] {
+  const c = contextOf(report);
+  if (!c || closed) return null;
+  return c.used == null ? summarisedRing(c.size) : fullnessRing(c, c.used, report);
+}
+// Summarised, with no new count yet.
+function summarisedRing(size: number | null): View["ctx"] {
+  return {
+    cls: "", level: "", bar: 0, pct: "",
+    words: size ? `summarised / ${kTokens(size)}` : "summarised",
+    title: "The agent summarised the conversation; how full it is now shows after its next answer",
+    head: "Context · summarised",
+    big: "Summarised", bigPct: "",
+    foot: ["The agent summarised the conversation to free room. How full it is now shows after its next answer."],
+    compact: null,
+  };
+}
+function fullnessRing(c: Context, used: number, report: any): View["ctx"] {
+  return {
+    cls: c.level, level: c.level, bar: c.pct,
+    ...(c.size ? shareWords(used, c.size, c.pct) : countWords(used)),
+    head: "Context · after the agent's last answer",
+    foot: [roomWords(c.level), ...(c.compactsAt ? [compactsAtWords(c.compactsAt)] : [])],
+    compact: compactWords(report),
+  };
+}
+// The tokens in the conversation, of how many the agent said there is room for; `countWords` when it did not say.
+const shareWords = (used: number, size: number, pct: number | null) => ({
+  words: `${kTokens(used)} / ${kTokens(size)}`, pct: `${pct}%`,
+  title: `The conversation holds about ${used.toLocaleString()} of ${size.toLocaleString()} tokens (${pct}%), after the agent's last answer`,
+  big: `${used.toLocaleString()} of ${size.toLocaleString()} tokens`, bigPct: ` · ${pct}%`,
+});
+const countWords = (used: number) => ({
+  words: `${kTokens(used)} tokens`, pct: "",
+  title: `The conversation holds about ${used.toLocaleString()} tokens, after the agent's last answer`,
+  big: `${used.toLocaleString()} tokens`, bigPct: "",
+});
+function roomWords(level: string): string {
+  if (level === "full") return "Nearly full: the agent will soon have to summarise the conversation, and may lose detail.";
+  if (level === "warn") return "Filling up: a summary now keeps what matters while there is room.";
+  return "Room to spare.";
+}
+const compactsAtWords = (at: number) => `The agent summarises it by itself at about ${at.toLocaleString()} tokens, so this counts up to its own limit, not the model's whole window.`;
+// What the row that summarises now says; null, and no row, for an agent with no such command.
+function compactWords(report: any): string | null {
+  const command = report?.commands?.find((x: any) => x.name === "compact");
+  return command ? command.description || "The agent summarises it to free room" : null;
+}
+
+// ---- the messages that wait
+function queueOf(queued: any[], now: Standing): View["queue"] {
+  return {
+    head: now.steers ? `${queued.length} waiting · they go in, in this order, when the agent's current step ends` : `${queued.length} waiting · they go one at a time, in this order, as each turn ends`,
+    items: queued.map((x, i) => ({ id: x.id, text: x.text, when: whenItGoes(x, i, now), label: queuedLabel(x) })),
+  };
+}
+// When a waiting message goes. Only the first one says what it waits for; those behind it say their place.
+function whenItGoes(message: any, i: number, now: Standing): string {
+  const first = i === 0;
+  if (message.now) return "goes now";
+  if (now.steers) return first ? "goes in after this step" : `goes in ${ordinal(i + 1)}`;
+  if (!first) return `goes ${ordinal(i + 1)}`;
+  if (now.running) return "goes when this turn ends";
+  if (now.failed) return "held: the last turn failed";
+  return "waits";
+}
+function queuedLabel(message: any): string {
+  const files = message.attachments?.length;
+  return `“${message.text}”${files ? ` + ${plural(files, "attachment")}` : ""}`;
+}
+
+// ---- the commands under /: Workroom's own, and the agent's
+function slashMenu(report: any, agent: string | undefined): View["slash"] {
+  return {
+    ours: WORKROOM_COMMANDS.map(([name, desc]) => ({ name, desc })),
+    theirs: (report?.commands ?? []).map((x: any) => ({ name: x.name, desc: [x.description, x.hint ? `(${x.hint})` : ""].filter(Boolean).join(" ") })),
+    theirsHead: `${agent ?? "The agent"} · as it reported them`,
+  };
+}
+
+// ---- all of it together
 export function chatView(st: any, v: any, textBack: View["textBack"], agentPick: View["agent"]): View {
   const { task } = v;
-  const rules = projectAgent(st, task.project_id).rules ?? st?.agent?.rules ?? {};
+  const now = standingOf(st, v);
   const report = reportOf(st, task);
-  const running = task.state === "working";
-  const steers = steersIn(st, task);
-  // A finished or discarded task still takes a message: it reopens the task. Only one discarded before it ever ran is shut.
-  const closed = task.state === "discarded" && !(v.turns ?? []).length;
-  const base = v.project?.base_branch ?? "the base branch";
-  const failed = turnFailed(task);
-  const agent = taskAgentName(st, task) ?? "the agent";
-  // Who a message written now goes to, as the server says it: the step's agent, else the item's own.
-  const to = v.workflow?.reply_to;
-  const toWords = `${to?.name || agentName("author", task.speaker)}${to?.access === "read" ? " (it only reads in this step)" : ""}`;
-  const mode = rules.edits === "deny" && task.mode === "accept-edits" ? "ask" : task.mode;
-  const modeWords = rules.edits === "allow" && mode !== "plan" ? "Edits go ahead" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode;
-  const models = modelsOf(report);
-  const dflt = (report?.models ?? []).find((m: any) => m.value === "default");
-  const c = contextOf(report);
-  const compact = report?.commands?.find((x: any) => x.name === "compact");
-  const q: any[] = v.queued ?? [];
-  const levels: [string, string][] = effortsOf(report, task.model);
-  const efforts = levels.length ? [{ value: "", name: "Default", sub: "What the agent uses when no level is named", on: !task.effort },
-    ...levels.map(([value, name]) => ({ value, name, on: task.effort === value }))] : [];
-  const effortName = levels.find(([value]) => value === task.effort)?.[1] ?? capital(task.effort ?? "");
-  const when = (x: any, i: number) => (x.now ? "goes now" : steers ? (i ? `goes in ${ordinal(i + 1)}` : "goes in after this step") : i ? `goes ${ordinal(i + 1)}` : running ? "goes when this turn ends" : failed ? "held: the last turn failed" : "waits");
+  const rules: Rules = projectAgent(st, task.project_id).rules ?? st?.agent?.rules ?? {};
+  const agent = taskAgentName(st, task);
+  const levels: Levels = effortsOf(report, task.model);
+  const cannotWrite = now.closed || now.state === "new";
+  const readsPictures = report?.images !== false;
   return {
     taskId: task.id,
-    disabled: closed || task.state === "new", plusDisabled: closed || task.state === "new", closed, running, steers,
-    placeholder: task.state === "new" ? (v.workflow?.held ? "Let it in first" : v.workflow?.needs_person ? "Run the step again, or move it, first" : v.workflow && !v.workflow.builtin ? (v.workflow.step?.starts ? "Its agent has not started: see above" : "This step starts no agent by itself: see above") : "Start the agent first") : task.state === "merged" ? `Finished. Write to keep going from ${base}`
-      : task.state === "discarded" ? (closed ? "This task was discarded before it started" : "Discarded. A message brings it back, with its work")
-      : steers ? "Write now: it goes in when the agent's current step ends" : running ? "Write now: it waits, and goes when this turn ends" : `Reply to ${toWords}, / for commands, @ for files`,
-    sendTitle: steers ? "It goes in when the agent's current step ends" : running ? "Queue: it goes when this turn ends" : "Send",
-    mode: { ico: MODE_ICON[mode] ?? "◐", words: modeWords, short: MODE_SHORT[modeWords] ?? "", cls: mode === "plan" ? "plan" : mode === "accept-edits" || rules.edits === "allow" ? "edits" : "",
-      title: "How the agent works in this task. Your rules in Settings still win." },
-    modeMenu: { head: "How the agent works · your rules in Settings still win", items: ["ask", "accept-edits", "plan"].map((m) => {
-      const denied = m === "accept-edits" && rules.edits === "deny";
-      return { value: m, ico: MODE_ICON[m], name: MODE_WORDS[m][0], on: task.mode === m, disabled: denied,
-        sub: denied ? "Your rules refuse every change to a file" : m === "ask" && rules.edits === "allow" ? "Your rules let edits go ahead anyway" : MODE_WORDS[m][1] };
-    }) },
+    disabled: cannotWrite, plusDisabled: cannotWrite, closed: now.closed, running: now.running, steers: now.steers,
+    placeholder: placeholderOf(v, now),
+    sendTitle: sendTitleOf(now),
+    mode: modeButton(rules, task.mode),
+    modeMenu: modeMenu(rules, task.mode),
     agent: agentPick,
-    model: { main: task.model ? modelName(report, task.model) : "Default model", sub: task.effort && !efforts.length ? `· ${task.effort}` : "", short: task.model ? "" : "Default",
-      title: efforts.length ? "The model, from the next turn" : "The model and how hard it thinks, from the next turn" },
-    // How hard the model thinks: a small menu of its own beside the model, when the agent said which levels it has.
-    effort: efforts.length ? { main: task.effort ? `Thinking: ${effortName}` : "Thinking", title: "How hard the model thinks, from the next turn" } : null,
-    modelMenu: {
-      head: report ? `${agent}'s models · as it reported them` : `${agent} has not said which models it offers yet`,
-      items: [{ value: "", name: dflt?.name ?? "Agent's default", sub: dflt?.description || "Whatever the agent program is set to use", on: !task.model },
-        ...models.map((m: any) => ({ value: m.value, name: m.name ?? m.value, sub: m.description ?? "", on: task.model === m.value, inUse: report?.model_now === m.value }))],
-      note: !models.length && !report ? "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn." : "",
-      efforts,
-      foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."],
-    },
-    ctx: !c || closed ? null : c.used == null ? {
-      cls: "", level: "", bar: 0, pct: "",
-      words: c.size ? `summarised / ${kTokens(c.size)}` : "summarised",
-      title: "The agent summarised the conversation; how full it is now shows after its next answer",
-      head: "Context · summarised",
-      big: "Summarised", bigPct: "",
-      foot: ["The agent summarised the conversation to free room. How full it is now shows after its next answer."],
-      compact: null,
-    } : {
-      cls: c.level, level: c.level, bar: c.size ? c.pct : null,
-      words: c.size ? `${kTokens(c.used)} / ${kTokens(c.size)}` : `${kTokens(c.used)} tokens`, pct: c.pct != null ? `${c.pct}%` : "",
-      title: c.size ? `The conversation holds about ${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens (${c.pct}%), after the agent's last answer`
-        : `The conversation holds about ${c.used.toLocaleString()} tokens, after the agent's last answer`,
-      head: "Context · after the agent's last answer",
-      big: c.size ? `${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens` : `${c.used.toLocaleString()} tokens`, bigPct: c.pct != null ? ` · ${c.pct}%` : "",
-      foot: [c.level === "full" ? "Nearly full: the agent will soon have to summarise the conversation, and may lose detail." : c.level === "warn" ? "Filling up: a summary now keeps what matters while there is room." : "Room to spare.",
-        ...(c.compactsAt ? [`The agent summarises it by itself at about ${c.compactsAt.toLocaleString()} tokens, so this counts up to its own limit, not the model's whole window.`] : [])],
-      compact: compact ? compact.description || "The agent summarises it to free room" : null,
-    },
-    plus: { attachSub: attachWords(report?.images !== false) },
-    queue: { head: steers ? `${q.length} waiting · they go in, in this order, when the agent's current step ends` : `${q.length} waiting · they go one at a time, in this order, as each turn ends`,
-      items: q.map((x, i) => ({ id: x.id, text: x.text, when: when(x, i), label: `“${x.text}”${x.attachments?.length ? ` + ${plural(x.attachments.length, "attachment")}` : ""}` })) },
-    slash: { ours: WORKROOM_COMMANDS.map(([name, desc]) => ({ name, desc })),
-      theirs: (report?.commands ?? []).map((x: any) => ({ name: x.name, desc: [x.description, x.hint ? `(${x.hint})` : ""].filter(Boolean).join(" ") })),
-      theirsHead: `${taskAgentName(st, task) ?? "The agent"} · as it reported them` },
-    images: report?.images !== false, maxAttach: MAX_ATTACH,
+    model: modelButton(report, task, levels),
+    effort: effortButton(task, levels),
+    modelMenu: modelMenu(report, task, agent ?? "the agent", levels),
+    ctx: contextRing(report, now.closed),
+    plus: { attachSub: attachWords(readsPictures) },
+    queue: queueOf(v.queued ?? [], now),
+    slash: slashMenu(report, agent),
+    images: readsPictures, maxAttach: MAX_ATTACH,
     textBack,
   };
 }
