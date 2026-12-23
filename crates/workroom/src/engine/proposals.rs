@@ -193,7 +193,7 @@ impl Engine {
     /// one, else the project the proposal names), and started unless the body says `"start": false`.
     pub fn accept_proposal(self: &Arc<Self>, id: i64, body: &Value) -> R<Value> {
         let p = self.row("proposals", id)?;
-        test_slow_accept::wait();
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_ACCEPT"));
         if p["state"] != "open" {
             return Err(no(
                 409,
@@ -368,24 +368,4 @@ mod tests {
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
         assert_eq!(tool["inputSchema"]["required"], json!(["title", "prompt"]));
     }
-}
-
-/// A flow check can hold a Start of a proposal a moment after it read the proposal, so that Starts at once meet:
-/// `WORKROOM_TEST_SLOW_ACCEPT` is the milliseconds it waits. In debug builds only, as the other test hooks are (`make
-/// dist` refuses a release program that holds the name).
-#[cfg(debug_assertions)]
-mod test_slow_accept {
-    pub(super) fn wait() {
-        if let Some(ms) = std::env::var("WORKROOM_TEST_SLOW_ACCEPT")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-        {
-            std::thread::sleep(std::time::Duration::from_millis(ms));
-        }
-    }
-}
-
-#[cfg(not(debug_assertions))]
-mod test_slow_accept {
-    pub(super) fn wait() {}
 }

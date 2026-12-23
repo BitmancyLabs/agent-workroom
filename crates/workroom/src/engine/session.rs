@@ -216,15 +216,8 @@ impl Engine {
                     format!("the answer could not be sent to the agent: {e}"),
                 )
             })?;
-            // A debug build can be told to wait here (`WORKROOM_TEST_ANSWER_SENT_PAUSE_MS`), so the flow check sees
-            // an agent that ends its turn before the rest of the answer is kept; a release build has no such wait.
-            #[cfg(debug_assertions)]
-            if let Some(ms) = std::env::var("WORKROOM_TEST_ANSWER_SENT_PAUSE_MS")
-                .ok()
-                .and_then(|v| v.parse::<u64>().ok())
-            {
-                std::thread::sleep(std::time::Duration::from_millis(ms.min(5_000)));
-            }
+            // So that the flow check sees an agent that ends its turn before the rest of the answer is kept.
+            crate::test_hooks::wait(test_hook!("WORKROOM_TEST_ANSWER_SENT_PAUSE_MS"));
         }
         let line = sent.map(|(line, _)| line);
         // An "always allow" for a project holds until taken back, or for the days `rules.project_allow_days` says.
