@@ -92,7 +92,10 @@ impl Place {
             .db(|c| {
                 let t = db::insert(
                     c,
-                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                    // With its workflow, as Workroom makes one: a task without is changed when the database is opened again,
+                    // and that is refused while the Workroom before still writes.
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts, workflow, workflow_sha, step, visits) \
+                     SELECT ?1, 't', 'p', 'idle', 1, workflow, sha, 'doing', '{\"doing\":1,\"todo\":1}' FROM workflow_versions",
                     params![self.project],
                 )?;
                 db::insert(
