@@ -197,5 +197,16 @@ try {
   await b.wait("#org-switch", 10000).catch(() => {});
   await b.until("!document.querySelector('#projects').innerText.includes('letters')", "its project to go there", 5000).catch(() => {});
   ok(await has("#org-switch") && !/letters/.test(await b.text("#projects")), "a project put in an organization made in another window is shown as that one's, without opening the page again", await column());
+  // ------------------------------------------------------------------------- the organizations cannot be read
+  // Such as a page opened while Workroom restarts: nothing is left out in silence, and it is read once that works.
+  await b.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/orgs", requestStage: "Request" }] });
+  const off = b.listen((msg) => { if (msg.method === "Fetch.requestPaused") void b.send("Fetch.fulfillRequest", { requestId: msg.params.requestId, responseCode: 503, body: "" }); });
+  await b.evaluate("location.reload()"); await b.until("/letters/.test(document.querySelector('#projects')?.innerText ?? '')", "every project to be listed", 15000).catch(() => {});
+  ok(/letters/.test(await b.text("#projects")) && (await b.text("#projects")).includes(homeName) && !(await has("#org-switch")),
+    "while the organizations cannot be read, every project is listed", await column());
+  off(); await b.send("Fetch.disable");
+  await post("/api/tasks", { project_id: home, title: "Sweep the yard", prompt: "say done" });
+  await b.wait("#org-switch", 10000).catch(() => {});
+  ok(await has("#org-switch"), "and with the next change they are read again", await column());
 } catch (e) { await w.done(e); }
 await w.done();

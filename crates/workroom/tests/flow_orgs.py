@@ -253,6 +253,16 @@ def orgs(base, others):
         pc = h.ok("POST", "/api/projects", {"path": str(extra), "org": "archive"})["id"]
         check({p["id"]: p["org"] for p in h.ok("GET", "/api/state")["projects"]}[pc] == "archive" and h.entries("project.org")[-1]["detail"]["org"] == "archive",
               "a project added into an organization is in it from the start, and the record says so", json.dumps(h.entries("project.org")[-1])[:300])
+        # The settings file cannot be written: the folder is a project by then, and the answer says so and where it is.
+        last = new_repo(base / "repo-org-d")
+        root.chmod(0o500)
+        try:
+            status, said = h.call("POST", "/api/projects", {"path": str(last), "org": "archive"})
+        finally:
+            root.chmod(0o700)
+        there = [p["org"] for p in h.ok("GET", "/api/state")["projects"] if p["path"] == str(last.resolve())]
+        check(status >= 400 and "repo-org-d is added as a project, in the organization default. It could not be put in archive: " in said.get("error", "")
+              and there == ["default"], "a project that could be added but not put in its organization is said to be added, and where it is", f"{status} {said} {there}")
         h.ok("POST", "/api/orgs/research/remove")
         check(not research.exists(), "an organization whose org.md is wrong can still be removed, and an empty folder goes with it")
         done = h.task(t["id"])["task"]

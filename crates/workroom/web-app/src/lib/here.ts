@@ -25,6 +25,8 @@ export type Here = {
   // The name of the organization a project or a task is in, when that is another one than the open one; else "".
   otherOf: (projectId: number | null | undefined) => string;
   otherOfTask: (taskId: number) => string;
+  // The same of a thing that names its organization itself, such as a team chat.
+  otherOrg: (org: string) => string;
   // A project's name (or "Quick chat"), with its organization's when that is another one.
   nameOf: (projectId: number) => string;
 };
@@ -33,12 +35,13 @@ export type Here = {
 export const orgName = (o: Org) => o.name || o.id;
 
 // The organization a project is in, or null for the quick chats' own. One that names an organization that is not there
-// any more counts as the built-in one's, as on the Organizations page: no project is out of every list.
+// any more counts as the built-in one's, as on the Organizations page: no project is out of every list. While the
+// organizations could not be read it is in none that is known, and every list shows every project.
 function orgOfProject(st: any, orgs: Org[], id: number | null | undefined): string | null {
   const p = id == null || isChatProject(st, id) ? null : st?.projects?.find((x: any) => x.id === id);
-  if (!p) return null;
+  if (!p || !orgs.length) return null;
   const org = p.org || "default";
-  return !orgs.length || orgs.some((o) => o.id === org) ? org : "default";
+  return orgs.some((o) => o.id === org) ? org : "default";
 }
 // The organization of a task: its project's. A project's coordinator talks in a quick chat, which is that project's.
 const orgOfTask = (st: any, orgs: Org[], t: any): string | null => (t ? orgOfProject(st, orgs, t.lead_of || t.project_id) : null);
@@ -48,7 +51,7 @@ const orgsNow = (): Org[] => queryClient.getQueryData<Orgs>(["orgs"])?.orgs ?? [
 /** The projects of an organization, for a page that shows one by its address. */
 export const projectsIn = (st: any, org: string): any[] => {
   const orgs = orgsNow();
-  return (st?.projects ?? []).filter((p: any) => orgOfProject(st, orgs, p.id) === org);
+  return (st?.projects ?? []).filter((p: any) => !orgs.length || orgOfProject(st, orgs, p.id) === org);
 };
 
 function hereOf(st: any, orgs: Org[], id: string): Here {
@@ -66,10 +69,10 @@ function hereOf(st: any, orgs: Org[], id: string): Here {
   const now = orgs.find((o) => o.id === id);
   return {
     id, name: now ? orgName(now) : id, orgs, many: orgs.length > 1,
-    projects: (st.projects ?? []).filter((p: any) => ofProject(p.id) === id),
+    projects: (st.projects ?? []).filter((p: any) => !orgs.length || ofProject(p.id) === id),
     tasks: tasks.filter((t) => [id, null].includes(ofTask(t))),
     others: orgs.filter((o) => o.id !== id).map((org) => ({ org, open: open.filter((x) => x === org.id).length, waiting: waiting.filter((x) => x === org.id).length })),
-    otherOf, otherOfTask: (t) => other(ofTask(byId.get(t))),
+    otherOf, otherOrg: other, otherOfTask: (t) => other(ofTask(byId.get(t))),
     nameOf: (p) => [placeName(st, p), otherOf(p)].filter(Boolean).join(" · "),
   };
 }
@@ -113,17 +116,18 @@ export function useOrgOfPlace() {
 // Organizations looked for once more: one that is really gone is not asked for again with every change of the state.
 const lookedFor = new Set<string>();
 /** A project put in an organization this page has not heard of (made in another window, or by a program) has the
- *  organizations read again, so its things are not shown as the built-in one's until the page is opened anew. */
+ *  organizations read again, so its things are not shown as the built-in one's until the page is opened anew. So does
+ *  a first read that failed, such as one made while Workroom restarted. */
 export function useNewOrgs() {
   const st = useAppState();
-  const { data } = useOrgs();
+  const { data, isError, refetch } = useOrgs();
   useEffect(() => {
-    if (!data) return;
+    if (!data) { if (isError) void refetch(); return; }
     const unknown = (st?.projects ?? []).map((p: any) => p.org || "default").filter((org: string) => !lookedFor.has(org) && !data.orgs.some((o) => o.id === org));
     if (!unknown.length) return;
     for (const org of unknown) lookedFor.add(org);
     void queryClient.invalidateQueries({ queryKey: ["orgs"] });
-  }, [st, data]);
+  }, [st, data]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** The person switches organization: a task, project or board of the one before does not stay open under the lists of

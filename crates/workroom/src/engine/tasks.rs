@@ -162,7 +162,14 @@ impl Engine {
         );
         self.emit(0, 0, "state", json!({"project": id}));
         if let Some(org) = org {
-            self.set_project_org(id, org)?;
+            self.set_project_org(id, org).map_err(|r| Refusal {
+                text: format!(
+                    "{name} is added as a project, in the organization {}. It could not be put in {org}: {}",
+                    self.agents().org_of(&dir),
+                    r.text
+                ),
+                ..r
+            })?;
         }
         self.row("projects", id)
     }

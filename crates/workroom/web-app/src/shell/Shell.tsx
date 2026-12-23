@@ -640,6 +640,7 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
 // The team chats, newest first, with a dot on one where an agent is answering; + makes a new one.
 function TeamChats({ view, close }: { view: View; close: () => void }) {
   const rooms = useRooms().data?.rooms ?? [];
+  const here = useHere();
   const route = useRoute();
   const open = view === "team" ? Number(route.path[0] ?? 0) : 0;
   return (
@@ -650,7 +651,7 @@ function TeamChats({ view, close }: { view: View; close: () => void }) {
         {rooms.length ? rooms.slice(0, 6).map((r) => (
           <SidebarMenuItem key={r.id}>
             <SidebarMenuButton isActive={r.id === open} data-room={r.id} onClick={() => { close(); go(place("team", [String(r.id)])); }}>
-              <Users className="size-4" /><span className="truncate">{r.name}</span>
+              <Users className="size-4" /><span className="truncate">{[r.name, here?.otherOrg(r.org)].filter(Boolean).join(" · ")}</span>
               {r.busy ? <span className="wb-live ml-auto size-2 flex-none rounded-full bg-primary" aria-label="An agent is answering" /> : null}
             </SidebarMenuButton>
           </SidebarMenuItem>
