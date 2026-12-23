@@ -206,6 +206,10 @@ waits; 300 an hour from all addresses together, and every sign-in waits. Until a
 carry at most 16 KB, and the page serves at most 256 connections at once. Behind a proxy every browser comes from the
 proxy's address, so they share one count.
 
+The sign-in is checked against the rules of [Latchwise](https://github.com/Ait0u5hi/latchwise) (a project of its own)
+on every pull request (`crates/workroom/tests/sign_in_rules.rs`). One difference is chosen: Latchwise says a
+request may carry at most 2 MB, and here a signed-in person's may carry 12 MB, because people attach files.
+
 **HTTPS, served by Workroom itself.** A page that listens beyond this machine is served over HTTPS on the same port
 (`https.serve`: `auto`, the default, `on` or `off`). Browsers give the microphone and the clipboard only to a secure
 page, and a password sent over plain HTTP can be read by anyone on the network. Plain HTTP still answers your own

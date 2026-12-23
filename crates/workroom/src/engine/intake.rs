@@ -971,17 +971,16 @@ impl Engine {
         (200, json!({"ok": true, "task": task["id"], "held": !run}))
     }
 
-    /// A request to a hook declared more than a hook takes, and was not read: counted, as any refused one. It is
-    /// not signed as far as anyone knows, so it uses up nothing of the hook's limit, which is for signed requests.
-    pub(crate) fn hook_too_large(&self, id: &str) {
+    /// A request to a hook was refused from its head, its body not read: it declared more than a hook takes (`why` is
+    /// "too large"), or did not say how long it is ("no length"). Counted, as any refused one. It is not signed as far
+    /// as anyone knows, so it uses up nothing of the hook's limit, which is for signed requests.
+    pub(crate) fn hook_unread(&self, id: &str, why: &'static str) {
         let name = if self.has_hook(id) {
             id
         } else {
             hooks::UNKNOWN
         };
-        lock(&self.intake)
-            .counters
-            .refused(name, "too large", now());
+        lock(&self.intake).counters.refused(name, why, now());
     }
 
     /// Is there a hook of this id? Asked before a request's body is read: only a hook that is there takes a hook's

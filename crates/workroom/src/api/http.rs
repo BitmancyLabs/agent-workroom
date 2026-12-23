@@ -51,10 +51,16 @@ pub(super) fn read_request(
     read_request_for(stream, &mut hook, most).map_err(|(status, why)| (status, why, hook))
 }
 
+/// The answer to a POST that does not say how long its body is: what to send.
+pub(super) const NO_LENGTH: &str =
+    "a POST says how long its body is: send Content-Length (0 for no body), and no \
+     Transfer-Encoding. With curl, add -d '{}' to a POST with no body";
+
 /// `most` says, from the path and the head, how long a body this request may have ([`MAX_BODY`] at most).
+/// `refused_hook` is set to the hook's id when a request to one is refused from its head for its body.
 fn read_request_for(
     stream: &mut Conn,
-    too_large_for: &mut Option<String>,
+    refused_hook: &mut Option<String>,
     most: &dyn Fn(&str, &HashMap<String, String>) -> usize,
 ) -> Result<Request, (u16, &'static str)> {
     let mut data = Vec::new();
@@ -91,16 +97,24 @@ fn read_request_for(
             headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
         }
     }
+    let path_of = target.split_once('?').map_or(target, |(path, _)| path);
+    // Before anything else looks at it. A body sent in pieces is never read as empty, nor by a length named beside it:
+    // the two could disagree on where the request ends.
+    if method == "POST"
+        && (headers.contains_key("transfer-encoding") || !headers.contains_key("content-length"))
+    {
+        *refused_hook = hook_of(path_of).map(str::to_string);
+        return Err((411, NO_LENGTH));
+    }
     let length: usize = match headers.get("content-length") {
         Some(text) => text
             .parse()
             .map_err(|_| (400, "content-length is not a number"))?,
         None => 0,
     };
-    let path_of = target.split_once('?').map_or(target, |(path, _)| path);
     let limit = most(path_of, &headers).min(MAX_BODY);
     if let Some(id) = hook_of(path_of).filter(|_| length > limit) {
-        *too_large_for = Some(id.to_string());
+        *refused_hook = Some(id.to_string());
         // What it sends is read and dropped, up to what any request may hold and for BODY_SECS in all, so that the
         // sender reads the answer and not a connection that closed on it. Nothing of it is kept.
         let dropping = Instant::now();
@@ -152,6 +166,22 @@ fn read_request_for(
     })
 }
 
+/// Close a connection whose request was answered without its body being read. A connection closed with bytes unread is
+/// reset, and its sender may then lose the answer: so the answer is ended first, and what still comes is read and
+/// dropped, never as a request, until the sender closes, up to what any request may hold and for BODY_SECS in all.
+pub(super) fn close_unread(stream: &mut Conn) {
+    stream.end_writing();
+    let started = Instant::now();
+    let mut left = MAX_BODY;
+    let mut buf = [0u8; 4096];
+    while left > 0 && wait_at_most(stream, started, BODY_SECS) {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => left = left.saturating_sub(n),
+        }
+    }
+}
+
 /// How long a request's head may take to arrive, from the connection, and its body at least, from the head.
 pub(super) const HEAD_SECS: u64 = 10;
 pub(super) const BODY_SECS: u64 = 10;
@@ -185,6 +215,7 @@ fn reason(status: u16) -> &'static str {
         405 => "Method Not Allowed",
         408 => "Request Timeout",
         409 => "Conflict",
+        411 => "Length Required",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
         429 => "Too Many Requests",
