@@ -51,8 +51,9 @@ pub(super) fn database_ready(home: &Path, at: &At) -> Result<(), String> {
     loop {
         let mut begun = false;
         let opened = database::open_saying(home, || {
-            begun = true;
-            println!("Workroom has to change its database for this version, and copies it first. This can take a while.");
+            if !std::mem::replace(&mut begun, true) {
+                println!("Workroom has to change its database for this version, and copies it first. This can take a while.");
+            }
             say(&mut answering, at, BUSY);
         });
         let trouble = match opened {

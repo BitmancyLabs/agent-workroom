@@ -45,7 +45,7 @@ impl Engine {
     fn team_work(&self, room: &Value) -> R<(PathBuf, String)> {
         let project = self.row("projects", self.chats_project()?)?;
         Ok((
-            PathBuf::from(project["path"].as_str().unwrap_or("")),
+            PathBuf::from(project.folder()),
             room["head"].as_str().unwrap_or("").to_string(),
         ))
     }
@@ -267,8 +267,8 @@ impl Engine {
         // The lock Finish holds: no other work goes into the folder meanwhile.
         let _one_at_a_time = self.starting.any();
         self.save_kept(&project, &format!("files from {from} were put in"))?;
-        let folder = Path::new(project["path"].as_str().unwrap_or(""));
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let folder = Path::new(project.folder());
+        let base = project.base_branch();
         match worktree::put_files(
             folder,
             base,
@@ -305,7 +305,7 @@ impl Engine {
         if !kept::is_kept(&project) {
             return Err(no(409, "this project is no plain folder"));
         }
-        let folder = Path::new(project["path"].as_str().unwrap_or(""));
+        let folder = Path::new(project.folder());
         let _one_at_a_time = self.starting.any();
         self.save_kept(&project, "files from a chat were taken out again")?;
         let commit = body["commit"].as_str().unwrap_or("");

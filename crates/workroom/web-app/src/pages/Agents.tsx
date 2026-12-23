@@ -37,6 +37,8 @@ import { againAgents, agentsPath, checkAgain, useAccounts, useAgentPrograms, use
 import { go, place } from "../lib/route";
 import { toast } from "../lib/toast";
 import { newTask } from "../lib/newTask";
+import { shortLine, useTrackRecords, type Short, type Who } from "../lib/trackRecord";
+import { AgentRecord, OtherWork } from "./AgentRecord";
 import { Page } from "./Page";
 
 type Agent = NamedAgent;
@@ -76,6 +78,7 @@ const again = (org: string) => {
   const mine = againAgents(org);
   void queryClient.invalidateQueries({ queryKey: ["orgs"] });
   void queryClient.invalidateQueries({ queryKey: ["mcp"] });
+  void queryClient.invalidateQueries({ queryKey: ["track-record", org] });
   return mine;
 };
 
@@ -106,8 +109,8 @@ function projectOf(st: any, org: string): number | undefined {
 }
 const noProject = (org: string, orgName: string) => org === "default" ? "Add a project first" : `Put a project in ${orgName} first`;
 
-function AgentCard({ a, kinds, accounts, selected, canStart, project, onOpen, delay }: {
-  a: Agent; kinds: any[]; accounts: any[] | undefined; selected: boolean; canStart: string | null; project: number | undefined; onOpen: () => void; delay: number;
+function AgentCard({ a, record, kinds, accounts, selected, canStart, project, onOpen, delay }: {
+  a: Agent; record: Short | undefined; kinds: any[]; accounts: any[] | undefined; selected: boolean; canStart: string | null; project: number | undefined; onOpen: () => void; delay: number;
 }) {
   if (!a.ok) {
     return (
@@ -137,6 +140,7 @@ function AgentCard({ a, kinds, accounts, selected, canStart, project, onOpen, de
           </span>
           <span className="block truncate text-xs text-muted-foreground">{a.about || "No line yet on what it is for"}</span>
           <span className="block truncate font-mono text-[11px] text-muted-foreground">{runsOn}</span>
+          {shortLine(record) ? <span className="ag-line block text-xs">{shortLine(record)}</span> : null}
         </span>
       </button>
       <div className="flex flex-none flex-col items-end gap-1.5">
@@ -294,6 +298,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
             <p className="mt-1 break-all font-mono text-xs">{start.file}</p>
           </div>
         )}
+        <AgentRecord org={org} who={{ agent: start.id }} kindName={(k) => kindName(k, kinds)} />
         <div className="flex justify-end">
           <RemoveButton org={org} id={start.id} name={start.id} confirm={confirm} onGone={close} />
         </div>
@@ -368,6 +373,8 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
           </Button>
         ) : null}
       </PanelHead>
+
+      {start ? <AgentRecord org={org} who={{ agent: start.id }} kindName={(k) => kindName(k, kinds)} /> : null}
 
       <Section id="ag-who" title="Who it is" icon={Bot} hint="What you call it and what it is for: how you pick it for a task, and how its turns are named in the record.">
         <Row label="Name" htmlFor="ag-name">
@@ -505,7 +512,7 @@ function PanelHead({ name, sub, onClose, ready, broken, children }: { name: stri
 function RemoveButton({ org, id, name, confirm, onGone }: { org: string; id: string; name: string; confirm: ReturnType<typeof useConfirm>[1]; onGone: () => void }) {
   const remove = async () => {
     const yes = await confirm({ name: "agent-remove", danger: true, yes: "Remove it", no: "Keep it", title: `Remove ${name}?`,
-      body: "Its file is deleted; the record keeps what it said. Tasks already started as it keep its name and instructions as they were." });
+      body: "Its file is deleted; the record keeps what it said. Tasks already started as it keep its name and instructions as they were, and its track record stays on this page." });
     if (!yes) return;
     const base = agentsPath(org);
     if (await act(() => api("POST", `${base}/${id}/remove`), `Removed ${name}.`)) { void again(org); onGone(); }
@@ -580,7 +587,7 @@ function Programs() {
 export default function AgentsPage() {
   // The agent open in the panel is the address's (#agents/ORG/ID), so a link opens it and a reload keeps it. A new
   // one, not yet a file, has no address of its own.
-  const { org, orgs, rest, placeHere } = useOrgPlace("agents");
+  const { org, orgs, rest, query, placeHere } = useOrgPlace("agents");
   const orgRow = orgs.find((o) => o.id === org);
   const orgName = orgRow?.name ?? (org === "default" ? "Default" : org);
   const q = useOrgAgents(org, { refetchOnMount: "always" });
@@ -599,18 +606,46 @@ export default function AgentsPage() {
   const kinds: any[] = q.data?.kinds ?? [];
   const choices: Choices = { modes: q.data?.modes ?? [], messages: q.data?.messages ?? [], efforts: q.data?.efforts ?? [] };
   const shown = open === null ? null : open === "" ? null : agents.find((a) => a.id === open) ?? null;
-  const panelOpen = open !== null && (open === "" || !!shown);
-  const show = (id: string | null) => { logAction("agent.open", { id }); setOpen(id); setN((x) => x + 1); };
+  // Or the record of work no agent of the list did: a login's, a removed agent's, or that of older turns
+  // (#agents/ORG?login=ID, ?agent=ID&life=N, ?unknown=1).
+  const records = useTrackRecords(org).data;
+  const work: Who | null = open !== null ? null : query.login ? { login: query.login }
+    : query.agent ? { agent: query.agent, ...(query.life ? { life: query.life } : {}) } : query.unknown ? { unknown: "1" } : null;
+  const toTop = useRef(true);
+  const showWork = (who: Who) => { logAction("agent.work", who); toTop.current = true; setMaking(false); placeHere(org, place("agents", [org], who)); };
+  const panelOpen = work !== null || (open !== null && (open === "" || !!shown));
+  const show = (id: string | null) => { logAction("agent.open", { id }); toTop.current = true; setOpen(id); setN((x) => x + 1); };
+  // The panel starts again from the file as it is now.
+  const saved = (id: string) => { toTop.current = false; setOpen(id); setN((x) => x + 1); };
+  const workName = !work ? "" : "unknown" in work ? "Agent not known"
+    : "login" in work ? records?.logins.find((l) => l.login === work.login)?.name ?? work.login
+      : records?.agents.find((a) => a.agent === work.agent && String(a.life) === work.life)?.name ?? work.agent;
   const project = projectOf(st, org);
   const canStart = project === undefined ? noProject(org, orgName) : null;
   // A new agent's draft is of the organization it was opened in: another one picked in the side column closes it.
-  // One left half written in it is open again, unless the address names another agent.
-  useEffect(() => setMaking(!rest[0] && unsaved.has(placeOf(org, ""))), [org]); // eslint-disable-line react-hooks/exhaustive-deps
+  // One left half written in it is open again, unless the address names another agent or a record.
+  useEffect(() => setMaking(!rest[0] && !work && unsaved.has(placeOf(org, ""))), [org]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What was opened from a card far down the lists begins above or below what is on screen: bring its top there, once,
+  // when the person opens it (or its address does). An agent saved is open already, and the person is where they saved.
+  const opened = work ? JSON.stringify(work) : panelOpen ? `${open}/${n}` : "";
+  useEffect(() => {
+    const el = opened && !isMobile ? document.getElementById("ag-panel") : null;
+    if (!el || !toTop.current) return;
+    toTop.current = false;
+    const top = el.getBoundingClientRect().top;
+    if (top < 0 || top > window.innerHeight - 200) el.scrollIntoView({ block: "start" });
+  }, [opened, isMobile]);
 
-  const panel = panelOpen ? (
+  const panel = work ? (
+    <div key={JSON.stringify(work)} className="flex flex-col gap-5">
+      <PanelHead name={workName} onClose={() => setOpen(null)}
+        sub={"unknown" in work ? "Older turns of tasks that several agents may have worked on: nothing stored says which one." : "login" in work ? "Tasks started without picking an agent, run as this login" : "This agent is no longer here. Its numbers stay, apart from any newer agent of the same name."} />
+      <AgentRecord org={org} who={work} kindName={(k) => kindName(k, kinds)} />
+    </div>
+  ) : panelOpen ? (
     // Keyed by the organization too: two organizations can each have an agent of the same id, and the panel's draft
     // of one must never be saved into the other.
-    <AgentPanel key={`${org}/${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} choices={choices} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={(id) => show(id)} />
+    <AgentPanel key={`${org}/${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} choices={choices} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={saved} />
   ) : null;
 
   return (
@@ -618,7 +653,7 @@ export default function AgentsPage() {
       purpose={<>The agents of <span className="font-semibold text-foreground">{orgName}</span>. Each one is a program with its account, model, tools and standing instructions chosen once, and a name. Your rules still decide what any of them may do.</>}
       actions={<Button id="ag-new" className="wb-glow wb-press h-9 rounded-full px-4" onClick={() => show("")}><Plus />New agent</Button>}>
       <OtherOrgs id="ag-elsewhere" org={org} orgs={orgs} count={(o) => o.agents.length} />
-      <div className={cn("grid items-start gap-5", panelOpen && !isMobile && "@min-[48rem]/main:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]")}>
+      <div className={cn("grid items-start gap-5", panelOpen && !isMobile && "@min-[48rem]/main:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)] @min-[48rem]/main:grid-rows-[auto_1fr]")}>
         <div id="named-agents" className="flex min-w-0 flex-col gap-3">
           {q.isError ? <div className="rounded-2xl border bg-card"><ErrorState name="agents" title="The agents didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>
             : !q.data ? <div className="rounded-2xl border bg-card"><LoadingRows rows={3} label="Reading the agents" /></div>
@@ -631,18 +666,22 @@ export default function AgentsPage() {
             ) : (
               <div className={cn("grid gap-3", !(panelOpen && !isMobile) && "grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]")}>
                 {agents.map((a, i) => (
-                  <AgentCard key={a.id} a={a} kinds={kinds} accounts={accounts} selected={open === a.id} canStart={canStart} project={project} delay={Math.min(i, 8) * 30} onOpen={() => show(a.id)} />
+                  <AgentCard key={a.id} a={a} record={records?.agents.find((r) => r.current && r.agent === a.id)} kinds={kinds} accounts={accounts} selected={open === a.id} canStart={canStart} project={project} delay={Math.min(i, 8) * 30} onOpen={() => show(a.id)} />
                 ))}
               </div>
             )}
         </div>
-        {panel && !isMobile ? <div id="ag-panel" className="wb-enter min-w-0 rounded-2xl border bg-card p-5 wb-lift">{panel}</div> : null}
+        {/* In one column what is open comes right after the agents; beside them, it is as tall as both lists. */}
+        {panel && !isMobile ? <div id="ag-panel" className="wb-enter min-w-0 scroll-mt-4 rounded-2xl border bg-card p-5 wb-lift @min-[48rem]/main:col-start-2 @min-[48rem]/main:row-span-2 @min-[48rem]/main:row-start-1">{panel}</div> : null}
+        <div className="flex min-w-0 flex-col gap-3 empty:hidden">
+          <OtherWork org={org} open={work} onOpen={showWork} alone={!(panelOpen && !isMobile)} />
+        </div>
       </div>
       {isMobile ? (
-        <Sheet open={panelOpen} onOpenChange={(o: boolean) => { if (!o) { unsaved.delete(placeOf(org, open ?? "")); setOpen(null); } }}>
+        <Sheet open={panelOpen} onOpenChange={(o: boolean) => { if (!o) { if (!work) unsaved.delete(placeOf(org, open ?? "")); setOpen(null); } }}>
           <SheetContent side="right" className="kit w-full overflow-y-auto p-4 pt-12 data-[side=right]:w-full data-[side=right]:sm:max-w-none">
-            <SheetTitle className="sr-only">{shown?.name ?? "New agent"}</SheetTitle>
-            <SheetDescription className="sr-only">Who it is, how it thinks, what it can use, and how it works on its own.</SheetDescription>
+            <SheetTitle className="sr-only">{work ? workName : shown?.name ?? "New agent"}</SheetTitle>
+            <SheetDescription className="sr-only">{work ? "How the work went." : "How it has done, who it is, how it thinks, what it can use, and how it works on its own."}</SheetDescription>
             <div id="ag-panel">{panel}</div>
           </SheetContent>
         </Sheet>

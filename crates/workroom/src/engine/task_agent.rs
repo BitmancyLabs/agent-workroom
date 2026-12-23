@@ -152,7 +152,7 @@ impl Engine {
         let project = self.project(task.project_id)?;
         let kind = task.kind.as_str();
         let mut agent = self
-            .agent_of_kind(project.path.as_str(), kind)
+            .agent_of_kind(project.folder(), kind)
             .ok_or_else(|| no(409, self.turned_off_words(kind)))?;
         // The task's organization may hold its rules stricter than the settings, never looser.
         let org = if task.org.is_empty() {
@@ -170,10 +170,7 @@ impl Engine {
     pub(crate) fn agent_off(&self, task_id: i64) -> Option<Value> {
         let task = self.task(task_id).ok()?;
         let project = self.project(task.project_id).ok()?;
-        if self
-            .agent_of_kind(project.path.as_str(), &task.kind)
-            .is_some()
-        {
+        if self.agent_of_kind(project.folder(), &task.kind).is_some() {
             return None;
         }
         let mut off = self.agent_turned_off(&task.kind);

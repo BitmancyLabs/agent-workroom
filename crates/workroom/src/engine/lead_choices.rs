@@ -126,7 +126,7 @@ impl Engine {
     /// The named agents, workflows and goals a task of the project may be given, a line each, for `project_status`.
     pub(super) fn lead_choices(&self, project: &Value) -> String {
         let org = self.org_of_project(project);
-        let dir = project["path"].as_str().unwrap_or("");
+        let dir = project.folder();
         let list = |view: R<Value>, key: &str| -> Vec<Value> {
             view.ok()
                 .and_then(|v| v[key].as_array().cloned())
@@ -214,7 +214,7 @@ impl Engine {
     /// Only what was chosen is in it.
     pub(super) fn lead_chosen(&self, project: &Value, args: &Value) -> R<Value> {
         let org = self.org_of_project(project);
-        let dir = project["path"].as_str().unwrap_or("");
+        let dir = project.folder();
         let text = |k: &str| Some(args[k].as_str()?.trim()).filter(|s| !s.is_empty());
         let mut chosen = json!({});
         if let Some(id) = text("agent") {

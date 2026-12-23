@@ -111,7 +111,7 @@ impl Engine {
             return Ok((wt.to_path_buf(), worktree::head(wt).unwrap_or_default()));
         }
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let repo = PathBuf::from(project.folder());
         let branch = task["branch"].as_str().unwrap_or("");
         let head = if !branch.is_empty() && worktree::branch_exists(&repo, branch) {
             worktree::head_of(&repo, branch).unwrap_or_default()

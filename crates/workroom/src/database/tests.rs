@@ -203,10 +203,47 @@ fn without_a_copy_or_with_a_failed_change_nothing_is_changed() {
         },
         |_| json!({}),
     );
-    assert!(
-        matches!(meanwhile.unwrap_err(), Trouble::Other(why) if why.contains("another program changed"))
-    );
+    assert_eq!(meanwhile.unwrap_err(), Trouble::Meanwhile);
+    assert!(words(&Trouble::Meanwhile).contains("is another Workroom running"));
     assert_eq!(db::version(&raw(&home)).unwrap(), 0);
+}
+
+#[test]
+fn a_write_while_the_copy_is_made_has_it_made_again_and_a_program_that_never_stops_is_told() {
+    let t = TestDir::new("wr-database", "meanwhile");
+    let home = data(&t);
+    older(&home);
+    let renamed = |n: i32| {
+        raw(&home)
+            .execute("UPDATE tasks SET title = 'write ' || ?1", [n])
+            .unwrap()
+    };
+    // Always written to: it is left as it is, and no copy of it stays.
+    let mut tries = 0;
+    let never = open_saying(&home, || {
+        tries += 1;
+        renamed(tries);
+    });
+    assert_eq!((never.unwrap_err(), tries), (Trouble::Meanwhile, 5));
+    assert_eq!(db::version(&raw(&home)).unwrap(), 0);
+    assert!(copies::list(&home).is_empty());
+    // Written to twice, as `workroom database put-back` does after it let go: the third copy holds both.
+    let mut tries = 0;
+    let conn = open_saying(&home, || {
+        tries += 1;
+        if tries < 3 {
+            renamed(10 + tries);
+        }
+    })
+    .unwrap();
+    assert_eq!((db::version(&conn).unwrap(), tries), (db::VERSION, 3));
+    let kept = copies::list(&home);
+    assert_eq!(kept.len(), 1, "one copy, of what was changed");
+    let title: String = Connection::open(copies::folder(&home).join(&kept[0].name))
+        .unwrap()
+        .query_row("SELECT title FROM tasks LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(title, "write 12");
 }
 
 #[test]

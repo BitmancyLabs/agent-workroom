@@ -180,7 +180,7 @@ impl Engine {
         let (project_kind, project_model, project_effort) =
             Self::new_task_defaults(&project, asked.body, named.is_some());
         let choices = choices_of(asked, named.as_ref(), project_model, project_effort)?;
-        let dir = project["path"].as_str().unwrap_or("");
+        let dir = project.folder();
         let (kind, agent) = self.who_runs(asked, dir, &project_kind, named.as_ref())?;
         if choices.mode == "accept-edits" && agent.rules.edits == agent::rules::Answer::Deny {
             return Err(no(
@@ -406,17 +406,22 @@ impl Engine {
             .unwrap_or_default();
         // What its agent may do with messages between agents: the named agent's word. None: both.
         let agent_messages = new.named.as_ref().map_or("", |a| a.messages.as_str());
+        let agent_file = new
+            .named
+            .as_ref()
+            .map(|a| self.agent_file_now(&org.id, a))
+            .unwrap_or_default();
         self.db(|c| {
             let tx = db::write_tx(c)?;
             let id = db::insert(
                 &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
                 params![new.project_id, new.title, new.prompt, choices.model, choices.effort, choices.mode, new.kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.map_or(0, |m| m.parent),
                     made.map_or("", |m| m.source), agent_tools, agent_messages, goal.id, goal.name, goal.notes,
-                    who_runs::program_of(&new.agent)],
+                    who_runs::program_of(&new.agent), agent_file],
             )?;
             if new.attached.attached() {
                 let stored = new.attached.stored().to_string();

@@ -11,7 +11,7 @@
 //! backup takes them along.
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use serde_json::json;
@@ -22,10 +22,27 @@ pub mod cli;
 pub mod copies;
 mod put_back;
 
+/// How often a database is copied again because another program wrote to it meanwhile, before that is told. A command
+/// writes once or twice (`put-back` its step in the record, just after it let go of the database); another Workroom on the
+/// same data folder never stops.
+const TRIES: usize = 5;
+/// The wait before it is copied again.
+const BETWEEN: Duration = Duration::from_millis(200);
+
 /// Open the database of the data folder `home` for all of Workroom's work, copied and changed first where this program
-/// needs that. `begins` is called when it does and there is room for the copy, before it is made.
-pub fn open_saying(home: &Path, begins: impl FnOnce()) -> Result<Connection, Trouble> {
+/// needs that. `begins` is called when it does and there is room for the copy, before each copy is made.
+pub fn open_saying(home: &Path, mut begins: impl FnMut()) -> Result<Connection, Trouble> {
     let _held = copies::hold(home, false)?;
+    for _ in 1..TRIES {
+        match open_once(home, &mut begins) {
+            Err(Trouble::Meanwhile) => std::thread::sleep(BETWEEN),
+            opened => return opened,
+        }
+    }
+    open_once(home, &mut begins)
+}
+
+fn open_once(home: &Path, begins: &mut impl FnMut()) -> Result<Connection, Trouble> {
     let file = crate::paths::db_file(home);
     let mut made = None;
     // Until the change is about to be made for good.
@@ -44,16 +61,16 @@ pub fn open_saying(home: &Path, begins: impl FnOnce()) -> Result<Connection, Tro
                 }
             }
             let copy = copies::make(conn, home, version, crate::clock::now())?;
-            println!(
-                "Workroom keeps a copy of its database before it changes it: {}",
-                copies::folder(home).join(&copy.name).display()
-            );
             made = Some(copy.name.clone());
             copies::keep_few(home);
             Ok((copy, began))
         },
         |(copy, began)| {
             undone.set(false);
+            println!(
+                "Workroom keeps a copy of its database before it changes it: {}",
+                copies::folder(home).join(&copy.name).display()
+            );
             json!({"copy": copy.name, "folder": copies::folder(home), "bytes": copy.bytes,
                 "milliseconds": began.elapsed().as_millis() as u64, "program": env!("CARGO_PKG_VERSION")})
         },
@@ -92,6 +109,9 @@ pub fn words(trouble: &Trouble) -> String {
             "This version of Workroom has to change its database and keeps a copy of it first, but {why}. Nothing was changed. \
              Make room on the disk that holds Workroom's data folder. Workroom looks again every half minute and then goes on by itself."
         ),
+        Trouble::Meanwhile => words(&Trouble::Other(
+            "another program changed the database while it was copied, so it was left as it is: is another Workroom running on the same data folder?".into(),
+        )),
         Trouble::Other(why) => format!(
             "Workroom could not open its database: {why}. A change of it is made whole or not at all, so none is left half made."
         ),

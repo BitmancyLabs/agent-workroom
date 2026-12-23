@@ -218,13 +218,7 @@ impl Engine {
             })
             .unwrap_or_default();
         let projects = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT id, name, path FROM projects WHERE kind != ?1 ORDER BY id",
-                    params![chats::CHATS],
-                )
-            })
+            .db(|c| project_folder::rows(c, "WHERE kind != ?1 ORDER BY id", params![chats::CHATS]))
             .unwrap_or_default();
         for r in rows.iter_mut() {
             let guess = r["guess"].as_str().unwrap_or("");
@@ -239,12 +233,12 @@ impl Engine {
                     .filter(|p| p["id"] != r["project_id"])
                     .find(|p| {
                         let name = p["name"].as_str().unwrap_or("").to_lowercase();
-                        let base = name_of(p["path"].as_str().unwrap_or("")).to_lowercase();
+                        let base = name_of(p.folder()).to_lowercase();
                         words
                             .iter()
                             .any(|w| !w.is_empty() && (*w == name || *w == base))
                     })
-                    .and_then(|p| p["path"].as_str().map(str::to_string))
+                    .map(|p| p.folder().to_string())
             });
             r["offered"] = json!(offered.unwrap_or_default());
         }
@@ -256,7 +250,7 @@ impl Engine {
     fn shareable(&self, project_id: i64, text: &str) -> R<String> {
         let folder = real_folder(text).map_err(|e| no(400, e))?;
         let project = self.project(project_id)?;
-        let agent = self.agent_for(project.path.as_str());
+        let agent = self.agent_for(project.folder());
         agent.check_bind(&folder, &self.home).map_err(|why| {
             no(
                 400,

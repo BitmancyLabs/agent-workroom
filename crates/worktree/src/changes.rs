@@ -46,6 +46,42 @@ pub(super) fn changed_since(dir: &Path, commit: &str) -> Result<Vec<String>, Str
     )
 }
 
+/// A file that two commits do not have alike.
+pub struct Between {
+    pub path: String,
+    /// Only the first has it. One that was renamed is gone, and there under its new name.
+    pub gone: bool,
+    /// It is a link in either.
+    pub link: bool,
+}
+
+/// The files that differ between two commits. A name that is no text has the sign for that in it.
+pub fn files_between(repo: &Path, from: &str, to: &str) -> Result<Vec<Between>, String> {
+    // Each `:MODE MODE ID ID LETTER`, then its path.
+    let said = names(
+        repo,
+        &[
+            "diff-tree",
+            "-r",
+            "--raw",
+            "--no-renames",
+            "-z",
+            from,
+            to,
+            "--",
+        ],
+    )?;
+    let (each, _) = said.as_chunks::<2>();
+    Ok(each
+        .iter()
+        .map(|[of, path]| Between {
+            path: path.clone(),
+            gone: of.ends_with('D'),
+            link: of.split(' ').take(2).any(|m| m.ends_with("120000")),
+        })
+        .collect())
+}
+
 /// New files git does not track and its ignore rules let in.
 pub(super) fn untracked_files(dir: &Path) -> Result<Vec<String>, String> {
     names(dir, &["ls-files", "--others", "--exclude-standard", "-z"])

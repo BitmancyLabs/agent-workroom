@@ -86,6 +86,30 @@ pub fn list_json(checks: &[Check]) -> Value {
     })
 }
 
+/// The checks as lines for a terminal.
+pub fn render(checks: &[Check]) -> String {
+    let mut text = String::new();
+    // The names in one column, as wide as the longest of them.
+    let width = checks
+        .iter()
+        .map(|c| c.name.len())
+        .max()
+        .unwrap_or(0)
+        .max(14);
+    for c in checks {
+        let word = match c.status {
+            Status::Pass => "ok  ",
+            Status::Warn => "warn",
+            Status::Fail => "FAIL",
+        };
+        text.push_str(&format!("  {word}  {:<width$} {}\n", c.name, c.words));
+        for line in &c.fix {
+            text.push_str(&format!("          {line}\n"));
+        }
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +142,30 @@ mod tests {
         assert_eq!(list["status"], "fail");
         assert_eq!(list["checks"][1]["status"], "fail");
         assert_eq!(list["checks"][2]["status"], "warn");
+    }
+
+    #[test]
+    fn a_failure_is_shown_with_its_fix_and_counted() {
+        let checks = vec![
+            check("git", Status::Pass, "git version 2.43.0", vec![]),
+            check(
+                "socat",
+                Status::Fail,
+                "socat is not installed",
+                vec!["sudo apt-get install socat".into()],
+            ),
+            check("systemd", Status::Warn, "no systemd user session", vec![]),
+        ];
+        assert_eq!(blocking(&checks), 1);
+        let text = render(&checks);
+        assert!(text.contains("FAIL  socat"), "{text}");
+        assert!(
+            text.contains("          sudo apt-get install socat"),
+            "{text}"
+        );
+        assert!(text.contains("warn  systemd"), "{text}");
+        let j = list_json(&checks);
+        assert_eq!(j["ok"], false);
+        assert_eq!(j["checks"][1]["status"], "fail");
     }
 }

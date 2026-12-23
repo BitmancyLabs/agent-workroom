@@ -14,6 +14,7 @@ use agent::kinds::AgentKind;
 use serde_json::{json, Value};
 
 use super::{lock, no, unusable, Engine, R};
+use crate::project_folder::WorksIn;
 use crate::settings::{self, Setting, Settings, PROJECT_KEYS, SECTIONS, SETTINGS};
 
 /// Is the setting one the page does not change ([`Setting::terminal_only`])? The data folder holds the tasks and the
@@ -244,7 +245,7 @@ impl Engine {
         let s = Settings::load().map_err(unusable)?;
         let mut checks = crate::doctor::every(
             &self.cfg.fence_bin,
-            &crate::doctor::Places::system(),
+            &crate::machine_checks::Places::system(),
             &s,
             Some(&self.home),
             None,
@@ -401,7 +402,7 @@ impl Engine {
     /// every project has. All of them are used from the next turn, as every project's are.
     pub fn project_settings_view(&self, project_id: i64) -> R<Value> {
         let project = self.row("projects", project_id)?;
-        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let dir = project.folder().to_string();
         let s = Settings::load().map_err(unusable)?;
         let every = s.resolve(&self.cfg.flags);
         let rows: Vec<Value> = PROJECT_KEYS
@@ -466,7 +467,7 @@ impl Engine {
             _ => {}
         }
         let project = self.project(project_id)?;
-        let dir = project.path.clone();
+        let dir = project.folder().to_string();
         // An empty rule is no rule of its own: the project has the one every project has.
         let value = value.filter(|v| !v.is_empty() || !key.starts_with("rules."));
         if !PROJECT_KEYS.contains(&key) {
@@ -534,7 +535,7 @@ impl Engine {
         if project.is_chats() {
             return Err(no(400, "quick chats are not made by a schedule"));
         }
-        let dir = project.path.clone();
+        let dir = project.folder().to_string();
         let new = word.map(str::trim).filter(|w| !w.is_empty());
         if let Some(w) = new.filter(|w| !crate::workflows::word_ok(w)) {
             return Err(no(

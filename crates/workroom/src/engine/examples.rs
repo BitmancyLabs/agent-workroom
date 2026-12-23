@@ -412,7 +412,7 @@ impl Engine {
             for (path, t) in e.prompts {
                 if !prompts
                     .iter()
-                    .any(|p| p["path"] == json!(path) && p["made"] == json!(true))
+                    .any(|m| m["path"] == json!(path) && m["made"] == json!(true))
                 {
                     continue;
                 }
@@ -462,11 +462,10 @@ impl Engine {
         let now = self.agents();
         let offered = now.every.id == word
             || now.choices.keys().any(|(_, k)| k == word)
-            || self.projects_in(org)?.iter().any(|p| {
-                now.projects
-                    .get(p["path"].as_str().unwrap_or(""))
-                    .is_some_and(|a| a.id == word)
-            });
+            || self
+                .projects_in(org)?
+                .iter()
+                .any(|p| now.projects.get(p.folder()).is_some_and(|a| a.id == word));
         if !offered {
             return Err(no(
                 400,

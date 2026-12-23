@@ -296,6 +296,21 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "orgs", org, "agents", id, "remove"]) => {
             engine.remove_named_agent(org, id)
         }
+        // How agents (and workflows, and their steps) have done: counted from the turns kept (`crate::track`).
+        ("GET", ["api", "track-record"]) => {
+            let get = |k: &str| req.query.get(k).map(String::as_str);
+            engine.track_record(&crate::engine::track::Asked {
+                org: get("org"),
+                by: get("by"),
+                days: get("days"),
+                agent: get("agent"),
+                life: get("life"),
+                login: get("login"),
+                unknown: get("unknown") == Some("1"),
+                workflow: get("workflow"),
+                step: get("step"),
+            })
+        }
         // Goals: files of an organization that group work across its projects (`crate::goals`), and a task's goal.
         ("GET", ["api", "goals"]) => engine.all_goals(),
         ("GET", ["api", "orgs", org, "goals"]) => engine.goals_view(org),
