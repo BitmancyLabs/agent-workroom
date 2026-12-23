@@ -477,6 +477,8 @@ pub struct Agents {
     pub left_out: Vec<String>,
     /// The organization of each project that is not in the built-in one, by the project's folder.
     pub orgs: BTreeMap<String, String>,
+    /// The workspace of its organization each project names, by the project's folder.
+    pub workspaces: BTreeMap<String, String>,
     /// The workflow each project names for its new tasks, by the project's folder.
     pub workflows: BTreeMap<String, String>,
     /// The budgets of the settings file (`budgets/`).
@@ -586,6 +588,7 @@ impl Agents {
             mcp_every: settings.mcp_every(),
             mcp_names: settings.mcp_names(),
             mcp,
+            workspaces: settings.project_workspaces(),
             workflows: settings.project_workflows(),
             intakes: settings.project_intakes(),
             hooks: settings.hooks(),

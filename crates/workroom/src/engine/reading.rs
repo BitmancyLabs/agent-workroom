@@ -340,6 +340,9 @@ impl Engine {
             .unwrap_or_default();
         project["own_settings"] = json!(own);
         project["org"] = json!(agents.org_of(&dir));
+        if let Some(workspace) = agents.workspaces.get(&dir) {
+            project["workspace"] = json!(workspace);
+        }
         project["allowed"] = allowed_rows(
             granted
                 .iter()

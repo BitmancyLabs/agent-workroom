@@ -58,6 +58,7 @@ mod uid;
 mod usage_cli;
 mod web;
 mod workflows;
+mod workspaces;
 mod yaml;
 
 use std::path::PathBuf;

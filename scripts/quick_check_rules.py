@@ -159,6 +159,7 @@ RULES = [
     (SRC + "tools_bridge.rs", "flow:same_tools"),
     (SRC + "agent_files.rs", "flow:orgs flow:step_options"),
     (SRC + "orgs.rs", "flow:org_edges page:orgs"),
+    (SRC + "workspaces.rs", "unit:workroom flow:orgs"),
     (SRC + "workflows/*", "flow:workflow_edges flow:workflow_actions flow:step_options"),
     (SRC + "yaml.rs", "flow:workflows flow:workflow_examples"),
     (SRC + "cron.rs", "flow:intake"),
