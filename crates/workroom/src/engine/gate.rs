@@ -14,8 +14,8 @@
 //! What is written down: a decided request is answered at once, with an `answer` event and a `permission.rule` entry
 //! in the record (by `workroom`); a request for the person is stored in `permissions`, kept as pending for its answer,
 //! shown with an `ask` event, written as `permission.ask` (by the agent), and noticed. Both protocols go through
-//! [`Engine::gate_permission`], so neither can be decided or recorded differently; so do the web tools Workroom
-//! gives an agent on its own server (`web.rs`), under the names Claude Code's have.
+//! [`Engine::gate_permission`], so neither can be decided or recorded differently; so do the tools of
+//! Workroom's own that act for an agent outside its sandbox (`allowed.rs`), under the names Claude Code's have.
 //!
 //! One difference is the protocols' own and is kept apart: a task in accept-edits mode lets Claude Code's own
 //! `acceptEdits` mode decide its edits in the program (which still asks for a file outside its folder), while an ACP

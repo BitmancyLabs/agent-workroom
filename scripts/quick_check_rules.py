@@ -53,6 +53,8 @@ RULES = [
     (ENGINE + "referred.rs", "flow:past_task page:past-task"),
     (ENGINE + "glance.rs", "page:needs"),
     (ENGINE + "office.rs", "none"),
+    (ENGINE + "office_files.rs", "flow:office_files flow:same_tools"),
+    (ENGINE + "allowed.rs", "flow:office_files flow:same_tools flow:search_stalls"),
     (ENGINE + "git_view.rs", "flow:walk"),
     (ENGINE + "task_facts.rs", "flow:walk flow:model_chat flow:turn_line flow:workflow_actions flow:task_command"),
     (ENGINE + "acting.rs", "flow:workflow_actions flow:messages flow:turn_line"),
@@ -196,6 +198,7 @@ RULES = [
     ("crates/basics/src/*", "flow:walk"),
     ("crates/basics/src/names.rs", "flow:orgs"),
     ("crates/chat-agent/src/*", "flow:model_chat"),
+    ("crates/office/src/*", "unit:office flow:office_files"),
     ("crates/fence/src/*", "flow:walk flow:harder flow:check_fix flow:starts"),
     ("crates/fence/tests/*", "unit:fence"),
     ("crates/proxy/src/*", "flow:walk flow:local_models flow:api_keys flow:same_tools flow:harder"),
@@ -370,14 +373,14 @@ RULES = [
     ("NOTICE", "none"),
     (".gitignore", "none"),
     (".gitattributes", "none"),
-    (".leakgate-line-allow", "none"),
+    (".leakgate-line-allow", "checks:leak_gate_list"),
 ]
 
 # What every file of a kind gets besides. A file that only these match is one nothing is known about.
 WIDE = [
-    ("crates/*.rs", "checks:module_loops checks:project_folder"),
+    ("crates/*.rs", "checks:module_loops checks:project_folder checks:leak_gate_list"),
     ("crates/workroom/src/engine/*.rs", "checks:engine_areas"),
-    ("scripts/*.py", "checks:vendored"),
+    ("scripts/*.py", "checks:vendored checks:leak_gate_list"),
     (APP + "*", "types web-lib.mjs"),
     (APP + "*.ts*", "checks:page_loops"),
 ]
