@@ -8,6 +8,7 @@ import { stepText, sumSteps, type Block, type Item, type Step } from "./conversa
 import { Markdown } from "../lib/Markdown";
 import { act, api, type ApiError } from "../lib/api";
 import { openProjectSettings } from "../lib/openSettings";
+import { OWN_COMMAND } from "../lib/ownWords";
 import { toast } from "../lib/toast";
 import { Said } from "@/components/app/said";
 import { useConfirm, type ConfirmAsk } from "@/components/workbench/confirm";
@@ -339,6 +340,8 @@ function Tried({ b }: { b: Block & { t: "tried" } }) {
 // The project's quick check: what it printed shows while it runs and when it found something, and folds when it found
 // nothing. No tick and no green: it is not the check, and finding nothing is not passing.
 function Quick({ b }: { b: Block & { t: "quick" } }) {
+  // One made from the person's own sentences reads as a note from a colleague: no command, and no number it ended with.
+  const own = b.command === OWN_COMMAND;
   const how = b.state === "waiting" ? "Quick check: it waits until the run before it is done"
     : b.state === "room" ? "Quick check: it waits for room on this machine"
     : b.state === "running" ? "Quick check: looking at what this task has changed…"
@@ -346,12 +349,13 @@ function Quick({ b }: { b: Block & { t: "quick" } }) {
     : b.state === "nothing" ? "Quick check: it found nothing in what it looked at"
     : b.state === "found" ? "Quick check: it found something"
     : b.state === "unsure" ? "Quick check: it is not known whether it looked at everything"
-    : `Quick check: it could not run to its end${b.why ? `: ${plainWhy(b.why).head}` : ""}`;
+    : `Quick check: ${own ? "it did not look" : "it could not run to its end"}${b.why ? `: ${plainWhy(b.why).head}` : ""}`;
   return <details key={b.state} className={`event tried quick${["found", "unsure", "error"].includes(b.state) ? " ask" : ""}`} data-kind="note" data-state={b.state}
     open={!["waiting", "room", "dropped", "nothing"].includes(b.state)}>
     <summary>{`${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
-    {(b.state === "found" || b.state === "unsure") && b.why ? <p className="check-why small">{b.why}</p> : null}
-    <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>
+    {(b.state === "found" || b.state === "unsure") && b.why && !own ? <p className="check-why small">{b.why}</p> : null}
+    {own ? <p className="own-said small whitespace-pre-wrap wrap-anywhere">{b.output}</p>
+      : <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>}
   </details>;
 }
 

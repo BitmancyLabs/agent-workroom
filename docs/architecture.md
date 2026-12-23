@@ -334,6 +334,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from the exit codes
    of its parts alone, never from its words: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
    because of it; the record has each run as `check.quick`.
+   A person who writes no command can ask for one from their own sentences (`engine/own_words.rs`). The agent of an
+   ordinary task writes it into the project's files, and after its turn the program tries it on the task's commit, in the
+   same sandbox with the same folders (`check.shown`): on an example the check must let through and a made-up mistake it
+   must catch. It is tried only when the file that reads yours and reports, `quick-check/look.py`, is byte for byte the
+   program's own. That keeps an agent's mistakes from looking like a check that works. It is no proof against an agent
+   that means to deceive: the rules beside it are the agent's code, run in the same Python, and could print a result of
+   their own, so you review them as other work. Only you can say yes (`project.own_words_yes`), to the git tree that was
+   tried, and the project's quick check is set only once a commit of the project holds that tree. Each time an agent asks
+   for the check, its files in the sandbox's copy of the work must be that tree, byte for byte but for the line ends git
+   writes itself (CR LF for LF), with no file more, or nothing runs, and the agent and you are told why; rules that changed since are tried and shown to you again (`flow_own_words.py`).
    A project can have a build made ready for its new tasks (`engine/ready.rs`, [ready-build.md](ready-build.md)). The
    program runs a command of yours on the files of the base branch's newest commit, in the check's sandbox with nothing
    more shown to it, and keeps what it built in a folder of its own that no sandbox shows. It never takes anything from a
@@ -359,9 +369,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the check's failure, kept, shown and sent back as a local one is; a run the code cannot have caused to end so
    (cancelled, waiting for approval, not started, out of time) is an error, for you. Your CI must run on pushes to
    `workroom-check/*`; when no check starts within 4 minutes, the check could not run.
-   What else a check may use is yours to turn on, for each project: sandboxes of its own (bubblewrap's
-   `--disable-userns` is left out of the check's sandbox, which has no relay to the network; of the agents, Claude Code
-   alone is started without it, for the sandbox it puts each command in:
+   What else a check may use is yours to turn on, for each project: sandboxes of its own (the calls
+   that takes are open in the check's sandbox, which has no relay to the network; of the agents, they are open to Claude
+   Code alone, for the sandbox it puts each command in:
    [below](#claude-codes-sandbox-inside-workrooms)), and this machine's Playwright browsers, read-only, with
    `/etc/fonts`. A check with either may run 4096 processes, use 8 GiB and run 45 minutes; a plain one 512, 4 GiB and 15 minutes. With the browsers on, the
    agent's own sandbox gets them as well (`check_fix::BrowserParts`: the folder in `PLAYWRIGHT_BROWSERS_PATH`, links
@@ -546,6 +556,46 @@ the database and the record at the bottom to backups at the top, and an area may
 `tests/checks/test_engine_areas.py` holds the areas and the calls that go up still, a list that only gets shorter: it
 refuses a new one, and a new file of the engine that has no area.
 
+### The system calls a sandbox may make
+
+A sandbox hides files, programs and the network. The kernel it still shares with your whole computer, and a fault in a
+rarely used part of the kernel could let a program out. So every sandbox Workroom starts (an agent's, a check's, a
+setup's, a workflow command's) has a list of the system calls it may make, which the kernel asks at each call (seccomp;
+`fence/src/seccomp.rs`). The base is Docker's default list: `moby/profiles`, release `seccomp/v0.3.0` of 2 November 2026
+(commit `4b8214f`). bubblewrap takes the finished filter (`--seccomp`) and puts it on as its last step before the
+program. **No sandbox starts without it**: a computer that is neither x86-64 nor arm64, a bubblewrap that cannot take it
+and a kernel that does not apply it each end the start with an error.
+
+What is refused, in every sandbox:
+
+| What | What a person may notice |
+|---|---|
+| `perf_event_open` | Profilers that read the kernel's counters (`perf`, `rr`) do not work |
+| `io_uring` | Programs that use it for speed go on the normal way; a test of `io_uring` itself fails |
+| Choosing memory by processor (`mbind`, `set_mempolicy`, `get_mempolicy`, `move_pages`) | `numactl` does not work; a library may print a warning and go on |
+| The kernel's key store (`keyctl`, `add_key`, `request_key`) | `keyctl` does not work |
+| New namespaces, mounts, `chroot` | A program cannot make a sandbox or a container, with the two exceptions [below](#claude-codes-sandbox-inside-workrooms) |
+| Rare ones: `bpf`, `userfaultfd`, `kcmp`, `fanotify_init`, `pidfd_getfd`, `process_madvise`, loading kernel modules, sockets of kinds such as `AF_ALG` and `AF_VSOCK` | Hardly anything |
+| 32-bit programs, x32 on x86-64 included | See below |
+
+A refused call answers "Operation not permitted" (`EPERM`), as in Docker, so a program can go on another way. `clone3`,
+and a call newer than the list, answer "Function not implemented" (`ENOSYS`), as they do under Docker, and the C library
+falls back.
+
+**32-bit programs do not run.** Each kind of program calls the kernel by its own table of numbers, and a list for the
+64-bit table says nothing about another. Docker lets 32-bit programs run by lists of their own; Workroom does not. Such a
+program is ended at its first call: a shell says "Bad system call" and gives 159 (128 and signal 31), and Workroom says
+in a check's result that the sandbox runs no 32-bit programs. Building one (`gcc -m32`) works; running it does not. Run
+it outside the sandbox, or build it for 64 bits.
+
+One thing is open here that Docker refuses: a program may switch off the randomising of its own memory addresses
+(`personality`), which `gdb`, `setarch -R` and ThreadSanitizer do. Debuggers work on programs in the same sandbox, from
+Linux 4.8 on, as in Docker.
+
+What the list does not do: it goes by a call's number and its plain arguments, never by what a pointer leads to, and a
+fault in a call that every program needs is still there to be used.
+`crates/fence/tests/system_calls.rs` holds all of this with real sandboxes, each refusal beside the same try outside one.
+
 ### Claude Code's sandbox inside Workroom's
 
 Workroom starts every agent program in a sandbox. Claude Code then puts each command it runs in a second, smaller one
@@ -553,19 +603,22 @@ inside that (its wall switches this on: `agent/src/wall.rs`). To make a sandbox 
 way to give a program its own view of files, processes and network.
 
 Since version 0.8.0 bubblewrap has a switch, `--disable-userns`, that stops everything in a sandbox from making
-namespaces. Workroom uses it wherever it is there. With it Claude Code's second sandbox could not start, so none of its
-commands ran. **So Claude Code's sandbox, and no other agent's, is started without the switch** (`claude_commands` in
-`fence/src/bwrap.rs`). The fence refuses this unless the wall's settings are shown in the same sandbox, and still refuses
-a project's check that may make sandboxes any way to the network. Nothing else about the sandbox differs: a user namespace
+namespaces. Workroom uses it wherever it is there, and the list of system calls refuses them with every bubblewrap, an
+older one too. With either of them Claude Code's second sandbox could not start, and none of its commands would run.
+**So Claude Code's sandbox, and no other agent's, is started without the switch and with the calls a sandbox is made
+with open** (`claude_commands` in `fence/src/bwrap.rs`): `clone` and `unshare` for namespaces, `mount`, `umount2` and
+`pivot_root`. The rest of the list holds there as everywhere, and in the second sandbox too. The fence refuses this unless the wall's settings are shown in the same sandbox, and still refuses
+a project's check that may make sandboxes any way to the network. Such a check has the same calls open, and `chroot`,
+`setns` and `sethostname`, which other sandboxes than Claude Code's use (a browser's own changes its root folder). Nothing else about the sandbox differs: a user namespace
 of its own is required for it (`--unshare-user`) as for every other agent's.
 
-What this gives up, on a bubblewrap with the switch:
+What this gives up:
 
 - **The Claude Code program itself** can make namespaces. In one it has the rights of an administrator over that
   namespace alone: it can arrange its own view of the files it was already shown, for itself and for what it starts there,
   and make empty networks that lead nowhere. It is shown no more of this machine and reaches no more of the network than
   before, and what is read-only stays so. The real loss is that more of the kernel's code can be reached, where a fault
-  could be used to break out of the sandbox. The switch was a second lock against that, and for this program it is off.
+  could be used to break out of the sandbox: the code for namespaces and mounts, and what an administrator of one may use.
 - **Its file tools** (Read, Write, Edit) can do nothing new. They are part of the program, and the wall's rules and hook
   hold them as before.
 - **The helpers Claude Code starts by itself**, such as `git` to learn the state of the work copy, a program that searches
@@ -573,11 +626,13 @@ What this gives up, on a bubblewrap with the switch:
   namespaces, and reach the proxy's socket and ports. Claude Code decides which it starts, not the model; but a helper
   that is led by a file in the work copy to start another program gives that program the same. The settings of the git
   view Workroom shows name no program for `git` to start.
-- **A tool program in its sandbox** (an MCP server that is a program) can do what the program can: it is started by it,
-  outside the sandbox that commands get. It can also start other programs with a view of its own, in which other settings
-  lie where the wall's are. The wall holds the Claude Code that Workroom started, not one such a tool starts for itself.
-  That was so before in another way: a tool program was never held by the wall, and could always read what its sandbox
-  shows, the sign-in too.
+
+**A tool program in its sandbox** (an MCP server that is a program, `[mcp.ID]` in the settings) does not get the opening.
+Claude Code starts it outside the sandbox that commands get, so Workroom writes the command that starts it as
+`workroom tool-start -- PROGRAM` (`agent/src/mcp.rs`): that holds itself to the list with no opening and then becomes the
+tool, so the tool and all it starts can make no namespace and mount nothing, like another agent's tools. A tool that
+cannot be held so is not started. It is still not held by the wall: it can read what its sandbox shows, the sign-in too,
+and reach the proxy.
 
 What Claude Code's commands still cannot do, because the second sandbox holds them: reach any network, the proxy's socket
 or its ports; write outside the task's copy and a temporary folder; make a namespace or a sandbox of their own (the
@@ -585,19 +640,17 @@ wall's setting `allowNestedUserNamespaces` is off). This rests on Claude Code's 
 someone replaced the wall's settings with their own (`agent.extra_ro` at `/etc/claude-code`), it rests on theirs, and the
 sandbox's description in the task and the record promises none of it.
 
-**On a bubblewrap older than 0.8.0 nothing changes.** It has no such switch, so every agent could make namespaces there
-before, and still can; `workroom doctor` warns of it.
+**On a bubblewrap older than 0.8.0** there is no such switch, and the list of system calls is the one lock instead of the
+second.
 
 For the Claude Code program itself there is no way to give up less that keeps the wall as it is. The switch is for a whole
 sandbox: bubblewrap cannot allow namespaces to one program in it and not to another. A limit on their number would still
-allow the first, and one is enough to reach the kernel code that matters. For a tool program there may be one: Workroom
-writes the command that starts it, so it could start it through a small program that first forbids it namespaces, as
-Claude Code's own sandbox does with its commands. That is not built and not tried. The helpers Claude Code starts by
-itself would not go through it.
+allow the first, and one is enough to reach the kernel code that matters. The helpers Claude Code starts by itself are
+its own to start, so Workroom cannot put a starter in front of them.
 
 `crates/fence/tests/claude_commands.rs` holds this with real sandboxes, one in the other: what a command can do and what
 it cannot, and that another agent's sandbox still makes none. On a bubblewrap without the switch it says that it cannot
-tell, and in CI it fails there. The stand-in for Claude Code runs its commands in such a sandbox too, so every flow and
+tell whether the switch is left out, and in CI it fails there. The stand-in for Claude Code runs its commands in such a sandbox too, so every flow and
 page test that runs one needs it to start. `workroom doctor`, `workroom setup` and the page's setup start a sandbox in a
 sandbox when Claude Code is on offer, and say so when it does not start: as a warning where another agent on offer can
 work, and as a failure, which stops setup, where Claude Code is the only one ([first-run.md](first-run.md)). A trial

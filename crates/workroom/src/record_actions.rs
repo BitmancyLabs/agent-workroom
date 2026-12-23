@@ -171,6 +171,18 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("project.quick_check", "set the quick check to {command}"),
     a(
+        "project.own_words",
+        "asked for a quick check made from {count} sentences of their own",
+    ),
+    a(
+        "check.shown",
+        "tried the quick check made from the person's sentences, before they were asked: {state}",
+    ),
+    a(
+        "project.own_words_yes",
+        "said yes to the quick check made from their sentences",
+    ),
+    a(
         "project.ready_build",
         "set the build made ready for new tasks to {command}",
     ),
