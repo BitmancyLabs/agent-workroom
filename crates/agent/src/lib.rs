@@ -11,5 +11,6 @@ pub mod pi;
 pub mod reading;
 pub mod rules;
 pub mod server;
+mod shown;
 pub mod slug;
 pub mod wall;
