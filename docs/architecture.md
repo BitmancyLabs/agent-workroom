@@ -643,8 +643,9 @@ it through, gives the present database a second name beside the copies, and rena
 there is a whole database under the name at every moment. The record is not touched, and what it is checked against (the anchor
 rows) is taken over from the present database unread: an entry that was changed, cut or added before is found after as
 before, and a copy cannot be used to make a changed record look whole. Any error beside a database that can be read refuses
-the whole step. Only where the present database is damaged is there nothing to take over: the check then says of each later entry
-that it is not confirmed, and entries missing at the record's end cannot be noticed any more, which the command says. Going
+the whole step. Where the present database is damaged, those rows are still taken over when they can be read; only when they
+cannot is there nothing to take over: the check then says of each later entry that it is not confirmed, and entries missing at
+the record's end cannot be noticed any more, which the command says. Going
 back gives no agent more than it has now: an "always allow", a shared folder, a task's way of asking or a coordinator's leave
 that the person took back or narrowed since stays so, a coordinator that is off stays off, the command after Finish is the present
 one, turns let through past a budget are taken out, and what was used since still counts. No number

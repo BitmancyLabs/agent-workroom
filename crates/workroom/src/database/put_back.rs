@@ -8,7 +8,7 @@
 //! - **What the record is checked against.** The database holds the hash of every entry of the record (`ledger_index`,
 //!   and `ledger_intent`), apart from the record's own file: an entry that was changed, added or cut shows because the two differ. The
 //!   record goes on, so these rows are taken over as they are in the database that is put aside, every one, unread and
-//!   unjudged. What was wrong with the record before is as wrong after. Where that database cannot be read, there is
+//!   unjudged, also when another part of that database is damaged. What was wrong with the record before is as wrong after. Where they cannot be read, there is
 //!   nothing to take them from: the copy's own stay, and the check then says of every later entry that it is not
 //!   confirmed, which is true. The record's file is not touched, nor the steps that wait to go into it.
 //! - **Permissions and limits.** An "always allow" or a shared folder that the person took back since the copy was made
@@ -80,8 +80,10 @@ pub fn lost(home: &Path, copy: &Copy) -> Option<Lost> {
 pub struct Done {
     /// The database until then, by its name among the copies; none when there was none.
     pub aside: Option<String>,
-    /// The record is checked against what it was checked against before; else why that could not be taken over.
-    pub anchors_lost: Option<String>,
+    /// Why the present database could not be read as a whole; none when it could, and everything was taken over.
+    pub unread: Option<String>,
+    /// The record is checked against what it was checked against before.
+    pub anchors: bool,
     /// The databases put aside earlier that went for this one.
     pub removed: Vec<String>,
 }
@@ -513,6 +515,32 @@ fn take_anchors(conn: &Connection, then: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Can what the record is checked against be read, every row? A database damaged elsewhere still has it.
+fn anchors_read(conn: &Connection) -> bool {
+    [
+        "SELECT count(seq + length(hash)) FROM ledger_index NOT INDEXED",
+        "SELECT count(seq + length(hash) + length(line)) FROM ledger_intent",
+    ]
+    .iter()
+    .all(|sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).is_ok())
+}
+
+/// Take over the anchors alone, into the file made ready without the rest of the present database.
+fn anchors_alone(conn: &Connection, at: &Path) -> Result<(), String> {
+    conn.execute("ATTACH ?1 AS then_", [at.to_string_lossy()])
+        .map_err(err)?;
+    let taken = (|| {
+        conn.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+        take_anchors(conn, "then_")?;
+        conn.execute_batch("COMMIT").map_err(err)
+    })();
+    if taken.is_err() {
+        let _ = conn.execute_batch("ROLLBACK");
+    }
+    conn.execute_batch("DETACH then_").map_err(err)?;
+    taken
+}
+
 /// Make the file `at`, a copy of the copy, ready to be the database. With `present` it takes over what does not go back.
 fn make_ready(
     at: &Path,
@@ -635,33 +663,36 @@ pub fn put_back(home: &Path, copy: &Copy, now: i64) -> Result<Done, String> {
         json!({"copy": copy.name, "made": copy.ts, "version": version, "kept": there.then_some(&aside),
             "record_checked_as_before": anchors})
     };
-    let ready = (|| -> Result<Option<String>, String> {
+    let ready = (|| -> Result<(Option<String>, bool), String> {
         fresh()?;
-        let mut anchors_lost = None;
-        match &present {
-            Some(conn) => {
-                match make_ready(&at, Some(conn), home, now, &detail(true)) {
-                    Ok(()) => {}
-                    Err(why) if damaged(&why) => anchors_lost = Some(why),
-                    // Anything else, such as a full disk, is no reason to go back with less.
-                    Err(why) => return Err(why),
-                }
-            }
-            None if there => anchors_lost = Some("the database cannot be read".into()),
-            None => anchors_lost = Some("there was no database".into()),
-        }
-        if anchors_lost.is_some() {
+        let unread = match &present {
+            Some(conn) => match make_ready(&at, Some(conn), home, now, &detail(true)) {
+                Ok(()) => None,
+                Err(why) if damaged(&why) => Some(why),
+                // Anything else, such as a full disk, is no reason to go back with less.
+                Err(why) => return Err(why),
+            },
+            None if there => Some("the database cannot be read".into()),
+            None => Some("there was no database".into()),
+        };
+        let mut anchors = unread.is_none();
+        if unread.is_some() {
+            let whole = present.as_ref().filter(|c| anchors_read(c));
+            anchors = whole.is_some();
             fresh()?;
-            make_ready(&at, None, home, now, &detail(false))?;
+            make_ready(&at, None, home, now, &detail(anchors))?;
+            if let Some(conn) = whole {
+                anchors_alone(conn, &at)?;
+            }
         }
         if copies::check(&at)? != version {
             return Err("the file made of the copy has another version".into());
         }
         copies::sync(&at)?;
-        Ok(anchors_lost)
+        Ok((unread, anchors))
     })();
-    let anchors_lost = match ready {
-        Ok(lost) => lost,
+    let (unread, anchors) = match ready {
+        Ok(taken) => taken,
         Err(e) => {
             let _ = fs::remove_file(&at);
             return Err(format!("{e}. The database is as it was."));
@@ -686,7 +717,8 @@ pub fn put_back(home: &Path, copy: &Copy, now: i64) -> Result<Done, String> {
     copies::keep_newest(home);
     Ok(Done {
         aside: there.then_some(aside),
-        anchors_lost,
+        unread,
+        anchors,
         removed,
     })
 }
@@ -704,7 +736,9 @@ fn take_place(at: &Path, file: &Path) -> std::io::Result<()> {
                 let _ = fs::remove_file(&near);
             }
             done?;
-            fs::remove_file(at)
+            // The place is taken by now, whatever becomes of this file.
+            let _ = fs::remove_file(at);
+            Ok(())
         }
         other => other,
     }

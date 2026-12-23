@@ -307,7 +307,7 @@ fn a_copy_put_back_brings_the_work_back_and_leaves_the_record_and_the_permission
     let record = std::fs::read(crate::paths::record_file(&home)).unwrap();
 
     let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
-    assert_eq!(done.anchors_lost, None);
+    assert!(done.unread.is_none() && done.anchors);
     let aside = done.aside.unwrap();
     assert_eq!(files(&home), {
         let mut f = vec![copy.name.clone(), aside.clone()];
@@ -465,7 +465,7 @@ fn a_copy_takes_the_place_of_a_damaged_database_and_what_cannot_be_known_is_stri
     std::fs::write(&file, vec![7u8; whole.len()]).unwrap();
     assert_eq!(put_back::lost(&home, &copy), None);
     let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
-    assert!(done.anchors_lost.is_some());
+    assert!(done.unread.is_some() && !done.anchors);
     assert_eq!(
         all(&home, "SELECT * FROM rules").len() + all(&home, "SELECT * FROM project_rules").len(),
         0
@@ -496,7 +496,7 @@ fn a_copy_of_an_old_version_that_lacks_tables_goes_back_too() {
     drop(open(&home).unwrap());
     let copy = copies::list(&home).remove(0);
     let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
-    assert_eq!(done.anchors_lost, None);
+    assert!(done.unread.is_none() && done.anchors);
     let conn = raw(&home);
     assert_eq!(
         db::version(&conn).unwrap(),
@@ -549,7 +549,7 @@ fn a_database_damaged_in_the_records_part_alone_is_said_and_one_that_cannot_be_o
     whole[at..at + 4096].fill(0xff);
     std::fs::write(&file, &whole).unwrap();
     let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
-    assert!(done.anchors_lost.unwrap().contains("malformed"));
+    assert!(done.unread.unwrap().contains("malformed") && !done.anchors);
     assert!(!verified(&home));
     // Something that is no file at all is not taken for a damaged database.
     std::fs::remove_file(&file).unwrap();
@@ -639,7 +639,7 @@ fn a_database_that_cannot_be_written_now_is_not_a_damaged_one() {
     let file = crate::paths::db_file(&home);
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
     let r = put_back::put_back(&home, &copy, 1_800_000_100);
-    assert!(r.map_or(true, |d| d.anchors_lost.is_none()));
+    assert!(r.map_or(true, |d| d.anchors));
 }
 
 #[test]
@@ -711,5 +711,40 @@ fn a_project_and_a_task_the_person_has_no_more_come_back_strict() {
     assert_eq!(
         all(&home, "SELECT mode FROM tasks WHERE id = 1"),
         [json!({"mode": "ask"})]
+    );
+}
+
+#[test]
+fn a_damaged_page_elsewhere_keeps_the_anchors() {
+    let t = TestDir::new("wr-database", "sr-page");
+    let home = data(&t);
+    let copy = went_on(&home);
+    let file = crate::paths::db_file(&home);
+    let page: i64 = raw(&home)
+        .query_row(
+            "SELECT rootpage FROM sqlite_master WHERE name = 'rules'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut whole = bytes(&home);
+    let at = (page as usize - 1) * 4096;
+    whole[at..at + 4096].fill(0xff);
+    std::fs::write(&file, &whole).unwrap();
+    let rec = crate::paths::record_file(&home);
+    let text = std::fs::read_to_string(&rec).unwrap();
+    std::fs::write(&rec, text.lines().next().unwrap().to_string() + "\n").unwrap();
+    assert!(!verified(&home), "the cut is known before");
+    let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert!(done.unread.is_some() && done.anchors);
+    assert!(!verified(&home), "and after");
+    assert_eq!(
+        all(&home, "SELECT * FROM rules").len(),
+        0,
+        "what cannot be known is strict"
+    );
+    assert_eq!(
+        log(&raw(&home)).unwrap()[0].3["record_checked_as_before"],
+        json!(true)
     );
 }

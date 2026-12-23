@@ -168,12 +168,15 @@ fn put(home: &Path, name: &str, yes: bool, named: Option<&str>) -> Result<String
     for name in &done.removed {
         out.push_str(&format!("Removed to keep two: {name}\n"));
     }
-    if let Some(why) = &done.anchors_lost {
+    if let Some(why) = &done.unread {
         out.push_str(&format!(
-            "The database until now could not be read ({why}), so two things could not be taken over from it.\n\
-             What the record is checked against: the record's file was not touched, but `workroom record verify` will say of every entry since the copy was made that it is not confirmed, and if entries at its end are missing, nothing can tell any more.\n\
+            "The database until now could not be read ({why}), so not everything could be taken over from it.\n\
              What you allowed: every \"always allow\" and shared folder is gone, tasks ask before they edit, coordinators are off and the commands after Finish are taken out. Set again what you want.\n"
         ));
+        out.push_str(match done.anchors {
+            true => "What the record is checked against could be taken over: `workroom record verify` finds what it found before.\n",
+            false => "What the record is checked against: the record's file was not touched, but `workroom record verify` will say of every entry since the copy was made that it is not confirmed, and if entries at its end are missing, nothing can tell any more.\n",
+        });
     }
     if let Err(e) = to_record(home) {
         out.push_str(&format!(
