@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "03:55",
+  "kind": "fixed",
+  "title": "The board is up to date when you come back to it",
+  "body": "A task that was made while you were on another page could be missing from the board until something else changed. The board, workflows, triggers, goals and the panel beside a card are now read again when you open them.",
+  "open": "board",
+  "moved": []
+}

@@ -35,7 +35,16 @@ export function listenReread(keys: QueryKey[], match: (e: LiveEvent) => boolean,
   return () => { off(); r.cancel(); };
 }
 
-/** listenReread for as long as the part of the page that calls it is shown (and `on`). */
+/** Reads again what the page has kept of `keys` from before: nothing listened while no part of the page showed it, and
+ *  the page keeps what it read for as long as nobody says it is out of date. What is being read for the first time now is left alone. */
+export const rereadKept = (keys: QueryKey[]) => {
+  for (const queryKey of keys) {
+    void queryClient.invalidateQueries({ queryKey, predicate: (q) => q.state.data !== undefined && q.state.fetchStatus === "idle" });
+  }
+};
+
+/** listenReread for as long as the part of the page that calls it is shown (and `on`), and once as it is shown, for what
+ *  changed while it was not. */
 export function useLiveReread(keys: QueryKey[], match: (e: LiveEvent) => boolean, pace: Pace, on = true) {
   const matching = useRef(match);
   matching.current = match;
@@ -43,6 +52,7 @@ export function useLiveReread(keys: QueryKey[], match: (e: LiveEvent) => boolean
   const { ms, mode, min } = pace;
   useEffect(() => {
     if (!on) return;
+    rereadKept(JSON.parse(k) as QueryKey[]);
     return listenReread(JSON.parse(k) as QueryKey[], (e) => matching.current(e), { ms, mode, min });
   }, [k, on, ms, mode, min]);
 }

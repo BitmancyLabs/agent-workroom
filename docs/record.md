@@ -44,6 +44,8 @@ prints it as it is. Another document that names an action names one of these.
 | `workroom.restart` | restarted Workroom | Workroom |
 | `workroom.recover` | picked up after a restart | Workroom |
 | `workroom.backup` | made the backup {name} | Workroom |
+| `database.change` | changed its database for this version, after a copy of it: {copy} | Workroom |
+| `database.put_back` | put a copy of the database back: {copy} | Workroom |
 | `workroom.tidy` | tidied up after finished tasks | Workroom |
 | `workroom.clear_repeats` | cleared {lines} stored lines that agents had sent again ({megabytes} MB) | Workroom |
 | `workroom.give_space_back` | gave {megabytes} MB of the database's free space back to the disk | Workroom |

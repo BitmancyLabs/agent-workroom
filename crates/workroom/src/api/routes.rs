@@ -503,6 +503,7 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/ui-licences.txt" => Some(("text/plain; charset=utf-8", UI_LICENCES)),
         "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),
         "/signin.css" => Some(("text/css; charset=utf-8", SIGNIN_CSS)),
+        "/starting.js" => Some(("text/javascript; charset=utf-8", STARTING_JS)),
         "/design/theme.css" => Some(("text/css; charset=utf-8", DESIGN_THEME)),
         _ => None,
     }

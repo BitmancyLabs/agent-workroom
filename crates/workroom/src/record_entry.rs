@@ -45,6 +45,17 @@ pub fn append_as_person(
     subject: &str,
     detail: Value,
 ) -> Result<(), String> {
+    append_as(home, "person", action, subject, detail)
+}
+
+/// [`append_as_person`], for whoever did it.
+pub fn append_as(
+    home: &Path,
+    actor: &str,
+    action: &str,
+    subject: &str,
+    detail: Value,
+) -> Result<(), String> {
     debug_assert!(
         crate::record_actions::find(action).is_some(),
         "{action} is not in the list of the record's actions (record_actions.rs)"
@@ -56,12 +67,13 @@ pub fn append_as_person(
         LValue::Object(m) => m,
         _ => LMap::new(),
     };
+    crate::db::refuse_newer(&crate::paths::db_file(home))?;
     let mut store = Store::open(&crate::paths::db_file(home))?;
     Record::new(crate::paths::record_file(home))
         .append(
             NewEntry {
                 org: "local",
-                actor: "person",
+                actor,
                 action,
                 subject,
                 detail,

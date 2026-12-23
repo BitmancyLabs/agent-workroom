@@ -346,7 +346,8 @@ fn decide(a: &Args) -> Out {
         Ok(m) => m,
         Err(e) => return fail(1, format!("workroom record decide: {e}")),
     };
-    let mut store = match Store::open(&crate::paths::db_file(&home)) {
+    let db = crate::paths::db_file(&home);
+    let mut store = match crate::db::refuse_newer(&db).and_then(|()| Store::open(&db)) {
         Ok(s) => s,
         Err(e) => return fail(1, format!("workroom record decide: {e}")),
     };
