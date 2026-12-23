@@ -527,7 +527,9 @@ impl Engine {
                 by,
                 [&missing[0], &missing[1]],
                 now(),
-            )
+            )?;
+            // And whose turn it is, for as long as its row is there: a later step puts another agent on the task.
+            crate::track::turn_begins(c, turn_id, task, now())
         });
         if let Err(e) = done {
             eprintln!("workroom: turn {turn_id} is not in the meter: {}", e.text);
