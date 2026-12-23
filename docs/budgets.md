@@ -42,7 +42,7 @@ What each program reports (read from their documentation on 2026-12-15; Claude C
 | Antigravity CLI (1.6.2) | The turn's own numbers, which it sends with every answer of its model (`_meta.antigravity.turnUsage` of an update) and at the turn's end (`usage`). Thinking is in the tokens out | Only when the agent sends one: `cost` in a `usage_update` is optional (`amount` and `currency`, the conversation's total so far). A cost in `USD` is metered like Claude Code's total. A cost in another unit, such as credits, is unknown: Workroom converts nothing. Neither program's documentation says it sends one; Copilot's own accounting is in AI credits, and Antigravity's is a plan quota ([what each account says of its own use](agents.md#accounts)) |
 | Copilot CLI (1.0.129) | The `usage` of its answer to a prompt, which is a total since the program was started: the turn's share is what was added. A turn that was cut has no such answer; Workroom then reads what the program wrote of each answer in its own notes of the session (`session-state/ID/events.jsonl`) | As above |
 | Hermes Agent | The `usage` of its answer to a prompt, a total since the program was started, as with Copilot. A turn that was cut has none | As above |
-| Pi, with or without a launcher | What the model server said of each answer, passed on by Workroom's [extension](agents.md#pi) as the answer ends: the agent's own, those of helper agents, and those that shorten a long conversation. Where the server says nothing of its use, unknown | As above |
+| Pi, with or without a launcher | What the model server said of each answer, passed on by Workroom's [extension](agents.md#pi) as the answer ends: the agent's own, those that shorten a long conversation, and those of helper agents where the extension that runs them hands their use to Pi (some only show it: those are missing). Where the server says nothing of its use, unknown | As above |
 | Workroom's own program for a model alone ("Model only") | What the model server says of each request, tokens read from its cache apart | As above: none is sent |
 | Another ACP agent | The `usage` of its answer to a prompt, when it sends one, taken as this turn's. The Agent Client Protocol leaves it optional | As above |
 | Any program, in a turn cut before the program had said anything it used | Unknown | Unknown |
@@ -67,7 +67,8 @@ anew begins from nothing. Tokens in, tokens out, and tokens read from and writte
 program's tokens in have the cached ones in them, those are taken out, so nothing is counted twice. A program that
 sends only zeros for a turn in which its model answered has said nothing: that is unknown, not 0. When a program kept
 ready between turns said nothing of one turn, and its total the next time has both, the later turn is counted with both.
-A number no turn can reach (above a million million) is taken for that one, so that one false line stops no budget.
+A number no turn can reach (above a million million) is taken for that one: a false line can use up a limit in tokens,
+which you can then raise or allow past, but no number breaks the sums.
 
 **When a turn is cut**, each kind has what its program had said by then: Claude Code, Antigravity, Pi and Model only
 all but the answer under way, Copilot what its notes of the session hold, and Hermes and other ACP agents nothing,

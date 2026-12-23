@@ -29,14 +29,18 @@ const MOST_TOKENS: i64 = 1_000_000_000_000;
 
 /// A count of tokens as a program said it; 0 when it said none.
 pub fn count_of(v: &Value) -> i64 {
-    v.as_i64().unwrap_or(0).clamp(0, MOST_TOKENS)
+    match (v.as_i64(), v.is_u64()) {
+        (Some(n), _) => n.clamp(0, MOST_TOKENS),
+        (None, true) => MOST_TOKENS,
+        (None, false) => 0,
+    }
 }
 
 impl Tokens {
     /// From the `usage` of a result message of Claude Code. None when it has no `input_tokens`.
     pub fn of_claude(usage: &Value) -> Option<Tokens> {
         let n = |key: &str| count_of(&usage[key]);
-        usage["input_tokens"].is_i64().then(|| Tokens {
+        usage["input_tokens"].is_number().then(|| Tokens {
             input: n("input_tokens"),
             output: n("output_tokens"),
             cache_read: n("cache_read_input_tokens"),

@@ -1163,6 +1163,10 @@ impl Engine {
                 self.on_acp_line(live, ctx, line, end);
             }
         }
+        // Its last words are shown by themselves, and are none of what the agent says in this turn.
+        self.flush_acp(ctx, end);
+        end.said.clear();
+        end.parts = Parts::default();
         self.acp_prompt(live, ctx, end);
     }
 

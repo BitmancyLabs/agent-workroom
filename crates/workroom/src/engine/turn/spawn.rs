@@ -376,6 +376,7 @@ impl Engine {
         };
         let again = kept.is_some();
         end.kept = again;
+        let answers = kept.as_ref().is_some_and(|k| k.answers);
         let (program, acp_kept) = match kept {
             Some(kept) => (kept.program, kept.acp),
             None => match self.start_agent(live, ctx, &argv) {
@@ -543,10 +544,13 @@ impl Engine {
             ],
         };
         if !acp {
+            end.asking.early = again;
             for line in &late {
                 let line = String::from_utf8_lossy(line);
                 self.on_line(live, ctx, line.trim_end_matches(['\n', '\r']), &mut end);
             }
+            end.asking.early = answers;
+            end.parts = Parts::default();
         }
         for message in &first {
             if let Err(e) = self.send(live, ctx, message) {
@@ -659,6 +663,7 @@ impl Engine {
                 key.unwrap_or_default(),
                 conversation,
                 acp_kept,
+                end.asking.answered,
                 secs,
             ) {
                 Ok(_) => {

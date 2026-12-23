@@ -22,6 +22,12 @@ pub(in crate::engine) struct Asking {
     waits: bool,
     /// The program does not know the question.
     off: bool,
+    /// It answered the question of the turn's start, if only that it does not know it.
+    pub(super) answered: bool,
+    /// What is read now a program kept ready said before it read this turn's messages: it is shown, but is no answer to
+    /// this prompt and no use of this turn. So it is until the question of the turn's start, which goes ahead of the
+    /// prompt, is answered, by a program that answered it the last time.
+    pub(super) early: bool,
 }
 
 impl Asking {
@@ -85,6 +91,9 @@ impl Engine {
         if !start && id != ask_id(ctx.turn_id, false) {
             return true;
         }
+        if start {
+            (end.asking.answered, end.asking.early) = (true, false);
+        }
         let said = Total::of_words(answer["response"]["text"].as_str().unwrap_or(""));
         match said {
             Some(said) if start => end.count.starts_at(said),
@@ -101,6 +110,10 @@ impl Engine {
 
     /// A message of the model's, a helper agent's too.
     pub(super) fn call_went_by(&self, ctx: &TurnCtx, message: &Value, end: &mut TurnEnd) {
+        // The total at the turn's start has it.
+        if end.asking.early {
+            return;
+        }
         end.asking.heard(Instant::now());
         let id = message["id"].as_str().unwrap_or("");
         if end.count.call(id, &message["usage"]) {

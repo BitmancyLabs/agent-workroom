@@ -154,6 +154,8 @@ pub(super) struct Kept {
     pub conversation: String,
     /// Where an ACP agent's conversation stands, which the next turn goes on from.
     pub acp: Option<acp::AcpKept>,
+    /// Claude Code answered where its total stands at its last turn's start, so it will at the next one's.
+    pub answers: bool,
     /// Its processes, held still.
     held: Vec<fence::pause::Id>,
     pub since: Instant,
@@ -231,6 +233,7 @@ pub(super) fn keep(
     key: String,
     conversation: String,
     acp: Option<acp::AcpKept>,
+    answers: bool,
     for_secs: u64,
 ) -> Result<u64, Box<(Program, String)>> {
     let held = match fence::pause::hold(root_of(&program), HOLD_WAIT) {
@@ -246,6 +249,7 @@ pub(super) fn keep(
         key,
         conversation,
         acp,
+        answers,
         held,
         since: Instant::now(),
         id,

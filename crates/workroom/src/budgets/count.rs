@@ -582,6 +582,7 @@ mod tests {
         }
         c.turn_stands_at(Tokens::of_acp(&huge).unwrap());
         let used = c.used().1.unwrap();
+        assert_eq!(count_of(&json!(u64::MAX)), count_of(&json!(i64::MAX)));
         // Ten thousand such turns are still added up.
         assert!(used.sum() > 0 && used.sum().checked_mul(10_000).is_some());
     }

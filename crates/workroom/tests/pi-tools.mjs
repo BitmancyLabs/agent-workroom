@@ -75,16 +75,18 @@ try {
     events.session_compact({ compactionEntry: {} }, withEntries);
     entries.push({ type: "usage", id: "new", usage: usage(3, 4) }, { type: "message", id: "m" });
     events.agent_end({}, withEntries);
+    entries.push({ type: "usage", id: "newer", usage: usage(1, 2) });
+    events.agent_settled({}, withEntries);
     events.agent_end({}, withEntries);
     const said = notices.filter((line) => line.startsWith("workroom: the model used ")).map((line) => JSON.parse(line.slice(25)));
-    assert.deepEqual(said.map((t) => [t.input, t.output, t.cacheRead, t.cacheWrite]), [[26, 36, 675, 0], [5, 6, 0, 0], [7, 8, 0, 0], [3, 4, 0, 0]]);
+    assert.deepEqual(said.map((t) => [t.input, t.output, t.cacheRead, t.cacheWrite]), [[26, 36, 675, 0], [5, 6, 0, 0], [7, 8, 0, 0], [3, 4, 0, 0], [1, 2, 0, 0]]);
   });
   await check("nothing is said where the adapter would show it as words", async () => {
     const heard = [];
     const { default: again } = await import(`${pathToFileURL(join(dir, "workroom-tools.mjs")).href}?old`);
     writeFileSync(join(dir, "servers.json"), "[]");
     await again({ registerTool: () => {}, on: (name) => heard.push(name) });
-    assert.ok(!["message_start", "message_end", "session_compact", "agent_end"].some((name) => heard.includes(name)), heard.join());
+    assert.ok(!["message_start", "message_end", "session_compact", "agent_end", "agent_settled"].some((name) => heard.includes(name)), heard.join());
   });
 } finally {
   events.session_shutdown?.();

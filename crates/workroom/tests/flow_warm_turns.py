@@ -140,6 +140,15 @@ def warm_turns(base, others):
                   f"{its} {runs} {v['turns'][-1]} {notes[-4:]}"[:900])
             check(len(record_of(h, t, "agent.kept_gone")) == 1, "and the record says so")
 
+    def late_answer():
+        """an answer a kept program gave by itself after the turn's own is not taken for the next message's"""
+        t = h.new_task(project, "after\npid", title="Speaks late", start=True)
+        h.wait(t, idle)
+        h.prompt(t, "sleep 1\npid\nsay the real answer")
+        v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
+        check(says(v)[-1] == "the real answer" and ran_as(v)[-1][1] == 2 and v["turns"][-1]["cost_usd"] == 0.001,
+              "a late answer of a kept program does not end the next turn, which has its own cost", f"{says(v)[-4:]} {v['turns'][-1]}"[:700])
+
     def ended_at_work():
         """a kept program that ended after it read the next prompt: the prompt is not sent again"""
         t = h.new_task(project, "pid", title="Ends at work", kind="spoken", start=True)
@@ -177,6 +186,7 @@ def warm_turns(base, others):
     part(kept)
     part(failed)
     part(expires)
+    part(late_answer)
     part(gone)
     part(ended_at_work)
     h.kill(signal.SIGTERM)

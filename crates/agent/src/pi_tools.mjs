@@ -178,7 +178,8 @@ export default async function workroomTools(pi) {
       if (["assistant", "toolResult"].includes(event.message?.role)) used(event.message.usage, ctx);
     });
     pi.on("session_compact", (event, ctx) => used(event.compactionEntry?.usage, ctx));
-    pi.on("agent_end", (_event, ctx) => {
+    // What is written down once the agent has answered (keeping its service's cache warm, say) is there when it settles.
+    for (const end of ["agent_end", "agent_settled"]) pi.on(end, (_event, ctx) => {
       for (const entry of written(ctx)) {
         if (told.has(entry.id)) continue;
         told.add(entry.id);
