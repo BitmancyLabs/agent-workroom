@@ -598,6 +598,9 @@ mod tests {
                 if !name.ends_with(".rs")
                     || name.ends_with("tests.rs")
                     || name.ends_with("who_runs.rs")
+                    // Whole tables of a database nobody has open, with no engine there: what a task may do is taken
+                    // over from the present database for the same agent only.
+                    || name == "database/put_back.rs"
                 {
                     continue;
                 }

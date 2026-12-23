@@ -1,0 +1,715 @@
+//! The database's copies on real files: an old database, one of a newer Workroom, a change that fails, a copy put back.
+
+use std::path::Path;
+
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use testdir::TestDir;
+
+use super::*;
+use crate::record_entry::append_as_person;
+
+/// A data folder with a database as this program makes it: a project, two tasks, and what may run or wait.
+fn data(t: &TestDir) -> std::path::PathBuf {
+    let home = t.path().join("home");
+    crate::fsutil::private_dir(&home).unwrap();
+    crate::fsutil::private_dir(&home.join("record")).unwrap();
+    let conn = db::open(&crate::paths::db_file(&home)).unwrap();
+    conn.execute_batch(
+        "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (1, 'Books', '/b', 'main', 1), (2, 'Chats', '', '', 1); \
+         UPDATE projects SET kind = 'chats' WHERE id = 2; \
+         INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, mode) VALUES \
+           (1, 1, 'Old one', 'p', 'working', 1, 'accept-edits'), (2, 1, 'Second', 'p', 'draft', 1, 'accept-edits'); \
+         INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (1, 1, 'author', 'a', 'running', 1); \
+         INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (1, 1, 'p', 'running', 1); \
+         INSERT INTO meter (turn_id, started_ts, task_id, state, cost_usd) VALUES (1, 1, 1, 'done', 1.0); \
+         INSERT INTO queued (id, task_id, text, created_ts) VALUES (1, 1, 'wait', 1); \
+         INSERT INTO rules (id, task_id, tool, created_ts) VALUES (1, 1, 'Edit', 1), (2, 1, 'Bash', 1); \
+         INSERT INTO project_rules (id, project_id, tool, prefix, created_ts, until_ts) VALUES (1, 1, 'Bash', 'ls', 1, 0); \
+         INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt) VALUES (1, 1, 5, 1, 'p'); \
+         INSERT INTO permissions (id, session_id, task_id, turn_id, request_id, tool, input, state, asked_ts) \
+           VALUES (1, 1, 1, 1, 'r', 'Bash', '{}', 'pending', 1); \
+         INSERT INTO budget_allowed (id, budget, period_start, turns, ts) VALUES (1, 'b', 1, 3, 1);",
+    )
+    .unwrap();
+    // Opened once more: tasks written this bare are given their workflow.
+    drop(conn);
+    let conn = db::open(&crate::paths::db_file(&home)).unwrap();
+    conn.execute("DELETE FROM database_log", []).unwrap();
+    drop(store::Store::open(&crate::paths::db_file(&home)).unwrap());
+    home
+}
+
+/// Make it one from before versions were kept, that lacks a table and a column.
+fn older(home: &Path) {
+    raw(home)
+        .execute_batch(
+            "DROP TABLE database_log; ALTER TABLE queued DROP COLUMN held; DROP TABLE turn_line; PRAGMA user_version = 0;",
+        )
+        .unwrap();
+}
+
+fn raw(home: &Path) -> Connection {
+    Connection::open(crate::paths::db_file(home)).unwrap()
+}
+
+fn all(home: &Path, sql: &str) -> Vec<Value> {
+    db::rows(&raw(home), sql, []).unwrap()
+}
+
+/// What the folder of the copies holds, without the lock.
+fn files(home: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(copies::folder(home))
+        .into_iter()
+        .flatten()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "lock")
+        .collect();
+    out.sort();
+    out
+}
+
+fn bytes(home: &Path) -> Vec<u8> {
+    let conn = raw(home);
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    drop(conn);
+    std::fs::read(crate::paths::db_file(home)).unwrap()
+}
+
+#[test]
+fn an_older_database_is_copied_whole_before_it_is_changed_and_an_up_to_date_one_is_not() {
+    let t = TestDir::new("wr-database", "older");
+    let home = data(&t);
+    drop(open(&home).unwrap());
+    assert_eq!(files(&home), Vec::<String>::new(), "nothing had to change");
+    older(&home);
+    let mut said = 0;
+    let conn = open_saying(&home, || said += 1).unwrap();
+    assert_eq!((said, db::version(&conn).unwrap()), (1, db::VERSION));
+    let made = copies::list(&home);
+    assert_eq!((made.len(), made[0].version, files(&home).len()), (1, 0, 1));
+    // The copy is the database from before: its version, no table of the new one, every row.
+    let copy = Connection::open(copies::folder(&home).join(&made[0].name)).unwrap();
+    assert_eq!(db::version(&copy).unwrap(), 0);
+    let count = |sql: &str| copy.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(
+        count("SELECT count(*) FROM sqlite_master WHERE name = 'turn_line'"),
+        0
+    );
+    assert_eq!(count("SELECT count(*) FROM tasks"), 2);
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&copies::folder(&home)), 0o700);
+    assert_eq!(mode(&copies::folder(&home).join(&made[0].name)), 0o600);
+    // The change is on the list for the record, with the copy it can be undone with.
+    let log = log(&conn).unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        (log[0].1.as_str(), log[0].2.as_str()),
+        ("workroom", "database.change")
+    );
+    assert_eq!(log[0].3["copy"], json!(made[0].name));
+    assert_eq!(
+        (&log[0].3["from"], &log[0].3["to"]),
+        (&json!(0), &json!(db::VERSION))
+    );
+    drop(conn);
+    drop(open(&home).unwrap());
+    assert_eq!(
+        copies::list(&home).len(),
+        1,
+        "a second start changes nothing"
+    );
+}
+
+#[test]
+fn a_new_data_folder_gets_no_copy() {
+    let t = TestDir::new("wr-database", "fresh");
+    let home = t.path().join("home");
+    crate::fsutil::private_dir(&home).unwrap();
+    let conn = open(&home).unwrap();
+    assert_eq!(
+        (db::version(&conn).unwrap(), files(&home)),
+        (db::VERSION, vec![])
+    );
+    assert_eq!(log(&conn).unwrap().len(), 0);
+}
+
+#[test]
+fn a_newer_database_is_left_exactly_as_it_is() {
+    let t = TestDir::new("wr-database", "newer");
+    let home = data(&t);
+    raw(&home)
+        .pragma_update(None, "user_version", db::VERSION + 1)
+        .unwrap();
+    let was = bytes(&home);
+    let trouble = open_saying(&home, || panic!("nothing is begun")).unwrap_err();
+    assert_eq!(trouble, Trouble::Newer(db::VERSION + 1));
+    let said = words(&trouble);
+    for part in [
+        "older than its data",
+        "Nothing was changed",
+        "workroom database copies",
+        "workroom database put-back",
+    ] {
+        assert!(said.contains(part), "{said}");
+    }
+    let e = append_as_person(&home, "database.put_back", "database", json!({})).unwrap_err();
+    assert!(e.contains("Nothing was written"), "{e}");
+    assert!(!crate::paths::record_file(&home).exists());
+    assert_eq!(
+        db::open_to_read(&crate::paths::db_file(&home)).unwrap_err(),
+        Trouble::Newer(db::VERSION + 1)
+    );
+    assert!(bytes(&home) == was && files(&home).is_empty());
+}
+
+#[test]
+fn without_a_copy_or_with_a_failed_change_nothing_is_changed() {
+    let t = TestDir::new("wr-database", "fails");
+    let home = data(&t);
+    older(&home);
+    let file = crate::paths::db_file(&home);
+    let was = bytes(&home);
+    let no_room = db::open_with(
+        &file,
+        |_, _| Err::<(), _>(Trouble::NoRoom("full".into())),
+        |()| json!({}),
+    );
+    assert_eq!(no_room.unwrap_err(), Trouble::NoRoom("full".into()));
+    assert!(bytes(&home) == was, "no copy, no change");
+    // A step that fails after it changed something: all of it is taken back.
+    let half: &[db::Step] = &[
+        |c| {
+            c.execute_batch("DELETE FROM tasks; CREATE TABLE half (x);")
+                .map_err(|e| e.to_string())
+        },
+        |_| Err("this step cannot be done".into()),
+    ];
+    let failed = db::open_by(half, &file, |_, _| Ok(()), |()| json!({}));
+    assert_eq!(
+        failed.unwrap_err(),
+        Trouble::Other("this step cannot be done".into())
+    );
+    assert!(bytes(&home) == was, "a change that fails half way");
+    // Another program writes while the copy is made: the copy is not what would be changed.
+    let meanwhile = db::open_with(
+        &file,
+        |_, _| {
+            raw(&home)
+                .execute("UPDATE tasks SET title = 'x'", [])
+                .map_err(|e| Trouble::Other(e.to_string()))
+        },
+        |_| json!({}),
+    );
+    assert!(
+        matches!(meanwhile.unwrap_err(), Trouble::Other(why) if why.contains("another program changed"))
+    );
+    assert_eq!(db::version(&raw(&home)).unwrap(), 0);
+}
+
+#[test]
+fn a_change_with_several_steps_runs_only_those_that_are_missing_and_names_both_versions() {
+    let t = TestDir::new("wr-database", "steps");
+    let home = data(&t);
+    let file = crate::paths::db_file(&home);
+    let steps: &[db::Step] = &[
+        |_| Err("a step the database has already".into()),
+        |c| {
+            c.execute_batch("ALTER TABLE projects RENAME COLUMN name TO title;")
+                .map_err(|e| e.to_string())
+        },
+    ];
+    assert_eq!(db::VERSION, 1, "this test begins at version 1");
+    let conn = db::open_by(
+        steps,
+        &file,
+        |c, from| {
+            assert_eq!((from, db::version(c)?), (1, 1));
+            Ok(())
+        },
+        |()| json!({}),
+    )
+    .unwrap();
+    assert_eq!(db::version(&conn).unwrap(), 2);
+    assert_eq!(log(&conn).unwrap()[0].3, json!({"from": 1, "to": 2}));
+}
+
+#[test]
+fn a_copy_that_cannot_be_kept_is_no_copy() {
+    let t = TestDir::new("wr-database", "bad-copy");
+    let home = data(&t);
+    let conn = raw(&home);
+    // The version it is asked for is not the one the file holds.
+    let e = copies::make(&conn, &home, 7, 1_800_000_000).unwrap_err();
+    assert!(matches!(e, Trouble::Other(why) if why.contains("another version")));
+    assert_eq!(files(&home), Vec::<String>::new());
+    // What a stop in the middle of one left goes with the next.
+    std::fs::write(copies::folder(&home).join(".partial-x.db"), "half").unwrap();
+    let copy = copies::make(&conn, &home, 1, 1_800_000_000).unwrap();
+    assert_eq!(files(&home), std::slice::from_ref(&copy.name));
+    // One of the same second gets a name of its own.
+    let next = copies::make(&conn, &home, 1, 1_800_000_000).unwrap();
+    assert!(next.name != copy.name && files(&home).len() == 2);
+    assert!(put_back::lost(&home, &next).is_some());
+    std::fs::write(copies::folder(&home).join(&next.name), "not a database").unwrap();
+    drop(conn);
+    let e = put_back::put_back(&home, &next, 1).unwrap_err();
+    assert!(
+        e.contains("is no good") && e.contains("Nothing was changed"),
+        "{e}"
+    );
+}
+
+/// A copy, then work after it: a task and a project more, a permission taken back, one narrowed, more used.
+fn went_on(home: &Path) -> copies::Copy {
+    append_as_person(home, "workroom.start", "workroom", json!({})).unwrap();
+    let copy = copies::make(&raw(home), home, 1, 1_800_000_000).unwrap();
+    append_as_person(home, "task.create", "task/7", json!({})).unwrap();
+    raw(home)
+        .execute_batch(
+            "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (7, 1, 'New one', 'p', 'idle', 9); \
+             INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (3, 'Garden', '/g', 'main', 9); \
+             INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (4, 1, 'p', 'done', 9); \
+             UPDATE turns SET state = 'done' WHERE id = 1; UPDATE tasks SET state = 'merged' WHERE id = 1; \
+             INSERT INTO meter (turn_id, started_ts, task_id, state, cost_usd) VALUES (4, 9, 1, 'done', 5.0); \
+             DELETE FROM rules WHERE tool = 'Bash'; UPDATE project_rules SET until_ts = 77; \
+             INSERT INTO project_rules (id, project_id, tool, prefix, created_ts) VALUES (2, 1, 'Bash', 'rm', 9); \
+             UPDATE tasks SET mode = 'ask' WHERE id = 2;",
+        )
+        .unwrap();
+    copy
+}
+
+fn verified(home: &Path) -> bool {
+    let anchors = store::Store::open_read_only(&crate::paths::db_file(home))
+        .and_then(|s| s.anchors())
+        .unwrap();
+    ledger::report::verify(&crate::paths::record_file(home), Some(&anchors))
+        .unwrap()
+        .ok
+}
+
+#[test]
+fn a_copy_put_back_brings_the_work_back_and_leaves_the_record_and_the_permissions_as_they_are() {
+    let t = TestDir::new("wr-database", "put-back");
+    let home = data(&t);
+    let copy = went_on(&home);
+    let lost = put_back::lost(&home, &copy).unwrap();
+    assert_eq!(lost.tasks, [(7, "New one".to_string())]);
+    assert_eq!(
+        (lost.projects.as_slice(), lost.turns, lost.moved),
+        (["Garden".to_string()].as_slice(), 1, 1)
+    );
+    let waiting = home.join("record/waiting.ndjson");
+    std::fs::write(&waiting, "a step that waits\n").unwrap();
+    let record = std::fs::read(crate::paths::record_file(&home)).unwrap();
+
+    let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(done.anchors_lost, None);
+    let aside = done.aside.unwrap();
+    assert_eq!(files(&home), {
+        let mut f = vec![copy.name.clone(), aside.clone()];
+        f.sort();
+        f
+    });
+    assert!(!crate::paths::db_file(&home)
+        .with_extension("db-wal")
+        .exists());
+
+    assert_eq!(
+        all(&home, "SELECT id, state, mode FROM tasks ORDER BY id"),
+        [
+            json!({"id": 1, "state": "idle", "mode": "accept-edits"}),
+            json!({"id": 2, "state": "draft", "mode": "ask"}),
+        ],
+        "the mode the person made stricter stays"
+    );
+    // Nothing goes on by itself.
+    assert_eq!(
+        all(&home, "SELECT state FROM turns"),
+        [json!({"state": "interrupted"})]
+    );
+    assert_eq!(
+        all(&home, "SELECT state FROM sessions"),
+        [json!({"state": "idle"})]
+    );
+    assert_eq!(
+        all(&home, "SELECT state FROM permissions"),
+        [json!({"state": "cancelled"})]
+    );
+    assert_eq!(all(&home, "SELECT held FROM queued"), [json!({"held": 1})]);
+    assert_eq!(all(&home, "SELECT * FROM resume_after_limit").len(), 0);
+    assert_eq!(
+        all(&home, "SELECT name, paused_ts FROM projects ORDER BY id"),
+        [
+            json!({"name": "Books", "paused_ts": 1_800_000_100}),
+            json!({"name": "Chats", "paused_ts": 0}),
+        ]
+    );
+    // Permissions: none comes back, and none that was given only since is there either.
+    assert_eq!(
+        all(&home, "SELECT tool FROM rules"),
+        [json!({"tool": "Edit"})]
+    );
+    assert_eq!(
+        all(&home, "SELECT prefix, until_ts FROM project_rules"),
+        [json!({"prefix": "ls", "until_ts": 77})]
+    );
+    assert_eq!(all(&home, "SELECT * FROM budget_allowed").len(), 0);
+    assert_eq!(
+        all(&home, "SELECT sum(cost_usd) AS c FROM meter"),
+        [json!({"c": 6.0})],
+        "what was used still counts"
+    );
+    // The record: untouched, checked against the same hashes, and the steps that wait are where they were.
+    assert!(std::fs::read(crate::paths::record_file(&home)).unwrap() == record);
+    assert_eq!(
+        std::fs::read_to_string(&waiting).unwrap(),
+        "a step that waits\n"
+    );
+    assert!(verified(&home));
+    assert_eq!(
+        all(&home, "SELECT actor, action FROM database_log"),
+        [json!({"actor": "person", "action": "database.put_back"})]
+    );
+    // Numbers are not given twice.
+    let conn = open(&home).unwrap();
+    conn.execute("INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (1, 'n', 'p', 'draft', 1)", []).unwrap();
+    assert_eq!(conn.last_insert_rowid(), 8);
+    conn.execute(
+        "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('n', '/n', 'main', 1)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(conn.last_insert_rowid(), 4);
+    conn.execute(
+        "INSERT INTO turns (session_id, prompt, state, started_ts) VALUES (1, 'p', 'done', 1)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(conn.last_insert_rowid(), 5);
+    drop(conn);
+
+    // Undone with the same command: the work from after the copy is there again.
+    let back = copies::list(&home)
+        .into_iter()
+        .find(|c| c.name == aside)
+        .unwrap();
+    assert!(back.aside);
+    put_back::put_back(&home, &back, 1_800_000_200).unwrap();
+    let titles = all(&home, "SELECT title FROM tasks ORDER BY id");
+    assert_eq!(titles.last().unwrap(), &json!({"title": "New one"}));
+    assert!(verified(&home));
+}
+
+#[test]
+fn a_changed_record_is_as_wrong_after_a_copy_is_put_back() {
+    let t = TestDir::new("wr-database", "changed-record");
+    let home = data(&t);
+    let copy = went_on(&home);
+    let file = crate::paths::record_file(&home);
+    // The last entry is cut off, with its chain whole: only the hashes in the database tell.
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.lines().next().unwrap().to_string() + "\n").unwrap();
+    assert!(!verified(&home));
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert!(
+        !verified(&home),
+        "going back does not make a cut record look whole"
+    );
+}
+
+#[test]
+fn a_database_that_is_open_or_a_copy_of_a_newer_one_is_refused() {
+    let t = TestDir::new("wr-database", "in-use");
+    let home = data(&t);
+    let copy = went_on(&home);
+    let running = db::open(&crate::paths::db_file(&home)).unwrap();
+    running
+        .execute("UPDATE tasks SET title = title", [])
+        .unwrap();
+    let e = put_back::put_back(&home, &copy, 1).unwrap_err();
+    assert!(
+        e.contains("still running") && e.contains("Nothing was changed"),
+        "{e}"
+    );
+    drop(running);
+    let starting = copies::hold(&home, false).unwrap();
+    assert!(put_back::put_back(&home, &copy, 1)
+        .unwrap_err()
+        .contains("still running"));
+    drop(starting);
+    let newer = copies::Copy {
+        version: db::VERSION + 1,
+        ..copy.clone()
+    };
+    assert!(put_back::put_back(&home, &newer, 1)
+        .unwrap_err()
+        .contains("newer Workroom"));
+    assert_eq!(
+        all(&home, "SELECT count(*) AS n FROM tasks"),
+        [json!({"n": 3})]
+    );
+    put_back::put_back(&home, &copy, 1).unwrap();
+}
+
+#[test]
+fn a_copy_takes_the_place_of_a_damaged_database_and_what_cannot_be_known_is_strict() {
+    let t = TestDir::new("wr-database", "damaged");
+    let home = data(&t);
+    let copy = went_on(&home);
+    let file = crate::paths::db_file(&home);
+    let whole = bytes(&home);
+    std::fs::write(&file, vec![7u8; whole.len()]).unwrap();
+    assert_eq!(put_back::lost(&home, &copy), None);
+    let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert!(done.anchors_lost.is_some());
+    assert_eq!(
+        all(&home, "SELECT * FROM rules").len() + all(&home, "SELECT * FROM project_rules").len(),
+        0
+    );
+    assert_eq!(
+        all(&home, "SELECT DISTINCT mode FROM tasks"),
+        [json!({"mode": "ask"})]
+    );
+    assert!(
+        !verified(&home),
+        "the entries since the copy are said to be unknown"
+    );
+    // The record names task 7, so its number is not given again.
+    let conn = open(&home).unwrap();
+    conn.execute("INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (1, 'n', 'p', 'draft', 1)", []).unwrap();
+    assert_eq!(conn.last_insert_rowid(), 8);
+    assert!(
+        std::fs::read(copies::folder(&home).join(done.aside.unwrap())).unwrap()
+            == vec![7u8; whole.len()]
+    );
+}
+
+#[test]
+fn a_copy_of_an_old_version_that_lacks_tables_goes_back_too() {
+    let t = TestDir::new("wr-database", "old-back");
+    let home = data(&t);
+    older(&home);
+    drop(open(&home).unwrap());
+    let copy = copies::list(&home).remove(0);
+    let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(done.anchors_lost, None);
+    let conn = raw(&home);
+    assert_eq!(
+        db::version(&conn).unwrap(),
+        0,
+        "the earlier Workroom finds its own database"
+    );
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM tasks", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    drop(conn);
+    // The newer one, started again, copies and changes it as the first time. The record has none of the three steps yet:
+    // the first change is not forgotten with the database it was made in.
+    let conn = open(&home).unwrap();
+    assert_eq!(db::version(&conn).unwrap(), db::VERSION);
+    let actions: Vec<_> = log(&conn).unwrap().into_iter().map(|l| l.2).collect();
+    assert_eq!(
+        actions,
+        ["database.change", "database.put_back", "database.change"]
+    );
+}
+
+#[test]
+fn a_daily_backup_does_not_take_the_copies_along() {
+    let t = TestDir::new("wr-database", "backup");
+    let home = data(&t);
+    let _copy = went_on(&home);
+    let made = crate::backup::make(&home, None, 7, 1_800_000_000).unwrap();
+    let inside = home.join("backups").join(&made.name);
+    assert!(inside.join("workroom.db").exists() && !inside.join(copies::FOLDER).exists());
+}
+
+#[test]
+fn a_database_damaged_in_the_records_part_alone_is_said_and_one_that_cannot_be_opened_is_left() {
+    let t = TestDir::new("wr-database", "part-damaged");
+    let home = data(&t);
+    let copy = went_on(&home);
+    let file = crate::paths::db_file(&home);
+    // Only the page of the record's hashes is overwritten: the rest of the database still reads.
+    let page: i64 = raw(&home)
+        .query_row(
+            "SELECT rootpage FROM sqlite_master WHERE name = 'ledger_index'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut whole = bytes(&home);
+    let at = (page as usize - 1) * 4096;
+    whole[at..at + 4096].fill(0xff);
+    std::fs::write(&file, &whole).unwrap();
+    let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert!(done.anchors_lost.unwrap().contains("malformed"));
+    assert!(!verified(&home));
+    // Something that is no file at all is not taken for a damaged database.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let e = put_back::put_back(&home, &copy, 1_800_000_200).unwrap_err();
+    assert!(e.contains("could not be opened") && file.is_dir(), "{e}");
+}
+
+#[test]
+fn coordinator_off_stays_off() {
+    let t = TestDir::new("wr-database", "sr-lead");
+    let home = data(&t);
+    raw(&home).execute_batch("UPDATE projects SET lead_on = 1, lead_wakes = 100, lead_task = 1, after_finish = './deploy' WHERE id = 1").unwrap();
+    let copy = went_on(&home);
+    raw(&home)
+        .execute_batch(
+            "UPDATE projects SET lead_on = 0, lead_wakes = 5, after_finish = '' WHERE id = 1",
+        )
+        .unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(
+        all(
+            &home,
+            "SELECT lead_on, lead_wakes, after_finish FROM projects WHERE id = 1"
+        ),
+        [json!({"lead_on": 0, "lead_wakes": 5, "after_finish": ""})]
+    );
+}
+
+#[test]
+fn a_step_not_yet_in_the_record_is_kept() {
+    let t = TestDir::new("wr-database", "sr-log");
+    let home = data(&t);
+    older(&home);
+    drop(open(&home).unwrap()); // changed; the start then ends before the record has it
+    let copy = copies::list(&home).remove(0);
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    let actions: Vec<_> = log(&raw(&home)).unwrap().into_iter().map(|l| l.2).collect();
+    assert_eq!(actions, ["database.change", "database.put_back"]);
+}
+
+#[test]
+fn a_time_limit_the_copy_cannot_hold() {
+    let t = TestDir::new("wr-database", "sr-until");
+    let home = data(&t);
+    let c = raw(&home);
+    c.execute_batch("ALTER TABLE project_rules DROP COLUMN until_ts; PRAGMA user_version = 0;")
+        .unwrap();
+    drop(c);
+    drop(open(&home).unwrap());
+    let copy = copies::list(&home).remove(0);
+    raw(&home)
+        .execute_batch("UPDATE project_rules SET until_ts = 77")
+        .unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    let conn = open(&home).unwrap();
+    assert_eq!(
+        db::rows(&conn, "SELECT id FROM project_rules WHERE until_ts = 0", []).unwrap(),
+        Vec::<Value>::new()
+    );
+}
+
+#[test]
+fn a_readable_database_never_gives_up_its_anchors() {
+    let t = TestDir::new("wr-database", "sr-fallback");
+    let home = data(&t);
+    let copy = went_on(&home);
+    // Any failure while the copy is made ready stands in for a full disk at that moment: it is refused, and nothing of the
+    // present database is given up.
+    let c = Connection::open(copies::folder(&home).join(&copy.name)).unwrap();
+    c.execute_batch(
+        "CREATE TRIGGER full BEFORE INSERT ON meter BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+    )
+    .unwrap();
+    drop(c);
+    let r = put_back::put_back(&home, &copy, 1_800_000_100);
+    assert!(r.is_err(), "{r:?}");
+    assert!(verified(&home) && files(&home) == [copy.name]);
+}
+
+#[test]
+fn a_database_that_cannot_be_written_now_is_not_a_damaged_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = TestDir::new("wr-database", "sr-readonly");
+    let home = data(&t);
+    let copy = went_on(&home);
+    let file = crate::paths::db_file(&home);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let r = put_back::put_back(&home, &copy, 1_800_000_100);
+    assert!(r.map_or(true, |d| d.anchors_lost.is_none()));
+}
+
+#[test]
+fn going_on_after_anchors_were_lost_hides_nothing() {
+    let t = TestDir::new("wr-database", "sr-after");
+    let home = data(&t);
+    let copy = went_on(&home);
+    let file = crate::paths::db_file(&home);
+    let whole = bytes(&home);
+    std::fs::write(&file, vec![7u8; whole.len()]).unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    for i in 0..3 {
+        let r = append_as_person(&home, "workroom.start", "workroom", json!({"i": i}));
+        r.unwrap();
+        assert!(!verified(&home));
+    }
+    drop(open(&home).unwrap());
+    assert!(!verified(&home));
+}
+
+#[test]
+fn a_team_chat_does_not_go_on_by_itself() {
+    let t = TestDir::new("wr-database", "sr-room");
+    let home = data(&t);
+    raw(&home).execute_batch("INSERT INTO rooms (id, name, org, created_ts, queue, current, turn, turns_left) VALUES (1, 'r', '', 1, '[2]', 1, 1, 5)").unwrap();
+    let copy = went_on(&home);
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(
+        all(&home, "SELECT queue, current, turn FROM rooms"),
+        [json!({"queue": "[]", "current": 0, "turn": 0})]
+    );
+}
+
+#[test]
+fn a_linked_database_can_be_undone() {
+    let t = TestDir::new("wr-database", "sr-link");
+    let home = data(&t);
+    let copy = went_on(&home);
+    let file = crate::paths::db_file(&home);
+    let _ = bytes(&home);
+    let real = t.path().join("elsewhere.db");
+    std::fs::rename(&file, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &file).unwrap();
+    let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert!(copies::list(&home)
+        .iter()
+        .any(|c| Some(&c.name) == done.aside.as_ref()));
+}
+
+#[test]
+fn a_project_and_a_task_the_person_has_no_more_come_back_strict() {
+    let t = TestDir::new("wr-database", "gone");
+    let home = data(&t);
+    raw(&home)
+        .execute_batch("UPDATE projects SET lead_on = 1, after_finish = './deploy' WHERE id = 1")
+        .unwrap();
+    let copy = went_on(&home);
+    raw(&home)
+        .execute_batch("DELETE FROM projects WHERE id = 1; DELETE FROM tasks WHERE id = 1")
+        .unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(
+        all(
+            &home,
+            "SELECT lead_on, after_finish FROM projects WHERE id = 1"
+        ),
+        [json!({"lead_on": 0, "after_finish": ""})]
+    );
+    assert_eq!(
+        all(&home, "SELECT mode FROM tasks WHERE id = 1"),
+        [json!({"mode": "ask"})]
+    );
+}

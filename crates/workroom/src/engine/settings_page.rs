@@ -292,6 +292,7 @@ impl Engine {
             "agent_choices": agent_choices(&s, &self.home),
             "sections": SECTIONS,
             "home": self.home.display().to_string(),
+            "database_copies": crate::database::copies::view(&self.home),
             "restart": rows.iter().any(|r| r["restart"] == true),
             "problem": self.agents_problem(),
             "consent_needed": self.require_consent().is_err(),
