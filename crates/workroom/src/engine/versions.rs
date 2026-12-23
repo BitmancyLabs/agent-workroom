@@ -896,7 +896,7 @@ impl Engine {
             )
         } else {
             format!(
-                "Not finished yet, and nothing changed: {}. Choose for each which version to keep, or keep both.",
+                "Not finished yet, and nothing changed. {}. Choose for each which version to keep, or keep both.",
                 changed_words(&named)
             )
         };
@@ -1093,7 +1093,7 @@ impl Engine {
             .choice_before_finish(&task, &project)
             .and_then(|r| r.api)
             .unwrap_or_else(
-                || json!({"both_changed": [], "versions": [], "under_way": true, "agent": false}),
+                || json!({"both_changed": [], "versions": [], "under_way": false, "agent": false}),
             ))
     }
 

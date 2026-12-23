@@ -580,6 +580,17 @@ function showWarning(c: Building, e: Ev, d: any) {
   c.line(e, d.text ?? "", { cls: "warn", more: outputOf(d) });
 }
 
+// What came of the agent's files at the end of a turn, for the group's line. The note's own words, with their numbers
+// and each file, are in its row.
+function plainNote(text: string): string {
+  if (/^Sandbox ready/.test(text)) return "Workroom set up the sandbox";
+  const out = /^Out of the sandbox: (\d+) files written, (\d+) removed, (\d+) left out\./.exec(text);
+  if (!out) return text;
+  const [saved, removed, left] = out.slice(1).map(Number);
+  const did = [saved && `${plural(saved, "file")} saved`, removed && `${plural(removed, "file")} removed`, left && `${plural(left, "file")} not taken over`].filter(Boolean);
+  return `The agent's work: ${did.join(", ")}`;
+}
+
 function showSetupNote(c: Building, e: Ev, d: any) {
   const ready = /^Sandbox ready/.test(d.text ?? "");
   // A sandbox was made: the copy fits, however it came to.
@@ -591,7 +602,7 @@ function showSetupNote(c: Building, e: Ev, d: any) {
   if (d.error && (d.workflow?.waiting === "flagged" || /^The workflow stopped/.test(d.text ?? ""))) b.stop = d.text;
   else if (d.moved || d.workflow?.waiting === "") b.stop = undefined;
   // Otherwise the line says the latest note, marked as that note is: an earlier error stays marked on its own row.
-  b.sum = d.error ? d.text : b.stop ?? (ready ? "Workroom set up the sandbox" : d.text);
+  b.sum = d.error ? d.text : b.stop ?? plainNote(d.text ?? "");
   b.bad = !!d.error || b.stop !== undefined;
 }
 

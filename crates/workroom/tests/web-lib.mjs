@@ -426,6 +426,13 @@ try {
     assert.deepEqual(kindsOf([["note", { get: [], made: "wrote" }]]), ["versions"]);
     assert.deepEqual(kindsOf([["note", { warn: true, made: "failed" }], ["note", { made: "failed" }]]), ["event", "setup"]);
   });
+  check("the conversation: what came of the agent's files is said in plain words, with the whole note under it", () => {
+    const line = (text) => { const [b] = build([["note", { text, lines: ["wrote a.txt"] }]]).blocks; assert.equal(b.rows[0].text, text); return b.sum; };
+    assert.equal(line("Out of the sandbox: 0 files written, 0 removed, 1 left out."), "The agent's work: 1 file not taken over");
+    assert.equal(line("Out of the sandbox: 12 files written, 1 removed, 0 left out."), "The agent's work: 12 files saved, 1 file removed");
+    assert.equal(line("Sandbox ready (process fence (bubblewrap)). 3 files handed in. Network: none."), "Workroom set up the sandbox");
+    assert.equal(line("Anything else stays as it is."), "Anything else stays as it is.");
+  });
   check("the conversation: a failure in the project's CI joins the step after Finish that failed up to 20 minutes before it", () => {
     const step = ["note", { after_finish: "failed", summary: "It stopped" }, 1000];
     const ci = (ts, more = {}) => ["check", { state: "failed", why: "in the project's CI: a test failed", ...more }, ts];

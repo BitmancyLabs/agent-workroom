@@ -84,7 +84,8 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
       throw e;
     }), null);
     // Others are ahead, or its check still runs: it has its place, and nothing went in yet.
-    const said = (done: any) => toast(done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}. It goes in by itself.` : ok);
+    const said = (done: any) => toast(done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}. It goes in by itself.`
+      : done.changed === false ? "Finished. There was nothing new to add." : ok);
     if (merged) said(merged);
     // The base has newer work on the same files: the agent combines the two in the task, when the person says so.
     if (asked.combine) {

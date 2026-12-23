@@ -134,6 +134,7 @@ def documents(base, others):
         one_removed_it(d, plain, first_removed, choice)
     text_and_a_document(d)
     the_persons_own(d)
+    kept_their_own(d)
     no_room_for_the_agent(d)
     a_restart(d)
 
@@ -163,6 +164,8 @@ def left_alone(d, plain):
           str(texts(v)[start:]))
     status, said = d.h.finish(t)
     shown = said["api"]["versions"][0] if status == 409 else {}
+    check("nothing changed. The task \u201cAutumn budget\u201d changed offer.docx too. Choose" in said["error"],
+          f"{where}: finish says who changed the document in whole sentences", said["error"])
     check(status == 409 and said["api"]["under_way"] and said["api"]["agent"] and shown["theirs"]["who"] == "From \u201cAutumn budget\u201d"
           and shown["ours"]["who"] == "This task's" and shown["second"] == BESIDE and not shown["you"]
           and d.h.ok("GET", f"/api/tasks/{t}/versions")["versions"] == [shown],
@@ -172,6 +175,8 @@ def left_alone(d, plain):
     v = d.h.wait(t, idle)
     check(status == 200 and v["turns"][-1]["state"] == "done" and d.choose(t, {"offer.docx": "both"})[0] == 409 and d.put_out() == [],
           f"{where}: chosen, nothing waits, and the versions put out for the agent are gone", str(said)[:300] + str(d.put_out()))
+    now = d.h.ok("GET", f"/api/tasks/{t}/versions")
+    check(not now["versions"] and not now["under_way"], f"{where}: nothing waits, and it says so", str(now))
     status, said = d.h.finish(t)
     check(status == 200 and (folder / "offer.docx").read_bytes() == PRICE and (folder / BESIDE).read_bytes() == DATE,
           f"{where}: with both kept, both changes are in the project", f"{said} {sorted(x.name for x in folder.iterdir())}")
@@ -299,6 +304,24 @@ def the_persons_own(d):
     check(status == 200 and (folder / "offer.docx").read_bytes() == DATE and d.fetch(t, "your version") == PRICE
           and any("You kept the agent's version of offer.docx. Your version was not kept" in x for x in texts(v)),
           "chosen at finish, the person's own version can be had back", str(said) + str(texts(v)[-3:]))
+    check(said["changed"] and IN_NOW in texts(v), "and it says that the task's work is in the folder", str(texts(v)[-3:]))
+
+
+IN_NOW = "The task's work is in your folder now."
+
+
+def kept_their_own(d):
+    """The person keeps their own version at Finish. Where the task did nothing else, nothing came into the folder."""
+    for more in ([], ["writenow list.txt new"]):
+        folder, p = d.project({"offer.docx": START}, True)
+        t = d.task(p, "Winter offer", [put("offer.docx", DATE), *more])
+        (folder / "offer.docx").write_bytes(PRICE)
+        status, said = d.h.finish(t, choices={"offer.docx": "mine"})
+        now = texts(d.h.task(t))
+        nothing = any("Nothing in your folder changed" in x for x in now)
+        check(status == 200 and (folder / "offer.docx").read_bytes() == PRICE and (folder / "list.txt").exists() is bool(more)
+              and said["changed"] is bool(more) and nothing is not bool(more) and (IN_NOW in now) is bool(more),
+              f"their own version kept, {'the rest of the task is in the folder' if more else 'nothing of the task is'}, and it says so", f"{said} {now[-3:]}")
 
 
 def no_room_for_the_agent(d):
