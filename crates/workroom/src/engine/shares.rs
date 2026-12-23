@@ -234,7 +234,11 @@ impl Engine {
         let projects = self
             .db(|c| project_folder::rows(c, "WHERE kind != ?1 ORDER BY id", params![chats::CHATS]))
             .unwrap_or_default();
+        // A folder is offered from the projects of the asking agent's own organization, never another's.
+        let placing = self.placing(crate::orgs::DEFAULT).ok();
         for r in rows.iter_mut() {
+            let id = |v: &Value| v.as_i64().unwrap_or(0);
+            let asking = placing.as_ref().and_then(|p| p.of_task(id(&r["task_id"])));
             let guess = r["guess"].as_str().unwrap_or("");
             let offered = real_folder(guess).ok().or_else(|| {
                 let what = r["what"].as_str().unwrap_or("").to_lowercase();
@@ -245,6 +249,10 @@ impl Engine {
                 projects
                     .iter()
                     .filter(|p| p["id"] != r["project_id"])
+                    .filter(|p| {
+                        let at = placing.as_ref().and_then(|x| x.of_project(id(&p["id"])));
+                        at.is_some() && at == asking
+                    })
                     .find(|p| {
                         let name = p["name"].as_str().unwrap_or("").to_lowercase();
                         let base = name_of(p.folder()).to_lowercase();
@@ -511,10 +519,6 @@ impl Engine {
         );
         self.emit(task_id, 0, "state", json!({"share": id}));
         Ok((id, at))
-    }
-
-    fn is_chats_project(&self, project_id: i64) -> bool {
-        self.project(project_id).is_ok_and(|p| p.is_chats())
     }
 
     /// The person takes a share back: gone from each task's sandbox from its next turn.

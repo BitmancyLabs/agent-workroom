@@ -140,6 +140,9 @@ impl Engine {
                 ),
             ));
         };
+        if project["kind"] == chats::CHATS {
+            self.login_in_org(&agent.id, &task.org)?;
+        }
         // The project's own agent is kept as empty, as a new task keeps it: the task runs whatever the project runs.
         let kind = if agent.id == self.agent_for(&dir).id {
             String::new()

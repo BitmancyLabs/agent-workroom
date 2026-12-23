@@ -7,7 +7,13 @@ use super::*;
 /// What the meter holds since `since`, added up by account, organization, item, model or day (`by`). Each row says how
 /// many of its turns reported no cost and no tokens: a sum is of what was reported, and a row with nothing
 /// reported has no sum.
-pub fn usage(conn: &Connection, by: &str, since: i64, tz: &TimeZone) -> Result<Vec<Value>, String> {
+pub fn usage(
+    conn: &Connection,
+    by: &str,
+    since: i64,
+    tz: &TimeZone,
+    org: Option<&str>,
+) -> Result<Vec<Value>, String> {
     if !["account", "org", "item", "model", "day"].contains(&by) {
         return Err(format!(
             "by is account, org, item, model or day (got {by:?})"
@@ -27,8 +33,8 @@ pub fn usage(conn: &Connection, by: &str, since: i64, tz: &TimeZone) -> Result<V
     let rows = db::rows(
         conn,
         "SELECT m.*, COALESCE(t.title, '') AS title FROM meter m LEFT JOIN tasks t ON t.id = m.task_id \
-         WHERE m.started_ts >= ?1 ORDER BY m.turn_id",
-        params![since],
+         WHERE m.started_ts >= ?1 AND (?2 IS NULL OR COALESCE(NULLIF(m.org, ''), 'default') = ?2) ORDER BY m.turn_id",
+        params![since, org],
     )?;
     for r in rows {
         let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
