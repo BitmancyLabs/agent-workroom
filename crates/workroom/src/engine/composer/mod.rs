@@ -594,7 +594,8 @@ mod tests {
         e.accept_consent(&crate::consent::hash(&facts)).unwrap();
         e.db(|c| {
             c.execute_batch(
-                "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (1, 'p', '/nonexistent/p', 'main', 1);
+                "INSERT INTO folders (id, name, path, base_branch) VALUES (1, 'p', '/nonexistent/p', 'main');
+                 INSERT INTO projects (id, name, main_folder, created_ts) VALUES (1, 'p', 1, 1);
                  INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (1, 1, 't', 'p', 'idle', 1);
                  INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (1, 1, 'author', 'claude', 'running', 1);",
             )
