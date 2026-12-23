@@ -36,13 +36,15 @@
 //!
 //! What it does not promise: that a workflow is a good one. A command is the person's, and so is a prompt.
 
+use super::acting::with_principal;
 use super::check::{tail, Fenced, FencedEnd};
-use super::workflows::{step_of, visits_of};
+use super::task_facts::step_of;
+use super::workflows::visits_of;
 use super::*;
 use crate::workflows::{
     commit_of_turn, follow, message_without_outcome, outcome_of_turn, still_at, words_of, Reported,
-    BUILTIN, COMMAND_FAILED, COMMAND_OK, DEFAULT_ASK_AGAIN, MAX_AUTO_MOVES, MAX_CHAIN,
-    MAX_CHILDREN, MAX_ITEMS_PER_ACTION, MAX_ITEM_DEPTH, OUTCOME_LINE,
+    COMMAND_FAILED, COMMAND_OK, DEFAULT_ASK_AGAIN, MAX_AUTO_MOVES, MAX_CHAIN, MAX_CHILDREN,
+    MAX_ITEMS_PER_ACTION, MAX_ITEM_DEPTH, OUTCOME_LINE,
 };
 
 mod agents;
@@ -96,27 +98,6 @@ pub(super) fn starts_on_enter(step: &Value) -> bool {
 /// The name of the copy of a task's commit that its workflow's commands run on (`Engine::check_copy`).
 pub(super) fn command_copy(task_id: i64) -> String {
     format!("w{task_id}")
-}
-
-thread_local! {
-    /// The person or event that set off the list of actions this thread is carrying out, while it does.
-    static ACTING_FOR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Who or what set off the workflow's run that this thread is carrying out, when it is carrying one out. Every
-/// entry the run writes to the record names it (`Engine::rec_map`), whichever part of the engine writes the
-/// entry: the start of a task, a prompt sent, a prompt file kept.
-pub(super) fn acting_for() -> Option<String> {
-    ACTING_FOR.with(|p| p.borrow().clone())
-}
-
-/// Run `f` with `principal` as who set off what it writes to the record, as a workflow's run does: a turn that a
-/// message between agents started names that message (`message:N`).
-pub(super) fn with_principal<T>(principal: &str, f: impl FnOnce() -> T) -> T {
-    let outer = ACTING_FOR.with(|p| p.replace(Some(principal.to_string())));
-    let out = f();
-    ACTING_FOR.with(|p| *p.borrow_mut() = outer);
-    out
 }
 
 /// The record's actor for what a workflow does.
@@ -546,10 +527,6 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn on_own_workflow(task: &Value) -> bool {
-        !matches!(task["workflow"].as_str(), None | Some("") | Some(BUILTIN))
-    }
-
     /// The task came into a step, or something else happened to it: run what its step says of that, in a thread
     /// of its own. Nothing for a task on the built-in workflow.
     pub(super) fn flow_after(&self, task_id: i64, trigger: &str, cause: Cause) {
@@ -937,9 +914,8 @@ impl Engine {
     fn flow_chain(self: &Arc<Self>, task_id: i64, trigger: &str, chain: Chain) {
         // What this thread writes until the run ends is the run's. A run can begin inside another's thread (an
         // item's end sets off `children_done` on the item that made it): that one's principal comes back after.
-        let outer = ACTING_FOR.with(|p| p.replace(Some(chain.cause.principal.clone())));
-        self.flow_chain_run(task_id, trigger, chain);
-        ACTING_FOR.with(|p| *p.borrow_mut() = outer);
+        let principal = chain.cause.principal.clone();
+        with_principal(&principal, || self.flow_chain_run(task_id, trigger, chain));
     }
 
     fn flow_chain_run(self: &Arc<Self>, task_id: i64, trigger: &str, mut chain: Chain) {

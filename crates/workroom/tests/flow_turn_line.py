@@ -259,7 +259,8 @@ def turn_line(base, others):
         l = line(b)
         check(all(len(h.task(t)["turns"]) == n and line(t) for t, n in turns.items()) and h.task(kept)["turns"] == [],
               "a restart that waits starts nothing of the line, whatever room there is")
-        check(l["for"] == "held" and "waits to restart" in l["why"] and act(b, "now")[0] == 409, "and the task says so", json.dumps(l))
+        check(l["for"] == "restart" and l["why"] == "Workroom is restarting. This task goes on by itself afterwards." and act(b, "now")[0] == 409,
+              "and the task says so", json.dumps(l))
         restart("/cancel")
         h.wait(b, said("b-called-off")); h.wait(kept, said("kept-ran"))
         v = h.wait(e, lambda v: idle(v) and len(v["turns"]) > turns[e])
