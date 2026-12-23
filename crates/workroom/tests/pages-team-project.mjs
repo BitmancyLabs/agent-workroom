@@ -12,11 +12,16 @@ const w = await startWorkroom("pages-team-project");
 const { b, ok, get, post } = w;
 const text = (css) => b.evaluate(`document.querySelector(${JSON.stringify(css)})?.innerText ?? ""`);
 const settled = (v) => v.answering === null && v.next.length === 0 && v.lines.length && v.lines.at(-1).who === "workroom";
-// One of a list's choices, by its words.
+// One of a list's choices, by its words. They are looked for here, and only the place of the choice goes to the page.
 const choose = async (id, words) => {
-  await b.click(`#${id} button`); await b.until(`[...document.querySelectorAll('[role=option]')].some((o) => o.innerText.includes(${JSON.stringify(words)}))`, `the choice ${words}`, 5000);
-  await b.evaluate(`[...document.querySelectorAll('[role=option]')].find((o) => o.innerText.includes(${JSON.stringify(words)})).setAttribute('data-want', '')`);
-  await b.click("[role=option][data-want]"); await b.until(`document.querySelector('#${id}').innerText.includes(${JSON.stringify(words)})`, `${words} chosen`, 5000);
+  await b.click(`#${id} button`);
+  const at = await waitFor(async () => {
+    const i = (await b.evaluate("[...document.querySelectorAll('[role=option]')].map((o) => o.innerText)")).findIndex((o) => o.includes(words));
+    return i < 0 ? null : { i };
+  }, `the choice ${words}`);
+  await b.evaluate(`document.querySelectorAll('[role=option]')[${at.i}].setAttribute('data-want', '')`);
+  await b.click("[role=option][data-want]");
+  await waitFor(async () => (await text(`#${id}`)).includes(words), `${words} chosen`);
 };
 const wide = () => b.evaluate("document.documentElement.scrollWidth <= innerWidth + 1");
 
