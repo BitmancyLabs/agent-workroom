@@ -12,7 +12,7 @@ out/%: %.txt
 """
 
 
-# fits: crates/workroom/src/engine/ready.rs crates/workroom/src/engine/check.rs crates/fence/src/bwrap.rs
+# fits: crates/workroom/src/engine/ready.rs crates/workroom/src/engine/cargos.rs crates/workroom/src/engine/check.rs crates/fence/src/bwrap.rs
 # seconds: 42
 def ready_build(base, others):
     """A project's ready-made build: the person's command, run on the newest commit of the base branch; a new task's
@@ -210,6 +210,16 @@ def ready_build(base, others):
     # What is kept is by the ignore rules of its commit. A task with others has it nowhere among its own files.
     told = run(rules, "ls out || echo none; make", "writenow .gitignore nothing/\n")
     check("none" in told and "built a" in told and "built b" in told, "a task whose ignore rules do not leave the build out gets none of it", told)
+
+    # What Cargo built is used all the same, and nothing beside it. Here is a folder laid out as Cargo's: that the real one
+    # builds what it has to is checked in engine/ready_cargo_tests.rs.
+    cargos = "out/cargo/debug/deps/one-0123456789abcdef"
+    h.ok("POST", url, {"command": "", "ready": f"make; cd out; mkdir -p cargo/debug/build cargo/debug/deps cargo/debug/.fingerprint; echo '{{}}' > cargo/.rustc_info.json; echo by cargo > ../{cargos}; echo 'x: /elsewhere/one.rs' > ../{cargos}.d"})
+    until(lambda: (kept / "build" / cargos).exists(), "the build with a folder of Cargo's", secs=60)
+    six = task("Six")
+    told, notes = run(six, f"cat {cargos}; make", "helper rm note.md\n"), of_ready(six)
+    check("by cargo" in told and "built a" in told and "built b" in told and len(notes) == 1 and "Only what Cargo built in it is used: note.md was there and is not in this task." in notes[0],
+          "where a file is gone what Cargo built is used, nothing else is, and the conversation says so", json.dumps([told, notes]))
 
     # What goes, and when.
     own = [builds / f"a{one}", builds / f"a{one}.files"]

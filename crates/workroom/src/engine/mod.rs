@@ -62,6 +62,7 @@ mod backups;
 mod base_remote;
 mod big_copy;
 mod budgets;
+mod cargos;
 mod chat_files;
 mod chats;
 mod check;
