@@ -60,11 +60,12 @@ async function work(org, word, project, place) {
 }
 
 // Where `word` is on the page now: the words and the attributes of every element, shown or not.
+// The note of what the person did last, and what is read out of it, are left out once it is gone from view.
 const look = (word) => b.evaluate(`(() => {
   const word = new RegExp(${JSON.stringify(word)}, "i"), out = new Set();
   const near = (e) => { const ids = []; for (let p = e; p && ids.length < 2; p = p.parentElement) if (p.id) ids.push('#' + p.id); return ids.join(' in '); };
   for (const e of document.querySelectorAll('body *')) {
-    if (['SCRIPT', 'STYLE'].includes(e.tagName) || e.closest('#consent, #sandbox-all, [data-action="consent.accept"]')) continue;
+    if (['SCRIPT', 'STYLE'].includes(e.tagName) || e.closest('#consent, #sandbox-all, #toast[hidden], #toast-say, [data-action="consent.accept"]')) continue;
     const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join(' ');
     if (word.test(own)) out.add(near(e) + ': ' + own.trim().slice(0, 90));
     for (const a of e.attributes) if (word.test(a.value)) out.add(near(e) + ': ' + a.name + '=' + a.value.slice(0, 70));
@@ -148,16 +149,45 @@ try {
   ok(await b.evaluate("window.__wrong") === 0 && /Quokka lab/.test(await b.text("#org-switch")), "a team chat's address opens its organization before the team chat shows", String(await b.evaluate("window.__wrong")));
   await b.evaluate("localStorage.setItem('workroom.org', 'default')");
 
+  // What is done there with another organization's things, which the server refuses to a request that names this one.
+  const across = {
+    triggers: async () => {
+      await b.click("[data-make-key=quokka-hook]"); await b.wait("#hook-secret-value", 10000).catch(() => {});
+      ok(await has("#hook-secret-value"), "a webhook of the other gets its key there", await b.text("#toast")); await b.key("Escape"); await b.gone("#hook-secret", 5000);
+    },
+    usage: async () => {
+      await b.click('[aria-label="More for the budget quokka-month"]'); await b.wait("#budget-edit-quokka-month", 5000); await b.settle(); await b.click("#budget-edit-quokka-month");
+      await b.wait("#budget-form", 5000); await b.settle(); await b.type("#budget-form [name=limit]", "70"); await b.click("#budget-form [type=submit]"); await b.gone("#budget-form", 10000).catch(() => {});
+      const its = (await get("/api/budgets")).budgets.find((x) => x.id === "quokka-month");
+      ok(its.limit === 70 && !(await has("#budget-form")), "a budget of the other is changed there", JSON.stringify(its.limit));
+      await b.until("document.querySelector('#toast').hidden", "the note of it to go", 15000);
+    },
+  };
   // A page about the whole computer says it shows a part, and shows the rest on the person's word, until they switch.
   for (const [v, line] of [["accounts", "#accounts-scope"], ["tools", "#tools-scope"], ["triggers", "#triggers-scope"], ["usage", "#usage-scope"], ["record", "#record-scope"]]) {
     await w.open(v); await b.evaluate("location.reload()"); await b.wait(line, 15000); await b.settle();
     await b.click(line);
     await b.until(`/quokka/i.test(document.querySelector('#view-${v}').innerText)`, `${v} to show all`, 10000).catch(() => {});
     ok(/quokka/i.test(await b.text(`#view-${v}`)), `${v} shows every organization's when asked`);
+    await across[v]?.();
     await b.until(`document.querySelector(${JSON.stringify(line)})?.innerText.startsWith('Only')`, "the way back", 5000);
     await b.click(line); await b.until(`!/quokka/i.test(document.querySelector('#view-${v}').innerText)`, `${v} to show its own`, 10000).catch(() => {});
     await clean(`${v}, set back,`);
   }
+
+  // Its project's settings open in it.
+  await b.click("#settings-open"); await b.wait("#settings-projects-scope", 10000); await b.click("#settings-projects-scope");
+  const theirs = OF[LAB].project; await b.wait(`#settings [data-open-project="${theirs}"]`, 5000); await b.click(`#settings [data-open-project="${theirs}"]`);
+  await b.wait("#project-settings:not([hidden]) #ps-title", 10000).catch(() => {}); await b.settle();
+  ok(/quokka/i.test(await b.text("#ps-title")) && /Quokka lab/.test(await b.text("#org-switch")), "the settings of a project of the other open with its organization", `${await b.text("#ps-title")} ${await b.text("#org-switch")} ${await b.text("#toast")}`);
+  await b.click("#ps-close");
+  // A task that is open while its project goes to another organization takes the page along, and is still read.
+  await b.goto(`${w.url}#task-${OF[LAB].has.letter}`); await b.wait("#task #composer", 10000);
+  await post(`/api/projects/${theirs}/settings`, { key: "org", value: "default" }); await b.until("/Default/.test(document.querySelector('#org-switch')?.innerText)", "the page to follow", 10000).catch(() => {});
+  await b.settle();
+  ok(/Default/.test(await b.text("#org-switch")) && /quokka said/.test(await b.text("#task")), "an open task whose project moves takes the page along", `${await b.text("#org-switch")} ${await b.text("#toast")}`);
+  await post(`/api/projects/${theirs}/settings`, { key: "org", value: LAB });
+  await b.evaluate("localStorage.setItem('workroom.org', 'default')");
 
   // ------------------------------------------------------------------------------------------------- what the server gives
   // Asked for one organization, an answer holds nothing of the other, and says only how much there is.

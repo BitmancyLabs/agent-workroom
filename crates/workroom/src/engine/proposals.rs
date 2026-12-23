@@ -114,7 +114,7 @@ impl Engine {
                 format!("{MAX_OPEN} of this item's proposals wait for the person already"),
             ));
         }
-        // Where the person may want it: the project named, when the person has one by that name, else the item's
+        // Where the person may want it: the project named, when this organization has one by that name, else the item's
         // own. A quick chat has none of its own: the person picks.
         let task = self.task(task_id)?;
         let own = if self.is_chat(task_id) {
@@ -127,15 +127,19 @@ impl Engine {
         } else if named.is_empty() {
             own
         } else {
-            self.db(|c| {
-                db::one(
+            let by_name = self.db(|c| {
+                db::rows(
                     c,
-                    "SELECT id FROM projects WHERE lower(name) = lower(?1) AND kind != ?2 ORDER BY id LIMIT 1",
+                    "SELECT id FROM projects WHERE lower(name) = lower(?1) AND kind != ?2 ORDER BY id",
                     params![named, chats::CHATS],
                 )
-            })?
-            .and_then(|r| r["id"].as_i64())
-            .unwrap_or(own)
+            })?;
+            let placing = self.placing(crate::orgs::DEFAULT)?;
+            by_name
+                .iter()
+                .filter_map(|r| r["id"].as_i64())
+                .find(|id| placing.of_project(*id) == placing.of_task(task_id))
+                .unwrap_or(own)
         };
         let chosen = of.map_or(Value::Null, |(_, chosen)| chosen.clone());
         let kept = match chosen.as_object() {

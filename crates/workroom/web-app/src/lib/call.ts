@@ -12,12 +12,21 @@ const MAY_HAVE_ENDED = [401, 403, 413];
 // The organization open on the page, named with every call: the server then knows which one is meant. lib/org.ts says it.
 let open: string | null = null;
 export const callsFrom = (org: string) => { open = org; };
+/** A call about a thing of an organization that need not be the open one, from a page that shows every organization's:
+ *  it names that one. The server refuses a thing that is not in the organization a call names. */
+export const at = (org: string, path: string) => `${path}${path.includes("?") ? "&" : "?"}org=${encodeURIComponent(org)}`;
+// The organization a call is about: the one its address names (an organization's own files, or `at`), else the open one.
+const orgOf = (path: string) => {
+  const own = /^\/api\/orgs\/([^/?]+)\/|[?&]org=([^&]*)/.exec(path);
+  return own ? decodeURIComponent(own[1] ?? own[2]) : open;
+};
 
 // One call to Workroom's API. A refusal comes back as an error in the server's own words. When the sign-in ended, the
 // answer waits until the person signed in again: a read is then made again, so no part of the page is replaced by an
 // error; a change was not made, and is not made later by itself: its error says so, and the caller keeps what was typed.
 export async function api<T = any>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const call = () => fetch(path, { method, headers: { "content-type": "application/json", ...(open && { "workroom-org": open }) }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+  const org = orgOf(path);
+  const call = () => fetch(path, { method, headers: { "content-type": "application/json", ...(org && { "workroom-org": org }) }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
   let res = await call();
   if (MAY_HAVE_ENDED.includes(res.status) && await signInEnded()) {
     if (method === "POST") { const e = new ApiError("Not done: your sign-in had ended. Do it again now that you are signed in."); e.status = 401; throw e; }
