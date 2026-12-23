@@ -979,6 +979,12 @@ impl Engine {
                 output,
                 why: format!("the sandbox: {why}"),
             },
+            Outcome::Killed(31) => CheckEnd {
+                state: "error",
+                exit_code: None,
+                output,
+                why: format!("it was {}", super::parts::BAD_CALL),
+            },
             Outcome::Killed(signal) => CheckEnd {
                 state: "error",
                 exit_code: None,

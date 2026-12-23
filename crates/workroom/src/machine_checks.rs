@@ -485,8 +485,8 @@ fn bubblewrap_check(at: &Places) -> (Check, bool) {
                 check(
                     "bubblewrap",
                     Status::Warn,
-                    format!("{version}: it cannot keep a sandboxed program from making user namespaces of its own (0.8.0 and later can)"),
-                    vec!["A known gap, not a stop. A newer bubblewrap closes it.".into()],
+                    format!("{version}: it has no lock of its own on new user namespaces (0.8.0 and later do); Workroom's list of refused system calls keeps sandboxed programs from making them"),
+                    vec!["Not a gap any more, and not a stop. A newer bubblewrap adds a second lock.".into()],
                 )
             };
             (found, true)

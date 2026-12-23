@@ -133,14 +133,18 @@ impl Ends {
     }
 }
 
+/// What signal 31 means (after "was"): the sandbox ends a 32-bit program so (`fence::seccomp`).
+pub(super) const BAD_CALL: &str = "ended by signal 31 (Bad system call): the sandbox runs no 32-bit programs, and ends one at its first call";
+
 /// "ended with 2", or what a shell means by a number above 128.
 fn ended(code: i32) -> String {
     match code {
         127 => "ended with 127 (a program it names is not there)".into(),
         126 => "ended with 126 (a program it names could not be started)".into(),
         137 => "was killed (signal 9), as the system does when memory runs out".into(),
+        159 => format!("was {}", BAD_CALL),
         // Not 129: it is git's end for a call it cannot make, far more often than a hang-up.
-        130..=159 => format!("was ended by signal {}", code - 128),
+        130..=158 => format!("was ended by signal {}", code - 128),
         _ => format!("ended with {code}"),
     }
 }
