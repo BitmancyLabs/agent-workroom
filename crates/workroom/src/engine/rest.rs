@@ -479,9 +479,12 @@ impl Engine {
     /// Start again each turn that its account's limit cut, once the limit has reset. A session a person has gone on
     /// with meanwhile (a turn started since, or one running), or whose item is finished, is left as it is, and its
     /// row goes. One whose account rests again (another turn's limit moved the reset later) waits for that reset;
-    /// one whose start is refused otherwise (a budget, the consent) is tried again later, a few times. The row goes
+    /// one whose start is refused otherwise (a budget) is tried again later, a few times. The row goes
     /// when the turn has begun (`begin_turn_with`). So does a turn that was held back while Workroom waited to restart
     /// (`held`, `restart.rs`): it never ran, and starts with everything it was to be started with.
+    ///
+    /// While "Before you start" is not accepted nothing is tried and nothing given up: an update may ask for it in the
+    /// night, and all of it goes on at the first look after the person accepted.
     pub(super) fn resume_tick(self: &Arc<Self>, now: i64) {
         // Workroom waits to restart: all of it waits for that.
         if self.starts_no_turns() {
@@ -495,6 +498,9 @@ impl Engine {
                 params![now, AFTER_RESET_SECS],
             )
         });
+        if self.require_consent().is_err() {
+            return;
+        }
         let Ok(due) = self.db(|c| {
             db::rows(
                 c,

@@ -190,8 +190,8 @@ fn a_message_that_goes_by_itself_is_told_behind_one_that_is_held_back() {
 /// The words kept with a cut turn say that it goes on by itself only while it does.
 #[test]
 fn a_cut_turn_says_it_goes_on_by_itself_only_while_it_does() {
-    // "Before you start" is not accepted here, which refuses every start.
     let (_dir, e) = engine("waits-given-up");
+    accept(&e);
     let goes = "A restart of Workroom cut this turn; it goes on by itself";
     let stays = "A restart of Workroom cut this turn; it did not go on by itself";
     let cut = |id: i64| {
@@ -215,8 +215,9 @@ fn a_cut_turn_says_it_goes_on_by_itself_only_while_it_does() {
         )
     };
     let needs_you = ("interrupted".to_string(), stays.to_string());
-    // Refused once more, it is tried again; refused for the last time, it is given up.
+    // Refused once more (its project is paused), it is tried again; refused for the last time, it is given up.
     cut(1);
+    sql(&e, "UPDATE projects SET paused_ts = 1");
     kept(&e, 1, "restart", 0, 1);
     sql(&e, "UPDATE resume_after_limit SET tries = 4");
     e.resume_tick(now());
@@ -384,30 +385,33 @@ fn a_refused_start_names_what_refused_it_and_when_it_is_tried_again() {
 }
 
 #[test]
-fn a_start_refused_for_before_you_start_says_so_until_it_is_accepted_and_then_when_it_goes_on() {
-    let (_dir, e) = engine("waits-refused-consent");
+fn nothing_is_tried_or_given_up_until_before_you_start_is_accepted() {
+    let (_dir, e) = engine("waits-untried");
     task(&e, 1, "idle", "interrupted", "");
-    kept(&e, 1, "restart", 1, 1);
+    kept(&e, 1, "restart", 0, 1);
+    message(&e, 1, 0, now());
     let at = now();
-    e.resume_tick(at);
-    let next = rest::when(at + 600);
+    // Six looks, ten minutes apart, is what a start that is refused for another reason gets.
+    for look in 0..8 {
+        e.resume_tick(at + look * 600);
+    }
+    let row = |what: &str| e.db(|c| db::one(c, what, params![])).unwrap();
+    let kept = row("SELECT tries, at FROM resume_after_limit").expect("the cut turn is still kept");
+    assert_eq!(kept, json!({"tries": 0, "at": 1}));
+    assert!(row("SELECT id FROM queued").is_some(), "the message waits");
+    assert!(
+        row("SELECT id FROM events WHERE kind = 'note'").is_none(),
+        "nothing was refused"
+    );
     let (what, standing, why) = said(&e, 1);
     assert_eq!(
         (what.as_str(), standing.as_str()),
         ("consent", "before_you_start")
     );
-    assert_eq!(
-        why,
-        format!("“Before you start” waits for you to read and accept it on Workroom's page. This task then goes on by itself, at {next}.")
-    );
+    assert_eq!(why, "“Before you start” waits for you to read and accept it on Workroom's page. This task then goes on by itself.");
     accept(&e);
-    let (what, standing, why) = said(&e, 1);
-    assert_eq!(
-        (what.as_str(), standing.as_str()),
-        ("refused", "starts_later")
-    );
-    assert_eq!(
-        why,
-        format!("“Before you start” is accepted now. It was not yet when this task last tried to start. Workroom tries again by itself at {next}.")
+    is_restart(
+        said(&e, 1),
+        "Workroom was restarted. This task goes on by itself.",
     );
 }

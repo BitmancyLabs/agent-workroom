@@ -545,7 +545,8 @@ impl Engine {
     /// own (the person wrote to its chat directly) is waited for; its turn's end moves the room on.
     pub(super) fn room_next(self: &Arc<Self>, id: i64) {
         // Workroom waits to restart: the line stays as it is, and the next start goes on with it.
-        if self.starts_no_turns() {
+        // So it does while "Before you start" is not accepted; the clock's first look after that goes on with it.
+        if self.starts_no_turns() || self.require_consent().is_err() {
             return;
         }
         let _one = lock(&TURNING);
