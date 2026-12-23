@@ -35,6 +35,17 @@ const EXTENSION_FILE: &str = "workroom-tools.mjs";
 const SERVERS_FILE: &str = "servers.json";
 const EXTENSION: &str = include_str!("pi_tools.mjs");
 
+/// What the extension tells the adapter where a message of the model's begins, and where it ends. pi-acp sends its own
+/// notes ("Context nearing limit, running automatic compaction...") as parts of the answer with nothing to tell them
+/// by, so what comes between two messages is known to be the program's only by these.
+pub const MESSAGE_BEGINS: &str = "workroom: the model writes";
+pub const MESSAGE_ENDS: &str = "workroom: the model has written";
+/// Set by [`LAUNCH_FILE`] where the adapter marks what an extension says, so the two lines above can be told from
+/// words. An older adapter would show them.
+const MARKS: &str = "WORKROOM_MARKS_MESSAGES";
+/// The first pi-acp that marks it (`_meta.piAcp.notify`).
+const MARKS_SINCE: [u32; 3] = [0, 0, 32];
+
 /// The runtimes a launcher may name on its first line. Bun runs a Node.js script too, so the adapter runs on the
 /// launcher's runtime.
 const RUNTIMES: [&str; 2] = ["node", "bun"];
@@ -94,6 +105,30 @@ impl Install {
         out
     }
 
+    /// Whether the adapter marks what an extension says, by its version. One that does not say its version is taken
+    /// for an older one.
+    fn marks_notices(&self) -> bool {
+        let package = self
+            .adapter
+            .ancestors()
+            .skip(1)
+            .map(|dir| dir.join("package.json"))
+            .find(|file| file.is_file());
+        let version = package
+            .and_then(|file| std::fs::read(file).ok())
+            .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+            .filter(|json| json["name"] == ADAPTER)
+            .and_then(|json| json["version"].as_str().map(str::to_string));
+        version.is_some_and(|v| {
+            let numbers: Vec<u32> = v
+                .split(['.', '-', '+'])
+                .take(3)
+                .map_while(|n| n.parse().ok())
+                .collect();
+            numbers.len() == 3 && numbers[..] >= MARKS_SINCE[..]
+        })
+    }
+
     /// The files that give Pi the tools of `servers`, for the folder shown at [`FENCED_TOOLS_DIR`]: each one's name,
     /// what it holds, and whether it is a program. `servers` are the ones that are programs, as
     /// [`crate::mcp::acp_servers`] gives them.
@@ -103,8 +138,14 @@ impl Install {
     /// adapter also starts the launcher to ask its version.
     pub fn tools_files(&self, servers: &[serde_json::Value]) -> [(&'static str, String, bool); 3] {
         let launcher = self.launcher.to_string_lossy().replace('\'', "'\\''");
+        let marks = if self.marks_notices() {
+            format!("export {MARKS}=1\n")
+        } else {
+            String::new()
+        };
         let launch = format!(
             "#!/bin/sh\n\
+             {marks}\
              case \" $* \" in\n\
              *\" --mode \"*) exec '{launcher}' \"$@\" -e {FENCED_TOOLS_DIR}/{EXTENSION_FILE} ;;\n\
              *) exec '{launcher}' \"$@\" ;;\n\
@@ -704,6 +745,10 @@ mod tests {
         )));
         assert!(extension.contains("registerTool"));
         assert_eq!(servers, r#"[{"command":"/bin/echo","name":"echo"}]"#);
+        assert!([MESSAGE_BEGINS, MESSAGE_ENDS, MARKS]
+            .iter()
+            .all(|word| extension.contains(&format!("\"{word}\""))
+                || extension.contains(&format!("env.{word}"))));
         assert_eq!(found.binds().len(), 3);
         assert_eq!(found.runtime_dir(), home.join(".bun/bin"));
         assert_eq!(found.problem_now(), None);
@@ -727,6 +772,34 @@ mod tests {
             now.contains(".env") && now.contains("cannot be shown"),
             "{now}"
         );
+    }
+
+    #[test]
+    fn only_an_adapter_that_marks_an_extensions_words_is_sent_the_marks() {
+        let dir = testdir::TestDir::new("pi", "marks");
+        let (launcher, adapter, bun) = laid_out(dir.path());
+        let home = dir.path().join("home");
+        let found = find(&launcher, Some(&adapter), &home, &[], &|n| {
+            (n == "bun").then(|| bun.clone())
+        })
+        .unwrap();
+        let package = home.join("npm/lib/node_modules/pi-acp/package.json");
+        for (json, marks) in [
+            (r#"{"name": "pi-acp", "version": "0.0.32"}"#, true),
+            (r#"{"name": "pi-acp", "version": "0.1.0"}"#, true),
+            (r#"{"name": "pi-acp", "version": "1.0.0-beta.1"}"#, true),
+            (r#"{"name": "pi-acp", "version": "0.0.31"}"#, false),
+            (r#"{"name": "pi-acp"}"#, false),
+            (r#"{"name": "another", "version": "9.0.0"}"#, false),
+        ] {
+            write(&package, json);
+            let [(_, script, _), ..] = found.tools_files(&[]);
+            assert_eq!(
+                script.contains(&format!("export {MARKS}=1\n")),
+                marks,
+                "{json}"
+            );
+        }
     }
 
     #[test]

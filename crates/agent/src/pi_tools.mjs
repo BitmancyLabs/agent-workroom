@@ -7,6 +7,10 @@
 //
 // A call of a tool the person added is asked about first, as the other agents ask. Workroom's own tools ask for
 // themselves where they need to. No packages: only what Node.js and Bun both have.
+//
+// It also says where a message of the model's begins and ends. The adapter sends its own notes as parts of the answer,
+// unmarked, but marks what an extension tells the person: with these two lines Workroom knows what lies between two
+// messages (`acp.rs`), and shows neither line.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -14,6 +18,11 @@ const OWN = "workroom";
 // How long a server may take to start and list its tools: past it, Pi starts without them and the person is told.
 const START_MS = 20_000;
 const MOST_TOOLS = 128;
+const MESSAGE_BEGINS = "workroom: the model writes";
+const MESSAGE_ENDS = "workroom: the model has written";
+// Set where the adapter is new enough to mark them. Not for the programs Pi starts.
+const marks = process.env.WORKROOM_MARKS_MESSAGES === "1";
+delete process.env.WORKROOM_MARKS_MESSAGES;
 
 class Server {
   constructor({ name, command, args = [], env = [] }) {
@@ -148,5 +157,10 @@ export default async function workroomTools(pi) {
     });
   });
   pi.on("session_start", (_event, ctx) => { for (const text of problems.splice(0)) ctx.ui.notify(text, "warning"); });
+  if (marks) {
+    const say = (line) => (event, ctx) => { if (event.message?.role === "assistant") ctx.ui.notify(line, "info"); };
+    pi.on("message_start", say(MESSAGE_BEGINS));
+    pi.on("message_end", say(MESSAGE_ENDS));
+  }
   pi.on("session_shutdown", () => { for (const server of servers) server.child.stdin.end(); });
 }

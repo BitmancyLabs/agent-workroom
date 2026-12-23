@@ -521,8 +521,9 @@ fn answer(
             return Ok("cancelled");
         }
     }
-    out.update(sid, json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!(
-        "\n\n(Stopped after {} steps with tools in one turn. Send a message to go on.)", tools::MOST_STEPS)}}));
+    out.update(sid, json!({"sessionUpdate": "agent_message_chunk", "_meta": {"workroom": {"program": true}},
+        "content": {"type": "text", "text": format!(
+            "Stopped after {} steps with tools in one turn. Send a message to go on.", tools::MOST_STEPS)}}));
     Ok("max_turn_requests")
 }
 
