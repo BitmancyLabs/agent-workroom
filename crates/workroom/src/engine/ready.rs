@@ -142,7 +142,7 @@ impl Files {
 }
 
 /// Where the list of the files of the build kept in `keep` is: beside it.
-fn list_of(keep: &Path) -> PathBuf {
+pub(super) fn list_of(keep: &Path) -> PathBuf {
     let mut name = keep.file_name().unwrap_or_default().to_os_string();
     name.push(".files");
     keep.with_file_name(name)

@@ -313,9 +313,17 @@ impl Lines {
 
     /// Does a run of `task` go or wait right now?
     pub(super) fn busy(&self, task: i64) -> bool {
-        lock(&self.lines)
+        self.unless_busy(task, || ()).is_none()
+    }
+
+    /// Do `work` while no run of the task goes or waits, and none can join meanwhile; nothing when one does. It is short:
+    /// every task's runs wait for it, and it takes no lock.
+    pub(super) fn unless_busy<T>(&self, task: i64, work: impl FnOnce() -> T) -> Option<T> {
+        let lines = lock(&self.lines);
+        let busy = lines
             .get(&task)
-            .is_some_and(|l| l.runs.iter().any(|r| !matches!(r.stage, Stage::Ended(_))))
+            .is_some_and(|l| l.runs.iter().any(|r| !matches!(r.stage, Stage::Ended(_))));
+        (!busy).then(work)
     }
 
     pub(super) fn seen(&self, task: i64, n: i64) -> Seen {

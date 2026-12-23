@@ -53,6 +53,9 @@ export type Block =
   // What Workroom cleared from a task's copy that had grown too big, with a button for each build folder it only moved
   // out of it, which puts that back (until it was, or its day is over).
   | { t: "setAside"; key: string; text: string; task: number; ts: number; items: { id: string; shown: string; size: string; gone: boolean }[] }
+  // The disk is short of room as a new task starts: the tasks that hold the most of what a build makes again, each with
+  // a button that removes it there.
+  | { t: "diskShort"; key: string; text: string; items: { task: number; title: string; size: string }[] }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
   // after it started).
   | { t: "afterAgain"; key: string; text: string; task: number; done: boolean }
@@ -561,6 +564,11 @@ function showCleared(c: Building, e: Ev, d: any) {
     items: d.set_aside.map((x: any) => ({ id: String(x.id), shown: String(x.shown ?? x.path), size: String(x.size ?? ""), gone: false })) });
 }
 
+function showDiskShort(c: Building, e: Ev, d: any) {
+  c.alone({ t: "diskShort", key: `e${e.id}`, text: d.text ?? "",
+    items: d.disk_short.map((x: any) => ({ task: Number(x.task), title: String(x.title ?? ""), size: String(x.size ?? "") })) });
+}
+
 function showPutBack(c: Building, e: Ev, d: any) {
   for (const b of c.blocks) if (b.t === "setAside") for (const x of b.items) if (x.id === d.put_back) x.gone = true;
   c.line(e, d.text ?? "");
@@ -615,6 +623,8 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d) => Array.isArray(d.too_big), show: showTooBig },
   { is: (d) => Array.isArray(d.cleared), show: showCleared },
   { is: (d) => d.put_back, show: showPutBack },
+  { is: (d) => Array.isArray(d.disk_short), show: showDiskShort },
+  { is: (d) => d.builds_cleared > 0, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.after_no || d.combine || d.made === "wrote", show: showStartedOrCombined },
 ];
 

@@ -423,9 +423,9 @@ impl Engine {
         argv.extend(agent.args.iter().map(OsString::from));
         end.acp.cwd = lock(&live.fence).work_copy().to_string_lossy().into_owned();
         if agent.kind == AgentKind::Model {
-            // Model only tells its model itself where its tools work (`chat_agent/tools.rs`), and what the task's tool
-            // servers say of theirs, Workroom's own among them: here it is told only who it is and what the project
-            // asks, when anyone said.
+            // Model only tells its model itself where its tools work (`chat-agent/src/tools.rs`), and what the task's
+            // tool servers say of theirs, Workroom's own among them: here it is told only who it is and what the
+            // project asks, when anyone said.
             let mut preamble = String::new();
             for text in [self.named_agent_note(ctx), self.instructions_note(ctx)]
                 .into_iter()
@@ -1260,7 +1260,7 @@ impl Engine {
                     }
                 }
                 // Workroom's own program for a model alone says what each request to its model used.
-                let asked = &u["_meta"][crate::budgets::ASK_USED];
+                let asked = &u["_meta"][chat_agent::ASK_USED];
                 if let Some(t) = crate::budgets::Tokens::of_claude(asked) {
                     end.count.used_more(t);
                     self.used_so_far(ctx, end);

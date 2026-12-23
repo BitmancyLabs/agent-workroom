@@ -239,6 +239,9 @@ impl Engine {
                     // Build folders moved out of a task's copy, once their day is over or their task has ended.
                     engine.forget_set_aside(now());
                     seen.stamp(now());
+                    // What Workroom can build again, where the disk is short of room, on a thread of its own.
+                    engine.disk_room_tick(now());
+                    seen.stamp(now());
                     test_clock::fail_if_asked();
                     engine.schedules_tick(clock());
                     seen.stamp(now());

@@ -68,6 +68,7 @@ mod check_fix;
 mod check_line;
 mod composer;
 mod copilot_login;
+mod disk_room;
 mod examples;
 mod finish_line;
 mod gate;
@@ -833,7 +834,7 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `restarting`, `tidied`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `restarting`, `tidied`, the one in `disk_room`, and the marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -933,6 +934,8 @@ pub struct Engine {
     started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
     tidied: Mutex<i64>,
+    /// What the looks for room on the disk keep between them (`disk_room.rs`).
+    disk_room: disk_room::Room,
     /// Projects whose coordinator's news waits a while for more before it is told (`leads.rs`).
     lead_settling: Mutex<HashSet<i64>>,
 }
@@ -1080,6 +1083,7 @@ impl Engine {
             clock_seen: health::ClockSeen::default(),
             started_ts: now(),
             tidied: Mutex::new(0),
+            disk_room: disk_room::Room::default(),
             lead_settling: Mutex::new(HashSet::new()),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
