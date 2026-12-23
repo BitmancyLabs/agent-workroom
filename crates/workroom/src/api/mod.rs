@@ -78,13 +78,11 @@ const STARTING_JS: &str = include_str!("../../web/starting.js");
 /// `web/design/README.md`). ui.css carries it built in; the sign-in page loads it from here. Never edited here.
 const DESIGN_THEME: &str = include_str!("../../web/design/theme.css");
 
-/// A file of the page (`name` below `web/`), as it is sent: `built`, the text this program was built with. Only a debug
-/// build can be told to read the page's files from a folder instead (`WORKROOM_TEST_WEB_DIR`), each once, so that the
-/// page tests see a page built again without the program being built again. A release build is compiled without it, and
-/// `make dist` refuses a release program that holds the name.
+/// A file of the page (`name` below `web/`), as it is sent: `built`, the text this program was built with.
+/// `WORKROOM_TEST_WEB_DIR` (`test_hooks.rs`) names a folder to read the page's files from instead, each once, so that
+/// the page tests see a page built again without the program being built again.
 fn page_text(name: &str, built: &'static str) -> &'static str {
-    #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::var_os("WORKROOM_TEST_WEB_DIR") {
+    if let Some(dir) = test_hook!("WORKROOM_TEST_WEB_DIR") {
         static READ: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
         let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
         return read
@@ -93,11 +91,10 @@ fn page_text(name: &str, built: &'static str) -> &'static str {
             .or_insert_with(|| {
                 let at = std::path::Path::new(&dir).join(name);
                 let text = std::fs::read_to_string(&at)
-                    .unwrap_or_else(|e| panic!("WORKROOM_TEST_WEB_DIR: {}: {e}", at.display()));
+                    .unwrap_or_else(|e| panic!("the page tests' folder: {}: {e}", at.display()));
                 Box::leak(text.into_boxed_str())
             });
     }
-    let _ = name;
     built
 }
 

@@ -59,6 +59,12 @@ How it ends says the rest:
   out of time, or that was ended because the agent's turn was stopped
 - any other number: it found something
 
+Every part of the command counts, not only the last: `sh look.sh | tail -5` found something when `look.sh` ended with 1,
+though `tail` ended with 0, and the page names that part. `grep` that finds no line and `diff` that finds a difference
+end with 1 and are no such part, unless they are the command's own end. Write `PART || true` for one that may fail.
+Where Workroom cannot know how a part ended (a program left in the background, say), it says that it is not known
+whether the command looked at everything ([architecture.md](architecture.md) has the whole list).
+
 ## An example
 
 A folder of texts, and a word that should be in none of them. Save this as `look-for-words.sh` in the folder, and set
@@ -87,4 +93,6 @@ happens and the command that runs that one test again, a changed file it has no 
 before the change edits, also those inside a Rust source file. Each test it picked ends as fine, failed or not run; when
 one did not run, it is named with why and the script ends with 2. Set it as `python3
 scripts/quick_check.py`, with a check that may use sandboxes of its own and this machine's browsers. In a clone it can
-be run by hand; it then looks at what changed since `main`, and `--pick` says what it would run.
+be run by hand; it then looks at what changed since `main`, and `--pick` says what it would run. In a task it builds in
+`.quick-build/` at the top of the work, which Workroom keeps between the task's runs; with `--build` it only fills that
+folder, for a [build made ready](ready-build.md).

@@ -29,15 +29,9 @@ pub(super) const COMMAND_SECONDS: u64 = 300;
 /// The most entries `list_files` and matches `search` give.
 const MOST_LISTED: usize = 500;
 const MOST_MATCHES: usize = 200;
-/// Folders a search does not go into: other programs' stores, which are large and not the person's work.
-const SKIPPED: [&str; 6] = [
-    ".git",
-    "node_modules",
-    "target",
-    ".venv",
-    "__pycache__",
-    "dist",
-];
+/// Names of folders a search does not go into when what is in them shows that a program made it
+/// (`worktree::made_by_a_tool`): large, and not the person's work. What was passed over is said with what was found.
+const MADE: [&str; 5] = ["node_modules", "target", ".venv", "__pycache__", "dist"];
 
 /// The tools, as the OpenAI chat API takes them (`tools`).
 pub(super) fn definitions() -> Value {
@@ -263,18 +257,35 @@ pub(super) fn run(call: &Call, cwd: &Path, stop: &dyn Fn() -> bool) -> Result<St
                 return Err("text is empty".into());
             }
             let p = full(cwd, a["path"].as_str().unwrap_or("."));
-            let mut found = Vec::new();
-            search(&p, &text, cwd, &mut found, 0);
-            if found.is_empty() {
-                format!("{text:?} is in no file under {}", shown_path(cwd, &p))
+            let (mut found, mut passed) = (Vec::new(), Vec::new());
+            search(&p, &text, cwd, &mut found, &mut passed, 0);
+            // Said first: what is found may be cut at its end.
+            let not_in = if passed.is_empty() {
+                String::new()
             } else {
-                let more = found.len() >= MOST_MATCHES;
-                let mut out = found.join("\n");
-                if more {
-                    out.push_str(&format!("\n(the first {MOST_MATCHES} lines found; look in a smaller folder for more)"));
+                let n = passed.len();
+                passed.truncate(10);
+                format!(
+                    "(not looked in, as folders a program made: {}{}; name one as the path to search it)\n",
+                    passed.join(", "),
+                    if n > 10 {
+                        format!(" and {} more", n - 10)
+                    } else {
+                        String::new()
+                    }
+                )
+            };
+            not_in
+                + &if found.is_empty() {
+                    format!("{text:?} is in no file under {}", shown_path(cwd, &p))
+                } else {
+                    let more = found.len() >= MOST_MATCHES;
+                    let mut out = found.join("\n");
+                    if more {
+                        out.push_str(&format!("\n(the first {MOST_MATCHES} lines found; look in a smaller folder for more)"));
+                    }
+                    out
                 }
-                out
-            }
         }
         "write_file" => {
             let p = at("path")?;
@@ -315,7 +326,14 @@ pub(super) fn run(call: &Call, cwd: &Path, stop: &dyn Fn() -> bool) -> Result<St
     Ok(clip(&out, MOST_BACK))
 }
 
-fn search(at: &Path, text: &str, cwd: &Path, found: &mut Vec<String>, depth: usize) {
+fn search(
+    at: &Path,
+    text: &str,
+    cwd: &Path,
+    found: &mut Vec<String>,
+    passed: &mut Vec<String>,
+    depth: usize,
+) {
     if found.len() >= MOST_MATCHES || depth > 20 {
         return;
     }
@@ -330,10 +348,16 @@ fn search(at: &Path, text: &str, cwd: &Path, found: &mut Vec<String>, depth: usi
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let name = e.file_name().to_string_lossy().to_string();
-            if SKIPPED.contains(&name.as_str()) {
+            if name == ".git" {
                 continue;
             }
-            search(&e.path(), text, cwd, found, depth + 1);
+            let asked = MADE.contains(&name.as_str())
+                || worktree::may_be_built(&shown_path(cwd, &e.path()));
+            if asked && worktree::made_by_a_tool(&e.path()) {
+                passed.push(shown_path(cwd, &e.path()));
+                continue;
+            }
+            search(&e.path(), text, cwd, found, passed, depth + 1);
         }
     } else if meta.is_file() && meta.len() <= 4 << 20 {
         let Ok(bytes) = std::fs::read(at) else { return };
@@ -476,6 +500,38 @@ mod tests {
         std::fs::create_dir_all(d.join("src")).unwrap();
         std::fs::write(d.join("src/a.txt"), "one\ntwo needle\nthree\n").unwrap();
         d
+    }
+
+    #[test]
+    fn a_search_looks_in_a_persons_folder_whatever_it_is_called_and_says_what_it_passed_over() {
+        let d = folder("own");
+        let put = |file: &str, text: &str| {
+            std::fs::create_dir_all(d.join(file).parent().unwrap()).unwrap();
+            std::fs::write(d.join(file), text).unwrap();
+        };
+        put("target/groups.md", "needle: parents\n");
+        put("dist/list.txt", "needle: shops\n");
+        put("node_modules/letter.txt", "needle: dear\n");
+        let look = |args: Value| run(&call("search", args), &d, &|| false).unwrap();
+        let out = look(json!({"text": "needle"}));
+        for file in [
+            "target/groups.md",
+            "dist/list.txt",
+            "node_modules/letter.txt",
+        ] {
+            assert!(out.contains(&format!("{file}:1: needle")), "{out}");
+        }
+        assert!(!out.contains("not looked in"), "{out}");
+        put("web/node_modules/p/package.json", "{\"needle\": 1}\n");
+        let out = look(json!({"text": "needle"}));
+        assert!(
+            !out.contains("package.json") && out.contains("a program made: web/node_modules;"),
+            "{out}"
+        );
+        assert!(
+            look(json!({"text": "needle", "path": "web/node_modules"})).contains("package.json:1:")
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

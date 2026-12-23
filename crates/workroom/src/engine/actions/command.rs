@@ -4,7 +4,7 @@ use super::*;
 
 impl Engine {
     /// Run the action's program behind a fence of its own and say how it ended: `Ok(true)` for 0, `Ok(false)` for
-    /// anything else it ended with and for a run that took too long. A command that could not run at all, or that
+    /// anything else it ended with, for a part of a `bash -c` command that failed, and for a run that took too long. A command that could not run at all, or that
     /// a person stopped, is neither: the task waits for the person.
     pub(super) fn act_run_command(
         &self,
@@ -86,12 +86,22 @@ impl Engine {
             ("WORKROOM_STEP".to_string(), at.step_id().to_string()),
             ("WORKROOM_WORKFLOW".to_string(), at.workflow.clone()),
         ]);
+        let (followed, argv) = parts::Followed::of_words(&run);
         let ran = match &place {
-            Some(_) => self
-                .command_in_sandbox(task_id, &agent, &worktree, &head, &run, timeout, &stop, env),
+            Some(_) => self.command_in_sandbox(
+                task_id,
+                &agent,
+                &worktree,
+                &head,
+                (&argv, &followed),
+                timeout,
+                &stop,
+                env,
+            ),
             None => Fenced {
                 end: FencedEnd::Stopped,
                 output: String::new(),
+                said: Vec::new(),
             },
         };
         drop(place);
@@ -101,7 +111,16 @@ impl Engine {
         let output = tail(&redact(&ran.output), MAX_COMMAND_OUTPUT);
         let (result, exit_code, why): (&str, Option<i32>, String) = match &ran.end {
             FencedEnd::Ended(Outcome::Program(0)) | FencedEnd::Ended(Outcome::Unrecorded(0)) => {
-                (COMMAND_OK, Some(0), String::new())
+                // A shell's command (`bash -c '...'`) has parts: one that failed is the command's failure, and what
+                // cannot be judged is said beside its `ok`, since a step has no third way to go.
+                match verdict::of_parts(&followed.judge(0, &ran.said)) {
+                    Ok(why) => (COMMAND_OK, Some(0), why.unwrap_or_default()),
+                    Err(why) => (
+                        COMMAND_FAILED,
+                        Some(0),
+                        format!("{why}{}", verdict::MAY_FAIL),
+                    ),
+                }
             }
             FencedEnd::Ended(Outcome::Program(code))
             | FencedEnd::Ended(Outcome::Unrecorded(code)) => {
@@ -203,7 +222,7 @@ impl Engine {
         agent: &AgentEntry,
         worktree: &Path,
         head: &str,
-        run: &[String],
+        (argv, followed): (&[OsString], &parts::Followed),
         timeout: i64,
         stop: &AtomicBool,
         env: BTreeMap<String, String>,
@@ -211,6 +230,7 @@ impl Engine {
         let failed = |why: String| Fenced {
             end: FencedEnd::NotStarted(why),
             output: String::new(),
+            said: Vec::new(),
         };
         // The command runs on the commit, not on the worktree, as the project's check does: what an agent or a
         // tool left in the worktree and did not commit never reaches it.
@@ -272,14 +292,13 @@ impl Engine {
             Ok(f) => f,
             Err(e) => return failed(format!("the sandbox could not be made: {e}")),
         };
-        let argv: Vec<OsString> = run.iter().map(OsString::from).collect();
         let end = match fence.hand_in(&copy) {
             Err(e) => failed(format!(
                 "the item's commit could not be handed to the sandbox: {e}"
             )),
             Ok(_) => self.run_in_fence(
                 &mut fence,
-                &argv,
+                (argv, Some(followed)),
                 Duration::from_secs(timeout as u64),
                 MAX_COMMAND_OUTPUT,
                 Some(stop),

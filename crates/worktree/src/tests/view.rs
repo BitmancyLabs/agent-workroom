@@ -98,7 +98,12 @@ fn the_files_a_task_changed_are_found_whatever_their_names_hold() {
     let odd = OsString::from_vec(b"not text \xff.txt".to_vec());
     std::fs::write(work.join("two\nlines.txt"), "x").unwrap();
     std::fs::write(work.join(&odd), "x").unwrap();
-    for built in ["out/x", "web/node_modules/p/i.js", "__pycache__/a.pyc"] {
+    for built in [
+        "out/x",
+        "web/node_modules/p/i.js",
+        "web/node_modules/p/package.json",
+        "__pycache__/a.pyc",
+    ] {
         std::fs::create_dir_all(work.join(built).parent().unwrap()).unwrap();
         std::fs::write(work.join(built), "x").unwrap();
     }
@@ -175,6 +180,7 @@ fn a_new_file_under_a_name_the_agent_program_covers_is_listed_and_its_placeholde
         ".claude/skills/a/SKILL.md",
         ".claude/skills/a/__pycache__/look.pyc",
         ".claude/skills/a/node_modules/p/index.js",
+        ".claude/skills/a/node_modules/p/package.json",
         ".vscode/tasks.json",
         ".idea/x.xml",
         ".idea/mine.xml",

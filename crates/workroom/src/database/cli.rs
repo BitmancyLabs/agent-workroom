@@ -171,7 +171,7 @@ fn put(home: &Path, name: &str, yes: bool, named: Option<&str>) -> Result<String
     if let Some(why) = &done.unread {
         out.push_str(&format!(
             "The database until now could not be read ({why}), so not everything could be taken over from it.\n\
-             What you allowed: every \"always allow\" and shared folder is gone, tasks ask before they edit, coordinators are off and the commands after Finish are taken out. Set again what you want.\n"
+             What you allowed: every \"always allow\" and shared folder is gone, tasks ask before they edit, coordinators are off and the commands after Finish and for a ready-made build are taken out. Set again what you want.\n"
         ));
         out.push_str(match done.anchors {
             true => "What the record is checked against could be taken over: `workroom record verify` finds what it found before.\n",

@@ -42,6 +42,7 @@ fn build_output_is_left_out_of_a_commit_unless_the_project_tracks_it() {
     std::fs::write(dir.join("pkg/__pycache__/m.cpython-312.pyc"), "bytes").unwrap();
     std::fs::create_dir_all(dir.join("node_modules/left")).unwrap();
     std::fs::write(dir.join("node_modules/left/index.js"), "x").unwrap();
+    std::fs::write(dir.join("node_modules/left/package.json"), "{}").unwrap();
     // Not a Rust project: a top folder named target is the project's own.
     std::fs::create_dir_all(dir.join("target")).unwrap();
     std::fs::write(dir.join("target/notes.txt"), "kept").unwrap();

@@ -33,9 +33,10 @@ export type Block =
   | { t: "wake"; key: string; ts?: number; ids: number[]; text: string; from: { name: string; item: number }[] }
   // `sent`: the button no longer applies (Workroom sent it, a newer check came, or the person sent it). `who`: who has
   // the failure now, in words ("The agent has it: ..." or "Not sent to the agent: ..."), when that is known.
-  | { t: "check"; key: string; ts?: number; passed: boolean; failed: boolean; ci: boolean; words: string; why: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
+  // `unsure`: it ended without an error, and is not known to have passed: neither a pass nor a failure.
+  | { t: "check"; key: string; ts?: number; passed: boolean; failed: boolean; unsure: boolean; ci: boolean; words: string; why: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
   // The agent's own runs of a check (run_check): one line each, the command and output folded.
-  | { t: "tried"; key: string; run: number | null; command: string; state: string; secs: number | null; failing: string[]; output: string }
+  | { t: "tried"; key: string; run: number | null; command: string; state: string; why: string; secs: number | null; failing: string[]; output: string }
   // The project's quick check, run by the agent on what the task changed so far: never shown as a check, whatever it
   // found. What it prints shows as it comes.
   | { t: "quick"; key: string; run: number | null; command: string; state: string; why: string; secs: number | null; output: string }
@@ -58,7 +59,7 @@ export type Block =
   // How the project's own step after Finish ended, in plain words: what it did (a pull request it opened), why it
   // stopped, what to do, and where it is set. What it printed folds below. One that did not end well offers to run it
   // again (until a run after it started).
-  | { t: "afterEnd"; key: string; ts?: number; summary: string; output: string; hint: string; pulls: string[]; project: number; task: number; ok: boolean; done: boolean;
+  | { t: "afterEnd"; key: string; ts?: number; summary: string; output: string; hint: string; pulls: string[]; project: number; task: number; ok: boolean; unsure: boolean; done: boolean;
       // A failed check in CI of the same work that ended soon after: shown in this block, not as one of its own.
       check?: Block & { t: "check" }; asked?: boolean };
 
@@ -436,17 +437,17 @@ function showCheck(c: Building, e: Ev, d: any) {
 }
 
 function checkBlock(e: Ev, d: any, where?: Where): BlockOf<"check"> {
-  const passed = d.state === "passed", failed = d.state === "failed";
+  const passed = d.state === "passed", failed = d.state === "failed", unsure = d.state === "unsure";
   // The server's why says how it ended ("it ended with 101; 1 test failed: ..."), and the tests it named.
   // Its line is the reason's first plain words; the whole reason, with what a program printed, is under Details.
   const reason = plainWhy(d.why);
-  const ended = passed ? "✓ The check passed" : failed ? "✕ The project's check failed" : "✕ The check could not run";
-  return { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed, ci: /^in the project's CI/.test(String(d.why ?? "")),
+  const ended = passed ? "✓ The check passed" : failed ? "✕ The project's check failed" : unsure ? "? It is not known whether the project's check passed" : "✕ The check could not run";
+  return { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed, unsure, ci: /^in the project's CI/.test(String(d.why ?? "")),
     words: `${ended}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}`, why: reason.more ? String(d.why).trim() : "",
     // A check the person asked for is theirs to send; Workroom sends only its own.
     who: failed && d.by && d.by !== "workroom" ? "Not sent to the agent: you ran this check." : "",
     command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: !d.output ? "" : failed ? String(d.output).split("\n").slice(-12).join("\n") : String(d.output),
-    failing: failed ? wordsIn(d.failing) : [], task: where?.task ?? 0, project: Number(d.project ?? where?.project ?? 0), sent: !failed };
+    failing: failed || unsure ? wordsIn(d.failing) : [], task: where?.task ?? 0, project: Number(d.project ?? where?.project ?? 0), sent: !failed };
 }
 
 // A failed check in CI soon after the project's step after Finish failed is the same failure, seen twice: it is said in
@@ -512,12 +513,12 @@ function showTriedCheck(c: Building, e: Ev, d: any) {
   const open = openRun(c, "tried", d, d.check_try);
   if (open) {
     open.state = String(d.check_try); open.secs = secondsIn(d);
-    open.failing = wordsIn(d.failing); open.output = String(d.output ?? "");
+    open.failing = wordsIn(d.failing); open.output = String(d.output ?? ""); open.why = String(d.why ?? "");
     return;
   }
   // A note from before it carried the command has it in its words only.
   const command = d.command ?? (d.text ?? "").replace(/^The agent(?:'s run of| runs) `([\s\S]*)` in the check's sandbox[\s\S]*$/, "$1");
-  c.alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(command), state: String(d.check_try),
+  c.alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(command), state: String(d.check_try), why: String(d.why ?? ""),
     secs: secondsIn(d), failing: wordsIn(d.failing), output: String(d.output ?? "") });
 }
 
@@ -528,7 +529,7 @@ function showAfterFinish(c: Building, e: Ev, d: any) {
   if (state === "started") c.over("afterAgain", "afterEnd");
   if (task && state !== "started" && typeof d.summary === "string") {
     c.alone({ t: "afterEnd", key: `e${e.id}`, ts: e.ts, summary: d.summary, output: String(d.output ?? ""), hint: String(d.hint ?? ""),
-      pulls: wordsIn(d.pulls), project: Number(d.project ?? c.where!.project ?? 0), task, ok: state === "done", done: false });
+      pulls: wordsIn(d.pulls), project: Number(d.project ?? c.where!.project ?? 0), task, ok: state === "done", unsure: state === "unsure", done: false });
   } else if (task && (state === "failed" || state === "unknown")) c.alone({ t: "afterAgain", key: `e${e.id}`, text: d.text ?? "", task, done: false });
   else c.line(e, d.text ?? "", d.warn ? { cls: "warn" } : {});
 }

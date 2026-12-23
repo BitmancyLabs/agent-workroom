@@ -14,9 +14,9 @@
 //! Each change is in the record: `file.add` (with the SHA-256 of the bytes) and `file.remove`, by the agent or the
 //! person. Not a setting: "Before you start" does not change.
 
+use super::per_turn::PerTurn;
 use super::*;
 use base64ct::{Base64, Encoding};
-use std::sync::OnceLock;
 
 /// The largest file in bytes (sent in one request as base64, within the page's body limit), how many files a
 /// project holds and how many bytes in all.
@@ -93,11 +93,8 @@ fn is_text(bytes: &[u8]) -> bool {
     !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
 }
 
-/// The saves each running turn has made, by its id.
-fn turn_counts() -> &'static Mutex<HashMap<i64, usize>> {
-    static COUNTS: OnceLock<Mutex<HashMap<i64, usize>>> = OnceLock::new();
-    COUNTS.get_or_init(Default::default)
-}
+/// The saves each running turn has made.
+static SAVES: PerTurn = PerTurn::at_most(MAX_PER_TURN);
 
 impl Engine {
     fn files_dir(&self, project_id: i64) -> PathBuf {
@@ -387,20 +384,11 @@ impl Engine {
                 })
             }
             "project_file_save" => {
-                {
-                    let mut counts = lock(turn_counts());
-                    let n = counts.entry(turn_id).or_default();
-                    if *n >= MAX_PER_TURN {
-                        return Err(no(
-                            429,
-                            format!("one turn saves at most {MAX_PER_TURN} files"),
-                        ));
-                    }
-                    *n += 1;
-                    if counts.len() > 500 {
-                        let keep = turn_id;
-                        counts.retain(|t, _| *t >= keep - 250);
-                    }
+                if !SAVES.one_more(turn_id) {
+                    return Err(no(
+                        429,
+                        format!("one turn saves at most {MAX_PER_TURN} files"),
+                    ));
                 }
                 let root = self
                     .work_folder(task_id)

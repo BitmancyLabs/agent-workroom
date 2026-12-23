@@ -18,31 +18,19 @@ pub fn can_start_tracking(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// The lines [`start_tracking`] puts in the repository's own exclude file (`.git/info/exclude`, which is never
-/// committed): the build-output folders a task leaves out of its commits anyway (`target` only at the top, as a Rust
-/// project's), and the system's and office programs' leftovers ([`CLUTTER`]).
-fn tracking_excludes() -> Vec<String> {
-    BUILD_OUTPUT
-        .iter()
-        .map(|f| ignore_line(f))
-        .chain(CLUTTER.iter().map(|l| l.to_string()))
-        .collect()
-}
-
-/// The ignore-file line that leaves a build-output folder (one named in [`BUILD_OUTPUT`]) out wherever it is: `target`
-/// only at the top, as a Rust project's.
-pub fn ignore_line(name: &str) -> String {
-    if name == "target" {
-        "/target/".to_string()
-    } else {
-        format!("{name}/")
+/// The ignore-file line that leaves a build-output folder at `path` (one whose name is in [`BUILD_OUTPUT`]) out:
+/// wherever there is one of its name, but for `target`, which is left out only where it is.
+pub fn ignore_line(path: &str) -> String {
+    match path.rsplit('/').next() {
+        Some("target") => format!("/{path}/"),
+        name => format!("{}/", name.unwrap_or(path)),
     }
 }
 
 /// Make a folder a repository a project can use: `git init` on a branch `main` (unless it is the top of a repository
 /// with no commit yet), and a first commit of every file the ignore rules let in, with the person's own name. The
-/// build-output folders of [`BUILD_OUTPUT`] are left out through the repository's own exclude file, which stays on this
-/// machine. Nothing is sent anywhere. An empty folder gets an empty first commit, since a task starts from a commit.
+/// folders that tools made ([`BUILD_OUTPUT`]) are left out through the repository's own exclude file, which stays on this
+/// machine and is written this once: from then on the repository is the person's. Nothing is sent anywhere. An empty folder gets an empty first commit, since a task starts from a commit.
 pub fn start_tracking(dir: &Path, message: &str) -> Result<Repo, String> {
     can_start_tracking(dir)?;
     if one_line(dir, &["rev-parse", "--show-toplevel"]).is_err() {
@@ -52,34 +40,6 @@ pub fn start_tracking(dir: &Path, message: &str) -> Result<Repo, String> {
     git(dir, &["add", "-A"])?;
     commit_as_person(dir, message, true)?;
     inspect(dir)
-}
-
-/// Put the lines of [`tracking_excludes`] in the repository's own exclude file (`info/exclude` in its git folder,
-/// which is never committed), those it does not hold yet.
-pub(crate) fn leave_out_build_output(dir: &Path) -> Result<(), String> {
-    let exclude = one_line(dir, &["rev-parse", "--git-path", "info/exclude"])?;
-    let exclude = dir.join(exclude);
-    if let Some(parent) = exclude.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    let had = std::fs::read_to_string(&exclude).unwrap_or_default();
-    let missing: Vec<String> = tracking_excludes()
-        .into_iter()
-        .filter(|l| !had.lines().any(|h| h.trim() == l))
-        .collect();
-    if !missing.is_empty() {
-        let mut text = had.clone();
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str("# Build output, and what the system and office programs leave beside your files: Workroom leaves them out of commits\n");
-        for line in missing {
-            text.push_str(&line);
-            text.push('\n');
-        }
-        std::fs::write(&exclude, text).map_err(|e| format!("{}: {e}", exclude.display()))?;
-    }
-    Ok(())
 }
 
 /// Commit what is staged, with the person's own name: the folder is theirs, and so are its changes.

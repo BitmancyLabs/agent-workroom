@@ -562,20 +562,20 @@ fn a_database_damaged_in_the_records_part_alone_is_said_and_one_that_cannot_be_o
 fn coordinator_off_stays_off() {
     let t = TestDir::new("wr-database", "sr-lead");
     let home = data(&t);
-    raw(&home).execute_batch("UPDATE projects SET lead_on = 1, lead_wakes = 100, lead_task = 1, after_finish = './deploy' WHERE id = 1").unwrap();
+    raw(&home).execute_batch("UPDATE projects SET lead_on = 1, lead_wakes = 100, lead_task = 1, after_finish = './deploy', ready_build = 'make', ready_said = 'old' WHERE id = 1").unwrap();
     let copy = went_on(&home);
     raw(&home)
         .execute_batch(
-            "UPDATE projects SET lead_on = 0, lead_wakes = 5, after_finish = '' WHERE id = 1",
+            "UPDATE projects SET lead_on = 0, lead_wakes = 5, after_finish = '', ready_build = '', ready_said = '' WHERE id = 1",
         )
         .unwrap();
     put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
     assert_eq!(
         all(
             &home,
-            "SELECT lead_on, lead_wakes, after_finish FROM projects WHERE id = 1"
+            "SELECT lead_on, lead_wakes, after_finish, ready_build, ready_said FROM projects WHERE id = 1"
         ),
-        [json!({"lead_on": 0, "lead_wakes": 5, "after_finish": ""})]
+        [json!({"lead_on": 0, "lead_wakes": 5, "after_finish": "", "ready_build": "", "ready_said": ""})]
     );
 }
 
@@ -694,7 +694,7 @@ fn a_project_and_a_task_the_person_has_no_more_come_back_strict() {
     let t = TestDir::new("wr-database", "gone");
     let home = data(&t);
     raw(&home)
-        .execute_batch("UPDATE projects SET lead_on = 1, after_finish = './deploy' WHERE id = 1")
+        .execute_batch("UPDATE projects SET lead_on = 1, after_finish = './deploy', ready_build = 'make' WHERE id = 1")
         .unwrap();
     let copy = went_on(&home);
     raw(&home)
@@ -704,9 +704,9 @@ fn a_project_and_a_task_the_person_has_no_more_come_back_strict() {
     assert_eq!(
         all(
             &home,
-            "SELECT lead_on, after_finish FROM projects WHERE id = 1"
+            "SELECT lead_on, after_finish, ready_build FROM projects WHERE id = 1"
         ),
-        [json!({"lead_on": 0, "after_finish": ""})]
+        [json!({"lead_on": 0, "after_finish": "", "ready_build": ""})]
     );
     assert_eq!(
         all(&home, "SELECT mode FROM tasks WHERE id = 1"),

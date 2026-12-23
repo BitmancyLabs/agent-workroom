@@ -73,28 +73,9 @@ mod tests {
 
     /// An engine in `dir` whose settings let agents message as far as `messages` and read as far as `sessions`.
     fn engine(dir: &Path, messages: &str, sessions: &str) -> Arc<Engine> {
-        let (home, cfg_file) = (dir.join("home"), dir.join("settings.toml"));
-        std::fs::write(
-            &cfg_file,
-            format!(
-                "[agent]\nprogram = \"/bin/true\"\n[messages]\nreach = \"{messages}\"\n[sessions]\nreach = \"{sessions}\"\n"
-            ),
-        )
-        .unwrap();
-        let settings = crate::settings::Settings::load_from(Some(cfg_file)).unwrap();
-        let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
-        Engine::open(
-            home,
-            Config {
-                fence_bin: PathBuf::from("/bin/true"),
-                program_bin: PathBuf::from("/bin/true"),
-                agents,
-                flags: Vec::new(),
-                settings_at_start: Vec::new(),
-                page_port: None,
-            },
-        )
-        .unwrap()
+        let reaches =
+            format!("[messages]\nreach = \"{messages}\"\n[sessions]\nreach = \"{sessions}\"\n");
+        crate::engine::tests::engine_in(dir, &reaches)
     }
 
     /// Projects one, two and the quick chats' own, and tasks named by what they are to `me` (task 10 of project one,

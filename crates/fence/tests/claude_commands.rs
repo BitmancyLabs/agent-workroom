@@ -5,6 +5,8 @@
 //! Where the system's bubblewrap has `--disable-userns` (0.8.0 and later), these fail when Claude Code's sandbox is
 //! started with it: no inner sandbox can then start. An older bubblewrap cannot show that. The tests that depend on it
 //! then say so on standard error, past the test runner's capture, and fail in CI, whose runners must have a newer one.
+//! Only the machines that build a release have an older one on purpose (`.github/workflows/release.yml`); they say so
+//! with `OLD_BUBBLEWRAP`, and the tests then hold them to it.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -28,6 +30,12 @@ const STAND_IN: &str = "/opt/workroom/agent/claude";
 /// Does this machine's bubblewrap have the switch these tests are about? Where not, `what` is said not to be known.
 fn has_the_switch(what: &str) -> bool {
     let caps = Caps::read(Path::new(DEFAULT_BWRAP), &[]).expect("a bubblewrap");
+    let old_on_purpose = std::env::var_os("OLD_BUBBLEWRAP").is_some();
+    assert!(
+        !(old_on_purpose && caps.disable_userns),
+        "OLD_BUBBLEWRAP is set, but the bubblewrap here has --disable-userns: take the variable away, so that these \
+         tests must tell"
+    );
     if !caps.disable_userns {
         let said = format!(
             "CANNOT TELL whether {what}: the bubblewrap here is too old (before 0.8.0, no --disable-userns). \
@@ -35,7 +43,7 @@ fn has_the_switch(what: &str) -> bool {
         );
         // Not `eprintln!`: the test runner shows that only when a test fails.
         let _ = writeln!(std::io::stderr(), "{said}");
-        assert!(std::env::var_os("CI").is_none(), "{said}");
+        assert!(old_on_purpose || std::env::var_os("CI").is_none(), "{said}");
     }
     caps.disable_userns
 }

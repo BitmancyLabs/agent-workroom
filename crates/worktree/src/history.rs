@@ -57,6 +57,17 @@ pub fn is_kept(dir: &Path) -> bool {
     kept_for(dir).is_some()
 }
 
+/// Whether the repository at `git_dir` is one that keeps a folder's history.
+pub(crate) fn keeps_a_history(git_dir: &Path) -> bool {
+    let kept = KEPT.read().unwrap_or_else(|e| e.into_inner());
+    if kept.is_empty() {
+        return false;
+    }
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let asked = real(git_dir);
+    asked.is_some() && kept.iter().any(|(_, g)| real(g) == asked)
+}
+
 /// Whether `dir` is in a git repository of its own (the person's), when nothing of Workroom's keeps it: then it is
 /// added as that repository, never kept a second way.
 pub fn in_a_repository(dir: &Path) -> bool {
@@ -86,8 +97,7 @@ pub fn start_history(folder: &Path, git_dir: &Path, message: &str) -> Result<Rep
         // The folder is named by the environment of each call, never by the repository's own settings: a linked
         // worktree must never take the person's folder for its own.
         let _ = git(folder, &["config", "--unset", "core.worktree"]);
-        leave_out_build_output(folder)?;
-        git(folder, &["add", "-A"])?;
+        stage_all(folder)?;
         commit_as_person(folder, message, true)?;
         inspect(folder)
     })();
@@ -99,8 +109,9 @@ pub fn start_history(folder: &Path, git_dir: &Path, message: &str) -> Result<Rep
 }
 
 /// Save the folder as it is now into its kept history, with the person's name: what they changed, added or took away
-/// since the last save. Returns the new commit, or nothing when nothing changed. Only for a folder whose history is
-/// kept ([`keep_history`]); a merge in progress there is never concluded by it.
+/// since the last save. Files that an earlier save left out for their folder's name alone come in with it
+/// ([`stage_all`]). Returns the new commit, or nothing when nothing changed. Only for a folder whose history is kept
+/// ([`keep_history`]); a merge in progress there is never concluded by it.
 pub fn save_folder(folder: &Path, message: &str) -> Result<Option<String>, String> {
     if !is_kept(folder) {
         return Err(format!(
@@ -111,7 +122,7 @@ pub fn save_folder(folder: &Path, message: &str) -> Result<Option<String>, Strin
     if let Some(what) = in_progress(folder) {
         return Err(format!("the folder's history has {what} in progress"));
     }
-    git(folder, &["add", "-A"])?;
+    stage_all(folder)?;
     let staged = run(folder, &["diff", "--cached", "--quiet"])?.0;
     if staged == 0 {
         return Ok(None);

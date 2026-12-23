@@ -331,6 +331,21 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: Some("''"),
     },
+    // It runs by itself when the base branch moves; and how the last one went belongs to the build that is on the disk.
+    May {
+        table: "projects",
+        column: "ready_build",
+        now: "n.ready_build",
+        only_same: None,
+        unknown: Some("''"),
+    },
+    May {
+        table: "projects",
+        column: "ready_said",
+        now: "n.ready_said",
+        only_same: None,
+        unknown: Some("''"),
+    },
 ];
 
 /// Leave no permission in the copy that the person does not give now: one that was taken back since goes, and one that

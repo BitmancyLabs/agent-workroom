@@ -66,9 +66,10 @@ def quick_check(base, others):
     runs = pathlib.Path(h.home).resolve() / "quick-checks" / f"t{task}" / "kept" / "runs"
     h.prompt(task, f"cat {runs}")
     v = answer_all(h, task)
-    shown = json.dumps(record_of(h, task, "session.sandbox"))
-    check(runs.read_text() == "run\nrun\n" and "No such file" in says(v)[-1] and "quick-checks" not in shown and str(runs.parent) not in told[1],
-          "the agent's sandbox does not show the folder its quick checks keep, and nothing names it", json.dumps([says(v)[-1], "quick-checks" in shown])[:600])
+    # By its whole path: run by a quick check, the program that is tested lies in such a folder itself, and is named.
+    shown, own = json.dumps(record_of(h, task, "session.sandbox"), ensure_ascii=False), str(runs.parents[2])
+    check(runs.read_text() == "run\nrun\n" and "No such file" in says(v)[-1] and own not in shown and str(runs.parent) not in told[1],
+          "the agent's sandbox does not show the folder its quick checks keep, and nothing names it", json.dumps([says(v)[-1], own in shown])[:600])
     refused = h.prompt(task, 'wr run_check {"quick": true, "command": "ls"}') and h.wait(task, lambda v: idle(v) and len(v["turns"]) >= 4)
     check("workroom refused: " in says(refused)[-1] and "give no command with it" in says(refused)[-1], "the quick check is never mixed with a command of the agent's", says(refused)[-1])
     kept = pathlib.Path(h.home) / "quick-checks" / f"t{task}"
@@ -124,13 +125,15 @@ def quick_check(base, others):
     check(time.time() - asked < 15 and ends(v)[-1]["check_quick"] == "error" and "ended with the agent's turn" in ends(v)[-1]["text"],
           "stopping the turn ends its quick check", f"{time.time() - asked:.1f} s {ends(v)[-1]}")
 
-    # It stands in the one line of the agent's runs. Asked for beside a slow one it waits, and is made after it; one
-    # that still waits when the turn ends is not made. Neither is ever said as a check.
+    # It stands in the one line of the agent's runs. Asked for while a slow one goes it waits, and is made after it; one
+    # that still waits when the turn ends is not made. Neither is ever said as a check. The slow one is asked for in a
+    # step of its own, whose answer (after 3 s) says that it goes: of two calls sent at once, a busy machine may take
+    # the second first.
     h.ok("POST", f"/api/projects/{both}/check-command", {"command": "echo no; exit 1", "fix_rounds": 0, "quick": "echo looked"})
-    slow = {"command": "sleep 6; echo went on"}
+    slow = {"command": "sleep 10; echo went on"}
     noted = lambda v, n: [(k, e["data"][k]) for e in v["events"] if e["kind"] == "note" and e["data"].get("run") == n for k in ("check_quick", "check_try") if k in e["data"]]
     made = len(record_of(h, failed, "check.quick"))
-    steps = lambda n: "wrs " + json.dumps([["run_check", slow], ["run_check", {"quick": True}]]) + (f'\nwrs [["wait_for", {{"run": {n}, "seconds": 18}}]]' if n else "")
+    steps = lambda n: "wrs " + json.dumps([["run_check", slow]]) + "\nwrs " + json.dumps([["run_check", {"quick": True}]]) + (f'\nwrs [["wait_for", {{"run": {n}, "seconds": 18}}]]' if n else "")
     h.prompt(failed, steps(5))
     v = h.wait(failed, lambda v: idle(v) and len(v["turns"]) >= 5, secs=60)
     check(noted(v, 5) == [("check_quick", x) for x in ("waiting", "running", "nothing")] and "found nothing in what it looked at" in says(v)[-1],

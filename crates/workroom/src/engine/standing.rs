@@ -35,6 +35,7 @@ const NEEDS_YOU: &[&str] = &[
     "stopped",
     "interrupted",
     "check_failed",
+    "check_unsure",
     "ready",
 ];
 
@@ -168,10 +169,12 @@ impl Engine {
             return Ok("answered");
         }
         let check = self.last_check(task_id);
-        if check["current"] == json!(true)
-            && ["failed", "error"].contains(&check["state"].as_str().unwrap_or(""))
-        {
-            return Ok("check_failed");
+        if check["current"] == json!(true) {
+            match check["state"].as_str() {
+                Some("failed" | "error") => return Ok("check_failed"),
+                Some("unsure") => return Ok("check_unsure"),
+                _ => {}
+            }
         }
         // Its own workflow has ended, and there is nothing on its branch to merge.
         let ended = self.ended_in_flow(task, &mut HashMap::new());
@@ -213,7 +216,7 @@ impl Engine {
             c => json!({
                 "state": c["state"], "current": c["current"], "command": c["command"], "exit_code": c["exit_code"],
                 "why": c["why"],
-                "output": if c["state"] == "failed" { check::tail(c["output"].as_str().unwrap_or(""), CHECK_END) } else { String::new() },
+                "output": if c["state"] == "failed" || c["state"] == "unsure" { check::tail(c["output"].as_str().unwrap_or(""), CHECK_END) } else { String::new() },
             }),
         };
         let after = if TaskState::of(&task) == Some(TaskState::Merged) {
@@ -376,23 +379,7 @@ mod tests {
 
     fn engine(name: &str) -> (testdir::TestDir, Arc<Engine>) {
         let dir = testdir::TestDir::new("wr", name);
-        let file = dir.join("settings.toml");
-        std::fs::write(&file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
-        let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
-        let home = dir.join("home");
-        let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
-        let engine = Engine::open(
-            home,
-            Config {
-                fence_bin: PathBuf::from("/bin/true"),
-                program_bin: PathBuf::from("/bin/true"),
-                agents,
-                flags: Vec::new(),
-                settings_at_start: Vec::new(),
-                page_port: None,
-            },
-        )
-        .unwrap();
+        let engine = crate::engine::tests::engine_in(&dir, "");
         (dir, engine)
     }
 
