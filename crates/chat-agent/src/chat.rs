@@ -1,0 +1,161 @@
+//! A conversation and its file, and which of its messages fit in a request.
+
+use crate::api::Style;
+use serde_json::{json, Value};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// The most an answer may be asked to hold, in tokens, when the API needs a number (Anthropic's `max_tokens`).
+const MOST_ANSWER: u64 = 8192;
+
+/// One conversation, as its file keeps it.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Chat {
+    pub(super) style: Option<Style>,
+    /// `{"role": "user" | "assistant", "content": TEXT}`, oldest first; with tools, also an assistant's
+    /// `tool_calls` and each call's `{"role": "tool", "tool_call_id": ID, "content": TEXT}`.
+    pub(super) messages: Vec<Value>,
+    /// The working folder the session was started in (`session/new`'s `cwd`): where the tools work.
+    pub(super) cwd: Option<String>,
+    /// False once the server refused tools: it is not offered them again in this conversation.
+    pub(super) no_tools: bool,
+    /// The person was told that the model takes too little for the task's tool servers' tools.
+    pub(super) few_tools: bool,
+}
+
+impl Chat {
+    fn to_json(&self) -> Value {
+        json!({"style": self.style.map(Style::word), "messages": self.messages, "cwd": self.cwd, "no_tools": self.no_tools, "few_tools": self.few_tools})
+    }
+    fn of_json(v: &Value) -> Chat {
+        Chat {
+            style: v["style"].as_str().and_then(Style::of_word),
+            messages: v["messages"].as_array().cloned().unwrap_or_default(),
+            cwd: v["cwd"].as_str().map(str::to_string),
+            no_tools: v["no_tools"].as_bool().unwrap_or(false),
+            few_tools: v["few_tools"].as_bool().unwrap_or(false),
+        }
+    }
+    /// Is the model given tools? They work in the session's folder, so not without one.
+    pub(super) fn has_tools(&self) -> bool {
+        self.cwd.is_some() && !self.no_tools
+    }
+
+    /// The conversation kept in `dir` under `sid`.
+    pub(super) fn load(dir: &Path, sid: &str) -> Option<Chat> {
+        let text = std::fs::read_to_string(file_of(dir, sid)?).ok()?;
+        Some(Chat::of_json(&serde_json::from_str(&text).ok()?))
+    }
+
+    pub(super) fn save(&self, dir: &Path, sid: &str) -> Result<(), String> {
+        let file = file_of(dir, sid).ok_or("no such conversation")?;
+        let part = dir.join(format!("{sid}.json.part"));
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&part, self.to_json().to_string()))
+            .and_then(|()| std::fs::rename(&part, &file))
+            .map_err(|e| format!("cannot keep the conversation: {e}"))
+    }
+}
+
+/// A conversation's id: 16 random bytes, in hex.
+pub(super) fn new_id() -> String {
+    let mut b = [0u8; 16];
+    if std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .is_err()
+    {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        b[..16].copy_from_slice(&t.as_nanos().to_le_bytes());
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// A conversation's file, for an id that is one this program made (hex only): no other path is ever opened.
+fn file_of(dir: &Path, sid: &str) -> Option<PathBuf> {
+    (!sid.is_empty() && sid.len() <= 64 && sid.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| dir.join(format!("{sid}.json")))
+}
+
+/// The messages sent for `chat`: all of them when no size is known, else the newest that fit in `context` tokens with
+/// room for the answer, counted at about three characters a token. The newest message is always sent. Gives how many
+/// were left out too. `taken` tokens of the room are used by something else.
+pub(super) fn fitting(messages: &[Value], context: Option<u64>, taken: u64) -> (Vec<Value>, usize) {
+    let Some(context) = context else {
+        return (messages.to_vec(), 0);
+    };
+    let room = context.saturating_sub(answer_room(Some(context)) + taken);
+    let cost = |m: &Value| {
+        (m["content"]
+            .as_str()
+            .map_or(0, |t| t.chars().count() as u64)
+            + m.get("tool_calls")
+                .map_or(0, |c| c.to_string().len() as u64))
+            / 3
+            + 4
+    };
+    let mut used = 0u64;
+    let mut start = messages.len();
+    while start > 0 {
+        let c = cost(&messages[start - 1]);
+        if start < messages.len() && used + c > room {
+            break;
+        }
+        used += c;
+        start -= 1;
+    }
+    // A conversation sent starts with a person's message, as the APIs want.
+    while start < messages.len().saturating_sub(1) && messages[start]["role"] != "user" {
+        start += 1;
+    }
+    (messages[start..].to_vec(), start)
+}
+
+/// Tokens kept free for the answer.
+pub(super) fn answer_room(context: Option<u64>) -> u64 {
+    context.map_or(MOST_ANSWER, |c| (c / 4).clamp(256, MOST_ANSWER))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_oldest_messages_are_left_out_to_fit_and_the_newest_is_always_sent() {
+        let m = |role: &str, n: usize| json!({"role": role, "content": "x".repeat(n)});
+        let all = vec![
+            m("user", 6000),
+            m("assistant", 6000),
+            m("user", 300),
+            m("assistant", 300),
+            m("user", 30),
+        ];
+        assert_eq!(fitting(&all, None, 0).1, 0);
+        // 4096 tokens, 1024 kept for the answer: about 9000 characters fit. The second message does, but a request
+        // starts with a person's message, so it is left out with the first.
+        let (sent, left) = fitting(&all, Some(4096), 0);
+        assert_eq!(left, 2);
+        assert_eq!(sent[0]["role"], "user");
+        // A newest message larger than everything is still sent, alone.
+        let (sent, left) = fitting(
+            &[m("user", 3000), m("assistant", 10), m("user", 90_000)],
+            Some(4096),
+            0,
+        );
+        assert_eq!((sent.len(), left), (1, 2));
+        // Room the tools take is the conversation's no more.
+        let two = [m("user", 6000), m("user", 30)];
+        assert_eq!(fitting(&two, Some(4096), 0).1, 0);
+        assert_eq!(fitting(&two, Some(4096), 2000).1, 1);
+    }
+
+    #[test]
+    fn a_conversation_file_is_only_ever_one_this_program_named() {
+        let dir = Path::new("/srv/chats");
+        assert_eq!(file_of(dir, "00ff"), Some(dir.join("00ff.json")));
+        assert_eq!(file_of(dir, "../x"), None);
+        assert_eq!(file_of(dir, ""), None);
+        assert_eq!(new_id().len(), 32);
+    }
+}
