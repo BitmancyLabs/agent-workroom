@@ -25,7 +25,8 @@ try {
     await b.text("#ps-lead-may"));
   await b.type("#ps-lead-wakes", "5");
   await w.shot("coordinator-settings.png");
-  await b.click("#ps-lead-save");
+  await b.evaluate("document.querySelector('#ps-lead-wakes').focus()");
+  await b.key("Enter"); // saves, as in the boxes of the other cards
   await b.until("/the coordinator is on/.test(document.querySelector('#toast')?.textContent ?? '')", "the coordinator to be saved", 15000);
   const p = await project();
   ok(p.lead_on === 1 && p.lead_may === "propose" && p.lead_wakes === 5 && p.lead_task > 0,
@@ -38,6 +39,15 @@ try {
   ok(!(await b.evaluate(`!!document.querySelector('#chats [data-task="${lead}"]')`)), "its conversation is not listed as a quick chat");
   ok(/Coordinator/.test(await b.text(`#projects [data-lead="${pid}"]`)), "it is listed as the project's Coordinator");
   await w.shot("coordinator-side.png");
+
+  // Saved, but its conversation could not start: a warning, which stays longer than a note and is read out at once.
+  await b.wait("#ps-lead-new", 10000);
+  await b.evaluate(`(() => { const real = window.fetch; window.fetch = async (...a) => {
+    if (!String(a[0]?.url ?? a[0]).endsWith("/coordinator")) return real(...a);
+    window.fetch = real; return new Response(JSON.stringify({ ok: true, started: "its account is signed out" }), { headers: { "content-type": "application/json" } }); }; })()`);
+  await b.click("#ps-lead-new");
+  await b.until("/could not start: its account is signed out/.test(document.querySelector('#toast')?.textContent ?? '')", "the page to say so", 10000);
+  ok(await b.evaluate("document.querySelector('#toast').classList.contains('bad')"), "a coordinator that is saved but could not start is said as a warning");
 
   // The settings open its conversation.
   await b.wait("#ps-lead-open", 10000);
