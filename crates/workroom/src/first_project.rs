@@ -230,25 +230,61 @@ fn untracked(dir: &Path, why: String, keep: &Result<(), String>) -> Vec<Check> {
         "a plain folder. Workroom keeps its history itself, in Workroom's own data folder, and puts nothing in this folder: each task works on a copy, and only work you keep comes back here. Nothing leaves this machine",
         vec![],
     )];
-    let c = crate::folders::contents(dir, 200_000, std::time::Duration::from_secs(3));
-    let counted = format!(
-        "{}{} {}, {}",
-        if c.cut { "more than " } else { "" },
-        c.files,
-        if c.files == 1 { "file" } else { "files" },
-        size(c.bytes)
-    );
-    out.push(check(
-        "files",
-        if c.bytes > LARGE || c.cut {
-            Status::Warn
+    let most = most();
+    let c = crate::folders::contents(dir, most, std::time::Duration::from_secs(3));
+    if c.over {
+        // Before anything else: a task here could not start.
+        out.insert(
+            0,
+            too_big(
+                "This folder",
+                c.bytes > most.bytes,
+                most,
+                "You can still add it, but no task can start in it until it is smaller. Better: go back and pick one of the folders in it, the one this work is about. Or move big files that agents do not need somewhere else first",
+                "The biggest parts, as far as Workroom counted before it stopped:",
+                &c.parts,
+            ),
+        );
+    } else {
+        let counted = format!(
+            "{}{} {}, {}",
+            if c.cut { "more than " } else { "" },
+            c.files,
+            if c.files == 1 { "file" } else { "files" },
+            size(c.bytes)
+        );
+        let slow = if c.cut {
+            format!(
+                ". Workroom stopped counting after a few seconds, so there may be much more: an agent can work with {} at most",
+                size_words(most.bytes)
+            )
         } else {
-            Status::Pass
-        },
-        format!("{counted} go into each task's copy. Build output such as node_modules/ is left out, and so is what the system and office programs leave beside your files (.DS_Store, Thumbs.db, ~$ lock files of open documents)"),
-        vec![],
-    ));
-    if !c.large.is_empty() {
+            String::new()
+        };
+        let left: String = left_out_groups(&c.left)
+            .iter()
+            .map(|g| {
+                let more = if g.more > 0 {
+                    format!(" and {} more", g.more)
+                } else {
+                    String::new()
+                };
+                let own = g.own.map_or(String::new(), |own| format!(". {own}"));
+                format!(". Left out: {}{more} ({}){own}", g.paths.join(", "), g.why)
+            })
+            .collect();
+        out.push(check(
+            "files",
+            if c.bytes > LARGE || c.cut {
+                Status::Warn
+            } else {
+                Status::Pass
+            },
+            format!("{counted} go into each task's copy{slow}{left}. What the system and office programs leave beside your files (.DS_Store, Thumbs.db, ~$ files of open documents) is left out too"),
+            vec![],
+        ));
+    }
+    if !c.large.is_empty() && !c.over {
         let mut fix = vec![
             "Move them out of the folder before you add it, unless the agents need them:"
                 .to_string(),
@@ -273,6 +309,103 @@ fn untracked(dir: &Path, why: String, keep: &Result<(), String>) -> Vec<Check> {
         ));
     }
     out
+}
+
+use crate::copy_size::{bytes_words as size_words, count_words, limits};
+use crate::folders::Most;
+
+/// The most an agent can work with: what the copy in its sandbox may hold.
+fn most() -> Most {
+    let limits = limits();
+    Most {
+        bytes: limits.max_bytes,
+        entries: limits.max_files,
+    }
+}
+
+/// The note on a folder that holds more than an agent can work with, before it is added. A note only: it can be added.
+/// `parts` are what is at its top, each with its bytes and its files and folders.
+fn too_big(
+    what: &str,
+    by_bytes: bool,
+    most: Most,
+    help: &str,
+    biggest: &str,
+    parts: &std::collections::BTreeMap<String, (u64, u64)>,
+) -> Check {
+    let words = |n: u64| {
+        if by_bytes {
+            size_words(n)
+        } else {
+            format!("{} files and folders", count_words(n))
+        }
+    };
+    let mut sizes: Vec<(&String, u64)> = parts
+        .iter()
+        .map(|(name, (bytes, entries))| (name, if by_bytes { *bytes } else { *entries }))
+        .collect();
+    sizes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let limit = words(if by_bytes { most.bytes } else { most.entries });
+    let mut lines = vec![biggest.to_string()];
+    lines.extend(
+        sizes
+            .iter()
+            .take(4)
+            .map(|(name, n)| format!("{name} ({})", words(*n))),
+    );
+    check(
+        "too big",
+        Status::Warn,
+        format!("{what} holds more than {limit}. That is the most an agent can work with, so it can't work with all of it. {help}"),
+        lines,
+    )
+}
+
+/// Things that are left out of a folder's history and copies for one reason, in words for a person.
+pub struct LeftGroup {
+    pub why: &'static str,
+    /// What to do about something of the person's own in one of them, which is left out with it: a whole sentence but
+    /// for its full stop.
+    pub own: Option<&'static str>,
+    pub paths: Vec<String>,
+    /// How many more there are than `paths` names.
+    pub more: usize,
+}
+
+/// What is left out, by why, the most telling first. The words follow "Left out: NAMES".
+pub fn left_out_groups(left: &[worktree::Left]) -> Vec<LeftGroup> {
+    const NAMED: usize = 12;
+    [
+        (
+            worktree::Why::Made,
+            "a program made it and can make it again",
+        ),
+        (
+            worktree::Why::Rule,
+            "a list in the folder, a file called .gitignore, says to leave it out",
+        ),
+        (
+            worktree::Why::Repository,
+            "a project with a history of its own; add it as a project to have agents work in it",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(why, words)| {
+        let all: Vec<&str> = left
+            .iter()
+            .filter(|l| l.why == why)
+            .map(|l| l.path.as_str())
+            .collect();
+        (!all.is_empty()).then(|| LeftGroup {
+            why: words,
+            own: (why == worktree::Why::Made).then_some(
+                "If you keep something of your own in one of these, move it out and agents see it",
+            ),
+            paths: all.iter().take(NAMED).map(|p| p.to_string()).collect(),
+            more: all.len().saturating_sub(NAMED),
+        })
+    })
+    .collect()
 }
 
 /// The checks that read `dir` as a git repository. Each task is a branch and a worktree from the commit checked out,
@@ -333,19 +466,14 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
     if !tracked.is_empty() {
         let folders: Vec<String> = tracked.iter().map(|(f, _)| format!("{f}/")).collect();
         let files: usize = tracked.iter().map(|(_, n)| n).sum();
+        // Only the lines the ignore rules do not have yet.
         let mut lines: Vec<String> = tracked
             .iter()
-            .map(|(f, _)| worktree::ignore_line(f.rsplit('/').next().unwrap_or(f)))
+            .filter(|(f, _)| !worktree::ignores(dir, &format!("{f}/x")))
+            .map(|(f, _)| worktree::ignore_line(f))
             .collect();
         lines.sort();
         lines.dedup();
-        // Only the lines the ignore rules do not have yet.
-        lines.retain(|l| {
-            !tracked.iter().any(|(f, _)| {
-                f.rsplit('/').next() == Some(l.trim_matches('/'))
-                    && worktree::ignores(dir, &format!("{f}/x"))
-            })
-        });
         // Another kind's output that is not committed, and that nothing leaves out either, is told with it.
         lines.extend(missing.iter().map(|o| o.to_string()));
         let mut fix =
@@ -401,6 +529,24 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
                 fix,
             )
         });
+    }
+    let most = most();
+    let parts = worktree::committed_parts(dir).unwrap_or_default();
+    let (bytes, entries) = parts
+        .values()
+        .fold((0, 0), |sum, p| (sum.0 + p.0, sum.1 + p.1));
+    if bytes > most.bytes || entries > most.entries {
+        out.insert(
+            0,
+            too_big(
+                "This project",
+                bytes > most.bytes,
+                most,
+                "You can still add it, but no task can start in it until it is smaller. Better: add a smaller project, or take big files that agents do not need out of this one first",
+                "The biggest parts:",
+                &parts,
+            ),
+        );
     }
     out.push(match worktree::committed_size(dir) {
         Ok((files, bytes)) => check(
@@ -830,6 +976,70 @@ mod tests {
         assert_eq!(folder.status, Status::Fail);
         assert!(folder.fix[0].contains("home folder"), "{:?}", folder.fix);
         assert!(find(&refused, "files").is_none());
+    }
+
+    #[test]
+    fn a_folder_too_big_for_an_agent_is_said_first_with_its_biggest_parts_and_can_be_added() {
+        let t = Temp::new("workroom-first-project", "too-big");
+        // Files with no data on the disk: only their size is read.
+        for (file, gb) in [("Videos/launch.mp4", 3), ("Exports/all.csv", 2)] {
+            std::fs::create_dir_all(t.join(file).parent().unwrap()).unwrap();
+            let f = std::fs::File::create(t.join(file)).unwrap();
+            f.set_len(gb << 30).unwrap();
+        }
+        let checks = checks(t.path(), &Ok(()));
+        let note = &checks[0];
+        assert_eq!((note.name, note.status), ("too big", Status::Warn));
+        assert!(
+            note.words.starts_with(
+                "This folder holds more than 4 GB. That is the most an agent can work with"
+            ) && note.words.contains("pick one of the folders in it"),
+            "{}",
+            note.words
+        );
+        assert_eq!(note.fix[1..], ["Videos (3 GB)", "Exports (2 GB)"]);
+        assert!(crate::checks::blocking(&checks) == 0, "a note, no refusal");
+        assert!(find(&checks, "files").is_none());
+        for c in &checks {
+            let all = format!("{} {}", c.words, c.fix.join(" ")).to_lowercase();
+            for word in ["git", "commit", "sandbox", "build", "repository"] {
+                assert!(!all.contains(word), "{word} in {}: {all}", c.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_git_project_too_big_for_an_agent_is_said_first_too() {
+        let most = most();
+        let parts = [
+            ("a".to_string(), (5, most.entries)),
+            ("b".to_string(), (9, 2)),
+        ];
+        let note = too_big("This project", false, most, "Help", "Parts:", &parts.into());
+        assert!(
+            note.words
+                .starts_with("This project holds more than 200,000 files and folders."),
+            "{}",
+            note.words
+        );
+        assert_eq!(note.fix[1], "a (200,000 files and folders)");
+        let t = repo("small", &[("a.txt", "x")]);
+        assert!(find(&checks(t.path(), &Ok(())), "too big").is_none());
+    }
+
+    #[test]
+    fn what_a_plain_folder_leaves_out_is_said_by_name() {
+        let t = Temp::new("workroom-first-project", "left-out");
+        for file in ["target/groups.xlsx", "web/node_modules/p/package.json"] {
+            std::fs::create_dir_all(t.join(file).parent().unwrap()).unwrap();
+            std::fs::write(t.join(file), "x").unwrap();
+        }
+        let checks = checks(t.path(), &Ok(()));
+        let words = &find(&checks, "files").unwrap().words;
+        assert!(
+            words.starts_with("1 file, 1 KB go into each task's copy. Left out: web/node_modules (a program made it and can make it again). If you keep something of your own in one of these, move it out and agents see it. What the system"),
+            "{words}"
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@
 //! metadata, as the agent's has none, so a command that runs git finds no repository. It may run for
 //! `CHECK_TIMEOUT` at most. The result changes nothing by itself: nothing is merged or refused because of it.
 
+use super::parts::Followed;
 use super::*;
 
 /// The longest a check may run before Workroom ends it.
@@ -162,6 +163,9 @@ pub(super) fn offline_hint(output: &str) -> Option<String> {
     })
 }
 
+/// How a text begins whose start was cut off ([`tail`]).
+const CUT: &str = "… (";
+
 /// The end of a text, cut on a character, with what was cut said in front.
 pub(super) fn tail(text: &str, max: usize) -> String {
     if text.len() <= max {
@@ -171,7 +175,7 @@ pub(super) fn tail(text: &str, max: usize) -> String {
     while !text.is_char_boundary(at) {
         at += 1;
     }
-    format!("… ({at} bytes before this not shown)\n{}", &text[at..])
+    format!("{CUT}{at} bytes before this not shown)\n{}", &text[at..])
 }
 
 /// Hears what a program behind a fence writes, as it comes (both of its outputs, from a thread each).
@@ -181,6 +185,8 @@ pub(super) type Hear = Arc<dyn Fn(&str) + Send + Sync>;
 pub(super) struct Fenced {
     pub end: FencedEnd,
     pub output: String,
+    /// What bash said of the command's parts, for [`Followed::judge`].
+    pub said: Vec<String>,
 }
 
 pub(super) enum FencedEnd {
@@ -198,6 +204,7 @@ pub(super) enum FencedEnd {
     Ended(Outcome),
 }
 
+#[derive(Debug)]
 pub(super) struct CheckEnd {
     pub state: &'static str,
     pub exit_code: Option<i32>,
@@ -554,7 +561,7 @@ impl Engine {
                     &agent,
                     &copy,
                     (repo, head),
-                    (prepare, command, &needs),
+                    (prepare, command, &needs, true),
                     (None, &|| {}),
                 );
                 if !carried.is_empty() {
@@ -583,14 +590,15 @@ impl Engine {
     /// brought back to, or none for a copy that is not the check's own (the agent's work copy, `run_check`); `most`,
     /// the longest it may run, below the check's own limit. `quick`: this is the project's quick check, with what it
     /// is given (`quick_check.rs`); its end is then in that check's own words, and it has no prepare step. `copied` is
-    /// called once `copy` was read: a change made to it after that does not reach the run.
+    /// called once `copy` was read: a change made to it after that does not reach the run. `own`: `command` is the
+    /// project's own check, whoever asked for it, and is judged as that (`verdict.rs`).
     pub(super) fn check_in_sandbox(
         &self,
         (run, back, most): (&str, Option<&str>, Duration),
         agent: &AgentEntry,
         copy: &Path,
         (repo, head): (&Path, &str),
-        (prepare, command, needs): (&str, &str, &[&str]),
+        (prepare, command, needs, own): (&str, &str, &[&str], bool),
         (quick, copied): (Option<&quick_check::Given>, &dyn Fn()),
     ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
@@ -615,7 +623,7 @@ impl Engine {
             Err(why) => return failed(why),
         };
         start.home_on_disk = true;
-        start.limits = super::big_copy::limits();
+        start.limits = crate::copy_size::limits();
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
                 entry::SYSTEM_LINKS.to_string(),
@@ -709,21 +717,21 @@ impl Engine {
                 }
                 .min(most);
                 match quick {
-                    None => self.prepare_and_run(&mut fence, prepare, command, limit),
+                    None => self.prepare_and_run(&mut fence, (prepare, command), limit, own),
                     // Nothing has run in the sandbox yet: the lists are of the work copy as the agent has it.
                     Some(given) => match given.write_lists(&view_dir, fence.work_copy()) {
                         Err(e) => failed(format!("what the task changed could not be read: {e}")),
                         Ok(()) => {
-                            let argv = shell::argv(command);
+                            let (followed, argv) = shell::followed(command);
                             let ran = self.run_in_fence(
                                 &mut fence,
-                                &argv,
+                                (&argv, Some(&followed)),
                                 limit,
                                 MAX_CHECK_OUTPUT,
                                 Some(&given.stop),
                                 Some(given.hear.clone()),
                             );
-                            quick_check::end_of(ran.end, ran.output, limit)
+                            quick_check::end_of(&followed, ran, limit)
                         }
                     },
                 }
@@ -765,27 +773,30 @@ impl Engine {
     fn prepare_and_run(
         &self,
         fence: &mut Session,
-        prepare: &str,
-        command: &str,
+        (prepare, command): (&str, &str),
         limit: Duration,
+        own: bool,
     ) -> CheckEnd {
         if prepare.is_empty() {
-            return self.run_fenced(fence, command, limit);
+            return self.run_fenced(fence, command, limit, own);
         }
-        let ready = self.run_fenced(fence, prepare, limit);
-        let said = format!("$ {prepare}\n{}", ready.output);
-        if ready.state != "passed" {
+        let ready = self.run_fenced(fence, prepare, limit, true);
+        let mut said = format!("$ {prepare}\n{}", ready.output);
+        // Whether the work is ready to be checked is what the check itself shows, when the step only may have failed.
+        if ready.state == "unsure" {
+            said.push_str(&format!("\n[Workroom] The prepare step: {}\n", ready.why));
+        } else if ready.state != "passed" {
             return CheckEnd {
                 state: "error",
                 exit_code: ready.exit_code,
                 output: said,
                 why: format!(
-                    "the prepare step `{prepare}` did not end with 0 ({}), so the work was not checked",
+                    "the prepare step `{prepare}` did not end well ({}), so the work was not checked",
                     ready.why
                 ),
             };
         }
-        let mut end = self.run_fenced(fence, command, limit);
+        let mut end = self.run_fenced(fence, command, limit, own);
         end.output = format!(
             "{}\n$ {command}\n{}",
             tail(&said, MAX_CHECK_OUTPUT / 4),
@@ -794,10 +805,18 @@ impl Engine {
         end
     }
 
-    fn run_fenced(&self, fence: &mut Session, command: &str, limit: Duration) -> CheckEnd {
-        let argv = shell::argv(command);
-        let ran = self.run_in_fence(fence, &argv, limit, MAX_CHECK_OUTPUT, None, None);
-        let output = ran.output;
+    /// `own`: it is the project's own check, and not a command of an agent's (`verdict.rs`).
+    fn run_fenced(
+        &self,
+        fence: &mut Session,
+        command: &str,
+        limit: Duration,
+        own: bool,
+    ) -> CheckEnd {
+        let (followed, argv) = shell::followed(command);
+        let run = (&argv[..], Some(&followed));
+        let ran = self.run_in_fence(fence, run, limit, MAX_CHECK_OUTPUT, None, None);
+        let (output, said) = (ran.output, ran.said);
         let outcome = match ran.end {
             FencedEnd::NotStarted(why) => {
                 return CheckEnd {
@@ -846,12 +865,6 @@ impl Engine {
             };
         }
         match outcome {
-            Outcome::Program(0) => CheckEnd {
-                state: "passed",
-                exit_code: Some(0),
-                output,
-                why: String::new(),
-            },
             // The shell's words for a program it could not find or start: nothing was checked.
             Outcome::Program(code @ (126 | 127)) => CheckEnd {
                 state: "error",
@@ -867,16 +880,23 @@ impl Engine {
                     if code == 127 { NOT_THERE } else { "" }
                 ),
             },
-            Outcome::Program(code) => CheckEnd {
-                state: "failed",
-                why: format!(
-                    "it ended with {code}{}{}",
-                    check_fix::failures_words(&check_fix::failures(&output)),
-                    offline_hint(&output).unwrap_or_default()
-                ),
-                exit_code: Some(code),
-                output,
-            },
+            Outcome::Program(code) | Outcome::Unrecorded(code) => {
+                let cut = followed.leaves_out() || output.starts_with(CUT);
+                let ends = followed.judge(code, &said);
+                let verdict::Verdict { state, mut why } =
+                    verdict::of_check(&ends, code, &output, cut, own);
+                if state == "failed" {
+                    why.push_str(&offline_hint(&output).unwrap_or_default());
+                } else if state == "error" {
+                    why.push_str(NOT_THERE);
+                }
+                CheckEnd {
+                    state,
+                    exit_code: Some(code),
+                    output,
+                    why,
+                }
+            }
             Outcome::Fence(why) => CheckEnd {
                 state: "error",
                 exit_code: None,
@@ -889,16 +909,6 @@ impl Engine {
                 output,
                 why: format!("it was ended by signal {signal}"),
             },
-            Outcome::Unrecorded(code) => CheckEnd {
-                state: if code == 0 { "passed" } else { "failed" },
-                exit_code: Some(code),
-                output,
-                why: if code == 0 {
-                    String::new()
-                } else {
-                    format!("it ended with {code}")
-                },
-            },
         }
     }
 
@@ -910,7 +920,7 @@ impl Engine {
     pub(super) fn run_in_fence(
         &self,
         fence: &mut Session,
-        argv: &[OsString],
+        (argv, followed): (&[OsString], Option<&Followed>),
         timeout: Duration,
         keep: usize,
         stop: Option<&AtomicBool>,
@@ -919,6 +929,7 @@ impl Engine {
         let not_started = |why: String| Fenced {
             end: FencedEnd::NotStarted(why),
             output: String::new(),
+            said: Vec::new(),
         };
         let mut run = match fence.command(argv, now()) {
             Ok(run) => run,
@@ -938,6 +949,9 @@ impl Engine {
         // The lines that said something failed, read from all of the output as it came: only its end is kept, and
         // in a long run (a suite of suites) the failures are often said before it (`check_fix::says_failure`).
         let seen: Arc<Mutex<(Vec<String>, bool)>> = Arc::new(Mutex::new((Vec::new(), false)));
+        // What bash says of the command's parts comes with its error output, and is taken out of it here.
+        let parts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut sieves = [None, followed.map(Followed::sieve)].into_iter();
         let readers: Vec<_> = [
             child
                 .stdout
@@ -954,14 +968,29 @@ impl Engine {
             let output = output.clone();
             let seen = seen.clone();
             let hear = hear.clone();
+            let parts = parts.clone();
+            let mut sieve = sieves.next().flatten();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
                 let mut line = String::new();
-                while let Ok(n) = stream.read(&mut buf) {
-                    if n == 0 {
+                loop {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let own = match (&mut sieve, n) {
+                        (Some(s), 1..) => s.pass(&buf[..n]),
+                        (None, 1..) => buf[..n].to_vec(),
+                        (_, 0) => match sieve.take() {
+                            Some(s) => {
+                                let (rest, said) = s.end();
+                                *lock(&parts) = said;
+                                rest
+                            }
+                            None => Vec::new(),
+                        },
+                    };
+                    if n == 0 && own.is_empty() {
                         break;
                     }
-                    let text = String::from_utf8_lossy(&buf[..n]);
+                    let text = String::from_utf8_lossy(&own);
                     if let Some(hear) = &hear {
                         hear(&text);
                     }
@@ -1016,6 +1045,12 @@ impl Engine {
             let _ = r.join();
         }
         let mut output = std::mem::take(&mut *lock(&output));
+        // Bash prints a command it cannot read whole, with what it was given before it.
+        if let Some(before) = followed.map(Followed::before).filter(|b| !b.is_empty()) {
+            if output.contains(before) {
+                output = output.replace(before, "");
+            }
+        }
         let (said, cut) = std::mem::take(&mut *lock(&seen));
         if cut && !said.is_empty() && hear.is_none() {
             output.push_str(&check_fix::seen_block(&said));
@@ -1033,7 +1068,8 @@ impl Engine {
             }
         };
         scratch::clear_later(run, disk);
-        Fenced { end, output }
+        let said = std::mem::take(&mut *lock(&parts));
+        Fenced { end, output, said }
     }
 
     /// The task's latest check, with whether it was on the commit the task is at now. Null when there was none.

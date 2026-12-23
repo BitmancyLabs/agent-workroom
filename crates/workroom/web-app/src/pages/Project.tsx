@@ -7,7 +7,7 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
+  ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderMinus, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -257,6 +257,26 @@ function SharedList({ projectId }: { projectId: number }) {
   ) : <p className="text-xs text-muted-foreground">None. Every task sees only its own copy of the project; an agent can ask for another folder and you allow it on a card.</p>;
 }
 
+// What the agents of a plain folder do not see of it, by name and with why. Nothing is drawn when nothing is left out.
+function LeftOut({ projectId }: { projectId: number }) {
+  const q = useQuery<{ groups: { why: string; own: string | null; paths: string[]; more: number }[]; cut: boolean }>({ queryKey: ["left-out", projectId], queryFn: () => api("GET", `/api/projects/${projectId}/left-out`) });
+  if (q.error) return <Side id="pp-left-out" icon={FolderMinus} title="Not in agents' copies"><p className="text-xs text-destructive">{(q.error as Error).message}</p></Side>;
+  const { groups, cut } = q.data ?? { groups: [], cut: false };
+  if (!groups.length && !cut) return null;
+  return (
+    <Side id="pp-left-out" icon={FolderMinus} title="Not in agents' copies">
+      {groups.length ? <p className="text-pretty text-xs text-muted-foreground">These parts of your folder are left out of agents' copies and of the history Workroom keeps. They stay in your folder as they are.</p> : null}
+      {groups.map((g) => (
+        <div key={g.why} className="flex min-w-0 flex-col gap-0.5 text-xs">
+          <ul className="flex min-w-0 flex-col gap-0.5">{g.paths.map((p) => <li key={p} className="font-mono wrap-anywhere">{p}</li>)}</ul>
+          <p className="text-pretty text-muted-foreground">{`${g.more ? `and ${g.more} more. ` : ""}Why: ${g.why}.${g.own ? ` ${g.own}.` : ""}`}</p>
+        </div>
+      ))}
+      {cut ? <p id="pp-left-out-cut" className="text-pretty text-xs text-muted-foreground">{groups.length ? "This is a big folder, and Workroom stopped looking after a few seconds, so there may be more." : "This is a big folder, and Workroom stopped looking after a few seconds. Some parts of it may be left out of agents' copies."}</p> : null}
+    </Side>
+  );
+}
+
 export default function ProjectPage() {
   const st = useAppState();
   const route = useRoute();
@@ -334,6 +354,7 @@ export default function ProjectPage() {
             <Side id="pp-shares" icon={FolderOpen} title="Shared folders" edit={() => void openProjectSettings(p.id, "shares")} editWords="Manage">
               <SharedList projectId={p.id} />
             </Side>
+            {p.history ? <LeftOut projectId={p.id} /> : null}
             {/* A check is optional: a project of letters or notes needs none, so having none is not shown as a warning. */}
             <Side id="pp-check" icon={CircleCheck} title="Check after each turn" edit={() => void openProjectSettings(p.id, "check")} editWords={p.check_command ? "Change" : "Add one"}>
               {p.check_command ? <>

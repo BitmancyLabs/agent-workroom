@@ -3,8 +3,10 @@
 //!
 //! These ran with `/bin/sh` before, which is dash on Debian and Ubuntu. Bash is used as it is, but for one thing:
 //! there `set -e` holds inside `$(...)`, as in dash. Without it a check that failed there would go on, and pass.
-//! What differs from sh is in docs/architecture.md.
+//! What differs from sh is in docs/architecture.md. How each part of a command ended, and not only its last, is
+//! `parts/`.
 
+use super::parts::Followed;
 use super::*;
 
 /// By their whole paths: a sandbox shows the machine's `/usr`, but has a PATH of its own.
@@ -12,6 +14,26 @@ const BASH: [&str; 2] = ["/usr/bin/bash", "/bin/bash"];
 
 /// The bash option that makes `set -e` hold inside `$(...)`.
 const ERREXIT: &str = "inherit_errexit";
+/// How it is turned on, before the command ([`with_option`]).
+pub(super) const OPTION: &str = "shopt -s inherit_errexit 2>/dev/null || :; ";
+/// How what follows a command's parts ends, which stands between the two ([`Followed::before`]).
+const FOLLOWS: &str = "' DEBUG; ";
+
+/// What bash printed, without what stands before the command on its first line: bash prints that line when it cannot
+/// read the command.
+pub(super) fn without_ours(said: &str) -> String {
+    let mut out = String::new();
+    for line in said.split_inclusive('\n') {
+        let Some((before, rest)) = line.split_once(OPTION) else {
+            out.push_str(line);
+            continue;
+        };
+        let traps = rest.starts_with("exec ") && rest.contains("_workroom");
+        let command = rest.split_once(FOLLOWS).filter(|_| traps);
+        out.extend([before, command.map_or(rest, |(_, command)| command)]);
+    }
+    out
+}
 
 /// The shell that runs `command`, and what it is given after `-c`.
 pub(super) fn line(command: &str) -> (&'static str, String) {
@@ -25,6 +47,28 @@ pub(super) fn line(command: &str) -> (&'static str, String) {
 pub(super) fn argv(command: &str) -> Vec<OsString> {
     let (shell, line) = line(command);
     vec![shell.into(), "-c".into(), line.into()]
+}
+
+/// The same, with the end of each part of `command` made known ([`parts`]): what runs it, and what reads that.
+pub(super) fn followed(command: &str) -> (Followed, Vec<OsString>) {
+    let bash = first_there(&BASH).is_some();
+    let followed = Followed::new(command, bash);
+    let argv = argv(&format!("{}{command}", followed.before()));
+    (followed, argv)
+}
+
+/// The same for a command run outside a sandbox, whose parts' ends are written to the file that the variable `file`
+/// names there: the shell, its line, and what reads that.
+pub(super) fn followed_to(command: &str, file: &str) -> (Followed, &'static str, String) {
+    let bash = first_there(&BASH).is_some();
+    let followed = Followed::to(command, bash, &format!(">\"${file}\""));
+    let (shell, line) = line(&format!("{}{command}", followed.before()));
+    (followed, shell, line)
+}
+
+/// What reads how the parts of `command` ended when an earlier [`followed_to`] ran it, by the mark kept from then.
+pub(super) fn followed_before(command: &str, mark: Option<String>) -> Followed {
+    Followed::to(command, first_there(&BASH).is_some(), "").marked(mark)
 }
 
 fn first_there(paths: &[&'static str]) -> Option<&'static str> {

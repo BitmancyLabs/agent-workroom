@@ -49,7 +49,7 @@ export function ProjectCheck({ p }: { p: any }) {
   return (
     <section className="settings-sec" data-section="check" id="ps-check"><h3 className="text-balance">Check after each turn</h3>
       <p className="dim small">Workroom runs this itself on the files of a task's commit after each turn of the agent, in a sandbox with no network and no sign-in, and shows whether it passed. Nothing is merged or refused because of it.</p>
-      {field("command", "Check command", "Any command that ends with 0 when the work is fine: tests, a linter, a build. Run by bash, or by sh where the machine has no bash. Empty: no check.", command, setCommand, "e.g. make test (none)")}
+      {field("command", "Check command", "Any command that ends with 0 when the work is fine: tests, a linter, a build. Every part of it counts: in make test | tee log, the end of make test too. Write || true after a part that may fail. Run by bash, or by sh where the machine has no bash. Empty: no check.", command, setCommand, "e.g. make test (none)")}
       {/* Right under the command: what Workroom does when it fails is the first thing to know about a check. */}
       <CardRow name="check.fix" label="When the check fails" htmlFor="ps-check-fix" help="Workroom gives the agent what failed and lets it try again, up to this many turns in a row, before the task waits for you. Each of those turns uses your agent's usage. A message of yours starts the count again. Never: every failure waits for you.">
         <select id="ps-check-fix" value={rounds} onChange={(e) => { setRounds(e.target.value); edited(); }}>

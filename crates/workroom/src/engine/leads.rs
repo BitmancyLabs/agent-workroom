@@ -170,6 +170,7 @@ fn check_words(check: &Value) -> String {
         Some("passed") => "its check passed".to_string(),
         Some("failed") => "its check failed".to_string(),
         Some("error") => "its check could not run".to_string(),
+        Some("unsure") => "its check is not known to have passed".to_string(),
         _ => return String::new(),
     };
     if check["current"] != json!(true) {
@@ -664,7 +665,7 @@ impl Engine {
                      (SELECT COUNT(*) FROM permissions p WHERE p.task_id = t.id AND p.state = 'pending') AS asks, \
                      (SELECT MAX(u.id) || ':' || u.state FROM turns u JOIN sessions s ON s.id = u.session_id WHERE s.task_id = t.id) AS turn, \
                      (SELECT c.id FROM checks c WHERE c.id = (SELECT MAX(id) FROM checks WHERE task_id = t.id) \
-                      AND c.state IN ('failed', 'error')) AS bad_check \
+                      AND c.state IN ('failed', 'error', 'unsure')) AS bad_check \
                      FROM tasks t WHERE t.project_id = ?1 AND t.state != 'discarded' ORDER BY t.id",
                     params![project_id],
                 )
@@ -904,6 +905,10 @@ mod tests {
         assert_eq!(
             said("failed", true, "1 test failed: a::b"),
             "its check failed (1 test failed: a::b)"
+        );
+        assert_eq!(
+            said("unsure", true, "only its last part decided"),
+            "its check is not known to have passed (only its last part decided)"
         );
         assert_eq!(
             said("passed", false, ""),

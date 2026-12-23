@@ -107,7 +107,7 @@ try {
   await b.click("#act-start");
   await b.wait(".too-big .too-big-ways", 20000);
   const first = await b.text(".too-big");
-  ok(/^The agent could not start/.test(first) && /It is 9 MB, and 8 MB is the most/.test(first) && /None of your own files were changed/.test(first)
+  ok(/^The agent could not start/.test(first) && /It is 10 MB, and 8 MB is the most/.test(first) && /None of your own files were changed/.test(first)
     && /Move big files this task does not need out of your project folder, then press “Start the agent” again\. The biggest: Videos\/ \(6 MB\), build\/ \(2 MB\)/.test(first)
     && !/\d files/.test(first) && !await b.evaluate("!!document.querySelector('.too-big-delete')"),
     "a folder that is too big: what happened, what to do, and no button on the person's own files", first);

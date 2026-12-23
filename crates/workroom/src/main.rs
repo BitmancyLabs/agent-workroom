@@ -16,6 +16,7 @@ mod clock;
 mod cmdline;
 mod config_cli;
 mod consent;
+mod copy_size;
 mod cron;
 mod db;
 mod doctor;
