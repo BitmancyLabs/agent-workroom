@@ -1,7 +1,7 @@
 """The flow check's `pi_flow` part, in a Workroom of its own: `flow.py WORKROOM --only pi_flow` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, shutil
-from flowlib import answer_all, check, FAKE_ACP, idle, ModelServer, new_repo, says, Workroom
+from flowlib import answer_all, check, FAKE_ACP, idle, ModelServer, new_repo, rested, says, step_yaml, Workroom, workflow_yaml
 
 
 def stand_in_pi(me):
@@ -83,7 +83,39 @@ def newer_pi(h, me, project, url):
           "a Pi with a part of its install missing says so and what to do, with its own words under Details", json.dumps(notes)[:1500])
 
 
-# seconds: 2
+SHORTENS = "Context nearing limit, running automatic compaction..."
+
+
+def its_programs_words(h, project):
+    """What Pi's adapter says of itself comes as parts of the answer, right behind the model's last word: it is a note
+    of its own, and the model's outcome is read from the model's words alone."""
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("pi-review", "todo",
+        step_yaml("todo", "To do", "backlog"),
+        step_yaml("review", "In review", "active", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"approve": "passed", "changes": "todo"}),
+        step_yaml("passed", "Passed", "done"))})
+
+    def reviewed(title, prompt, done):
+        t = h.new_task(project, prompt, title=title, kind="pq", workflow="pi-review")
+        h.ok("POST", f"/api/tasks/{t}/move", {"step": "review"})
+        v = h.wait(t, done, secs=60)
+        return v, [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and e["data"]["text"].startswith("Pi wrote, not the model: ")]
+
+    passed = lambda v: v["task"]["step"] == "passed" and rested(v)
+    v, notes = reviewed("Shortened at the end", f"pisay Nothing to hold it.\npisay OUTCOME: approve\npinote {SHORTENS}\npinote Automatic compaction finished.", passed)
+    check(len(v["turns"]) == 1 and says(v)[-2:] == ["Nothing to hold it.", "OUTCOME: approve"]
+          and notes[-2:] == [f"Pi wrote, not the model: {SHORTENS}", "Pi wrote, not the model: Automatic compaction finished."],
+          "a note Pi's adapter adds right behind the outcome is shown as its own, and the outcome is read with nobody asked again",
+          json.dumps([len(v["turns"]), says(v), notes])[:1500])
+    v, notes = reviewed("Shortened before", f"pinote {SHORTENS}\npihalf OUTCOME: |a notice of an extension|approve", passed)
+    check(len(v["turns"]) == 1 and says(v) == ["OUTCOME: approve"] and any(n.endswith(SHORTENS) for n in notes) and any(n.endswith("a notice of an extension") for n in notes),
+          "a note before the first message, or in the middle of one, stays out of the model's words, which stay whole", json.dumps([says(v), notes])[:1500])
+    # The model itself writes such a sentence: its own words, shown as such, and no outcome is read past them.
+    v, notes = reviewed("Writes it itself", f"pisay OUTCOME: approve{SHORTENS}", lambda v: v["workflow"]["needs_person"] and rested(v))
+    check(v["task"]["step"] == "review" and f"OUTCOME: approve{SHORTENS}" in says(v) and not any(n.endswith(SHORTENS) for n in notes),
+          "the same sentence written by the model is the model's, and an outcome with something after it is none", json.dumps([v["task"]["step"], says(v), notes])[:1500])
+
+
+# seconds: 4
 def pi_flow(base, others):
     """Pi as an account on a model server of the person's own, with a stand-in install: it is found from its launcher,
     the adapter and the launcher's runtime; only their packages and the runtime are shown, never ~/.pi; the adapter is
@@ -199,6 +231,7 @@ def pi_flow(base, others):
               and all(p["state"] != "pending" for p in v["permissions"]) and len(rec) == 1,
               "a launcher's question it stopped waiting for is taken away when the command it held ends, and the "
               "person is told why", json.dumps([gone, v["permissions"][-2:], rec])[:1200])
+        its_programs_words(h, project)
         newer_pi(h, me, project, url)
     finally:
         server.close()

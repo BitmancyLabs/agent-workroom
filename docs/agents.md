@@ -1182,6 +1182,13 @@ Workroom's own server and each [tool](#tools-mcp-servers) of the named agent tha
 tools as `mcp__SERVER__TOOL`. A call of a tool you added asks you first, by your rules, as any agent's does. A server
 that does not start is said in the task, and the rest of the tools are given all the same.
 
+**What the adapter says itself.** pi-acp sends its own notes ("Context nearing limit, running automatic
+compaction...", "Retrying (attempt 1/3, waiting 2s)...") as parts of the model's answer, with nothing to tell them by.
+The same extension says where each message of the model's begins and ends, so Workroom knows what lies between two
+messages: it is shown as a line of its own, `Pi wrote, not the model: ...`, and is no part of the agent's last message,
+its outcome at a workflow step or what the next step's agent is shown. What an extension tells you is shown the same
+way. This needs pi-acp 0.0.32 or newer (`npm install -g pi-acp`); with an older one the notes stay in the answer.
+
 ## Model only
 
 Model only (`kind = "model"`) is no agent program: it is the model on a server of your own, asked as a chat. Each
