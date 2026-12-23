@@ -37,7 +37,7 @@ use serde_json::{json, Map, Value};
 /// commit just before the work goes in (`tip`), why the line stands `still` for it (of one that is `going`: what of its
 /// finish is still to be done, its work being in), whether it could not be read if it is in (`unread`), and `why` it left
 /// and what `kind` of reason that is.
-/// `finish_command` holds the run of a command after Finish that a project waits for before more goes in
+/// `finish_command` holds the runs of a command after Finish that a project waits for before more goes in
 /// (`engine::finish_command`): the `kind` (`task`, `group`), the `tasks` it is for, its folder (`run`), and its `state`:
 /// `runs`, or how it ended where that was not well.
 /// `finish_half` holds what a finish that was cut half way left staged in a project, until it is gone from there: whose
@@ -158,8 +158,8 @@ CREATE TABLE IF NOT EXISTS finish_line (task_id INTEGER PRIMARY KEY, project_id 
   choices TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL DEFAULT 0, tip TEXT NOT NULL DEFAULT '',
   still TEXT NOT NULL DEFAULT '', unread INTEGER NOT NULL DEFAULT 0, why TEXT NOT NULL DEFAULT '',
   kind TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS finish_command (project_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, tasks TEXT NOT NULL,
-  run TEXT NOT NULL, state TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS finish_command (run TEXT PRIMARY KEY, project_id INTEGER NOT NULL, kind TEXT NOT NULL,
+  tasks TEXT NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS finish_half (project_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, seen TEXT NOT NULL,
   was TEXT NOT NULL, tip TEXT NOT NULL, files TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS agent_offers (agent TEXT NOT NULL, program TEXT NOT NULL, args TEXT NOT NULL,
@@ -585,6 +585,14 @@ fn missing_columns(tx: &Connection) -> Result<(), String> {
                 "ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
             ))
             .map_err(err)?;
+            if (table, column) == ("projects", "after_finish_waits") {
+                // A command that was set before there was this choice goes on as it did: nothing waits for it until
+                // the person says so.
+                tx.execute_batch(
+                    "UPDATE projects SET after_finish_waits = 'no' WHERE after_finish != ''",
+                )
+                .map_err(err)?;
+            }
         }
     }
     for (table, column, kind) in [
@@ -835,6 +843,29 @@ mod tests {
             s["reviewed_head"], "",
             "the later columns are there, once, with their default"
         );
+    }
+
+    #[test]
+    fn a_command_after_finish_set_by_an_earlier_version_goes_on_as_it_did() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE projects DROP COLUMN after_finish_waits; \
+             INSERT INTO projects (name, path, base_branch, created_ts, after_finish) \
+             VALUES ('with', '/a', 'main', 1, 'make copy'), ('without', '/b', 'main', 1, '');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let waits = |name: &str| {
+            let sql = "SELECT after_finish_waits FROM projects WHERE name = ?1";
+            one(&conn, sql, params![name]).unwrap().unwrap()["after_finish_waits"].clone()
+        };
+        assert_eq!((waits("with"), waits("without")), ("no".into(), "".into()));
+        // Once: what the person says after that stays.
+        exec(&conn, "UPDATE projects SET after_finish_waits = ''", []).unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(waits("with"), "");
     }
 
     #[test]

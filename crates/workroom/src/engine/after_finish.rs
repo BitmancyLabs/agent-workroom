@@ -463,6 +463,29 @@ impl Engine {
         }
     }
 
+    /// Workroom was stopped when it was about to start a run for these tasks.
+    pub(super) fn after_finish_never_began(&self, tasks: &[i64], group: bool) {
+        let Some(first) = tasks.first() else {
+            return;
+        };
+        let why = "Workroom was stopped just before it";
+        eprintln!(
+            "workroom: the {} of task {first} did not start: {why}",
+            step_words(group)
+        );
+        self.after_finish_noted(
+            tasks,
+            group,
+            false,
+            json!({"result": "not started", "why": why}),
+        );
+        self.after_finish_tell(
+            tasks,
+            group,
+            json!({"text": format!("This project's {} did not start: {why}. Run it again.", step_words(group)), "warn": true, "after_finish": "failed"}),
+        );
+    }
+
     /// The titles of these tasks, one a line.
     fn titles_of(&self, tasks: &[i64]) -> String {
         let title = |id: &i64| {

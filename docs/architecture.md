@@ -455,7 +455,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    out another task's work: it goes in when the command has ended well, also when Workroom was stopped meanwhile. When
    it did not end well, or that is not known, the line stands still and offers Run it again and Go on anyway; the person
    can go on without waiting while it runs, too, or switch the waiting off for the project
-   (`projects.after_finish_waits`). A second command (`projects.after_group`) runs once for all that were finished
+   (`projects.after_finish_waits`; off for a command that was set before there was this choice). A second command (`projects.after_group`) runs once for all that were finished
    together: when nobody waits in the line any more, or when the first of them has waited as long as the person set
    (`after_group_wait`, 20 minutes). It gets `WORKROOM_TASKS` (numbers with blanks between) and `WORKROOM_TITLES` (one a
    line) in place of the task and its branch, holds the line in the same way, and each of its tasks says how it ended.

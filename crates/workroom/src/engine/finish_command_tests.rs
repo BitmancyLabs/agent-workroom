@@ -323,3 +323,132 @@ fn only_a_command_and_a_time_that_make_sense_are_kept() {
         (Some("false"), Some("7"))
     );
 }
+
+#[test]
+fn an_older_one_run_again_is_waited_for_beside_one_that_failed() {
+    let p = place("fc-older-again", false);
+    let (old, one, two) = (
+        p.task("a.txt", "2\n"),
+        p.task("b.txt", "2\n"),
+        p.task("c.txt", "2\n"),
+    );
+    p.sets(json!({"command": "true"}));
+    p.finish(old).unwrap();
+    p.wait("the older one is done", || p.standing(old) == "finished");
+    p.sets(json!({"command": "false"}));
+    p.finish(one).unwrap();
+    p.wait("the newer one failed", || p.standing(one) == "finished");
+    p.sets(json!({"command": p.once("go", "$WORKROOM_TASK $(cat c.txt)")}));
+    p.finish(two).unwrap();
+    p.walk();
+    assert_eq!(p.state(two), "idle");
+
+    // Two never run at once: not by the task's own button, and not by the line's.
+    p.e.after_finish_again(old, &Value::Null).unwrap();
+    assert!(p.e.after_finish_again(one, &Value::Null).is_err());
+    assert!(p.e.finish_run_again(two).is_err());
+    p.walk();
+    assert_eq!(p.state(two), "idle");
+    p.opens("go");
+    p.wait("the older one ran again", || p.standing(old) == "finished");
+    let before = std::fs::read_to_string(p.dir.join("wrote")).unwrap();
+    assert!(before.starts_with(&format!("{old} ")), "{before}");
+
+    // The one that failed still keeps the line, and is let go past by itself.
+    p.walk();
+    assert_eq!(p.state(two), "idle");
+    p.e.finish_go_on(two).unwrap();
+    p.wait("the next one is in", || p.state(two) == "merged");
+    p.wait("and its own ran", || p.wrote().len() == 2);
+    assert_eq!(p.wrote()[0], before.trim_end(), "nothing went in meanwhile");
+}
+
+#[test]
+fn going_on_past_one_that_failed_does_not_go_past_one_that_runs() {
+    let p = place("fc-past-one", false);
+    let (old, one, two) = (
+        p.task("a.txt", "2\n"),
+        p.task("b.txt", "2\n"),
+        p.task("c.txt", "2\n"),
+    );
+    p.sets(json!({"command": "true"}));
+    p.finish(old).unwrap();
+    p.wait("the older one is done", || p.standing(old) == "finished");
+    p.sets(json!({"command": "false"}));
+    p.finish(one).unwrap();
+    p.wait("the newer one failed", || p.standing(one) == "finished");
+    p.finish(two).unwrap();
+    p.walk();
+    let stands = p.e.finish_command(p.project).unwrap().unwrap();
+    assert_eq!(
+        (stands.tasks, stands.ended.as_deref()),
+        (vec![one], Some("failed"))
+    );
+
+    p.sets(json!({"command": p.once("go", "$WORKROOM_TASK")}));
+    p.e.after_finish_again(old, &Value::Null).unwrap();
+    // What is gone past is what the line said it waits for: the one that runs. The one that failed is still there.
+    let runs = p.e.finish_command(p.project).unwrap().unwrap();
+    assert_eq!((runs.tasks, runs.ended), (vec![old], None));
+    p.e.finish_go_on(two).unwrap();
+    p.walk();
+    assert_eq!(p.state(two), "idle", "it went in though one failed");
+    p.opens("go");
+    p.wait("it ran", || p.standing(old) == "finished");
+}
+
+#[test]
+fn a_command_for_several_is_not_run_for_what_was_finished_before_it_was_set() {
+    let p = place("fc-set-later", false);
+    let one = p.task("a.txt", "2\n");
+    p.sets(json!({"command": "false", "group": "true"}));
+    p.finish(one).unwrap();
+    p.wait("its own failed", || p.standing(one) == "finished");
+    p.walk();
+    assert_eq!(p.e.finish_rows(p.project).len(), 1);
+    // Taken away, nothing is left that a later one would run for.
+    p.sets(json!({"command": "", "group": ""}));
+    assert!(p.e.finish_rows(p.project).is_empty());
+    p.opens("go");
+    p.sets(json!({"command": "", "group": p.once("go", "ran for $WORKROOM_TASKS")}));
+    p.walk();
+    assert!(p.e.finish_command(p.project).unwrap().is_none());
+
+    let two = p.task("b.txt", "2\n");
+    p.finish(two).unwrap();
+    p.wait("it ran", || !p.wrote().is_empty());
+    assert_eq!(p.wrote(), [format!("ran for {two}")]);
+}
+
+#[test]
+fn a_command_that_a_stop_kept_from_starting_is_told_of() {
+    let mut p = place("fc-never-began", false);
+    let (one, two) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+    p.sets(json!({"command": "", "group": p.once("go", "ran for $WORKROOM_TASKS")}));
+    // As it stands between the two steps of a start: the project waits for the run, and the run did not begin.
+    let run =
+        p.e.home
+            .join("after-finish")
+            .join(format!("p{}-{}", p.project, now()));
+    std::fs::create_dir_all(&run).unwrap();
+    p.e.finish_waits_for(p.project, true, &[one, two], &run)
+        .unwrap();
+    let old = std::mem::replace(&mut p.e, open(&p.dir));
+    drop(old);
+    p.e.after_finish_resume();
+    p.e.after_finish_resume();
+    for id in [one, two] {
+        let told =
+            p.e.db(|c| {
+                db::rows(
+                    c,
+                    "SELECT data FROM events WHERE task_id = ?1 AND data LIKE '%did not start%'",
+                    params![id],
+                )
+            })
+            .unwrap();
+        assert_eq!(told.len(), 1, "task {id}: {told:?}");
+    }
+    let stands = p.e.finish_command(p.project).unwrap().unwrap();
+    assert_eq!(stands.ended.as_deref(), Some("unknown"));
+}

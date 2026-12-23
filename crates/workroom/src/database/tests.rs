@@ -759,7 +759,7 @@ fn finished_work_that_waited_to_go_in_does_not_and_a_folder_is_as_it_is_now() {
     let half = |project: i64, seen: &str| {
         format!("INSERT INTO finish_half (project_id, task_id, seen, was, tip) VALUES ({project}, 1, '{seen}', 'w', 't');")
     };
-    let waited_for = "INSERT INTO finish_command VALUES (1, 'task', '[4]', '/run', 'failed'); \
+    let waited_for = "INSERT INTO finish_command VALUES ('/run', 1, 'task', '[4]', 'failed'); \
                       UPDATE projects SET after_group = 'echo then';";
     let rows = [
         line(1, "going"),

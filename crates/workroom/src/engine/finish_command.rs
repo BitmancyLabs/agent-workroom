@@ -27,6 +27,8 @@ const GROUP_WAITS_MOST: i64 = 24 * 60;
 /// What a project waits for before more goes in.
 pub(super) struct Out {
     pub project_id: i64,
+    /// Its folder.
+    pub run: String,
     /// The command for what was finished together, not that of one task.
     pub group: bool,
     pub tasks: Vec<i64>,
@@ -61,32 +63,42 @@ fn minutes_of(set: &str) -> i64 {
 impl Engine {
     // ------------------------------------------------------------------ what the project waits for
 
-    /// What the project waits for now. An error: that cannot be read, so nothing goes in.
+    /// What the project waits for now: one that runs, before one that did not end well. An error: that cannot be read,
+    /// so nothing goes in.
     pub(super) fn finish_command(&self, project_id: i64) -> R<Option<Out>> {
-        let row = self.db(|c| {
-            db::one(
+        let rows = self.db(|c| {
+            db::rows(
                 c,
-                "SELECT * FROM finish_command WHERE project_id = ?1",
+                "SELECT * FROM finish_command WHERE project_id = ?1 ORDER BY rowid",
                 params![project_id],
             )
         })?;
-        let Some(row) = row else { return Ok(None) };
-        let run = row["run"].as_str().unwrap_or("");
-        let how = match row["state"].as_str() {
-            Some("runs") | None => ended(Path::new(run)),
-            Some(how) => Some(how.to_string()),
-        };
-        if how.as_deref() == Some("done") {
-            self.finish_command_gone(run)?;
-            return Ok(None);
+        let mut badly = None;
+        for row in rows {
+            let run = row["run"].as_str().unwrap_or("").to_string();
+            let how = match row["state"].as_str() {
+                Some("runs") | None => ended(Path::new(&run)),
+                Some(how) => Some(how.to_string()),
+            };
+            if how.as_deref() == Some("done") {
+                self.finish_command_gone(&run)?;
+                continue;
+            }
+            let tasks =
+                serde_json::from_str(row["tasks"].as_str().unwrap_or("")).unwrap_or_default();
+            let out = Out {
+                project_id,
+                run,
+                group: row["kind"] == "group",
+                tasks: numbers(&tasks),
+                ended: how,
+            };
+            if out.ended.is_none() {
+                return Ok(Some(out));
+            }
+            badly.get_or_insert(out);
         }
-        let tasks = serde_json::from_str(row["tasks"].as_str().unwrap_or("")).unwrap_or_default();
-        Ok(Some(Out {
-            project_id,
-            group: row["kind"] == "group",
-            tasks: numbers(&tasks),
-            ended: how,
-        }))
+        Ok(badly)
     }
 
     fn finish_command_gone(&self, run: &str) -> R<()> {
@@ -107,14 +119,16 @@ impl Engine {
         let list = json!(tasks).to_string();
         self.db(|c| {
             let tx = db::write_tx(c)?;
-            // One of other tasks that did not end well keeps the line: this one, run again by the person, says nothing
-            // of that.
+            // It stands for the last one of the same tasks. One of other tasks that did not end well stays beside it.
             db::exec(
                 &tx,
-                "INSERT INTO finish_command (project_id, kind, tasks, run, state) VALUES (?1, ?2, ?3, ?4, 'runs') \
-                 ON CONFLICT (project_id) DO UPDATE SET run = excluded.run, state = excluded.state \
-                   WHERE kind = excluded.kind AND tasks = excluded.tasks",
-                params![project_id, kind, list, run.to_string_lossy()],
+                "DELETE FROM finish_command WHERE project_id = ?1 AND kind = ?2 AND tasks = ?3",
+                params![project_id, kind, list],
+            )?;
+            db::exec(
+                &tx,
+                "INSERT INTO finish_command (run, project_id, kind, tasks, state) VALUES (?1, ?2, ?3, ?4, 'runs')",
+                params![run.to_string_lossy(), project_id, kind, list],
             )?;
             // What the line said of the run before this one holds no longer.
             db::exec(
@@ -136,15 +150,21 @@ impl Engine {
     }
 
     /// After a start of Workroom: a run that nobody watches any more, whose end was said or that never began, and that a
-    /// project still waits for, ended while Workroom did. How is not known.
+    /// project still waits for, ended while Workroom did. How is not known. One that never began is said in the
+    /// conversation of each task it was for: nothing else would tell of it.
     pub(super) fn finish_commands_resume(&self) {
         let rows = self
-            .db(|c| db::rows(c, "SELECT run FROM finish_command WHERE state = 'runs'", []))
+            .db(|c| db::rows(c, "SELECT * FROM finish_command WHERE state = 'runs'", []))
             .unwrap_or_default();
         for row in rows {
             let run = Path::new(row["run"].as_str().unwrap_or(""));
             let watched = run.join("about.json").is_file() && !run.join("told").exists();
             if run.is_dir() && !watched && ended(run).is_none() {
+                if !run.join("about.json").is_file() {
+                    let tasks = serde_json::from_str(row["tasks"].as_str().unwrap_or(""));
+                    let group = row["kind"] == "group";
+                    self.after_finish_never_began(&numbers(&tasks.unwrap_or_default()), group);
+                }
                 self.finish_command_ended(run, "unknown");
             }
         }
@@ -262,7 +282,15 @@ impl Engine {
             "project.after_group",
             json!({"project": project_id, "command": command, "minutes": minutes}),
         )?;
-        if command.is_empty() {
+        if command.is_empty() || project.after_group.is_empty() {
+            // It is for what goes in from now on: nobody finished the others with it set.
+            self.db(|c| {
+                db::exec(
+                    c,
+                    "DELETE FROM finish_line WHERE project_id = ?1 AND state = 'in'",
+                    params![project_id],
+                )
+            })?;
             self.finish_waits_no_more(project_id, true)?;
         }
         Ok(())
@@ -354,8 +382,8 @@ impl Engine {
         self.db(|c| {
             db::exec(
                 c,
-                "DELETE FROM finish_command WHERE project_id = ?1",
-                params![out.project_id],
+                "DELETE FROM finish_command WHERE run = ?1",
+                params![out.run],
             )
         })?;
         self.finish_unsaid(out.project_id)?;
