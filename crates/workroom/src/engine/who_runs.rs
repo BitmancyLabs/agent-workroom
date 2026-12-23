@@ -500,6 +500,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_script::{name_in_source, sources};
 
     /// Each statement of `source` that writes a column this file owns, as `(table, columns)`. A statement whose
     /// table or column is put in when it runs counts as writing them: it cannot be told.
@@ -593,10 +594,7 @@ mod tests {
                 &["agent_session", "agent_cost"],
             ),
         ];
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        // Model only's program, a crate of its own, writes none of it either.
-        let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("../chat-agent/src");
-        let mut folders = vec![src.clone(), chat.clone()];
+        let mut folders = sources();
         let (mut files, mut seen, mut wrong) = (0, HashSet::new(), Vec::new());
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
@@ -605,12 +603,7 @@ mod tests {
                     folders.push(path);
                     continue;
                 }
-                let name = path
-                    .strip_prefix(&src)
-                    .or_else(|_| path.strip_prefix(&chat))
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
+                let name = name_in_source(&path);
                 if !name.ends_with(".rs")
                     || name.ends_with("tests.rs")
                     || name.ends_with("who_runs.rs")

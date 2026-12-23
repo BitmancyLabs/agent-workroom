@@ -95,11 +95,21 @@
   @media (pointer: coarse) { .wf-graph .react-flow__handle { width: 16px; height: 16px; } }
   .wf-graph .react-flow__node .react-flow__handle { opacity: .55; }
   .wf-graph .react-flow__node:hover .react-flow__handle, .wf-graph .react-flow__node.selected .react-flow__handle { opacity: 1; }
-  .wf-graph .react-flow__node .react-flow__handle.wf-handle-quiet { opacity: 0; pointer-events: none; width: 2px; height: 2px; }
-  .wf-graph .react-flow__edge-textbg { fill: var(--card); }
-  .wf-graph .react-flow__edge-text { font-family: var(--wb-font-mono); font-size: 11px; fill: var(--foreground); }
   .wf-graph .wf-edge-auto .react-flow__edge-path { stroke-dasharray: 5 4; }
-  .wf-graph .wf-edge-auto .react-flow__edge-text { fill: var(--muted-foreground); }
+  .wf-graph .wf-edge-gap { fill: none; stroke: var(--card); stroke-width: 7; }
+  .wf-graph .wf-words { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; }
+  .wf-graph .wf-word { pointer-events: all; cursor: pointer; }
+  .wf-graph .wf-word rect { fill: var(--card); }
+  .wf-graph .wf-word text { font-family: var(--wb-font-mono); font-size: 11px; fill: var(--foreground); }
+  .wf-graph .wf-word-auto text { fill: var(--muted-foreground); }
+  /* The arrows of the box or the word a person points at, or of the box that is picked; and all the others then. */
+  @media (prefers-reduced-motion: no-preference) {
+    .wf-graph .react-flow__edge-path, .wf-graph .wf-word text { transition: opacity var(--wb-dur-micro) var(--wb-ease); }
+  }
+  .wf-graph .wf-lit .react-flow__edge-path { stroke: var(--primary); stroke-width: 2; }
+  .wf-graph .wf-word.wf-lit text { fill: var(--primary); font-weight: 600; }
+  .wf-graph .wf-dim .react-flow__edge-path { opacity: .35; }
+  .wf-graph .wf-word.wf-dim text { opacity: .5; }
   .wf-graph .react-flow__node:focus-visible { outline: none; }
   .wf-graph .react-flow__node:focus-visible .wf-step { box-shadow: 0 0 0 2px var(--ring); }
 }

@@ -1,12 +1,41 @@
 //! `workroom config account`: what it writes, says and refuses.
 
 use super::*;
-use crate::settings::tests::AccountCli;
 use crate::settings::MESSAGES_REACH;
+use testdir::TestDir;
+
+/// A settings file that `check_all` passes wherever the tests run: an ACP agent whose program is this test binary, a
+/// data folder beside the file, and one local-model account.
+struct AccountCli(TestDir);
+
+impl AccountCli {
+    fn new(name: &str) -> AccountCli {
+        let dir = TestDir::new("workroom-account-cli", name);
+        let text = format!(
+            "agent.kind = \"acp\"\nagent.program = {:?}\nhome = {:?}\n\n\
+             [accounts.local]\n\
+             kind = \"claude\"\n\
+             base_url = \"http://127.0.0.1:8010\"\n\
+             model = \"m\"\n",
+            std::env::current_exe().unwrap(),
+            dir.join("data")
+        );
+        std::fs::write(dir.join("file.toml"), text).unwrap();
+        AccountCli(dir)
+    }
+
+    fn settings(&self) -> Settings {
+        Settings::load_from(Some(self.0.join("file.toml"))).unwrap()
+    }
+
+    fn text(&self) -> String {
+        std::fs::read_to_string(self.0.join("file.toml")).unwrap()
+    }
+}
 
 #[test]
 fn account_set_writes_a_key_and_unset_takes_it_out() {
-    let t = AccountCli::new();
+    let t = AccountCli::new("account_set_writes_a_key_and_unset_takes_it_out");
     let mut s = t.settings();
     let code = account_field(&mut s, "local", &["set", "context_tokens", "131072"]).unwrap();
     assert_eq!(code, ExitCode::SUCCESS);
@@ -26,7 +55,7 @@ fn account_set_writes_a_key_and_unset_takes_it_out() {
 
 #[test]
 fn account_list_and_get_say_what_the_file_has() {
-    let t = AccountCli::new();
+    let t = AccountCli::new("account_list_and_get_say_what_the_file_has");
     let mut s = t.settings();
     assert_eq!(
         account_field(&mut s, "local", &["list"]).unwrap(),
@@ -61,7 +90,7 @@ fn account_list_and_get_say_what_the_file_has() {
 
 #[test]
 fn a_value_the_checks_refuse_leaves_the_file_as_it_was() {
-    let t = AccountCli::new();
+    let t = AccountCli::new("a_value_the_checks_refuse_leaves_the_file_as_it_was");
     let before = t.text();
     // A context size under the least, an address with a path in it, a sign-in beside a model server: each is
     // refused with the checks the file is read with, and the file is not written.
@@ -79,7 +108,7 @@ fn a_value_the_checks_refuse_leaves_the_file_as_it_was() {
 
 #[test]
 fn an_unknown_key_and_a_key_are_refused() {
-    let t = AccountCli::new();
+    let t = AccountCli::new("an_unknown_key_and_a_key_are_refused");
     let mut s = t.settings();
     let before = t.text();
     for words in [
@@ -114,7 +143,8 @@ fn set_refuses_a_word_that_is_not_one_of_the_settings_and_writes_nothing() {
     if std::env::var_os("WORKROOM_MESSAGES_REACH").is_some() {
         return;
     }
-    let t = AccountCli::new();
+    let t =
+        AccountCli::new("set_refuses_a_word_that_is_not_one_of_the_settings_and_writes_nothing");
     let before = t.text();
     assert_eq!(
         change(&mut t.settings(), MESSAGES_REACH, Some("everyone")),

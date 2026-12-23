@@ -264,7 +264,7 @@ fn a_scope_counts_the_turns_it_names_and_no_others() {
         account: "work".into(),
         workflow: "build".into(),
     };
-    let m = |scope: &str| Scope::parse(scope).unwrap().matches(&turn);
+    let m = |scope: &str| counts(&Scope::parse(scope).unwrap(), &turn);
     assert!(m("account:work") && !m("account:claude") && !m("account:acme"));
     assert!(m("org:acme") && !m("org:default") && !m("org:work"));
     assert!(m("item"));
