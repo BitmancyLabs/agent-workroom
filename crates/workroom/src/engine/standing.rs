@@ -139,6 +139,11 @@ impl Engine {
         match TaskState::of(task) {
             Some(TaskState::Discarded) => return Ok("discarded"),
             Some(TaskState::Merged) if !busy => {
+                // Its work is in, and the start of the project's command after Finish is not written yet. Asked first:
+                // what goes on now and ends meanwhile has said it.
+                if self.finish_goes_on(task_id) {
+                    return Ok("finishing");
+                }
                 let said = self.after_finish_said(task_id)?;
                 // One that did not go well is told at once, also where the command for all that was finished together
                 // is still to come.
@@ -333,9 +338,12 @@ impl Engine {
             ))
         })?;
         let mut out: Vec<Value> = asked.iter().map(asked_for).collect();
-        out.extend(folders.iter().map(
-            |f| json!({"kind": "folder", "share": f["id"], "what": f["what"], "why": f["why"]}),
-        ));
+        // Discarded, the item asks for no folder any more (`shares.rs` lists none of it either).
+        if TaskState::of(task) != Some(TaskState::Discarded) {
+            out.extend(folders.iter().map(
+                |f| json!({"kind": "folder", "share": f["id"], "what": f["what"], "why": f["why"]}),
+            ));
+        }
         let flow = actions::Flow::of(task);
         if !TaskState::is_closed(task) && !flow.waiting_for_person().is_empty() {
             out.push(json!({"kind": "workflow", "what": flow.why().unwrap_or_default()}));

@@ -860,3 +860,12 @@ fn the_default_login_is_the_program_on_this_machine_and_a_machine_with_none_says
     }
     assert!(fixes.contains("model server"), "{fixes}");
 }
+
+#[test]
+fn a_program_replaced_while_it_runs_is_still_named_by_where_it_is_installed() {
+    let path = |p: &str| without_deleted(Path::new(p));
+    let installed = Path::new("/opt/workroom/bin/workroom");
+    assert_eq!(path("/opt/workroom/bin/workroom (deleted)"), installed);
+    assert_eq!(path("/opt/workroom/bin/workroom"), installed);
+    assert_eq!(this_program().unwrap(), std::env::current_exe().unwrap());
+}

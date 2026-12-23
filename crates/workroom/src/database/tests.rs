@@ -650,6 +650,42 @@ fn coordinator_off_stays_off() {
 }
 
 #[test]
+fn a_team_chats_project_is_as_it_is_now() {
+    let t = TestDir::new("wr-database", "sr-team");
+    let home = data(&t);
+    let more = |name: &str| crate::project_folder::for_a_test(&raw(&home), name, name).unwrap();
+    let (archived, gone) = (more("/archived"), more("/gone"));
+    raw(&home)
+        .execute_batch(&format!(
+            "INSERT INTO rooms (id, name, org, project, created_ts) \
+             VALUES (71, 'taken back', '', 1, 1), (72, 'kept', '', 1, 1), (73, 'gone since', '', 1, 1), \
+             (74, 'of an archived one', '', {archived}, 1), (75, 'of one that is gone', '', {gone}, 1)",
+        ))
+        .unwrap();
+    let copy = copies::make(&raw(&home), &home, db::VERSION, 1_800_000_000).unwrap();
+    raw(&home)
+        .execute_batch(&format!(
+            "UPDATE rooms SET project = 0 WHERE id = 71; DELETE FROM rooms WHERE id = 73; \
+             UPDATE projects SET archived_ts = 5 WHERE id = {archived}; DELETE FROM projects WHERE id = {gone}",
+        ))
+        .unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(
+        all(
+            &home,
+            "SELECT id, project FROM rooms WHERE id > 70 ORDER BY id"
+        ),
+        [
+            json!({"id": 71, "project": 0}),
+            json!({"id": 72, "project": 1}),
+            json!({"id": 73, "project": 0}),
+            json!({"id": 74, "project": 0}),
+            json!({"id": 75, "project": 0}),
+        ]
+    );
+}
+
+#[test]
 fn a_step_not_yet_in_the_record_is_kept() {
     let t = TestDir::new("wr-database", "sr-log");
     let home = data(&t);

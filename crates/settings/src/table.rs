@@ -349,7 +349,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 6] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 42] = [
+pub const SETTINGS: [Setting; 43] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -456,6 +456,24 @@ pub const SETTINGS: [Setting; 42] = [
         "general",
         "A restart waits for running work",
         "How many minutes a restart of Workroom, such as for an update, waits at most for running turns and checks to end. No new turn starts meanwhile, and what still runs then is cut and goes on after the restart. 0: it does not wait.",
+    )
+    .empty_is_default(),
+    // An hour: longer than nearly every turn. `engine::after_finish` gives a command that restarts Workroom time for it.
+    Setting::new(
+        RESTART_WAIT_LONGER_MINUTES,
+        "WORKROOM_RESTART_WAIT_LONGER_MINUTES",
+        Shape::Count {
+            most: 24 * 60,
+            unit: "minutes",
+            zero: "no longer than for any other",
+        },
+        "how many minutes a restart of Workroom takes at most in all when a turn runs that a restart already cut; new turns start as usual until the last restart.wait_minutes of them (default 60; 0: no longer than for any other)",
+    )
+    .default("60")
+    .page(
+        "general",
+        "It waits longer for a turn already cut",
+        "How many minutes a restart waits at most, in all, for a turn that an earlier restart already cut, so that updates close together do not cut the same long turn again and again. New turns start as usual until the last minutes, those of the setting above. 0: it waits no longer than for any other turn.",
     )
     .empty_is_default(),
     Setting::new(
@@ -1006,7 +1024,7 @@ pub const PROJECT_KEYS: [&str; 11] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 29] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 30] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

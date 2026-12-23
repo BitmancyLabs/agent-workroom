@@ -217,6 +217,12 @@ impl Engine {
             .is_some_and(|r| ["waits", "going"].contains(&text(&r, "state")))
     }
 
+    /// Whether the task's work goes into the project now, or is in and what follows that is still to be done.
+    pub(super) fn finish_goes_on(&self, task_id: i64) -> bool {
+        self.finish_row(task_id)
+            .is_some_and(|r| text(&r, "state") == "going")
+    }
+
     /// Whether the task was sent back out of the line, and the person has not acted on it since.
     pub(super) fn left_finish_line(&self, task_id: i64) -> bool {
         self.finish_row(task_id)

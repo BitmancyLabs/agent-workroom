@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "09:10",
+  "kind": "new",
+  "title": "A team chat about a project",
+  "body": "Pick a project for a team chat, and all its agents read the folder with your brief. When one of them asks to read another folder, you answer in the team chat, for the whole team at once.",
+  "open": "team",
+  "moved": []
+}

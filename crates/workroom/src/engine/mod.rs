@@ -74,6 +74,7 @@ mod clashing_files;
 mod clock;
 mod composer;
 mod copilot_login;
+pub mod cuts;
 mod disk_room;
 mod examples;
 mod finish_combine;
@@ -135,8 +136,9 @@ mod recover;
 mod referred;
 mod repeats;
 mod requests;
-mod rest;
+pub mod rest;
 pub mod restart;
+mod room_project;
 mod rooms;
 mod runs_as;
 mod said;
@@ -154,6 +156,7 @@ mod space;
 mod standing;
 mod starting;
 mod starts_after;
+mod stopping;
 mod task_agent;
 mod task_facts;
 use task_agent::*;
@@ -702,6 +705,9 @@ pub struct Live {
     /// What the sandbox was made of (`session::fence_of`). A session whose agent's settings changed since gets a new
     /// sandbox before its next turn.
     built_for: String,
+    /// The person's folders the sandbox shows (`shares.rs`), as they were when it was made: what the agent is told of
+    /// them is said from these, so it is never told of one that came or went while the work was copied in.
+    shares: Vec<Value>,
     /// The tools (MCP servers) the sandbox was made with, as they were then: what the turns in it have, whoever they
     /// are given to in the settings by then ([`Engine::agent_in_turn`]).
     given: Vec<agent::mcp::McpServer>,
@@ -767,6 +773,8 @@ struct TurnCtx {
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,
+    /// The person's folders the turn's sandbox shows (`Live::shares`).
+    shares: Vec<Value>,
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
     /// program never starts.
     allowed: Vec<i64>,
@@ -803,6 +811,7 @@ impl TurnCtx {
             head: String::new(),
             worktree: PathBuf::new(),
             extra: composer::Extra::default(),
+            shares: Vec::new(),
             allowed: Vec::new(),
             switch_told: String::new(),
             by: "person".into(),
@@ -1168,9 +1177,12 @@ impl Engine {
         );
     }
 
-    /// Whether a restart waits, so that no turn starts (`restart.rs`).
+    /// Whether a restart is in its closing part, so that no turn starts (`restart.rs`).
     fn starts_no_turns(&self) -> bool {
-        lock(&self.restarting).waiting.is_some()
+        lock(&self.restarting)
+            .waiting
+            .as_ref()
+            .is_some_and(|w| w.closing)
     }
 
     /// The open pages read the lines again, and the task they show: that of turns, of heavy commands or of finished work.

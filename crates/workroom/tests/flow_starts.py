@@ -119,9 +119,10 @@ def starts(base, others):
         line = [r[0] for r in in_db("DROP TRIGGER put_off", "UPDATE resume_after_limit SET at = 0", "SELECT task_id FROM resume_after_limit")]
         check(line == list(cut), "the three cut turns wait to start again, the big task's first in line", str(line))
         h.start()
-        for t in cut:
-            h.wait(t, lambda v: len(v["turns"]) > before[t], secs=90)
-        order = sorted(cut, key=lambda t: prompts(t)[-1])
+        # The order is that of the turns waited for here: a turn's prompt in the conversation is written after the turn, on
+        # a busy disk so much later that the big task's last one is still that of the turn before.
+        began = {t: h.wait(t, lambda v: len(v["turns"]) > before[t], secs=90)["turns"][-1]["id"] for t in cut}
+        order = sorted(cut, key=began.get)
         check(order[-1] == big, "turns a restart cut start again side by side, not one after another's files are copied", str(order))
         check([len(h.task(t)["turns"]) - before[t] for t in cut] == [1, 1, 1], "each of them once")
         h.kill(signal.SIGTERM)

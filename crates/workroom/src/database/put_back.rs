@@ -363,6 +363,16 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: Some("''"),
     },
+    // Each agent of a team chat reads the folder of the project it is about, but of none that is archived or gone: the
+    // copy may bring that one back, and then nobody has said that they may.
+    May {
+        table: "rooms",
+        column: "project",
+        now: "CASE WHEN EXISTS (SELECT 1 FROM main.projects p WHERE p.id = n.project AND p.archived_ts = 0) \
+              THEN n.project ELSE 0 END",
+        only_same: None,
+        unknown: Some("0"),
+    },
 ];
 
 /// Where the database `schema` holds a column of a [`May`]: the table, and what is the project's or task's number in it. From
@@ -567,6 +577,13 @@ const STOPPED: &[(&str, &[&str], &str)] = &[
         &["outcome"],
         "UPDATE {t} SET state = 'interrupted', ended_ts = {now}, \
          outcome = 'a copy of the database from while this turn ran was put back' WHERE state = 'running'",
+    ),
+    // A turn that a restart had cut, and that was to start again (`engine/rest.rs` has these words).
+    (
+        "turns",
+        &["outcome"],
+        "UPDATE {t} SET outcome = replace(outcome, '; it goes on by itself', '; it did not go on by itself') \
+         WHERE state = 'interrupted' AND id IN (SELECT MAX(id) FROM {t} GROUP BY session_id)",
     ),
     (
         "sessions",

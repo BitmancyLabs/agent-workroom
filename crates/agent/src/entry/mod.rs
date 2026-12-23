@@ -777,6 +777,19 @@ impl AgentEntry {
     }
 }
 
+/// Where this program is installed. The system names a program whose file was replaced while it ran, as an update does,
+/// "PATH (deleted)": PATH is meant.
+pub fn this_program() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(|exe| without_deleted(&exe))
+}
+
+fn without_deleted(exe: &Path) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    let name = exe.as_os_str().as_bytes();
+    let name = name.strip_suffix(b" (deleted)").unwrap_or(name);
+    PathBuf::from(std::ffi::OsStr::from_bytes(name))
+}
+
 /// The agent entry from the environment, with the defaults of its kind.
 ///   WORKROOM_AGENT_KIND        claude, antigravity, copilot or acp (default: the first of claude, copilot and agy
 ///                              found on PATH, one signed in first; claude when none is)
@@ -809,7 +822,7 @@ pub fn agent_from_lookup(
         // is what new work runs as. Workroom starts all the same.
         _ if from == KindFrom::NoneFound => PathBuf::new(),
         // Model only runs Workroom's own chat agent, this program (`workroom chat-agent`): no program is named for it.
-        _ if kind == AgentKind::Model => std::env::current_exe()
+        _ if kind == AgentKind::Model => this_program()
             .map_err(|e| format!("cannot find Workroom's own program for Model only: {e}"))?,
         (Some(p), _) => find_program(p).ok_or(format!("the agent program {p} was not found"))?,
         (None, Some(name)) => find_program(name).ok_or(format!(

@@ -253,6 +253,7 @@ prints it as it is. Another document that names an action names one of these.
 | `share.add` | shared {folder} at {at} | Workroom |
 | `share.remove` | stopped sharing {folder} | Workroom |
 | `room.make` | made the team chat {name} | Workroom |
+| `room.project` | said what a team chat is about: {name} | Workroom |
 | `room.say` | wrote to a team chat: {text} | Workroom |
 | `room.stop` | stopped the team chat | Workroom |
 | `room.turn` | an agent answered in the team chat | Workroom |

@@ -55,6 +55,22 @@ same Save and Put in a project.
   teammate's other files can still lead an agent that reads them, as its words can.
 - A team chat made before Workroom had this shares what its agents have from your next message on.
 
+## The project it is about
+
+A team chat can be about a project of its organization: pick it when you make the team chat, or later with the button in
+its head. Then each of its agents reads the project's folder, read-only, from its next answer on, so the brief you put there
+is the brief all of them have; none has to ask for it. They are shown the folder as it is on this computer, with
+everything in it, and can change nothing there. What they make is the team's, and you put it into the project with
+**Files**, which offers that project first. Pick another project, or none, and they stop reading
+the first one's from their next turn. The same goes for a project you archive or move to another organization: its team chats
+are about no project until it is back. In the agents' sandbox the folder is `/opt/ref/project`,
+and each is told so when its turn comes. An agent's own chat lists it under Details, where it has no **Stop sharing** of its
+own; over the API it is the row with `"id": 0` and `"by": "room"`.
+
+An agent that needs another folder asks for it ([shares.md](shares.md)), and the request shows in the team chat. **Allow
+for the whole team** lets every agent of the team chat read it, **Only for this agent** the one that asked. That one then
+goes on in the team chat, so the others read what comes of it.
+
 ## Where the agents run
 
 Each agent of a team chat speaks in a quick chat of its own, which belongs to the team chat and is not listed with
@@ -73,7 +89,7 @@ goes on with the next in line. A team chat that was waiting for an agent busy in
 
 ## The record
 
-Making a team chat (`room.make`: its name, organization, agents and their chats), each message of yours
+Making a team chat (`room.make`: its name, organization, project, agents and their chats), what it is about from then on (`room.project`), each message of yours
 (`room.say`), each answer (`room.turn`: which agent, which turn, how it ended, how long the answer was), and a stop
 (`room.stop`) are entries of the record. The turns themselves are recorded as every turn is, in each agent's chat.
 
@@ -82,10 +98,12 @@ Making a team chat (`room.make`: its name, organization, agents and their chats)
 | Call | What it does |
 |---|---|
 | `GET /api/rooms` | The team chats, newest first: name, organization, agents, whether an agent answers now |
-| `POST /api/rooms` | Make one: `{"agents": ["ID", ...], "org": "ORG", "name": "..."}` (name and organization optional) |
+| `POST /api/rooms` | Make one: `{"agents": ["ID", ...], "org": "ORG", "name": "...", "project": N}` (name, organization and project optional) |
 | `GET /api/rooms/ID` | One team chat: its agents (each with its chat, where it stands, whether it waits for you), what was said (an answer with the `files` it wrote), who answers now and who is next, and its files (`files`, `more_files`) |
 | `POST /api/rooms/ID/say` | Write to it: `{"text": "..."}`, at most 16,000 characters |
 | `POST /api/rooms/ID/stop` | Stop the round |
+| `POST /api/rooms/ID/project` | Say which project it is about: `{"project": N}`, or null for none |
+| `POST /api/rooms/ID/shares/SHARE/allow` | Let the agent that asked read a folder: `{"folder": "/path"}`, or with `"all": true` every agent of it |
 | `GET /api/rooms/ID/file?path=PATH` | One of its files as the page shows it |
 | `GET /api/rooms/ID/file/whole?path=PATH` | The same file whole, its bytes as base64 in `data`, at most 25 MB. `&at=COMMIT`: as it was at a commit you looked at (`files_at`) |
 

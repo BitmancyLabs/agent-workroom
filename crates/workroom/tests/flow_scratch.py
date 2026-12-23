@@ -128,6 +128,10 @@ def ran(own, base, others):
     h.start()
     until(lambda: not roots(), "the leftovers to go at the next start", 20)
     check(kept() and (outside / "keep").read_text() == "kept", "the next start clears them, and nothing that is not Workroom's own")
+    # A cut turn goes on by itself some seconds after each start, and its new sandbox has a scratch folder again. So a
+    # task that was cut here is put away, whether its turn has begun again by now or not.
+    put_away = lambda t: until(lambda: (h.call("POST", f"/api/tasks/{t}/stop"), h.call("POST", f"/api/tasks/{t}/discard"))[1][0] == 200, "the cut task to be put away")
+    put_away(t6)
 
     # A second Workroom on the same data folder, with another port, while an agent of the first one runs.
     t7 = h.new_task(p, hold, title="Used", start=True)
@@ -148,6 +152,7 @@ def ran(own, base, others):
     # The disk is getting full: said once. Almost full: the one with the most scratch files is stopped, in plain words.
     h.env["WORKROOM_TEST_FREE_BYTES"] = str(1024 * MB)
     h.start()
+    put_away(t7)
     t7 = h.new_task(p, f"bash head -c {300 * MB} /dev/zero > $TMPDIR/much\nsleep 7", title="Low", start=True)
     v = answer_all(h, t7)
     notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "getting full" in e["data"].get("text", "")]

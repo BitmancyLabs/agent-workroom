@@ -44,6 +44,9 @@ pub(super) struct Extra {
     /// What Workroom tells the agent before the person's words, and does not show as theirs: that the task was
     /// reopened, say.
     pub preface: String,
+    /// Which of the person's folders the agent of a team chat can read in this turn (`room_project.rs`): written as the
+    /// turn begins, after its sandbox was made, so it is kept with no message that waits.
+    pub folders: String,
     /// Messages from other agents that are given with this turn (`messages/`), as the agent is told them. They
     /// come first, and are not shown as the person's.
     pub messages: String,
@@ -237,6 +240,7 @@ impl Extra {
                 .collect(),
             mentions: Vec::new(),
             preface: String::new(),
+            folders: String::new(),
             messages: String::new(),
             woken: Vec::new(),
             queued: None,
@@ -322,6 +326,12 @@ impl Extra {
                     if d.kind.is_empty() { String::new() } else { format!(", {}", d.kind) }
                 ));
             }
+        }
+        if !self.folders.is_empty() {
+            text.push_str(&format!(
+                "\n\n[Workroom, not part of the message above] {}",
+                self.folders
+            ));
         }
         if !self.messages.is_empty() {
             text = format!(

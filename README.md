@@ -150,8 +150,12 @@ or **Restart Workroom** on the page) no new turn starts, running turns and check
 restarts as soon as nothing is left, or after 15 minutes at most (`restart.wait_minutes`, or `--wait MINUTES` for one
 restart). What would have started meanwhile is kept and starts after it. The command and the page say what is waited
 for; the page also has **Restart now** and **Don't restart**. A turn still running when the time is up is cut: the task
-and its agent are told so, its work so far is kept, and it goes on by itself after the restart. `systemctl --user
-restart workroom` does not wait: use the command above.
+and its agent are told so, its work so far is kept, and it goes on by itself after the restart, however often that
+happens. `systemctl --user restart workroom` does not wait: use the command above.
+
+**A turn that a restart already cut is waited for longer:** an hour at most in all (`restart.wait_longer_minutes`; 0
+turns it off). New turns start as usual meanwhile, until the last 15 minutes. `--at-most MINUTES` says how long one
+restart may take whatever runs. A turn that waits for your answer is not waited for longer.
 
 With `host` set to an address other machines reach, choose the page password first (`workroom password set`):
 `service install` refuses until there is one, since a service would print the one-time setup link into the journal,
@@ -256,6 +260,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `https.key` | `WORKROOM_HTTPS_KEY` | The private key of https.cert, a PEM file | |
 | `https.names` | `WORKROOM_HTTPS_NAMES` | More names the local authority's certificate for this machine covers, split at commas, such as a name your router gives it (default: localhost, the host name and .local, its addresses) | |
 | `restart.wait_minutes` | `WORKROOM_RESTART_WAIT_MINUTES` | How many minutes a restart of Workroom, such as for an update, waits at most for running turns and checks to end before it cuts them; no new turn starts meanwhile (default 15; 0: do not wait) | |
+| `restart.wait_longer_minutes` | `WORKROOM_RESTART_WAIT_LONGER_MINUTES` | How many minutes a restart of Workroom takes at most in all when a turn runs that a restart already cut; new turns start as usual until the last restart.wait_minutes of them (default 60; 0: no longer than for any other) | |
 | `agent.kind` | `WORKROOM_AGENT_KIND` | The agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default: the first of claude, copilot and antigravity found on PATH, one signed in first) | yes |
 | `agent.kinds` | `WORKROOM_AGENT_KINDS` | More agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none) | |
 | `agent.default` | `WORKROOM_AGENT_DEFAULT` | What new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's) | |

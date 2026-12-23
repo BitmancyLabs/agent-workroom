@@ -34,6 +34,7 @@ mod orgs;
 mod page_reads;
 mod password;
 mod pinned;
+mod programs;
 mod project_folder;
 mod record;
 mod record_actions;

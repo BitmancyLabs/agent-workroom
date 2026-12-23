@@ -25,16 +25,32 @@
 //! restart. Where systemd's user manager is there it runs as a unit of its own (`systemd-run --user`), else as a
 //! process group of its own. It writes what it prints and how it ended into a folder of Workroom's
 //! (`after-finish/tN-TIME/`), and the Workroom that is running when it ends (the new one, after a restart) reads that
-//! and says it. It is ended after [`LIMIT`].
+//! and says it. It is ended after a time limit ([`limit`]).
 
 use super::*;
 
 /// The longest command.
 pub(super) const MAX_AFTER_FINISH: usize = 2000;
-/// How long it may run before it is ended.
-const LIMIT: Duration = Duration::from_secs(3600);
+/// How long it may run for what it does itself.
+const OWN_WORK: Duration = Duration::from_secs(3600);
+/// How many restarts of Workroom it may wait for besides: its own, and that of another one's command which it has to
+/// let go first.
+const RESTARTS: u32 = 2;
+
+/// How long it may run before it is ended: [`OWN_WORK`] and [`RESTARTS`] of the longest wait a restart can have under
+/// the settings (`restart.rs`), so that a command that restarts Workroom is never ended for having waited.
+fn limit(wait_secs: u64, longer_secs: u64) -> Duration {
+    let longest = wait_secs.max(longer_secs);
+    OWN_WORK + Duration::from_secs(longest) * RESTARTS
+}
 /// How much of what it printed the conversation and the record keep: the end of it.
 const KEPT: usize = 4000;
+
+/// The limit a run was started with, in seconds: the settings may say another by now. A run of an earlier version kept
+/// none; it had [`OWN_WORK`].
+fn limit_of(about: &Value) -> i64 {
+    about["limit"].as_i64().unwrap_or(OWN_WORK.as_secs() as i64)
+}
 
 /// What `projects.after_finish_waits` says where the next task goes in without waiting for the command's end; empty
 /// where it waits, as it does unless the person says otherwise.
@@ -369,6 +385,8 @@ impl Engine {
         let group = matches!(of, For::Group(_));
         let dir = PathBuf::from(project.folder());
         let started = now();
+        let agents = self.agents();
+        let limit = limit(agents.restart_wait_secs, agents.restart_longer_secs).as_secs();
         // A folder of its own for each run, also for two in the same second (a run again right after one that failed
         // at once): a second run in the first's folder would find its ending there and never say its own.
         let runs = self.home.join("after-finish");
@@ -401,7 +419,7 @@ impl Engine {
             .and_then(|()| {
                 std::fs::write(
                     run.join("about.json"),
-                    json!({"task": tasks[0], "tasks": tasks, "group": group, "command": command, "started": started}).to_string(),
+                    json!({"task": tasks[0], "tasks": tasks, "group": group, "command": command, "started": started, "limit": limit}).to_string(),
                 )
                 .map_err(|e| format!("cannot write in {}: {e}", run.display()))
             })
@@ -433,7 +451,7 @@ impl Engine {
                         "WORKROOM_AFTER_FINISH_RUN",
                         run.to_string_lossy().into_owned(),
                     ),
-                    ("WORKROOM_AFTER_FINISH_LIMIT", LIMIT.as_secs().to_string()),
+                    ("WORKROOM_AFTER_FINISH_LIMIT", limit.to_string()),
                     (PARTS, run.join("parts").to_string_lossy().into_owned()),
                 ]);
                 launch(&dir, &run, shell, &vars)
@@ -573,7 +591,7 @@ impl Engine {
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
         let started = about["started"].as_i64().unwrap_or_else(now);
-        let give_up = started + LIMIT.as_secs() as i64 + 120;
+        let give_up = started + limit_of(&about) + 120;
         loop {
             if run.join("status").is_file() || now() > give_up {
                 break;
@@ -638,7 +656,7 @@ impl Engine {
                 "failed",
                 format!(
                     "This project's {own} ran longer than {} minutes and was ended: `{command}`.",
-                    LIMIT.as_secs() / 60
+                    limit_of(about) / 60
                 ),
                 true,
             ),
@@ -809,6 +827,20 @@ fn launch(dir: &Path, run: &Path, shell: &str, vars: &[(&str, String)]) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_may_wait_for_two_of_the_longest_restarts_and_still_do_its_own_work() {
+        let minutes = |wait: u64, longer: u64| limit(wait * 60, longer * 60).as_secs() / 60;
+        assert_eq!(minutes(15, 60), 180, "as the settings are by default");
+        assert_eq!(minutes(15, 0), 90, "with no longer wait");
+        assert_eq!(minutes(90, 60), 240, "the longer of the two");
+        assert_eq!(limit_of(&json!({"limit": 10_800})), 10_800);
+        assert_eq!(
+            limit_of(&json!({})),
+            3600,
+            "a run an earlier version started"
+        );
+    }
 
     #[test]
     fn the_command_is_not_given_what_the_person_set_for_their_own_bash() {
