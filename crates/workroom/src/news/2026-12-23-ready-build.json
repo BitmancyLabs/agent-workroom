@@ -3,7 +3,7 @@
   "time": "01:45",
   "kind": "new",
   "title": "New tasks can start from a ready-made build",
-  "body": "If a project takes long to build, give Workroom the command that builds it, in the project's settings under Check. It keeps one build ready, made when nothing else needs the computer, and the first test run of a new task builds only what the task changed.",
+  "body": "If a project takes long to build, give Workroom the command that builds it, in the project's settings under Check. It keeps one build ready, made in the background, and the first test run of a new task builds only what the task changed.",
   "open": "",
   "moved": []
 }

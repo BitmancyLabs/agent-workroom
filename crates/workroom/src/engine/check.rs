@@ -768,7 +768,12 @@ impl Engine {
         // A run whose work copy was never handed in built nothing worth keeping.
         if let (Some(keep), Some(handed)) = (keep, &handed) {
             // By the ignore rules of the files it was built from: of a commit those are in its copy.
-            let tree = if keep.of_a_commit() { copy } else { repo };
+            let tree = if keep.of_a_commit() {
+                keep.look_again(fence.work_copy());
+                copy
+            } else {
+                repo
+            };
             built_out(&keep.folder, fence.work_copy(), handed, |name| {
                 worktree::ignores_in(repo, tree, name)
             });
@@ -1413,13 +1418,9 @@ fn keepable(name: &std::ffi::OsStr, at: &Path) -> bool {
 fn built_in(keep: &Path, work: &Path, handed: &[std::ffi::OsString]) {
     for name in top_names(keep) {
         let from = keep.join(&name);
-        if !keepable(&name, &from) {
+        // What the agent's work copy has itself is its own: it is not replaced.
+        if handed.contains(&name) || !keepable(&name, &from) {
             remove_tree(&from);
-            continue;
-        }
-        // What the agent's work copy has itself is its own: it is not replaced. The kept one stays for a later run
-        // whose work copy has none: an agent that builds once by itself does not lose what its runs built.
-        if handed.contains(&name) {
             continue;
         }
         let _ = std::fs::rename(&from, work.join(&name));
@@ -1505,20 +1506,15 @@ mod tests {
     fn a_run_gets_back_only_real_folders_its_work_copy_lacks() {
         let t = testdir::TestDir::new("workroom-check", "built-in");
         let (keep, work) = (t.path().join("keep"), t.path().join("work"));
-        for d in ["target", "dist", ".git"] {
+        for d in ["target", "src", ".git"] {
             std::fs::create_dir_all(keep.join(d)).unwrap();
         }
-        // The agent built this one itself: its own is used, and the kept one is there again once its own is gone.
-        std::fs::create_dir_all(work.join("dist/own")).unwrap();
+        std::fs::create_dir_all(work.join("src")).unwrap();
         std::fs::write(keep.join("loose"), "x").unwrap();
         built_in(&keep, &work, &top_names(&work));
         assert!(work.join("target").is_dir());
         assert!(!work.join(".git").exists() && !work.join("loose").exists());
-        assert!(work.join("dist/own").is_dir());
-        assert_eq!(top_names(&keep), ["dist"]);
-        std::fs::remove_dir_all(work.join("dist")).unwrap();
-        built_in(&keep, &work, &top_names(&work));
-        assert!(work.join("dist").is_dir() && top_names(&keep).is_empty());
+        assert!(top_names(&keep).is_empty(), "{:?}", top_names(&keep));
     }
 
     #[test]

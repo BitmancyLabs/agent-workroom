@@ -121,8 +121,9 @@ def ready_build(base, others):
     h.ok("POST", url, {"command": ""})
 
     # One that fails, and one that Workroom's end cuts off half way, are never used: the one before stays.
-    (repo / "a.txt").write_text("third a\n"); (repo / "stop").write_text("exit 3\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "a, and a stop")
+    # (The command first: a look at the projects may come between the two.)
     h.ok("POST", url, {"command": "", "ready": "make; test ! -e stop || . ./stop"})
+    (repo / "a.txt").write_text("third a\n"); (repo / "stop").write_text("exit 3\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "a, and a stop")
     failed = made("the failed build", "failed")
     check(failed["why"].startswith("it ended with 3") and "built a" in failed["output"] and (kept / "build/out/a").read_text() == "first a\n" and not (builds / f"s{p}.new").exists(),
           "a build that fails says why, and the one before stays", json.dumps(failed))
@@ -153,6 +154,18 @@ def ready_build(base, others):
     built = {name: (kept / "build/out" / name).read_text() for name in ("a", "b", "current")}
     check(built == {"a": "third a\n", "b": "last b\n", "current": "last b\n"} and last["from_nothing"],
           "after a restart the next one is made whole, and from nothing where a link of the project leads elsewhere now", json.dumps([built, last]))
+
+    # A file that a build saw and that is gone has no time that says so. The command keeps a list of the texts, made once.
+    h.ok("POST", url, {"command": "", "ready": "make; test -e out/list || ls *.txt > out/list"})
+    (repo / "more.txt").write_text("more\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "more")
+    made("the build with one more")
+    more = "more.txt" in (kept / "build/out/list").read_text()
+    five = task("Five")
+    told = run(five, "make; cat out/list || echo none", "helper rm more.txt\n")
+    git(repo, "rm", "-q", "more.txt"); git(repo, "commit", "-q", "-m", "no more")
+    after = made("the build with one less")
+    check(more and "none" in told and "built b" in told and after["from_nothing"] and "more.txt" not in (kept / "build/out/list").read_text(),
+          "nothing that was built is used once a file it was built with is gone, in a task and on the base branch", json.dumps([more, told, after]))
 
     # What goes, and when.
     own = [builds / f"a{one}", builds / f"a{one}.files"]

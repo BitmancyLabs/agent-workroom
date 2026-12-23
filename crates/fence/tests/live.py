@@ -23,8 +23,8 @@ check, in folders of this suite's own) and judges from the host side.
   read-only  a work copy asked read-only (`--work-read-only`) is read by the fenced program and cannot be changed
              by it. Control: without the option the same folder is written.
   same-place a work copy asked at the same place (`--work-same-place`) is found and written at /workroom/work, is
-             not at its own path as well, and nothing beside it can be written. Control: without the option it is
-             at its own path and nothing is at /workroom
+             not at its own path as well. Control: without the option it is at its own path and nothing is at
+             /workroom
   userns     what `workroom-fence describe` says about nested user namespaces is what a fenced program finds.
              On a bubblewrap without --disable-userns the namespace can be made: reported as a KNOWN GAP
 

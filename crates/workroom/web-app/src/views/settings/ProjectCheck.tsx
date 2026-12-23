@@ -16,7 +16,7 @@ function ReadyLine({ p }: { p: any }) {
   try { said = JSON.parse(p.ready_said || "null"); } catch { /* none yet */ }
   const gb = (n: number) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
   if (!p.check_command && !p.quick_check) return <p id="ps-check-ready-said" className="dim small">Nothing is built yet: agents run tests of their own only in a project with a check or a quick check.</p>;
-  if (!said) return <p id="ps-check-ready-said" className="dim small">Not built yet: Workroom builds it when nothing else needs this machine.</p>;
+  if (!said) return <p id="ps-check-ready-said" className="dim small">Not built yet: Workroom does it in the background, after the commands that wait already.</p>;
   if (said.state === "made") return <p id="ps-check-ready-said" className="dim small">{`Ready: built ${ago(said.ts)} in ${Math.max(1, Math.round(said.ms / 1000))} s, ${gb(said.bytes)}. New tasks start from a copy of it.`}</p>;
   return (
     <div id="ps-check-ready-said" className="small">
@@ -78,7 +78,7 @@ export function ProjectCheck({ p }: { p: any }) {
       </CardRow>
       {field("quick", "Quick check", "A command the agent can run while it works, with or without a check above. Workroom gives it the files the task has changed so far, and the agent and you get what it prints. End with 0 when it finds nothing and with 1 when it finds something. It never counts as the check. WORKROOM_CHANGED_FILES names a file with the list, each name ended by a zero byte; the full description is in docs/quick-check.md.", quick, setQuick, "e.g. sh look-for-words.sh (none)")}
       {field("prepare", "Prepare first", "Run before the check, such as an install or a build. When it fails, the check could not run: not the same as failing.", prepare, setPrepare, "e.g. npm ci (none)")}
-      {field("ready", "Build ahead for new tasks", "For a project that takes long to build: the command that builds it. Workroom keeps one build ready, made by itself when the project's main version has changed and nothing else needs this machine. The tests an agent runs in a new task then start from a copy of it instead of from nothing. The check above never uses it. It takes disk space for that one build and a copy for each open task; the full description is in docs/ready-build.md.", ready, setReady, "e.g. make build (none)")}
+      {field("ready", "Build ahead for new tasks", "For a project that takes long to build: the command that builds it. Workroom keeps one build ready, made by itself in the background when the project's main version has changed. The tests an agent runs in a new task then start from a copy of it instead of from nothing. The check above never uses it. It takes disk space for that one build and a copy for each open task; the full description is in docs/ready-build.md.", ready, setReady, "e.g. make build (none)")}
       <ReadyLine p={p} />
       {field("carry", "Folders it needs from the work", "The check gets the commit's files only. Ignored folders it needs from the task's work copy, such as installed packages, separated by commas.", carry, setCarry, "e.g. node_modules (none)")}
       <CardRow name="check.when" label="Only when asked" htmlFor="ps-check-asked" help="Off: Workroom runs the check after each turn of the agent that committed work. On: only when you ask, with Run the check on a task, for a check that takes long.">

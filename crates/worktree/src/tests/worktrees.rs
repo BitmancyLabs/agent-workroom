@@ -195,6 +195,16 @@ fn a_check_copy_holds_the_commit_and_the_checks_own_build_output() {
     let mut ignored = ignored_in_copy(&wt, &copy, &index).unwrap();
     ignored.sort();
     assert_eq!(ignored, ["src/target/", "target/"]);
+    // The same of a copy of the worktree as it is now: a file that git was told of is left out by no rule.
+    for name in ["told.log", "own.log"] {
+        std::fs::write(wt.join(name), "x").unwrap();
+        std::fs::write(copy.join(name), "x").unwrap();
+    }
+    git(&wt, &["add", "-f", "told.log"]).unwrap();
+    std::fs::write(copy.join(".gitignore"), "target/\n*.log\n").unwrap();
+    let mut ignored = ignored_in(&wt, &copy).unwrap();
+    ignored.sort();
+    assert_eq!(ignored, ["own.log", "src/target/", "target/"]);
 }
 
 /// Where a branch is checked out is asked in a way git 2.34 (Ubuntu 22.04) knows too: the project folder for its own

@@ -14,8 +14,11 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
   work, nor what is not committed. It runs in the sandbox the project's check runs in, after the check's prepare step.
 - It does so when that branch has moved, or the command has. One at a time for all projects, at the lowest priority, and
   behind every other command that waits for room on the machine ([agents.md](agents.md#heavy-commands-wait-for-each-other)).
-  The next one goes on from the one before, so it takes as long as what changed. Once it has begun it is a heavy command
+  The next one goes on from the one before, so it takes as long as what changed; after a file was removed or renamed it
+  is made from nothing. Once it has begun it is a heavy command
   like any other, and may take 45 minutes at most.
+- No task is at hand, so the folders that a check carries in from one, such as installed packages, are not there. A build
+  that needs them has the check's prepare step install them.
 - What it keeps is what the command leaves in folders at the top of the project that its ignore rules leave out
   (`target/`, `build/`, `out/`). A build that goes elsewhere has to be told to go there.
 - A new build takes the place of the last once it is whole. One that failed, or was cut off, changes nothing: the
@@ -26,7 +29,8 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
 
 ## What it takes
 
-Disk space: one build for each project that has the command (two while the next is made), and a copy for each open task
+Disk space: one build for each project that has the command (two while the next is made) with the files of the commit it
+was made from, and a copy for each open task
 whose agent runs tests, which is what such a task kept before as well. The build goes when you take the command away; a
 task's copy goes when the task is finished or discarded. With too little room on the disk no build is made and no copy is
 taken; the settings, or the task's conversation, say so, and the tests build what they need themselves.
@@ -37,13 +41,20 @@ Workroom does two things so that a tool finds the copy good, and most tools need
 
 - Tools that go by the times of files: a file that is as the build saw it has the time it had then, and one the task
   changed has a later one than anything in the build. This is done in the run's own copy of the work, which is thrown
-  away. What the project's ignore rules leave out there, such as the agent's own build, keeps its times.
+  away. What the project's ignore rules leave out there, such as packages the agent installed, is new to the build too.
 - Tools that write whole paths into what they build: the build and the runs that start from it see the work at the same
   place, `/workroom/work`, whichever task it is.
 
-A tool that also goes by something else, such as a file's number on the disk, builds again. So does everything in a task
-with a new link, or one that leads elsewhere than it did when the build was made: the time of the file behind a link says
-nothing of that, so nothing of the copy is used.
+A tool that also goes by something else, such as a file's number on the disk, builds again. And where no time can say what
+changed, nothing of the copy is used and the task's first test run builds everything, as it would without one:
+
+- a link is new, or leads elsewhere than it did when the build was made (one inside a folder of installed packages that
+  stays in there is fine);
+- a file that the build saw is gone, or was never there because the task began before it came;
+- the task's own copy has something the ignore rules leave out that is older than the task and is no installed package; or
+  a folder of the same name as one in the build that lacks something the build's has.
+
+A file that your command itself writes anew, though it belongs to the project, counts as changed in every task.
 
 An agent that builds by itself in its own work copy, in the same folders, has its test runs use that build and not the
 copy. What those runs build in other folders is not kept then. Give your command a folder of its own (as this repository does) where you
