@@ -16,6 +16,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
   bashd WHAT|COMMAND      the same, with WHAT as the request's description (as the real program writes one)
   bashall A|B|C            ask to use Bash for A, B and C at once, as the real program does for tool calls made side by
                            side, then run each that is allowed as its answer comes; says which ran and which did not
+  shell COMMAND            run COMMAND with Bash as `bash` does, in the folder the last one ended in, and say what it
+                           printed. As the real program does (2.1.356), make `.claude/.cc-writes` in that folder before
+                           the command and leave it there; with CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1 every command
+                           starts at the top of the work copy instead
   read PATH                read a file with Read, without asking (as the real program reads its work copy)
   cat PATH                 read a file with Read, without asking, as `read` does, and say its first line or why it
                            could not be read (a folder shared with the task is read so, at /opt/ref/NAME)
@@ -310,6 +314,7 @@ def wrs(calls):
         result_of(tid, o["text"], o["error"])
     return "step: " + json.dumps(out_of)
 
+shell_folder = os.getcwd()  # where the last `shell` command ended
 store = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "fake-sessions")
 os.makedirs(store, exist_ok=True)
 
@@ -593,6 +598,19 @@ while True:
                 result_of(tid, got, True); last = f"not allowed to run it: {got}"
             if not quiet:
                 say(last)
+        elif verb == "shell":
+            tid, ok, got = tool("Bash", {"command": rest}, ask=True)
+            if ok:
+                os.makedirs(os.path.join(shell_folder, ".claude", ".cc-writes"), exist_ok=True)
+                r = run_command(["/bin/sh", "-c", f"cd '{shell_folder}' && {got['command']}\nprintf '\\n%s' \"$PWD\""], capture_output=True, text=True)
+                printed, _, ended_in = r.stdout.rpartition("\n")
+                if os.environ.get("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR") != "1" and ended_in.startswith(os.getcwd()):
+                    shell_folder = ended_in
+                last = f"the shell printed: {(printed + r.stderr).strip()}"
+                result_of(tid, last)
+            else:
+                result_of(tid, got, True); last = f"not allowed to run it: {got}"
+            say(last)
         elif verb == "read":
             tid, _, _ = tool("Read", {"file_path": os.path.join(os.getcwd(), rest)}, ask=False)
             try:

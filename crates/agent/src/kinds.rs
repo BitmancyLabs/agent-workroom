@@ -296,7 +296,7 @@ impl AgentKind {
     }
 
     /// Variables the program is started with, besides what the fence sets: each turns off something that would
-    /// reach for the network or change the program by itself.
+    /// reach for the network, change the program by itself or leave files in the project's folders.
     pub fn env(self) -> &'static [(&'static str, &'static str)] {
         match self {
             AgentKind::Claude => &[
@@ -304,6 +304,11 @@ impl AgentKind {
                 ("DISABLE_TELEMETRY", "1"),
                 ("DISABLE_ERROR_REPORTING", "1"),
                 ("DISABLE_AUTOUPDATER", "1"),
+                // Every command starts at the top of the work copy, also after one that ended in another folder. The
+                // program makes `.claude/.cc-writes` in the folder its next command starts in and leaves it there, so
+                // after `cd crates` the project had a `crates/.claude` it never had, and a build that takes every
+                // folder in `crates/` for a part of the project stopped (2.1.356, seen with the real program).
+                ("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1"),
             ],
             AgentKind::Antigravity => &[],
             AgentKind::Copilot => &[
