@@ -4,3 +4,8 @@
 #
 # gh-workflows scripts/check-public-text.py @ f497788
 676798971b3bd162a64bba1c026b3d2512153359ae7273aa99680070a6fa55a4  scripts/check_public_text.py
+#
+# Latchwise (https://github.com/Ait0u5hi/latchwise) conformance/sign_in_check.py. This copy is newer than the file
+# there: it adds --live-path (SI-26). The source commit is added here once that version is on GitHub.
+# Apache-2.0, Copyright 2026 The latchwise authors (NOTICE names it too).
+bb68b992a42b8682a2f91798440a6096413a3df043702d8912d7b4cb46b9a224  scripts/sign_in_check.py

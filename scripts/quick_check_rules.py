@@ -113,7 +113,7 @@ RULES = [
     (SRC + "api/*", "flow:walk page:sign-in page:live"),
     (SRC + "api/restart.rs", "flow:restart_waits page:restart"),
     (SRC + "api/secure.rs", "flow:https page:https page:plain-http"),
-    (SRC + "api/http.rs", "page:updated page:plain-http"),
+    (SRC + "api/http.rs", "flow:intake page:updated page:plain-http"),
     (SRC + "https*", "flow:https page:https"),
     (SRC + "main.rs", "flow:walk flow:task_command"),
     (SRC + "db.rs", "flow:walk flow:harder flow:backups"),
@@ -323,6 +323,8 @@ RULES = [
     ("scripts/ci_install_sandbox.sh", "none"),
     ("scripts/merge_main.sh", "none"),
     ("scripts/vendored.sha256", "checks:vendored"),
+    # Run by crates/workroom/tests/sign_in_rules.rs.
+    ("scripts/sign_in_check.py", "unit:workroom"),
     ("tests/install/test_*", "install"),
     ("docs/changes/*", "checks:changelog"),
     ("CHANGELOG.md", "checks:changelog checks:version"),
