@@ -1254,8 +1254,9 @@ such a tool, add it on the Tools page, or open its place to commands.
   with its sign-in. For an agent with a way out, Workroom now binds that port inside the sandbox before the agent begins,
   so a command that merely sends the signal is refused the debugger. This rests on the agent not handing the held socket
   to the programs it runs: the socket is inheritable, so a program that still held it could let the port go, but the
-  agents tried do not pass it on, and Node keeps its own inspector socket to itself. (Copilot CLI 1.0.129 opened the
-  port; Claude Code 2.1.356 ends at the signal instead; Antigravity CLI was not looked at.) Holding the port in a
+  agents tried do not pass it on — Node, when it starts, marks the files it inherited close-on-exec, the held socket
+  among them, so what it runs does not get it. (Copilot CLI 1.0.129 opened the port; Claude Code 2.1.356 ends at the
+  signal instead; Antigravity CLI was not looked at.) Holding the port in a
   process outside the agent would not rest on that, and is left for later. Where the system lets a program look into
   another's memory (`kernel.yama.ptrace_scope` is 0; Ubuntu sets 1), a command could still take over the agent program,
   whatever the debugger does. A side effect of holding the port: in an agent's own shell, `node --inspect` (and

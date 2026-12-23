@@ -153,8 +153,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `fence::sys::hold_port` and then becomes the agent): the inspector is refused the port, so a command that merely sends
    the signal cannot open it. The hold rests on the agent not passing the held socket on to the programs it runs — the
    socket is inheritable, since it must survive the one step into the agent, so a program that still held it could
-   release the port; the agents tried do not pass it on, and Node keeps its own inspector socket close-on-exec so an
-   agent's own commands never inherit that one. A Node program that replaces its image with `execve` drops the hold.
+   release the port; the agents tried do not pass it on: Node, when it starts, marks the files it inherited
+   close-on-exec, the held socket among them, so what it runs does not get it (seen on Node 22 and Copilot 1.0.129). A
+   Node program that replaces its image with `execve` drops the hold.
    Holding the socket in a process wholly outside the agent would remove that dependency, and is a follow-up. It is held
    for every agent with egress, harmless where the program is not Node or ends at
    the signal. [agents.md](agents.md#who-gets-to-the-network) has the whole list. Tests hold it:
