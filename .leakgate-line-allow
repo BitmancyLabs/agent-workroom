@@ -3,23 +3,9 @@
 # edit or a rebuild that changes the line makes it a finding again: check it, then add its new entry.
 
 8f015b90f6dcde60c1090fa15b027e1a496cf6cff0167a41fadd656033c59cfa crates/agent/src/server.rs [credential] a code name that looks like a key assignment, no secret
-dde7f18800e79ea8dd58b12d22b5264535d5963de6f1371e96dfb82cb97fd85c crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
-7c1b7ec42dd70ff60560a99903cbc684021fc3196fa4fd86d62b05089e74b24e crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
-fa9c87212f33f254a4fbc720b5ea809c2808fca35394789596c5d30e4f0d5e9d crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
-4eaf74ef7f981c008946790140546b6eb1161453f95244296fa0476f9430947d crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
-9d37f1b31f2cf1acb1d01e4790563a547260c2c146d1e5171857bea2b3f1b610 crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
-8e619b073921e4d840bc80f5aa0c51d2573fbabe3be26e6b0635af0111ddf93c crates/proxy/src/lib.rs [credential] a code name that looks like a key assignment, no secret
 c700a40fc0ed60c8a5c51eeb6c713899a19c2b66e88e3e1d32f55f8e1cff6e99 crates/workroom/src/agent_files.rs [credential] a code name that looks like a key assignment, no secret
-1e5bd3ae1a97bd7bc60c9373c276aeda0628fc7aaa3aa84188723471da99e172 crates/workroom/src/api.rs [credential] a code name that looks like a key assignment, no secret
-d49ba6814a272856317e2caa201275fec5438af2fa07971146b13126df0b8d6c crates/workroom/src/budgets.rs [credential] a code name that looks like a key assignment, no secret
-2fbdf31aa2f49765c6e89c1da29d21f45ef04a85b54b23750463052ee1129723 crates/workroom/src/engine/budgets.rs [credential] a code name that looks like a key assignment, no secret
-9965a890dad446e7077979aef65aa333d6262a6aff5115117f84df35eb4bcfdb crates/workroom/src/engine/intake.rs [credential] a code name that looks like a key assignment, no secret
-e995362b3b339cabb2a9fe5956d0d59bee9a230f2543e598970ec09b856b04f1 crates/workroom/src/engine/turn.rs [credential] a code name that looks like a key assignment, no secret
-28ee5e49d56eba9a1bed82ff131a5ba10d0f773d6e8fbdfac3f063facb1ca96f crates/workroom/src/engine/usage.rs [credential] a code name that looks like a key assignment, no secret
 b27c9835961d225a962e89fbf826bb1f8ac227de133303b7c7f50148e0cc4279 crates/workroom/src/keys_cli.rs [credential] a code name that looks like a key assignment, no secret
 c700a40fc0ed60c8a5c51eeb6c713899a19c2b66e88e3e1d32f55f8e1cff6e99 crates/workroom/src/orgs.rs [credential] a code name that looks like a key assignment, no secret
-0a1adc0370388c12092f80b18c8ae562045003a01cba842e53b5f669d4ffc43d crates/workroom/tests/flow.py [credential] a test fixture or name, no secret
-ca834384d298f9a1dab85877c69174f3075f72d42d1ee41a18e6d8a4048b39ae crates/workroom/tests/flow.py [credential] a test fixture or name, no secret
 e687ca709e481b7175d49c76d45436fbc923e8dbb8f5c65967d1eb8506fa56d9 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 467a7bfea294347410779482ac13be7116356cfbdbadfd996c1c4b2d40c282c8 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 1e5e28a97fc8ab9ec16f1c47bf92da04ca2064efc6d28670f2ae2a4e8cfd4854 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
@@ -29,26 +15,15 @@ e687ca709e481b7175d49c76d45436fbc923e8dbb8f5c65967d1eb8506fa56d9 crates/workroom
 6d701b945bfe5a735f22f549bd15da4ad4d3bc4ab56866074d2d187fce5d2d13 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 00b1e1cc55c05c8fecefc6bafbc9231c418fac175e3893a884e069a733bb8dec crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 c99c20352d1703911a07090c41fb43ba01f2e0427dcab89bd78f467d0056e564 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
-c9e288e34652cf681ef7713191b186b24908dda3d3dd0a571cbd8697c13b67ce crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 6d3cf64183770ea1e344688a6aaf1ace5c8f1cd98ac0bb98a7c149fc5b0528c8 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 3beaf1189826e456b23262b6b6483d5ea6cb02d61e1b333a1ecc14ab68606620 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 956991038009f057aabf39ef687660def099610c8c52887649cda93939afba00 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 c7da30da2bd9914b7d132c0afff0200057da47f3e5a746d08110fa62c6764cad crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 387759424a6b2cf7a64334406a6392da7ef601f107cb62b8343c1bebe7867944 crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 570082f142d4aca970e8f53e856caa698f700f1820133de723134fc91fc8867d crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
-ed1cec59615bea07eb6771ac1626890a9eb1ca39bb4b8aa23545a65d9da342af crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
-c902dfd086b893534b53087925a0e75a4a419e727c593315158efeb29a822710 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
-fdfa943b74edd593fa6bfc258eaf1668039e46bf45c9354d8ba6d45054aac354 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
-e11f64f1e1c6f3ead5359b71c7ce34a93df2c653bdc016093c8f750f12e55eae crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
-39e444379c0673a006820f911b975a1c2c3fa68f51c1f527633188259303ca29 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
-62298b9d462464bda56d0eaf5181865492afd958239af6ba20c5b10d811ef4e1 crates/workroom/web/ui.js [user-at-host] minified third-party code built by make web, no secret
-874b339981ec1ffcebbf1d6fe6b4d694cf0bda87c71e7ec5b81f453f9ec5f94e crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
-677ecb3a4b1240ec6a4d26f204d0168150734c66300f418c466451607cc05ed5 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
 a22076690e056f56a429d627f0c31ad69b0094bd7f10893052f3b31b8f3c1799 docs/intake.md [credential] a documented placeholder, no secret
 1cfd4f34e41abff8d4070aee8845392ad779c57f743385d8f6ddbfdf5f9e1046 docs/intake.md [credential] a documented placeholder, no secret
 384d17b1d79699b14c3b5573bf11ff5f4b2cf41ca7f0bd52bf8238e7edcc517d crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
-18e8b54234c5962909f1d0894ee72c617c2c587837ea410fa97e4065ca4a69bd crates/workroom/src/api.rs [credential] a call that makes a random nonce, no key (rustfmt moves a trailing marker off this line)
-8644075a4e06147a63bb6473f8d867c182d38f72abfa7c87e7cabff66a2db7c7 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 dde7f18800e79ea8dd58b12d22b5264535d5963de6f1371e96dfb82cb97fd85c crates/proxy/src/keyed.rs [credential] a code name that looks like a key assignment, no secret
 00877934ad1c71ea2a0d45eb88ae93bee81523a6455e503e626cef7efb98a39e crates/proxy/src/tests/keyed.rs [credential] a test header with a made-up stand-in key, no secret
 f0eca32f1edd02ad4909554c5cd27d53bbf41663179cab25132c207119681805 crates/proxy/src/tests/keyed.rs [credential] a test header with a made-up stand-in key, no secret
@@ -61,39 +36,20 @@ ff55c612e18f5e777a66d2765a7f8a79ef3825bf5aacacc6ad7cb0e0c37f4441 crates/workroom
 0bea938569464eeea84ff274f705efaa96705b676348bf61b9d02a94821d40dd crates/workroom/src/engine/copilot_login.rs [credential] a test sign-in file with a made-up stand-in token, no secret
 0b5432856f97bcae25f73a92bb75ce2945a32ee0508e14a161ae21f7015776d5 crates/workroom/src/engine/copilot_login.rs [credential] a test sign-in file with a made-up stand-in token, no secret
 1364bf283062e0cd2c02da0f81ae6659f93332d57f771f32fbea3ca77009f790 crates/workroom/tests/pages-accounts.mjs [credential] a test sign-in file with a made-up stand-in token, no secret
-8859543a8b1f7f1a2ecb400638d96df9fa939d680b8edeebc851217658423e37 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 d74b440627316bf1e2767244f88f9fc6cd53dd91c4f649b91814e0b89681cb0a crates/agent/src/pi.rs [credential] a placeholder constant in a model server's settings, no secret
-0a1c0dd65ce0cf8478a23196154e16ccc418f9b821a5946b4b9747a27937374e crates/workroom/src/api/gate.rs [credential] a doc comment naming the password module, no secret
 42a73f2c2406ecf7c878d3b960118d4ddf1e965ee21dc724d4266a3406e2dbdf crates/workroom/src/api/tests.rs [credential] a test's local name, no secret
 1974e71b836736d39b431460c89db971e162f5cbc38ebd971a89095f58c2ba3b crates/workroom/src/engine/session_reading.rs [credential] a made-up token a test plants to see it redacted, no secret
-48d3b2221d31fd00b67e11430f2f86d1d622434e9c9edf01607aa58aa619d45f crates/workroom/tests/flow_pi_flow.py [credential] a test fixture or name, no secret
 5131660380ada04b990cee27942fe53a6bd748607de26f14dbf06d29c7e17ca6 crates/workroom/tests/flow_session_reading.py [credential] a made-up token a test plants to see it redacted, no secret
 9fef2aa1017608a43c43b8af415310b9f3237af6c0205a71cdaa930d337df58c crates/workroom/tests/pages-accounts.mjs [credential] a made-up token a page test plants, no secret
-c9fc2d8e603b50dcad959715bd08ce2de54c808c04c07201778c5cc30b1e1488 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-9238dd8364b56b1cce6b87e68d47bae563e75db043e5ecab516d0c416d7b5d50 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-f0cf9f1f7493253548a73126fa91b353eda07022171652a0e0eda741e77df0ed crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 00e471d196fbb904510dd0f61cbffc99b1c68635bd3f9577b1fdd6c0ab54cd1b crates/workroom/src/engine/check_ci.rs [user-at-host] a test of reading GitHub's own ssh and https address forms, no person's address
 469cdc83654ff81350274450f903d04e31e9143c92353b31cfac4b6b6c038061 crates/workroom/src/engine/check_ci.rs [user-at-host] a test of reading GitHub's own ssh and https address forms, no person's address
 98d3102dc883e7216e65e65181377e172c24bfff9b61381694ed31a8cc19dafc crates/workroom/src/engine/check_ci.rs [user-at-host] a test of reading GitHub's own ssh and https address forms, no person's address
 fed4b6a9ba030dfe3ced1d20d702bfd11160613f568a7665f2a2d67280f52051 crates/workroom/src/engine/check_ci.rs [user-at-host] a test of reading GitHub's own ssh and https address forms, no person's address
-c044b44fbc476c89a7786948fb1bef6dda1d1e8b9f5099094e9d3aaf9fdd6feb crates/workroom/src/engine/check_ci.rs [user-at-host] a doc comment naming GitHub's ssh address forms, in an earlier commit of this branch, no person's address
 ce5e79720290b4b2d5e76eb36b57aaf569eddd3f5c0944c65e53f5290088340d tests/checks/test_ci_speed.py [credential] a test's made-up workflow text naming secrets.A, no secret
 2f3e6061532abbc2c3a72b705053cea4647e431307c79ba31aad1bf4cde54c0c tests/checks/test_ci_speed.py [user-at-host] a test's made-up reusable-workflow reference pinned to a commit, no address
-f737be5c3bee004829f14d30cc54a6c06a8ee1de9dea96b3b3fb84fde9b0bb9d crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-290fb03871864b9231d138e9d29b2bf966ddd825d3b33862f234f7a104f1079c crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-25c9cfa18a333be4cf18df44759e385cef5f636a2013a271eafb7850baada30f crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-8c2f399a9917dd105528c069550c09eefe8bee45a7ddbe862b18a6ca63bd4ff6 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-515ed1d9ba3bbd4c7af76b39ed0487aa3285821e95a21250fa0c1d7c41fe2d95 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-f100184689532f6a0f3d7f864c257141b751b7de2d28f1c41bfdf179b336aaf9 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 c1280b0d015ea47764c0cd27819459ab9d7f17e08c06d79f44e492e3a26293eb crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-0e91b371187ad9d7b352f52c57a9b4756b4f513a8bb70378e8f9bc7703328db1 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-fb0c86655b9fcf88fa234fff6ad3947b7cd459d657e63628c924c866427af0bf crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-974bde563d903d78385ea0884fd04997ee0a03c28b057edee41c6a985bb22a1c crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
-7cc96120d1786d49c3810a9b080dc00d39acbb02088a55fcee654af4cd981fa6 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 349a2b2b29adefa0c8750731ea0fe7bbef9d5c036bff4e6116c886cc248a0fac crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
 ec0c5196c09490852f5374c53bcc301778de75b51e921578e2439460dabacb0c crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
-44d62580fb4dba976835600c0ea912696e32b48db080b684adb21931a6e26715 crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
 4a5991e78f54a391b41a2dc4eec4ec2bcf8455cd3732aa7858d284ec36818bbb crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
 5d219a7690fb9263fb5a88797692a9b8cf6a45623de08a08b81951f1499cc3a9 crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
 734e7b85a0612b45a1c824530e290b15a40ed7f17671542aad649e53b8e4a8d5 crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
@@ -113,7 +69,6 @@ e727a277929e3a85e220e43feeb582be999dd132e13fb355f0eb10a53e858950 crates/workroom
 e6483f6d04866f335bef6c86a5e2a1e674860a783547b33b8c87d3cf69a69a33 crates/workroom/tests/pages-first-install.mjs [credential] a made-up sign-in in a test, no secret
 6a553ef5ca35ccd77a6f767d2c76a9d9b269896b5dc09b544b06719ff2f3dd28 crates/workroom/tests/pages-task.mjs [user-at-host] a made-up address under example.invalid in a test
 e39ea6d245711bbe1f7f4a2af6fd3c6ef4070db677e7f1fcdc0b7d8198414782 crates/workroom/web-app/src/lib/signin.ts [credential] a type's field, no secret
-ed0df3e858db5df598806247ebe491e8a0b2b84c68602b29fe7731be537f6a2f crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 2e0d5ba43d4000c58382e82a3a557a54d3f94e2a753755210f21d874102e7928 crates/worktree/src/tests/aside.rs [user-at-host] a made-up git identity in a test, no address
 95c2397d67eb344a0d6a67119f7db595f9e185d23aaab2fe161a0b3d364489ac crates/proxy/src/tests/web.rs [user-at-host] a made-up mailto link a test expects to be refused, no address
 ae0644004f93d5720d60a90691c0c90053e02d4c68fac639492b862229e8cee9 crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
@@ -125,4 +80,24 @@ f90b0aa22fa00ec3e42fdc224d1840946e276fde8ce1343195c5613bb1368cc0 crates/proxy/sr
 790041498044788e6a853a17bcf06dab61604e4c2f6124a78cff57e88d390359 crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
 bf4c61eb551daab887d6143f2a58b960d5a490ad68969a17849b4c3cd120b60c crates/settings/src/tests/table.rs [user-at-host] a made-up name and password in a web address a test expects to be refused, no secret
 81e4196631c9a4cf7eef78968c7f822937528f115e99c7b905252a94839b6e5b crates/settings/src/web_search.rs [user-at-host] a made-up name and password in a web address a test expects to be refused, no secret
-bbc1beee937e2a66a0a6407de14a36cbbd5b16bea8db71c0aafa3854819121de crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
+6b9f0700ebb85473774d9f7f451f0528afc112df52981b651083489943d393fd crates/agent/src/guards.rs [credential] a web address a test builds around a made-up token, no secret
+6e0f45c12e33c6236b98d906c4d818b62bbdf39b136c34814385ef99716c90a0 crates/signin/src/lib.rs [credential] a doc comment that names a constant of the password module, no secret
+e0c5b005b115649487948040f57c8e2f547011ede5ccfe3d64a18b4e0723c91a crates/workroom/src/api/tests.rs [credential] a made-up password's hash in a test, no secret
+b841adc06786692391350d9da603a977597b49c6ea7fb08ab2d07968f6f136e1 crates/workroom/src/budgets/count.rs [credential] a type or call named for counted tokens, no secret
+7101a5af4f87b827c06c08aa93fad1e88f55361ea62aa8a7f9f807a6b15587ff crates/workroom/src/budgets/count.rs [credential] a type or call named for counted tokens, no secret
+86fe7b0e570a96cb60ca5bc87c6725aff9ce5f686e0e437cdda134884d23b5af crates/workroom/src/budgets/meter.rs [credential] a type or call named for counted tokens, no secret
+ffd69a2499fc9a55e5a898fd1ab32c9b051f950442d3aa709c21ddeb4da472a7 crates/workroom/src/budgets/tests.rs [credential] a doc comment about counted tokens, no secret
+834d30d915982d3b2d06196c0a4211fda9ed2c061e0ecea61418fe2062611782 crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
+1022992f450d1c15e83a955379d700b9f0dd5ec2cc48d88cd569b1d154c9f5fb crates/workroom/src/engine/parts/mod.rs [credential] a call that makes a random mark, no secret
+a65ecfbaf5100e093f9d1e646544cc77ed70000517f44f005795efffc8bc6329 crates/workroom/src/recorder.rs [credential] a call that makes a random id, no secret
+6c1be6a61f43dfb7e8b33bb9cd1e6b861312caa1a9f68f96e1c30acf0c597d24 scripts/sign_in_check.py [credential] a check's name that says no password was given, no secret
+39347923ed43cda9e9d092a1e63b50b9ea597ec8124e1e549b80d2271e264b1d scripts/sign_in_check.py [credential] sends the password the check is started with, a variable, no secret
+f8d91ba8c5dc3e2515a86fa351a2088e64636e689a3a2c807a7d31cba412c4a1 scripts/sign_in_check.py [credential] sends the password the check is started with, a variable, no secret
+4743f5edcf6c2122ae61c788f97028e9373e256f8e20545caef45bcf8f408cff scripts/sign_in_check.py [credential] sends the password the check is started with, a variable, no secret
+c2e0dab9932fd9172e5696f1f9779f8319e613b6559fb4d57dae2c3428a9f635 crates/fence/src/bwrap.rs [user-at-host] a made-up database address in a test, no secret
+17543c009816138371b0d09fd7268d49cf67356c10ef750d42ff80c97f4ec3c0 crates/fence/src/env.rs [user-at-host] a doc comment that shows the form of a database address, no secret
+be740bc58cf08a3fc5c6343d52040a341914ee6bbb6c4fa066dcbeed2efdb95b crates/workroom/src/engine/finish_line_tests.rs [user-at-host] a made-up git identity in a test, no address
+fffe9eee3cad3f5b26939a9410313d41118c70fa70b6a26c76019785182f7256 crates/workroom/tests/flow_ready_build.py [user-at-host] make's own names for a rule's files in a test's makefile, no address
+4ba96b832e59b08811eabae7676e65df2d32e21d8260d994f482eeeb49eb0809 crates/worktree/src/tests/cut.rs [user-at-host] a made-up git identity in a test, no address
+2e0d5ba43d4000c58382e82a3a557a54d3f94e2a753755210f21d874102e7928 crates/worktree/src/tests/online.rs [user-at-host] a made-up git identity in a test, no address
+d3a1031b6ac795484f7088256d9a17e65c22c2613893ef0cca7a33cbb870bd23 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
