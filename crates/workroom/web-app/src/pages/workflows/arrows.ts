@@ -28,10 +28,10 @@ const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
 
 const centre = (b: Box): Pt => ({ x: (b.l + b.r) / 2, y: (b.t + b.b) / 2 });
 
-/** The places on a box's edge where an arrow can end: the lane it is on, the first point of the grid outside the box,
- *  and the point on the edge itself. */
+/** Where an arrow can end on a box's edge: the side, the lanes of the first point of the grid outside the box, and the
+ *  point on the edge itself. */
 type Port = { side: number; gx: number; gy: number; at: Pt; cost: number };
-function portsOf(b: Box, sides: number[], x0: number, y0: number): Port[] {
+function portsOf(b: Box, sides: number[]): Port[] {
   const out: Port[] = [];
   const c = centre(b);
   const lanes = (lo: number, hi: number, mid: number) => {
@@ -42,10 +42,10 @@ function portsOf(b: Box, sides: number[], x0: number, y0: number): Port[] {
   for (let side = 0; side < 4; side++) {
     if (side % 2 === 0) {
       const y = side === 0 ? b.t : b.b, gy = side === 0 ? Math.floor((y - 2) / LANE) : Math.ceil((y + 2) / LANE);
-      for (const gx of lanes(b.l, b.r, c.x)) out.push({ side, gx: gx - x0, gy: gy - y0, at: { x: gx * LANE, y }, cost: sides[side] + Math.abs(gx * LANE - c.x) / LANE * 0.3 });
+      for (const gx of lanes(b.l, b.r, c.x)) out.push({ side, gx, gy, at: { x: gx * LANE, y }, cost: sides[side] + Math.abs(gx * LANE - c.x) / LANE * 0.3 });
     } else {
       const x = side === 3 ? b.l : b.r, gx = side === 3 ? Math.floor((x - 2) / LANE) : Math.ceil((x + 2) / LANE);
-      for (const gy of lanes(b.t, b.b, c.y)) out.push({ side, gx: gx - x0, gy: gy - y0, at: { x, y: gy * LANE }, cost: sides[side] + Math.abs(gy * LANE - c.y) / LANE * 0.3 });
+      for (const gy of lanes(b.t, b.b, c.y)) out.push({ side, gx, gy, at: { x, y: gy * LANE }, cost: sides[side] + Math.abs(gy * LANE - c.y) / LANE * 0.3 });
     }
   }
   return out;
@@ -87,41 +87,83 @@ class Cheapest {
   }
 }
 
-/** A path laid on the grid: its points there, the first and last being the ports' own. */
-type Laid = { cells: number[]; from: Port; to: Port };
+/** An arrow's way over the lanes: the port it leaves by, each of its corners, and the port it comes in by. */
+type Way = { from: Port; to: Port; turns: [number, number][] };
+type End = { id: string; from: string; to: string };
+/** A drawing as it stands, to begin the next one from while a box is dragged (`was`). */
+export type Drawing = { boxes: Record<string, Box>; ways: Map<string, Way>; ends: Map<string, End>; arrows: Record<string, ArrowOut> };
 
-/** The path of each arrow, corner by corner, from the edge of one box to the edge of the other. */
-export function routeArrows(boxes: Record<string, Box>, arrows: { id: string; from: string; to: string }[], passes = 2): Record<string, Pt[]> {
+// The most points the grid may have. Boxes far apart leave out the lanes nobody needs between them, so this is only
+// come near to by many boxes, each far from all others; there are then fewer lanes around each.
+const MOST = 160_000;
+/** The lanes the arrows may use along one side of the drawing: those over the boxes and some around each of them. */
+function lanesOver(spans: [number, number][], around: number, outside: number, also: number[]): number[] {
+  const lo = Math.min(...spans.map((s) => s[0])), hi = Math.max(...spans.map((s) => s[1]));
+  const all = new Set<number>(also);
+  for (const [a, b] of spans) {
+    const from = Math.floor(a / LANE) - (a === lo ? outside : around), to = Math.ceil(b / LANE) + (b === hi ? outside : around);
+    for (let g = from; g <= to; g++) all.add(g);
+  }
+  return [...all].sort((a, b) => a - b);
+}
+
+const same = (a: Box | undefined, b: Box | undefined) => !!a && !!b && a.l === b.l && a.t === b.t && a.r === b.r && a.b === b.b;
+/** Whether a path runs through a box, or nearer to it than arrows should. */
+const runsBy = (w: Way, b: Box) => w.turns.some(([x, y], i) => {
+  const [p, q] = w.turns[i - 1] ?? [x, y];
+  return Math.min(p, x) * LANE < b.r + CLEAR && Math.max(p, x) * LANE > b.l - CLEAR && Math.min(q, y) * LANE < b.b + CLEAR && Math.max(q, y) * LANE > b.t - CLEAR;
+});
+
+/** The way of each arrow. From `was`, the arrows that a moved box has nothing to do with stay where they are. */
+function layArrows(boxes: Record<string, Box>, drawn: ArrowIn[], was?: Drawing): Map<string, Way> {
+  const laid = new Map<string, Way>();
+  if (!drawn.length) return laid;
   const all = Object.values(boxes);
-  const out: Record<string, Pt[]> = {};
-  const drawn = arrows.filter((a) => boxes[a.from] && boxes[a.to]);
-  if (!drawn.length) return out;
-  // Room around the boxes for every arrow that may have to go around them all.
-  const around = 3 + Math.min(drawn.length, 24);
-  const x0 = Math.floor(Math.min(...all.map((b) => b.l)) / LANE) - around, y0 = Math.floor(Math.min(...all.map((b) => b.t)) / LANE) - around;
-  const w = Math.ceil(Math.max(...all.map((b) => b.r)) / LANE) + around - x0 + 1, h = Math.ceil(Math.max(...all.map((b) => b.b)) / LANE) + around - y0 + 1;
-  const n = w * h;
+  if (was) {
+    const moved = Object.keys(boxes).filter((id) => !same(boxes[id], was.boxes[id]));
+    for (const a of drawn) {
+      const w = was.ways.get(a.id), e = was.ends.get(a.id);
+      if (w && e?.from === a.from && e.to === a.to && !moved.some((id) => id === a.from || id === a.to || runsBy(w, boxes[id]))) laid.set(a.id, w);
+    }
+  }
+  // Room around all the boxes for every arrow that may have to go around them.
+  const outside = 3 + Math.min(drawn.length, 24);
+  const kept = [...laid.values()].flatMap((w) => w.turns);
+  let xs: number[] = [], ys: number[] = [];
+  for (let around = 10; around >= 2; around -= 2) {
+    xs = lanesOver(all.map((b) => [b.l, b.r]), around, Math.max(2, Math.min(outside, around * 3)), kept.map((t) => t[0]));
+    ys = lanesOver(all.map((b) => [b.t, b.b]), around, Math.max(2, Math.min(outside, around * 3)), kept.map((t) => t[1]));
+    if (xs.length * ys.length <= MOST) break;
+  }
+  const w = xs.length, h = ys.length, n = w * h;
+  const atX = new Map(xs.map((g, i) => [g, i])), atY = new Map(ys.map((g, i) => [g, i]));
+  const cellOf = (gx: number, gy: number) => atY.get(gy)! * w + atX.get(gx)!;
   // What it costs to stand on a point, by the boxes; and what the arrows laid so far do there: how many run along the
   // way to the right and the way down from it, how many pass it sideways, up or down, or turn on it.
-  const ground = new Uint16Array(n), right = new Uint8Array(n), down = new Uint8Array(n);
-  const flat = new Uint8Array(n), steep = new Uint8Array(n), turns = new Uint8Array(n);
+  const ground = new Uint16Array(n), right = new Uint16Array(n), down = new Uint16Array(n);
+  const flat = new Uint16Array(n), steep = new Uint16Array(n), turns = new Uint16Array(n);
   for (const b of all) {
-    for (let gy = Math.ceil((b.t - CLEAR) / LANE) - y0; (gy + y0) * LANE <= b.b + CLEAR; gy++) {
-      for (let gx = Math.ceil((b.l - CLEAR) / LANE) - x0; (gx + x0) * LANE <= b.r + CLEAR; gx++) {
-        const x = (gx + x0) * LANE, y = (gy + y0) * LANE;
+    const cols = xs.flatMap((g, i) => (g * LANE >= b.l - CLEAR && g * LANE <= b.r + CLEAR ? [i] : []));
+    ys.forEach((g, j) => {
+      const y = g * LANE;
+      if (y < b.t - CLEAR || y > b.b + CLEAR) return;
+      for (const i of cols) {
+        const x = xs[i] * LANE;
         const inside = x > b.l - 2 && x < b.r + 2 && y > b.t - 2 && y < b.b + 2;
-        ground[gy * w + gx] += inside ? INSIDE : NEAR;
+        ground[j * w + i] = Math.min(6 * INSIDE, ground[j * w + i] + (inside ? INSIDE : NEAR));
       }
-    }
+    });
   }
   const taken = new Map<string, number>();
   const portKey = (box: string, p: Port) => `${box} ${p.side} ${p.side % 2 ? p.gy : p.gx}`;
   const step = [-w, 1, w, -1];
   const along = (cell: number, d: number) => (d === 1 ? right[cell] : d === 3 ? right[cell - 1] : d === 2 ? down[cell] : down[cell - w]);
-  const beside = (cell: number, d: number) => {
+  // Whether the lane one or two further on is really next to this one: lanes between boxes far apart are left out.
+  const next = Uint8Array.from(xs, (g, i) => (xs[i + 1] === g + 1 ? 1 : 0)), second = Uint8Array.from(xs, (g, i) => (xs[i + 2] === g + 2 ? 1 : 0));
+  const beside = (cell: number, x: number, d: number) => {
     if (d % 2) return 0;
     const c = d === 2 ? cell : cell - w;
-    return BESIDE * ((down[c - 1] ? 1 : 0) + (down[c + 1] ? 1 : 0)) + NEXT * ((down[c - 2] ? 1 : 0) + (down[c + 2] ? 1 : 0));
+    return (next[x] && down[c + 1] ? BESIDE : 0) + (second[x] && down[c + 2] ? NEXT : 0) + (x > 0 && next[x - 1] && down[c - 1] ? BESIDE : 0) + (x > 1 && second[x - 2] && down[c - 2] ? NEXT : 0);
   };
   // Coming to a point one way and leaving it another: straight over what others do there, or a turn on it.
   const at = (cell: number, d: number, e: number) => (d === e
@@ -130,43 +172,47 @@ export function routeArrows(boxes: Record<string, Box>, arrows: { id: string; fr
 
   const best = new Float64Array(n * 4), seen = new Int32Array(n * 4), before = new Int32Array(n * 4);
   let round = 0;
-  const find = (a: { from: string; to: string }): Laid | null => {
+  /** The cheapest way for an arrow, the sides named in `not` being dear: `out` 0 to 3 to leave by, 4 to 7 to come in by. */
+  const find = (a: End, not: number[] = []): Way | null => {
     round++;
     const self = a.from === a.to;
+    const dear = (box: string, p: Port, k: number) => p.cost + SHARE * (taken.get(portKey(box, p)) ?? 0) + (not.includes(p.side + k) ? SHARE : 0);
     // An arrow from a step to itself is a loop at its upper right corner: out at the side, in at the top.
-    const starts = portsOf(boxes[a.from], LEAVES, x0, y0).filter((p) => !self || p.side === 1);
-    const ends = portsOf(boxes[a.to], COMES, x0, y0).filter((p) => !self || p.side === 0);
-    const price = (box: string, p: Port) => p.cost + SHARE * (taken.get(portKey(box, p)) ?? 0);
+    const starts = portsOf(boxes[a.from], LEAVES).filter((p) => !self || p.side === 1);
+    const ends = portsOf(boxes[a.to], COMES).filter((p) => !self || p.side === 0);
     const byCell = new Map<number, { p: Port; cost: number; dir: number }[]>();
     for (const p of ends) {
-      const c = p.gy * w + p.gx;
-      byCell.set(c, [...(byCell.get(c) ?? []), { p, cost: price(a.to, p), dir: (p.side + 2) % 4 }]);
+      const c = cellOf(p.gx, p.gy);
+      byCell.set(c, [...(byCell.get(c) ?? []), { p, cost: dear(a.to, p, 4), dir: (p.side + 2) % 4 }]);
     }
     const tl = Math.min(...ends.map((p) => p.gx)), tr = Math.max(...ends.map((p) => p.gx)), tt = Math.min(...ends.map((p) => p.gy)), tb = Math.max(...ends.map((p) => p.gy));
-    // The least that is still to pay from a point, going `d`: the way to the other box's ports, and a turn if one is needed.
-    const left = (cell: number, d: number) => {
-      const x = cell % w, y = (cell - x) / w;
-      const side = x < tl ? tl - x : x > tr ? x - tr : 0, high = y < tt ? tt - y : y > tb ? y - tb : 0;
-      return side + high + ((side && high) || (side && d % 2 === 0) || (high && d % 2) ? BEND : 0);
+    // The least that is still to pay from a point, going `d`: the way to the other box's ports, and a turn if one is
+    // needed. The way counts for a little more than it is, so that between boxes very far apart the search goes there
+    // and not over the thousands of points between them that are as good; it costs a path 2% of its length at most.
+    const left = (x: number, y: number, d: number) => {
+      const gx = xs[x], gy = ys[y];
+      const side = gx < tl ? tl - gx : gx > tr ? gx - tr : 0, high = gy < tt ? tt - gy : gy > tb ? gy - tb : 0;
+      return (side + high) * 1.02 + ((side && high) || (side && d % 2 === 0) || (high && d % 2) ? BEND : 0);
     };
     const queue = new Cheapest();
     const startOf = new Map<number, Port>();
-    const reach = (state: number, cost: number, from: number) => {
+    const reach = (state: number, cost: number, from: number, x: number, y: number) => {
       if (seen[state] === round && best[state] <= cost) return false;
       seen[state] = round; best[state] = cost; before[state] = from;
-      queue.push(state, cost + left(state >> 2, state & 3));
+      queue.push(state, cost + left(x, y, state & 3));
       return true;
     };
     for (const p of starts) {
-      const cell = p.gy * w + p.gx, state = cell * 4 + p.side;
-      if (reach(state, price(a.from, p) + ground[cell], -1)) startOf.set(state, p);
+      const cell = cellOf(p.gx, p.gy), state = cell * 4 + p.side;
+      if (reach(state, dear(a.from, p, 0) + ground[cell], -1, cell % w, (cell / w) | 0)) startOf.set(state, p);
     }
     let end: { state: number; cost: number; p: Port } | null = null;
     while (queue.size) {
       const [state, guess] = queue.pop();
       if (end && guess >= end.cost) break;
       const cell = state >> 2, d = state & 3, cost = best[state];
-      const still = left(cell, d);
+      const x = cell % w, y = (cell / w) | 0;
+      const still = left(x, y, d);
       if (guess > cost + still + 1e-9) continue;
       const near = still <= BEND ? byCell.get(cell) : undefined;
       if (near) for (const g of near) {
@@ -175,25 +221,32 @@ export function routeArrows(boxes: Record<string, Box>, arrows: { id: string; fr
         const total = cost + at(cell, d, g.dir) + g.cost + (d === g.dir ? 0 : ground[cell]);
         if (!end || total < end.cost) end = { state, cost: total, p: g.p };
       }
-      const x = cell % w, y = (cell - x) / w;
       for (let e = 0; e < 4; e++) {
         if (e === (d + 2) % 4) continue;
         const nx = x + DX[e], ny = y + DY[e];
         if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        const to = cell + step[e];
-        reach(to * 4 + e, cost + 1 + at(cell, d, e) + SHARE * along(cell, e) + beside(cell, e) + ground[to], state);
+        const to = cell + step[e], long = Math.abs(xs[nx] - xs[x] + ys[ny] - ys[y]);
+        reach(to * 4 + e, cost + long + at(cell, d, e) + SHARE * along(cell, e) + beside(cell, x, e) + ground[to], state, nx, ny);
       }
     }
     if (!end) return null;
     const cells: number[] = [];
     let s = end.state;
     for (;;) { cells.push(s >> 2); if (before[s] < 0) break; s = before[s]; }
-    return { cells: cells.reverse(), from: startOf.get(s)!, to: end.p };
+    const pts = corners(cells.reverse().map((c) => ({ x: xs[c % w], y: ys[(c / w) | 0] })));
+    return { from: startOf.get(s)!, to: end.p, turns: pts.map((p) => [p.x, p.y]) };
   };
   // Puts an arrow's way on the grid (by 1) or takes it off again (by -1).
-  const mark = (a: { from: string; to: string }, way: Laid, by: 1 | -1) => {
-    const dirs = way.cells.slice(1).map((c, i) => step.indexOf(c - way.cells[i]));
-    way.cells.forEach((c, i) => {
+  const mark = (a: End, way: Way, by: 1 | -1) => {
+    const cells = [cellOf(...way.turns[0])];
+    for (const t of way.turns.slice(1)) {
+      const to = cellOf(...t);
+      let c = cells[cells.length - 1];
+      const by1 = Math.abs(to - c) < w && ((to / w) | 0) === ((c / w) | 0) ? Math.sign(to - c) : Math.sign(to - c) * w;
+      while (c !== to) { c += by1; cells.push(c); }
+    }
+    const dirs = cells.slice(1).map((c, i) => (c - cells[i] === 1 ? 1 : c - cells[i] === -1 ? 3 : c > cells[i] ? 2 : 0));
+    cells.forEach((c, i) => {
       const came = i ? dirs[i - 1] : way.from.side, goes = i < dirs.length ? dirs[i] : (way.to.side + 2) % 4;
       if (came !== goes) turns[c] += by; else if (goes % 2) flat[c] += by; else steep[c] += by;
       if (i < dirs.length) {
@@ -202,25 +255,31 @@ export function routeArrows(boxes: Record<string, Box>, arrows: { id: string; fr
     });
     for (const k of [portKey(a.from, way.from), portKey(a.to, way.to)]) taken.set(k, (taken.get(k) ?? 0) + by);
   };
-  const far = (a: { from: string; to: string }) => { const p = centre(boxes[a.from]), q = centre(boxes[a.to]); return Math.abs(p.x - q.x) + Math.abs(p.y - q.y); };
-  const order = [...drawn].sort((a, b) => far(a) - far(b));
-  const laid = new Map<string, Laid>();
-  for (let pass = 0; pass < passes; pass++) {
+  const far = (a: End) => { const p = centre(boxes[a.from]), q = centre(boxes[a.to]); return Math.abs(p.x - q.x) + Math.abs(p.y - q.y); };
+  for (const a of drawn) { const way = laid.get(a.id); if (way) mark(a, way, 1); }
+  const order = drawn.filter((a) => !laid.has(a.id)).sort((a, b) => far(a) - far(b));
+  for (let pass = was ? 1 : 0; pass < 2; pass++) {
     for (const a of order) {
-      const was = laid.get(a.id);
-      if (was) mark(a, was, -1);
-      const way = find(a);
+      const old = laid.get(a.id);
+      if (old) mark(a, old, -1);
+      let way = find(a);
+      // Between boxes close together an arrow can be too short for its word: one that leaves or comes in at another side
+      // is taken instead when that has room for it.
+      if (way && pass === 1 && a.from !== a.to && !roomFor(pointsOf(way), a.text, all)) {
+        for (const not of [[way.from.side], [way.to.side + 4], [way.from.side, way.to.side + 4]]) {
+          const other = find(a, not);
+          if (other && roomFor(pointsOf(other), a.text, all) && !all.some((b) => through(pointsOf(other), b))) { way = other; break; }
+        }
+      }
       if (way) { laid.set(a.id, way); mark(a, way, 1); }
     }
   }
-  for (const a of drawn) {
-    const way = laid.get(a.id);
-    if (!way) continue;
-    const pts = [way.from.at, ...way.cells.map((c) => ({ x: (c % w + x0) * LANE, y: (Math.floor(c / w) + y0) * LANE })), way.to.at];
-    out[a.id] = corners(pts);
-  }
-  return settle(out, boxes, drawn);
+  return laid;
 }
+
+// Points of its own each time: `settle` moves them, and the way may be drawn again.
+const pointsOf = (w: Way): Pt[] => corners([{ ...w.from.at }, ...w.turns.map(([x, y]) => ({ x: x * LANE, y: y * LANE })), { ...w.to.at }]);
+const through = (pts: Pt[], b: Box) => lines(pts).some((l) => l.l < b.r - 2 && l.r > b.l + 2 && l.t < b.b - 2 && l.b > b.t + 2);
 
 /** A path with only its ends and its corners. */
 function corners(pts: Pt[]): Pt[] {
@@ -305,11 +364,40 @@ export const wordBox = (p: Pt, text: string): Box => {
 const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l)) * Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
 const lines = (pts: Pt[]): Box[] => pts.slice(1).map((q, i) => ({ l: Math.min(pts[i].x, q.x) - 1, r: Math.max(pts[i].x, q.x) + 1, t: Math.min(pts[i].y, q.y) - 1, b: Math.max(pts[i].y, q.y) + 1 }));
 
-/** Where each arrow's word goes: on its own path, near where it leaves its step, at the first place that lies over no
- *  other word, no box and no other arrow; failing that, where it lies over the least. The arrows with the fewest places
- *  to choose from come first. */
+// The places a word can have along its arrow: on the line where the line can still be seen before and after it, with its
+// head, or else beside it.
+type Place = { p: Pt; box: Box; gone: number; aside: boolean };
+const HEAD = 15, TAIL = 5, ASIDE = 5;
+function placesFor(pts: Pt[], text: string): Place[] {
+  const out: Place[] = [];
+  let gone = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [p, q] = [pts[i - 1], pts[i]];
+    const long = Math.abs(q.x - p.x) + Math.abs(q.y - p.y), up = p.x === q.x;
+    const size = wordBox(p, text), half = (up ? size.b - size.t : size.r - size.l) / 2, off = (up ? size.r - size.l : size.b - size.t) / 2 + ASIDE;
+    const lo = half + (i === 1 ? TAIL : 10), hi = long - half - (i === pts.length - 1 ? HEAD : 10);
+    // Close together near the step it leaves, further apart along a very long arrow.
+    for (let t = 0; t <= long; t += Math.max(8, (gone + t) / 60)) {
+      const at = { x: p.x + (q.x - p.x) * t / long, y: p.y + (q.y - p.y) * t / long };
+      if (t >= lo && t <= hi) out.push({ p: at, box: wordBox(at, text), gone: gone + t, aside: false });
+      for (const s of [1, -1]) {
+        const by = { x: at.x + (up ? s * off : 0), y: at.y + (up ? 0 : s * off) };
+        out.push({ p: by, box: wordBox(by, text), gone: gone + t, aside: true });
+      }
+    }
+    gone += long;
+  }
+  return out;
+}
+/** Whether an arrow has a place for its word that no box covers. */
+function roomFor(pts: Pt[], text: string, boxes: Box[]): boolean {
+  return !text || placesFor(pts, text).some((x) => boxes.every((b) => overlap(x.box, b) === 0));
+}
+
+/** Where each arrow's word goes: on its own arrow, or right beside it, near where it leaves its step, at the first place
+ *  that lies over no other word, no box and no other arrow; failing that, where it lies over the least. */
 export function placeWords(paths: Record<string, Pt[]>, arrows: { id: string; text: string }[], boxes: Box[]): Record<string, Pt> {
-  const others = Object.entries(paths).map(([id, pts]) => ({ id, lines: lines(pts) }));
+  const others = Object.entries(paths).flatMap(([id, pts]) => lines(pts).map((box) => ({ id, box })));
   const placed: Box[] = [];
   const out: Record<string, Pt> = {};
   const long = (pts: Pt[]) => pts.slice(1).reduce((s, p, i) => s + Math.abs(p.x - pts[i].x) + Math.abs(p.y - pts[i].y), 0);
@@ -317,32 +405,28 @@ export function placeWords(paths: Record<string, Pt[]>, arrows: { id: string; te
   for (const a of all) {
     const want = Math.min(a.long / 2, 72 + a.text.length * 3.3);
     let best: { p: Pt; box: Box; cost: number } | null = null;
-    let gone = 0;
-    for (let i = 1; i < a.pts.length; i++) {
-      const [p, q] = [a.pts[i - 1], a.pts[i]];
-      const piece = Math.abs(q.x - p.x) + Math.abs(q.y - p.y);
-      const count = Math.max(1, Math.round(piece / 8));
-      for (let k = 0; k <= count; k++) {
-        const at = { x: p.x + (q.x - p.x) * k / count, y: p.y + (q.y - p.y) * k / count };
-        const box = wordBox(at, a.text);
-        let cost = Math.abs(gone + piece * k / count - want) * 0.5;
-        for (const o of placed) cost += 40 * overlap(box, o);
-        for (const o of boxes) cost += 10 * overlap(box, o);
-        for (const o of others) if (o.id !== a.id) for (const l of o.lines) cost += 8 * overlap(box, l);
-        // A word that hides a corner of its own arrow hides which way it turns.
-        for (let c = 1; c < a.pts.length - 1; c++) { const v = a.pts[c]; if (v.x > box.l - 2 && v.x < box.r + 2 && v.y > box.t - 2 && v.y < box.b + 2) cost += 150; }
-        if (!best || cost < best.cost) best = { p: at, box, cost };
-      }
-      gone += piece;
+    // The places nearest to the wanted one first, so that the search can end where no other can be better.
+    const places = placesFor(a.pts, a.text).map((x) => ({ ...x, cost: Math.abs(x.gone - want) * 0.5 + (x.aside ? 40 : 0) })).sort((x, y) => x.cost - y.cost);
+    for (const { p, box, cost: first } of places) {
+      if (best && first >= best.cost) break;
+      let cost = first;
+      for (const o of placed) cost += 40 * overlap(box, o);
+      for (const o of boxes) cost += 40 * overlap(box, o);
+      for (const o of others) if (o.box.l < box.r && o.box.r > box.l && o.box.t < box.b && o.box.b > box.t && o.id !== a.id) cost += 8 * overlap(box, o.box);
+      if (!best || cost < best.cost) best = { p, box, cost };
     }
     if (best) { out[a.id] = best.p; placed.push(best.box); }
   }
   return out;
 }
 
-/** Every arrow's path and the place of its word. In a `hurry` (a box is being dragged) each arrow is laid once only. */
-export function drawArrows(boxes: Record<string, Box>, arrows: ArrowIn[], hurry = false): Record<string, ArrowOut> {
-  const paths = routeArrows(boxes, arrows, hurry ? 1 : 2);
-  const words = placeWords(paths, arrows, Object.values(boxes));
-  return Object.fromEntries(Object.entries(paths).map(([id, points]) => [id, { points, word: words[id] ?? points[0] }]));
+/** Every arrow's path and the place of its word. While a box is dragged, `was` is the drawing before this move: then only
+ *  the arrows the moved box has to do with are laid again, and the others keep still. */
+export function drawArrows(boxes: Record<string, Box>, arrows: ArrowIn[], was?: Drawing): Drawing {
+  const drawn = arrows.filter((a) => boxes[a.from] && boxes[a.to]);
+  const ways = layArrows(boxes, drawn, was);
+  const paths = settle(Object.fromEntries(drawn.flatMap((a) => { const way = ways.get(a.id); return way ? [[a.id, pointsOf(way)]] : []; })), boxes, drawn);
+  const words = placeWords(paths, drawn, Object.values(boxes));
+  return { boxes, ways, ends: new Map(drawn.map((a) => [a.id, a])),
+    arrows: Object.fromEntries(Object.entries(paths).map(([id, points]) => [id, { points, word: words[id] ?? points[0] }])) };
 }

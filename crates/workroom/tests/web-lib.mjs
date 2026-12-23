@@ -51,8 +51,8 @@ try {
   });
   const { drawArrows, wordBox, LANE } = await load("arrows", {}, "src/pages/workflows");
   // What is wrong with a drawn graph: two arrows on one line, an arrow through a box, a word on a word or on a box.
-  const faults = (boxes, arrows, hurry) => {
-    const drawn = drawArrows(boxes, arrows, hurry), said = [], all = Object.values(boxes);
+  const faults = (boxes, arrows, drawn = drawArrows(boxes, arrows).arrows) => {
+    const said = [], all = Object.values(boxes);
     const pieces = Object.entries(drawn).flatMap(([id, a]) => a.points.slice(1).map((q, i) => ({ id, p: a.points[i], q })));
     const cut = (a, b, by = 0) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > by && Math.min(a.b, b.b) - Math.max(a.t, b.t) > by;
     for (const a of arrows) if ((drawn[a.id]?.points.length ?? 0) < 2) said.push(`${a.id} is not drawn`);
@@ -85,9 +85,34 @@ try {
       ["ok", "changes", "plan"], ["ok", "drop", "dropped"], ["build", "done", "test"], ["build", "blocked", "needs"], ["build", "too many visits", "needs"], ["test", "ok", "review"],
       ["test", "failed", "build"], ["test", "too many visits", "needs"], ["review", "approve", "ready"], ["review", "changes", "build"], ["review", "too long here", "needs"],
       ["review", "too many visits", "needs"], ["ready", "done", "done"], ["ready", "changes", "build"], ["needs", "sort-again", "sort"], ["needs", "plan", "plan"], ["needs", "build", "build"], ["needs", "drop", "dropped"]]);
-    assert.deepEqual(faults(boxes, arrows, false), []);
-    // While a box is dragged the arrows are laid once only: they still keep off each other and the boxes.
-    assert.deepEqual(faults(boxes, arrows, true).filter((f) => !f.includes("word")), []);
+    assert.deepEqual(faults(boxes, arrows), []);
+    // While a box is dragged only its own arrows and those in its way are laid again: all keep off each other and the
+    // boxes at every move, and the others stay where they are.
+    let was = drawArrows(boxes, arrows);
+    const first = was;
+    for (let k = 1; k <= 12; k++) {
+      const now = { ...boxes, done: boxAt(-146 - k * 9, 1022 + k * 7, 66) };
+      was = drawArrows(now, arrows, was);
+      assert.deepEqual(faults(now, arrows, was.arrows), [], `move ${k}`);
+    }
+    const stood = arrows.filter((a) => JSON.stringify(was.arrows[a.id].points) === JSON.stringify(first.arrows[a.id].points));
+    assert.equal(stood.length, arrows.length - 1, "one arrow leads to the box that was dragged");
+  });
+  check("boxes as close together as earlier versions placed them: each arrow is still apart, and each word can be read", () => {
+    const at = (col, row, h) => boxAt(col * 236, row * 120, h);
+    const boxes = { inbox: at(0, 0), build: at(0, 1, 70), review: at(0, 2), needs: at(1, 1), ready: at(0, 3, 70), done: at(0, 4, 66), dropped: at(1, 4, 66) };
+    assert.deepEqual(faults(boxes, named([["inbox", "start", "build"], ["build", "done", "review"], ["build", "blocked", "needs"], ["review", "approve", "ready"], ["review", "changes", "build"],
+      ["review", "too many visits", "needs"], ["needs", "build", "build"], ["needs", "drop", "dropped"], ["ready", "done", "done"], ["ready", "changes", "build"]])), []);
+  });
+  check("boxes very far apart are drawn at once, whatever lies between them", () => {
+    const boxes = {}, list = [];
+    for (let i = 0; i < 30; i++) { boxes[`s${i}`] = boxAt(i * 3000, i * 3000); list.push([`s${i}`, "go", `s${(i + 7) % 30}`]); }
+    boxes.out = boxAt(1000000, 1000000);
+    list.push(["s0", "far", "out"], ["out", "back", "s0"]);
+    const began = performance.now();
+    assert.deepEqual(faults(boxes, named(list)), []);
+    // It takes a tenth of a second; without the lanes left out it takes more memory than there is.
+    assert.ok(performance.now() - began < 5000, `${performance.now() - began} ms`);
   });
   check("any workflow: boxes placed by chance with room between them, arrows both ways and back to the same step", () => {
     let seed = 7;
@@ -98,17 +123,17 @@ try {
       for (let i = 0; i < count; i++) boxes[`s${i}`] = boxAt((i % 3) * 340 + chance(60), Math.floor(i / 3) * 230 + chance(60), 66 + chance(30));
       const list = [];
       for (let i = 0; i < count; i++) for (let k = chance(3); k >= 0; k--) list.push([`s${i}`, ["done", "changes", "blocked", "ok"][k], `s${chance(count)}`]);
-      assert.deepEqual(faults(boxes, named(list), false).filter((f) => !f.includes("word")), [], `round ${round}`);
+      assert.deepEqual(faults(boxes, named(list)), [], `round ${round}`);
     }
   });
   check("boxes that touch or lie over one another still have their arrows, and an arrow straight down ends at the dots", () => {
     const boxes = { a: boxAt(0, 0), b: boxAt(3, 180), c: boxAt(100, 40), d: boxAt(200, 0) };
-    const drawn = drawArrows(boxes, named([["a", "x", "c"], ["c", "y", "d"], ["d", "z", "a"], ["a", "w", "a"]]));
+    const { arrows: drawn } = drawArrows(boxes, named([["a", "x", "c"], ["c", "y", "d"], ["d", "z", "a"], ["a", "w", "a"]]));
     assert.ok(Object.values(drawn).every((a) => a.points.length > 1 && a.points.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))));
-    const [down] = Object.values(drawArrows({ a: boxAt(0, 0), b: boxAt(3, 180) }, named([["a", "next", "b"]])));
+    const [down] = Object.values(drawArrows({ a: boxAt(0, 0), b: boxAt(3, 180) }, named([["a", "next", "b"]])).arrows);
     assert.equal(down.points.length, 2);
     assert.ok(Math.abs(down.points[1].x - 103) <= 4 && down.points[1].y === 174, JSON.stringify(down));
-    assert.deepEqual(drawArrows({}, named([["a", "next", "b"]])), {});
+    assert.deepEqual(drawArrows({}, named([["a", "next", "b"]])).arrows, {});
   });
   const { newest } = await load("newest");
   const reads = newest(), shown = [], answer = [];

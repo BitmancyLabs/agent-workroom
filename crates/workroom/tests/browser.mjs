@@ -202,6 +202,16 @@ async function openBrowserOnce(profileParent, args) {
     tap: (css, ms) => tapAt(`document.querySelector(${q(css)})`, css, ms),
     // The same press, on the first of `css` whose words hold `words`: what a person looks for in a menu.
     tapWords: (css, words, ms) => tapAt(`[...document.querySelectorAll(${q(css)})].find((e) => e.innerText.includes(${q(words)}))`, `${words} in ${css}`, ms),
+    // A tap of a finger on the middle of `css`: the browser sends the touch, and after it a mouse's events of the same place.
+    async finger(css) {
+      await until(`!!document.querySelector(${q(css)})`, `${css} to be there to tap`);
+      const { x, y } = await evaluate(`(() => { const r = document.querySelector(${q(css)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      await settle();
+    },
     // The pointer moved to a place of the window and left there, pressing nothing: where it rests when something
     // comes in under it.
     async point(x, y) { await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 }); await settle(); },

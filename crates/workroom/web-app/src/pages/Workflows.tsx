@@ -342,6 +342,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   const setSel = (step: string | null) => keep({ step });
   const setTab = (t: WorkflowTab) => keep({ tab: t });
   const [details, setDetails] = useState(false);
+  // A step picked, however it was, takes the place of the workflow's own panel, which does not come back after it.
+  useEffect(() => { if (sel) setDetails(false); }, [sel]);
   const [saving, setSaving] = useState(false);
   const v = q.data;
   const setDraft = (t: string | null) => { setDraftText(t); setFrom(t === null ? null : (f) => f ?? v?.sha ?? null); };
@@ -353,6 +355,9 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   const base = useMemo<Model | null>(() => (v?.workflow ? { name: v.workflow.name, about: v.workflow.about, start: v.workflow.start, steps: v.workflow.steps } : null), [v]);
   const model = (dirty ? own : null) ?? base;
   const readOnly = !!v?.builtin;
+  // The same lists until the steps change: the graph works out its arrows again for new ones.
+  const steps = useMemo<Step[]>(() => model?.steps ?? [], [model]);
+  const edges = useMemo(() => edgesOf(steps), [steps]);
 
   // Where the person put the boxes, read once; afterwards the page's own copy is what is drawn and saved.
   const placedOnce = useRef(false);
@@ -442,8 +447,6 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     );
   }
 
-  const steps: Step[] = model?.steps ?? [];
-  const edges = edgesOf(steps);
   const start = model?.start ?? "";
   const agents: PickOption[] = (agentsQ.data?.agents ?? []).map((a) => ({ value: a.id, label: a.name || a.id, description: a.about || a.id }));
   const agentNames = Object.fromEntries(agents.map((a) => [a.value, a.label]));
@@ -493,6 +496,11 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     change(first ? [set, { op: "action", step: s.id, ...STARTS, on: true }, { op: "action", step: s.id, ...FOLLOWS, on: true }] : set);
   };
 
+  const problemsWords = `${problems.length} problem${problems.length === 1 ? "" : "s"}`;
+  const showDetails = () => { setSel(null); setDetails(true); };
+  // Closed from inside, the panel leaves the keyboard at the button that opens it, not nowhere. That goes first: a field
+  // that is left keeps what was typed in it.
+  const closePanel = () => { document.getElementById("wf-details")?.focus(); setSel(null); setDetails(false); };
   const panelOpen = tab === "graph" && (step !== null || details);
   const panel = step ? (
     <StepPanel
@@ -515,7 +523,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
         change({ op: "outcome", step: step.id, word: freeWord(Object.keys(step.outcomes ?? {})), to: other.id });
       }}
       onRemove={() => void dropStep(step)}
-      onClose={() => { setSel(null); setDetails(false); }}
+      onClose={closePanel}
     />
   ) : (
     <WorkflowPanel name={model?.name ?? v.name ?? id} about={model?.about ?? ""} start={start} steps={steps}
@@ -558,10 +566,13 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
         </Tabs>
         <span className="font-mono text-xs text-muted-foreground">{id}.yaml</span>
         {dirty && <span className="rounded-full bg-wb-s-amber/10 px-2 py-0.5 text-xs font-medium text-foreground">Not saved</span>}
-        {problems.length > 0 && <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive wb-num">{problems.length} problem{problems.length === 1 ? "" : "s"}</span>}
+        {problems.length > 0 && (tab === "graph" ? (
+          // What they are stands in the workflow's panel; the Text tab says them itself.
+          <Button id="wf-problems" variant="ghost" size="sm" className="rounded-full bg-destructive/10 px-3 text-xs text-destructive wb-num hover:bg-destructive/20 hover:text-destructive" onClick={showDetails}>{problemsWords}</Button>
+        ) : <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive wb-num">{problemsWords}</span>)}
         <span className="ml-auto flex gap-2">
           {tab === "graph" && (
-            <Button id="wf-details" variant="outline" className="h-10 rounded-full" aria-expanded={panelOpen && !step} onClick={() => { const show = step !== null || !details; setSel(null); setDetails(show); }}>
+            <Button id="wf-details" variant="outline" className="h-10 rounded-full" aria-expanded={panelOpen && !step} onClick={() => { if (step || !details) showDetails(); else setDetails(false); }}>
               <Settings2 />Details{warnings.length > 0 && <span className="wb-num rounded-full bg-wb-s-amber/10 px-1.5 text-xs">{warnings.length}<span className="sr-only"> note{warnings.length === 1 ? "" : "s"}</span></span>}
             </Button>
           )}
@@ -577,7 +588,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
               <ErrorBoundary name="graph" resetKeys={[id]}>
                 <Suspense fallback={<LoadingRows rows={3} label="Loading the graph" />}>
                   <Graph steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly}
-                    onSelect={(s) => { setSel(s); if (s) setDetails(false); }} onMoved={moved} onConnect={connect} onEdgeClick={(from) => setSel(from)} />
+                    onSelect={(s) => { setSel(s); if (!s) setDetails(false); }} onMoved={moved} onConnect={connect} onEdgeClick={(from) => setSel(from)} />
                 </Suspense>
               </ErrorBoundary>
             ) : (
@@ -585,7 +596,9 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
             )}
           </div>
           {!mobile && panelOpen && (
-            <aside className="absolute inset-y-3 right-3 w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl border bg-card p-5 wb-lift @min-[56rem]/main:static @min-[56rem]/main:shrink-0" aria-label={step ? "Step details" : "Workflow details"} id="wf-panel">{panel}</aside>
+            <aside
+              onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(e.target as globalThis.Node)) closePanel(); }}
+              className="absolute inset-y-3 right-3 w-80 max-w-[62%] overflow-y-auto rounded-2xl border bg-card p-5 wb-lift @min-[56rem]/main:static @min-[56rem]/main:shrink-0" aria-label={step ? "Step details" : "Workflow details"} id="wf-panel">{panel}</aside>
           )}
         </div>
       ) : (

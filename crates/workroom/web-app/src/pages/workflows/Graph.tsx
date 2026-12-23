@@ -8,7 +8,7 @@ import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { cn } from "@/lib/utils";
 import { CATEGORY_DOT } from "../../lib/workflows";
 import type { Edge, Step } from "../../lib/workflowText";
-import { drawArrows, pathOf, wordBox, type ArrowOut, type Pt } from "./arrows";
+import { drawArrows, pathOf, wordBox, type Drawing, type Pt } from "./arrows";
 import { placeMissing, type Positions } from "./layout";
 
 type StepData = { step: Step; start: boolean; agentName: string };
@@ -69,7 +69,7 @@ type Word = { id: string; from: string; text: string; at: Pt; look: string };
 function Words({ words, onPick, onOver }: { words: Word[]; onPick: (from: string) => void; onOver: (id: string | null) => void }) {
   return (
     <EdgeLabelRenderer>
-      <svg className="wf-words">
+      <svg className="wf-words" aria-hidden>
         {words.map((w) => {
           const b = wordBox(w.at, w.text);
           return (
@@ -90,7 +90,7 @@ function Words({ words, onPick, onOver }: { words: Word[]; onPick: (from: string
 // Afterwards the view is moved only to keep the step that is picked in sight: its panel opens over or beside the graph.
 const FIT = { padding: 0.08, maxZoom: 1, minZoom: 0.75 };
 const EDGE = 24;
-function FollowSteps({ ids, box, arrows, selected }: { ids: string; box: RefObject<HTMLDivElement | null>; arrows: RefObject<Record<string, ArrowOut>>; selected: string | null }) {
+function FollowSteps({ ids, box, drawing, selected }: { ids: string; box: RefObject<HTMLDivElement | null>; drawing: RefObject<Drawing>; selected: string | null }) {
   const rf = useReactFlow<StepNode>();
   const ready = useNodesInitialized();
   const width = useViewportStore((s) => s.width), height = useViewportStore((s) => s.height);
@@ -108,7 +108,7 @@ function FollowSteps({ ids, box, arrows, selected }: { ids: string; box: RefObje
       fitted.current = ids;
       // The boxes, and the arrows that go around them.
       const r = rf.getNodesBounds(nodes.map((n) => n.id));
-      const pts = Object.values(arrows.current).flatMap((a) => a.points);
+      const pts = Object.values(drawing.current.arrows).flatMap((a) => a.points);
       const x = Math.min(r.x, ...pts.map((p) => p.x)), y = Math.min(r.y, ...pts.map((p) => p.y));
       const b = { x, y, width: Math.max(r.x + r.width, ...pts.map((p) => p.x)) - x, height: Math.max(r.y + r.height, ...pts.map((p) => p.y)) - y };
       const [w, h] = [el.clientWidth, el.clientHeight];
@@ -123,7 +123,7 @@ function FollowSteps({ ids, box, arrows, selected }: { ids: string; box: RefObje
       void rf.setViewport({ zoom, x: left, y: top }, { duration });
     }, initial ? 0 : 60);
     return () => clearTimeout(t);
-  }, [ids, ready, rf, box, arrows]);
+  }, [ids, ready, rf, box, drawing]);
   useEffect(() => {
     if (!selected || !ready) return;
     // After the fit above, and once the panel that a pick opens is there.
@@ -172,32 +172,41 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
     text: e.kind === "outcome" ? e.word : e.kind === "on_cap" ? "too many visits" : e.kind === "on_stall" ? "too long here" : "moves on",
   })), [edges, steps]);
   // Where each arrow runs: worked out again when a box moves or changes its size, and not when one is only picked. While
-  // a box is dragged this is done for each move of the hand, the quick way; the full way once it is let go.
+  // a box is dragged only the arrows it has to do with are, for each move of the hand; all of them once it is let go.
   const dragging = nodes.some((n) => n.dragging);
   const places = JSON.stringify(nodes.map((n) => [n.id, Math.round(n.position.x), Math.round(n.position.y), Math.round(n.measured?.width ?? W), Math.round(n.measured?.height ?? H)]));
-  const ways = useMemo(() => drawArrows(Object.fromEntries((JSON.parse(places) as [string, number, number, number, number][])
-    .map(([id, x, y, w, h]) => [id, { l: x, t: y, r: x + w, b: y + h }])), arrows, dragging), [places, arrows, dragging]);
-  const waysRef = useRef(ways);
-  waysRef.current = ways;
+  const drawing = useRef<Drawing>(null!);
+  const ways = useMemo(() => {
+    const boxes = Object.fromEntries((JSON.parse(places) as [string, number, number, number, number][]).map(([id, x, y, w, h]) => [id, { l: x, t: y, r: x + w, b: y + h }]));
+    drawing.current = drawArrows(boxes, arrows, dragging ? drawing.current : undefined);
+    return drawing.current.arrows;
+  }, [places, arrows, dragging]);
   // The arrow, or the box with all its arrows, that the person points at or has picked stands out; the others step back.
-  const [over, setOver] = useState<{ arrow?: string; step?: string } | null>(null);
+  // Only a mouse points: after a tap the browser says that a mouse came there too, and never that it left.
+  const [pointed, setPointed] = useState<{ arrow?: string; step?: string } | null>(null);
+  const byMouse = useRef(true);
+  const setOver = useCallback((to: { arrow?: string; step?: string } | null) => setPointed(byMouse.current ? to : null), []);
+  // What was pointed at and has gone since (a step removed under the mouse) is pointed at no more.
+  const over = pointed && (pointed.arrow ? arrows.some((a) => a.id === pointed.arrow) : steps.some((s) => s.id === pointed.step)) ? pointed : null;
   const look = useCallback((a: { id: string; from: string; to: string }) => {
     const lit = over?.arrow ? a.id === over.arrow : over?.step || selected ? [a.from, a.to].includes(over?.step ?? selected!) : null;
     return lit === null ? "" : lit ? "wf-lit" : "wf-dim";
   }, [over, selected]);
+  const nameOf = useCallback((id: string) => steps.find((s) => s.id === id)?.name || id, [steps]);
   // The ones that stand out are drawn last, over the others.
   const flowEdges = useMemo<FlowEdge<ArrowData>[]>(() => [...arrows].sort((a, b) => Number(look(a) === "wf-lit") - Number(look(b) === "wf-lit")).map((a) => {
     const lit = look(a);
     return {
       id: a.id, source: a.from, target: a.to, type: "arrow",
+      ariaLabel: `${nameOf(a.from)}, ${a.text}: to ${nameOf(a.to)}`,
       className: cn("wf-edge", a.kind !== "outcome" && "wf-edge-auto", lit),
       markerEnd: { type: MarkerType.ArrowClosed, color: lit === "wf-lit" ? "var(--primary)" : "var(--muted-foreground)", width: 16, height: 16 },
       data: { from: a.from, d: pathOf(ways[a.id]?.points ?? []) },
     };
-  }), [arrows, ways, look]);
+  }), [arrows, ways, look, nameOf]);
   const words = useMemo<Word[]>(() => arrows.flatMap((a) => (ways[a.id]
     ? [{ id: a.id, from: a.from, text: a.text, at: ways[a.id].word, look: cn(a.kind !== "outcome" && "wf-word-auto", look(a)) }] : [])), [arrows, ways, look]);
-  const pointAt = useCallback((id: string | null) => setOver(id ? { arrow: id } : null), []);
+  const pointAt = useCallback((id: string | null) => setOver(id ? { arrow: id } : null), [setOver]);
   const box = useRef<HTMLDivElement>(null);
   return (
     <ReactFlow<StepNode>
@@ -206,6 +215,14 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
       edges={flowEdges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
+      onPointerOverCapture={(e) => { byMouse.current = e.pointerType !== "touch"; }}
+      onKeyDown={(e) => {
+        // Enter or space on a box or an arrow reached with the Tab key opens its step, as a click does.
+        const at = e.target as Element;
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const step = at.matches(".react-flow__node") ? at.getAttribute("data-id") : at.matches(".react-flow__edge") ? arrows.find((a) => a.id === at.getAttribute("data-id"))?.from : null;
+        if (step) { e.preventDefault(); onSelect(step); }
+      }}
       onNodesChange={(c: NodeChangeset<StepNode>) => setNodes((n) => new NodeChangeset<StepNode>(c.toArray().filter((x) => x.type !== "remove" && x.type !== "select")).applyTo(n))}
       onNodeDragStop={() => onMoved(Object.fromEntries(nodesRef.current.map((n) => [n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) }])))}
       onNodeClick={(_, n) => onSelect(n.id)}
@@ -227,7 +244,7 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
       <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
       <Controls showInteractive={false} position="bottom-left" />
       <Words words={words} onPick={onEdgeClick} onOver={pointAt} />
-      <FollowSteps ids={steps.map((s) => s.id).join(" ")} box={box} arrows={waysRef} selected={selected} />
+      <FollowSteps ids={steps.map((s) => s.id).join(" ")} box={box} drawing={drawing} selected={selected} />
     </ReactFlow>
   );
 }

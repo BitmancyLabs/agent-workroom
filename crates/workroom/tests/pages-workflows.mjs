@@ -379,6 +379,48 @@ try {
       seen++; if (document.elementFromPoint(x, y)?.closest(".wf-word") !== w) out.push(w.textContent); }
     return { seen, out }; })()`);
   ok(covered.seen >= 3 && covered.out.length === 0, "a picked step's arrows are not drawn over their words", JSON.stringify(covered));
+  // Details opened before a step was picked by its arrow does not come back when that step is left.
+  const pane = () => b.evaluate("(() => { const p = document.querySelector('#wf-panel [data-panel]'); return p ? p.dataset.panel : null; })()");
+  await b.click("#wf-details");
+  await b.wait("#wf-panel [data-panel=workflow]");
+  await b.tap("#wf-graph .wf-word[data-arrow^=build-]");
+  await b.wait("#wf-panel [data-panel=step]");
+  await b.evaluate("document.querySelector('#wf-graph .react-flow__pane').click()");
+  await b.gone("#wf-panel").catch(() => {});
+  ok((await pane()) === null, "a press on the empty graph after a step was picked by its arrow leaves no panel", String(await pane()));
+  // With the keyboard: Enter on a box, or on an arrow, opens its step; Escape in the panel closes it and leaves the
+  // keyboard at Details.
+  for (const [what, at] of [["a box", node("review")], ["an arrow", "#wf-graph .react-flow__edge[data-id^=review-]"]]) {
+    await b.evaluate(`document.querySelector(${JSON.stringify(at)}).focus()`);
+    await b.key("Enter");
+    await b.until("location.hash.endsWith('?step=review') && !!document.querySelector('#wf-panel [data-panel=step]')", "the step's panel", 5000).catch(() => {});
+    ok((await pane()) === "step" && (await b.evaluate("location.hash")).endsWith("?step=review"), `Enter on ${what} opens its step`, await b.evaluate("location.hash"));
+    await b.evaluate("document.querySelector('#wf-step-name').focus()");
+    await b.key("Escape");
+    await b.gone("#wf-panel").catch(() => {});
+    ok((await pane()) === null && (await b.evaluate("document.activeElement?.id")) === "wf-details", "Escape closes the panel and leaves the keyboard at Details", await b.evaluate("document.activeElement?.outerHTML.slice(0, 200)"));
+  }
+  const spoken = await b.evaluate("document.querySelector('#wf-graph .react-flow__edge[data-id^=review-outcome-approve]')?.getAttribute('aria-label')");
+  ok(/^\S.*, approve: to \S/.test(spoken ?? ""), "an arrow is read out by the names of its steps and its word", String(spoken));
+  // A tap of a finger picks a step, and once that is left again no arrow stays faint: the browser says a mouse came to
+  // the box, and never that it left.
+  await b.finger(node("review"));
+  await b.wait("#wf-panel [data-panel=step]");
+  await b.evaluate("document.querySelector('#wf-graph .react-flow__pane').click()");
+  await b.gone("#wf-panel").catch(() => {});
+  const faint = await b.evaluate("document.querySelectorAll('#wf-graph .wf-dim').length");
+  ok((await pane()) === null && faint === 0, "after a step was tapped with a finger and left, no arrow stays faint", `${faint} faint, panel ${await pane()}`);
+  // What is wrong with the text is one press away from the graph.
+  await b.tap("#wf-tab-text");
+  await b.wait("#wf-text");
+  const good = await b.evaluate("document.querySelector('#wf-text').value");
+  await b.type("#wf-text", good.replace(/^start: .*$/m, "start: nowhere"));
+  await b.until("/1 problem/.test(document.querySelector('#view-workflows').innerText)", "the problem counted");
+  await b.tap("#wf-tab-graph");
+  await b.click("#wf-problems");
+  await b.wait("#wf-panel [data-panel=workflow]");
+  ok((await b.text("#wf-panel")).includes("nowhere"), "a press on the number of problems over the graph says what they are", await b.text("#wf-panel"));
+  await press("Discard", "button");
   const ex = await view("ship-a-fix");
   ok(ex.ok && ex.name === "Ship a fix" && ex.workflow.steps.find((s) => s.id === "review")?.agent === "reviewer", "the example becomes a workflow of the name given", JSON.stringify(ex.workflow?.steps?.map((s) => s.id)));
   const agents = (await get("/api/orgs/default/agents")).agents;
