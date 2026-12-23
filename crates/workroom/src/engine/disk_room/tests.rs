@@ -335,8 +335,9 @@ fn what_cut_off_runs_left_goes_at_the_start_also_of_a_task_at_work() {
         5,
         "{said}"
     );
+    // What is in a folder nobody may read goes too, and is not counted.
     assert!(
-        said["detail"]["bytes"].as_u64().unwrap() >= 5 * HELD as u64,
+        said["detail"]["bytes"].as_u64().unwrap() >= 4 * HELD as u64,
         "{said}"
     );
     let aside = || std::fs::read_dir(e.home.join("worktrees")).unwrap().count();
