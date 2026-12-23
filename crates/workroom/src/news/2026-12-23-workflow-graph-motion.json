@@ -3,7 +3,7 @@
   "time": "18:55",
   "kind": "improved",
   "title": "See work move through a workflow",
-  "body": "In a workflow's picture a dot now goes along the arrows as work moves from step to step, and each step says how many items it has. Point at a box, or tap it, to see where its arrows lead. Dragging a box is smooth too, also with a finger.",
+  "body": "In a workflow's picture a dot now goes along the arrows as work moves from step to step, and each step says how many unfinished items are in it. Point at a box, or tap it, to see where its arrows lead. Dragging a box is smooth too, also with a finger.",
   "open": "workflows",
   "moved": []
 }

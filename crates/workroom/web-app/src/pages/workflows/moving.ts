@@ -98,8 +98,8 @@ export function hold(drawing: Drawing): Moving {
 
 /** The drawing once boxes were dragged on. The arrows of the boxes that did not move stay as they are, also where a box
  *  is carried over them. With `lay` false an arrow that should be laid anew waits for the next call; `laid` says which
- *  ones were. */
-export function follow(was: Moving, boxes: Record<string, Box>, lay: boolean): Moving & { laid: string[] } {
+ *  ones were. With `rest` the hand has come to rest: none waits. */
+export function follow(was: Moving, boxes: Record<string, Box>, lay: boolean, rest = false): Moving & { laid: string[] } {
   const all = Object.values(boxes), again = new Set<string>();
   const arrows: Record<string, ArrowOut> = {};
   for (const [id, h] of was.held) {
@@ -110,7 +110,7 @@ export function follow(was: Moving, boxes: Record<string, Box>, lay: boolean): M
     // One laid anew just now is left as it is until its box has gone on a little, also where that is not good: it would
     // go from one way to another and back. So is one between two boxes that touch, for which there is no way.
     const far = Math.max(...[[h.from, from], [h.to, to]].map(([p, q]) => Math.abs(p.l - q.l) + Math.abs(p.t - q.t)));
-    if (lay && (!h.anew || far > REST) && !touch(from, to) && !good(points, laid, all)) again.add(id);
+    if (lay && (rest || !h.anew || far > REST) && !touch(from, to) && !good(points, laid, all)) again.add(id);
   }
   let drawing: Drawing = { ...was.drawing, boxes, arrows };
   if (!again.size) return { drawing, held: was.held, laid: [] };

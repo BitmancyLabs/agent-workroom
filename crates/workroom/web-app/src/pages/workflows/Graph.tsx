@@ -6,11 +6,11 @@ import {
 import { Flag, Lock } from "lucide-react";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { cn } from "@/lib/utils";
-import { CATEGORY_DOT } from "../../lib/workflows";
+import { CATEGORY_DOT, useWorkflowItems } from "../../lib/workflows";
 import { final, type Edge, type Step } from "../../lib/workflowText";
 import { drawArrows, lengthOf, pathOf, wordBox, type ArrowIn, type ArrowOut, type Box, type Drawing } from "./arrows";
 import { Flowing, still } from "./Flowing";
-import { itemsIn, takenNow, type Item } from "../../lib/workflowItems";
+import { itemsIn, takenNow } from "../../lib/workflowItems";
 import { placeMissing, type Positions } from "./layout";
 import { follow, glided, hold, offFrom, type Moving, type Off } from "./moving";
 
@@ -98,6 +98,8 @@ function Words({ words, onPick, onOver }: { words: Said[]; onPick: (from: string
 
 // How long an arrow glides to a new way, and how often at most one is laid anew while a box is dragged.
 const GLIDE = 240, LAY = 100;
+// How long the hand holds a dragged box still before an arrow that was left as it was, though not good, is laid anew.
+const HELD = 200;
 
 /** Where the arrows run and their words stand, as drawn at this moment. All are laid when a box is let go, changes its
  *  size, or the steps change. While a box is dragged its arrows stretch along with it instead (moving.ts); from one way
@@ -108,11 +110,20 @@ function useWays(boxes: Record<string, Box>, arrows: ArrowIn[], dragging: boolea
   const shown = useRef<Record<string, ArrowOut>>({});
   const glides = useRef(new Map<string, { off: Off; from: number }>());
   const laidAt = useRef(0);
+  // Counts the times the hand came to rest during a drag.
+  const [rests, atRest] = useReducer((n: number) => n + 1, 0);
+  const rested = useRef(rests);
+  useEffect(() => {
+    if (!dragging) return;
+    const t = setTimeout(atRest, HELD);
+    return () => clearTimeout(t);
+  }, [boxes, dragging]);
   const target = useMemo(() => {
-    const now = performance.now(), was = moving.current;
+    const now = performance.now(), was = moving.current, rest = rests !== rested.current;
+    rested.current = rests;
     let laid: string[] = [];
     if (dragging && drawing.current && (was ? was.drawing.ends : drawing.current.ends).size === arrows.length && arrows.every((a) => drawing.current.ends.get(a.id) === a)) {
-      const next = follow(was ?? hold(drawing.current), boxes, now - laidAt.current > LAY);
+      const next = follow(was ?? hold(drawing.current), boxes, rest || now - laidAt.current > LAY, rest);
       moving.current = next;
       drawing.current = next.drawing;
       laid = next.laid;
@@ -129,7 +140,7 @@ function useWays(boxes: Record<string, Box>, arrows: ArrowIn[], dragging: boolea
       if (off) glides.current.set(id, { off, from: now }); else glides.current.delete(id);
     }
     return drawing.current.arrows;
-  }, [boxes, arrows, dragging]);
+  }, [boxes, arrows, dragging, rests]);
   // One more drawing for each frame of the screen while an arrow glides.
   const [frame, next] = useReducer((n: number) => n + 1, 0);
   const ways = useMemo(() => {
@@ -220,11 +231,12 @@ function FollowSteps({ ids, box, drawing, selected }: { ids: string; box: RefObj
 }
 
 const NONE: string[] = [];
-export function Graph({ steps, edges, start, positions, agents, selected, readOnly, items, onSelect, onMoved, onConnect, onEdgeClick }: {
-  steps: Step[]; edges: Edge[]; start: string; positions: Positions; agents: Record<string, string>; selected: string | null;
-  readOnly: boolean; items: Item[] | undefined; onSelect: (id: string | null) => void; onMoved: (p: Positions) => void;
+export function Graph({ org, id, steps, edges, start, positions, agents, selected, readOnly, onSelect, onMoved, onConnect, onEdgeClick }: {
+  org: string; id: string; steps: Step[]; edges: Edge[]; start: string; positions: Positions; agents: Record<string, string>; selected: string | null;
+  readOnly: boolean; onSelect: (id: string | null) => void; onMoved: (p: Positions) => void;
   onConnect: (from: string, to: string) => void; onEdgeClick: (from: string) => void;
 }) {
+  const asked = useWorkflowItems(org, id), items = asked.data?.items;
   const [nodes, setNodes] = useState<StepNode[]>([]);
   const placed = useMemo(() => placeMissing(steps, edges, start, positions), [steps, edges, start, positions]);
   // The items in each step, the same until one of the numbers changes.
@@ -331,7 +343,7 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
     >
       <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
       <Controls showInteractive={false} position="bottom-left" />
-      <Flowing items={items} arrows={arrows} lit={dragging ? NONE : lit} paths={paths} />
+      <Flowing items={items} fresh={asked.isFetchedAfterMount} arrows={arrows} lit={dragging ? NONE : lit} paths={paths} />
       <Words words={words} onPick={onEdgeClick} onOver={pointAt} />
       <FollowSteps ids={steps.map((s) => s.id).join(" ")} box={box} drawing={drawing} selected={selected} />
     </ReactFlow>

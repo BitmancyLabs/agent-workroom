@@ -120,13 +120,18 @@ try {
   check("an arrow that stretching would run through a box or turn back is laid anew, not at every move, and is drawn well then", () => {
     const boxes = { a: boxAt(0, 0), b: boxAt(0, 300), wall: boxAt(400, 300) };
     const arrows = named([["a", "go", "b"], ["b", "back", "a"], ["b", "wait", "wall"]]);
-    let m = hold(drawArrows(boxes, arrows)), laid = 0;
+    let m = hold(drawArrows(boxes, arrows)), laid = 0, resting = 0;
     // Carried up over the first box and on above it.
     for (let k = 1; k <= 120; k++) {
       const now = { ...boxes, b: boxAt(k * 2.2, 300 - k * 5) };
       m = follow(m, now, true);
       laid += m.laid.length;
+      // One laid just now is left as it is for a little way, also where that is not good; not once the hand comes to rest.
+      const rests = follow(m, now, true, true);
+      if (rests.laid.length) resting++;
+      assert.deepEqual(follow(rests, now, true, true).laid, [], "laid once at a rest, not again and again");
     }
+    assert.ok(resting > 0, "somewhere on the way a rest was needed");
     assert.ok(laid >= 2 && laid <= 9, `${laid} laid anew in 120 moves`);
     assert.deepEqual(faults(m.drawing.boxes, arrows, m.drawing.arrows).filter((f) => !f.includes("word")), []);
     // Asked to wait, it waits, and is laid at the next call that may.
@@ -168,6 +173,8 @@ try {
     assert.deepEqual(wentSince(items, arrows, first.seen).went, []);
     const next = [item(1, "check", true, go("build", "check", "done", 5), go("check", "build", "failed", 8), go("build", "check", "done", 9)), item(4, "check", true, go("build", "check", "done", 10))];
     assert.deepEqual(wentSince(next, arrows, first.seen).went, [{ id: "1-9", arrows: ["failed", "done"] }, { id: "4-10", arrows: ["done"] }], "two quick moves one after the other, and an item made meanwhile");
+    const without = wentSince(items.slice(1), arrows, first.seen);
+    assert.deepEqual(wentSince(items, arrows, without.seen).went, [], "an item that was away and is there again goes none of its old ways once more");
   });
   check("boxes as close together as earlier versions placed them: each arrow is still apart, and each word can be read", () => {
     const at = (col, row, h) => boxAt(col * 236, row * 120, h);

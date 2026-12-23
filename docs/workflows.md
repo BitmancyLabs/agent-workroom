@@ -28,8 +28,9 @@ orgs/
 and its step, moving a task by hand, the board, and the running of a workflow: its triggers and actions are
 carried out ([How a workflow runs](#how-a-workflow-runs)), and schedules, which make an item at a time
 ([Schedules](#schedules)). On the page, the Workflows view lists an organization's workflows and opens each as a
-graph whose boxes you place and as its text, with a panel per step for its name, kind, agent, outcomes and prompt
-file, how many items each step has now, the items going along its arrows as they move on, and two switches for the actions that make its agent work (`start_agent` when an item comes in, `use_outcome`
+graph whose boxes you place, which says how many unfinished items are in each step and shows them going along the
+arrows as they move on, and as its text, with a panel per step for its name, kind, agent, outcomes and prompt
+file, and two switches for the actions that make its agent work (`start_agent` when an item comes in, `use_outcome`
 when its turn ends: an agent or a prompt given in the panel to a step with no `on` turns both on, and either can be
 turned off; any other list is changed in the text); the Board view shows a project's items in the columns of its
 workflow; an item's page shows its step, why it waits, and its outcomes; and the Schedules and webhooks view lists

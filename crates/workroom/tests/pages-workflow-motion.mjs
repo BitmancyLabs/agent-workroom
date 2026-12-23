@@ -122,7 +122,7 @@ try {
   // An item goes its way while the graph is looked at.
   const make = async (title, org) => (await post("/api/tasks", { project_id: pid, title, prompt: "say hi", workflow: "relay", ...(org ? { org } : {}) })).id;
   const item = await make("Write the letter");
-  await make("Another letter");
+  const other = await make("Another letter");
   await b.goto(`${w.url}#workflows`);
   await b.reload();
   await open();
@@ -132,7 +132,7 @@ try {
   ok((await here("todo")) === "2 items here" && (await here("write")) === "", "a step says how many items are in it", `${await here("todo")} / ${await here("write")}`);
   ok((await dots()).length === 0, "a workflow in which nothing is worked on keeps still", JSON.stringify(await dots()));
   // Every dot that shows an item, as it comes.
-  await b.evaluate(`(() => { window.went = []; new MutationObserver((l) => { for (const m of l) for (const n of m.addedNodes) if (n.classList?.contains("wf-dot-item")) window.went.push(n.style.offsetPath); }).observe(document.querySelector("#wf-graph"), { childList: true, subtree: true }); })()`);
+  await b.evaluate(`(() => { window.went = []; new MutationObserver((l) => { for (const m of l) for (const n of m.addedNodes) if (n.classList?.contains("wf-dot-item")) window.went.push(n.style.offsetPath); }).observe(document.body, { childList: true, subtree: true }); })()`);
   const wayOf = (id) => b.evaluate(`document.querySelector('#wf-graph .react-flow__edge[data-id^="${id}"] .react-flow__edge-path').getAttribute("d").replace(/[ ,]/g, "")`);
   const went = async () => (await b.evaluate("window.went")).map((p) => p.replace(/^path\("|"\)$|[ ,]/g, ""));
   await post(`/api/tasks/${item}/outcome`, { word: "start" });
@@ -159,9 +159,9 @@ try {
   ok(led.length === 3 && led.every((d) => !d.item && /^(look-|write-outcome-ok)/.test(d.on ?? "")), "pointing at a box sends a dot along each arrow of it, the way it leads", JSON.stringify(led));
 
   // Another organization's items on a workflow of the same name are none of this one's.
-  const other = (await post("/api/orgs", { name: "Elsewhere" })).org?.id ?? "elsewhere";
-  await post(`/api/orgs/${other}/workflows`, { text: text("relay") });
-  const theirs = await get(`/api/orgs/${other}/workflows/relay/items`), ours = await get("/api/orgs/default/workflows/relay/items");
+  const org = (await post("/api/orgs", { name: "Elsewhere" })).org?.id ?? "elsewhere";
+  await post(`/api/orgs/${org}/workflows`, { text: text("relay") });
+  const theirs = await get(`/api/orgs/${org}/workflows/relay/items`), ours = await get("/api/orgs/default/workflows/relay/items");
   ok(theirs.items.length === 0 && ours.items.length === 2 && ours.items.find((i) => i.id === item).moves.map((m) => m.word).join() === "start,ok",
     "an organization is told of its own items only, with the last moves of each", JSON.stringify([theirs, ours]));
 
@@ -176,6 +176,33 @@ try {
   await b.until(`(document.querySelector('[data-step="write"] .wf-here')?.title ?? "").includes("worked on")`, "the item in its step", 5000).catch(() => {});
   ok((await b.evaluate("window.went.length")) === 0 && (await dots()).length === 0 && (await b.evaluate("document.querySelectorAll('#wf-graph .wf-taken').length")) === 1,
     "and where an item is worked on is said by its step and its arrow, standing still", JSON.stringify([await b.evaluate("window.went.length"), await dots()]));
+  await sleep(300);
+  await watch("todo");
+  await b.drag(node("todo"), { dx: 120, dy: 420 }, 40);
+  const plain = await watched(), aside = plain.filter((f) => Object.values(f.ways).some(leans)).length;
+  ok(beside(plain).moved >= 15 && aside === 0, "and an arrow of a dragged box is at its new way at once, with no glide", JSON.stringify({ ...beside(plain), aside }));
+  await post("/api/orgs/default/workflows/relay/layout", { positions: places });
   await b.media();
+
+  // Away from the graph for a while: what went on meanwhile is not played when the person is back, and what comes then is.
+  await waitFor(async () => (await get(`/api/tasks/${item}`)).task.step === "look", "the step's command to end once more", 30000);
+  await b.goto(`${w.url}#board`);
+  await b.until("!document.querySelector('#wf-graph')", "another page");
+  await post(`/api/tasks/${other}/outcome`, { word: "drop" });
+  await b.evaluate("window.went = []");
+  await open();
+  await b.until(`!document.querySelector('[data-step="todo"] .wf-here')`, "the item gone from its step", 5000).catch(() => {});
+  await sleep(500);
+  ok((await went()).length === 0 && (await here("todo")) === "" && (await here("look")) === "1 item here", "back at the graph, the items are where they are now and their earlier ways are not played",
+    JSON.stringify([await went(), await here("todo"), await here("look")]));
+  await post(`/api/tasks/${item}/outcome`, { word: "fine" });
+  await b.until("window.went.length > 0", "the item on its way to the end", 5000).catch(() => {});
+  ok((await went()).join() === (await wayOf("look-outcome-fine")) && (await here("finished")) === "", "an item's way into a last step is shown, and a last step counts none", JSON.stringify([await went(), await here("finished")]));
+  // Asked for less motion while it is on its way: it goes, and does not come back when the person changes their mind.
+  await b.media([{ name: "prefers-reduced-motion", value: "reduce" }]);
+  await sleep(200);
+  await b.media();
+  await sleep(100);
+  ok((await dots()).every((d) => !d.item), "a dot on its way ends when less motion is asked for", JSON.stringify(await dots()));
 } catch (e) { await w.done(e); }
 await w.done();

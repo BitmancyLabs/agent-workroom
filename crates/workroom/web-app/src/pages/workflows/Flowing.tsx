@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { EdgeLabelRenderer } from "@xyflow/react";
-import { takenNow, wentSince, type Arrow, type Item } from "../../lib/workflowItems";
+import { takenNow, wentSince, type Arrow, type Item, type Seen } from "../../lib/workflowItems";
 
 export const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -19,18 +19,25 @@ function Dot({ d, long, once, onEnd }: { d: string; long: number; once?: boolean
 
 /** Work going along the arrows: a dot for each item as it moves from step to step; on the arrow by which an item that
  *  is being worked on came, for as long as it is; and on the arrows of the box or arrow a person points at or has picked
- *  (`lit`), to show which way they lead. Nothing moves for a person who asked their device for less motion. */
-export function Flowing({ items, arrows, lit, paths }: { items: Item[] | undefined; arrows: Arrow[]; lit: string[]; paths: Record<string, { d: string; long: number }> }) {
+ *  (`lit`), to show which way they lead. `fresh`: the items were asked for since the graph was opened. The ones kept from an
+ *  earlier visit are not what moves are counted from, or all that went on meanwhile would be shown now. Nothing moves for a person who asked their device for less motion. */
+export function Flowing({ items, fresh, arrows, lit, paths }: { items: Item[] | undefined; fresh: boolean; arrows: Arrow[]; lit: string[]; paths: Record<string, { d: string; long: number }> }) {
   const [went, setWent] = useState<{ id: string; arrows: string[] }[]>([]);
-  const seen = useRef<Map<number, number> | null>(null);
+  const seen = useRef<Seen | null>(null);
   const known = useRef(arrows);
   known.current = arrows;
   useEffect(() => {
-    if (!items) return;
+    if (!items || !fresh) return;
     const next = wentSince(items, known.current, seen.current);
     seen.current = next.seen;
     if (next.went.length && !still() && document.visibilityState === "visible") setWent((was) => [...was, ...next.went].slice(-MOST));
-  }, [items]);
+  }, [items, fresh]);
+  // Asked for less motion while one is on its way: it is hidden, and would never come to its end.
+  useEffect(() => {
+    const asked = window.matchMedia("(prefers-reduced-motion: reduce)"), clear = () => { if (asked.matches) setWent([]); };
+    asked.addEventListener("change", clear);
+    return () => asked.removeEventListener("change", clear);
+  }, []);
   // Not where an item is still shown on its way: there its own dot goes first.
   const on = [...new Set([...lit, ...takenNow(items ?? [], arrows)])].filter((id) => !went.some((w) => w.arrows.includes(id)));
   // One arrow of an item's way done: the next, or the item is there.
