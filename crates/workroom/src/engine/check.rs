@@ -1281,6 +1281,7 @@ impl Engine {
                 }
             },
         );
+        self.check_line.held_memory(memory.most());
         drop(memory);
         if let Some(unit) = run.unit() {
             kill_unit(unit);
