@@ -551,7 +551,7 @@ impl Engine {
             let started = if principal.is_empty() {
                 start()
             } else {
-                actions::with_principal(&principal, start)
+                acting::with_principal(&principal, start)
             };
             match started {
                 // It waits in line for room, which the task says, and goes on from there.

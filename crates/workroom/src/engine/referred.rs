@@ -12,7 +12,7 @@
 //! number, and the server builds the summary again as the message is taken, whatever text the page sent with it: the
 //! agent is given what Workroom built from the task, and the record says the person referred to it (`task.referred`).
 
-use super::workflows::step_of;
+use super::task_facts::step_of;
 use super::*;
 use crate::workflows::{ACCESS_READ, BUILTIN};
 

@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use super::settings_page::{unusable, SAVING_SETTINGS};
+use super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::settings::{self, McpText, Settings, MCP_KEYS};
 
