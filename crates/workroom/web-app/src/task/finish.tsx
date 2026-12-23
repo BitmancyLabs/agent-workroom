@@ -13,6 +13,11 @@ import { doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, line
 import { StatePill } from "./pills";
 import { keepChoice, letAgentCombine, useChooseVersions, type Pick, type Versions } from "./versions";
 
+// The project's own commands that run once the work is in, for the task and once for all that are finished together.
+const commandsAfter = (diff: any, folder: string) =>
+  (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in ${folder}, outside the sandbox: ${diff.after_finish}` : "")
+  + (diff?.after_group ? `${diff.after_finish ? ". And once" : " Then, once"} for all that is finished together, it runs there: ${diff.after_group}` : "");
+
 // What the confirm says a Finish does, from the task's diff: the branch at the commit read, into the base branch.
 export function finishAsk(diff: any, base: string): { title: string; body: string; yes: string } {
   const files = diff?.files?.length ?? 0;
@@ -21,7 +26,7 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
     return {
       title: "Keep this task's work?",
       body: `The agent's work as you read it goes into your folder: ${plural(files, "file")} changed. Files you changed meanwhile stay as you left them.`
-        + (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in your folder, outside the sandbox: ${diff.after_finish}` : ""),
+        + commandsAfter(diff, "your folder"),
       yes: "Keep the work",
     };
   }
@@ -34,7 +39,7 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
       + (diff?.uncommitted ? ` ${plural(diff.uncommitted, "file")} in its work copy ${diff.uncommitted === 1 ? "is" : "are"} not committed and ${diff.uncommitted === 1 ? "is" : "are"} not part of this: `
         + "send a follow-up first (the end of the agent's turn commits them), or they stay behind in the work copy." : "")
       // The project's own command after Finish runs once the work is in: named here, before anything happens.
-      + (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in the project folder, outside the sandbox: ${diff.after_finish}` : ""),
+      + commandsAfter(diff, "the project folder"),
     yes: `Add to ${base}`,
   };
 }

@@ -13,6 +13,6 @@ export const PROJECT_PARTS: [id: string, name: string, what: string, more: strin
   ["check", "Check after each turn", "A command run on the work after each turn", "tests test ci fix"],
   ["made", "Files a command writes", "Written again by Workroom itself when two tasks both changed them", "made generated built build lock file conflict clash combine merge"],
   ["shares", "Shared folders", "Folders every task of this project may read", "share read-only"],
-  ["after", "After Finish", "A command run once a task is finished", "deploy build"],
+  ["after", "After Finish", "Commands run once a task is finished, or once for several", "deploy build publish group line"],
   ["pause", "Pause or archive", "Stop new work, or put the project away", "delete remove hide"],
 ];

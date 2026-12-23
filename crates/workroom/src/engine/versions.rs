@@ -462,12 +462,7 @@ impl Engine {
         }
         let yours = if kept::is_kept(&m.project) {
             // A command for after Finish may write into the folder too.
-            c.message.starts_with(kept::YOUR_OWN)
-                && m.project["after_finish"]
-                    .as_str()
-                    .unwrap_or("")
-                    .trim()
-                    .is_empty()
+            c.message.starts_with(kept::YOUR_OWN) && after_finish::commands(&m.project).is_empty()
         } else {
             !c.joined
                 && !c.message.contains("(Workroom)")

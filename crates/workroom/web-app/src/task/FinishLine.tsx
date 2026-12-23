@@ -8,7 +8,7 @@ import { PlaceInLine } from "./PlaceInLine";
 import { letAgentCombine } from "./versions";
 
 export function FinishLine({ id, place, onFinish, onDone }: { id: number; place: FinishPlace; onFinish?: () => void; onDone?: () => void }) {
-  const say = (what: "first" | "out" | "take-back", done: string) =>
+  const say = (what: "first" | "out" | "take-back" | "go-on" | "run-again", done: string) =>
     void act(() => api("POST", `/api/tasks/${id}/finish-line/${what}`, {}), done).then(() => onDone?.());
   if (place.state === "going") return <PlaceInLine words={place.words} why={place.why} />;
   if (place.state === "left") {
@@ -26,6 +26,10 @@ export function FinishLine({ id, place, onFinish, onDone }: { id: number; place:
       onOut={() => say("out", "Taken out of the line: its work does not go in by itself.")}>
       {place.cut ? <Button size="sm" variant="outline" data-line="take-back" title="What is in the folder now is first copied beside each file"
         onClick={() => say("take-back", "Taken back. The line goes on.")}>Take the half-done change back</Button> : null}
+      {place.waits_for === "ended" && place.ahead === 0 ? <Button size="sm" variant="outline" data-line="run-again" title="Runs the command after Finish that the line waits for once more"
+        onClick={() => say("run-again", "It runs again. The line goes on when it has ended well.")}>Run it again</Button> : null}
+      {place.waits_for && place.ahead === 0 ? <Button size="sm" variant="outline" data-line="go-on" title="The next one goes in without waiting for the command after Finish"
+        onClick={() => say("go-on", "The line goes on.")}>{place.waits_for === "runs" ? "Go on without waiting" : "Go on anyway"}</Button> : null}
     </PlaceInLine>
   );
 }

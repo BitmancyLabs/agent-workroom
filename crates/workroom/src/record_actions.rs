@@ -133,6 +133,18 @@ pub const ACTIONS: &[Action] = &[
         "set the command for after Finish to {command}",
     ),
     a(
+        "project.after_group",
+        "set the command for all that was finished together to {command}",
+    ),
+    a(
+        "project.after_group_start",
+        "started the command for all that was finished together: {command}",
+    ),
+    a(
+        "project.after_group_end",
+        "the command for all that was finished together ended: {result}",
+    ),
+    a(
         "project.task_setup",
         "set the setup run before an agent starts to {command}",
     ),
@@ -269,6 +281,10 @@ pub const ACTIONS: &[Action] = &[
     a(
         "finish.line.left",
         "sent the finished work back out of the line: {why}",
+    ),
+    a(
+        "finish.line.go_on",
+        "let the line of finished work go on without waiting for the command after Finish",
     ),
     a("finish.line.still", "the line of finished work stands still: {why}"),
     a(

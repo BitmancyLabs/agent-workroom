@@ -694,12 +694,13 @@ impl Engine {
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .ok();
-        let after_finish = project
-            .as_ref()
-            .and_then(|p| p["after_finish"].as_str().map(str::to_string))
-            .unwrap_or_default();
+        let command = |name: &str| {
+            let set = project.as_ref().and_then(|p| p[name].as_str());
+            set.unwrap_or("").to_string()
+        };
         Ok(json!({
-            "after_finish": after_finish,
+            "after_finish": command("after_finish"),
+            "after_group": command("after_group"),
             // A plain folder whose history Workroom keeps: the page speaks of keeping the work, not of git.
             "kept": project.as_ref().is_some_and(kept::is_kept),
             "base": base,

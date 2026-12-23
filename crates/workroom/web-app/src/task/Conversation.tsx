@@ -243,7 +243,7 @@ function AfterAgain({ b }: { b: Block & { t: "afterAgain" } }) {
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
-    await act(() => api("POST", `/api/tasks/${b.task}/after-finish`, {}));
+    await act(() => api("POST", `/api/tasks/${b.task}/after-finish`, b.group ? { group: true } : {}));
     setBusy(false);
   };
   return <div className="event warn after-again" data-kind="note">
@@ -262,7 +262,7 @@ function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
   const [asked, setAsked] = useState(false);
   const go = async () => {
     setBusy(true);
-    await act(() => api("POST", `/api/tasks/${b.task}/after-finish`, {}));
+    await act(() => api("POST", `/api/tasks/${b.task}/after-finish`, b.group ? { group: true } : {}));
     setBusy(false);
   };
   // The step after Finish runs outside the agent's sandbox, so nothing of it reaches the agent by itself: the button

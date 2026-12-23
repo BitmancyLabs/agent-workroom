@@ -37,6 +37,9 @@ use serde_json::{json, Map, Value};
 /// commit just before the work goes in (`tip`), why the line stands `still` for it (of one that is `going`: what of its
 /// finish is still to be done, its work being in), whether it could not be read if it is in (`unread`), and `why` it left
 /// and what `kind` of reason that is.
+/// `finish_command` holds the run of a command after Finish that a project waits for before more goes in
+/// (`engine::finish_command`): the `kind` (`task`, `group`), the `tasks` it is for, its folder (`run`), and its `state`:
+/// `runs`, or how it ended where that was not well.
 /// `finish_half` holds what a finish that was cut half way left staged in a project, until it is gone from there: whose
 /// it was (`task_id`, the commit `seen`, counted from `was`), the project's commit then (`tip`), and the `files` in which
 /// it cannot be told from an edit of the person's (empty while that was not looked at). It is the project's, whatever
@@ -155,6 +158,8 @@ CREATE TABLE IF NOT EXISTS finish_line (task_id INTEGER PRIMARY KEY, project_id 
   choices TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL DEFAULT 0, tip TEXT NOT NULL DEFAULT '',
   still TEXT NOT NULL DEFAULT '', unread INTEGER NOT NULL DEFAULT 0, why TEXT NOT NULL DEFAULT '',
   kind TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS finish_command (project_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, tasks TEXT NOT NULL,
+  run TEXT NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS finish_half (project_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, seen TEXT NOT NULL,
   was TEXT NOT NULL, tip TEXT NOT NULL, files TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS agent_offers (agent TEXT NOT NULL, program TEXT NOT NULL, args TEXT NOT NULL,
@@ -445,6 +450,12 @@ fn missing_columns(tx: &Connection) -> Result<(), String> {
         // a command of the person's that Workroom runs in the project folder, outside the sandbox, after a task of the
         // project is finished (merged); empty is none
         ("projects", "after_finish"),
+        // whether the next task's work waits for that command's end: empty is yes, `no` is not (`engine/after_finish.rs`)
+        ("projects", "after_finish_waits"),
+        // a second such command, run once for all the tasks that were finished together; empty is none. And how many
+        // minutes the first of them waits for the others at most; empty is the default (`engine/finish_command.rs`)
+        ("projects", "after_group"),
+        ("projects", "after_group_wait"),
         // a command of the person's that Workroom runs on a task's work copy, in a sandbox of its own, before the agent
         // starts in a new sandbox (an install of the project's packages); empty is none (`engine/setup.rs`)
         ("projects", "task_setup"),
@@ -588,6 +599,8 @@ fn missing_columns(tx: &Connection) -> Result<(), String> {
         // 1 once a task that waits in line has said what holds it, after a long wait for memory: it says so once
         // (`engine::turn_line`)
         ("turn_line", "still_told", "INTEGER NOT NULL DEFAULT 0"),
+        // when a finished task's work went into its project; 0 while it has not (`engine/finish_command.rs`)
+        ("finish_line", "went", "INTEGER NOT NULL DEFAULT 0"),
         // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
         // the project's coordinator: 1 while it is on; its conversation (a quick chat whose `lead_of` is the

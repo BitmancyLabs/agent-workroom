@@ -51,8 +51,9 @@ export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
 // A finished task's place in the line of finished work (the server's finish_line.rs), which says in what order work goes
 // into the project: it waits, goes in now, or left without going in (`kind`: why). `still`: the line stands still for
 // something only the person can put right; `cut`: what a restart left half done in their folder is theirs to judge;
-// `order`: the lower goes in first.
-export type FinishPlace = { state: "waits" | "going" | "left"; ahead: number; order: number; words: string; why: string; still: boolean; cut: boolean; kind: string };
+// `order`: the lower goes in first; `waits_for`: a command after Finish that the line waits for, which runs or has ended
+// and not well.
+export type FinishPlace = { state: "waits" | "going" | "left"; ahead: number; order: number; words: string; why: string; still: boolean; cut: boolean; kind: string; waits_for: "runs" | "ended" | null };
 export const finishPlace = (t: any): FinishPlace | null => t?.finish_line ?? null;
 /** Finished, and it goes in by itself: nothing to finish again meanwhile. */
 export const finishWaits = (t: any) => ["waits", "going"].includes(finishPlace(t)?.state ?? "");

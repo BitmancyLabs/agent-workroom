@@ -68,6 +68,7 @@ mod check_line;
 mod composer;
 mod copilot_login;
 mod examples;
+mod finish_command;
 mod finish_line;
 mod gate;
 mod git_view;

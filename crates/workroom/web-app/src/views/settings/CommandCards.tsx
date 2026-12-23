@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
-import { CardFoot, CommandRow, useCardSave } from "./cards";
+import { Switch } from "@/components/ui/switch";
+import { CardFoot, CardRow, CommandRow, useCardSave } from "./cards";
 
 // A card for one shell command of a project's: what it is for, its box and its Save (Enter in the box saves too).
 // `id` begins the ids of its parts, `field` is the project's field that holds the command, and `path` is where under
@@ -34,12 +35,39 @@ export function ProjectSetup({ p }: { p: any }) {
     savedWords="Saved: it runs before the agent starts in a new sandbox, from the next turn." emptiedWords="Saved: no setup." />;
 }
 
-// A command of the person's that Workroom runs once a task of this project is finished (merged): in the project folder,
-// on this machine, outside the sandbox, such as a build and a restart of what the project runs. Empty: none.
+// The commands of the person's that Workroom runs once a task of this project is finished (merged): in the project
+// folder, on this machine, outside the sandbox, such as a build and a restart of what the project runs. One for each
+// task, and one for all that were finished together. Empty: none.
+const GROUP_WAITS = "20"; // minutes, as GROUP_WAITS in the server's finish_command.rs
 export function ProjectAfterFinish({ p }: { p: any }) {
-  return <CommandCard p={p} id="ps-after" section="after-finish" field="after_finish" path="after-finish" title="After Finish"
-    about={<>Once you finish a task and its work is in {p.base_branch || "the base branch"}, Workroom runs this in the project folder, on this machine and outside the sandbox, as you would in a terminal: a build, a restart of what the project runs, a deploy. It runs the work you just read and finished. The task's conversation says how it ended; it keeps going if it restarts Workroom itself.</>}
-    label="Command after Finish" help="One shell command, run by bash, or by sh where the machine has no bash. It is given WORKROOM_TASK, WORKROOM_BRANCH, WORKROOM_BASE, WORKROOM_MERGE_COMMIT and WORKROOM_PROJECT. Empty: nothing runs."
-    placeholder="e.g. make deploy (none)" button="Save"
-    savedWords="Saved: Workroom runs it after each Finish of this project's tasks." emptiedWords="Saved: nothing runs after Finish." />;
+  const was = { command: p.after_finish ?? "", waits: p.after_finish_waits !== "no", group: p.after_group ?? "", minutes: p.after_group_wait || GROUP_WAITS };
+  const [command, setCommand] = useState<string>(was.command);
+  const [waits, setWaits] = useState<boolean>(was.waits);
+  const [group, setGroup] = useState<string>(was.group);
+  const [minutes, setMinutes] = useState<string>(was.minutes);
+  const { why, edited, save } = useCardSave(`/api/projects/${p.id}/after-finish`);
+  const same = command.trim() === was.command && waits === was.waits && group.trim() === was.group && minutes.trim() === was.minutes;
+  const onSave = () => void save({ command, next_waits: waits, group, group_minutes: Number(minutes.trim() || GROUP_WAITS) }, {
+    said: command.trim() && group.trim() ? "Saved: Workroom runs the one after each Finish of this project's tasks, and the other once for all that were finished together."
+      : command.trim() ? "Saved: Workroom runs it after each Finish of this project's tasks."
+      : group.trim() ? "Saved: Workroom runs it once for all of this project's tasks that were finished together." : "Saved: nothing runs after Finish.",
+  });
+  return (
+    <section className="settings-sec" data-section="after-finish" id="ps-after"><h3 className="text-balance">After Finish</h3>
+      <p className="dim small">Once you finish a task and its work is in {p.base_branch || "the base branch"}, Workroom runs these in the project folder, on this machine and outside the sandbox, as you would in a terminal: a copy to a shared drive, a build, a restart of what the project runs. They run on the work you just read and finished. The task's conversation says how each ended; it keeps going if it restarts Workroom itself.</p>
+      <CommandRow name="after_finish" id="ps-after-command" label="After each task"
+        help="One shell command, run by bash, or by sh where the machine has no bash. It is given WORKROOM_TASK, WORKROOM_BRANCH, WORKROOM_BASE, WORKROOM_MERGE_COMMIT and WORKROOM_PROJECT. Empty: nothing runs."
+        value={command} placeholder="e.g. make deploy (none)" same={same} onChange={(v) => { setCommand(v); edited(); }} onSave={onSave} />
+      <CardRow name="after_finish_waits" label="The next task waits for it" htmlFor="ps-after-waits" help="On: the next finished task goes in only when this command has ended well, so it never sends out another task's work. If it does not end well, the line waits for you. Off: the next one goes in at once, for a command that takes long and does not mind.">
+        <Switch id="ps-after-waits" checked={waits} onCheckedChange={(on) => { setWaits(on); edited(); }} aria-label="The next finished task waits for the command" />
+      </CardRow>
+      <CommandRow name="after_group" id="ps-after-group" label="Once for several"
+        help="Runs once when no finished task waits to go in any more, for all that went in since it ran last: one update instead of one for each. Finished tasks wait while it runs. It is given WORKROOM_TASKS and WORKROOM_TITLES in place of the task and its branch. Empty: nothing runs."
+        value={group} placeholder="e.g. make publish (none)" same={same} onChange={(v) => { setGroup(v); edited(); }} onSave={onSave} />
+      <CardRow name="after_group_wait" label="Minutes to wait for more" htmlFor="ps-after-group-wait" help="The longest the first finished task waits for the others before that command runs, while more stand in line.">
+        <input id="ps-after-group-wait" type="text" inputMode="numeric" value={minutes} autoComplete="off" onChange={(e) => { setMinutes(e.target.value); edited(); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) onSave(); }} />
+      </CardRow>
+      <CardFoot id="ps-after-save" words="Save" same={same} why={why} onSave={onSave} />
+    </section>
+  );
 }

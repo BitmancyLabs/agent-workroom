@@ -668,12 +668,7 @@ impl Engine {
         }
         self.finish_cut_here("recorded");
         // Workroom's own source with no command for after Finish: the person is told how to run the new version.
-        let after = project["after_finish"]
-            .as_str()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let own_source = if after.is_empty() {
+        let own_source = if self::after_finish::commands(project).is_empty() {
             std::env::current_exe()
                 .ok()
                 .and_then(|exe| own_source_words(&exe, folder))

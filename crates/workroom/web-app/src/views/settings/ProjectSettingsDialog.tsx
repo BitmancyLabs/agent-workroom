@@ -112,7 +112,7 @@ export function ProjectSettingsDialog() {
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
         </section>
-        {project ? <div hidden={!parts.after}><ProjectAfterFinish key={`${project.id}\n${project.after_finish ?? ""}`} p={project} /></div> : null}
+        {project ? <div hidden={!parts.after}><ProjectAfterFinish key={[project.id, project.after_finish, project.after_finish_waits, project.after_group, project.after_group_wait].join("\n")} p={project} /></div> : null}
         <div hidden={!parts.intake}><ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} /></div>
         {project ? <div hidden={!parts.pause}><ProjectPauseArchive key={`pa${project.id}`} p={project} /></div> : null}
         <div hidden={!parts.allowed}><ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} /></div>

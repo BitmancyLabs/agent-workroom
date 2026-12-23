@@ -55,11 +55,11 @@ export type Block =
   | { t: "setAside"; key: string; text: string; task: number; ts: number; items: { id: string; shown: string; size: string; gone: boolean }[] }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
   // after it started).
-  | { t: "afterAgain"; key: string; text: string; task: number; done: boolean }
+  | { t: "afterAgain"; key: string; text: string; task: number; group: boolean; done: boolean }
   // How the project's own step after Finish ended, in plain words: what it did (a pull request it opened), why it
   // stopped, what to do, and where it is set. What it printed folds below. One that did not end well offers to run it
   // again (until a run after it started).
-  | { t: "afterEnd"; key: string; ts?: number; summary: string; output: string; hint: string; pulls: string[]; project: number; task: number; ok: boolean; unsure: boolean; done: boolean;
+  | { t: "afterEnd"; key: string; ts?: number; summary: string; output: string; hint: string; pulls: string[]; project: number; task: number; group: boolean; ok: boolean; unsure: boolean; done: boolean;
       // A failed check in CI of the same work that ended soon after: shown in this block, not as one of its own.
       check?: Block & { t: "check" }; asked?: boolean };
 
@@ -251,8 +251,8 @@ class Building {
     return b?.t === "afterEnd" ? b.check : b;
   }
   /** What these blocks offer or ask is over: their buttons go. */
-  over(...kinds: ("behind" | "askVersions" | "tooBig" | "afterAgain" | "afterEnd")[]) {
-    for (const b of this.blocks) if ("done" in b && kinds.includes(b.t)) b.done = true;
+  over(...kinds: ("behind" | "askVersions" | "tooBig")[]) {
+    for (const b of this.blocks) if ("done" in b && (kinds as string[]).includes(b.t)) b.done = true;
   }
 
   // ---- the agent's steps
@@ -525,12 +525,14 @@ function showTriedCheck(c: Building, e: Ev, d: any) {
 // The project's command after Finish: its start and how it ended are each a line of their own, never folded. One that
 // failed offers to run it again; a later start offers it no more.
 function showAfterFinish(c: Building, e: Ev, d: any) {
-  const state = d.after_finish, task = c.where?.task;
-  if (state === "started") c.over("afterAgain", "afterEnd");
+  // `group`: the project's command for all that was finished together, beside the one for this task alone. A new run of
+  // the one says nothing of the other.
+  const state = d.after_finish, task = c.where?.task, group = Array.isArray(d.group);
+  if (state === "started") for (const b of c.blocks) if ((b.t === "afterAgain" || b.t === "afterEnd") && b.group === group) b.done = true;
   if (task && state !== "started" && typeof d.summary === "string") {
     c.alone({ t: "afterEnd", key: `e${e.id}`, ts: e.ts, summary: d.summary, output: String(d.output ?? ""), hint: String(d.hint ?? ""),
-      pulls: wordsIn(d.pulls), project: Number(d.project ?? c.where!.project ?? 0), task, ok: state === "done", unsure: state === "unsure", done: false });
-  } else if (task && (state === "failed" || state === "unknown")) c.alone({ t: "afterAgain", key: `e${e.id}`, text: d.text ?? "", task, done: false });
+      pulls: wordsIn(d.pulls), project: Number(d.project ?? c.where!.project ?? 0), task, group, ok: state === "done", unsure: state === "unsure", done: false });
+  } else if (task && (state === "failed" || state === "unknown")) c.alone({ t: "afterAgain", key: `e${e.id}`, text: d.text ?? "", task, group, done: false });
   else c.line(e, d.text ?? "", d.warn ? { cls: "warn" } : {});
 }
 

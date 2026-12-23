@@ -68,7 +68,7 @@ pub(super) struct Line {
 }
 
 /// A project whose line moves: nothing else goes in until it is dropped.
-struct Moving {
+pub(super) struct Moving {
     engine: Arc<Engine>,
     project_id: i64,
     /// Given back already: the project may be another's by now.
@@ -186,7 +186,7 @@ fn note_now(of: &Mutex<HashMap<i64, (i64, Instant)>>, row: &Value) {
 impl Engine {
     // ------------------------------------------------------------------ the rows
 
-    fn finish_rows(&self, project_id: i64) -> Vec<Value> {
+    pub(super) fn finish_rows(&self, project_id: i64) -> Vec<Value> {
         self.db(|c| {
             db::rows(
                 c,
@@ -233,6 +233,17 @@ impl Engine {
         .is_ok_and(|n| n > 0)
     }
 
+    /// The task's work is in, since now.
+    fn finish_is_in(&self, task_id: i64, from: &str) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET state = 'in', went = ?1 WHERE task_id = ?2 AND state = ?3",
+                params![now(), task_id, from],
+            )
+        });
+    }
+
     // ------------------------------------------------------------------ Finish
 
     /// The person's Finish of the commit `seen`: it goes in now when nothing is ahead of it, else it takes its place.
@@ -265,6 +276,7 @@ impl Engine {
         if self.finish_check(&row) != Check::Fine
             || self.finish_any_ahead(&row)
             || self.finish_half_left(&project).is_some()
+            || !matches!(self.finish_command(project_id), Ok(None))
         {
             drop(moving);
             self.finish_soon();
@@ -303,6 +315,7 @@ impl Engine {
             }
         });
         self.run_over(project_id);
+        self.finish_group(project_id, &self.finish_rows(project_id));
         drop(moving);
         self.line_changed();
         self.finish_soon();
@@ -393,7 +406,7 @@ impl Engine {
 
     // ------------------------------------------------------------------ who goes next
 
-    fn finish_begin(&self, project_id: i64) -> Option<Moving> {
+    pub(super) fn finish_begin(&self, project_id: i64) -> Option<Moving> {
         let engine = self.me.get().and_then(std::sync::Weak::upgrade)?;
         let mut going = lock(&self.finish_line.going);
         if let Some(again) = going.get_mut(&project_id) {
@@ -407,6 +420,20 @@ impl Engine {
             project_id,
             free: false,
         })
+    }
+
+    /// The same for what the person asks for beside the line: a look at it is soon over, and is waited for.
+    pub(super) fn finish_alone(&self, project_id: i64) -> R<Moving> {
+        for _ in 0..20 {
+            if let Some(alone) = self.finish_begin(project_id) {
+                return Ok(alone);
+            }
+            // Each ask makes the one at it look once more, so not in one go.
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Err(conflict(
+            "finished work goes into the project now; try again when it is in",
+        ))
     }
 
     fn finish_check(&self, row: &Value) -> Check {
@@ -488,7 +515,7 @@ impl Engine {
     }
 
     /// Why nothing goes into the project now, whoever is next.
-    fn finish_stands(&self, project_id: i64) -> Option<String> {
+    pub(super) fn finish_stands(&self, project_id: i64) -> Option<String> {
         if self.starts_no_turns() {
             return Some("Workroom waits to restart, and the line goes on after it".into());
         }
@@ -497,22 +524,30 @@ impl Engine {
             return Some("The line stands still while the project is paused".into());
         }
         self.project_held(project_id, 0)
+            .or_else(|| match self.finish_command(project_id) {
+                Ok(out) => out.map(|out| self.finish_command_words(&out)),
+                Err(e) => Some(format!(
+                    "What the line waits for cannot be read: {}",
+                    e.text
+                )),
+            })
     }
 
-    /// Whether the next one may go in now. The place for what has to end first, such as the command after Finish of
-    /// the one before it.
+    /// Whether the next one may go in now: also not before the command after Finish of the one before it has ended
+    /// (`finish_command.rs`).
     fn may_go_next(&self, project_id: i64) -> bool {
         self.finish_stands(project_id).is_none()
     }
 
-    /// Nobody waits in the project's line any more, so its run is over: which tasks went in together is forgotten.
-    /// The place for what is done once for all of them.
+    /// Nobody waits in the project's line any more, so its run is over: which tasks went in together is forgotten. Not
+    /// where a command is still to run once for all of them (`finish_group`), which forgets them itself.
     fn run_over(&self, project_id: i64) {
         let _ = self.db(|c| {
             db::exec(
                 c,
                 "DELETE FROM finish_line WHERE project_id = ?1 AND state = 'in' AND NOT EXISTS \
-                 (SELECT 1 FROM finish_line WHERE project_id = ?1 AND state IN ('waits', 'going'))",
+                 (SELECT 1 FROM finish_line WHERE project_id = ?1 AND state IN ('waits', 'going')) AND NOT EXISTS \
+                 (SELECT 1 FROM projects WHERE id = ?1 AND after_group != '')",
                 params![project_id],
             )
         });
@@ -528,7 +563,8 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT DISTINCT project_id FROM finish_line WHERE state IN ('waits', 'going')",
+                    "SELECT DISTINCT f.project_id FROM finish_line f JOIN projects p ON p.id = f.project_id \
+                     WHERE f.state IN ('waits', 'going') OR (f.state = 'in' AND p.after_group != '')",
                     [],
                 )
             })
@@ -591,8 +627,15 @@ impl Engine {
             }
             self.run_over(project_id);
             self.line_changed();
+            // The first of them may have waited long enough by now.
+            self.finish_group(project_id, &self.finish_rows(project_id));
         }
         self.run_over(project_id);
+        let rows = self.finish_rows(project_id);
+        self.finish_group(project_id, &rows);
+        if let Some(next) = rows.iter().find(|r| text(r, "state") == "waits") {
+            self.finish_command_says(next);
+        }
     }
 
     /// The first that can go in. Those whose work is not what the person read, or whose check failed, leave.
@@ -628,7 +671,7 @@ impl Engine {
             };
             if task["state"] == TaskState::Merged {
                 // It is in already, and its work copy is gone: nothing of it changed.
-                self.finish_move(task_id, "waits", "in");
+                self.finish_is_in(task_id, "waits");
                 continue;
             }
             if task["state"] != TaskState::Idle {
@@ -721,7 +764,7 @@ impl Engine {
         }
         let done = done?;
         self.finish_cut_here("told");
-        self.finish_move(task_id, "going", "in");
+        self.finish_is_in(task_id, "going");
         Ok(done)
     }
 
@@ -853,7 +896,7 @@ impl Engine {
 
     /// The line stands still for something only the person can put right. Each reason is said once for a place in the
     /// line, to the project's coordinator too, and a look that finds the same one again changes nothing.
-    fn finish_stands_still(&self, row: &Value, why: &str) {
+    pub(super) fn finish_stands_still(&self, row: &Value, why: &str) {
         let task_id = int(row, "task_id");
         let words = format!("The line stands still: {why}");
         let now = self.finish_row(task_id);
@@ -995,7 +1038,7 @@ impl Engine {
         self.in_finish_line(task_id) && self.finish_let_go(task_id, "you stopped it")
     }
 
-    fn finish_waits_or_not(&self, task_id: i64) -> R<Value> {
+    pub(super) fn finish_waits_or_not(&self, task_id: i64) -> R<Value> {
         self.row("tasks", task_id)?;
         match self.finish_row(task_id) {
             Some(r) if text(&r, "state") == "waits" => Ok(r),
@@ -1155,7 +1198,7 @@ impl Engine {
         let (head, since) = (text(&row, "seen"), Some(int(&row, "since")));
         match self.went_in(&task, &project, head, sha, &BTreeMap::new(), since) {
             Ok(done) => {
-                self.finish_move(task_id, "going", "in");
+                self.finish_is_in(task_id, "going");
                 Landed::In(done)
             }
             Err(e) => {
@@ -1392,6 +1435,7 @@ impl Engine {
                 .iter()
                 .any(|r| text(r, "state") == "waits" && !text(r, "still").is_empty());
             let stands = self.finish_stands(project_id);
+            let out = self.finish_command(project_id).ok().flatten();
             let half = self
                 .finish_half(project_id)
                 .filter(|h| !text(h, "files").is_empty());
@@ -1425,9 +1469,10 @@ impl Engine {
                     ),
                     _ => {
                         let held = self.finish_held(r);
-                        let words = match held {
-                            Some(for_it) => for_it.to_string(),
-                            None => turn_line::place_words(ahead),
+                        let words = match (held, &out) {
+                            (Some(for_it), _) => for_it.to_string(),
+                            (None, Some(out)) if ahead == 0 => self.finish_command_place(out),
+                            (None, _) => turn_line::place_words(ahead),
                         };
                         let its = ahead;
                         ahead += usize::from(held.is_none());
@@ -1447,7 +1492,10 @@ impl Engine {
                 view.insert(
                     int(r, "task_id"),
                     json!({"state": r["state"], "ahead": its, "words": words, "why": why, "since": r["since"],
-                        "order": order, "still": waits && !own.is_empty(), "cut": waits && half.is_some(), "kind": r["kind"]}),
+                        "order": order, "still": waits && !own.is_empty(), "cut": waits && half.is_some(), "kind": r["kind"],
+                        // What the person may do about the command the line waits for: go on without it, and run one
+                        // that did not end well again.
+                        "waits_for": out.as_ref().filter(|_| waits).map(|o| if o.ended.is_some() { "ended" } else { "runs" })}),
                 );
             }
         }
@@ -1457,4 +1505,4 @@ impl Engine {
 
 #[cfg(test)]
 #[path = "finish_line_tests.rs"]
-mod tests;
+pub(super) mod tests;

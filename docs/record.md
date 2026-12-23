@@ -67,6 +67,9 @@ prints it as it is. Another document that names an action names one of these.
 | `project.base_replace` | moved the project's {base} to {upstream} ({commits} commits in); its {own} own are kept as {kept} | Workroom |
 | `project.check_command` | set the check command to {command} | Workroom |
 | `project.after_finish` | set the command for after Finish to {command} | Workroom |
+| `project.after_group` | set the command for all that was finished together to {command} | Workroom |
+| `project.after_group_start` | started the command for all that was finished together: {command} | Workroom |
+| `project.after_group_end` | the command for all that was finished together ended: {result} | Workroom |
 | `project.task_setup` | set the setup run before an agent starts to {command} | Workroom |
 | `project.made_files` | set the files a command writes to {files}, and the command to {command} | Workroom |
 | `project.packages` | downloaded the project's Python packages ({count} files) | Workroom |
@@ -128,6 +131,7 @@ prints it as it is. Another document that names an action names one of these.
 | `finish.line.first` | let the finished work go in first | Workroom |
 | `finish.line.out` | its finished work left the line: {why} | Workroom |
 | `finish.line.left` | sent the finished work back out of the line: {why} | Workroom |
+| `finish.line.go_on` | let the line of finished work go on without waiting for the command after Finish | Workroom |
 | `finish.line.still` | the line of finished work stands still: {why} | Workroom |
 | `finish.line.take_back` | had what a cut finish left in the project taken back | Workroom |
 | `task.unkeep` | took the task's kept work back out of {path} | Workroom |

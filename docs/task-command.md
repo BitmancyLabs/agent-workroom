@@ -107,7 +107,7 @@ For one task also:
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
 | `branch`, `head`, `page` | Its branch, the branch's last commit, its address on the page |
 | `after_finish` | How the project's command after Finish went: `state`, `text`. `null` when there is none |
-| `finish_line` | Its place in the line of finished work: `state` (`waits`, `going`, `left`), `ahead`, `order` (the lower goes in first), `words`, `why`, `still`. `null` when it is not in it |
+| `finish_line` | Its place in the line of finished work: `state` (`waits`, `going`, `left`), `ahead`, `order` (the lower goes in first), `words`, `why`, `still`, `waits_for` (a command after Finish that the line waits for: `runs`, or `ended` and not well). `null` when it is not in it |
 | `merge_commit` | After `finish` only: the commit it made, `null` when it waits in line |
 
 The words of `standing`:

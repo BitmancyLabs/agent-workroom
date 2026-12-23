@@ -125,7 +125,14 @@ impl Engine {
         match TaskState::of(task) {
             Some(TaskState::Discarded) => return Ok("discarded"),
             Some(TaskState::Merged) if !busy => {
-                let runs = self.after_finish_said(task_id)?["after_finish"] == "started";
+                let said = self.after_finish_said(task_id)?;
+                // One that did not go well is told at once, also where the command for all that was finished together
+                // is still to come.
+                let runs = match said["after_finish"].as_str() {
+                    Some("started") => true,
+                    Some("done") | None => self.finish_group_owed(task_id),
+                    _ => false,
+                };
                 return Ok(if runs { "finishing" } else { "finished" });
             }
             _ => {}
