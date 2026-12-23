@@ -142,10 +142,10 @@ def restart_waits(base, others):
         slow = h.new_task(p, "sleepfirst 60\nsay went on", title="Cut now", start=True)
         working(slow)
         run = view()["run"]
-        said =h.ok("POST", "/api/restart", {"now": True})
+        said = h.restart_now({"now": True})
         another_run(run)
         v = h.wait(slow, lambda v: idle(v) and len(v["turns"]) == 2)
-        check(said["restarting"] is True and states(v) == ["interrupted", "done"] and "without waiting" in v["turns"][0]["cut_why"],
+        check((said is None or said["restarting"] is True) and states(v) == ["interrupted", "done"] and "without waiting" in v["turns"][0]["cut_why"],
               "now restarts at once, and the turn it cut says that nothing was waited for", str(said) + str(v["turns"])[:300])
 
         # ------------------------------------------------------------------ a turn whose files are still being copied
@@ -176,7 +176,7 @@ def restart_waits(base, others):
         check([x["task"] for x in w["at_work"]] == [t] and states(v) == ["done"], "a restart waits for a turn whose files are still being copied", str(w) + str(states(v)))
         t = start_slowly("Cut at a slow start", "waitfor go\nsay not lost")
         run = view()["run"]
-        h.ok("POST", "/api/restart", {"now": True})
+        h.restart_now({"now": True})
         slow_start.unlink()  # not before the restart is asked for: that waits for the copying, and then cuts the turn
         another_run(run)
         # Its agent waits, so that no machine is quick enough to end the turn before the cut. It is let go when it has

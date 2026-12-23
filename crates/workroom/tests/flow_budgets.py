@@ -1,7 +1,7 @@
 """The flow check's `budgets` part, in a Workroom of its own: `flow.py WORKROOM --only budgets` runs it alone.
 What the parts share is in flowlib.py."""
 import json, sqlite3, subprocess, time
-from flowlib import check, FAKE_ACP, idle, new_repo, rested, step_yaml, workflow_yaml, Workroom, WORKROOM
+from flowlib import check, FAKE_ACP, idle, new_repo, rested, step_yaml, turn_end, workflow_yaml, Workroom, WORKROOM
 
 
 # seconds: 6
@@ -39,7 +39,7 @@ def budgets(base, others):
         check(r.get("model") == "stand-in-model" and (r["input_tokens"], r["output_tokens"], r["cache_read_tokens"], r["cache_write_tokens"]) == (12, 300, 2188, 500)
               and abs(r["cost_usd"] - 0.001) < 1e-9 and r["no_cost"] == "" and r["no_tokens"] == "",
               "the row holds what the program's result reported: tokens in, out and of the cache, the cost in dollars, the model", str(r))
-        end = h.entries("turn.end", task=t)[-1]["detail"]
+        end = turn_end(h, t)
         check(end["usage"] == {"model": "stand-in-model", "input_tokens": 12, "output_tokens": 300, "cache_read_tokens": 2188, "cache_write_tokens": 500,
                                "cost_usd": 0.001, "no_cost": "", "no_tokens": ""} and end["account"] == "claude",
               "the record's entry of the turn's end holds the same", str(end)[:500])
@@ -252,7 +252,7 @@ def budgets(base, others):
               and [n["budget"].get("unmeasured") for n in notes(v)] == ["org-usd", "other-usd"] and len(h.entries("budget.unmeasured")) == 2,
               "its turns are in the meter with cost and tokens unknown and the reason, never 0; each budget that counts them says so once in its period", str(r))
         b = budget("other-usd")
-        end = h.entries("turn.end", task=o)[-1]["detail"]["usage"]
+        end = turn_end(h, o)["usage"]
         check(b["spent"] is None and b["percent"] is None and b["state"] == "ok" and b["turns"] == 2
               and [(u["account"], u["turns"]) for u in b["unmeasured"]] == [("other", 2)] and "reported no cost" in b["unmeasured"][0]["why"]
               and end["cost_usd"] is None and end["no_cost"] == b["unmeasured"][0]["why"],

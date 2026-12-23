@@ -109,9 +109,10 @@ def every_part(base, others):
         h.ok("POST", f"/api/projects/{project}/after-finish", {"command": command, "next_waits": False})
         t = h.new_task(project, f"writenow {file} x", title=file, start=True)
         h.wait(t, idle); h.finish(t)
-        until(lambda: h.entries("task.after_finish", task=t), "the step after Finish to end", secs=30)
-        note = [e["data"] for e in h.task(t)["events"] if e["kind"] == "note" and e["data"].get("after_finish") not in (None, "started")][0]
-        return h.entries("task.after_finish", task=t)[0]["detail"], note
+        # The record has its end a moment before the conversation says it, or after, when the record was not free.
+        said = lambda: [e["data"] for e in h.task(t)["events"] if e["kind"] == "note" and e["data"].get("after_finish") not in (None, "started")]
+        note = until(said, "the step after Finish to end", secs=30)[0]
+        return until(lambda: record_of(h, t, "task.after_finish"), "its end in the record", secs=20)[0], note
     kept, note = after("sh bad.sh | tail -1", "d.txt")
     check(kept["result"] == "failed" and kept["exit_code"] == 0 and "ended with 4" in kept["why"] and "|| true" in note["summary"] and kept["output"] == "row 3 does not add up",
           "a step after Finish whose first part fails has failed, and what it printed is its own", json.dumps(kept)[:600])

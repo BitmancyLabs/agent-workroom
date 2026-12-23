@@ -294,7 +294,7 @@ def heavy_commands_made(base, others):
     long, t = occupy(), written("Cut")
     until(lambda: waits(t), "the check to wait")
     before = run_of()
-    h.ok("POST", "/api/restart", {"now": True})
+    h.restart_now({"now": True})
     again(before)
     until(lambda: state(t) == "passed", "the check to run after the restart")
     check(not [x["id"] for x in h.ok("GET", "/api/state")["tasks"] if x["command_waits"]] and not h.task(long)["workflow"]["busy"],

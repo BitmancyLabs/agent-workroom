@@ -1,7 +1,7 @@
 """The flow check's `local_models` part, in a Workroom of its own: `flow.py WORKROOM --only local_models` runs it alone.
 What the parts share is in flowlib.py."""
 import json, signal
-from flowlib import check, idle, ModelServer, new_repo, record_of, rested, says, step_yaml, workflow_yaml, Workroom
+from flowlib import check, idle, ModelServer, new_repo, record_of, rested, says, step_yaml, turn_end, workflow_yaml, Workroom
 
 
 # seconds: 4
@@ -173,7 +173,7 @@ def local_models(base, others):
         check(said.count("proxy said: HTTP/1.1 403 Forbidden") == 5 and other.asked == [] and len(server.asked) == 1,
               "it reaches no other place, by a tunnel or by a request that names one, and its own server only as the proxy joins it",
               str(said)[-500:] + str(other.asked)[:200])
-        net = record_of(h, tl, "turn.end")[-1]["network"]
+        net = turn_end(h, tl)["network"]
         check(net.get(f"127.0.0.1:{server.port}") == {"passed": 1, "refused_or_failed": 1} and net.get(f"127.0.0.1:{other.port}") == {"passed": 0, "refused_or_failed": 1}
               and net.get("api.anthropic.com:443") == {"passed": 0, "refused_or_failed": 1} and net.get("(not a tunnel request)") == {"passed": 0, "refused_or_failed": 2},
               "what reached the server and what was refused is counted, as tunnels are", str(net))
@@ -199,7 +199,7 @@ def local_models(base, others):
               json.dumps((pinned, offered, own))[:800])
 
         # No cost anywhere: the program's own estimate is from Anthropic's price list, which says nothing of this server.
-        end = record_of(h, tl, "turn.end")[-1]
+        end = turn_end(h, tl)
         result = [e["data"] for e in vl["events"] if e["kind"] == "result"][-1]
         listed_task = next(x for x in h.ok("GET", "/api/state")["tasks"] if x["id"] == tl)
         why = "model server of your own"
@@ -211,7 +211,7 @@ def local_models(base, others):
         check(end["usage"]["input_tokens"] == 12 and end["usage"]["output_tokens"] == 300 and end["usage"]["cost_usd"] is None,
               "its tokens are kept as the program reported them", str(end["usage"]))
         dv = h.ok("GET", f"/api/tasks/{td}")
-        dend = record_of(h, td, "turn.end")[-1]
+        dend = turn_end(h, td)
         check(abs(dv["turns"][-1]["cost_usd"] - 0.001) < 1e-9 and dv["turns"][-1]["no_cost"] == "" and abs(dend["cost_usd"] - 0.001) < 1e-9 and dend["no_cost"] == "",
               "a turn on a signed-in account keeps the cost its program reported", str((dv["turns"][-1], dend.get("cost_usd"))))
 
@@ -238,7 +238,7 @@ def local_models(base, others):
         made = record_of(h, tw, "task.create")[-1]
         h.ok("POST", f"/api/tasks/{tw}/move", {"step": "build"})
         vw = h.wait(tw, lambda v: rested(v) and len(v["turns"]) == 1 and v["turns"][0]["state"] == "done", secs=60)
-        endw = record_of(h, tw, "turn.end")[-1]
+        endw = turn_end(h, tw)
         check(made["account"] == "claude" and made["step_agents"] == [{"step": "build", "agent": "onlocal", "account": "local"}]
               and endw["account"] == "local" and endw["cost_usd"] is None and vw["workflow"]["reply_to"]["account"] == "local",
               "an item whose step's agent runs on the local model says so in the record of its making, beside its own agent's account",
@@ -297,7 +297,7 @@ def local_models(base, others):
         vchat = h.wait(chat["id"], idle)
         carried = h.ok("GET", f"/api/tasks/{chat['id']}/carry")
         check(tn["kind"] == "local" and record_of(h, tn["id"], "task.create")[-1]["account"] == "local" and tchosen["kind"] == ""
-              and vchat["task"]["kind"] == "local" and record_of(h, chat["id"], "turn.end")[-1]["account"] == "local" and carried["kind"] == "local",
+              and vchat["task"]["kind"] == "local" and turn_end(h, chat["id"])["account"] == "local" and carried["kind"] == "local",
               "a task and a quick chat that name no agent run as the default; one that names the program's login keeps it; a carried chat says what it ran as",
               str((tn["kind"], tchosen["kind"], vchat["task"]["kind"], carried.get("kind"))))
         s_off, said_off = h.call("POST", "/api/accounts/local/offer", {"offer": False})
@@ -388,7 +388,7 @@ def local_models(base, others):
         server.close()
         h.ok("POST", f"/api/tasks/{tl}/prompt", {"text": "model again"})
         vl = h.wait(tl, lambda v: idle(v) and len(v["turns"]) == 2)
-        net = record_of(h, tl, "turn.end")[-1]["network"]
+        net = turn_end(h, tl)["network"]
         check(any(x.startswith("model server not reached") for x in says(vl)) and net.get(f"127.0.0.1:{server.port}", {}).get("refused_or_failed", 0) >= 1,
               "when the server is gone the program is told, and it is counted", str(says(vl))[-300:] + str(net))
         h.kill(signal.SIGTERM)
