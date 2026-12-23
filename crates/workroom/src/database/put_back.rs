@@ -4,7 +4,7 @@
 //! database's place, in one rename; the database until then is kept beside the copies. So whatever moment this is
 //! stopped at, there is a whole database under the database's name.
 //!
-//! Three things do not go back with the rest:
+//! Four things do not go back with the rest:
 //! - **What the record is checked against.** The database holds the hash of every entry of the record (`ledger_index`,
 //!   and `ledger_intent`), apart from the record's own file: an entry that was changed, added or cut shows because the two differ. The
 //!   record goes on, so these rows are taken over as they are in the database that is put aside, every one, unread and
@@ -14,6 +14,8 @@
 //! - **Permissions and limits.** An "always allow" or a shared folder that the person took back since the copy was made
 //!   does not come back, and neither does a task's or a coordinator's wider leave. What agents used since still counts
 //!   against the budgets, and a webhook taken in since is not taken in again.
+//! - **People.** Who is kept as a person now stays one, under the same id: the record names them by it. Also when another
+//!   part of that database is damaged; where they cannot be read, the copy's own stay.
 //! - **Numbers.** A task made since the copy leaves its working copy, its branch and its entries in the record under
 //!   its number, so no number is given twice.
 //!
@@ -491,7 +493,24 @@ fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
             .map_err(err)?;
         }
     }
+    people_as_now(conn, then)?;
     cut_finishes(conn, then)
+}
+
+/// The people are who they are now, whatever age the copy is of: the record that goes on names them by their ids, and the
+/// one who runs this computer stays the same one.
+fn people_as_now(conn: &Connection, then: &str) -> Result<(), String> {
+    if columns(conn, "main", "people")?.is_empty() {
+        return Ok(());
+    }
+    let table = crate::people::TABLE.replace("EXISTS people", &format!("EXISTS {then}.people"));
+    conn.execute_batch(&table).map_err(err)?;
+    let all = shared(conn, then, "people")?.join(", ");
+    conn.execute_batch(&format!(
+        "UPDATE {then}.people SET computer = 0 WHERE EXISTS (SELECT 1 FROM main.people WHERE computer = 1); \
+         INSERT OR REPLACE INTO {then}.people ({all}) SELECT {all} FROM main.people;"
+    ))
+    .map_err(err)
 }
 
 /// A finish that was going in when Workroom stopped, with no start since to look at what it left staged in the project:
@@ -612,13 +631,17 @@ fn anchors_read(conn: &Connection) -> bool {
     .all(|sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).is_ok())
 }
 
-/// Take over the anchors alone, into the file made ready without the rest of the present database.
-fn anchors_alone(conn: &Connection, at: &Path) -> Result<(), String> {
+/// Take over this alone, into the file made ready without the rest of the present database.
+fn alone_into(
+    conn: &Connection,
+    at: &Path,
+    take: fn(&Connection, &str) -> Result<(), String>,
+) -> Result<(), String> {
     conn.execute("ATTACH ?1 AS then_", [at.to_string_lossy()])
         .map_err(err)?;
     let taken = (|| {
         conn.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
-        take_anchors(conn, "then_")?;
+        take(conn, "then_")?;
         conn.execute_batch("COMMIT").map_err(err)
     })();
     if taken.is_err() {
@@ -769,7 +792,14 @@ pub fn put_back(home: &Path, copy: &Copy, now: i64) -> Result<Done, String> {
             fresh()?;
             make_ready(&at, None, home, now, &detail(anchors))?;
             if let Some(conn) = whole {
-                anchors_alone(conn, &at)?;
+                alone_into(conn, &at, take_anchors)?;
+            }
+            // Nor is a person made anew who can still be read: the record goes on naming them.
+            if let Some(conn) = &present {
+                match alone_into(conn, &at, people_as_now) {
+                    Err(why) if !damaged(&why) => return Err(why),
+                    _ => {}
+                }
             }
         }
         if copies::check(&at)? != version {

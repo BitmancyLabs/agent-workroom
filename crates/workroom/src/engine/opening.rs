@@ -55,6 +55,7 @@ impl Engine {
             (Some(a), Some(b)) => Some(format!("{a} {b}")),
             (a, b) => a.or(b),
         };
+        let own_person = people::own(&conn)?;
         let reads = Reads::open(&crate::paths::db_file(&home))?;
         let store = Store::open(&crate::paths::db_file(&home))?;
         let recorder = Recorder::open(crate::paths::record_file(&home), store, Waits::default())?;
@@ -65,6 +66,7 @@ impl Engine {
         );
         let engine = Arc::new(Engine {
             home,
+            own_person,
             cfg,
             db: Mutex::new(conn),
             reads,
@@ -172,13 +174,14 @@ impl Engine {
 
     /// What was done to the database before this start opened the record: a change with its copy, a copy put back.
     /// Taken off the list after the record has it: a stop between the two says it twice rather than never.
-    fn database_steps_to_record(&self) {
+    pub(super) fn database_steps_to_record(&self) {
         for (id, actor, action, detail) in self.db(crate::database::log).unwrap_or_default() {
             match action.as_str() {
                 "database.change" => self.happened(&actor, "database.change", "database", detail),
-                "database.put_back" => {
+                // Done with a command, which is given by the person who runs this computer.
+                "database.put_back" => people::by(&self.own_person, || {
                     self.happened(&actor, "database.put_back", "database", detail)
-                }
+                }),
                 other => eprintln!("workroom: the database's list names a step this version does not know: {other}"),
             }
             let _ = self.db(|c| crate::database::logged(c, id));

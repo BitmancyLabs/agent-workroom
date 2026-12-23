@@ -235,10 +235,17 @@ impl Engine {
         if !now && !actions::Flow::of(&task).waiting_for_person().is_empty() {
             return;
         }
+        let whose = people::of(&next);
+        people::by(whose, || self.send_now(&task, &next, from_line));
+    }
+
+    /// Send this message, that waits in a task at rest, as whoever wrote it.
+    fn send_now(self: &Arc<Self>, task: &Value, next: &Value, from_line: Option<(i64, &str)>) {
+        let task_id = task["id"].as_i64().unwrap_or(0);
         let id = next["id"].as_i64().unwrap_or(0);
-        let mut extra = Extra::whole_in(&next);
+        let mut extra = Extra::whole_in(next);
         let text = next["text"].as_str().unwrap_or("").to_string();
-        if self.takes_comment(&task).unwrap_or(false) {
+        if self.takes_comment(task).unwrap_or(false) {
             // The step's list is what happens with the message. The item is held for it before the message leaves
             // the line, so that no reader finds the message gone and nothing at work on the item.
             let Ok(claim) = self.flow_claim(task_id) else {
@@ -254,7 +261,7 @@ impl Engine {
             };
             let text = taken["text"].as_str().unwrap_or("").to_string();
             let extra = Extra::whole_in(&taken);
-            if let Err(e) = self.flow_comment_held(claim, &task, &text, &extra) {
+            if let Err(e) = self.flow_comment_held(claim, task, &text, &extra) {
                 self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
             }
             if let Ok(q) = self.queued(task_id) {
@@ -294,7 +301,8 @@ impl Engine {
     }
 }
 
-/// Keep a message as the last that waits in a task. `rest`: it waits for the account's reset (`rest.rs`).
+/// Keep a message of the person at hand as the last that waits in a task. `rest`: it waits for the account's reset
+/// (`rest.rs`).
 pub(in crate::engine) fn queue_message(
     c: &Connection,
     task_id: i64,
@@ -304,9 +312,9 @@ pub(in crate::engine) fn queue_message(
 ) -> Result<i64, String> {
     db::insert(
         c,
-        "INSERT INTO queued (task_id, text, extra, created_ts, rest, pos) VALUES (?1, ?2, ?3, ?4, ?5, \
+        "INSERT INTO queued (task_id, text, extra, created_ts, rest, person_id, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, \
          (SELECT COALESCE(MAX(pos), 0) + 1 FROM queued WHERE task_id = ?1))",
-        params![task_id, text, stored, now(), rest],
+        params![task_id, text, stored, now(), rest, people::at_hand()],
     )
 }
 
@@ -344,7 +352,7 @@ pub(in crate::engine) fn take_queued(c: &Connection, id: i64) -> Result<Option<V
 pub(in crate::engine) fn queued_back(c: &Connection, row: &Value) -> Result<(), String> {
     db::exec(
         c,
-        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos, rest, held) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos, rest, held, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             row["id"].as_i64(),
             row["task_id"].as_i64(),
@@ -354,7 +362,8 @@ pub(in crate::engine) fn queued_back(c: &Connection, row: &Value) -> Result<(), 
             row["created_ts"].as_i64().unwrap_or(0),
             row["pos"].as_i64().unwrap_or(0),
             row["rest"].as_i64().unwrap_or(0),
-            row["held"].as_i64().unwrap_or(0)
+            row["held"].as_i64().unwrap_or(0),
+            people::of(row)
         ],
     )
     .map(|_| ())

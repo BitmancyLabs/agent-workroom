@@ -8,6 +8,8 @@ use ledger::record::{NewEntry, Record};
 use serde_json::Value;
 use store::Store;
 
+use crate::people;
+
 /// A JSON value as the record keeps it.
 pub(crate) fn to_ledger(v: &Value) -> LValue {
     match v {
@@ -63,12 +65,17 @@ pub fn append_as(
     for sub in ["", "record"] {
         crate::fsutil::private_dir(&home.join(sub))?;
     }
-    let detail: LMap = match to_ledger(&detail) {
+    let mut detail: LMap = match to_ledger(&detail) {
         LValue::Object(m) => m,
         _ => LMap::new(),
     };
     crate::db::refuse_newer(&crate::paths::db_file(home))?;
     let mut store = Store::open(&crate::paths::db_file(home))?;
+    // A command in this computer's terminal is given by the person who runs it.
+    if actor == "person" {
+        let person = people::own_in(&crate::paths::db_file(home))?;
+        detail.insert(people::FIELD.into(), LValue::Str(person));
+    }
     Record::new(crate::paths::record_file(home))
         .append(
             NewEntry {

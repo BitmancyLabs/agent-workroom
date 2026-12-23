@@ -226,7 +226,8 @@ impl Engine {
             .and_then(|()| {
                 std::fs::write(
                     run.join("about.json"),
-                    json!({"task": task_id, "command": command, "started": started}).to_string(),
+                    json!({"task": task_id, "command": command, "started": started, people::FIELD: people::at_hand()})
+                        .to_string(),
                 )
                 .map_err(|e| format!("cannot write in {}: {e}", run.display()))
             })
@@ -329,7 +330,8 @@ impl Engine {
             }
             std::thread::sleep(Duration::from_millis(500));
         }
-        self.after_finish_end(&run, &about);
+        let whose = about[people::FIELD].as_str().unwrap_or("");
+        people::by(whose, || self.after_finish_end(&run, &about));
     }
 
     fn after_finish_end(&self, run: &Path, about: &Value) {

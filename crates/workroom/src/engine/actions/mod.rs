@@ -617,11 +617,12 @@ impl Engine {
 
     fn flow_go_with(&self, claim: Claim, trigger: &str, chain: Chain) {
         let (me, task_id, trigger) = (claim.engine.clone(), claim.task_id, trigger.to_string());
+        let person = people::at_hand();
         let started = std::thread::Builder::new()
             .name(format!("flow-{task_id}"))
             .spawn(move || {
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    me.flow_chain(task_id, &trigger, chain);
+                    people::by(&person, || me.flow_chain(task_id, &trigger, chain));
                 }));
                 if ran.is_err() {
                     me.flow_stuck(

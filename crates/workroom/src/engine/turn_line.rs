@@ -597,24 +597,26 @@ impl Engine {
                 _ => ("", rest::AfterLimit::default()),
             };
             let principal = acting::acting_for().unwrap_or_default();
+            let person = self.person_for(w.by, &principal, w.task_id);
             self.db(|c| {
                 db::exec(
                     c,
                     "INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, queued, prompt, \
-                       preface, request, by, principal, extra, again, chain, hop) \
+                       preface, request, by, principal, extra, again, chain, hop, person_id) \
                      VALUES (?1, ?2, CASE WHEN ?3 THEN (SELECT COALESCE(MIN(pos), 1) - 1 FROM turn_line) \
                        ELSE (SELECT COALESCE(MAX(pos), 0) + 1 FROM turn_line) END, \
-                       ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
+                       ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) \
                      ON CONFLICT (task_id) DO UPDATE SET how = excluded.how, account = excluded.account, \
                        read_only = excluded.read_only, queued = excluded.queued, prompt = excluded.prompt, \
                        preface = excluded.preface, request = excluded.request, by = excluded.by, \
                        principal = excluded.principal, extra = excluded.extra, again = excluded.again, \
-                       chain = excluded.chain, hop = excluded.hop",
+                       chain = excluded.chain, hop = excluded.hop, person_id = excluded.person_id",
                     params![
                         w.task_id, w.sid, w.extra.front, now(), how, w.account, w.read_only, queued,
                         if how == "turn" { prompt.as_str() } else { "" },
                         old("preface", w.preface), old("request", &w.extra.request), old("by", w.by),
-                        old("principal", &principal), old("extra", &stored), again, cut.chain, cut.hop
+                        old("principal", &principal), old("extra", &stored), again, cut.chain, cut.hop,
+                        old(people::FIELD, &person)
                     ],
                 )
             })?;
@@ -850,10 +852,10 @@ impl Engine {
                 };
                 let sid = e.row["session_id"].as_i64().unwrap_or(0);
                 let start = || self.begin_turn_with(sid, e.text("prompt"), e.text("by"), extra);
-                match e.text("principal") {
+                people::by(people::of(&e.row), || match e.text("principal") {
                     "" => start(),
                     p => acting::with_principal(p, start),
-                }
+                })
             }
         };
         match started {

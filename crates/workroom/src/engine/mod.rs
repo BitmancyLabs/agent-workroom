@@ -33,6 +33,7 @@ pub use crate::clock::now;
 use crate::db;
 use crate::folders::PROJECT_NOTE_FILES;
 use crate::page_reads::{self, Reads};
+use crate::people;
 use crate::project_folder::{self, WorksIn};
 use crate::record_entry::to_ledger;
 use crate::recorder::{Entry, Recorder, Waits};
@@ -771,6 +772,8 @@ struct TurnCtx {
     /// for a start again of it by Workroom after its account's usage limit cut it.
     by: String,
     principal: Option<String>,
+    /// Who started it, or for whom it runs (`crate::people`).
+    person: String,
 }
 
 #[cfg(test)]
@@ -801,6 +804,7 @@ impl TurnCtx {
             switch_told: String::new(),
             by: "person".into(),
             principal: None,
+            person: String::new(),
         }
     }
 }
@@ -898,6 +902,9 @@ struct TurnEnd {
 ///   holds none (`settle_soon`).
 pub struct Engine {
     pub home: PathBuf,
+    /// The person who runs this computer (`people::own`). Read once: only a database put back, with Workroom stopped,
+    /// names another.
+    pub own_person: String,
     pub cfg: Config,
     db: Mutex<Connection>,
     /// The connection the page's main answers are read on (`page_reads.rs`).
@@ -930,7 +937,7 @@ pub struct Engine {
     /// The record's last word about consent, and the record file as it was when it was read.
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
-    checking: Mutex<HashMap<i64, Option<String>>>,
+    checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
     /// The agents' own runs of a check (`run_check`), a line for each task.
     check_line: check_line::Lines,
     /// The sandboxes whose commands may be paused while memory is short (`memory_watch.rs`).
@@ -1221,6 +1228,23 @@ impl Engine {
             if let Some(org) = page_reads::reading(|| self.org_of_subject(subject, &detail)) {
                 detail.insert("org".into(), LValue::Str(org));
             }
+        }
+        // And which person did it, or whose task it is about. Never a caller's word: it is said here alone.
+        debug_assert!(
+            !detail.contains_key(people::FIELD),
+            "{action} names a person itself"
+        );
+        let principal = match detail.get("principal") {
+            Some(LValue::Str(p)) => p.clone(),
+            _ => String::new(),
+        };
+        let task_id = subject
+            .strip_prefix("task/")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        let person = page_reads::reading(|| self.person_for(actor, &principal, task_id));
+        if !person.is_empty() {
+            detail.insert(people::FIELD.into(), LValue::Str(person));
         }
         Entry {
             actor: actor.into(),

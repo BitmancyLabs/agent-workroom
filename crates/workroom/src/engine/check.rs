@@ -189,6 +189,13 @@ pub(super) fn tail(text: &str, max: usize) -> String {
 /// Hears what a program behind a fence writes, as it comes (both of its outputs, from a thread each).
 pub(super) type Hear = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Who asked for a check: the record's actor, and which person that is or for whom it runs (`Engine::person_for`).
+#[derive(Clone, Debug)]
+pub(super) struct AskedBy {
+    pub actor: String,
+    pub person: String,
+}
+
 /// How a program run behind a fence ended, and the end of what it wrote.
 pub(super) struct Fenced {
     pub end: FencedEnd,
@@ -526,31 +533,34 @@ impl Engine {
         // The check runs with the task's agent's tool folders and folders shown. A task whose agent is no longer
         // offered gets no check: it is not run with another agent's instead.
         self.agent_of_task(task_id)?;
+        let mut by = AskedBy {
+            actor: by.to_string(),
+            person: self.person_for(by, "", task_id),
+        };
         {
             let mut checking = lock(&self.checking);
             if let Some(again) = checking.get_mut(&task_id) {
                 // The person's ask outranks Workroom's: one check is run next either way.
-                if again.as_deref() != Some("person") {
-                    *again = Some(by.to_string());
+                if again.as_ref().is_none_or(|a| a.actor != "person") {
+                    *again = Some(by);
                 }
                 return Ok(());
             }
             checking.insert(task_id, None);
         }
         let me = self.clone();
-        let mut by = by.to_string();
         let started = std::thread::Builder::new()
             .name(format!("check-{task_id}"))
             .spawn(move || {
                 loop {
-                    me.check_once(task_id, &by);
+                    people::by(&by.person, || me.check_once(task_id, &by.actor));
                     let mut checking = lock(&me.checking);
                     match checking.insert(task_id, None) {
                         // The person's own ask always runs. Another one asked for while this one ran has its answer when
                         // this one was of the same commit.
                         Some(Some(next)) => {
                             drop(checking);
-                            if next != "person" && me.head_is_checked(task_id) {
+                            if next.actor != "person" && me.head_is_checked(task_id) {
                                 let mut checking = lock(&me.checking);
                                 // Asked for once more while that was looked up.
                                 if let Some(Some(next)) = checking.insert(task_id, None) {
@@ -600,11 +610,12 @@ impl Engine {
         }
         let head = worktree::head(&worktree).unwrap_or_default();
         let started = now();
+        let person = self.person_for(by, "", task_id);
         let Ok(cid) = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO checks (task_id, project_id, head, command, by, state, started_ts) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6)",
-                params![task_id, project["id"].as_i64().unwrap_or(0), head, command, by, started],
+                "INSERT INTO checks (task_id, project_id, head, command, by, state, started_ts, person_id) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7)",
+                params![task_id, project["id"].as_i64().unwrap_or(0), head, command, by, started, person],
             )
         }) else {
             return;
@@ -1495,12 +1506,12 @@ impl Engine {
     }
 
     /// A check that was running when this program last ended did not finish.
-    pub(super) fn forget_running_checks(&self) -> Vec<(i64, String)> {
+    pub(super) fn forget_running_checks(&self) -> Vec<(i64, AskedBy)> {
         let cut = self
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT DISTINCT task_id, by FROM checks WHERE state = 'running' ORDER BY task_id",
+                    "SELECT DISTINCT task_id, by, person_id FROM checks WHERE state = 'running' ORDER BY task_id",
                     [],
                 )
             })
@@ -1516,7 +1527,10 @@ impl Engine {
             .map(|r| {
                 (
                     r["task_id"].as_i64().unwrap_or(0),
-                    r["by"].as_str().unwrap_or("workroom").to_string(),
+                    AskedBy {
+                        actor: r["by"].as_str().unwrap_or("workroom").to_string(),
+                        person: people::of(r).to_string(),
+                    },
                 )
             })
             .collect()
@@ -1525,7 +1539,7 @@ impl Engine {
     /// At a start: each check the last Workroom ended while it ran runs again, for whoever asked for it, on the
     /// task's branch as it is now, so what follows a check (its result to the agent, the workflow) still follows.
     /// Not on an item that is finished, nor on one whose cut turn goes on (its end checks the work, `recover.rs`).
-    pub(super) fn checks_after_restart(self: &Arc<Self>, cut: Vec<(i64, String)>) {
+    pub(super) fn checks_after_restart(self: &Arc<Self>, cut: Vec<(i64, AskedBy)>) {
         for (task_id, by) in cut {
             let closed = self
                 .row("tasks", task_id)
@@ -1536,7 +1550,8 @@ impl Engine {
             if closed || goes_on || self.in_line(task_id) {
                 continue;
             }
-            let _ = match self.start_check(task_id, &by) {
+            let again = people::by(&by.person, || self.start_check(task_id, &by.actor));
+            let _ = match again {
                 Ok(()) => self.emit(
                     task_id,
                     0,

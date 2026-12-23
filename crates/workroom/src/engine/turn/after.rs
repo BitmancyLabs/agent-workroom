@@ -114,10 +114,10 @@ impl Engine {
             extra.not_writer = ctx.extra.not_writer;
         }
         let start = || self.begin_turn_with(ctx.sid, prompt, by, extra);
-        let started = match &ctx.principal {
+        let started = people::by(&ctx.person, || match &ctx.principal {
             Some(p) => acting::with_principal(p, start),
             None => start(),
-        };
+        });
         if let Err(e) = started {
             self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
             self.set_task(ctx.task_id, TaskState::Idle, &e.text);

@@ -436,6 +436,7 @@ impl Engine {
         }
         let budget = self.budget_gate(&chosen.task, &chosen.agent, asked.by)?;
         let principal = acting::acting_for().unwrap_or_default();
+        let person = self.person_for(asked.by, &principal, asked.task_id);
         let row = TurnRow {
             sid: asked.sid,
             task_id: asked.task_id,
@@ -447,6 +448,7 @@ impl Engine {
             by_person: asked.by == "person" && !chosen.ask.as_ref().is_some_and(|a| a.stays),
             by: asked.by,
             principal: &principal,
+            person: &person,
             request: &extra.request,
         };
         match self.db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))? {
@@ -606,6 +608,7 @@ impl Engine {
                 .map(|sw| sw.told.clone())
                 .unwrap_or_default(),
             by: asked.by.to_string(),
+            person: begun.person.clone(),
             principal: acting::acting_for(),
         }
     }

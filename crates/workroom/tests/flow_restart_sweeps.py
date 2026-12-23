@@ -63,7 +63,8 @@ def restart_sweeps(base, others):
             con.execute("INSERT INTO project_rules (project_id, tool, prefix, created_ts) VALUES (?, 'acp:execute', ?, 0)", (pa, words))
         # The person queued a message for an item as it was asked something by another agent; the item whose turn
         # the limit cut is asked something too; the second maker's last item ends while its workflow was at work.
-        con.execute("INSERT INTO queued (task_id, text, extra, created_ts, pos) VALUES (?, 'say queued first', '{}', ?, 1)", (queuer, int(time.time())))
+        con.execute("INSERT INTO queued (task_id, text, extra, created_ts, pos, person_id) "
+                    "SELECT ?, 'say queued first', '{}', ?, 1, id FROM people", (queuer, int(time.time())))
         for to, text in ((queuer, "say message second"), (cut, "say asked the cut item")):
             con.execute("INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, created_ts) "
                         "VALUES (?, ?, 'agent', 'Asker', ?, ?, 1, 'waiting', ?)", (asker, last_turn, to, text, int(time.time())))

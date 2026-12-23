@@ -23,7 +23,7 @@ sys.path.insert(1, str(HERE.parents[2] / "scripts"))
 import flowlib
 from flowparts import flow_parts
 from side_by_side import parse_shard, split
-from flowlib import failed, new_repo, processes_of, report, Workroom, WORKROOM
+from flowlib import failed, new_repo, persons_kept, processes_of, report, Workroom, WORKROOM
 from flow_walk import flow
 from flow_adding import adding
 
@@ -54,6 +54,7 @@ def main():
     try:
         if only and only != "walk":
             run(only, base, others)
+            persons_kept(base)
             return report(base)
         jobs = int(sys.argv[sys.argv.index("--jobs") + 1]) if "--jobs" in sys.argv else 1
         parts = [] if only else list(LATER)
@@ -74,6 +75,7 @@ def main():
         else:
             for part in parts:
                 run(part, base, others)
+        persons_kept(base)
     finally:
         for one in [h] + others:
             if one.proc and one.proc.poll() is None:
