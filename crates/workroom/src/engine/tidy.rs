@@ -60,7 +60,8 @@ fn aside_of(wt: &Path) -> PathBuf {
 /// without permission bits is taken too (`fence::remove`). What cannot be deleted stays until the next daily look.
 fn delete_aside(aside: PathBuf) {
     std::thread::spawn(move || {
-        test_slow::wait();
+        // So that the flow check sees that nothing waits for the deleting.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_REMOVE"));
         let emptied = fence::sys::open_dir_readable(&aside)
             .map_err(|e| e.to_string())
             .and_then(|top| fence::remove::empty_dir(&top).map_err(|e| e.to_string()));
@@ -72,26 +73,6 @@ fn delete_aside(aside: PathBuf) {
             );
         }
     });
-}
-
-/// A flow check can make the deleting of a folder moved aside slow, to see that nothing waits for it:
-/// `WORKROOM_TEST_SLOW_REMOVE` is the milliseconds it waits first. In debug builds only, as the schedules' test clock
-/// is (`intake.rs`): a release build is compiled without it, and `make dist` refuses one that holds the name.
-#[cfg(debug_assertions)]
-mod test_slow {
-    pub(super) fn wait() {
-        if let Some(ms) = std::env::var("WORKROOM_TEST_SLOW_REMOVE")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-        {
-            std::thread::sleep(std::time::Duration::from_millis(ms));
-        }
-    }
-}
-
-#[cfg(not(debug_assertions))]
-mod test_slow {
-    pub(super) fn wait() {}
 }
 
 impl Engine {

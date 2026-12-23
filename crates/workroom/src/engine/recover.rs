@@ -65,22 +65,15 @@ struct Job {
     check_by: Option<String>,
 }
 
-/// In a debug build, `WORKROOM_TEST_SLOW_BRING_BACK` (`TASK:MILLISECONDS`, more of them with commas) makes a task's
-/// work take that long to bring back, so the flow check sees what happens meanwhile. A release build is compiled
-/// without it, as the other test hooks are.
-fn test_slow(_task_id: i64) {
-    #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var("WORKROOM_TEST_SLOW_BRING_BACK")
-        .ok()
-        .and_then(|v| {
-            v.split(',').find_map(|one| {
-                let (task, ms) = one.split_once(':')?;
-                (task.parse() == Ok(_task_id)).then(|| ms.parse().ok())?
-            })
-        })
-    {
-        std::thread::sleep(Duration::from_millis(ms));
-    }
+/// `WORKROOM_TEST_SLOW_BRING_BACK` (`TASK:MILLISECONDS`, more of them with commas; `test_hooks.rs`) makes a task's work
+/// take that long to bring back, so the flow check sees what happens meanwhile.
+fn test_slow(task_id: i64) {
+    let of_this = |said: String| {
+        let mut each = said.split(',').filter_map(|one| one.split_once(':'));
+        let (_, ms) = each.find(|(task, _)| task.parse() == Ok(task_id))?;
+        Some(ms.to_string())
+    };
+    crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_BRING_BACK").and_then(of_this));
 }
 
 impl Engine {

@@ -16,7 +16,6 @@
 
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -167,18 +166,11 @@ impl Engine {
         Ok(true)
     }
 
-    /// In a debug build, `WORKROOM_TEST_SLOW_START` (milliseconds) makes the copying of a turn's files take that long
-    /// for a task whose title holds "slow start", so the flow check sees what happens meanwhile. A release build is
-    /// compiled without it, as the other test hooks are.
-    pub(super) fn test_slow_start(_task: &Value) {
-        #[cfg(debug_assertions)]
-        if let Some(ms) = std::env::var("WORKROOM_TEST_SLOW_START")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|_| _task["title"].as_str().unwrap_or("").contains("slow start"))
-        {
-            std::thread::sleep(Duration::from_millis(ms));
-        }
+    /// `WORKROOM_TEST_SLOW_START` (milliseconds, `test_hooks.rs`) makes the copying of a turn's files take that long for a
+    /// task whose title holds "slow start", so the flow check sees what happens meanwhile.
+    pub(super) fn test_slow_start(task: &Value) {
+        let slow = |_: &String| task["title"].as_str().unwrap_or("").contains("slow start");
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_START").filter(slow));
     }
 }
 
@@ -205,6 +197,7 @@ mod tests {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::sync::mpsc::{channel, Receiver};
     use std::sync::Arc;
+    use std::time::Duration;
 
     const SOON: Duration = Duration::from_secs(20);
     const NOT_YET: Duration = Duration::from_millis(200);

@@ -1,5 +1,9 @@
 //! `workroom`: the command line. `workroom start` serves the page that runs agents.
 
+// First: its macro is used in the others.
+#[macro_use]
+mod test_hooks;
+
 mod agent_files;
 mod api;
 mod ask;
