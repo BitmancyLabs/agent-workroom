@@ -1086,7 +1086,8 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
   ancestor of it, a folder in `~/.hermes` outside its install places, one that meets a login folder or Workroom's data
   folder, or one that holds a `.env` or an `auth.json` anywhere in it (looked for without following links, down to 40
   folders deep and through at most 300,000 entries; a folder past either is refused, as one that cannot be read is;
-  a folder in the system's `/usr`, which the sandbox shows anyway, is not looked through) is refused before the turn.
+  a folder in the system's `/usr`, by its name and by its real path, is not looked through: the sandbox shows it
+  anyway) is refused before the turn.
   The install is found when the settings are read, and its folders and its Python are checked so again before every
   turn, since a folder bound by its path shows what was written into it since. The rules Hermes and Pi share are
   written once, in `agent/src/shown.rs`; a test there asks both of the same folders.
