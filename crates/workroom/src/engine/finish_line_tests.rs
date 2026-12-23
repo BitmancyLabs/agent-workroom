@@ -90,10 +90,14 @@ impl Place {
         let id = self
             .e
             .db(|c| {
+                // On its workflow as every task is: one that is on none is of an earlier version, and the next start
+                // changes the database for it, which it refuses while the engine that was stopped still writes.
                 let t = db::insert(
                     c,
-                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
-                    params![self.project],
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts, workflow, workflow_sha, step, visits) \
+                     SELECT ?1, 't', 'p', 'idle', 1, workflow, sha, 'doing', '{\"doing\":1,\"todo\":1}' \
+                     FROM workflow_versions WHERE workflow = ?2",
+                    params![self.project, crate::workflows::BUILTIN],
                 )?;
                 db::insert(
                     c,
