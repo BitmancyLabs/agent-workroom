@@ -50,6 +50,8 @@ RULES = [
     (ENGINE + "glance.rs", "page:needs"),
     (ENGINE + "office.rs", "none"),
     (ENGINE + "git_view.rs", "flow:walk"),
+    (ENGINE + "task_facts.rs", "flow:walk flow:model_chat flow:turn_line flow:workflow_actions flow:task_command"),
+    (ENGINE + "acting.rs", "flow:workflow_actions flow:messages flow:turn_line"),
     (ENGINE + "tests.rs", "unit:workroom"),
     # Checks, setup and what follows a finish.
     (ENGINE + "check.rs", "flow:check_fix flow:check_ci flow:quick_check flow:packages page:check-fix flow:venv_links"),
@@ -344,6 +346,7 @@ RULES = [
 # What every file of a kind gets besides. A file that only these match is one nothing is known about.
 WIDE = [
     ("crates/*.rs", "checks:module_loops"),
+    ("crates/workroom/src/engine/*.rs", "checks:engine_areas"),
     ("scripts/*.py", "checks:vendored"),
     (APP + "*", "types web-lib.mjs"),
     (APP + "*.ts*", "checks:page_loops"),

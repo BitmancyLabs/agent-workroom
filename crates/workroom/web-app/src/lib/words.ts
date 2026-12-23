@@ -39,14 +39,17 @@ export const TASK_STATES = ["new", "working", "idle", "merged", "discarded"] as 
 export type TaskState = (typeof TASK_STATES)[number];
 export const READY_STATE: TaskState = "idle";
 export const STATE_WORDS: Record<TaskState, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
-// A turn its account's usage limit cut is not a failure: the account rests and Workroom starts the turn again by itself
-// at `resumes_at`. Nor is one kept while Workroom waits to restart: it starts by itself once it has
-// (`starts_after_restart`). Nothing waits on the person meanwhile.
-export const isResting = (t: any) => t.state === "idle" && (!!t.resumes_at || !!t.starts_after_restart);
+// What a task's next turn waits for, which then starts by itself (the server's waits.rs): its account's usage limit
+// (`limit`), "Before you start" to be accepted (`consent`), a restart of Workroom (`restart`), or the next try after a
+// start that was refused (`refused`). In a few words and in whole sentences; `at` is when it starts, if that is known.
+// It is no failure, whatever the last turn came to. One that waits in line has its reason there (`TaskLine`).
+export type Waits = { for: "limit" | "consent" | "restart" | "refused"; words: string; why: string; at: number | null };
+export const isResting = (t: any) => ["idle", "new"].includes(t.state) && !!t.waits;
 // A task whose next turn waits in line for room on its account or on the machine (the server's turn_line.rs): how many
-// are ahead of it, what it waits for (`for`: `held` for something else than room), and both in words. It starts by
-// itself, so nothing waits on the person.
+// are ahead of it, what it waits for (`for`: `held`, `consent` or `restart` for something else than room), and both in
+// words. It starts by itself, so nothing waits on the person.
 export type TaskLine = { ahead: number; for: string; words: string; why: string; since: number };
+export const notForRoom = (l: TaskLine) => ["held", "consent", "restart"].includes(l.for);
 export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
 // A finished task's place in the line of finished work (the server's finish_line.rs), which says in what order work goes
 // into the project: it waits, goes in now, or left without going in (`kind`: why). `still`: the line stands still for
@@ -71,10 +74,10 @@ export const checkWaits = (t: any) => commandWaits(t)?.what === "The project's c
 export const choiceWaits = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && /^Two versions wait for your choice/.test(t.last_turn.outcome ?? "");
 export const choiceWords = (t: any) => `${t.last_turn.outcome}.`;
 export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && !choiceWaits(t);
-export const restWords = (t: any) => (t.starts_after_restart ? "starts after the restart" : `resting until ${restEnds(t.resumes_at)}`);
-/** What a resting item waits for, as a sentence. */
-export const restWhy = (t: any) => (t.starts_after_restart ? "Workroom waits to restart and starts no turn until then. This item's next turn starts by itself after it."
-  : `Its account reached its usage limit. Workroom starts the cut turn again by itself at ${restEnds(t.resumes_at)}; a message takes it over sooner.`);
+// The limit's words are the page's own, with the time as this browser writes it. Empty for a task that waits for nothing.
+export const restWords = (t: any): string => (t.waits?.for === "limit" ? `resting until ${restEnds(t.waits.at)}` : t.waits?.words ?? "");
+/** What such an item waits for, as a sentence. */
+export const restWhy = (t: any): string => (t.waits?.for === "limit" ? `Its account reached its usage limit. Its next turn starts by itself at ${restEnds(t.waits.at)}.` : t.waits?.why ?? "");
 // A turn cut before it ended, its work so far kept: by a restart of Workroom (`interrupted`, the server's recover.rs)
 // or by a Stop (`stopped`). The item waits for a follow-up to go on, not as one whose turn ended, and a Finish would
 // take half-done work.
@@ -115,9 +118,9 @@ export function stageOf(t: any) {
   // even before its first turn; not once it is merged or discarded, whose flow may still say it waited (the server's
   // own status asks the same: open and waiting).
   if (t.state !== "working" && !["merged", "discarded"].includes(t.state) && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
+  if (isResting(t)) return "resting";
   if (t.state === "new") return "new";
   if (t.state === "working") return "running";
-  if (isResting(t)) return "resting";
   if (turnFailed(t)) return "failed";
   if (finishBack(t)) return "yours";
   // A quick chat that answered waits on nothing: it is read when the person comes back to it.
@@ -129,6 +132,8 @@ export function stageOf(t: any) {
   if (t.state === "merged") return "finished";
   return "other";
 }
+// Whether a task stands with those not started: also one whose first turn starts by itself later, and says why beside it.
+export const notStarted = (t: any) => stageOf(t) === "new" || (t.state === "new" && stageOf(t) === "resting");
 // The stages in which a task waits on the person: an ask, an item to let in, a failed turn, their turn, a Finish.
 const WAITING = ["asks", "held", "failed", "yours", "finish"];
 // Whether a task waits on the person now: what Needs you lists and every count of it counts. A task they archived is

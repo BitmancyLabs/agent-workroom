@@ -73,20 +73,6 @@ impl Engine {
         Ok(id)
     }
 
-    /// Is this task a quick chat?
-    pub(super) fn is_chat(&self, task_id: i64) -> bool {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT p.kind FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?1",
-                params![task_id],
-            )
-        })
-        .ok()
-        .flatten()
-        .is_some_and(|r| r["kind"] == CHATS)
-    }
-
     /// The chat note, after a blank line, for a chat's agent; nothing for a task's.
     pub(super) fn chat_note(&self, task_id: i64) -> String {
         // A project's coordinator is told what it is instead (`leads.rs`).
@@ -97,19 +83,6 @@ impl Engine {
         } else {
             String::new()
         }
-    }
-
-    /// Refuse what a quick chat has no use for: a check, an update or a finish.
-    pub(super) fn not_for_a_chat(&self, task_id: i64, what: &str) -> R<()> {
-        if self.is_chat(task_id) {
-            return Err(no(
-                409,
-                format!(
-                    "a quick chat has no project, so it has nothing to {what}: carry it into a task on a project first"
-                ),
-            ));
-        }
-        Ok(())
     }
 
     /// Start a quick chat: the prompt, and the same choices a task has (model, thinking level, file edits, and any

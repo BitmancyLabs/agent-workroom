@@ -23,6 +23,8 @@ const CHECK_END: usize = 4000;
 const GOES_ON: &[&str] = &[
     "working",
     "resting",
+    "restarting",
+    "starts_later",
     "in_line",
     "waits_for_items",
     "line_to_finish",
@@ -30,6 +32,7 @@ const GOES_ON: &[&str] = &[
 ];
 const NEEDS_YOU: &[&str] = &[
     "asks",
+    "before_you_start",
     "held",
     "decide",
     "failed",
@@ -74,7 +77,7 @@ impl Engine {
     pub fn task_status(&self, task_id: i64, wait: u64) -> R<Value> {
         let until = Instant::now() + Duration::from_secs(wait.min(LONGEST_WAIT));
         loop {
-            let (task, standing) = self.standing(task_id)?;
+            let (task, standing) = self.standing(task_id, &waits::HoldsAll::default())?;
             if !GOES_ON.contains(&standing) || Instant::now() >= until {
                 return self.status_of(task, standing);
             }
@@ -97,31 +100,41 @@ impl Engine {
                 params![chats::CHATS, project.unwrap_or(0), all],
             )
         })?;
+        let all_held = waits::HoldsAll::default();
         let tasks: Vec<Value> = rows
             .iter()
-            .filter_map(|r| self.standing(r["id"].as_i64()?).ok())
+            .filter_map(|r| self.standing(r["id"].as_i64()?, &all_held).ok())
             .map(|(task, standing)| self.in_short(task, standing))
             .collect();
         Ok(json!({ "tasks": tasks }))
     }
 
-    /// The task's row, and the word for where it stands.
-    fn standing(&self, task_id: i64) -> R<(Value, &'static str)> {
+    /// The task's row, with what its next turn waits for (`waits`, or `line`), and the word for where it stands.
+    fn standing(&self, task_id: i64, all: &waits::HoldsAll) -> R<(Value, &'static str)> {
         // Asked before the row is read: what goes on now and ends meanwhile leaves its mark in the row.
         let busy = lock(&self.following).contains_key(&task_id)
             || lock(&self.checking).contains_key(&task_id)
             || lock(&self.flowing).contains(&task_id);
-        let task = self.row("tasks", task_id)?;
-        let word = self.word_for(task_id, &task, busy)?;
+        let mut task = self.row("tasks", task_id)?;
+        let word = self.word_for(task_id, &mut task, busy, all)?;
         Ok((task, word))
     }
 
+    /// The word for where the task stands, its own row read now (`standing`'s second part).
     #[cfg(test)]
     pub(super) fn standing_word(&self, task_id: i64) -> &'static str {
-        self.standing(task_id).unwrap().1
+        self.standing(task_id, &waits::HoldsAll::default())
+            .unwrap()
+            .1
     }
 
-    fn word_for(&self, task_id: i64, task: &Value, busy: bool) -> R<&'static str> {
+    fn word_for(
+        &self,
+        task_id: i64,
+        task: &mut Value,
+        busy: bool,
+        all: &waits::HoldsAll,
+    ) -> R<&'static str> {
         match TaskState::of(task) {
             Some(TaskState::Discarded) => return Ok("discarded"),
             Some(TaskState::Merged) if !busy => {
@@ -151,18 +164,28 @@ impl Engine {
         if flow.waiting_for_person() == "held" {
             return Ok("held");
         }
-        let resumes = self.db(|c| {
-            db::one(
-                c,
-                "SELECT 1 FROM resume_after_limit WHERE task_id = ?1",
-                params![task_id],
-            )
-        })?;
-        if resumes.is_some() {
-            return Ok("resting");
-        }
-        if self.in_line(task_id) {
-            return Ok("in_line");
+        let waits = self.waits_now(task, all)?;
+        // One that is being started is in the line still, and not in its view.
+        let in_line = self.in_line(task_id);
+        let line = if in_line {
+            self.say_line(task_id, all.line_of(self, task_id), all)
+        } else {
+            Value::Null
+        };
+        let what = if line.is_null() { &waits } else { &line }["for"]
+            .as_str()
+            .unwrap_or("");
+        let word = match what {
+            "limit" => "resting",
+            "consent" => "before_you_start",
+            "restart" => "restarting",
+            "refused" => "starts_later",
+            _ if in_line => "in_line",
+            _ => "",
+        };
+        if !word.is_empty() {
+            (task["waits"], task["line"]) = (waits, line);
+            return Ok(word);
         }
         if !flow.waiting_for_person().is_empty() {
             return Ok("decide");
@@ -228,7 +251,7 @@ impl Engine {
             "id": task["id"], "title": task["title"], "project": project["name"], "project_id": task["project_id"],
             "state": task["state"], "standing": standing, "needs_you": NEEDS_YOU.contains(&standing),
             "runs_as": task["runs_as"], "runs_as_name": task["runs_as_name"], "agent": actions::own_agent_of(&task)["agent_name"],
-            "model": task["model"], "created_ts": task["created_ts"],
+            "model": task["model"], "created_ts": task["created_ts"], "waits": task["waits"], "line": task["line"],
         })
     }
 
@@ -444,7 +467,9 @@ mod tests {
     #[test]
     fn a_task_stands_where_its_row_its_turn_and_its_asks_say() {
         let (_dir, e) = engine("standing-words");
-        let word = |id: i64| e.standing(id).unwrap().1;
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        let word = |id: i64| e.standing(id, &waits::HoldsAll::default()).unwrap().1;
         for (state, turn, want) in [
             ("new", "", "not_started"),
             ("working", "", "working"),
@@ -497,7 +522,8 @@ mod tests {
         let id = task(&e, "idle", "done");
         // The turn has ended and the row says idle, but its check has not been started yet.
         let follows = e.following(id);
-        assert_eq!(e.standing(id).unwrap().1, "working");
+        let now = e.standing(id, &waits::HoldsAll::default()).unwrap().1;
+        assert_eq!(now, "working");
         let (me, asked) = (e.clone(), Instant::now());
         let waited = std::thread::spawn(move || me.task_status(id, 20).unwrap());
         std::thread::sleep(Duration::from_millis(600));
