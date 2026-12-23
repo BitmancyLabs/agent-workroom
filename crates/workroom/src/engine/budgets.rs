@@ -565,12 +565,20 @@ impl Engine {
 
     // ------------------------------------------------------------------ the API
 
-    /// `GET /api/budgets`: each budget with how much of it is used in its period now.
-    pub fn budgets_view(&self) -> R<Value> {
+    /// `GET /api/budgets`: each budget with how much of it is used in its period now. Asked for one organization, not
+    /// those that count another or an account only others may use, which are `elsewhere`, a number.
+    pub fn budgets_view(&self, org: Option<&str>) -> R<Value> {
         let agents = self.agents();
         let now = now();
         let mut out = Vec::new();
-        for b in &agents.budgets {
+        let placing = org.map(|org| self.placing(org)).transpose()?;
+        let counts_here = |b: &Budget| match (org, &b.scope) {
+            (None, _) | (_, budgets::Scope::Item) => true,
+            (Some(org), budgets::Scope::Org(id)) => id == org,
+            (Some(org), budgets::Scope::Workflow { org: of, .. }) => of == org,
+            (Some(org), budgets::Scope::Account(id)) => agents.may_use(id, org),
+        };
+        for b in agents.budgets.iter().filter(|b| counts_here(b)) {
             let mut v = self.db(|c| budgets::view(c, b, now))?;
             // An account's budget whose program is not expected to report its measure says so before any turn.
             if let budgets::Scope::Account(id) = &b.scope {
@@ -604,6 +612,7 @@ impl Engine {
         for a in std::iter::once(&agents.every)
             .chain(agents.projects.values())
             .chain(agents.choices.values())
+            .filter(|a| org.is_none_or(|org| agents.may_use(&a.id, org)))
         {
             let why = |m: Measure| expected_missing(a, m).map_or(Value::Null, |w| json!(w));
             let refused = |m: Measure| json!(refused_measure(a, m).is_some());
@@ -613,7 +622,13 @@ impl Engine {
                     "usd_refused": refused(Measure::Usd), "tokens_refused": refused(Measure::Tokens)}),
             );
         }
+        if let Some(placing) = &placing {
+            for items in out.iter_mut().filter_map(|v| v["items"].as_array_mut()) {
+                items.retain(|i| i["item"].as_i64().and_then(|t| placing.of_task(t)) == org);
+            }
+        }
         Ok(json!({
+            "elsewhere": agents.budgets.len() - out.len(),
             "budgets": out,
             "cannot": cannot,
             "file": settings::file_path().map(|p| p.display().to_string()),
@@ -629,7 +644,15 @@ impl Engine {
     /// time zone database does not have (an older one, or none), so the page still shows the usage: the answer's
     /// `tz` says which zone was counted in, and `tz_unknown` the name that was not. `not_known` says why some turns
     /// have no tokens or no cost, by account.
-    pub fn usage_view(&self, by: Option<&str>, since: Option<&str>, tz: Option<&str>) -> R<Value> {
+    /// `org` counts one organization's turns alone, as its budget does: those of tasks made in it.
+    pub fn usage_view(
+        &self,
+        by: Option<&str>,
+        since: Option<&str>,
+        tz: Option<&str>,
+        org: Option<&str>,
+    ) -> R<Value> {
+        let placing = org.map(|org| self.placing(org)).transpose()?;
         let asked = tz.map(str::trim).filter(|t| !t.is_empty());
         let (tz, unknown) = match asked.map(|name| (name, budgets::zone(Some(name)))) {
             Some((_, Ok(zone))) => (zone, None),
@@ -645,13 +668,21 @@ impl Engine {
                     .0
             }
         };
-        let (rows, not_known) = {
+        let (mut rows, not_known) = {
             let conn = lock(&self.db);
             (
-                budgets::usage(&conn, by, since, &tz).map_err(|e| no(400, e))?,
-                budgets::not_known(&conn, since).map_err(|e| no(500, e))?,
+                budgets::usage(&conn, by, since, &tz, org).map_err(|e| no(400, e))?,
+                budgets::not_known(&conn, since, org).map_err(|e| no(500, e))?,
             )
         };
+        // What an item used stays with the organization that paid for it. Its title goes where its project went.
+        if let Some(placing) = placing.as_ref().filter(|_| by == "item") {
+            for row in rows.iter_mut() {
+                if row["item"].as_i64().and_then(|t| placing.of_task(t)) != org {
+                    row["title"] = json!("");
+                }
+            }
+        }
         let zone = tz.iana_name();
         let mut answer = json!({"by": by, "since": since, "tz": zone, "usage": rows, "not_known": not_known,
             "note": "Sums are of what the agent programs said they used, counted while they work, so a turn that was cut off is in them. A turn that did not say is counted beside them as not known: more was used than the sum shows."});

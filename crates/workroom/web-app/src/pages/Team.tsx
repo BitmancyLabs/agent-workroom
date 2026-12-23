@@ -23,7 +23,8 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { CHAT_WORDS } from "../lib/chats";
 import { Choose } from "../lib/Choose";
-import { projectsIn } from "../lib/here";
+import { projectsIn, useHere } from "../lib/here";
+import { useRooms } from "../lib/rooms";
 import { Markdown } from "../lib/Markdown";
 import { useOrg } from "../lib/org";
 import { useOrgAgents } from "../lib/queries";
@@ -44,7 +45,6 @@ import { Page } from "./Page";
 type Member = { id: string; name: string; task: number; state: string; answering: boolean; waits_for_person: boolean; asks_folder: boolean };
 type Line = { id: number; who: "person" | "agent" | "workroom"; task_id: number; text: string; ts: number; name?: string; agent?: string; extra: any };
 type Room = { room: { id: number; name: string; org: string; created_ts: number; turns_left: number; max_round_turns: number; project: { id: number; name: string } | null }; agents: Member[]; lines: Line[]; next: string[]; answering: string | null; files: ChatFile[]; more_files: number; files_at: string };
-type RoomRow = { id: number; name: string; org: string; busy: boolean; last_ts: number; agents: { id: string; name: string }[] };
 
 const MAX_SAY = 16000;
 const MIN_MEMBERS = 2;
@@ -52,9 +52,6 @@ const MAX_MEMBERS = 6;
 
 // The rooms and the open room are read again when Workroom says one changed, or when one of its agents' chats moves:
 // its state, a request it makes of the person ("ask") or the answer to one. The requests are read again with them.
-export function useRooms() {
-  return useQuery<{ rooms: RoomRow[] }>({ queryKey: ["rooms"], queryFn: () => api("GET", "/api/rooms") });
-}
 let listening = false;
 function listenOnce() {
   if (listening) return;
@@ -77,14 +74,18 @@ export default function TeamPage() {
     if (route.query.new) { setMaking(true); replace(place("team", route.path)); }
   }, [route.query.new, route.path]);
   const rooms = useRooms();
-  const list = rooms.data?.rooms ?? [];
+  const here = useHere();
+  const list = here ? (rooms.data?.rooms ?? []).filter((r) => here.holdsOrg(r.org)) : [];
+  // A team chat opened by its address is drawn once it is known whose it is, and that organization is open (`useOrgOfPlace`).
+  const row = open === null ? undefined : rooms.data?.rooms.find((r) => r.id === open);
+  const known = !!here && (rooms.isError || (!!rooms.data && (!row || here.holdsOrg(row.org))));
   const showList = !phone || open === null;
   // On a phone an open room is the whole view, as a task is: it fills the frame above the tab bar (the Shell makes #main
   // full), its own head says where it is and leads back, and only what was said scrolls, so the box stays in view.
   if (phone && open !== null) {
     return (
       <>
-        <RoomView key={open} id={open} />
+        {known ? <RoomView key={open} id={open} /> : <RoomLoading />}
         <NewRoomDialog open={making} onClose={() => setMaking(false)} />
       </>
     );
@@ -132,7 +133,7 @@ export default function TeamPage() {
           </nav>
         )}
         {open !== null ? (
-          <RoomView key={open} id={open} />
+          known ? <RoomView key={open} id={open} /> : <RoomLoading />
         ) : !phone || list.length === 0 ? (
           <div className="rounded-2xl bg-card wb-lift">
             <EmptyState icon={<MessagesSquare className="size-5" />} title={list.length ? "Open a team chat" : "No team chat yet"}
@@ -144,6 +145,10 @@ export default function TeamPage() {
       <NewRoomDialog open={making} onClose={() => setMaking(false)} />
     </Page>
   );
+}
+
+function RoomLoading() {
+  return <div className={cn("bg-card p-5", useIsMobile() ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
 }
 
 function RoomView({ id }: { id: number }) {
@@ -163,7 +168,7 @@ function RoomView({ id }: { id: number }) {
   const asking = v?.agents.filter((a) => a.waits_for_person || a.asks_folder).map((a) => a.id).join() ?? "";
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [count, asking]);
   if (q.isError) return <div className={cn(phone && "overflow-y-auto p-3")}><ErrorState name="room" title="This team chat didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>;
-  if (!v) return <div className={cn("bg-card p-5", phone ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
+  if (!v) return <RoomLoading />;
   const busy = v.answering !== null || v.next.length > 0;
   const listed = new Set(v.files.map((f) => f.path));
   // Whether the team has a file still. Beyond what is listed it may: opening it says so where it has not.

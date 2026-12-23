@@ -195,7 +195,7 @@ Only you lift a stop:
 | `POST /api/budgets/ID` | Change one; a key left out stays as it is |
 | `POST /api/budgets/ID/remove` | Take one out of the file. The meter keeps what it counted |
 | `POST /api/budgets/ID/allow` | `{"turns": N}`: let N more turns start past the limit in this period |
-| `GET /api/usage` | The meter, added up (above) |
+| `GET /api/usage` | The meter, added up (above). With `?org=ID`, the turns of that organization alone; `GET /api/budgets?org=ID` leaves out the budgets that count another's, and says how many (`elsewhere`) |
 
 In the record ([record.md](record.md) lists every action): `settings.budget.add`, `settings.budget.change` and `settings.budget.remove` and `budget.allow` by
 `person`; `budget.warn`, `budget.stop`, `budget.pass` and `budget.unmeasured` by `workroom`, each with the budget,

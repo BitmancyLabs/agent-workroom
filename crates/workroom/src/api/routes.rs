@@ -49,6 +49,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ));
     }
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
+    // An answer about one organization's things and this computer's own (`engine::placing`): the page asks for the open one.
+    let org = req.query.get("org").map(String::as_str);
     match (req.method.as_str(), parts.as_slice()) {
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
         ("GET", ["api", "state"]) => reading(|| engine.state()).map(|mut state| {
@@ -162,7 +164,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // Words in what was said, in every conversation, and the part of a long one around a place (`engine::find_said`).
         ("GET", ["api", "find"]) => {
             let of = |name: &str| req.query.get(name).map_or("", |v| v.as_str());
-            engine.find(of("q"), of("page"), of("n").parse().unwrap_or(0))
+            engine.find(org, of("q"), of("page"), of("n").parse().unwrap_or(0))
         }
         ("GET", ["api", "tasks", id, "around"]) => {
             let entry = req.query.get("entry").and_then(|e| e.parse().ok());
@@ -242,9 +244,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "messages", id, "release"]) => engine.release_message(id_of(id)?),
         ("POST", ["api", "messages", id, "drop"]) => engine.drop_message(id_of(id)?),
         // The bell's notices (`engine::notices`): read, cleared, nothing else.
-        ("GET", ["api", "notices"]) => engine.notices_view(),
+        ("GET", ["api", "notices"]) => engine.notices_view(org),
         ("GET", ["api", "news"]) => engine.news_view(),
-        ("POST", ["api", "notices", what]) => engine.notices_mark(&body, what),
+        ("POST", ["api", "notices", what]) => engine.notices_mark(org, &body, what),
         // Team chats (`engine::rooms`): the person and two to six named agents in one conversation.
         ("GET", ["api", "rooms"]) => engine.rooms_view(),
         ("POST", ["api", "rooms"]) => engine.create_room(&body),
@@ -309,7 +311,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 .and_then(|t| t.parse().ok())
                 .unwrap_or(500);
             let actions = req.query.get("actions").map(String::as_str);
-            engine.record_entries(task, actions, limit)
+            match org {
+                Some(org) if task.is_none() => engine.record_entries_in(org, actions, limit),
+                _ => engine.record_entries(task, actions, limit),
+            }
         }
         ("GET", ["api", "record", "actions"]) => Ok(crate::record_actions::json()),
         ("GET", ["api", "record", "verify"]) => {
@@ -439,7 +444,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("POST", ["api", "program-runs", id, "stop"]) => engine.program_run_stop(id_of(id)? as u64),
         // Budgets: limits of the person's own in the settings file, and what the meter holds.
-        ("GET", ["api", "budgets"]) => engine.budgets_view(),
+        ("GET", ["api", "budgets"]) => engine.budgets_view(org),
         ("POST", ["api", "budgets"]) => engine.add_budget(&body),
         ("POST", ["api", "budgets", id]) => engine.change_budget(id, &body),
         ("POST", ["api", "budgets", id, "remove"]) => engine.remove_budget(id),
@@ -448,6 +453,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             req.query.get("by").map(String::as_str),
             req.query.get("since").map(String::as_str),
             req.query.get("tz").map(String::as_str),
+            org,
         ),
         // Tools: what agents can do with Workroom's own, and the MCP servers of this machine, which a named agent's file names by their ids.
         ("GET", ["api", "abilities"]) => Ok(engine.abilities_view()),

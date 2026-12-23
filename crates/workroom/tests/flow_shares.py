@@ -125,3 +125,23 @@ def shares(base, others):
     check(h.ok("GET", "/api/state")["shares"] == [] and st == 409 and h.entries("share.decline")[-1]["actor"] == "person"
           and idle(h.task(t)) and not [e for e in h.task(t)["events"][n:] if e["kind"] == "user"],
           "an ask the person says no to is gone, cannot be allowed after, and starts no turn", json.dumps(late)[:300])
+
+    # A path the agent guesses inside a project of another organization is not offered, also when that project's folder
+    # is reached through a link by now.
+    h.ok("POST", "/api/orgs", {"name": "Apart"})
+    away = new_repo(base / "apart-press")
+    h.ok("POST", "/api/projects", {"path": str(away), "org": "apart"})
+    plain = base / "of-no-project"
+    plain.mkdir()
+
+    def offered(path):
+        turn(t, "wr ask_for_folder " + json.dumps({"what": "the letters", "why": "to read them", "path": str(path)}))
+        ask = h.ok("GET", "/api/state")["shares"][0]
+        h.ok("POST", f"/api/shares/{ask['id']}/decline")
+        return ask["offered"]
+
+    first = [offered(plain), offered(away)]
+    away.rename(base / "apart-moved")
+    os.symlink(base / "apart-moved", away)
+    check(first == [str(plain.resolve()), ""] and offered(away) == "",
+          "a guessed folder is offered, but not one of another organization's project, by its own path or through a link", str(first))

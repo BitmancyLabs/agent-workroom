@@ -167,6 +167,13 @@ impl Engine {
         }
         let here = self.linkable(task_id)?;
         let there = self.linkable(other)?;
+        // Organizations are kept apart: a link would show each the other's task.
+        if !self.same_org(task_id, other)? {
+            return Err(no(
+                409,
+                "the two tasks are in different organizations, which are kept apart: link tasks of one organization",
+            ));
+        }
         if starts {
             if here.project_id != there.project_id {
                 return Err(no(

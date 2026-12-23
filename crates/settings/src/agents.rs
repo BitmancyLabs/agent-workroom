@@ -647,7 +647,7 @@ impl Agents {
 
     /// Whether the projects of organization `org` may run as the account (or kind) `id`: every account may be used
     /// by every organization, unless its `orgs` names some.
-    pub(crate) fn may_use(&self, id: &str, org: &str) -> bool {
+    pub fn may_use(&self, id: &str, org: &str) -> bool {
         self.account_orgs
             .get(id)
             .is_none_or(|only| only.iter().any(|o| o == org))
