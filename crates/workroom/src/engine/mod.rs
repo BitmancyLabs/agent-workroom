@@ -39,6 +39,7 @@ use crate::record_entry::to_ledger;
 use crate::recorder::{Entry, Recorder, Waits};
 use crate::rows;
 use crate::task_state::TaskState;
+use crate::uid;
 pub use crate::words::{clip, clip_ends};
 use agent::entry::{self, AgentEntry, ToldNetwork};
 use agent::guards::{has_token, names_sign_in, redact, say_where, tokens_in_file};
@@ -1337,6 +1338,10 @@ impl Engine {
             if let Some(org) = page_reads::reading(|| self.org_of_subject(subject, &detail)) {
                 detail.insert("org".into(), LValue::Str(org));
             }
+        }
+        // Its number means this task here alone; this id, everywhere.
+        if let Some(id) = page_reads::reading(|| self.uid_of_subject(subject)) {
+            detail.insert(uid::FIELD.into(), LValue::Str(id));
         }
         // And which person did it, or whose task it is about. Never a caller's word: it is said here alone.
         debug_assert!(

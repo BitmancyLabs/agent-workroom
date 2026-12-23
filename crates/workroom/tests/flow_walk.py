@@ -103,7 +103,7 @@ def flow(h, home, repo):
     assert status == 200, data
     merges = [e["detail"] for e in h.entries("task.merge", task=t1)]
     check((repo / "hello.txt").exists() and (repo / "fixed.txt").exists() and len(merges) == 1
-          and {k for k in merges[0] if k not in ("org", "person_id")} == {"branch", "into", "merge_commit", "head", "worktree_removed", "branch_removed"}
+          and {k for k in merges[0] if k not in ("org", "person_id", "uid")} == {"branch", "into", "merge_commit", "head", "worktree_removed", "branch_removed"}
           and merges[0]["merge_commit"] == data["merge_commit"] and merges[0]["worktree_removed"] and merges[0]["branch_removed"],
           "the record's entry of a merge says what was merged into what and what was cleared away after it, and names no review; a page of an earlier version that still sends `anyway` is answered the same",
           str(merges))

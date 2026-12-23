@@ -54,6 +54,7 @@ mod task_state;
 mod test_script;
 mod tools_bridge;
 mod track;
+mod uid;
 mod usage_cli;
 mod web;
 mod workflows;

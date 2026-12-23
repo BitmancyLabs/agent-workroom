@@ -608,6 +608,16 @@ the view `project_rows`, a project with its main folder's columns, so an answer 
 `project_folder::set` is the one writer. `finish_half`, which a half-done Finish leaves, stays with the project, and a
 folder shared for reading (`shares`) is not a row of `folders` yet.
 
+Every row that is a thing of its own (a project, a folder, a task, a conversation, a turn, a message between agents, a
+request and its answer, a proposal, a shared folder, a team chat and its lines, a check) has two ids. Its number (`id`) counts
+from 1 on every computer: it is the key, and what addresses, commands and people use. Its `uid` (`uid.rs`) is a UUID of version
+7 that no other Workroom ever gives, for the day when the rows of two computers meet. A trigger of the table gives it, so a row
+has one whoever writes it, and it never changes, also when a copy of the database is put back. (One exception: a copy from
+before folders had rows of their own has none to keep a folder's in, so the folder gets another. Nothing outside the
+database names it.) The API's answers have it beside `id`; requests go on naming things by number. A `uid` is a name and
+not a secret: it holds the time it was made, and nothing is let in by it. The Workroom itself has one too (table `workroom`), which no agent is told. A test names the tables
+that have none, each with the reason, so a new table is not forgotten.
+
 The engine is one of those modules, of many files that still lead back to one another. They are sorted into areas, from
 the database and the record at the bottom to backups at the top, and an area may use the ones below it.
 `tests/checks/test_engine_areas.py` holds the areas and the calls that go up still, a list that only gets shorter: it
@@ -917,7 +927,7 @@ the record's end cannot be noticed any more, which the command says. Going
 back gives no agent more than it has now: an "always allow", a shared folder, a task's way of asking or a coordinator's leave
 that the person took back or narrowed since stays so, a coordinator that is off stays off, the commands after Finish and
 for a ready-made build are the present ones, turns let through past a budget are taken out, and what was used since still counts. People stay who they are now, under the
-same ids, for the record names them. No number
+same ids, for the record names them, and work that is there now keeps the `uid` it has. No number
 of a task, project or turn is given twice. What ran or waited then is stopped, and every project is paused. The record
 gets `database.put_back` with who did it; the steps that wait to go into the record stay in their own file.
 

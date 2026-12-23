@@ -1153,14 +1153,18 @@ fn people_stay_who_they_are_when_another_part_of_the_database_is_damaged() {
         let t = TestDir::new("wr-database", &format!("damaged-{table}"));
         let home = data(&t);
         let id = crate::people::own(&raw(&home)).unwrap();
+        let work = all(&home, UIDS);
         // The copy a first start with people makes: from before them.
         let conn = raw(&home);
-        conn.execute_batch("ALTER TABLE people RENAME TO kept_aside")
-            .unwrap();
         let version = db::version(&conn).unwrap();
-        let copy = copies::make(&conn, &home, version, 1_800_000_000).unwrap();
-        conn.execute_batch("ALTER TABLE kept_aside RENAME TO people")
-            .unwrap();
+        let old = home.join("old.db");
+        std::fs::copy(crate::paths::db_file(&home), &old).unwrap();
+        let before = Connection::open(&old).unwrap();
+        without_uids(&before);
+        before.execute_batch("DROP TABLE people").unwrap();
+        let copy = copies::make(&before, &home, version, 1_800_000_000).unwrap();
+        drop(before);
+        std::fs::remove_file(&old).unwrap();
         let page: i64 = conn
             .query_row(
                 "SELECT rootpage FROM sqlite_master WHERE name = ?1",
@@ -1178,6 +1182,7 @@ fn people_stay_who_they_are_when_another_part_of_the_database_is_damaged() {
         drop(open(&home).unwrap());
         let now = crate::people::own(&raw(&home)).unwrap();
         assert_eq!(now == id, kept, "{table}");
+        assert_eq!(all(&home, UIDS), work, "{table}");
     }
 }
 
@@ -1208,4 +1213,121 @@ fn work_from_before_people_were_kept_names_nobody_and_the_record_still_holds() {
         [json!({"name": "", "computer": 1})]
     );
     assert!(verified(&home));
+}
+
+/// The ids that some of the work has everywhere, and this Workroom.
+const UIDS: &str =
+    "SELECT 'w' AS t, 1 AS id, uid FROM workroom UNION ALL SELECT 't', id, uid FROM tasks \
+ UNION ALL SELECT 'p', id, uid FROM projects UNION ALL SELECT 'f', id, uid FROM folders \
+ UNION ALL SELECT 'u', id, uid FROM turns";
+
+/// A database as it was before there were such ids.
+fn without_uids(conn: &Connection) {
+    let each = |sql: &str| {
+        for table in crate::uid::TABLES {
+            conn.execute_batch(&sql.replace("{table}", table)).unwrap();
+        }
+    };
+    each("DROP TRIGGER {table}_uid_new; DROP TRIGGER {table}_uid_stays; DROP INDEX {table}_uid;");
+    conn.execute_batch("DROP VIEW project_rows; DROP TABLE workroom;")
+        .unwrap();
+    each("ALTER TABLE {table} DROP COLUMN uid;");
+}
+
+#[test]
+fn work_that_is_there_now_keeps_its_id_when_an_older_copy_is_put_back() {
+    let t = TestDir::new("wr-database", "uid");
+    let home = data(&t);
+    let now = all(&home, UIDS);
+    // A copy from before there were such ids, with a task that is not there now.
+    let old = home.join("old.db");
+    std::fs::copy(crate::paths::db_file(&home), &old).unwrap();
+    let conn = Connection::open(&old).unwrap();
+    without_uids(&conn);
+    conn.execute(
+        "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (5, 1, 'Gone', 'p', 'idle', 1)",
+        [],
+    )
+    .unwrap();
+    let copy = copies::make(&conn, &home, db::version(&conn).unwrap(), 1_800_000_000).unwrap();
+    drop(conn);
+    std::fs::remove_file(&old).unwrap();
+
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    drop(db::open(&crate::paths::db_file(&home)).unwrap());
+    let then = all(&home, UIDS);
+    assert!(now.iter().all(|row| then.contains(row)), "{now:?} {then:?}");
+    let came: Vec<_> = then.iter().filter(|row| !now.contains(row)).collect();
+    assert_eq!(came.len(), 1, "{came:?}");
+    assert!(came[0]["id"] == 5 && came[0]["uid"].as_str().unwrap().len() == 36);
+}
+
+#[test]
+fn a_task_and_a_project_keep_the_id_the_record_names_when_the_database_cannot_be_read() {
+    let t = TestDir::new("wr-database", "uid-record");
+    let home = data(&t);
+    let old = home.join("old.db");
+    std::fs::copy(crate::paths::db_file(&home), &old).unwrap();
+    let conn = Connection::open(&old).unwrap();
+    without_uids(&conn);
+    let copy = copies::make(&conn, &home, db::version(&conn).unwrap(), 1_800_000_000).unwrap();
+    drop(conn);
+    std::fs::remove_file(&old).unwrap();
+    let ids = |what: &str| {
+        all(
+            &home,
+            &format!("SELECT id, uid FROM {what} WHERE id < 3 ORDER BY id"),
+        )
+    };
+    let (tasks, projects) = (ids("tasks"), ids("projects"));
+    let own = || crate::uid::own(&raw(&home)).unwrap().unwrap();
+    let workroom = own();
+    append_as_person(
+        &home,
+        "workroom.start",
+        "workroom",
+        json!({"uid": workroom}),
+    )
+    .unwrap();
+    // The last entry of a task names the id of another one, as no Workroom writes it: that one is not given twice.
+    let named = [
+        ("project/1", &projects[0]),
+        ("project/2", &projects[1]),
+        ("task/1", &tasks[0]),
+        ("task/2", &tasks[0]),
+    ];
+    for (subject, row) in named {
+        append_as_person(&home, "task.create", subject, json!({"uid": row["uid"]})).unwrap();
+    }
+    let len = bytes(&home).len();
+    std::fs::write(crate::paths::db_file(&home), vec![7u8; len]).unwrap();
+    let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert!(done.unread.is_some());
+    drop(open(&home).unwrap());
+    assert_eq!(ids("projects"), projects);
+    assert_eq!(own(), workroom);
+    let now = ids("tasks");
+    assert_eq!(now[0], tasks[0]);
+    assert!(now[1]["uid"] != tasks[0]["uid"] && now[1]["uid"].as_str().unwrap().len() == 36);
+}
+
+#[test]
+fn work_keeps_its_id_when_a_copy_from_before_the_folder_was_a_row_is_put_back() {
+    let t = TestDir::new("wr-database", "uid-first");
+    let home = first_version(&t);
+    drop(open(&home).unwrap());
+    // Its folder gets another: that copy has no row for one, and nothing outside the database names it.
+    let work = || {
+        let mut rows = all(&home, UIDS);
+        rows.retain(|r| r["t"] != "f");
+        rows
+    };
+    let now = work();
+    let copy = copies::list(&home).remove(0);
+    assert_eq!(copy.version, 1);
+    for at in [1_800_000_100, 1_800_000_200] {
+        put_back::put_back(&home, &copy, at).unwrap();
+        drop(open(&home).unwrap());
+        assert_eq!(work(), now);
+    }
 }

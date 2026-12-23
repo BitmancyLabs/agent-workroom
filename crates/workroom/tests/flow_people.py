@@ -60,6 +60,15 @@ def people(base, others):
     check(ends and all(actor != "person" and person == me for actor, person in ends),
           "a step no person took is kept with whose task it is about", str(ends))
 
+    # Each thing has, beside its number, the id it has everywhere (`src/uid.rs`), in the answers too.
+    v, st = h.task(t), h.ok("GET", "/api/state")
+    share = h.ok("GET", f"/api/tasks/{t}/shares")["shares"]
+    things = [v["task"], *v["sessions"], *v["turns"], *v["permissions"], *share, *st["tasks"], *st["projects"]]
+    ids = {x.get("uid", "") for x in things}
+    check(all(len(x) == 36 and x[14] == "7" for x in ids) and len(ids) == len(things) - 1 and me not in ids,
+          "a project, a task, a conversation, a turn, a request and a shared folder each say the id they have everywhere",
+          str([(x["id"], x.get("uid")) for x in things]))
+
     # With a command.
     before = len(kept("consent.accept"))
     subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(home)], env=h.env, check=True,

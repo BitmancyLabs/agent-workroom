@@ -223,7 +223,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT s.id, s.task_id, s.project_id, s.scope, s.what, s.why, s.guess, s.ts, t.title AS from_title, t.room, \
+                    "SELECT s.id, s.uid, s.task_id, s.project_id, s.scope, s.what, s.why, s.guess, s.ts, t.title AS from_title, t.room, \
                      p.name AS project_name FROM shares s LEFT JOIN tasks t ON t.id = s.task_id \
                      LEFT JOIN projects p ON p.id = s.project_id WHERE s.state = 'asked' \
                      AND COALESCE(t.state, '') != 'discarded' ORDER BY s.id",
@@ -601,7 +601,7 @@ impl Engine {
         let kept = self.db(|c| {
             db::rows(
                 c,
-                "SELECT id, project_id, task_id, scope, folder, name, what, by, ts, decided_ts FROM shares \
+                "SELECT id, uid, project_id, task_id, scope, folder, name, what, by, ts, decided_ts FROM shares \
                  WHERE state = 'allowed' AND project_id = ?1 AND (scope = 'project' OR (?2 != 0 AND task_id = ?2)) \
                  ORDER BY id",
                 params![project_id, task_id],

@@ -148,6 +148,7 @@ RULES = [
     (SRC + "db.rs", "flow:walk flow:harder flow:backups"),
     (SRC + "db/folders.rs", "flow:walk flow:project_controls flow:database_copy flow:check_fix checks:project_folder"),
     (SRC + "rows.rs", "flow:walk"),
+    (SRC + "uid.rs", "unit:workroom flow:people flow:database_copy"),
     (SRC + "people.rs", "flow:people flow:walk flow:database_copy checks:people"),
     (SRC + "project_folder.rs", "flow:walk flow:project_controls flow:tidy flow:agent_switch"),
     (SRC + "record*.rs", "flow:walk page:words"),
