@@ -11,7 +11,8 @@ def record_waits(base, others):
     itself with when it happened; one that is asked first is refused meanwhile, and the page and `record verify` say
     how many wait."""
     home, repo = base / "h-record-waits", new_repo(base / "repo-record-waits")
-    h = Workroom(home).start(); others.append(h)
+    # No daily backup, which is made seconds after a start and is a step too: it would wait with the ones counted here.
+    h = Workroom(home, {"WORKROOM_BACKUP_KEEP": "0"}).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     a, b, c = (h.new_task(project, "say hi", title=t) for t in ("One", "Two", "Three"))
     kept = home / "record" / "waiting.ndjson"

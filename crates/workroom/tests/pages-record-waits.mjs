@@ -8,7 +8,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-record-waits");
+// No daily backup, which is made seconds after a start and is a step too: it would wait with the ones counted here.
+const w = await startWorkroom("pages-record-waits", { env: { WORKROOM_BACKUP_KEEP: "0" } });
 const { b, ok, get, post } = w;
 const home = `${w.base}/data`;
 const SIZES = [[1280, 860], [950, 865], [390, 844]];
