@@ -334,6 +334,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from the exit codes
    of its parts alone, never from its words: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
    because of it; the record has each run as `check.quick`.
+   A person who writes no command can ask for one from their own sentences (`engine/own_words.rs`). The agent of an
+   ordinary task writes it into the project's files, and after its turn the program tries it on the task's commit, in the
+   same sandbox with the same folders (`check.shown`): on an example the check must let through and a made-up mistake it
+   must catch. It is tried only when the file that reads yours and reports, `quick-check/look.py`, is byte for byte the
+   program's own. That keeps an agent's mistakes from looking like a check that works. It is no proof against an agent
+   that means to deceive: the rules beside it are the agent's code, run in the same Python, and could print a result of
+   their own, so you review them as other work. Only you can say yes (`project.own_words_yes`), to the git tree that was
+   tried, and the project's quick check is set only once a commit of the project holds that tree. Each time an agent asks
+   for the check, its files in the sandbox's copy of the work must be that tree, byte for byte but for the line ends git
+   writes itself (CR LF for LF), with no file more, or nothing runs, and the agent and you are told why; rules that changed since are tried and shown to you again (`flow_own_words.py`).
    A project can have a build made ready for its new tasks (`engine/ready.rs`, [ready-build.md](ready-build.md)). The
    program runs a command of yours on the files of the base branch's newest commit, in the check's sandbox with nothing
    more shown to it, and keeps what it built in a folder of its own that no sandbox shows. It never takes anything from a

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "04:45",
+  "kind": "new",
+  "title": "A quick check in your own words",
+  "body": "In a project's settings, write what must always be true of the work, such as \"every table's total is the sum of its rows\". An agent makes a check of it, and you see what it catches before you say yes. For texts, Word, CSV and Excel files.",
+  "open": "",
+  "moved": []
+}

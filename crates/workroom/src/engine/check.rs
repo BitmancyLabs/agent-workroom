@@ -784,8 +784,8 @@ impl Engine {
                         self.prepare_and_run(&mut fence, (prepare, command), limit, own)
                     }
                     // Nothing has run in the sandbox yet: the lists are of the work copy as the agent has it.
-                    Some(given) => match given.write_lists(&view_dir, fence.work_copy()) {
-                        Err(e) => failed(format!("what the task changed could not be read: {e}")),
+                    Some(given) => match given.before_run(&view_dir, fence.work_copy()) {
+                        Err(why) => failed(why),
                         Ok(()) => {
                             in_place();
                             let (followed, argv) = shell::followed(command);

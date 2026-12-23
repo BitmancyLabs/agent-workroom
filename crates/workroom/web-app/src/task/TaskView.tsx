@@ -13,6 +13,7 @@ import { isArchived, setArchived } from "../lib/archive";
 import { useAppState } from "../lib/appState";
 import { useHere } from "../lib/here";
 import { ShareAskCards } from "./Shares";
+import { OwnWordsCard } from "./OwnWords";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { namesTask, readTask, withEvents } from "../lib/queries";
@@ -462,7 +463,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
           view={withPendingQueue(chatView(st, v, textBack, agentMenu(st, v)), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
-          pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} now={now} />
+          pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} onFinish={show.merge ? () => void actions.merge() : undefined} now={now} />
       </div>
       <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}
         tabs={tabBar} pane={tab !== "session" ? panes : undefined}
@@ -530,9 +531,9 @@ function PendingMsg({ p, preparing }: { p: Pending; preparing: string }) {
   </div>;
 }
 
-function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop, now, pending, preparing }: {
+function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop, onFinish, now, pending, preparing }: {
   hidden: boolean; v: any; st: any; events: Ev[]; blocks: ReturnType<typeof buildConversation>; doing: ReturnType<typeof nowDoing>; projectName: string;
-  view: View; bridge: Bridge; onStop: () => void; now: number; pending: Pending[]; preparing: string;
+  view: View; bridge: Bridge; onStop: () => void; onFinish?: () => void; now: number; pending: Pending[]; preparing: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const asks = useRef<HTMLDivElement>(null);
@@ -619,7 +620,8 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
         <span className="w-time mono" title={stepS !== null ? "time worked this turn" : undefined}>{spentWords(s)}</span>
         <button id="working-stop" type="button" onClick={onStop}>Stop</button>
       </div>
-      <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}<ShareAskCards st={st} taskId={task.id} /></div>
+      <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}<ShareAskCards st={st} taskId={task.id} />
+        <OwnWordsCard project={st?.projects?.find((p: any) => p.id === task.project_id)} task={task} onFinish={onFinish} /></div>
       {v.agent_off ? <AgentOff off={v.agent_off} st={st} task={task} />
         : v.account_stop ? <AccountStop stop={v.account_stop} st={st} task={task} fixed={!!v.step_agent} /> : null}
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>

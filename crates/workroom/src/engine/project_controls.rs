@@ -19,7 +19,7 @@ use super::*;
 
 impl Engine {
     /// A person's project, for a change of its own: the quick chats' project is Workroom's.
-    fn persons_project(&self, project_id: i64, what: &str) -> R<rows::Project> {
+    pub(super) fn persons_project(&self, project_id: i64, what: &str) -> R<rows::Project> {
         let project = self.project(project_id)?;
         if project.is_chats() {
             return Err(no(409, format!("quick chats are not a project to {what}")));
