@@ -193,6 +193,9 @@ what another task did ("why did yesterday's review stop?"):
 | `read_session` | One item's conversation (what was asked, what its agent said, how each turn ended, Workroom's notes, the workflow's actions; tool calls and thinking when asked with `tools` and `thinking`), its entries of the record, or its summary. Each entry has a number: `before` and `after` page through it; without them it gives the end |
 | `search_sessions` | Words found in the conversations it can read, each hit with its item and entry number. Not its own item unless it names it |
 
+`search_sessions` finds words with the same search as your own Ctrl K ([architecture.md](architecture.md), "Finding what
+was said"), over the items below.
+
 Which items, by the setting `sessions.reach` (`WORKROOM_SESSIONS_REACH`, or `workroom config set sessions.reach ...`,
 on the page under **Agents**, "Reading other sessions"):
 
