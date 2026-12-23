@@ -4,7 +4,7 @@ import json, pathlib
 from flowlib import check, git, idle, new_repo, record_of, rested, step_yaml, workflow_yaml, Workroom
 
 
-# seconds: 45
+# seconds: 55
 def writer(base, others):
     """An item that goes through several agents: what Workroom asks about the work (combine it with newer work, mend what
     the check found) goes to the agent that wrote it, in the conversation it wrote it in, and the item stays in its step.
@@ -120,6 +120,26 @@ def writer(base, others):
     check(gone and v["turns"][-2]["state"] == "failed" and "No conversation found" in v["turns"][-2]["outcome"] and by(v)[-2:] == [by(v)[1]] * 2
           and talk(v) not in ("", wrote_in) and "You wrote this item's work" in json.dumps(record_of(h, t, "task.agent")),
           "a conversation that is not there any more is followed by one new turn of the same agent", json.dumps([len(gone), by(v), [x["outcome"][:80] for x in v["turns"][-3:]]]))
+
+    # Its turn in the line of finished work comes and it clashes: the same agent is asked, with no press of anybody's.
+    l, lrepo = project("repo-wr-line")
+    t, _, wrote_in = built(l, "In line")
+    first = h.new_task(l, "writenow both.txt main-side", title="Ahead", mode="accept-edits", start=True)
+    h.wait(first, lambda v: idle(v) and v["turns"])
+    h.ok("POST", f"/api/projects/{l}/check-command", {"command": "if grep -qsx main-side both.txt; then sleep 4; fi", "when": "asked"})
+    h.ok("POST", f"/api/tasks/{first}/check")
+    h.wait(first, lambda v: (v["check"] or {}).get("state") == "running")
+    h.finish(first)
+    h.ok("POST", f"/api/projects/{l}/pause", {})
+    h.wait(first, lambda v: v["check"]["state"] == "passed")
+    status, said = h.finish(t)
+    h.ok("POST", f"/api/projects/{l}/pause", {"paused": False})
+    v = h.wait(t, lambda v: rested(v) and (v["task"]["finish_line"] or {}).get("state") == "left", secs=60)
+    check(said.get("in_line") and by(v)[-1] == by(v)[1] and talk(v) == wrote_in and v["task"]["finish_line"]["kind"] == "combined"
+          and v["task"]["step"] == "ready" and v["workflow"]["waiting"] is True,
+          "in the line of finished work too it is combined by the agent that wrote it, and the item stays in its step",
+          json.dumps([status, said, by(v), v["task"]["finish_line"], v["task"]["step"]]))
+    check(h.finish(t)[0] == 200 and (lrepo / "both.txt").read_text() == "both-sides\n", "finished again, both are in")
 
     # The step the item rests in has an agent of its own that may write. It is not the writer, and stands in for it.
     q, qrepo = project("repo-wr-help")
