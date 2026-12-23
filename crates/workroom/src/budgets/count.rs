@@ -314,12 +314,21 @@ impl Count {
     /// and of which nothing was counted yet is not known, not 0: its first call was under way.
     fn said(&self) -> (Option<f64>, Option<Tokens>) {
         let (now, before) = (self.now(), self.before());
+        // Rounded words may say less than the exact total the turn began from: they show no more use, not a new total.
+        let exact = self.exact.unwrap_or_default();
+        let as_before = |now: f64, before: f64| exact.cost.is_none() && same_cost(now, before);
         let cost = now.cost.map(|now| match before.cost {
             Some(before) if now >= before => now - before,
+            Some(before) if as_before(now, before) => 0.0,
             _ => now,
         });
+        let went_on = match (now.cost, before.cost) {
+            (Some(now), Some(before)) => now >= before || as_before(now, before),
+            _ => false,
+        };
         let added = now.tokens.map(|now| match before.tokens {
             Some(before) if now.covers(before) => now.less(before),
+            Some(before) if exact.tokens.is_none() && went_on => now.most(before).less(before),
             // The kept total has no tokens (an earlier version's), so what was added cannot be told from it.
             None if before.cost.is_some_and(|c| c > 0.0) => Tokens::default(),
             _ => now,
@@ -607,6 +616,29 @@ mod tests {
             tokens: None,
         };
         assert!(near(used(true, anew).0, 51.067));
+    }
+
+    #[test]
+    fn a_cut_turn_whose_rounded_words_say_less_than_the_exact_total_before_it_is_not_charged_for_that_total(
+    ) {
+        let known = Total {
+            cost: Some(50.064),
+            tokens: Some(t(10, 5432, 0, 0)),
+        };
+        let words = |cost: &str, out: &str| {
+            let text = format!("Total cost: ${cost}\n m:  12 input, {out} output, 0 cache read, 0 cache write (${cost})");
+            Total::of_words(&text).unwrap()
+        };
+        let used = |cost: &str, out: &str| {
+            let mut c = Count::new(known);
+            c.starts_at(words("50.06", "5.4k"));
+            c.stands_at_about(words(cost, out));
+            c.used()
+        };
+        assert_eq!(used("50.06", "5.4k"), (None, Some(t(2, 0, 0, 0))));
+        let (cost, tokens) = used("50.09", "5.5k");
+        assert!(near(cost, 0.026), "{cost:?}");
+        assert_eq!(tokens, Some(t(2, 68, 0, 0)));
     }
 
     #[test]
