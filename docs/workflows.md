@@ -229,6 +229,9 @@ agent that writes, with the rubric's findings as its reply; `approve` moves it o
 nothing about Finish: with no such step, or with no workflow of your own, Finish is the plain next thing to do, with
 no warning and no review asked for (`engine/tasks.rs`, `merge`).
 
+What a program can check in such work (a word that is never used, a total that does not add up) can be a quick check made
+from your own sentences ([quick-check.md](quick-check.md#one-made-from-your-own-sentences)).
+
 ## The format
 
 The file's keys, all of them. A key that is not here refuses the file.
