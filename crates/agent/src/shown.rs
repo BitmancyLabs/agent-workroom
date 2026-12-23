@@ -1,12 +1,13 @@
 //! What of an agent program's own install may be shown in the sandbox. Hermes and Pi are installed as folders, and an
-//! install can lie anywhere: in the home folder, beside sign-ins, over a file with keys. So each folder (and Pi's
-//! runtime, a single file) is held against the same rules here, when the install is found and again before every
-//! turn. A rule that only one program needs stays with it and is handed in ([`folder_problem`]).
+//! install can lie anywhere: in the home folder, beside sign-ins, over a file with keys. So each folder is
+//! held against the same rules here ([`folder_problem`]), when the install is found and again before every turn. A
+//! rule that only one program needs stays with it and is handed in. Pi's runtime is a single file: it is only kept
+//! out of the private places ([`file_problem`]).
 
 use std::path::{Path, PathBuf};
 
-/// Files that hold an agent program's or a provider's keys and sign-ins. No folder that holds one of them, by that name, anywhere in it, is
-/// shown.
+/// Files that hold an agent program's or a provider's keys and sign-ins. No folder that holds one of them, by that
+/// name, anywhere in it, is shown.
 const PRIVATE_FILES: [&str; 2] = [".env", "auth.json"];
 
 /// How deep, and through how many entries, a folder that would be shown is looked through for [`PRIVATE_FILES`]. A
@@ -144,7 +145,7 @@ fn is_folder(kind: std::io::Result<std::fs::FileType>, path: &Path) -> Result<bo
 
 #[cfg(test)]
 mod tests {
-    use super::is_folder;
+    use super::{file_problem, is_folder};
     use crate::{hermes, pi};
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
@@ -295,6 +296,69 @@ mod tests {
                 ))
             );
         }
+    }
+
+    #[test]
+    fn both_the_name_and_the_real_place_of_a_folder_count() {
+        let dir = testdir::TestDir::new("workroom-shown", "names");
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (real_home, tools) = (base.join("disk/me"), base.join("tools/agent"));
+        for f in [
+            real_home.join("logins"),
+            base.join("disk/hermes/profiles"),
+            tools.clone(),
+        ] {
+            std::fs::create_dir_all(f).unwrap();
+        }
+        // A home folder that is a link: a folder above its real place holds it too.
+        let home = base.join("me");
+        symlink(&real_home, &home).unwrap();
+        let disk = base.join("disk");
+        for got in asked(&disk, &home, &[]) {
+            assert_eq!(
+                got,
+                Some(format!("{} holds your whole home folder", disk.display()))
+            );
+        }
+        // A link that lies in a private place, and leads out of it.
+        let logins = home.join("logins");
+        let out = logins.join("out");
+        symlink(&tools, &out).unwrap();
+        for got in asked(&out, &home, std::slice::from_ref(&logins)) {
+            assert_eq!(
+                got,
+                Some(format!(
+                    "{} meets {}, which an agent is shown nothing of",
+                    out.display(),
+                    logins.display()
+                ))
+            );
+        }
+        // Hermes' own folder that is a link: its real place is its own folder too.
+        let data = home.join(".hermes");
+        symlink(base.join("disk/hermes"), &data).unwrap();
+        let profiles = base.join("disk/hermes/profiles");
+        let said = hermes::folder_problem(&profiles, &home, &data, &[]).unwrap();
+        assert!(said.contains("outside its install"), "{said}");
+    }
+
+    #[test]
+    fn a_file_shown_by_itself_lies_in_no_private_place() {
+        let home = Path::new("/people/me");
+        let private = [home.join(".ssh")];
+        let asked = |f: &Path| file_problem(f, home, &private);
+        assert_eq!(asked(&home.join(".bun/bin/bun")), None);
+        assert_eq!(
+            asked(home),
+            Some("/people/me is your home folder".to_string())
+        );
+        assert_eq!(
+            asked(&home.join(".ssh/bun")),
+            Some(
+                "/people/me/.ssh/bun meets /people/me/.ssh, which an agent is shown nothing of"
+                    .to_string()
+            )
+        );
     }
 
     #[test]

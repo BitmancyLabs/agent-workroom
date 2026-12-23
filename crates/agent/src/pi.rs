@@ -707,6 +707,19 @@ mod tests {
         assert_eq!(found.binds().len(), 3);
         assert_eq!(found.runtime_dir(), home.join(".bun/bin"));
         assert_eq!(found.problem_now(), None);
+        // A runtime in a private place is refused when the install is found, and again before a turn.
+        let kept_out = vec![home.join(".bun")];
+        let said = find(&launcher, Some(&adapter), &home, &kept_out, &|n| {
+            (n == "bun").then(|| bun.clone())
+        })
+        .unwrap_err();
+        assert!(said.contains(".bun/bin/bun meets"), "{said}");
+        let later = Install {
+            private: kept_out,
+            ..found.clone()
+        };
+        let said = later.problem_now().unwrap();
+        assert!(said.contains(".bun/bin/bun meets"), "{said}");
         // A key file put in a shown folder since is found before the next turn.
         write(&home.join("src/launcher/node_modules/x/.env"), "KEY=x\n");
         let now = found.problem_now().unwrap();
