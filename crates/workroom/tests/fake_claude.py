@@ -14,6 +14,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   helper COMMAND           run COMMAND without asking and outside the commands' sandbox, as the real program starts
                            helpers of its own (git) and the tool programs it is given
   bashd WHAT|COMMAND      the same, with WHAT as the request's description (as the real program writes one)
+  bashbg COMMAND           ask to use Bash in the background, start it if allowed, and go on while it runs
   bashall A|B|C            ask to use Bash for A, B and C at once, as the real program does for tool calls made side by
                            side, then run each that is allowed as its answer comes; says which ran and which did not
   shell COMMAND            run COMMAND with Bash as `bash` does, in the folder the last one ended in, and say what it
@@ -134,7 +135,8 @@ request before any prompt is answered with the plan's windows where that file is
 
 Every command (bash, bashd, bashall; not helper) runs in a sandbox of its own, a bubblewrap inside Workroom's, as the real program's
 do when its managed settings switch that on (`sandbox_argv`). Where that sandbox cannot start, no command runs: the
-result is what bubblewrap said. `sandboxed COMMAND` as the only arguments runs one command so and ends with its exit
+result is what bubblewrap said. In it, a helper that nobody may look into starts the command and stays as long as it
+runs, started as /proc/self/fd/N, as the real program's is (seen with 2.1.356). `sandboxed COMMAND` as the only arguments runs one command so and ends with its exit
 code, for the sandbox's own tests (crates/fence/tests/claude_commands.rs).
 """
 import base64, hashlib, json, os, re, select, socket, struct, subprocess, sys, tempfile, time, uuid
@@ -178,11 +180,41 @@ def sandbox_argv(seccomp_fd):
             argv += ["--tmpfs", place]
     return argv + ["--"]
 
-def run_command(argv, **how):
-    """Run one command of the agent's in its sandbox."""
+def closed_shell():
+    """A shell that nobody may look into, as an open file: a program whose file may be run and not read has its open
+    files closed to others of the same person too."""
+    fd, path = tempfile.mkstemp()
+    with open(os.path.realpath("/bin/sh"), "rb") as shell, open(fd, "wb") as copy:
+        copy.write(shell.read())
+    shell = os.open(path, os.O_RDONLY)
+    os.chmod(path, 0o111); os.unlink(path)
+    return shell
+
+def start_command(argv, **how):
+    """Start one command of the agent's in its sandbox, through a helper that stays as long as the command runs."""
     with tempfile.TemporaryFile() as rules:
         rules.write(no_sockets_or_namespaces()); rules.flush(); rules.seek(0)
-        return subprocess.run(sandbox_argv(rules.fileno()) + argv, pass_fds=[rules.fileno()], **how)
+        sandbox = sandbox_argv(rules.fileno())
+        if not sandbox:
+            return subprocess.Popen(argv, **how)
+        helper = closed_shell()
+        try:
+            return subprocess.Popen([*sandbox, f"/proc/self/fd/{helper}", "-c", '"$@"; exit $?', "helper", *argv],
+                                    pass_fds=[rules.fileno(), helper], **how)
+        finally:
+            os.close(helper)
+
+def run_command(argv, capture_output=False, timeout=None, **how):
+    """Run one command of the agent's in its sandbox, to its end."""
+    if capture_output:
+        how.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with start_command(argv, **how) as p:
+        try:
+            out, err = p.communicate(timeout=timeout)
+        except BaseException:
+            p.kill()
+            raise
+        return subprocess.CompletedProcess(argv, p.returncode, out, err)
 
 if args[:1] == ["sandboxed"]:
     sys.exit(run_command(["/bin/sh", "-c", args[1]]).returncode)
@@ -584,6 +616,14 @@ while True:
         elif verb == "helper":
             r = subprocess.run(["/bin/sh", "-c", rest], capture_output=True, text=True)
             last = f"a helper said: {(r.stdout + r.stderr).strip()}"; say(last)
+        elif verb == "bashbg":
+            tid, ok, got = tool("Bash", {"command": rest, "run_in_background": True}, ask=True)
+            if ok:
+                start_command(["/bin/sh", "-c", got["command"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                result_of(tid, "Command running in background"); last = f"runs in the background: {rest}"
+            else:
+                result_of(tid, got, True); last = f"not allowed to run it: {got}"
+            say(last)
         elif verb == "bashall":
             commands, ran = rest.split("|"), {}
             for n, tid, ok, got in tools_at_once("Bash", [{"command": c} for c in commands]):

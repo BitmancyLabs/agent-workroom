@@ -8,19 +8,21 @@ import { CHOICE_WORDS, choiceLabel } from "../../lib/settingWords";
 import { looserThan } from "../../lib/levels";
 import { Lock } from "lucide-react";
 import { toast } from "../../lib/toast";
-import { ListControl, NetworkPresets, withPort } from "../../components/app/list-control";
+import { ListControl, NETWORK_PRESETS, NetworkPresets, PACKAGE_PRESETS, withPort } from "../../components/app/list-control";
 import { FolderPick } from "../../components/app/folder-pick";
 import { Switch } from "@/components/ui/switch";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
-const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.turns_at_once": [",", "an account's id and how many turns, e.g. qwen=1"], "agent.egress": [",", "a site, e.g. registry.npmjs.org (port 443 unless you add :PORT)"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "or type SOURCE=WHERE, e.g. /srv/data=/data"] };
+const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.turns_at_once": [",", "an account's id and how many turns, e.g. qwen=1"], "agent.egress": [",", "a site, e.g. registry.npmjs.org (port 443 unless you add :PORT)"], "agent.commands_egress": [",", "a site, e.g. pypi.org (port 443 unless you add :PORT)"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "or type SOURCE=WHERE, e.g. /srv/data=/data"] };
 // The default, as the setting's own description gives it: "(default ask)", "(default: `claude` found on PATH)". Words
 // after a colon in it explain the default and are not part of it: "(default none: an item waits)" is "none".
 export function defaultOf(r: any): string | null {
   const m = /\(default:? ([^);]*)/.exec(r.what ?? "");
   return m ? m[1].split(": ")[0].trim() : null;
 }
-const nothing = (key: string) => (key === "agent.egress" ? "Nothing: agents reach no network at all." : "None.");
+const PLACES = ["agent.egress", "agent.commands_egress"];
+const nothing = (key: string) => (key === "agent.egress" ? "Nothing: agents reach no network at all."
+  : key === "agent.commands_egress" ? "Nothing: only the agent program itself reaches the places above." : "None.");
 
 // Where a row's value lives:
 //   own       the value set here (the file's for every project, the project's for one), null when not set
@@ -168,8 +170,8 @@ export function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: M
     const items = (listed ?? "").split(sep).map((x: string) => x.trim()).filter(Boolean);
     const saveList = (list: string[]) => scope.save(list.join(sep));
     control = <div className="setting-list-more">
-      <ListControl label={label} items={items} hint={hint} empty={nothing(r.key)} fid={fid} normalize={r.key === "agent.egress" ? withPort : undefined} save={saveList} />
-      {r.key === "agent.egress" ? <NetworkPresets items={items} save={saveList} fid={fid} /> : null}
+      <ListControl label={label} items={items} hint={hint} empty={nothing(r.key)} fid={fid} normalize={PLACES.includes(r.key) ? withPort : undefined} save={saveList} />
+      {PLACES.includes(r.key) ? <NetworkPresets of={r.key === "agent.egress" ? NETWORK_PRESETS : PACKAGE_PRESETS} items={items} save={saveList} fid={fid} /> : null}
       {r.key === "agent.extra_ro" ? <ReadOnlyFolder id={`${scope.id}-extra-ro`} items={items} save={saveList} /> : null}
     </div>;
   } else {

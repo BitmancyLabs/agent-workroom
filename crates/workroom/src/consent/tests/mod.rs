@@ -3,9 +3,12 @@ use super::*;
 mod covers;
 mod text;
 
-/// The hash of `facts()`'s text. A change to it asks everyone again, so it changes only with VERSION.
+/// The hash of `facts()`'s text. A change to it is a change of what people accepted, so it changes only with VERSION.
+/// Once it did not: agents can do less since (their commands and tool programs lost the network), and an acceptance
+/// of the text before covers that, so nobody was asked again. Why is at [`VERSION`]; that the older acceptances hold,
+/// and what still asks them again, is tested in `covers.rs`.
 const TEXT_OF_THIS_VERSION: &str =
-    "f0a283350e26f753109cbd3920453c2a4ab8cb32fdedd8940f6d6168a2c0642c";
+    "ca114d07f46ad19c00fdb35f2cf7d44b24481d9c3f363ffe1af1cbdb8f6afcdf";
 
 fn facts() -> Facts {
     Facts {
@@ -15,6 +18,7 @@ fn facts() -> Facts {
         network: vec!["api.anthropic.com:443".into()],
         data: "/srv/workroom".into(),
         tools: vec![],
+        commands_egress: vec![],
         extra_ro: vec![],
         sign_in: Some("/srv/me/.claude/.credentials.json".into()),
         sign_in_none: false,

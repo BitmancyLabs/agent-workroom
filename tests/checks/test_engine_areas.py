@@ -30,7 +30,7 @@ AREAS = [
     ("Base", "acting mod org_files per_turn repeats said shell starting task_facts parts/"),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
-        model_server probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
+        launchers model_server probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding examples goals guidance instructions kept lead_choices levels links memory
         org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
     ("Checks", "check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
@@ -39,7 +39,8 @@ AREAS = [
         update_waits versions"""),
     ("Team", "chats leads mcp mcp_server new_task proposals reach requests session_reading wait_for messages/"),
     ("Workflow", "intake rooms workflows actions/"),
-    ("Turns", "acp asking gate lapses recover referred restart session standing turn_line warm waits turn/ composer/"),
+    ("Turns", """acp asking gate lapses own_lists recover referred restart session standing turn_line warm waits turn/
+        composer/"""),
     ("Upkeep", "archive backups space"),
 ]
 
