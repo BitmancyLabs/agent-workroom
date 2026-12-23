@@ -1,7 +1,7 @@
 """What every part of the flow check (flow.py) shares: the check count and check(), the Workroom under test,
 git and process helpers, the stand-ins' paths, and every other name more than one part uses. The count lives
 here alone: a part calls check(); flow.py adds the counts of the parts it runs beside it to flowlib.checks."""
-import contextlib, json, os, pathlib, re, select, signal, subprocess, sys, time, urllib.request, urllib.error
+import contextlib, http.client, json, os, pathlib, re, select, signal, subprocess, sys, time, urllib.request, urllib.error
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
@@ -118,12 +118,22 @@ def first_line(proc, name):
         rest = rest.decode(errors="replace") if isinstance(rest, bytes) else rest
         held = "; something it started still holds its output open"
     said = "".join(before) + line.decode(errors="replace") + rest
-    raise SystemExit(f"workroom start did not come up ({name}): it {why}{held}. It printed: {said!r}")
+    raise SystemExit(f"workroom start did not come up ({name}): it {why}{held}. It printed: {said!r}{as_root(said)}")
+
+
+def as_root(said):
+    """What to do about a start that could not run commands where this run is root: in a container root is often
+    not allowed the sandbox an ordinary user of the same container is."""
+    if os.geteuid() != 0 or "can't run commands" not in said:
+        return ""
+    return ("\nThis run is root. In a container a sandbox often starts for an ordinary user and not for root: "
+            "`scripts/as_user.sh COMMAND...` runs the tests as one (with no command, the whole flow test).")
 
 
 class Workroom:
     def __init__(self, home, extra_env=None, accept=True):
         self.home, self.proc, self.url, self.accept = home, None, None, accept
+        self.answer_lost = False  # see `restart_now`
         self.program = WORKROOM  # a part that replaces the program under the running one names a copy
         self.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")}
         # A settings file of the person who runs the checks is not read: each run names one that is not there.
@@ -173,6 +183,20 @@ class Workroom:
         if status != 200:
             raise AssertionError(f"{method} {path} gave {status}: {data}")
         return data
+
+    def restart_now(self, body=None):
+        """Ask for a restart that waits for nothing, and give the answer. The program ends 0.3 seconds after it has
+        taken the ask, and sooner where a restart was waiting already, whether its answer has gone out or not: a busy
+        machine loses one now and then. None is given for a lost answer, once for each Workroom, and the caller must
+        see by itself that it started again."""
+        try:
+            return self.ok("POST", "/api/restart", body)
+        except (http.client.HTTPException, ConnectionError) as e:
+            if self.answer_lost:
+                raise
+            self.answer_lost = True
+            print(f"note   the answer to a restart was lost ({type(e).__name__})", flush=True)
+            return None
 
     def task(self, tid):
         return self.ok("GET", f"/api/tasks/{tid}")
@@ -324,6 +348,13 @@ def new_repo(path):
 
 def record_of(h, task, action):
     return [e["detail"] for e in h.entries(action, task=task)]
+
+
+def turn_end(h, task):
+    """The record's entry of the end of the task's last turn. When the record is not free within a second, as on a busy
+    machine, the entry is written a moment after the task is at rest."""
+    last = h.task(task)["turns"][-1]["id"]
+    return until(lambda: [d for d in record_of(h, task, "turn.end") if d["turn"] == last], f"the end of turn {last} in the record", 20)[-1]
 
 
 def until(fn, what, secs=40, every=0.2):

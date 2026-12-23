@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "11:30",
+  "kind": "improved",
+  "title": "One yes for a line of several commands",
+  "body": "When an agent asks to run several commands in one line, \"Always allow\" now lists each one that needs your yes and allows them together. You can change or leave out any of them. Before, such a line asked you again every time.",
+  "open": "",
+  "moved": []
+}

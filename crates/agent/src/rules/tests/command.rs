@@ -484,6 +484,94 @@ fn a_prefix_names_one_command_of_a_line() {
 }
 
 #[test]
+fn every_command_of_a_line_that_still_asks_is_offered_its_words() {
+    let six = "a1 && a2 && a3 && a4 && a5 && a6 --all";
+    for (line, granted, words, still_asks) in [
+        // One command to allow, or none that words cover: what `suggest_prefix` says.
+        ("cargo test 2>&1 | tail", "", vec!["cargo test"], vec![]),
+        ("ls | head", "", vec![], vec![]),
+        ("cargo test > log; make", "", vec![], vec![]),
+        // Two, in the order of the line; what only reads needs no words, and the same words are said once.
+        (
+            "sh check.sh 2>&1 | tail -15; git status --short",
+            "",
+            vec!["sh check.sh", "git status"],
+            vec![],
+        ),
+        (
+            "cargo build && cargo test -p a && cargo test -p b",
+            "",
+            vec!["cargo build", "cargo test"],
+            vec![],
+        ),
+        ("make a && make b", "", vec!["make a", "make b"], vec![]),
+        (
+            "cargo test -p a; cargo test -p b",
+            "",
+            vec!["cargo test"],
+            vec![],
+        ),
+        // One that is allowed already is not asked about again.
+        (
+            "cargo build && cargo test && npm run lint",
+            "cargo test",
+            vec!["cargo build", "npm run"],
+            vec![],
+        ),
+        // One that no words can cover is named, and the others are offered all the same.
+        (
+            "cargo test && python3 -c 'print(1)' && npm run lint",
+            "",
+            vec!["cargo test", "npm run"],
+            vec!["python3 -c print(1)"],
+        ),
+        (
+            "A=1 make && git -c alias.x=!sh x",
+            "",
+            vec![],
+            vec!["A=1 make", "git -c alias.x=!sh x"],
+        ),
+        // No more than five at once.
+        (
+            six,
+            "",
+            vec!["a1", "a2", "a3", "a4", "a5"],
+            vec!["a6 --all"],
+        ),
+    ] {
+        let grant = |prefix: &str| Grant {
+            tool: "Bash".into(),
+            prefix: prefix.into(),
+            project: false,
+        };
+        let had: Vec<Grant> = [granted]
+            .iter()
+            .filter(|g| !g.is_empty())
+            .map(|g| grant(g))
+            .collect();
+        let offer = suggest_prefixes("Bash", line, &had, &Rules::default());
+        assert_eq!(offer.words, words, "{line}");
+        assert_eq!(offer.still_asks, still_asks, "{line}");
+        // Granted together they let the line through, exactly when nothing in it is said to keep asking; with one of
+        // them left out it asks.
+        let with = |given: &[String]| {
+            let mut all = had.clone();
+            all.extend(given.iter().map(|w| grant(w)));
+            decide("Bash", Some(line), &all, &Rules::default())
+        };
+        if words.is_empty() {
+            continue;
+        }
+        assert_eq!(
+            matches!(with(&offer.words), Decision::Allow(_)),
+            still_asks.is_empty(),
+            "{line}"
+        );
+        assert_eq!(with(&offer.words[1..]), Decision::Ask, "{line}");
+    }
+}
+
+#[test]
 fn what_is_offered_is_what_a_grant_of_it_lets_through() {
     let strict = Rules {
         read_commands: false,

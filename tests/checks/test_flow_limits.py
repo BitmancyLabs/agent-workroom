@@ -104,6 +104,16 @@ class TestAStart(unittest.TestCase):
                 self.assertLess(took, 20, "it waited for the end of a Workroom that lives on")
                 self.assertIsNotNone(w.proc.poll(), "the Workroom it started was left running")
 
+    def test_a_start_that_cannot_run_commands_as_root_names_the_way_to_run_as_a_user(self):
+        from unittest import mock
+        # Another warning has another cause: root is not blamed for it.
+        other = "workroom: warning:\n  the agent hermes is left out\n"
+        for uid, first, named in ((0, CANNOT, True), (1000, CANNOT, False), (0, other, False)):
+            with self.subTest(uid=uid, first=first), mock.patch.object(self.lib.os, "geteuid", return_value=uid):
+                _, refused, _ = self.start(self.stand_in(first + AT + "\n"))
+                self.assertIsNotNone(refused, "the start went on as if nothing had been said")
+                self.assertEqual("scripts/as_user.sh" in refused, named, refused)
+
     def test_the_warning_of_a_busy_machine_is_let_through_and_said(self):
         w = self.stand_in(BUSY + AT + "\n  home:  somewhere\n")
         said, refused, _ = self.start(w)

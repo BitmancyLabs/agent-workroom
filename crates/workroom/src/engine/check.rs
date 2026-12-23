@@ -897,6 +897,9 @@ impl Engine {
             _ => None,
         };
         let mut handed: Option<Vec<std::ffi::OsString>> = None;
+        if let Some(keep) = &mut keep {
+            keep.copies();
+        }
         let read = fence.hand_in(copy);
         copied();
         let end = match read {

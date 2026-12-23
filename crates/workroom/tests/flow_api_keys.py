@@ -1,7 +1,7 @@
 """The flow check's `api_keys` part, in a Workroom of its own: `flow.py WORKROOM --only api_keys` runs it alone.
 What the parts share is in flowlib.py."""
 import json, shutil, signal, subprocess, time
-from flowlib import check, idle, ModelServer, new_repo, record_of, says, Workroom, WORKROOM
+from flowlib import check, idle, ModelServer, new_repo, record_of, says, turn_end, Workroom, WORKROOM
 from weblib import signed_for
 
 
@@ -299,7 +299,7 @@ def api_keys(base, others):
         before = len(server.asked)
         tu = h2.new_task(project, "model hello", title="Not trusted", kind="gate", start=True)
         vu = h2.wait(tu, idle)
-        net = record_of(h2, tu, "turn.end")[-1]["network"]
+        net = turn_end(h2, tu)["network"]
         check(any(x.startswith("model server not reached") for x in says(vu)) and len(server.asked) == before
               and net.get(f"127.0.0.1:{server.port}") == {"passed": 0, "refused_or_failed": 1},
               "a place whose certificate no trusted authority signed is not sent the key", str(says(vu))[-300:] + str(net))

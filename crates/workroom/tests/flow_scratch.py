@@ -54,7 +54,14 @@ def ran(own, base, others):
     # A command of Claude Code runs in its own sandbox inside Workroom's: of /tmp it may write only its $TMPDIR. What the
     # program starts without that (`helper`) may write all of /tmp and /var/tmp.
     in_tmp = lambda name: list(home.glob(f"workroom-scratch-*/*/tmp/claude/{name}"))
-    gone = lambda what: check(until(lambda: not left(), what, 15), what, str(left()))
+    # Deleted by a thread of its own once the sandbox has ended: hundreds of MB, on a disk others write to as well. What
+    # stays is named with its size.
+    def gone(what):
+        end = time.time() + 40
+        while left() and time.time() < end:
+            time.sleep(0.2)
+        there = left() and subprocess.run(["du", "-a", "-d", "4", *map(str, roots())], capture_output=True, text=True).stdout
+        check(not there, what, str(there)[-900:])
     h = Workroom(home).start(); others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
 
