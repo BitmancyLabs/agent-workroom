@@ -453,11 +453,12 @@ fn no_sandbox_lines(open: &Open) -> Vec<String> {
         "They can connect anywhere and send there what they read. The network list does not hold them back."
             .to_string(),
         "Your approvals and rules are no wall for them. An agent program still asks, but nothing keeps it to the \
-         answer: a program that runs as you can use the Workroom page, so it could answer for you, change your \
-         settings, start other work, or change Workroom's record of what was done."
+         answer: a program that runs as you can use the Workroom page, so it could answer for you, change \
+         Workroom's own settings, turn the sandbox off for your other projects too, start other work, or change \
+         Workroom's record of what was done."
             .to_string(),
-        "An organization that requires the sandbox keeps it on for the whole computer. That too holds only until \
-         something has run without one."
+        "An organization that requires the sandbox keeps it on for the whole computer. That decides what may start \
+         without one. It does not hold an agent that already runs so, which could change that organization's rules."
             .to_string(),
         "What follows is about agents in the sandbox, not about these.".to_string(),
     ]

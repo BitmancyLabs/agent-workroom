@@ -763,7 +763,9 @@ sandbox that cannot be made still refuses the start: it is never a reason to do 
   change of the settings, or of an organization, answers differently at once.
 - **What it gives up.** Everything a sandbox holds: the program runs as the person, reaches their files, their sign-ins
   and any place on the network, and the page, which answers any program of that person. The network list, the approvals
-  and the record are no walls there, and "Before you start", the conversation and the record say so.
+  and the record are no walls there, and "Before you start", the conversation and the record say so. Nor are Workroom's
+  own settings and an organization's limit, which are files of that person: they decide what may start with no sandbox,
+  and hold nothing that already runs so.
 - **`attended`** lets only what a person started run so. A schedule, a webhook and another agent's message start work in
   the sandbox, as does anything whose start nobody is known to have made. A check or a command goes by whoever began the
   task's newest turn, in whichever of its sessions, so one that Workroom starts by itself after your turn runs as that

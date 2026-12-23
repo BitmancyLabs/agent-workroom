@@ -1550,7 +1550,9 @@ workroom config set agent.sandbox off                        # or: every project
 
 **What you give up.** The agent, and the checks and commands of its tasks, run as you. They can read, change and delete
 whatever you can, connect anywhere, and use Workroom's page as you do, so your rules, approvals and network list hold
-them back no longer. "Before you start" says so and is asked again before the first such agent starts. It is not asked
+them back no longer: such an agent could also turn the sandbox off for your other projects, or change the limit of an
+organization that requires it. A limit decides what may start without a sandbox, not what one that runs so can do.
+"Before you start" says so and is asked again before the first such agent starts. It is not asked
 again when you turn the sandbox back on.
 
 **What stays.** Each task still works on its own copy of the project, its program still asks as your rules say, and the
