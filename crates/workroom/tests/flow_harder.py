@@ -117,12 +117,11 @@ def review(base, others, name, which):
         # Both are answered: a turn either one started is written by then, in the step that answers it.
         running = [x for x in h.task(t)["turns"] if x["state"] == "running"]
         codes = sorted(got[k][0] for k in got)
-        v = h.wait(t, lambda v: idle(v) and not v["queued"] and len({"one", "two"} & set(says(v))) == codes.count(200))
-        # Whichever came second waits for the first one's turn (the agent reads it in that turn, or it goes after
-        # it), or is refused because a turn is running.
+        v = h.wait(t, lambda v: idle(v) and not v["queued"] and {"one", "two"} <= set(says(v)))
+        # Whichever came second waits for the first one's turn: the agent reads it in that turn, or it goes after it.
         waited = [k for k in got if "queued_now" in got[k][1]]
-        check(len(running) == 1 and (codes == [200, 200] and len(waited) == 1 or codes == [200, 409]),
-              "two follow-ups sent together start one turn, not two: the other waits for it, or is refused", f"{len(running)} {str(got)[:300]}")
+        check(len(running) == 1 and codes == [200, 200] and len(waited) == 1,
+              "two follow-ups sent together start one turn, not two: the other waits for it", f"{len(running)} {str(got)[:300]}")
 
 
     def part8():
