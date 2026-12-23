@@ -27,7 +27,7 @@ ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "
 
 # From the bottom up. `NAME/` is a folder with every file in it.
 AREAS = [
-    ("Base", "acting mod office org_files per_turn repeats said shell starting task_facts parts/"),
+    ("Base", "acting mod office org_files per_turn repeats said shell starting task_facts work_file parts/"),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
         model_server probe program_runs rest runs_as serving task_agent who_runs plan_usage/"""),
@@ -38,7 +38,7 @@ AREAS = [
     ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish push_refused tasks tidy
         update_waits versions"""),
     ("Team", "chats leads mcp mcp_server new_task proposals reach requests session_reading wait_for messages/"),
-    ("Workflow", "intake rooms workflows actions/"),
+    ("Workflow", "chat_files intake rooms workflows actions/"),
     ("Turns", "acp asking gate lapses recover referred restart session standing turn_line warm waits turn/ composer/"),
     ("Upkeep", "archive backups space"),
 ]

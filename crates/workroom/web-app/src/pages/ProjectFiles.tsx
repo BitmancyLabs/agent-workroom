@@ -11,7 +11,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
-import { saveFile } from "../lib/download";
+import { saveFile, size } from "../lib/download";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
@@ -20,7 +20,6 @@ import { filesIn } from "../chat/attach";
 import { toast } from "../lib/toast";
 
 const key = (id: number) => ["project-files", id];
-const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 // A file's bytes as base64, as the server takes them.
 const base64Of = (file: File) => new Promise<string>((ok, fail) => {
   const r = new FileReader();
@@ -71,7 +70,7 @@ function FolderFiles({ projectId, path, q }: { projectId: number; path: string; 
 export function ProjectFiles({ projectId, folder }: { projectId: number; folder: string | null }) {
   const inFolder = useQuery<InFolder>({ queryKey: ["folder-files", projectId], queryFn: () => api("GET", `/api/projects/${projectId}/folder-files`), enabled: !!folder, refetchOnMount: "always", refetchOnWindowFocus: "always" });
   // What a task brought into the folder is there once its work is kept.
-  useLiveReread([["folder-files", projectId]], (e) => !!folder && e.kind === "state" && !!e.data?.state, { ms: 1000, mode: "throttle" });
+  useLiveReread([["folder-files", projectId]], (e) => !!folder && e.kind === "state" && (!!e.data?.state || e.data?.files === projectId), { ms: 1000, mode: "throttle" });
   const q = useQuery<any>({ queryKey: key(projectId), queryFn: () => api("GET", `/api/projects/${projectId}/files`) });
   useLiveReread([key(projectId)], (e) => e.kind === "state" && e.data?.files === projectId, { ms: 300, mode: "throttle" });
   const [confirmDialog, confirm] = useConfirm();

@@ -107,6 +107,13 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "projects", id, "folder-files", name]) => {
             engine.folder_file(id_of(id)?, &http::percent_decode(name))
         }
+        // Files a chat's agents made go into a plain folder, and out again (`engine::chat_files`).
+        ("POST", ["api", "projects", id, "folder-files"]) => {
+            engine.put_in_folder(id_of(id)?, &body)
+        }
+        ("POST", ["api", "projects", id, "folder-files", "undo"]) => {
+            engine.take_out_of_folder(id_of(id)?, &body)
+        }
         ("GET", ["api", "projects", id, "shares"]) => engine.project_shares(id_of(id)?),
         // A project's memory (`engine::memory`): the notes its agents keep for later tasks.
         ("GET", ["api", "projects", id, "memory"]) => engine.project_memory(id_of(id)?),
@@ -155,6 +162,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             req.query.get("path").map_or("", |q| q.as_str()),
             req.query.get("side").map_or("", |q| q.as_str()),
         ),
+        // The same file whole, for the person to save.
+        ("GET", ["api", "tasks", id, "file", "whole"]) => {
+            engine.task_file_whole(id_of(id)?, req.query.get("path").map_or("", |q| q.as_str()))
+        }
         // A past task's summary, for the reply box of another task (`engine::referred`).
         ("GET", ["api", "tasks", id, "summary"]) => engine.task_summary_view(id_of(id)?),
         ("POST", ["api", "tasks", id, "start"]) => engine.start_task(id_of(id)?),
@@ -200,6 +211,13 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "rooms"]) => engine.rooms_view(),
         ("POST", ["api", "rooms"]) => engine.create_room(&body),
         ("GET", ["api", "rooms", id]) => engine.room_view(id_of(id)?),
+        // A file of a team chat, shown, or whole for the person to save.
+        ("GET", ["api", "rooms", id, "file"]) => {
+            engine.room_file(id_of(id)?, req.query.get("path").map_or("", |q| q.as_str()))
+        }
+        ("GET", ["api", "rooms", id, "file", "whole"]) => {
+            engine.room_file_whole(id_of(id)?, req.query.get("path").map_or("", |q| q.as_str()))
+        }
         ("POST", ["api", "rooms", id, "say"]) => engine.room_say(id_of(id)?, &body),
         ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => {

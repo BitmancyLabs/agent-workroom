@@ -29,6 +29,25 @@ do with each other's words is up to them and to you.
 
 Only one agent of a team chat answers at a time, so each one reads what the one before it said.
 
+## The team's files
+
+The agents of a team chat share one set of files. Before an agent answers, its folder gets what the last one left, so
+the next one opens and goes on with the plan the first one wrote. Each agent is told so, and names in its answer the
+files it wrote; the page shows them under the answer too.
+
+**Files** in the team chat's head lists them all as they are now, at most 200. You open one there (a document, a table, a
+picture or plain text shows as such), **Save** it on the device you are at, or **Put in a project…**: a copy goes into the
+folder of a project that is a plain folder (one Workroom keeps the history of). When the folder has another file of that
+name, nothing is put until you choose to keep both or to replace it, and **Undo** right after takes it all back. A
+project with a repository of its own takes no files this way: a task does the work there. A quick chat's Files tab has the
+same Save and Put in a project.
+
+- If you had an agent change a file in its own chat while the team changed it too, the team's keeps its name and the
+  agent's is put beside it, as `plan (Writer).md`.
+- An agent that cannot be brought up to the team's files answers with the ones it has, and the team chat says so.
+- A file named `AGENTS.md` or `CLAUDE.md` that one agent writes is a file like the others: Workroom does not tell it to
+  the next one as instructions. A teammate's files can still lead an agent that reads them, as its words can.
+
 ## Where the agents run
 
 Each agent of a team chat speaks in a quick chat of its own, which belongs to the team chat and is not listed with
@@ -57,9 +76,11 @@ Making a team chat (`room.make`: its name, organization, agents and their chats)
 |---|---|
 | `GET /api/rooms` | The team chats, newest first: name, organization, agents, whether an agent answers now |
 | `POST /api/rooms` | Make one: `{"agents": ["ID", ...], "org": "ORG", "name": "..."}` (name and organization optional) |
-| `GET /api/rooms/ID` | One team chat: its agents (each with its chat, where it stands, whether it waits for you), what was said, who answers now and who is next |
+| `GET /api/rooms/ID` | One team chat: its agents (each with its chat, where it stands, whether it waits for you), what was said (an answer with the `files` it wrote), who answers now and who is next, and its files (`files`, `more_files`) |
 | `POST /api/rooms/ID/say` | Write to it: `{"text": "..."}`, at most 16,000 characters |
 | `POST /api/rooms/ID/stop` | Stop the round |
+| `GET /api/rooms/ID/file?path=PATH` | One of its files as the page shows it |
+| `GET /api/rooms/ID/file/whole?path=PATH` | The same file whole, its bytes as base64 in `data`, at most 25 MB |
 
 ## How it compares
 

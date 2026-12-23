@@ -22,7 +22,8 @@ away. A file of the same name is replaced.
 For a plain folder (one Workroom keeps the history of) the tab first shows **In the folder**: the files that lie in the
 project's folder now, newest first, at most 200, each with Download, so what a task brought there opens on any of your
 devices. What the tasks' copies leave out is not listed. You add and change these in the folder itself, and every task
-starts with a copy of them.
+starts with a copy of them. Files that agents made in a team chat or a quick chat go in there from the chat, with
+**Put in a project…** ([team-chats.md](team-chats.md)).
 
 ## For agents
 
@@ -47,10 +48,15 @@ file must be inside the work copy. A link, or a path changed while it is read, c
   when a big folder was not looked through in time. `kept` is false for a git project of your own.
 - `GET /api/projects/N/folder-files/PATH`: one of them, its bytes as base64 in `data`, at most 8 MB. PATH is one part, its
   own `/` written `%2F`. Only a plain file inside the folder that is on the list: never a link.
+- `POST /api/projects/N/folder-files` with `{"room": N}` or `{"task": N}` (a team chat or a quick chat) and `{"files": ["PATH", ...]}`:
+  puts copies of that chat's files into a plain folder, at most 200 and 100 MB at once. `put` names where each is now and
+  `commit` is what undoes it. When the folder has other files of these names, nothing is put and `taken` names them; ask
+  again with `"there": "beside"` or `"replace"`.
+- `POST /api/projects/N/folder-files/undo` with `{"commit"}`: takes them out again, and brings back what they replaced.
 - `POST /api/projects/N/files` with `{"name", "data"}` (base64): add or replace a file.
 - `POST /api/projects/N/files/remove` with `{"name"}`: take one away.
 
 ## In the record
 
 `file.add` (with the SHA-256 of the bytes, and the task when an agent delivered it) and `file.remove`, by the person or
-the agent. Not a setting: "Before you start" does not change.
+the agent. `folder.put` (from which chat, and the files) and `folder.take_out` for files put into a plain folder. Not a setting: "Before you start" does not change.

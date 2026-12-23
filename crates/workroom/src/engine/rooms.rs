@@ -9,6 +9,7 @@
 //! Each agent of a team chat speaks in a quick chat of its own (`chats.rs`), so it runs as every quick chat does: in
 //! the same sandbox, behind the same proxy, under the same rules, with its asks for permission in Needs you. Those
 //! chats belong to the room (`tasks.room`) and are not listed with the quick chats; the room's page links to each.
+//! Their files are the team's: each agent starts from what the one before it left (`chat_files.rs`).
 
 use std::sync::Mutex;
 
@@ -103,7 +104,7 @@ pub(super) fn addressed(text: &str, ids: &[&str]) -> (Vec<String>, Vec<String>) 
 }
 
 impl Engine {
-    fn room_row(&self, id: i64) -> R<Value> {
+    pub(super) fn room_row(&self, id: i64) -> R<Value> {
         self.db(|c| db::one(c, "SELECT * FROM rooms WHERE id = ?1", params![id]))?
             .ok_or_else(|| no(404, format!("no team chat {id}")))
     }
@@ -130,7 +131,14 @@ impl Engine {
         self.emit(0, 0, "room", json!({"room": id}));
     }
 
-    fn room_line(&self, id: i64, who: &str, task_id: i64, text: &str, extra: Value) -> R<i64> {
+    pub(super) fn room_line(
+        &self,
+        id: i64,
+        who: &str,
+        task_id: i64,
+        text: &str,
+        extra: Value,
+    ) -> R<i64> {
         let line = self.db(|c| {
             db::insert(
                 c,
@@ -363,7 +371,9 @@ impl Engine {
                 l
             })
             .collect();
+        let (files, more_files) = self.team_files(&room);
         Ok(json!({
+            "files": files, "more_files": more_files, "files_at": room["head"],
             "room": {"id": id, "name": room["name"], "org": room["org"], "created_ts": room["created_ts"],
                 "turns_left": room["turns_left"], "max_round_turns": MAX_ROUND_TURNS},
             "agents": agents, "lines": lines, "next": queue,
@@ -606,6 +616,7 @@ impl Engine {
         let (told, extra) = self.room_catch_up(id, &room, me, &members);
         let by = format!("room:{id}");
         let started = self.worktree_and_session(next, "person").and_then(|sid| {
+            self.team_files_to(&room, me);
             self.begin_turn_with(sid, &told, &by, extra)
                 .map(|turn| (sid, turn))
         });
@@ -813,6 +824,8 @@ impl Engine {
             if room["current"].as_i64() == Some(task_id) {
                 let turn = self.turn(turn_id).ok();
                 let text = said.trim();
+                // Whether or not it answered, its files are the team's now.
+                let files = self.team_files_from(&room, &task);
                 // Only a turn that finished is an answer: one stopped from the agent's own chat, cut or failed
                 // holds part of one at most, and asks no teammate.
                 if lost.is_some()
@@ -837,7 +850,13 @@ impl Engine {
                         json!({"kind": "failed", "turn": turn_id}),
                     );
                 } else {
-                    let _ = self.room_line(id, "agent", task_id, text, json!({"turn": turn_id}));
+                    let _ = self.room_line(
+                        id,
+                        "agent",
+                        task_id,
+                        text,
+                        json!({"turn": turn_id, "files": files}),
+                    );
                     // Teammates it asks answer after the ones already in line, each once.
                     let mut queue = Self::room_queue(&room);
                     let ids: Vec<&str> =

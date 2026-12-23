@@ -14,6 +14,7 @@ import { useVerified } from "../lib/record";
 import { act } from "../lib/api";
 import { useConfirm } from "@/components/workbench/confirm";
 import { FilePreview, previewOf } from "./Preview";
+import { PutInProject, saveWhole } from "./ChatFiles";
 
 // `binary`: git has no lines to count for it (a picture, a Word document, a workbook): no +0 −0 is shown.
 export type DiffFile = { path: string; add: number; del: number; lines: string[]; binary?: boolean };
@@ -67,19 +68,24 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   // The last turn was cut by a restart or a Stop: its work is half done, and Finish is not the first thing offered.
   cut?: boolean;
 }) {
-  const [file, setFile] = useState<string | null>(null);
+  // A quick chat has files to read and nothing to finish: no base branch and no check.
+  const chat = !!v.chat;
+  const [picked, setFile] = useState<string | null>(null);
+  // The one file of a chat is open from the start.
+  const file = picked ?? (chat && files.length === 1 ? files[0].path : null);
   // A file that has a preview (Markdown, a table, a picture) shows it first; its diff is one press away.
   const [raw, setRaw] = useState(false);
+  const [putting, setPutting] = useState(false);
   useRecordActions();
   const rec = useQuery({ queryKey: ["task", id, "record6"], queryFn: () => api("GET", `/api/record?task=${id}&limit=6`).catch(() => null) });
   // What the person reads is what Finish takes.
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
-  useEffect(() => { if (file && !files.some((f) => f.path === file)) setFile(null); }, [files, file]);
+  useEffect(() => { if (picked && !files.some((f) => f.path === picked)) setFile(null); }, [files, picked]);
   const { project } = v;
-  // A quick chat has files to read and nothing to finish: no base branch and no check.
-  const chat = !!v.chat;
   // A plain folder Workroom keeps the history of: said without branches, commits or merges.
   const kept = !!project.history;
+  // What is there now, not what the work took away.
+  const there: string[] = (diff?.files ?? []).filter((f: any) => f.status !== "D").map((f: any) => f.path);
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const count = diff?.files?.length ?? 0;
   // A session an earlier version ran a review in is not the task's agent.
@@ -107,8 +113,10 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
         </div>
       </div>
       {chat ? <div className="box finish-bar">
-        <div className="fb-text"><div>The files the chat's agent left in its scratch folder. A chat has nothing to finish: carry it into a task on a project to work on one.</div></div>
-        <div className="row">{bar("carry", "primary", words.carry)}</div>
+        <div className="fb-text"><div>The files this chat's agent made. Open one below and save it, or put them into a project's folder. To have an agent go on with them in a project, make the chat a task.</div></div>
+        <div className="row">{bar("carry", "", words.carry)}
+          {there.length ? <button id="chat-put" className="primary" type="button" onClick={() => setPutting(true)}>Put in a project…</button> : null}</div>
+        {putting ? <PutInProject of={{ task: id }} files={there} onClose={() => setPutting(false)} /> : null}
       </div> : <div className="box finish-bar">
         <div className="fb-text">
           {cut && show.merge ? <div id="fin-cut" className="warn-text">{CUT_FINISH}</div> : null}
@@ -145,11 +153,12 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
         </div>
         <div className="box rv-diff">
           <div className="rv-diff-head"><span id="rv-file" className="mono">{diff?.patch ? file ?? `${files.length} file${files.length === 1 ? "" : "s"}` : ""}</span>
-            {file && previewOf(file) && diff?.head ? <span className="seg rv-view" role="group" aria-label="How the file is shown">
+            {file && (chat || previewOf(file)) && diff?.head ? <span className="seg rv-view" role="group" aria-label="How the file is shown">
               <button type="button" data-view="preview" className={raw ? undefined : "on"} aria-pressed={!raw} onClick={() => setRaw(false)}>Preview</button>
               <button type="button" data-view="diff" className={raw ? "on" : undefined} aria-pressed={raw} title="The lines added and taken out (the diff)" onClick={() => setRaw(true)}>Changes</button></span> : null}
+            {file && diff?.head && there.includes(file) ? <button id="rv-save" type="button" title="Save this file on the device you are at" onClick={() => void saveWhole({ task: id }, file)}>Save</button> : null}
             <span id="rv-cut" className="dim small">{diff?.cut ? "the patch is cut for length" : ""}</span></div>
-          {file && previewOf(file) && diff?.head && !raw ? <FilePreview id={id} path={file} head={diff.head} />
+          {file && (chat || previewOf(file)) && diff?.head && !raw ? <FilePreview of={{ task: id }} path={file} head={diff.head} />
             : diff ? <Diff files={files} file={file} patch={diff.patch} /> : <div id="diff" className="diff numbered" />}
         </div>
         <div className="box rv-review">

@@ -30,6 +30,11 @@ impl Version {
         self.mode.starts_with("100")
     }
 
+    /// A folder, which [`version_at`] also finds.
+    pub fn is_folder(&self) -> bool {
+        self.mode == "040000"
+    }
+
     /// A plain file's version by its `object`, kept elsewhere; none for what is no object's full name.
     pub fn kept_as(object: &str) -> Option<Version> {
         (matches!(object.len(), 40 | 64) && object.bytes().all(|b| b.is_ascii_hexdigit())).then(

@@ -20,7 +20,15 @@ const MAX_CARRY_MESSAGE: usize = 3_000;
 pub(super) const CHAT_NOTE: &str = "This is a quick chat, not a task on one of the person's projects. Your working \
 folder is a scratch folder of this chat's own, which started empty: there is no project to read. Answer what the person \
 asks in your reply. Write files only when they ask for them or when a file is the answer (a script, a draft); they can \
-read every file you leave in the folder.";
+open, save and put into a project every file you leave in the folder, from this chat's Files.";
+
+/// What the agent of a team chat is told instead.
+const ROOM_NOTE: &str = "This is a team chat, not a task on one of the person's projects. Your working folder is \
+shared with the other agents of the team chat, one after another: it holds the files as whoever answered last left \
+them, and the next one goes on from yours. It started empty: there is no project to read. Answer in your reply. Write files only \
+when the person asks for them or when a file is the answer (a plan, a draft, a table), and name each one in your \
+reply as it is called in the folder. The person sees the team's files beside the chat, where they open them, save them and \
+put them into a project; never ask them to copy a file out of your folder by hand.";
 
 impl Engine {
     /// The project that holds the quick chats, made the first time: Workroom's own repository in `HOME/chats`.
@@ -78,6 +86,8 @@ impl Engine {
         // A project's coordinator is told what it is instead (`leads.rs`).
         if let Some(note) = self.lead_note(task_id) {
             format!("\n\n{note}")
+        } else if self.in_a_team(task_id) {
+            format!("\n\n{ROOM_NOTE}")
         } else if self.is_chat(task_id) {
             format!("\n\n{CHAT_NOTE}")
         } else {

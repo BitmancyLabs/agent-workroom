@@ -1,7 +1,8 @@
 // A changed file shown as what it is, beside its diff in Review & finish: Markdown drawn (with the same rules as what an
 // agent writes: no HTML, no fetched pictures, only web links), a CSV or TSV file as a table, a picture as it was and as
 // it is, a Word document's paragraphs and an Excel workbook's sheets with what was added, taken out or changed marked.
-// Read from the commits the diff compares (GET /api/tasks/:id/file), never from the files on disk.
+// Read from the commits the diff compares (GET /api/tasks/:id/file), never from the files on disk. A team chat's file is
+// shown the same way (GET /api/rooms/:id/file), as it is now and with nothing to compare it with.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
@@ -41,8 +42,13 @@ export function parseTable(text: string, sep = ","): string[][] {
 
 const ROWS = 500;
 
-function useSide(id: number, path: string, side: "old" | "new", head: string) {
-  return useQuery({ queryKey: ["task-file", id, path, side, head], queryFn: () => api("GET", `/api/tasks/${id}/file?path=${encodeURIComponent(path)}&side=${side}`) });
+/** Whose files they are: a task's (a quick chat's too), or a team chat's. */
+export type Whose = { task: number } | { room: number };
+export const filePlace = (of: Whose) => ("room" in of ? `/api/rooms/${of.room}/file` : `/api/tasks/${of.task}/file`);
+
+function useSide(of: Whose, path: string, side: "old" | "new", head: string) {
+  const place = filePlace(of);
+  return useQuery({ queryKey: ["task-file", place, path, side, head], queryFn: () => api("GET", `${place}?path=${encodeURIComponent(path)}&side=${side}`), enabled: side === "new" || !("room" in of) });
 }
 
 function Table({ text, before, sep }: { text: string; before: string | null; sep: string }) {
@@ -114,27 +120,30 @@ function SheetsView({ now, was }: { now: Sheet[]; was: Sheet[] | null }) {
   );
 }
 
-export function FilePreview({ id, path, head }: { id: number; path: string; head: string }) {
+export function FilePreview({ of, path, head }: { of: Whose; path: string; head: string }) {
   const kind = previewOf(path);
-  const now = useSide(id, path, "new", head);
-  const was = useSide(id, path, "old", head);
-  if (now.isPending || was.isPending) return <div id="preview" className="preview dim small" aria-busy="true">Reading the file…</div>;
+  const alone = "room" in of;
+  const now = useSide(of, path, "new", head);
+  const was = useSide(of, path, "old", head);
+  if (now.isPending || (!alone && was.isPending)) return <div id="preview" className="preview dim small" aria-busy="true">Reading the file…</div>;
   if (now.error) return <div id="preview" className="preview bad small">{(now.error as Error).message}</div>;
-  const n: any = now.data, o: any = was.data;
+  const n: any = now.data, o: any = alone ? { kind: "missing" } : was.data;
+  if (alone && n.kind === "missing") return <div id="preview" className="preview dim small">This file is not here any more.</div>;
   const gone = n.kind === "missing";
   const fresh = o?.kind === "missing";
-  const note = gone ? "This file is removed by the task's work; as it was:" : fresh ? "A new file." : null;
+  const note = gone ? "This file is removed by the task's work; as it was:" : fresh && !alone ? "A new file." : null;
   const shown = gone ? o : n;
   let body: React.ReactNode;
-  if (shown.kind === "too_large") body = <div className="dim small">{`Too large to show here (over ${Math.round(shown.max / 1048576)} MB): see the diff.`}</div>;
-  else if (shown.kind === "binary") body = <div className="dim small">Not a text file: see the diff.</div>;
+  if (shown.kind === "too_large") body = <div className="dim small">{`Too large to show here (over ${Math.round(shown.max / 1048576)} MB)${alone ? ". Save it to open it in its own program." : ": see the diff."}`}</div>;
+  else if (shown.kind === "binary") body = <div className="dim small">{alone ? "This kind of file is not shown here. Save it to open it in its own program." : "Not a text file: see the diff."}</div>;
   else if (shown.kind === "unreadable") body = <div className="dim small">This file could not be read here. Open it in its own program to see it.</div>;
   else if (kind === "document") body = <DocumentView now={shown.paragraphs ?? []} was={gone || fresh || o?.kind !== "document" ? null : o.paragraphs} />;
   else if (kind === "sheets") body = <SheetsView now={shown.sheets ?? []} was={gone || fresh || o?.kind !== "sheets" ? null : o.sheets} />;
   else if (kind === "image") {
     const img = (x: any, label: string) => x?.kind === "image" ? <figure><img src={`data:${x.type};base64,${x.data}`} alt={`${path}, ${label}`} /><figcaption className="dim small">{label}</figcaption></figure> : null;
-    body = <div className="preview-images">{gone ? img(o, "as it was") : <>{fresh ? null : img(o, "before")}{img(n, fresh ? "new" : "after")}</>}</div>;
+    body = <div className="preview-images">{gone ? img(o, "as it was") : <>{fresh ? null : img(o, "before")}{img(n, alone ? path : fresh ? "new" : "after")}</>}</div>;
   } else if (kind === "table") body = <Table text={shown.text ?? ""} before={gone || fresh || o?.kind !== "text" ? null : o.text} sep={/\.tsv$/i.test(path) ? "\t" : ","} />;
+  else if (kind === null) body = <pre className="m-0 whitespace-pre-wrap wrap-anywhere">{shown.text ?? ""}</pre>;
   else body = <div className="say md-say preview-md"><Markdown text={shown.text ?? ""} /></div>;
   return (
     <div id="preview" className="preview" data-preview={kind ?? ""}>
