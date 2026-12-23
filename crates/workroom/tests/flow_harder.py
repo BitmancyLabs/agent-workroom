@@ -149,7 +149,7 @@ def harder(base, others):
         before = git(repo, "rev-parse", "HEAD").strip()
         status, data = h.finish(t, anyway=True)
         check(status == 409 and "main has newer work on the same file: both.txt" in data["error"] and "Update from main" in data["error"]
-              and data["api"]["combine"] == {"base": "main", "files": ["both.txt"], "under_way": False}
+              and data["api"]["combine"] == {"base": "main", "files": ["both.txt"], "under_way": False, "by": None}
               and git(repo, "rev-parse", "HEAD").strip() == before and git(repo, "status", "--porcelain") == "",
               "a merge that conflicts changes nothing in the project folder and says how to go on", str(data))
         h.ok("POST", f"/api/tasks/{t}/update"); v = h.wait(t, idle)

@@ -96,6 +96,7 @@ mod memory;
 mod memory_watch;
 mod messages;
 mod model_server;
+mod named_files;
 mod new_task;
 mod news;
 mod notices;
@@ -131,6 +132,7 @@ pub mod restart;
 mod rooms;
 mod runs_as;
 mod said;
+mod same_files;
 mod scratch;
 mod serving;
 mod session;
@@ -142,6 +144,7 @@ mod shell;
 mod space;
 mod standing;
 mod starting;
+mod starts_after;
 mod task_agent;
 mod task_facts;
 use task_agent::*;
@@ -160,6 +163,7 @@ mod web;
 mod who_runs;
 mod work_file;
 mod workflows;
+mod writer;
 use proxy::Proxy;
 
 /// The longest line taken from the agent. A longer one ends the turn.
@@ -878,7 +882,7 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `restarting`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `changed_files`, `restarting`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -982,6 +986,10 @@ pub struct Engine {
     disk_room: disk_room::Room,
     /// Projects whose coordinator's news waits a while for more before it is told (`leads.rs`).
     lead_settling: Mutex<HashSet<i64>>,
+    /// Tasks whose wait for other tasks is being looked at or ended (`starts_after.rs`).
+    after_looking: Mutex<HashSet<i64>>,
+    /// The files each open task has changed, as last read (`same_files.rs`).
+    changed_files: Mutex<HashMap<i64, same_files::Changed>>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.

@@ -15,10 +15,10 @@ import { useHere } from "../lib/here";
 import { ShareAskCards } from "./Shares";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
-import { readTask, withEvents } from "../lib/queries";
+import { namesTask, readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
 import { spentWords, timeSpent, useNow } from "../lib/time";
-import { agentName, checkWaits, choiceWaits, choiceWords, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { agentName, checkWaits, choiceWaits, choiceWords, combiner, combinesOf, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -40,6 +40,7 @@ import { carry, progress, settle, toast } from "../lib/toast";
 import type { Tab } from "../lib/openTask";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
+import { checkAwaited } from "../lib/workflows";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { Button } from "@/components/ui/button";
@@ -55,7 +56,8 @@ function useTask(id: number) {
   // asks again each second, or it would keep showing the item as busy and offer no outcome until something else moved.
   const q = useQuery({
     queryKey: ["task", id], queryFn: () => readTask(id),
-    refetchInterval: (query) => ((query.state.data as any)?.workflow?.busy ? 1000 : false), // eslint-disable-line @typescript-eslint/no-explicit-any -- the task's shape is untyped here
+    // A wait for the project's check can last long and ends with an event: it is not asked for each second.
+    refetchInterval: (query) => { const flow = (query.state.data as any)?.workflow; return flow?.busy ? (checkAwaited(flow) ? 10_000 : 1000) : false; }, // eslint-disable-line @typescript-eslint/no-explicit-any -- the task's shape is untyped here
   });
   const [extra, setExtra] = useState<Ev[]>([]);
   const [textBack, setTextBack] = useState<View["textBack"]>(null);
@@ -71,7 +73,9 @@ function useTask(id: number) {
       event: (e: LiveEvent) => {
         if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
         if (e.kind === "state" && (e.data?.line || e.data?.restart)) { soon(); return; } // a line for room moved, a restart was asked for: neither names a task
-        if (e.task_id !== id) return;
+        if (e.kind === "state" && e.data?.project) { soon(); return; } // what the project's settings show of a task
+        // Another task that changed the same files: it is named no more once it has ended.
+        if (e.task_id !== id) { if (e.kind === "state" && namesTask(queryClient.getQueryData(["task", id]), e.task_id ?? 0)) soon(); return; }
         if (e.kind === "preparing") { setPreparing(String(e.data?.text ?? "")); return; }
         if (e.kind === "quick_check") { setQuickSaid(String(e.data?.output ?? "")); return; }
         if (quickRan(e)) setQuickSaid("");
@@ -280,6 +284,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // runs the agent on the item's text where it is, outside the workflow's steps, so it is offered as that and no more.
   // A held item starts nothing until it is let in.
   const own = !!v.workflow && !v.workflow.builtin;
+  // Who combines its work with newer work, where the item goes through several agents.
+  const combines = combinesOf(v);
   const show = {
     start: task.state === "new" && !own && !line, here: task.state === "new" && own && !v.workflow.held && !line, stop: running, retry: failed,
     // One that waits in the line of finished work is finished already.
@@ -319,7 +325,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     here: () => begin(taskAct("start", {}, null), "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
     stop: () => taskAct("stop", {}, "Stopped."),
     retry, merge,
-    combine: () => letAgentCombine(id).then(readAgain),
+    combine: () => letAgentCombine(id, combines?.name).then(readAgain),
     check: () => begin(taskAct("check", {}, null), "The check runs.", (x) => x.check?.state === "running"),
     // An update is done when its answer comes: the conversation says what it brought, or that the agent resolves what
     // clashed.
@@ -448,7 +454,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
         {line ? <RoomLine id={id} line={line} onDone={() => void queryClient.invalidateQueries({ queryKey: ["task", id] })} /> : null}
         {/* While what goes in waits for a command, the line below says for what: that is the one to read. */}
-        {place && !(heavy && place.state === "going") ? <FinishLine id={id} place={place} onFinish={ready ? () => void merge() : undefined} onDone={readAgain} /> : null}
+        {place && !(heavy && place.state === "going") ? <FinishLine id={id} place={place} combines={combines} onFinish={ready ? () => void merge() : undefined} onDone={readAgain} /> : null}
         {heavy ? <PlaceInLine words={heavy.words} why={`${heavy.why}. It starts by itself.`} /> : null}
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={line ? "" : note} /></div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
@@ -464,7 +470,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         primary={<>
           {button("start", "primary", "Start the agent")}
           {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
-          {button("combine", "primary", "Let the agent combine them", "Brings the newer work into the task, and its agent brings the two together. Finish it again after that.")}
+          {button("combine", "primary", `Let ${combiner(combines?.name)} combine them`, `Brings the newer work into the task, and ${combines?.name ?? "its agent"} brings the two together. Finish it again after that.`)}
           {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept ? "Puts the agent's work into your folder. Files you changed meanwhile stay as you left them; you are asked first." : finishTitle(project.base_branch))}
           {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
           {button("stop", "", "Stop")}
@@ -472,7 +478,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         </>}
         more={<>
           {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}
-          {button("update", "", words.update, kept ? "Gives the task your folder's newest files. Where you both changed the same part of a file, the agent brings the two together." : running ? `When this turn ends, brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch), and checks if ${project.base_branch} is behind its remote. Where both changed the same lines, the agent is asked to resolve it.`)}
+          {button("update", "", words.update, kept ? `Gives the task your folder's newest files. Where you both changed the same part of a file, ${combiner(combines?.name)} brings the two together.` : running ? `When this turn ends, brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch), and checks if ${project.base_branch} is behind its remote. Where both changed the same lines, ${combiner(combines?.name)} is asked to resolve it.`)}
           {button("archive", "", archived ? "Unarchive" : "Archive", archived ? "Put this task back in its project's list in the side column" : "Take this task out of its project's list and out of Needs you. Nothing else changes: its work, branch and conversation stay, and a message to it brings it back.")}
           {button("unkeep", "", "Undo keeping", "Take this task's work back out of your folder")}
           {button("discard", "danger", "Discard", "Give this task up: its work copy is removed; its work stays in the project, on its branch.")}
@@ -599,6 +605,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
           : v.workflow?.held ? "It came from outside and waits for you to let it in. Nothing of it runs until you do. Read what it brought first:"
           : v.workflow?.needs_person ? `It is in ${v.workflow.step?.name || "its step"} and waits for you: ${String(v.workflow.why || "the workflow could not go on by itself").replace(/\.$/, "")}. Run the step again, or move it to another step. Its text:`
           : v.workflow && !v.workflow.builtin ? `${waitsWords(v.workflow)} Its text:`
+          : lineOf(task)?.for === "after" ? "The agent has not started. It starts by itself once the tasks it waits for are finished, and gets a copy of the project with their work in it, and a sandbox. It will be asked:"
           : v.project?.history ? "The agent has not started. Start the agent, and it gets its own copy of your folder to work in, inside a sandbox. Your folder changes only when you keep its work. It will be asked:"
           : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
           {task.prompt_attachments?.length ? <div className="sent-with" id="prompt-attachments">{task.prompt_attachments.map((a: any, i: number) => <AttachedChip key={`${i}-${a.name}`} a={a} />)}</div> : null}

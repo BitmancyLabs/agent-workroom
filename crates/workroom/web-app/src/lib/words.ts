@@ -47,7 +47,8 @@ export type Waits = { for: "limit" | "consent" | "restart" | "refused"; words: s
 export const isResting = (t: any) => ["idle", "new"].includes(t.state) && !!t.waits;
 // A task whose next turn waits in line for room on its account or on the machine (the server's turn_line.rs): how many
 // are ahead of it, what it waits for (`for`: `held`, `consent` or `restart` for something else than room), and both in
-// words. It starts by itself, so nothing waits on the person.
+// words. It starts by itself, so nothing waits on the person. One that starts once other tasks are finished
+// (starts_after.rs) is said the same way, with `for` of `after`.
 export type TaskLine = { ahead: number; for: string; words: string; why: string; since: number };
 export const notForRoom = (l: TaskLine) => ["held", "consent", "restart"].includes(l.for);
 export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
@@ -63,6 +64,12 @@ export const finishWaits = (t: any) => ["waits", "going"].includes(finishPlace(t
 export const finishBack = (t: any) => t?.state === "idle" && !isResting(t) && !t.line && finishPlace(t)?.state === "left";
 /** It did not go in because newer work changed the same: the agent combines them next. */
 export const finishClash = (t: any) => finishBack(t) && finishPlace(t)?.kind === "clash";
+/** Which agent combines the item's work with newer work: the one that wrote it, or the one that stands in for it
+ *  (`instead_of`, and `why`). Null for a task with one agent. The server decides it (engine/writer.rs). */
+export type Combines = { name: string; of: string; instead_of: string | null; why: string | null };
+export const combinesOf = (v: any): Combines | null => v?.workflow?.combines ?? null;
+/** Who to say it is: a name, or the agent. */
+export const combiner = (name?: string | null) => name || "the agent";
 // A heavy command of the task (its check, its setup, its workflow's command) that waits until the machine has room beside
 // other tasks' (the server's check_line.rs): whose it is, its place, and what it waits for, in words.
 export type CommandWaits = { what: string; ahead: number; words: string; why: string; since: number };
@@ -89,12 +96,18 @@ export const cutWords = (t: any) => (turnCut(t) === "interrupted"
   : "Stopped by you: send a follow-up to go on.");
 export const CUT_FINISH = "The last turn did not finish: Finish would merge its work as it was cut.";
 // What a task's own workflow says of it now (the `flow` column, as the state sends it): empty on the built-in one.
-export function flowOf(t: any): { waiting?: string; why?: string } {
+export function flowOf(t: any): { waiting?: string; why?: string; running?: { action?: string } | null } {
   if (t?.flow && typeof t.flow === "object") return t.flow;
   try { return typeof t?.flow === "string" && t.flow ? JSON.parse(t.flow) ?? {} : {}; } catch { return {}; }
 }
 // An item that came from outside and waits to be let in: nothing of it runs until the person has read it.
 export const isHeld = (t: any) => t.state === "new" && flowOf(t).waiting === "held";
+// An item that waits in a step of its workflow for the project's own check: it goes on by itself, so nothing waits on
+// the person meanwhile.
+export const waitsForCheck = (t: any) => (t.state === "idle" || t.state === "new") && flowOf(t).running?.action === "run_check";
+export const CHECK_WAIT = "waits for its check";
+// The stages in which work goes on without the person: its agent works, or its workflow waits for the check.
+export const goesOn = (t: any) => ["running", "checking"].includes(stageOf(t));
 // An item whose own workflow ended in a final step of the done kind, its work neither merged nor discarded: what is left
 // is the person's Finish, which merges it (docs/workflows.md: no step merges). With no change on its branch there is
 // nothing to finish (`endedDone`). `ended_in` is what the program sends, in the state's tasks and in a task's own view.
@@ -118,6 +131,7 @@ export function stageOf(t: any) {
   // own status asks the same: open and waiting).
   if (t.state !== "working" && !["merged", "discarded"].includes(t.state) && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
   if (isResting(t)) return "resting";
+  if (waitsForCheck(t)) return "checking";
   if (t.state === "new") return "new";
   if (t.state === "working") return "running";
   if (turnFailed(t)) return "failed";

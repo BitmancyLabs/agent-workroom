@@ -37,7 +37,7 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 
 | Command | What it does |
 |---|---|
-| `start TEXT` | Makes a task and starts its agent. `--title`, `--agent` and `--model` are optional |
+| `start TEXT` | Makes a task and starts its agent. `--title`, `--agent` and `--model` are optional. With `--after 12,13` it starts by itself once those tasks of the project are finished ([links.md](links.md#starting-after-other-tasks)) |
 | `list` | The open tasks, newest first. `--all` adds the finished, discarded and archived ones |
 | `show TASK` | Where it stands, what waits for an answer, the check, what went wrong, the agent's last reply |
 | `wait TASK` | Returns when the task needs someone or is done. `--timeout SECONDS` limits it |
@@ -94,7 +94,7 @@ In both:
 | `runs_as`, `runs_as_name` | The agent program or account that runs it: `claude`, `Claude Code` |
 | `agent`, `model` | The named agent and the model, empty when none was chosen |
 | `waits` | Why its next turn has not started, when it starts by itself: `for` (`limit`, `consent`, `restart`, `refused`), `words` (the reason, in short), `why` in whole sentences, and `at`, when it starts, if that is known. `null` otherwise |
-| `line` | The same for a task in line: `for`, `ahead` (how many are before it), `words` (its place, in short), `why`, and `since`, when it joined. `null` when it is in none |
+| `line` | The same for a task in line: `for`, `ahead` (how many are before it), `words` (its place, in short), `why`, and `since`, when it joined. One that starts once other tasks are finished is told the same way, with `for` of `after`. `null` otherwise |
 | `state` | The state Workroom stores. Use `standing`: `idle` alone does not say whether the work is done |
 
 For one task also:
@@ -117,7 +117,7 @@ The words of `standing`:
 
 | `wait` | Words |
 |---|---|
-| goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
+| goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_tasks` (it starts once other tasks are finished), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
 | ends with 0 | `ready`, `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished` |
 | ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
 | ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `discarded` |

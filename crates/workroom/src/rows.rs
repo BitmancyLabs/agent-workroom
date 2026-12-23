@@ -84,6 +84,7 @@ row_struct! {
         room: String,
         update_after: String,
         made_due: String,
+        changes: String,
         parent_id: i64,
         lead_of: i64,
         archived_ts: i64,
@@ -127,6 +128,7 @@ row_struct! {
         lead_on: i64,
         lead_task: i64,
         lead_wakes: i64,
+        same_files: i64,
         paused_ts: i64,
         archived_ts: i64,
     }

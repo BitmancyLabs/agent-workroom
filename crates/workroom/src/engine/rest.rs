@@ -213,16 +213,21 @@ impl Engine {
     pub(super) fn fallback_to(&self, task_id: i64) -> Option<(String, String, i64)> {
         let from = self.agent_id(task_id);
         let (until, _) = self.resting(&from)?;
-        let order = self.agents().fallback.clone();
-        let at = order.iter().position(|a| *a == from)?;
         let task = self.task(task_id).ok()?;
         let project = self.project(task.project_id).ok()?;
-        let path = project.folder();
-        let to = order[at + 1..]
+        let to = self.fallback_from(&from, project.folder())?;
+        Some((from, to, until))
+    }
+
+    /// The account of `agent.fallback` that takes over in the project at `path` from the account `from`, which rests.
+    pub(super) fn fallback_from(&self, from: &str, path: &str) -> Option<String> {
+        let order = self.agents().fallback.clone();
+        let at = order.iter().position(|a| a == from)?;
+        order[at + 1..]
             .iter()
             .chain(order[..at].iter())
-            .find(|a| self.resting(a).is_none() && self.agent_of_kind(path, a).is_some())?;
-        Some((from, to.clone(), until))
+            .find(|a| self.resting(a).is_none() && self.agent_of_kind(path, a).is_some())
+            .cloned()
     }
 
     /// Before a turn: an item whose account rests moves to the account `fallback_to` named, in a new conversation
@@ -353,13 +358,14 @@ impl Engine {
         if again {
             let request = asked(ctx);
             let (chain, hop) = self.chain_of(ctx.turn_id);
+            let extra = self.with_the_steps_behind(task_id, ctx.extra.stored_ask());
             let _ = self.db(|c| {
                 db::exec(
                     c,
-                    "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11)",
+                    "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, extra) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12)",
                     params![sid, task_id, until + AFTER_RESET_SECS, now, again_prompt(request, false), request, ctx.by,
-                        ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id],
+                        ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id, extra],
                 )
             });
         }
@@ -501,6 +507,10 @@ impl Engine {
                     )
                 });
             };
+            // What Workroom asked for meanwhile runs, or waits for room: the cut turn goes after it.
+            if self.asks_now(task_id) {
+                return;
+            }
             let state = r["task_state"].as_str().unwrap_or("");
             let gone_on = r["since"].as_i64().unwrap_or(0) > 0;
             // A held turn may be its task's first.
@@ -518,17 +528,16 @@ impl Engine {
                 return;
             }
             // The account rests again, until later: the turn waits for that reset, unless `agent.fallback` moves it.
-            if let Some((until, _)) = self.resting(&self.agent_id(task_id)) {
-                if self.fallback_to(task_id).is_none() {
-                    let _ = self.db(|c| {
-                        db::exec(
-                            c,
-                            "UPDATE resume_after_limit SET at = ?1 WHERE session_id = ?2",
-                            params![until + AFTER_RESET_SECS, sid],
-                        )
-                    });
-                    return;
-                }
+            let kept = composer::Extra::whole_in(&r);
+            if let Some((_, until)) = self.would_rest(task_id, &kept) {
+                let _ = self.db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE resume_after_limit SET at = ?1 WHERE session_id = ?2",
+                        params![until + AFTER_RESET_SECS, sid],
+                    )
+                });
+                return;
             }
             let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
             let restart = r["why"] == "restart";
@@ -555,13 +564,14 @@ impl Engine {
                 chain: r["chain"].as_i64().unwrap_or(0),
                 hop: r["hop"].as_i64().unwrap_or(0),
             };
+            let asks = kept.ask != writer::Ask::Nothing;
             let extra = composer::Extra {
                 after_limit: (!restart).then(|| cut.clone()),
                 after_restart: restart.then_some(cut),
                 // One a restart cut was under way before all that wait in line for room; a held one never began.
                 front: restart && !held,
                 request: request.clone(),
-                ..composer::Extra::whole_in(&r)
+                ..kept
             };
             let start = || self.begin_turn_with(sid, &prompt, &by, extra);
             let principal = text("principal");
@@ -589,7 +599,12 @@ impl Engine {
                 Err(e) => {
                     let tries = r["tries"].as_i64().unwrap_or(0) + 1;
                     if tries >= MOST_TRIES {
-                        drop_row();
+                        // One of the step's that waited behind it goes on.
+                        if asks {
+                            self.ask_taken_up(task_id);
+                        } else {
+                            drop_row();
+                        }
                         self.tell_failed(task_id, sid, &format!("{}, but the cut turn could not start again: {}. Workroom has stopped trying: send a message to go on.", why_again(restart), e.text));
                     } else {
                         let _ = self.db(|c| {

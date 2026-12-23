@@ -331,7 +331,7 @@ impl Engine {
         let mut cut = self.db(|c| {
             db::rows(
                 c,
-                "SELECT r.task_id, '' AS account, \
+                "SELECT r.task_id, r.extra, '' AS account, \
                  (SELECT t.read_only FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS read_only \
                  FROM resume_after_limit r WHERE r.why = 'restart' AND r.held = 0 AND r.tries = 0",
                 [],
@@ -339,7 +339,8 @@ impl Engine {
         })?;
         cut.retain(|r| {
             let task_id = r["task_id"].as_i64().unwrap_or(0);
-            self.resting(&self.agent_id(task_id)).is_none() || self.fallback_to(task_id).is_some()
+            self.would_rest(task_id, &composer::Extra::stored_in(r))
+                .is_none()
         });
         // Read after the cut ones, so that one that starts between the two reads is in this one.
         let rows = self.db(|c| {
@@ -409,15 +410,14 @@ impl Engine {
         if !matches!(self.running_session(e.task_id), Ok(None)) || self.bringing_back(e.task_id) {
             return Some("its last turn has not ended yet".into());
         }
-        let account = self.agent_id(e.task_id);
-        if let Some((until, _)) = self.resting(&account) {
-            if self.fallback_to(e.task_id).is_none() {
-                return Some(format!(
-                    "the account {} rests until {} after its usage limit",
-                    self.account_name(&account),
-                    rest::when(until)
-                ));
-            }
+        if let Some((account, until)) =
+            self.would_rest(e.task_id, &composer::Extra::stored_in(&e.row))
+        {
+            return Some(format!(
+                "the account {} rests until {} after its usage limit",
+                self.account_name(&account),
+                rest::when(until)
+            ));
         }
         // The turn goes to the result, or is not needed any more (`made.rs`).
         if self.is_making(e.task_id) {
@@ -621,7 +621,12 @@ impl Engine {
             })?;
         }
         // The line keeps a cut turn from here on: it is not started a second time.
-        self.drop_resume(w.task_id);
+        // One that waits for its account's reset still goes after what Workroom asks for in between (`writer.rs`).
+        if w.extra.ask == writer::Ask::Nothing {
+            self.drop_resume(w.task_id);
+        } else {
+            self.ask_taken_up(w.task_id);
+        }
         // A turn Workroom starts again by itself leaves the task working in between.
         let working = self
             .row("tasks", w.task_id)
@@ -1425,6 +1430,7 @@ mod tests {
             "backup_next": lock(&e.backup_next),
             "tidied": lock(&e.tidied),
             "lead_settling": lock(&e.lead_settling),
+            "after_looking": lock(&e.after_looking),
             "SAVING_SETTINGS": lock(&settings_page::SAVING_SETTINGS),
             "SAVING_ORG_FILES": lock(&agents_page::SAVING_ORG_FILES),
         }

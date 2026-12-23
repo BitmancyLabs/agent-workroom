@@ -17,7 +17,7 @@ Each agent at work on an item gets three tools from a server named `workroom`, w
 
 | Tool | What it does |
 |---|---|
-| `list_peers` | The other items it can message: each item's number, title, step, the agent on it, whether that agent is working now, what it waits for from you, if anything (`waits_for_person`), and whether it can answer (`answers`) |
+| `list_peers` | The other items it can message: each item's number, title, step, the agent on it, whether that agent is working now, what it waits for from you, if anything (`waits_for_person`), and whether it can answer (`answers`). For the caller's own project also the files each is to change (`will_change`) and has changed so far (`changed`, the first ten, and how many more: `changed_more`) |
 | `send_message` | `to` (an item's number), `text`, and optionally `needs_reply` (you want an answer), `reply_to` (the id of the message this answers) and `wait_seconds` (wait for the answer, below) |
 | `read_messages` | The messages sent to its item that it has not been given yet |
 

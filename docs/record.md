@@ -71,6 +71,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.after_finish` | set the command for after Finish to {command} | Workroom |
 | `project.task_setup` | set the setup run before an agent starts to {command} | Workroom |
 | `project.made_files` | set the files a command writes to {files}, and the command to {command} | Workroom |
+| `project.same_files` | turned {on} the word that two tasks changed the same file | Workroom |
 | `project.packages` | downloaded the project's Python packages ({count} files) | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |
@@ -125,6 +126,7 @@ prints it as it is. Another document that names an action names one of these.
 | `link.remove` | took away the link of task {from} to task {to} ({kind}) | Workroom |
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
+| `task.after_gone` | it does not start by itself any more: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
 | `finish.line` | finished it, and it waits in line to go in, {ahead} ahead of it | Workroom |
 | `finish.line.first` | let the finished work go in first | Workroom |
@@ -252,7 +254,7 @@ prints it as it is. Another document that names an action names one of these.
 | `workflow.note` | the agent left a note in step {step} | Workroom |
 | `workflow.stalled` | nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to} | Workroom |
 | `workflow.prompt` | told the agent the prompt {path} | Workroom |
-| `workflow.stop` | stopped the workflow's command | Workroom |
+| `workflow.stop` | stopped what the workflow ran or waited for | Workroom |
 | `prompt.write` | wrote the prompt {path} | Workroom |
 | `prompt.remove` | removed the prompt {path} | Workroom |
 | `hook.add` | added the hook {id} | Workroom |

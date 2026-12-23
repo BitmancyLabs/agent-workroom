@@ -631,11 +631,8 @@ fn a_note_said_in_one_task_counts_as_said_for_its_project_only() {
     assert!(!eng.told_in_project(one, "\"runtime\":\"Node.js\""));
 }
 
-#[test]
-fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
-    let dir = testdir::TestDir::new("wr", "check-error-wakes-lead");
-    let (eng, one, _two) = engine_with_two_projects(&dir);
-    // The project's coordinator, on, and a task the coordinator started.
+/// The project's coordinator, on, and a task the coordinator started.
+fn lead_and_its_task(eng: &Engine, one: i64) -> (i64, i64) {
     let lead = eng
         .db(|c| {
             db::insert(
@@ -664,6 +661,26 @@ fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
             )
         })
         .unwrap();
+    (lead, task)
+}
+
+/// What the coordinator `lead` has been told.
+fn news_of(eng: &Engine, lead: i64) -> Vec<Value> {
+    eng.db(|c| {
+        db::rows(
+            c,
+            "SELECT text FROM messages WHERE to_task = ?1 AND from_actor = ?2",
+            params![lead, leads::NEWS],
+        )
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
+    let dir = testdir::TestDir::new("wr", "check-error-wakes-lead");
+    let (eng, one, _two) = engine_with_two_projects(&dir);
+    let (lead, task) = lead_and_its_task(&eng, one);
     // A check that could not run (state `error`) is news for the coordinator, as a failed one left to it is.
     eng.after_failed_check(
         task,
@@ -672,19 +689,46 @@ fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
         "make test",
         "",
     );
-    let news: Vec<Value> = eng
-        .db(|c| {
-            db::rows(
-                c,
-                "SELECT text FROM messages WHERE to_task = ?1 AND from_actor = ?2",
-                params![lead, leads::NEWS],
-            )
-        })
-        .unwrap();
+    let news = news_of(&eng, lead);
     assert_eq!(news.len(), 1, "the coordinator hears of it once");
     let text = news[0]["text"].as_str().unwrap_or("");
     assert!(
         text.contains(&format!("Task {task} \u{201c}build\u{201d}: its check could not run: the sandbox would not build")),
         "the news says which task and why: {text}"
     );
+}
+
+#[test]
+fn a_notice_told_twice_rings_and_reaches_the_coordinator_once() {
+    let dir = testdir::TestDir::new("wr", "notice-told-once");
+    let (eng, one, _two) = engine_with_two_projects(&dir);
+    let (lead, task) = lead_and_its_task(&eng, one);
+    let tell = |key: &str| {
+        eng.notice(notices::Notice {
+            key: key.to_string(),
+            kind: "ready",
+            task_id: task,
+            room_id: 0,
+            title: "build is ready for you".to_string(),
+            body: String::new(),
+        });
+        let told = news_of(&eng, lead)
+            .iter()
+            .map(|n| {
+                n["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .matches("ready for you")
+                    .count()
+            })
+            .sum::<usize>();
+        let rung = eng.notices_view().unwrap()["notices"]
+            .as_array()
+            .unwrap()
+            .len();
+        (rung, told)
+    };
+    assert_eq!(tell("ready-1"), (1, 1));
+    assert_eq!(tell("ready-1"), (1, 1), "the same again tells nobody");
+    assert_eq!(tell("ready-2"), (2, 2));
 }

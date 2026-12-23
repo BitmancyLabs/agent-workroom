@@ -37,7 +37,29 @@ impl Engine {
     /// Write a notice, once for its key. A failure to write one is not the caller's: what it tells of is in the
     /// record and on the item already.
     pub(super) fn notice(&self, n: Notice) {
-        // What a task of a project with a coordinator tells of is news for that coordinator too (`leads.rs`).
+        let made = self.db(|c| {
+            let written = db::exec(
+                c,
+                "INSERT OR IGNORE INTO notices (key, kind, task_id, room_id, title, body, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![n.key, n.kind, n.task_id, n.room_id, glance::shorten(&n.title, 200), glance::shorten(&n.body, MAX_BODY), now()],
+            )?;
+            if written == 0 {
+                return Ok(0);
+            }
+            let id = c.last_insert_rowid();
+            db::exec(
+                c,
+                "DELETE FROM notices WHERE id <= (SELECT id FROM notices ORDER BY id DESC LIMIT 1 OFFSET ?1)",
+                params![MAX_KEPT],
+            )?;
+            Ok(id)
+        });
+        // Told already.
+        if matches!(made, Ok(0)) {
+            return;
+        }
+        // What a task of a project with a coordinator tells of is news for that coordinator too (`leads.rs`), also where
+        // the notice itself could not be written.
         if n.task_id != 0 {
             let what = if n.body.trim().is_empty() {
                 n.title.clone()
@@ -46,23 +68,8 @@ impl Engine {
             };
             self.lead_news(n.task_id, n.kind, &what);
         }
-        let made = self.db(|c| {
-            let id = db::insert(
-                c,
-                "INSERT OR IGNORE INTO notices (key, kind, task_id, room_id, title, body, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![n.key, n.kind, n.task_id, n.room_id, glance::shorten(&n.title, 200), glance::shorten(&n.body, MAX_BODY), now()],
-            )?;
-            db::exec(
-                c,
-                "DELETE FROM notices WHERE id <= (SELECT id FROM notices ORDER BY id DESC LIMIT 1 OFFSET ?1)",
-                params![MAX_KEPT],
-            )?;
-            Ok(id)
-        });
         if let Ok(id) = made {
-            if id != 0 {
-                self.emit(0, 0, "notice", json!({"id": id, "kind": n.kind}));
-            }
+            self.emit(0, 0, "notice", json!({"id": id, "kind": n.kind}));
         }
     }
 
@@ -131,12 +138,7 @@ impl Engine {
         if task["room"].as_str().is_some_and(|r| !r.is_empty()) {
             return;
         }
-        // Its next turn runs, waits in line for room, or is kept until Workroom has restarted: it does not wait for
-        // the person.
-        if matches!(self.running_session(task_id), Ok(Some(_)))
-            || self.in_line(task_id)
-            || self.turn_held(task_id)
-        {
+        if self.goes_on_by_itself(task_id) {
             return;
         }
         let turn = self.turn(turn_id).ok();
@@ -155,33 +157,61 @@ impl Engine {
                 body: turn.outcome.clone(),
             }),
             Some(turn) if turn.state == "done" => {
-                let chat = self.is_chat(task_id);
-                // A step that waits for the person says why; that is what they need to read first.
-                let why = actions::Flow::of(&task).why();
-                // An item its workflow brought to a final step of the `done` kind has nothing left of its workflow:
-                // what is left is the person's Finish, and that is what it says.
-                let ended = self.finish_left(&task);
-                self.notice(Notice {
-                    key: format!("ready-{turn_id}"),
-                    kind: "ready",
-                    task_id,
-                    room_id: 0,
-                    title: if chat {
-                        format!("{title}: the agent answered")
-                    } else if ended.is_some() {
-                        format!("{title} is done in its workflow")
-                    } else {
-                        format!("{title} is ready for you")
-                    },
-                    body: match &ended {
-                        Some((base, true)) => format!("Finish it to merge its work into {base}."),
-                        Some((_, false)) => "Its branch has no change to merge.".to_string(),
-                        None => why.unwrap_or_else(|| glance::line(said, MAX_BODY)),
-                    },
-                })
+                self.notice_ready(&task, format!("ready-{turn_id}"), said)
             }
             _ => {}
         }
+    }
+
+    /// The item is at rest and waits for the person, who is told once for each `key`.
+    fn notice_ready(&self, task: &Value, key: String, said: &str) {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let title = task["title"].as_str().unwrap_or("An item");
+        let chat = self.is_chat(task_id);
+        // A step that waits for the person says why; that is what they need to read first.
+        let why = actions::Flow::of(task).why();
+        // An item its workflow brought to a final step of the `done` kind has nothing left of its workflow:
+        // what is left is the person's Finish, and that is what it says.
+        let ended = self.finish_left(task);
+        self.notice(Notice {
+            key,
+            kind: "ready",
+            task_id,
+            room_id: 0,
+            title: if chat {
+                format!("{title}: the agent answered")
+            } else if ended.is_some() {
+                format!("{title} is done in its workflow")
+            } else {
+                format!("{title} is ready for you")
+            },
+            body: match &ended {
+                Some((base, true)) => format!("Finish it to merge its work into {base}."),
+                Some((_, false)) => "Its branch has no change to merge.".to_string(),
+                None => why.unwrap_or_else(|| glance::line(said, MAX_BODY)),
+            },
+        })
+    }
+
+    /// Its next turn runs, waits in line for room, or is kept until Workroom has restarted, or its workflow waits for
+    /// the project's check: it does not wait for the person.
+    fn goes_on_by_itself(&self, task_id: i64) -> bool {
+        matches!(self.running_session(task_id), Ok(Some(_)))
+            || self.in_line(task_id)
+            || self.turn_held(task_id)
+            || self.waits_for_check(task_id)
+    }
+
+    /// The project's check, which the item's workflow waited for, was followed: when that brought the item to the person,
+    /// they are told now, as the end of its last turn told them nothing.
+    pub(super) fn notice_after_check(&self, task_id: i64, key: String) {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        if TaskState::is_closed(&task) || self.goes_on_by_itself(task_id) {
+            return;
+        }
+        self.notice_ready(&task, key, "Its check has ended.");
     }
 
     /// A turn was running when Workroom last ended, and was cut there: the item waits for a follow-up, not as one

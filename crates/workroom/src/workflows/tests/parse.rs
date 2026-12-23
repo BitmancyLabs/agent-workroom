@@ -21,6 +21,43 @@ fn what_is_written_after_an_action_that_ends_its_list_is_said() {
 }
 
 #[test]
+fn a_step_that_waits_for_the_check_says_which_result_it_has_no_way_for() {
+    let with = |list: &str, outcomes: &str| {
+        let text = PLAIN.replace(
+            "    category: active\n",
+            &format!("    category: active\n    show: [check]\n    on:\n      enter: [{list}]\n    outcomes:\n{outcomes}"),
+        );
+        parse("plain", &text).unwrap()
+    };
+    let p = with("run_check", "      ok: done\n      failed: todo\n");
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    let step = p.workflow.steps.iter().find(|s| s.id == "doing").unwrap();
+    assert!(step.runs_check());
+    let json = p.workflow.json();
+    let step = &json["steps"].as_array().unwrap()[1];
+    assert_eq!(step["on"]["enter"], json!(["run_check"]));
+    assert_eq!(
+        (&step["next_move"], &step["show"]),
+        (&json!("workroom"), &json!(["check"]))
+    );
+    let said = with("run_check", "      ok: done\n").warnings;
+    assert!(
+        said.iter()
+            .any(|w| w.step == "doing" && w.text.contains("where failed leads")),
+        "{said:?}"
+    );
+    let after = with(
+        "run_check, use_outcome",
+        "      ok: done\n      failed: todo\n",
+    )
+    .warnings;
+    assert!(
+        after.iter().any(|w| w.text.contains("end their list")),
+        "{after:?}"
+    );
+}
+
+#[test]
 fn a_schedule_may_name_the_step_its_items_are_made_in() {
     let head = "schema: 1\nid: daily\nname: Daily\nstart: todo\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n  \
                 - id: work\n    name: Working\n    category: active\n  - id: check\n    name: Checking\n    category: active\n    \
@@ -444,7 +481,7 @@ fn each_thing_that_is_wrong_refuses_the_file_and_says_where() {
                 "    agent: builder",
                 "    agent: builder\n    show: [diff, secrets]",
             ),
-            "step build: show \"secrets\" is not one of diff, last_message, command_output, notes",
+            "step build: show \"secrets\" is not one of diff, last_message, command_output, check, notes",
         ),
         (
             with(
@@ -927,12 +964,12 @@ fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
             ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, independent_of, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
             ("a", "the outcome word \"No\" must be a lower-case letter, then lower-case letters, digits and dashes"),
             ("a", "\"push\" is not a trigger (enter, turn_end, comment, children_done, unblocked)"),
-            ("a", "\"merge\" is not an action (start_agent, use_outcome, wait_for_person, move_to, run_command, create_items)"),
+            ("a", "\"merge\" is not an action (start_agent, use_outcome, wait_for_person, run_check, move_to, run_command, create_items)"),
             ("a", "manual must be true or false"),
             ("a", "ask_again must be a whole number from 0 to 3"),
             ("a", "stall_after \"soon\" must be a whole number of minutes, hours or days, such as 45m, 2h or 3d, from 1m to 30d"),
             ("a", "max_visits must be a whole number from 1 to 50"),
-            ("a", "show \"all\" is not one of diff, last_message, command_output, notes"),
+            ("a", "show \"all\" is not one of diff, last_message, command_output, check, notes"),
             ("a", "access \"all\" is not one of write, read"),
             ("a", "prompt \"/x\" must be a path inside the organization's folder, written from that folder (prompts/build.md)"),
             ("a", "agent \"A b\" must be the id of a named agent of this organization: lower-case letters, digits and dashes"),

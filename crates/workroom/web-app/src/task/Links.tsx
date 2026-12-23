@@ -11,10 +11,12 @@ import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
+import { lineOf } from "../lib/words";
 
 // From this task's side, in the words the page shows.
 export const LINK_WORDS: Record<string, [string, string]> = {
   blocked_by: ["Waits on", "This task cannot go on until that one has ended"],
+  after: ["Starts after", "This task starts by itself once that one is finished, with its work"],
   blocks: ["Blocks", "That task waits until this one has ended"],
   relates: ["Related to", "Only says the two belong together"],
   uses: ["Uses", "This task uses what that one makes"],
@@ -28,6 +30,9 @@ const again = (id: number) => {
   void queryClient.invalidateQueries({ queryKey: linksKey(id) });
 };
 
+// What a link is called in the list: one that also starts this task says so.
+const wordOf = (l: any) => LINK_WORDS[l.as === "blocked_by" && l.starts ? "after" : l.as]?.[0] ?? l.as;
+
 export function Links({ taskId, st }: { taskId: number; st: any }) {
   const q = useQuery<{ links: any[]; blocked: boolean }>({ queryKey: linksKey(taskId), queryFn: () => api("GET", `/api/tasks/${taskId}/links`) });
   // A task linked or ended anywhere changes what this list says.
@@ -36,17 +41,22 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
   const [other, setOther] = useState("");
   const [busy, setBusy] = useState(false);
   const links = q.data?.links ?? [];
-  const linked = new Set(links.map((l) => `${l.as}:${l.task.id}`));
+  const linked = new Set(links.flatMap((l) => (l.as !== "blocked_by" ? [`${l.as}:${l.task.id}`] : [`blocked_by:${l.task.id}`, ...(l.starts ? [`after:${l.task.id}`] : [])])));
+  // Only a task that has not started can wait to start, and only for tasks of its own project.
+  const here = (st?.tasks ?? []).find((t: any) => t.id === taskId);
+  const mayWait = here?.state === "new" && (!lineOf(here) || lineOf(here)?.for === "after");
+  const asNow = as === "after" && !mayWait ? "blocked_by" : as;
   const nameOf = useHere()?.nameOf ?? ((id: number) => placeName(st, id));
   const candidates: Option[] = (st?.tasks ?? [])
-    .filter((t: any) => t.id !== taskId && t.state !== "discarded" && !isChatProject(st, t.project_id))
+    .filter((t: any) => t.id !== taskId && t.state !== "discarded" && !isChatProject(st, t.project_id)
+      && (asNow !== "after" || (t.project_id === here?.project_id && t.state !== "merged")))
     .sort((a: any, b: any) => (b.state_ts ?? 0) - (a.state_ts ?? 0))
     .map((t: any): Option => [String(t.id), t.title, nameOf(t.project_id)]);
   const otherNow = candidates.some(([v]) => v === other) ? other : "";
   const add = async () => {
     if (!otherNow || busy) return;
     setBusy(true);
-    const r = await act(() => api("POST", `/api/tasks/${taskId}/links`, { task: Number(otherNow), as }), null);
+    const r = await act(() => api("POST", `/api/tasks/${taskId}/links`, { task: Number(otherNow), as: asNow }), null);
     setBusy(false);
     if (r) { setOther(""); again(taskId); }
   };
@@ -59,7 +69,7 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
       <div id="d-links" className="flex flex-col gap-1 text-[13px]">
         {links.length ? links.map((l) => (
           <div key={l.id} className="flex min-w-0 items-center gap-2" data-link={l.id} data-as={l.as}>
-            <span className={`flex-none ${l.as === "blocked_by" && !l.task.ended ? "text-wb-s-amber" : "text-muted-foreground"}`}>{LINK_WORDS[l.as]?.[0] ?? l.as}</span>
+            <span className={`flex-none ${l.as === "blocked_by" && !l.task.ended ? "text-wb-s-amber" : "text-muted-foreground"}`}>{wordOf(l)}</span>
             <button type="button" className="link min-w-0 flex-1 truncate text-left" data-task={l.task.id} title={`${l.task.title} · ${l.task.project ?? ""}`}
               onClick={() => go(`task-${l.task.id}`)}>{l.task.title}</button>
             {l.task.ended ? <span className="flex-none text-xs text-muted-foreground">ended</span> : null}
@@ -67,11 +77,11 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
               title="Take this link away" onClick={() => void remove(l.id)}>×</button>
           </div>
         )) : <div className="dim small" title="Link a task in any project that this one waits on, blocks or uses.">{q.isPending ? "…" : "No links yet."}</div>}
-        {candidates.length ? (
+        {candidates.length || asNow === "after" ? (
           <div id="link-new" className="mt-1 flex flex-wrap items-center gap-2">
-            <Choose id="link-as" name="link-as" label="This task" icon={Link2} value={as} onChange={setAs} options={AS_OPTIONS} />
+            <Choose id="link-as" name="link-as" label="This task" icon={Link2} value={asNow} onChange={setAs} options={AS_OPTIONS.filter(([v]) => v !== "after" || mayWait)} />
             <Choose id="link-task" name="link-task" label="Task" icon={ListChecks} value={otherNow} onChange={setOther} search
-              options={[["", "Pick a task", "Any task in any project"], ...candidates.filter(([v]) => !linked.has(`${as}:${v}`))]} />
+              options={[["", "Pick a task", asNow === "after" ? "A task of this project" : "Any task in any project"], ...candidates.filter(([v]) => !linked.has(`${asNow}:${v}`))]} />
             <button id="link-add" type="button" disabled={!otherNow || busy} onClick={() => void add()}>Link</button>
           </div>
         ) : null}

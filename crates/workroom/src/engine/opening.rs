@@ -109,6 +109,8 @@ impl Engine {
             tidied: Mutex::new(0),
             disk_room: disk_room::Room::default(),
             lead_settling: Mutex::new(HashSet::new()),
+            after_looking: Mutex::new(HashSet::new()),
+            changed_files: Mutex::new(HashMap::new()),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
         let me = Arc::downgrade(&engine);
@@ -156,6 +158,7 @@ impl Engine {
             .into_iter()
             .partition(|(task_id, _)| engine.bringing_back(*task_id));
         engine.checks_after_restart(others);
+        engine.check_waits_again(None);
         engine.bring_back(cut_turns, theirs);
         // What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).
         let warm = Arc::clone(&engine);

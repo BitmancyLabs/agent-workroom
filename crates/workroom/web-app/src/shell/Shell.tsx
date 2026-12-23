@@ -62,7 +62,7 @@ import { useRooms } from "../pages/Team";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Icon = ComponentType<{ className?: string }>;
-const STAGE_DOT: Record<string, string> = { asks: "bg-wb-s-amber", held: "bg-wb-s-amber", failed: "bg-wb-s-red", yours: "bg-wb-s-amber", finish: "bg-wb-s-green", ended: "bg-wb-dim", running: "bg-wb-bright wb-live", finished: "bg-wb-dim", new: "bg-wb-dim", other: "bg-wb-dim", chat: "bg-wb-dim", resting: "bg-wb-dim", line: "bg-wb-dim", finishing: "bg-wb-s-green" };
+const STAGE_DOT: Record<string, string> = { asks: "bg-wb-s-amber", held: "bg-wb-s-amber", failed: "bg-wb-s-red", yours: "bg-wb-s-amber", finish: "bg-wb-s-green", ended: "bg-wb-dim", running: "bg-wb-bright wb-live", checking: "bg-wb-bright wb-live", finished: "bg-wb-dim", new: "bg-wb-dim", other: "bg-wb-dim", chat: "bg-wb-dim", resting: "bg-wb-dim", line: "bg-wb-dim", finishing: "bg-wb-s-green" };
 
 // The page says when it has read Workroom's state the first time; until then no view is chosen.
 let ready = false;
