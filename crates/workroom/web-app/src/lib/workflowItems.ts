@@ -36,20 +36,19 @@ export function itemsIn(items: Item[]): Record<string, { here: number; working: 
   return out;
 }
 
-/** What was known at the last look: the last move of each item, and of all. */
+/** What was known at the last look: the last move of each item, and the number (`last`) that every later move is above. */
 export type Seen = { of: Map<number, number>; all: number };
 
 /** The ways items went since the last look, each as its arrows in order. At the first look (null) nothing is new. Of an
  *  item that was not there at the last look, made meanwhile or come back, only the moves after that look are. */
-export function wentSince(items: Item[], arrows: Arrow[], seen: Seen | null): { went: { id: string; arrows: string[] }[]; seen: Seen } {
-  const now: Seen = { of: new Map(), all: seen?.all ?? 0 }, went: { id: string; arrows: string[] }[] = [];
+export function wentSince(items: Item[], arrows: Arrow[], last: number, seen: Seen | null): { went: { id: string; arrows: string[] }[]; seen: Seen } {
+  const now: Seen = { of: new Map(), all: Math.max(last, seen?.all ?? 0) }, went: { id: string; arrows: string[] }[] = [];
   for (const i of items) {
-    const last = i.moves[i.moves.length - 1]?.n ?? 0, before = seen?.of.get(i.id) ?? seen?.all ?? 0;
-    now.of.set(i.id, Math.max(last, before));
-    now.all = Math.max(now.all, last);
+    const latest = i.moves[i.moves.length - 1]?.n ?? 0, before = seen?.of.get(i.id) ?? seen?.all ?? 0;
+    now.of.set(i.id, Math.max(latest, before));
     if (!seen) continue;
     const along = i.moves.filter((m) => m.n > before).flatMap((m) => arrowsOf(m, arrows));
-    if (along.length) went.push({ id: `${i.id}-${last}`, arrows: along });
+    if (along.length) went.push({ id: `${i.id}-${latest}`, arrows: along });
   }
   return { went, seen: now };
 }

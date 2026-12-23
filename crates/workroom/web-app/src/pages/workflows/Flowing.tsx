@@ -21,17 +21,17 @@ function Dot({ d, long, once, onEnd }: { d: string; long: number; once?: boolean
  *  is being worked on came, for as long as it is; and on the arrows of the box or arrow a person points at or has picked
  *  (`lit`), to show which way they lead. `fresh`: the items were asked for since the graph was opened. The ones kept from an
  *  earlier visit are not what moves are counted from, or all that went on meanwhile would be shown now. Nothing moves for a person who asked their device for less motion. */
-export function Flowing({ items, fresh, arrows, lit, paths }: { items: Item[] | undefined; fresh: boolean; arrows: Arrow[]; lit: string[]; paths: Record<string, { d: string; long: number }> }) {
+export function Flowing({ items, last, fresh, arrows, lit, paths }: { items: Item[] | undefined; last: number; fresh: boolean; arrows: Arrow[]; lit: string[]; paths: Record<string, { d: string; long: number }> }) {
   const [went, setWent] = useState<{ id: string; arrows: string[] }[]>([]);
   const seen = useRef<Seen | null>(null);
   const known = useRef(arrows);
   known.current = arrows;
   useEffect(() => {
     if (!items || !fresh) return;
-    const next = wentSince(items, known.current, seen.current);
+    const next = wentSince(items, known.current, last, seen.current);
     seen.current = next.seen;
     if (next.went.length && !still() && document.visibilityState === "visible") setWent((was) => [...was, ...next.went].slice(-MOST));
-  }, [items, fresh]);
+  }, [items, last, fresh]);
   // Asked for less motion while one is on its way: it is hidden, and would never come to its end.
   useEffect(() => {
     const asked = window.matchMedia("(prefers-reduced-motion: reduce)"), clear = () => { if (asked.matches) setWent([]); };

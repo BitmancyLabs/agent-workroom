@@ -95,6 +95,33 @@ try {
   ok((await aslant()) === 0, "and comes to rest at right angles", String(await aslant()));
   await post("/api/orgs/default/workflows/relay/layout", { positions: places });
 
+  // Flicked about and then held still, not let go: soon none of its arrows runs through a box. (The others wait until it is let go.)
+  await open();
+  const crossed = () => b.evaluate(`(() => {
+    const boxes = [...document.querySelectorAll("#wf-graph .react-flow__node")].map((n) => n.getBoundingClientRect());
+    return [...document.querySelectorAll('#wf-graph .react-flow__edge[data-id^="look-"], #wf-graph .react-flow__edge[data-id="write-outcome-ok-3"]')].filter((e) => {
+      const p = e.querySelector(".react-flow__edge-path"), m = p.getScreenCTM(), long = p.getTotalLength();
+      for (let l = 0; l <= long; l += 4) { const q = p.getPointAtLength(l).matrixTransform(m); if (boxes.some((r) => q.x > r.x + 4 && q.x < r.right - 4 && q.y > r.y + 4 && q.y < r.bottom - 4)) return true; }
+      return false;
+    }).map((e) => e.dataset.id);
+  })()`);
+  const grip = await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(node("look"))}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  const size = await b.evaluate("document.querySelector('#wf-graph .react-flow__viewport').getBoundingClientRect().width / document.querySelector('#wf-graph .react-flow__viewport').offsetWidth");
+  const mouseAt = (type, dx, dy) => b.send("Input.dispatchMouseEvent", { type, x: grip.x + dx * size, y: grip.y + dy * size, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  const passing = [], resting = [];
+  await mouseAt("mousePressed", 0, 0);
+  for (const [dx, dy] of [[300, -60], [345, -10], [330, -20], [-20, -330], [20, -350], [-330, 40], [-320, -20], [340, 30], [0, 60]]) {
+    await mouseAt("mouseMoved", dx, dy);
+    await sleep(40);
+    passing.push(...await crossed());
+    await sleep(700);
+    resting.push(...(await crossed()).map((id) => `${dx},${dy} ${id}`));
+  }
+  await mouseAt("mouseReleased", 0, 60);
+  ok(resting.length === 0, "while a dragged box is held still none of its arrows stays drawn through a box", JSON.stringify({ passing, resting }));
+  await sleep(400);
+  await post("/api/orgs/default/workflows/relay/layout", { positions: places });
+
   // With a finger, on a phone, all boxes in view and small: the finger moves the box and draws no arrow from its dots.
   await b.viewport(412, 915);
   await b.send("Emulation.setTouchEmulationEnabled", { enabled: true });

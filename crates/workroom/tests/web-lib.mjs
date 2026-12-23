@@ -168,13 +168,14 @@ try {
     const items = [item(1, "check", true, go("me", "build", "", 3), go("build", "check", "done", 5)), item(2, "check", false, go("build", "check", "skip", 6)), item(3, "new", true)];
     assert.deepEqual(takenNow(items, arrows), ["done"], "only of an item that something works on");
     assert.deepEqual(itemsIn(items), { check: { here: 2, working: 1 }, new: { here: 1, working: 1 } });
-    const first = wentSince(items, arrows, null);
+    const first = wentSince(items, arrows, 6, null);
     assert.deepEqual(first.went, [], "at the first look nothing is new");
-    assert.deepEqual(wentSince(items, arrows, first.seen).went, []);
+    assert.deepEqual(wentSince(items, arrows, 6, first.seen).went, []);
     const next = [item(1, "check", true, go("build", "check", "done", 5), go("check", "build", "failed", 8), go("build", "check", "done", 9)), item(4, "check", true, go("build", "check", "done", 10))];
-    assert.deepEqual(wentSince(next, arrows, first.seen).went, [{ id: "1-9", arrows: ["failed", "done"] }, { id: "4-10", arrows: ["done"] }], "two quick moves one after the other, and an item made meanwhile");
-    const without = wentSince(items.slice(1), arrows, first.seen);
-    assert.deepEqual(wentSince(items, arrows, without.seen).went, [], "an item that was away and is there again goes none of its old ways once more");
+    assert.deepEqual(wentSince(next, arrows, 10, first.seen).went, [{ id: "1-9", arrows: ["failed", "done"] }, { id: "4-10", arrows: ["done"] }], "two quick moves one after the other, and an item made meanwhile");
+    const without = wentSince(items.slice(1), arrows, 6, first.seen);
+    assert.deepEqual(wentSince(items, arrows, 7, without.seen).went, [], "an item that was away and is there again goes none of its old ways once more");
+    assert.deepEqual(wentSince(items, arrows, 7, wentSince([], arrows, 6, null).seen).went, [], "nor does one that was away at the first look");
   });
   check("boxes as close together as earlier versions placed them: each arrow is still apart, and each word can be read", () => {
     const at = (col, row, h) => boxAt(col * 236, row * 120, h);

@@ -343,7 +343,7 @@ export function Graph({ org, id, steps, edges, start, positions, agents, selecte
     >
       <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
       <Controls showInteractive={false} position="bottom-left" />
-      <Flowing items={items} fresh={asked.isFetchedAfterMount} arrows={arrows} lit={dragging ? NONE : lit} paths={paths} />
+      <Flowing items={items} last={asked.data?.last ?? 0} fresh={asked.isFetchedAfterMount && asked.isSuccess} arrows={arrows} lit={dragging ? NONE : lit} paths={paths} />
       <Words words={words} onPick={onEdgeClick} onOver={pointAt} />
       <FollowSteps ids={steps.map((s) => s.id).join(" ")} box={box} drawing={drawing} selected={selected} />
     </ReactFlow>

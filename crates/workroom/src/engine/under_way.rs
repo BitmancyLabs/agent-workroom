@@ -18,6 +18,8 @@ impl Engine {
         if !workflows::word_ok(id) {
             return Err(not_found("workflow", id));
         }
+        // Read before the items, so that a move made in between counts as a later one.
+        let last = self.db(|c| db::rows(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", []))?;
         let (rows, acted_on) = self.with_acted_on(|| {
             self.db(|c| {
                 db::rows(
@@ -43,7 +45,7 @@ impl Engine {
                 "moves": self.last_moves(task_id)?,
             }));
         }
-        Ok(json!({"org": org, "workflow": id, "items": items}))
+        Ok(json!({"org": org, "workflow": id, "last": last[0]["id"], "items": items}))
     }
 
     /// The last moves of an item, oldest first, each with a number that grows from one to the next (`n`).
