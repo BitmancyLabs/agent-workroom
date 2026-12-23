@@ -276,7 +276,7 @@ impl Engine {
     /// Whether a folder is in, or has in it, a project of another organization than the open one.
     fn holds_anothers(&self, folder: &str, open: &str) -> bool {
         // Read as a share reads it. One that cannot be opened is refused there, in the words for what is wrong with it.
-        let Ok(asked) = shares::real_folder(folder).map(PathBuf::from) else {
+        let Ok(asked) = crate::paths::real_folder(folder).map(PathBuf::from) else {
             return false;
         };
         let Ok(projects) = self.db(project_folder::all) else {
@@ -286,7 +286,8 @@ impl Engine {
             .iter()
             .filter(|p| p["kind"] != chats::CHATS && listed(&self.org_of_project(p)) != open)
             .map(|p| {
-                shares::real_folder(p.folder()).map_or_else(|_| p.folder().into(), PathBuf::from)
+                crate::paths::real_folder(p.folder())
+                    .map_or_else(|_| p.folder().into(), PathBuf::from)
             })
             .any(|project| asked.starts_with(&project) || project.starts_with(&asked))
     }
