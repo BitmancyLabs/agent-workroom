@@ -164,8 +164,9 @@ impl Engine {
         let work = lock(&live.fence).work_copy().to_path_buf();
         // A place on this machine, waited for before its time begins. A turn that is stopped meanwhile needs none.
         let gone = || live.stop_asked.load(Ordering::SeqCst);
-        let Some(_place) = self.heavy_place(ctx.task_id, "The project's setup", &gone, &|| {})
-        else {
+        // It is the same command each time, so one that took little the last times waits for little.
+        let whose = (project["id"].as_i64().unwrap_or(0), "The project's setup");
+        let Some(place) = self.heavy_place_of(ctx.task_id, whose, &command, &gone) else {
             return;
         };
         self.emit(
@@ -178,6 +179,9 @@ impl Engine {
         let started = Instant::now();
         let end = self.setup_in_sandbox(ctx.task_id, &agent, &work, &command, &live.stop_asked);
         let ms = started.elapsed().as_millis() as i64;
+        // One that is not known to have gone well may have done only a part.
+        place.ran(whose, &command, end.ok && end.why.is_empty());
+        drop(place);
         let output = tail(&end.output, KEPT);
         self.note(
             ctx.task_id,
