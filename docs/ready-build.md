@@ -1,0 +1,72 @@
+# A build made ready for new tasks
+
+A project that has to be built before anything in it can be tried, such as a program, costs every new task the same wait:
+its agent's first test run builds everything from nothing. Give Workroom the command that builds the project, and it keeps
+one build ready. A new task's test runs then start from a copy of it and build only what the task changed.
+
+Set it in the project's settings, under Check, as Build ahead for new tasks: `make build`, `npm run build`, whatever builds
+yours. A project with nothing to build needs none, and notices nothing. It is of use where agents run tests of their own
+(`run_check`), so in a project with a check or a [quick check](quick-check.md).
+
+## What Workroom does with it
+
+- It runs your command by itself, on the newest commit of the project's base branch and nothing else: not a task's
+  work, nor what is not committed. It runs in the sandbox the project's check runs in, after the check's prepare step.
+- It does so when that branch has moved, or the command has. One at a time for all projects, at the lowest priority, and
+  behind every other command that waits for room on the machine ([agents.md](agents.md#heavy-commands-wait-for-each-other)).
+  The next one goes on from the one before, so it takes as long as what changed; after a file was removed or renamed it
+  is made from nothing. Once it has begun it is a heavy command like any other, and may take 45 minutes at most.
+- No task is at hand, so the folders that a check carries in from one, such as installed packages, are not there. A build
+  that needs them has the check's prepare step install them.
+- What it keeps is what the command leaves in folders at the top of the project that its ignore rules leave out
+  (`target/`, `build/`, `out/`). A build that goes elsewhere has to be told to go there.
+- A new build takes the place of the last once it is whole. One that failed, or was cut off, changes nothing: the
+  settings say why and show what it printed, and it is tried again, from nothing, when the branch moves.
+  Every part of the command counts, not only its last: one that may fail is written `PART || true`.
+- A task gets its copy at its agent's first test run, and the conversation says so. The copy is the task's own: nothing
+  done to it reaches the kept build or another task.
+- **The project's check never uses any of it.** It starts from the commit, as before.
+
+## What it takes
+
+Disk space: one build for each project that has the command (two while the next is made) with the files of the commit it
+was made from, and a copy for each open task whose agent runs tests, which is what such a task kept before as well. The
+build goes when you take the command away, and is made from nothing when you set it again; a task's copy goes when the
+task is finished or discarded. With too little room on the disk no build is made and no copy is
+taken; the settings, or the task's conversation, say so, and the tests build what they need themselves.
+
+## If your build tool builds everything again
+
+Workroom does two things so that a tool finds the copy good, and most tools need no more:
+
+- Tools that go by the times of files: a file that is as the build saw it has the time it had then, and one the task
+  changed has a later one than anything in the build. This is done in the run's own copy of the work, which is thrown
+  away. What the project's ignore rules leave out there, such as packages the agent installed, is new to the build too.
+- Tools that write whole paths into what they build: the build and the runs that start from it see the work at the same
+  place, `/workroom/work`, whichever task it is.
+
+A tool that also goes by something else, such as a file's number on the disk, builds again. And where no time can say what
+changed, nothing of the copy is used: the test run builds everything, as a task's first one does without a ready-made
+build, and the task goes on from that. The same holds for the next ready-made build. So it is when
+
+- a link is new, or leads elsewhere than it did when the build was made (one inside a folder of installed packages that
+  stays in there is fine);
+- a file that the build saw is gone, or was never there because the task began before it came;
+- a makefile is new or has changed, also one that the ignore rules leave out, as `make` does not look at its own file;
+- the task's own copy has something the ignore rules leave out that is older than the task and is no installed package; or
+  a folder of the same name as one in the build that lacks something the build's has;
+- the task's ignore rules do not leave out what the build made.
+
+A tool that looks for files once and keeps the list, such as CMake's `file(GLOB)`, does not see a file the task added, as
+in any folder that was built in before: a new test may be left out until the tool is told to look again.
+
+A file that your command itself writes anew, though it belongs to the project, counts as changed in every task.
+
+An agent that builds by itself in its own work copy, in the same folders, has its test runs use that build and not the
+copy. What those runs build in other folders is not kept then. Give your command a folder of its own (as this repository does) where you
+want the copy to be used all the same.
+
+## This repository's own
+
+`python3 scripts/quick_check.py --build`: all the programs and unit tests that this repository's quick check builds, in the
+folder it builds in, `.quick-build/`.

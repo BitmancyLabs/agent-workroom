@@ -378,8 +378,13 @@ impl Engine {
             counts: Mutex::new((0, 0)),
         };
         let clock = std::time::Instant::now();
+        let mut builds = self.kept_for_runs(task_id, project);
         let mut end = self.check_in_sandbox(
-            (&format!("a{task_id}"), None, limit),
+            (
+                &format!("a{task_id}"),
+                check::Keeps::Folder(&mut builds),
+                limit,
+            ),
             &self.project_agent(project),
             work,
             (repo, head),

@@ -108,6 +108,8 @@ pub(super) struct Lines {
 struct Heavy {
     id: u64,
     task: i64,
+    /// It lets every other go first (a project's ready-made build, `ready.rs`), also those asked for after it.
+    last: bool,
     /// Whose command it is, as the page names it: "The project's check".
     what: &'static str,
     asked: i64,
@@ -371,17 +373,48 @@ impl Lines {
         gone: &dyn Fn() -> bool,
         waits: &dyn Fn(),
     ) -> Option<Place<'_>> {
+        self.place_in(task, what, false, has, gone, waits)
+    }
+
+    /// The same for a command that lets every other go first: it stands behind all that wait, whenever they came.
+    pub(super) fn last_place(
+        &self,
+        what: &'static str,
+        has: &dyn Fn() -> Has,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Place<'_>> {
+        self.place_in(0, what, true, has, gone, &|| {})
+    }
+
+    fn place_in(
+        &self,
+        task: i64,
+        what: &'static str,
+        last: bool,
+        has: &dyn Fn() -> Has,
+        gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
+    ) -> Option<Place<'_>> {
         let place = {
             let mut heavy = lock(&self.heavy);
-            let id = heavy.last().map_or(1, |h| h.id + 1);
-            heavy.push(Heavy {
-                id,
-                task,
-                what,
-                asked: now(),
-                went: None,
-                by: std::thread::current().id(),
-            });
+            let id = heavy.iter().map(|h| h.id).max().unwrap_or(0) + 1;
+            // The list is the order they go in.
+            let behind = heavy
+                .iter()
+                .position(|h| !last && h.last && h.went.is_none());
+            let at = behind.unwrap_or(heavy.len());
+            heavy.insert(
+                at,
+                Heavy {
+                    id,
+                    task,
+                    last,
+                    what,
+                    asked: now(),
+                    went: None,
+                    by: std::thread::current().id(),
+                },
+            );
             Place { lines: self, id }
         };
         let mut told = false;
@@ -609,6 +642,15 @@ impl Engine {
         place
     }
 
+    /// A place for a project's ready-made build (`ready.rs`), which lets every other command go first.
+    pub(super) fn last_heavy_place(
+        &self,
+        what: &'static str,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Place<'_>> {
+        self.check_line.last_place(what, &|| self.has_room(), gone)
+    }
+
     /// Every task with a heavy command that waits for the machine: which, its place and what it waits for, in words.
     pub(super) fn heavy_view(&self) -> HashMap<i64, Value> {
         let mut view = HashMap::new();
@@ -777,6 +819,42 @@ mod tests {
             .join()
         });
         assert!(failed.is_err() && lock(&lines.heavy).is_empty());
+    }
+
+    #[test]
+    fn a_ready_made_build_lets_those_that_came_after_it_go_first() {
+        let lines = Lines::default();
+        let one = || Has {
+            most: 1,
+            ..Has::default()
+        };
+        let never = || false;
+        let first = lines.place(1, "The project's check", &one, &never, &|| {});
+        let order = Mutex::new(Vec::new());
+        let until = |n: usize| {
+            let clock = Instant::now();
+            while lines.waiting(&one).len() != n {
+                assert!(clock.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let _place = lines.last_place("The project's ready-made build", &one, &never);
+                lock(&order).push(0);
+            });
+            until(1);
+            for (t, n) in [(3, 2), (4, 3)] {
+                let (lines, order, one, never) = (&lines, &order, &one, &never);
+                s.spawn(move || {
+                    let _place = lines.place(t, "The project's setup", one, never, &|| {});
+                    lock(order).push(t);
+                });
+                until(n);
+            }
+            drop(first);
+        });
+        assert_eq!(*lock(&order), [3, 4, 0]);
     }
 
     #[test]

@@ -68,6 +68,7 @@ struct Try {
     /// own run of it gets.
     own: bool,
     needs: Vec<&'static str>,
+    project: Value,
     /// The project's quick check (`quick_check.rs`): the task and the project it is run for.
     quick: Option<(Value, Value)>,
 }
@@ -778,7 +779,8 @@ impl Engine {
             command,
             whole,
             needs: check_needs(&project),
-            quick: is_quick.then_some((task, project)),
+            quick: is_quick.then(|| (task, project.clone())),
+            project,
         };
         let engine = Arc::clone(self);
         std::thread::spawn(move || {
@@ -939,8 +941,13 @@ impl Engine {
                 "run": n, "command": command}),
         );
         let clock = std::time::Instant::now();
+        let mut kept = self.kept_for_runs(task_id, &run.project);
         let mut end = self.check_in_sandbox(
-            (&format!("a{task_id}"), None, RUN_CHECK_LIMIT),
+            (
+                &format!("a{task_id}"),
+                check::Keeps::Folder(&mut kept),
+                RUN_CHECK_LIMIT,
+            ),
             &run.agent,
             &run.work,
             (repo, &head),

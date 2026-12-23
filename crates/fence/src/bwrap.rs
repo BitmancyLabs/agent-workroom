@@ -11,6 +11,7 @@
 //! - the network reachable only through `relay.sock`, bound at `/run/workroom/relay.sock` by a relative name (the
 //!   launcher's working directory is the socket's folder, which keeps clear of the 108-byte socket path limit)
 //! - the work copy writable at its own path, or read-only there when the request says so (`work_read_only`);
+//!   or at [`SANDBOX_WORK`], the same place in every fence, when the request says so (`work_same_place`);
 //!   optionally a login folder writable at its own path
 //! - optionally a `socat` bridge inside the fence (127.0.0.1:8080 to the relay socket; with `workroom_port`,
 //!   127.0.0.1:8081 too, for Workroom's own tools) and a `systemd-run --user --scope` wrapper with memory and task
@@ -59,6 +60,8 @@ pub const SANDBOX_PROXY_URL: &str = "http://127.0.0.1:8080";
 /// a program of its own cannot listen there.
 pub const SANDBOX_WORKROOM_URL: &str = "http://127.0.0.1:8081";
 pub const SANDBOX_HOME: &str = "/tmp/home";
+/// Where the work copy is shown when the request asks for the same place in every fence ([`Spec::work_same_place`]).
+pub const SANDBOX_WORK: &str = "/workroom/work";
 /// Where a session shows its agent's sign-in, read-only (`agent::entry::FENCED_LOGIN_DIR`).
 pub const SIGN_IN_DIR: &str = "/run/workroom-login";
 /// Where Claude Code reads managed settings from, which no settings file an agent can write outranks. Workroom's say
@@ -620,6 +623,10 @@ pub struct Spec {
     /// Show the work copy read-only inside the fence: the fenced program reads it and cannot change, add or
     /// remove a file in it. Every other rule treats the folder as one the program can write, as before.
     pub work_read_only: bool,
+    /// Show the work copy at [`SANDBOX_WORK`] and not at its own path. It is the same one folder under another name, and
+    /// nothing more is shown: a build tool that writes whole paths into what it builds then finds them right in a copy
+    /// of that build which another fence is given.
+    pub work_same_place: bool,
     /// A login folder kept for the agent, writable inside the fence at its own path.
     pub login_dir: Option<PathBuf>,
     /// The relay socket; `None` leaves the fence with no way out to the network at all.
@@ -747,6 +754,9 @@ impl Spec {
         add(&["--work-copy".as_ref(), self.work_copy.as_os_str()]);
         if self.work_read_only {
             add(&["--work-read-only".as_ref()]);
+        }
+        if self.work_same_place {
+            add(&["--work-same-place".as_ref()]);
         }
         if let Some(login) = &self.login_dir {
             add(&["--login-dir".as_ref(), login.as_os_str()]);
@@ -931,6 +941,14 @@ fn check_layout(spec: &Spec) -> Result<Layout, Error> {
                         "a read-only bind's {what} must not be inside {name}, where the fenced program can write: {text:?}"
                     ));
                 }
+            }
+        }
+        if spec.work_same_place {
+            let (work, dst) = (Path::new(SANDBOX_WORK), Path::new(dst));
+            if within(dst, work) || within(work, dst) {
+                return refused(format!(
+                    "a read-only bind must not land on, in or above the place the work copy is shown at: {dst:?}"
+                ));
             }
         }
         for (name, folder) in &writable {
@@ -1287,19 +1305,24 @@ pub fn build_argv(
         argv.push(SANDBOX_EGRESS_SOCK.into());
     }
 
-    bind_folder(&mut argv, caps, fds.work, &work, "work_copy")?;
+    let shown = if spec.work_same_place {
+        PathBuf::from(SANDBOX_WORK)
+    } else {
+        work.clone()
+    };
+    bind_folder(&mut argv, caps, fds.work, &work, &shown, "work_copy")?;
     if spec.work_read_only {
         // The same bind, made read-only where it is mounted: the kernel refuses every write under it, whoever
         // the fenced program runs as. Nothing is mounted inside the work copy (the layout rules refuse it), so
         // no writable place is left under it.
         argv.push("--remount-ro".into());
-        argv.push(work.clone().into_os_string());
+        argv.push(shown.clone().into_os_string());
     }
     argv.push("--chdir".into());
-    argv.push(work.into_os_string());
+    argv.push(shown.into_os_string());
 
     if let Some(login) = login {
-        bind_folder(&mut argv, caps, fds.login, &login, "login_dir")?;
+        bind_folder(&mut argv, caps, fds.login, &login, &login, "login_dir")?;
     }
 
     bind_read_only(&mut argv, others);
@@ -1348,12 +1371,14 @@ pub fn build_argv(
     Ok(argv)
 }
 
-/// Bind a writable folder at its own path: by its open handle where the bubblewrap in use can, by path otherwise.
+/// Bind a writable folder at `shown`, which is its own path but for a work copy shown at [`SANDBOX_WORK`]: by its open
+/// handle where the bubblewrap in use can, by path otherwise.
 fn bind_folder(
     argv: &mut Vec<OsString>,
     caps: &Caps,
     fd: Option<i32>,
     folder: &Path,
+    shown: &Path,
     label: &str,
 ) -> Result<(), Error> {
     match (caps.bind_fd, fd) {
@@ -1371,7 +1396,7 @@ fn bind_folder(
             argv.push(folder.as_os_str().to_os_string());
         }
     }
-    argv.push(folder.as_os_str().to_os_string());
+    argv.push(shown.as_os_str().to_os_string());
     Ok(())
 }
 
@@ -1546,6 +1571,51 @@ mod tests {
             .position(|a| a == "/etc/passwd")
             .expect("the passwd bind");
         assert_eq!(&argv[at - 2..at], ["--ro-bind-data", "10"]);
+    }
+
+    #[test]
+    fn a_work_copy_shown_at_the_same_place_is_the_one_folder_under_another_name() {
+        let work = scratch("same-place");
+        let own = work.to_string_lossy().into_owned();
+        let asked = Spec {
+            work_same_place: true,
+            ..spec(&work)
+        };
+        let argv = list(&asked, &["/bin/true"], &fds(), &Caps::default()).expect("a list");
+        let bound: Vec<&[String]> = argv
+            .windows(3)
+            .filter(|w| w[0] == "--bind" || w[0] == "--bind-fd")
+            .collect();
+        assert_eq!(bound, [["--bind", own.as_str(), SANDBOX_WORK]], "{argv:?}");
+        let at = argv.iter().position(|a| a == "--chdir").expect("a folder");
+        assert_eq!(argv[at + 1], SANDBOX_WORK);
+        // But for that name the list is the one of the same request without it.
+        let plain = list(&spec(&work), &["/bin/true"], &fds(), &Caps::default()).expect("a list");
+        let named: Vec<String> = argv
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if a == SANDBOX_WORK || (i > 0 && argv[i - 1] == "--chdir") {
+                    own.clone()
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
+        assert_eq!(named, plain);
+        assert!(asked.to_options().contains(&"--work-same-place".into()));
+        // Nothing may be shown over it, in it or under it.
+        for dst in [SANDBOX_WORK, "/workroom", "/workroom/work/bin"] {
+            let covered = Spec {
+                extra_ro_binds: vec![("/opt".into(), dst.into())],
+                ..asked.clone()
+            };
+            let said = why(list(&covered, &["/bin/true"], &fds(), &Caps::default()));
+            assert!(
+                said.contains("the place the work copy is shown at"),
+                "{said}"
+            );
+        }
     }
 
     #[test]

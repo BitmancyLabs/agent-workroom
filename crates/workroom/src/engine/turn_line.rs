@@ -1420,6 +1420,7 @@ mod tests {
             "keeping": lock(&e.keeping),
             "following": lock(&e.following),
             "seeding": lock(&e.seeding),
+            "ready": lock(&e.ready),
             "flowing": lock(&e.flowing),
             "commands": lock(&e.commands),
             "making": lock(&e.making),

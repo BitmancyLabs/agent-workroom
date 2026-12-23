@@ -63,7 +63,7 @@ pub(super) fn free_now(home: &Path) -> Option<u64> {
 
 /// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it
 /// again? One whose free space cannot be read counts as short.
-fn disk_short(home: &Path, bytes: u64) -> bool {
+pub(super) fn disk_short(home: &Path, bytes: u64) -> bool {
     free_now(home).is_none_or(|free| free < crate::doctor::LOW_SPACE.saturating_add(bytes))
 }
 

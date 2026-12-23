@@ -273,6 +273,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // a command of the person's that looks at what a task changed, for its agent while it works; never the
         // project's check; empty is none (`engine/quick_check.rs`)
         ("projects", "quick_check"),
+        // a command of the person's that builds the project; Workroom runs it on each new commit of the base branch, and
+        // a task's own test runs start from what it made; empty is none (`engine/ready.rs`)
+        ("projects", "ready_build"),
+        // how the last of those builds went, as JSON; empty is none yet
+        ("projects", "ready_said"),
         // a command of the person's that Workroom runs in the project folder, outside the sandbox, after a task of the
         // project is finished (merged); empty is none
         ("projects", "after_finish"),

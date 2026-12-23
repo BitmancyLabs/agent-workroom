@@ -1,11 +1,30 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
 import { queryClient } from "../../lib/query";
+import { ago } from "../../lib/time";
 import { Switch } from "@/components/ui/switch";
 import { CardFoot, CardRow, CommandRow, useCardSave } from "./cards";
 
 // What a check's failure leads to, by the number of turns the agent may take to fix it (`check_fix`; 2 when not set).
 const fixWords = (n: string) => n === "0" ? "Never: wait for me" : n === "1" ? "Agent tries once more" : `Agent tries up to ${n} more times${n === "2" ? " (the default)" : ""}`;
+
+// How the last build made ready for new tasks went (`ready_said`, engine/ready.rs), in a line; what a failed one printed
+// is folded under it.
+function ReadyLine({ p }: { p: any }) {
+  if (!p.ready_build) return null;
+  let said: any = null;
+  try { said = JSON.parse(p.ready_said || "null"); } catch { /* none yet */ }
+  const gb = (n: number) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
+  if (!p.check_command && !p.quick_check) return <p id="ps-check-ready-said" className="dim small">Nothing is built yet: agents run tests of their own only in a project with a check or a quick check.</p>;
+  if (!said) return <p id="ps-check-ready-said" className="dim small">Not built yet: Workroom does it in the background, after the commands that wait already.</p>;
+  if (said.state === "made") return <p id="ps-check-ready-said" className="dim small">{`Ready: built ${ago(said.ts)} in ${Math.max(1, Math.round(said.ms / 1000))} s, ${gb(said.bytes)}. New tasks start from a copy of it.`}</p>;
+  return (
+    <div id="ps-check-ready-said" className="small">
+      <p>{`The last build did not work: ${said.why}. New tasks use the one before it, if there is one. Workroom tries again when the project changes.`}</p>
+      {said.output ? <details><summary>What it printed</summary><pre className="whitespace-pre-wrap break-words">{said.output}</pre></details> : null}
+    </div>
+  );
+}
 
 // The command Workroom runs on a task's work after each turn of the agent: any command that ends with 0 when the work is
 // fine (tests, a linter, a build, a spell check). Empty means no check. It gets the files of the task's commit; a
@@ -18,6 +37,8 @@ export function ProjectCheck({ p }: { p: any }) {
   const [asked, setAsked] = useState(p.check_when === "asked");
   const [quick, setQuick] = useState(p.quick_check ?? "");
   const sameQuick = quick.trim() === (p.quick_check ?? "");
+  const [ready, setReady] = useState(p.ready_build ?? "");
+  const sameReady = ready.trim() === (p.ready_build ?? "");
   // How many times in a row a failed check goes back to the agent (empty in the row: 2), and what it may use.
   const savedRounds = p.check_fix === undefined || p.check_fix === null || p.check_fix === "" ? "2" : String(p.check_fix);
   const [rounds, setRounds] = useState(savedRounds);
@@ -28,14 +49,14 @@ export function ProjectCheck({ p }: { p: any }) {
   const [inCi, setInCi] = useState(savedCi);
   const { why, edited, save } = useCardSave(`/api/projects/${p.id}/check-command`);
   const same = command.trim() === (p.check_command ?? "") && prepare.trim() === (p.check_prepare ?? "") && carry.trim() === (p.check_carry ?? "")
-    && asked === (p.check_when === "asked") && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers") && inCi === savedCi && sameQuick;
+    && asked === (p.check_when === "asked") && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers") && inCi === savedCi && sameQuick && sameReady;
   const onSave = () => {
     // The rounds and the needs go only when changed, so a save of the command alone records nothing more.
     const needsNow = [...(nested ? ["nested"] : []), ...(browsers ? ["browsers"] : [])];
     void save({ command, prepare, carry, when: asked ? "asked" : "turn",
       ...(rounds !== savedRounds ? { fix_rounds: Number(rounds) } : {}),
       ...(needsNow.join(",") !== savedNeeds.join(",") ? { needs: needsNow } : {}),
-      ...(inCi !== savedCi ? { in_ci: inCi } : {}), ...(sameQuick ? {} : { quick }) }, {
+      ...(inCi !== savedCi ? { in_ci: inCi } : {}), ...(sameQuick ? {} : { quick }), ...(sameReady ? {} : { ready }) }, {
       said: !command.trim() ? (quick.trim() ? "Saved: a quick check for the agent, and no check after its turns." : "Saved: no check.") : asked ? "Saved: Workroom runs it when you ask, with Run the check on a task."
         : "Saved: Workroom runs it after each turn of the agent.",
       // A task's page shows its project's check: the tasks are asked for again.
@@ -57,6 +78,8 @@ export function ProjectCheck({ p }: { p: any }) {
       </CardRow>
       {field("quick", "Quick check", "A command the agent can run while it works, with or without a check above. Workroom gives it the files the task has changed so far, and the agent and you get what it prints. End with 0 when it finds nothing and with 1 when it finds something. It never counts as the check. WORKROOM_CHANGED_FILES names a file with the list, each name ended by a zero byte; the full description is in docs/quick-check.md.", quick, setQuick, "e.g. sh look-for-words.sh (none)")}
       {field("prepare", "Prepare first", "Run before the check, such as an install or a build. When it fails, the check could not run: not the same as failing.", prepare, setPrepare, "e.g. npm ci (none)")}
+      {field("ready", "Build ahead for new tasks", "For a project that takes long to build: the command that builds it. Workroom keeps one build ready, made by itself in the background when the project's main version has changed. The tests an agent runs in a new task then start from a copy of it instead of from nothing. The check above never uses it. It takes disk space for that one build and a copy for each open task; the full description is in docs/ready-build.md.", ready, setReady, "e.g. make build (none)")}
+      <ReadyLine p={p} />
       {field("carry", "Folders it needs from the work", "The check gets the commit's files only. Ignored folders it needs from the task's work copy, such as installed packages, separated by commas.", carry, setCarry, "e.g. node_modules (none)")}
       <CardRow name="check.when" label="Only when asked" htmlFor="ps-check-asked" help="Off: Workroom runs the check after each turn of the agent that committed work. On: only when you ask, with Run the check on a task, for a check that takes long.">
         <Switch id="ps-check-asked" checked={asked} onCheckedChange={(on) => { setAsked(on); edited(); }} aria-label="Run the check only when asked" />
