@@ -1124,7 +1124,9 @@ it. An ACP agent's request comes by
 the kind the agent gives it, usually `other`, so a change of a tool also takes out the ACP agents' "always allow"
 answers (`acp:...`) of every task that has the tool, and of those tasks' projects; for a tool that is or was every
 agent's, those of every task and project, and giving a tool to every agent takes them out too. A new name alone takes
-out nothing. Under the wall, Claude Code's hook is asked before an MCP tool's call
+out nothing. A tool taken back, from every agent or from one of them, on the Tools page or on the agent's own, takes its
+answers with it in the same way, so that an agent given it again asks first; one taken out of an agent's file in a text
+editor does not. Under the wall, Claude Code's hook is asked before an MCP tool's call
 as before any other, and a request that names the sign-in is refused by rule.
 
 **"Before you start" names the tools, and who may use them.** Each tool is in the text, with its program and words or

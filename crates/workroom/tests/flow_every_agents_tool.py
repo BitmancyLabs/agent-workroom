@@ -1,6 +1,6 @@
 """The flow check's `every_agents_tool` part, in Workrooms of its own: `flow.py WORKROOM --only every_agents_tool` runs
 it alone. What the parts share is in flowlib.py."""
-import json, pathlib, shutil, sqlite3
+import json, pathlib, shutil, sqlite3, time
 from flow_model_chat import ChatServer
 from flow_same_tools import every_kind
 from flowlib import answer_all, check, idle, ModelServer, new_repo, record_of, says, step_yaml, workflow_yaml
@@ -83,7 +83,7 @@ def every_agents_tool(base, others):
         v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
         check(r["consent_needed"] is False and servers(h, "claude", chat, v) == [], "taken back from every agent, it asks nothing and the task's next turn has it no more", str(r) + str(says(v)))
         noted = lambda w: {k: v for k, v in w.entries("settings.mcp.users")[-1]["detail"].items() if k in ("id", "every", "grants_dropped")}
-        check(noted(h) == {"id": "shared-echo", "every": False}, "and the record says so", str(noted(h)))
+        check(noted(h) == {"id": "shared-echo", "every": False, "grants_dropped": 0}, "and the record says so", str(noted(h)))
 
         # Picked for one agent from the tool: the agent's own file says it, as its page would have written.
         for name in ("Ada", "Bo"):
@@ -104,10 +104,28 @@ def every_agents_tool(base, others):
         tb = h.new_task(project_c, "mcp", title="Bo's", agent="bo", start=True)
         got = [servers(h, "claude", chat, h.wait(x, lambda v: idle(v) and v["turns"])) for x in (ta, tb)]
         check(got == [["shared-echo"], []], "that agent's task is given it, and another agent's is not", str(got))
+        # What the person allowed always for the tool goes when it is taken away, on the Tools page or on the agent's
+        # own, and the record says how many: given again, which was accepted once and asks nothing, it asks first.
+        def allowed_always():
+            time.sleep(1.1)  # a request asked in the very second of a tool's change counts as asked before it
+            h.ok("POST", f"/api/tasks/{ta}/prompt", {"text": "mcp\nmcpcall shared-echo echo hi"})
+            asked = h.wait(ta, lambda v: v["permissions"])["permissions"][0]
+            h.ok("POST", f"/api/permissions/{asked['id']}/answer", {"decision": "allow_always", "scope": "project"})
+            h.wait(ta, idle)
+            return asked["tool"] == "mcp__shared-echo__echo"
+        ada = lambda tools: h.ok("POST", "/api/orgs/default/agents/ada", {**files["ada"], "tools": tools})
+        for where, take in (("the Tools page", lambda: users()), ("the agent's own page", lambda: ada([]))):
+            asked = allowed_always()
+            take()
+            took = h.entries("named_agent.change")[-1]["detail"]
+            again = users("ada")
+            check(asked and took["tools"] == [] and took["grants_dropped"] >= 1 and again["consent_needed"] is False,
+                  f"taken from an agent on {where}, its \"always allow\" answers go too", str(took) + str(again))
+        check(allowed_always(), "and given to the same agent again, the tool asks before its next call")
         r = users("bo")
         accept(h)
         h.ok("POST", f"/api/tasks/{ta}/prompt", {"text": "mcp"})
-        v = h.wait(ta, lambda v: idle(v) and len(v["turns"]) == 2)
+        v = h.wait(ta, lambda v: idle(v) and len(v["turns"]) == 5)
         check(r["consent_needed"] is True and servers(h, "claude", chat, v) == [] and v["task"]["agent_tools"] == "shared-echo",
               "moved to another agent, it asks again, and the first one's task has it no more", str(r) + str(says(v)))
         for bad in ({}, {"agents": [{"org": "default", "id": "nobody-here"}]}, {"every": "yes"}):

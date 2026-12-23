@@ -1073,7 +1073,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each
   request is decided with the turn's tools as the settings have them then: one taken out mid-turn refuses them all.
   A tool that becomes every agent's, or stops being so, takes out the ACP agents' answers by kind of every task and
-  project, since "other" would now cover it.
+  project, since "other" would now cover it. One taken from a named agent on the page takes its answers out too
+  (`change_named_agent`): given again, it asks first.
 - **An "always allow" answers what already waits.** An agent often asks for several things at once. When the person
   allows one always, the other requests that wait, in the task or in every task of the project as they chose, are
   decided again by the whole gate, on their whole input (`Engine::allow_covered`). Only one that comes out as allowed

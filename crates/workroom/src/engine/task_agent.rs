@@ -375,6 +375,49 @@ impl Engine {
         })
     }
 
+    /// Take out every "always allow" answer for a tool of the server `id`, of every task and every project. Its
+    /// tools are named `mcp__ID__TOOL`; the name is compared as text, so the `_` of the name is no pattern. An ACP
+    /// agent's answers name the kind of a call (`acp:other`), not its tool, so those of every task that has the tool
+    /// (`tasks.agent_tools`), and of the projects of such tasks, go too; with `every`, the tool is or was every
+    /// agent's, and those of every task and project go. When it happened is kept (`mcp_changes`): a request asked
+    /// before it is not allowed always for what the tool is now ([`Engine::tool_changed_since`]).
+    pub(super) fn drop_tool_grants(&self, id: &str, every: bool) -> R<usize> {
+        let prefix = format!("mcp__{id}__");
+        self.db(|c| {
+            // Once a change was every task's it stays so: a request may wait since before that one.
+            db::exec(
+                c,
+                "INSERT INTO mcp_changes (id, ts, who) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET \
+                 ts = excluded.ts, who = CASE WHEN who = 'every' THEN who ELSE excluded.who END",
+                params![id, now(), if every { "every" } else { "" }],
+            )?;
+            let tasks = db::exec(
+                c,
+                "DELETE FROM rules WHERE substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' AND \
+                 (?3 OR task_id IN (SELECT id FROM tasks WHERE \
+                 instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0)))",
+                params![prefix, id, every],
+            )?;
+            let projects = db::exec(
+                c,
+                "DELETE FROM project_rules WHERE substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' \
+                 AND (?3 OR project_id IN (SELECT project_id FROM tasks WHERE \
+                 instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0)))",
+                params![prefix, id, every],
+            )?;
+            Ok(tasks + projects)
+        })
+        .map_err(|e| {
+            no(
+                500,
+                format!(
+                    "the tool's \"always allow\" answers could not be taken out: {}",
+                    e.text
+                ),
+            )
+        })
+    }
+
     /// The record's actor for the agent that works on a task: `agent:ID`, and `agent:ORG/ID` for a task of an
     /// organization other than the built-in one.
     pub(crate) fn agent_actor(&self, task_id: i64) -> String {

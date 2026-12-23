@@ -52,8 +52,8 @@ impl Engine {
                 return Err(no(
                     409,
                     format!(
-                        "the tool {id} was changed since this was asked, so it is not allowed always for what it is \
-                         now: allow it once, or deny it"
+                        "the tool {id}, or who may use it, was changed since this was asked, so it is not allowed \
+                         always for what it is now: allow it once, or deny it"
                     ),
                 ));
             }
