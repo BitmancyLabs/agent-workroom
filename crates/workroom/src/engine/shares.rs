@@ -39,7 +39,7 @@ const MAX_SHARES: usize = 20;
 const MAX_SHOWN: usize = MAX_SHARES + 1;
 /// The name of that project's folder below [`SHARE_ROOT`], the same for each agent of the team chat, and who shared it.
 const TEAMS_PROJECT: &str = "project";
-const BY_ROOM: &str = "room";
+pub(super) const BY_ROOM: &str = "room";
 
 /// What the server's instructions say of the tool.
 pub(super) const SHARE_INSTRUCTIONS: &str = "ask_for_folder asks the person to let you read a folder or repository \
@@ -65,17 +65,23 @@ pub(super) fn share_tool() -> Value {
     })
 }
 
+/// A character that ends a line, or that no line of words holds: an agent is told each folder on a line of its own, so
+/// nothing that names one may go on to a next.
+fn breaks_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 /// The call's words, trimmed, or why they cannot be kept: what, why, the path guessed, and the scope suggested.
 fn words_of(args: &Value) -> Result<(String, String, String, &'static str), String> {
     let text = |key: &str| args[key].as_str().unwrap_or("").trim().to_string();
     let (what, why, path) = (text("what"), text("why"), text("path"));
-    if what.is_empty() || what.chars().count() > MAX_WHAT || what.contains('\n') {
+    if what.is_empty() || what.chars().count() > MAX_WHAT || what.contains(breaks_line) {
         return Err(format!("what: one line of 1 to {MAX_WHAT} characters"));
     }
     if why.is_empty() || why.chars().count() > MAX_WHY {
         return Err(format!("why: 1 to {MAX_WHY} characters"));
     }
-    if path.chars().count() > MAX_PATH || path.contains('\n') {
+    if path.chars().count() > MAX_PATH || path.contains(breaks_line) {
         return Err(format!("path: one line of at most {MAX_PATH} characters"));
     }
     let scope = match args["for"].as_str().unwrap_or("task") {
@@ -436,7 +442,7 @@ impl Engine {
         }
         let folder = self.shareable(project_id, body["folder"].as_str().unwrap_or(""))?;
         let what = body["what"].as_str().unwrap_or("").trim().to_string();
-        if what.chars().count() > MAX_WHAT || what.contains('\n') {
+        if what.chars().count() > MAX_WHAT || what.contains(breaks_line) {
             return Err(no(
                 400,
                 format!("what: one line of at most {MAX_WHAT} characters"),
@@ -587,7 +593,7 @@ impl Engine {
                 .iter()
                 .filter_map(|r| r["name"].as_str().map(str::to_string))
                 .collect();
-            let project = clip(&p.name.replace(char::is_control, " "), 80);
+            let project = clip(&p.name.replace(breaks_line, " "), 80);
             json!({"id": 0, "project_id": project_id, "task_id": task_id, "scope": "task", "folder": p.folder(),
                 "name": unique(TEAMS_PROJECT, &names), "by": BY_ROOM, "ts": 0, "decided_ts": 0,
                 "what": format!("the folder of the project \u{201c}{project}\u{201d}, which this team chat is about")})
@@ -628,37 +634,51 @@ impl Engine {
             .unwrap_or_default();
         let mut out = Vec::new();
         for r in rows.iter().take(MAX_SHOWN) {
-            let folder = r["folder"].as_str().unwrap_or("");
-            let name = r["name"].as_str().unwrap_or("");
-            if name.is_empty() || name_of(name) != name {
-                continue;
-            }
-            let now = std::fs::canonicalize(folder).ok();
-            if now.as_deref() != Some(Path::new(folder)) || !Path::new(folder).is_dir() {
-                eprintln!(
-                    "workroom: shared folder #{} ({folder}) is gone or moved, so it is not shown",
-                    r["id"]
-                );
-                continue;
-            }
-            if let Err(why) = agent.check_bind(folder, &self.home) {
+            if let Err(why) = self.can_show(r, agent) {
                 eprintln!("workroom: shared folder #{} is not shown: {why}", r["id"]);
                 continue;
             }
-            out.push((folder.to_string(), format!("{SHARE_ROOT}/{name}")));
+            let folder = r["folder"].as_str().unwrap_or("").to_string();
+            let name = r["name"].as_str().unwrap_or("");
+            out.push((folder, format!("{SHARE_ROOT}/{name}")));
         }
         out
+    }
+
+    /// Whether a share can be shown to the agent now, or why not: its folder is where it was, and the rules on binds
+    /// let it be shown.
+    fn can_show(&self, share: &Value, agent: &AgentEntry) -> Result<(), String> {
+        let folder = share["folder"].as_str().unwrap_or("");
+        let name = share["name"].as_str().unwrap_or("");
+        if name.is_empty() || name_of(name) != name {
+            return Err("it has no name to show it under".into());
+        }
+        let now = std::fs::canonicalize(folder).ok();
+        if now.as_deref() != Some(Path::new(folder)) || !Path::new(folder).is_dir() {
+            return Err(format!("{folder} is gone or moved"));
+        }
+        agent.check_bind(folder, &self.home)
+    }
+
+    /// The shares a task's agent can read now, which are those its sandbox shows ([`Self::shared_binds`]).
+    pub(super) fn shares_shown(&self, task_id: i64) -> Vec<Value> {
+        let Ok(agent) = self.agent_of_task(task_id) else {
+            return Vec::new();
+        };
+        let rows = self
+            .task(task_id)
+            .and_then(|task| self.task_shares_rows(task.project_id, task_id))
+            .unwrap_or_default();
+        rows.into_iter()
+            .take(MAX_SHOWN)
+            .filter(|r| self.can_show(r, &agent).is_ok())
+            .collect()
     }
 
     /// Whether the task is shown any folder below [`SHARE_ROOT`] now: one the person shared, or the versions of files
     /// both sides changed (`versions.rs`).
     pub(in crate::engine) fn has_shares(&self, ctx: &TurnCtx) -> bool {
-        self.versions_bind(ctx.task_id).is_some()
-            || self
-                .task(ctx.task_id)
-                .ok()
-                .and_then(|task| self.task_shares_rows(task.project_id, ctx.task_id).ok())
-                .is_some_and(|rows| !rows.is_empty())
+        self.versions_bind(ctx.task_id).is_some() || !self.shares_shown(ctx.task_id).is_empty()
     }
 
     /// What the agent is told at the start of each turn of the folders it is shown there: where each is, and what it is.
@@ -669,7 +689,7 @@ impl Engine {
     }
 
     fn shared_note(&self, ctx: &TurnCtx) -> Option<String> {
-        let lines = self.shared_lines(ctx.task_id);
+        let lines = share_lines(&self.shares_shown(ctx.task_id));
         if lines.is_empty() {
             return None;
         }
@@ -678,34 +698,33 @@ impl Engine {
             lines.join("\n")
         ))
     }
+}
 
-    /// Each folder a task's agent is shown, on a line: where it is and what it is.
-    pub(super) fn shared_lines(&self, task_id: i64) -> Vec<String> {
-        let rows = self
-            .task(task_id)
-            .and_then(|task| self.task_shares_rows(task.project_id, task_id))
-            .unwrap_or_default();
-        rows.iter()
-            .take(MAX_SHOWN)
-            .map(|r| {
-                let what = r["what"].as_str().unwrap_or("").trim();
-                format!(
-                    "- {SHARE_ROOT}/{}{}{}",
-                    r["name"].as_str().unwrap_or(""),
-                    if what.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {what}")
-                    },
-                    if r["scope"] == "project" {
-                        " (shared with every task of this project)"
-                    } else {
-                        ""
-                    }
-                )
-            })
-            .collect()
-    }
+/// Each folder a task's agent is shown, on a line: where it is and what it is.
+pub(super) fn share_lines(shown: &[Value]) -> Vec<String> {
+    shown
+        .iter()
+        .map(|r| {
+            let what = r["what"].as_str().unwrap_or("").trim();
+            format!(
+                "- {SHARE_ROOT}/{}{}{}",
+                r["name"].as_str().unwrap_or(""),
+                if what.is_empty() {
+                    String::new()
+                } else if r["by"] == "agent" {
+                    // An agent's words, which every task of the project may be told: they are shown as such.
+                    format!(", asked for as \u{201c}{what}\u{201d}")
+                } else {
+                    format!(": {what}")
+                },
+                if r["scope"] == "project" {
+                    " (shared with every task of this project)"
+                } else {
+                    ""
+                }
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -727,6 +746,8 @@ mod tests {
             json!({"why": "y"}),
             json!({"what": "x"}),
             json!({"what": "two\nlines", "why": "y"}),
+            json!({"what": "two\rlines", "why": "y"}),
+            json!({"what": "two\u{2028}lines", "why": "y"}),
             json!({"what": "x".repeat(MAX_WHAT + 1), "why": "y"}),
             json!({"what": "x", "why": "y".repeat(MAX_WHY + 1)}),
             json!({"what": "x", "why": "y", "for": "everyone"}),

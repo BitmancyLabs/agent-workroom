@@ -52,8 +52,8 @@ else in a shared folder is shown, `.git` included: share a repository whose remo
 can read the token. The agent can never write to it.
 
 A share is your answer, like an "always allow" in a project: it is not in the settings file, does not change "Before
-you start", and needs no restart. The agent is told its shares when its conversation begins (Claude Code: at each turn),
-in a team chat each time its turn comes, and by the message Workroom sends when you allow one.
+you start", and needs no restart. The agent is told its shares when its conversation begins (Claude Code at each turn, and
+an agent of a team chat too, whatever program it runs), and by the message Workroom sends when you allow one.
 
 ## In the record
 

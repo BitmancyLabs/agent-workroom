@@ -772,8 +772,6 @@ impl Engine {
             handle(me),
             others.join(", ")
         );
-        out.push_str(&self.folders_told(me["task_id"].as_i64().unwrap_or(0)));
-        out.push_str("\n\n");
         if kept.len() < said.len() {
             out.push_str("(earlier messages are left out)\n\n");
         }

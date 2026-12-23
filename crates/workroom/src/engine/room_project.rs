@@ -9,6 +9,7 @@
 //! An agent that asks to read another folder asks for itself, but the team works on one thing: the person can let every
 //! agent of the team chat read it with one answer, and the one that asked goes on in the team chat.
 
+use super::shares::{share_lines, BY_ROOM};
 use super::*;
 
 impl Engine {
@@ -138,25 +139,29 @@ impl Engine {
         Ok(did)
     }
 
-    /// What an agent of a team chat is told, each time its turn comes, of the person's folders it can read: some agent
-    /// programs are told the rest only when their conversation begins, and this may have changed since.
-    pub(super) fn folders_told(&self, task_id: i64) -> String {
-        let lines = self.shared_lines(task_id);
-        if lines.is_empty() {
-            return "You can read no folder of the person's now.".into();
+    /// What an agent of a team chat is told, as each turn of its begins, of the person's folders it can read: some
+    /// agent programs are told the rest only when their conversation begins, and this may have changed since. Empty for
+    /// a task of no team chat.
+    pub(super) fn folders_told(&self, task: &Value) -> String {
+        let id = task["id"].as_i64().unwrap_or(0);
+        if task["room"].as_str().unwrap_or("").is_empty() {
+            return String::new();
         }
-        let project = match self.project_of_team(task_id) {
-            Some(_) => {
-                "Look in the project's folder first for what they gave the team to go by (a brief, prices, notes). To \
-                 change one of its files, write the whole new version into your working folder under the same path: the \
-                 person puts it into the project. "
-            }
-            None => "",
+        let shown = self.shares_shown(id);
+        if shown.is_empty() {
+            return "No folder of the person's is shared with you now.".into();
+        }
+        let project = if shown.iter().any(|s| s["by"] == BY_ROOM) {
+            "Look in the project's folder first for what they gave the team to go by (a brief, prices, notes). To \
+             change one of its files, write the whole new version into your working folder under the same path: the \
+             person puts it into the project. "
+        } else {
+            ""
         };
         format!(
             "Folders of the person's you can read now, read-only:\n{}\n{project}Another agent may find the same folder \
              under another name.",
-            lines.join("\n")
+            share_lines(&shown).join("\n")
         )
     }
 

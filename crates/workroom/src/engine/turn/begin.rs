@@ -480,6 +480,12 @@ impl Engine {
             taken_over,
             first.tokens,
         );
+        // A command of the agent's own (`/compact`) takes the words after it as its own: it is told nothing.
+        extra.folders = if super::super::rest::is_agent_command(asked.text) {
+            String::new()
+        } else {
+            self.folders_told(&chosen.task)
+        };
     }
 
     /// The agent that takes the item over from another is said, on the item and in the record, as is a move to another

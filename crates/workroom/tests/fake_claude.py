@@ -48,6 +48,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            program can see: its environment, the environment and command line of every process, and
                            every file it can read but the system's own program folders; say where, never the text
   fail                     end with exit code 3 and no result
+  tail TEXT                say the message it was sent from the last place that holds TEXT on
   leak PATH                write a file that holds a made-up sign-in token, and say the token
   leakbin PATH             write a binary file (with NUL bytes, as a build tool makes) that holds the same token
   linger SECONDS           after the result, keep running for so long without reading
@@ -849,6 +850,8 @@ while True:
             last = f"ticking into {rest}"; say(last)
         elif verb == "heard":
             last = "heard: " + prompt.split("\n", 1)[0]; say(last)
+        elif verb == "tail":
+            last = prompt[max(prompt.rfind(rest), 0):]; say(last)
         elif verb == "leak":
             # Put together here, so the made-up token is in no prompt and no file of the test itself.
             token = "sk-ant-" + "oat01-" + "Zz9_" * 10

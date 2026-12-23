@@ -61,7 +61,7 @@ function listenOnce() {
   listening = true;
   listenReread([["rooms"], ["room"], ["room-asks"]],
     // (A change of no one task: a request to read a folder, a project that was archived or moved.)
-    (e) => e.kind === "room" || (e.kind === "state" && !e.task_id) || (["state", "ask", "answer"].includes(e.kind) && !!e.task_id && roomTasks.has(e.task_id)),
+    (e) => e.kind === "room" || (e.kind === "state" && !e.task_id && !!(e.data?.project || e.data?.share)) || (["state", "ask", "answer"].includes(e.kind) && !!e.task_id && roomTasks.has(e.task_id)),
     { ms: 120, mode: "debounce" });
 }
 // The chats of the rooms the page has open, so their agents' asks and states are followed too.
