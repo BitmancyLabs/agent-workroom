@@ -974,6 +974,9 @@ pub struct Engine {
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
     /// Tasks whose workflow is acting now (`actions/`): one chain of actions at a time for each.
     flowing: Mutex<HashSet<i64>>,
+    /// How often a task was put into `flowing` or taken out of it, counted while `flowing` is held: a read that
+    /// finds it unchanged afterwards knows that `flowing` stood still meanwhile ([`Engine::with_acted_on`]).
+    flow_changes: AtomicUsize,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// Tasks whose made files are written again now, at an update or a finish (`made.rs`): each is in `flowing` and in
@@ -1054,7 +1057,59 @@ impl Seen {
     }
 }
 
+/// How often [`Engine::with_acted_on`] reads again before it gives up on a moment in which no run of actions begins
+/// or ends.
+const STEADY_TRIES: usize = 3;
+
+/// The tasks a workflow was acting on at the moment some rows were read.
+pub(in crate::engine) struct ActedOn {
+    on: HashSet<i64>,
+    /// No such moment was found: every task counts.
+    unsteady: bool,
+}
+
+impl ActedOn {
+    pub(in crate::engine) fn on(&self, task: &Value) -> bool {
+        self.unsteady || self.on.contains(&task["id"].as_i64().unwrap_or(0))
+    }
+}
+
 impl Engine {
+    /// Read tasks' rows together with which of them a workflow is acting on, as one moment.
+    ///
+    /// A run of actions writes a task's row more than once (a move, then what the new step does on entering) and
+    /// holds the task in `flowing` from before its first write until after its last. Rows read first and `flowing`
+    /// asked afterwards show a task read between two such writes as one at rest, in its new step and not yet
+    /// waiting for anyone. So the count of what went into `flowing` and out of it is read with `flowing` before the
+    /// rows, and again after: where it has not moved, no run began or ended while the rows were read, and `flowing`
+    /// as it was says which of them are in the middle of one. Where it has moved, the rows are read again; after
+    /// [`STEADY_TRIES`] every task counts as acted on, which a reader shows as that for a moment and asks again.
+    fn with_acted_on<T>(&self, mut read: impl FnMut() -> R<T>) -> R<(T, ActedOn)> {
+        for _ in 0..STEADY_TRIES {
+            let (changes, on) = {
+                let flowing = lock(&self.flowing);
+                (self.flow_changes.load(Ordering::SeqCst), flowing.clone())
+            };
+            let rows = read()?;
+            if self.flow_changes.load(Ordering::SeqCst) == changes {
+                return Ok((
+                    rows,
+                    ActedOn {
+                        on,
+                        unsteady: false,
+                    },
+                ));
+            }
+        }
+        Ok((
+            read()?,
+            ActedOn {
+                on: HashSet::new(),
+                unsteady: true,
+            },
+        ))
+    }
+
     fn db<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> R<T> {
         match self.reads.take(f) {
             Ok(read) => read,
