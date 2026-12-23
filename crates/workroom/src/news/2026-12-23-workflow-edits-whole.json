@@ -3,7 +3,7 @@
   "time": "05:08",
   "kind": "fixed",
   "title": "Changing a workflow on its picture keeps your file whole",
-  "body": "If you write a workflow's text by hand, some ways of writing it could be damaged by a change made on the picture: a lost comment, a prompt with a new step in the middle of it, or a file Workroom could no longer read. Such a change now leaves everything else as you wrote it, or says that it has to be made in the Text tab.",
+  "body": "A change made on the picture could damage a workflow you wrote by hand: a comment or some words of a prompt went, or Workroom could no longer read the file. Now everything else stays as you wrote it, or the page says to make the change in the Text tab.",
   "open": "workflows",
   "moved": []
 }
