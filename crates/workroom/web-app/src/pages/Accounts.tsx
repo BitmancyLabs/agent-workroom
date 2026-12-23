@@ -16,7 +16,7 @@ import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
 import { api, send } from "@/lib/api";
-import { ProgramRun, startRun, type RunView, type What } from "./program-run";
+import { useProgramRun, type What } from "./program-run";
 
 // Accounts: the logins, API keys and model servers agents run as (GET /api/accounts). A sign-in is the person's own: the
 // program's own sign-in runs, in a terminal of Workroom's or of the person's (the page shows the command), and the page
@@ -35,11 +35,7 @@ export default function AccountsPage() {
   const [checking, setChecking] = useState(false);
   const again = async () => { setChecking(true); await checkAgain(); setChecking(false); };
   // A program's own sign-in, update or install, running in Workroom's terminal and shown in a dialog.
-  const [run, setRun] = useState<{ run: RunView; name: string } | null>(null);
-  const runFor = async (a: Account, what: What) => {
-    const r = await startRun(a.id, what);
-    if (r) setRun({ run: r, name: what === "sign_in" ? a.label : a.kind_name });
-  };
+  const { runFor, runDialog } = useProgramRun();
 
   const all = q.data?.accounts ?? [];
   const shown = all.filter((a) => !(a.default && !a.found));
@@ -141,7 +137,7 @@ export default function AccountsPage() {
       )}
       {keyFor && <KeyDialog account={keyFor} onClose={() => setKeyFor(null)} />}
       {removing && <RemoveDialog account={removing.account} users={removing.users} accounts={all} onClose={() => setRemoving(null)} />}
-      {run && <ProgramRun run={run.run} name={run.name} onClose={() => setRun(null)} />}
+      {runDialog}
       {dialog}
     </Page>
   );

@@ -1,8 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
-import { api } from "../../lib/api";
-import { loadState } from "../../lib/appState";
-import { toast } from "../../lib/toast";
+import { CardFoot, CommandRow, useCardSave } from "./cards";
 
 // A card for one shell command of a project's: what it is for, its box and its Save (Enter in the box saves too).
 // `id` begins the ids of its parts, `field` is the project's field that holds the command, and `path` is where under
@@ -13,26 +11,15 @@ function CommandCard({ p, id, section, field, path, title, about, label, help, p
 }) {
   const saved: string = p[field] ?? "";
   const [command, setCommand] = useState(saved);
-  const [why, setWhy] = useState("");
+  const { why, edited, save } = useCardSave(`/api/projects/${p.id}/${path}`);
   const same = command.trim() === saved;
-  const save = async () => {
-    setWhy("");
-    try {
-      await api("POST", `/api/projects/${p.id}/${path}`, { command });
-      toast(command.trim() ? savedWords : emptiedWords);
-      await loadState().catch(() => {});
-    } catch (e) { setWhy((e as Error).message); }
-  };
+  const onSave = () => void save({ command }, { said: command.trim() ? savedWords : emptiedWords });
   return (
     <section className="settings-sec" data-section={section} id={id}><h3 className="text-balance">{title}</h3>
       <p className="dim small">{about}</p>
-      <div className="setting" data-key={field}>
-        <div className="setting-text"><label className="setting-label" htmlFor={`${id}-command`}>{label}</label><div className="setting-help">{help}</div></div>
-        <div className="setting-control"><input id={`${id}-command`} type="text" className="mono" value={command} placeholder={placeholder} autoComplete="off" spellCheck={false}
-          onChange={(e) => { setCommand(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void save(); }} /></div>
-      </div>
-      <div className="row"><span className="grow" /><button id={`${id}-save`} type="button" disabled={same} onClick={() => void save()}>{button}</button></div>
-      {why && <p className="del small" role="alert">{why}</p>}
+      <CommandRow name={field} id={`${id}-command`} label={label} help={help} value={command} placeholder={placeholder} same={same}
+        onChange={(v) => { setCommand(v); edited(); }} onSave={onSave} />
+      <CardFoot id={`${id}-save`} words={button} same={same} why={why} onSave={onSave} />
     </section>
   );
 }

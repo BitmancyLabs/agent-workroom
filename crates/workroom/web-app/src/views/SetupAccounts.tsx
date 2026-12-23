@@ -15,7 +15,7 @@ import { readiness, runNewWorkAs, wayOf, type Account } from "@/lib/accounts";
 import { useAccounts, useAgentPrograms } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { AccountDialog, WAY } from "../pages/account-dialog";
-import { ProgramRun, startRun, type RunView, type What } from "../pages/program-run";
+import { useProgramRun } from "../pages/program-run";
 
 /** Can run a turn now, as Accounts' state pill says it ("Signed in", "Key set", "Server answers"). */
 export const ready = (a: Account) => readiness(a).tone === "green";
@@ -33,12 +33,6 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
   const programs = useAgentPrograms();
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  // A program's own sign-in or install, run by Workroom as Accounts runs it, so nobody needs a terminal for it.
-  const [run, setRun] = useState<{ run: RunView; name: string } | null>(null);
-  const runFor = async (a: Account, what: What) => {
-    const r = await startRun(a.id, what);
-    if (r) setRun({ run: r, name: what === "sign_in" ? a.label : a.kind_name });
-  };
   const all = q.data?.accounts ?? [];
   const shown = all.filter((a) => !(a.default && !a.found));
   const missing = all.filter((a) => a.default && !a.found);
@@ -51,6 +45,9 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
     setBusy(null);
   };
   const again = () => { void q.refetch(); void programs.refetch(); };
+  // A program's own sign-in or install, run by Workroom as Accounts runs it, so nobody needs a terminal for it. Setup
+  // asks for the accounts again when its dialog closes; Accounts does not.
+  const { runFor, runDialog } = useProgramRun(again);
   // Each new reading of the accounts (an account added or changed, also while its dialog is still open) reads the
   // settings file again for setup's side panel, which shows the file as it is now.
   const seen = useRef(0);
@@ -159,7 +156,7 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
         <AccountDialog account={null} programs={programs.data?.agents ?? []} current={current}
           onClose={() => { setAdding(false); onSaved?.(); }} />
       )}
-      {run && <ProgramRun run={run.run} name={run.name} onClose={() => { setRun(null); again(); }} />}
+      {runDialog}
     </div>
   );
 }
