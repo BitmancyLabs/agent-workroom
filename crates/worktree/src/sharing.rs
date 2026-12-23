@@ -37,7 +37,7 @@ pub fn held_at(dir: &Path, commit: &str, max: usize) -> Result<(Vec<Held>, usize
     Ok((files, more))
 }
 
-/// The files that are new or changed in `to` against `from`. A file under another name is a new one.
+/// The files that are new or changed in `to` against `from`, of those that are passed on. One under another name is new.
 pub fn brought_between(dir: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
     if from.starts_with('-') || to.starts_with('-') {
         return Err("not a commit".into());
@@ -55,13 +55,66 @@ pub fn brought_between(dir: &Path, from: &str, to: &str) -> Result<Vec<String>, 
             to,
         ],
     )?;
-    Ok(split_names(&listed))
+    let mut files = split_names(&listed);
+    files.retain(|f| is_passed_on(f));
+    Ok(files)
 }
 
-/// Bring what a teammate left at `theirs`, a commit of the same repository, into this worktree, whose files are all
-/// committed. Gives the commit the worktree is at then. Where both changed a file, theirs has its name, since the others
-/// go on from it, and this worktree's is put beside it with `label` in its name ([`labelled`]). An error leaves the
-/// worktree as it was.
+/// Names of files that agent programs take as instructions or settings by themselves, wherever they lie. In lower case.
+const TAKEN_BY_PROGRAMS: &[&str] = &[
+    "agents.md",
+    "agents.override.md",
+    "agent.md",
+    "claude.md",
+    "claude.local.md",
+    "gemini.md",
+    "hermes.md",
+    "qwen.md",
+    "crush.md",
+    "soul.md",
+    "warp.md",
+    "copilot-instructions.md",
+    "opencode.json",
+    "opencode.jsonc",
+    "crush.json",
+];
+
+/// Whether a file of this name goes from one agent of a team to the next. A hidden one (it, or a folder it is in, begins
+/// with a dot) and one that agent programs take as instructions or settings by themselves do not: with them one agent
+/// could change what another's program does, under that one's sign-in.
+pub fn is_passed_on(path: &str) -> bool {
+    !path.split('/').any(|part| {
+        part.starts_with('.') || TAKEN_BY_PROGRAMS.contains(&part.to_lowercase().as_str())
+    })
+}
+
+/// What `commit` holds that is not passed on: every link and repository of its own, and each file [`is_passed_on`] says
+/// no to. By path: its mode and its object.
+fn held_back(dir: &Path, commit: &str) -> Result<BTreeMap<String, (String, String)>, String> {
+    let listed = git(dir, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
+    Ok(listed
+        .split('\0')
+        .filter_map(|entry| {
+            let (head, path) = entry.split_once('\t')?;
+            let mut words = head.split(' ');
+            let (mode, object) = (words.next()?, words.nth(1)?);
+            (!mode.starts_with("100") || !is_passed_on(path))
+                .then(|| (path.to_string(), (mode.to_string(), object.to_string())))
+        })
+        .collect())
+}
+
+/// Leave a merge that a hand-over began and did not end: nothing else begins one in an agent's folder of a team chat.
+pub fn drop_merge(worktree: &Path) {
+    if merge_head(worktree).is_some() {
+        let _ = run(worktree, &["merge", "--abort"]);
+    }
+}
+
+/// Bring what a teammate left at `theirs`, a commit of [`pass_on`] in the same repository, into this worktree. Gives the
+/// commit the worktree is at then. Where both changed the same lines, theirs has the file's name, since the others go on
+/// from it, and this worktree's is put beside it with `label` in its name ([`labelled`]). What is not passed on stays as
+/// this worktree has it. An error leaves the worktree as it was, but for what of theirs came in already.
 pub fn take_theirs(
     worktree: &Path,
     theirs: &str,
@@ -72,39 +125,125 @@ pub fn take_theirs(
     if here == theirs || is_ancestor(worktree, theirs, &here)? {
         return Ok(here);
     }
-    if is_ancestor(worktree, &here, theirs)? {
-        forward(worktree, &here, theirs)?;
-        return head(worktree);
+    // Git writes over a file that a rule of the agent's own leaves out, and it may be the only one there is.
+    let unsaved = never_saved(worktree, &format!("HEAD...{theirs}"))?;
+    if !unsaved.is_empty() {
+        return Err(format!(
+            "its folder has files of the same names that a rule there leaves out of what is saved: {}",
+            unsaved.join(", ")
+        ));
     }
+    let joined = if is_ancestor(worktree, &here, theirs)? {
+        forward(worktree, &here, theirs).and_then(|()| head(worktree))
+    } else {
+        join_theirs(worktree, theirs, label, message)
+    };
+    if joined.is_err() {
+        drop_merge(worktree);
+    }
+    let joined = joined?;
+    let (own, now) = (held_back(worktree, &here)?, held_back(worktree, &joined)?);
+    if own == now {
+        return Ok(joined);
+    }
+    let mut entries: String = now
+        .iter()
+        .filter(|(path, _)| !own.contains_key(*path))
+        .map(|(path, (_, object))| gone(path, object))
+        .collect();
+    for (path, (mode, object)) in own.iter().filter(|(path, was)| now.get(*path) != Some(was)) {
+        // The team may have a file by now where this one's folder was: the team's stays.
+        let in_the_way = Path::new(path)
+            .ancestors()
+            .skip(1)
+            .filter_map(|up| up.to_str())
+            .any(|up| version_at(worktree, &joined, up).is_some_and(|v| !v.is_folder()));
+        if !in_the_way && version_at(worktree, &joined, path).is_none_or(|v| !v.is_folder()) {
+            entries.push_str(&format!("{mode} {object}\t{path}\0"));
+        }
+    }
+    if entries.is_empty() {
+        return Ok(joined);
+    }
+    let kept = commit_of(worktree, &joined, &entries, "The agent's own settings stay")?;
+    forward(worktree, &joined, &kept)?;
+    head(worktree)
+}
+
+/// The merge of [`take_theirs`].
+fn join_theirs(
+    worktree: &Path,
+    theirs: &str,
+    label: &str,
+    message: &str,
+) -> Result<String, String> {
     let files = match merge_commit_in(worktree, theirs, message)? {
-        Updated::UpToDate => return Ok(here),
+        Updated::UpToDate => return head(worktree),
         Updated::Merged(to) => return Ok(to),
         Updated::Conflicts(files) => files,
     };
-    let (name, mail) = (format!("user.name={NAME}"), format!("user.email={EMAIL}"));
-    let joined = files
-        .iter()
-        .try_for_each(|f| settle_update(worktree, f, &Choice::Both(label.into())).map(|_| ()))
-        .and_then(|()| {
-            git(
-                worktree,
-                &[
-                    "-c",
-                    &name,
-                    "-c",
-                    &mail,
-                    "commit",
-                    "-q",
-                    "--no-verify",
-                    "--no-edit",
-                ],
-            )
-        })
-        .and_then(|_| head(worktree));
-    if joined.is_err() && merge_head(worktree).is_some() {
-        let _ = run(worktree, &["merge", "--abort"]);
+    for file in &files {
+        let choice = if is_passed_on(file) {
+            Choice::Both(label.into())
+        } else {
+            Choice::Agents
+        };
+        settle_update(worktree, file, &choice)?;
     }
-    joined
+    let (name, mail) = (format!("user.name={NAME}"), format!("user.email={EMAIL}"));
+    let commit = ["commit", "-q", "--no-verify", "--no-edit"];
+    git(
+        worktree,
+        &[&["-c", &name, "-c", &mail][..], &commit].concat(),
+    )?;
+    head(worktree)
+}
+
+/// The commit the team goes on from after this worktree's agent, whose folder is at `here`: its files without what is
+/// not passed on. `before` is what the team had, which `here` has taken in ([`take_theirs`]); it stays where the files
+/// are the same. None when nobody has left a file. `name` keeps the commit from being cleared away as nobody's.
+pub fn pass_on(
+    worktree: &Path,
+    here: &str,
+    before: Option<&str>,
+    name: &str,
+) -> Result<Option<String>, String> {
+    let back = held_back(worktree, here)?;
+    let entries: String = back
+        .iter()
+        .map(|(path, (_, object))| gone(path, object))
+        .collect();
+    let commit = if entries.is_empty() {
+        here.to_string()
+    } else {
+        commit_of(worktree, here, &entries, "What the team goes on from")?
+    };
+    let tree = |c: &str| one_line(worktree, &["rev-parse", &format!("{c}^{{tree}}")]);
+    let now = tree(&commit)?;
+    match before {
+        Some(before) if tree(before)? == now => return Ok(Some(before.to_string())),
+        None if git(worktree, &["ls-tree", &now])?.is_empty() => return Ok(None),
+        _ => {}
+    }
+    git(
+        worktree,
+        &["update-ref", &format!("refs/workroom/team/{name}"), &commit],
+    )?;
+    Ok(Some(commit))
+}
+
+/// Whether `commit` holds `older`: it is that commit, or was made from it.
+pub fn holds(dir: &Path, commit: &str, older: &str) -> bool {
+    is_a_hash(older) && (commit == older || is_ancestor(dir, older, commit).unwrap_or(false))
+}
+
+fn is_a_hash(commit: &str) -> bool {
+    matches!(commit.len(), 40 | 64) && commit.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A line of [`commit_of`]'s `entries` that takes a file out. `object` is any of the repository's, for the length.
+fn gone(path: &str, object: &str) -> String {
+    format!("0 {}\t{path}\0", "0".repeat(object.len()))
 }
 
 /// What to do about a file that goes to a name the folder has already, with other content.
@@ -137,15 +276,19 @@ pub enum NotPut {
 /// How the message of a commit that [`put_files`] made begins.
 const PUT: &str = "Files put in from ";
 
+/// What the person said about files that are in the folder already: what to do, and the names they were asked about.
+pub type Said<'a> = (&'a Taken, &'a [String]);
+
 /// Put `files` (each a path from the top and its content) into the kept `folder`, whose newest files are saved and
 /// whose history has `base` checked out. They go through its history as a task's work does ([`keep_work`]), so
 /// nothing outside the folder is written, a file that no save holds is never written over, and [`take_out`] takes them
-/// out again. `from` says where they come from.
+/// out again. `from` says where they come from. Where the folder has another file of a name the person was not asked
+/// about, nothing is put.
 pub fn put_files(
     folder: &Path,
     base: &str,
     files: &[(String, Vec<u8>)],
-    taken: Option<&Taken>,
+    taken: Option<Said>,
     from: &str,
 ) -> Result<Put, NotPut> {
     let other = NotPut::Other;
@@ -181,26 +324,36 @@ pub fn put_files(
         if there.as_ref().is_some_and(|v| v.object == blob.trim()) {
             continue;
         }
-        blobs.push((path.clone(), blob.trim().to_string(), there.is_some()));
+        blobs.push((path.clone(), blob.trim().to_string(), there));
     }
     if blobs.is_empty() {
         return Ok(Put::default());
     }
-    let clash: Vec<String> = blobs.iter().filter(|b| b.2).map(|b| b.0.clone()).collect();
+    let clash: Vec<String> = blobs
+        .iter()
+        .filter(|b| b.2.is_some())
+        .map(|b| b.0.clone())
+        .collect();
+    let taken = match taken {
+        Some((what, asked)) if clash.iter().all(|c| asked.contains(c)) => Some(what),
+        _ => None,
+    };
     let mut at = Vec::new();
     let mut entries = String::new();
     let mut names = BTreeMap::new();
     for (path, blob, there) in &blobs {
-        let path = match taken {
-            _ if !there => path.clone(),
-            None => return Err(NotPut::Taken(clash)),
-            Some(Taken::Replace) => path.clone(),
-            Some(Taken::Beside(label)) => beside(folder, path, label),
+        let (path, mode) = match (there, taken) {
+            (None, _) => (path.clone(), "100644"),
+            (_, None) => return Err(NotPut::Taken(clash)),
+            // A program stays one that can be started.
+            (Some(v), Some(Taken::Replace)) if v.is_plain() => (path.clone(), v.mode()),
+            (_, Some(Taken::Replace)) => (path.clone(), "100644"),
+            (_, Some(Taken::Beside(label))) => (beside(folder, path, label), "100644"),
         };
         if names.insert(path.clone(), blob.as_str()).is_some() {
             return Err(other(format!("two files would have the name {path}")));
         }
-        entries.push_str(&format!("100644 {blob}\t{path}\0"));
+        entries.push_str(&format!("{mode} {blob}\t{path}\0"));
         at.push(path);
     }
     let commit = commit_of(folder, &tip, &entries, message).map_err(other)?;
@@ -230,7 +383,7 @@ pub fn put_files(
 
 /// Take out again what [`put_files`] brought in with `commit`: as [`undo_keep`], and of nothing else.
 pub fn take_out(folder: &Path, commit: &str) -> Result<String, String> {
-    if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !is_a_hash(commit) {
         return Err(format!("{commit:?} is not the full hash of a commit"));
     }
     let said = one_line(folder, &["show", "-s", "--format=%s", commit])?;

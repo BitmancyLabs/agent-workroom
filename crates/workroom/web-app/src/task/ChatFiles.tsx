@@ -10,26 +10,28 @@ import { Field, FormDialog, Refusal, Segmented } from "@/components/app/form";
 import { act, api } from "../lib/api";
 import { Choose } from "../lib/Choose";
 import { saveFile, size } from "../lib/download";
-import { useHere } from "../lib/here";
+import { useAppState } from "../lib/appState";
+import { orgName, projectsIn } from "../lib/here";
+import { useOrgs } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { toast } from "../lib/toast";
 import { filePlace, FilePreview, type Whose } from "./Preview";
 
 export type ChatFile = { path: string; bytes: number };
 
-/** Save one file, whole, on the device the page is open on. */
-export async function saveWhole(of: Whose, path: string) {
+/** Save one file, whole and as it was at the commit `at` that is on the page, on the device the page is open on. */
+export async function saveWhole(of: Whose, path: string, at: string) {
   logAction("chat.file_save", {});
-  const f = await act(() => api("GET", `${filePlace(of)}/whole?path=${encodeURIComponent(path)}`), null);
+  const f = await act(() => api("GET", `${filePlace(of)}/whole?path=${encodeURIComponent(path)}&at=${at}`), null);
   if (f) saveFile(path.split("/").pop()!, f.data);
 }
 
 /** The files of a team chat: a list, one opened from it, and the way into a project. `file` is the one that is open. */
-export function ChatFiles({ of, files, more, at, file, setFile, onClose }: {
-  of: Whose; files: ChatFile[]; more: number; at: string; file: string | null; setFile: (path: string | null) => void; onClose: () => void;
+export function ChatFiles({ of, org, files, more, at, file, setFile, onClose }: {
+  of: Whose; org: string; files: ChatFile[]; more: number; at: string; file: string | null; setFile: (path: string | null) => void; onClose: () => void;
 }) {
   const [putting, setPutting] = useState(false);
-  if (putting) return <PutInProject of={of} files={file ? [file] : files.map((f) => f.path)} onClose={() => setPutting(false)} />;
+  if (putting) return <PutInProject of={of} org={org} at={at} files={file ? [file] : files.map((f) => f.path)} onClose={() => setPutting(false)} />;
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent id="chat-files" className="kit flex max-h-[calc(100dvh-2rem)] flex-col gap-4 rounded-2xl p-5 sm:max-w-3xl [&_h2]:m-0 [&_p]:m-0">
@@ -49,14 +51,14 @@ export function ChatFiles({ of, files, more, at, file, setFile, onClose }: {
                   <span className="block text-xs text-muted-foreground">{size(f.bytes)}</span>
                 </span>
               </button>
-              <Button type="button" variant="ghost" size="icon" className="chat-file-save mr-1 size-9 flex-none rounded-full" aria-label={`Save ${f.path}`} title="Save" onClick={() => void saveWhole(of, f.path)}><Download /></Button>
+              <Button type="button" variant="ghost" size="icon" className="chat-file-save mr-1 size-9 flex-none rounded-full" aria-label={`Save ${f.path}`} title="Save" onClick={() => void saveWhole(of, f.path, at)}><Download /></Button>
             </li>
           ))}</ul>
         ) : <p className="text-sm text-muted-foreground">No file yet. When an agent writes one, it is here.</p>}
         {more && !file ? <p className="text-xs text-muted-foreground">{`and ${more} more.`}</p> : null}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {file ? <Button id="chat-files-back" type="button" variant="ghost" className="mr-auto h-10 rounded-full px-3" onClick={() => setFile(null)}><ChevronLeft />All files</Button> : null}
-          {file ? <Button id="chat-file-save" type="button" variant="outline" className="h-10 rounded-full px-4" onClick={() => void saveWhole(of, file)}><Download />Save</Button> : null}
+          {file ? <Button id="chat-file-save" type="button" variant="outline" className="h-10 rounded-full px-4" onClick={() => void saveWhole(of, file, at)}><Download />Save</Button> : null}
           {files.length ? <Button id="chat-files-put" type="button" className="wb-press h-10 rounded-full px-4" onClick={() => setPutting(true)}><FolderInput />Put in a project…</Button> : null}
         </div>
       </DialogContent>
@@ -64,31 +66,42 @@ export function ChatFiles({ of, files, more, at, file, setFile, onClose }: {
   );
 }
 
+// Files that say how a folder or a program works, not work of their own (`.gitignore`, `.config/…`).
+const isHidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
+// How many the server puts at once (AT_ONCE in chat_files.rs).
+const AT_ONCE = 200;
+
 type Did = { put: string[]; commit: string | null; taken: string[] };
 
-/** Put files into a project's folder: which ones, which project, and what to do about files of the same name that are
- *  there already. Afterwards it says where they are, and can take them out again. */
-export function PutInProject({ of, files, onClose }: { of: Whose; files: string[]; onClose: () => void }) {
-  const here = useHere();
-  const folders = (here?.projects ?? []).filter((p) => p.history && !p.archived_ts);
-  const [picked, setPicked] = useState<string[]>(files);
+/** Put files into a project's folder: which ones, which project of the organization the chat is in (any, for a quick
+ *  chat: ""), and what to do about files of the same name that are there already. They go in as they were when this
+ *  opened. Afterwards it says where they are, and can take them out again. */
+export function PutInProject({ of, org, at, files: now, onClose }: { of: Whose; org: string; at: string; files: string[]; onClose: () => void }) {
+  const state: any = useAppState();
+  const orgs = useOrgs().data?.orgs ?? [];
+  const mine = orgs.find((o) => o.id === org);
+  // An agent may go on meanwhile: what is offered and what is put stay what the person saw.
+  const [{ files, head }] = useState({ files: now, head: at });
+  const folders = (org ? projectsIn(state, org) : state?.projects ?? []).filter((p: any) => p.history && !p.archived_ts);
+  const [picked, setPicked] = useState<string[]>(files.length === 1 ? files : files.filter((f) => !isHidden(f)).slice(0, AT_ONCE));
   const [chosen, setChosen] = useState("");
   const [taken, setTaken] = useState<string[]>([]);
   const [there, setThere] = useState<"beside" | "replace">("beside");
   const [did, setDid] = useState<Did | null>(null);
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState("");
-  const project = folders.find((p) => String(p.id) === (chosen || String(folders[0]?.id)));
+  const project = folders.find((p: any) => String(p.id) === (chosen || String(folders[0]?.id)));
   // Another choice of files or folder: what was asked about the last one says nothing of it.
   const asAnew = () => { setTaken([]); setWhy(""); };
   const again = () => queryClient.invalidateQueries({ queryKey: ["folder-files", project?.id] });
   const put = async () => {
     if (busy || !project) return;
     if (!picked.length) { setWhy("Pick a file first."); return; }
+    if (picked.length > AT_ONCE) { setWhy(`At most ${AT_ONCE} files at once: ${picked.length} are picked.`); return; }
     setBusy(true); setWhy("");
     logAction("chat.files_put", { project: project.id, files: picked.length });
     try {
-      const got: Did = await api("POST", `/api/projects/${project.id}/folder-files`, { ...of, files: picked, ...(taken.length ? { there } : {}) });
+      const got: Did = await api("POST", `/api/projects/${project.id}/folder-files`, { ...of, head, files: picked, ...(taken.length ? { there, asked: taken } : {}) });
       if (got.taken.length) setTaken(got.taken); else { setDid(got); void again(); }
     } catch (e) { setWhy((e as Error).message); }
     setBusy(false);
@@ -119,15 +132,16 @@ export function PutInProject({ of, files, onClose }: { of: Whose; files: string[
       onSubmit={() => (project ? void put() : onClose())} title="Put files in a project" submit={!project ? "Close" : taken.length ? (there === "replace" ? "Replace them" : "Keep both") : "Put them there"}
       cancel={project ? "Cancel" : null} description="A copy goes into the project’s own folder on this computer. The chat keeps its files.">
       {!project ? (
-        <p id="put-none" className="rounded-xl bg-muted px-3 py-2 text-sm">{`No project of ${here?.name || "this organization"} is a plain folder. Add one with the + beside Projects, or save the files on your device instead.`}</p>
+        <p id="put-none" className="rounded-xl bg-muted px-3 py-2 text-sm">{`${mine && orgs.length > 1 ? `No project of ${orgName(mine)}` : "No project"} is a plain folder. Add one with the + beside Projects, or save the files on your device instead.`}</p>
       ) : (<>
         <Field label="Project">{() => (
           <Choose id="put-project" name="put-project" label="Project" variant="field" value={String(project.id)} onChange={(v) => { setChosen(v); asAnew(); }}
-            options={folders.map((p) => [String(p.id), p.name, p.path])} />)}
+            options={folders.map((p: any) => [String(p.id), p.name, p.path])} />)}
         </Field>
         {files.length > 1 ? (
           <fieldset className="m-0 grid gap-1 border-0 p-0">
-            <legend className="mb-1 text-sm font-semibold">Files <span className="font-mono text-xs font-normal text-muted-foreground">{picked.length} of {files.length}</span></legend>
+            <legend className="mb-1 flex w-full items-center gap-2 text-sm font-semibold">Files <span className="font-mono text-xs font-normal text-muted-foreground">{picked.length} of {files.length}</span>
+              <Button id="put-all" type="button" variant="ghost" size="sm" className="ml-auto h-8 rounded-full px-3 text-xs" onClick={() => { setPicked(picked.length ? [] : files); asAnew(); }}>{picked.length ? "Pick none" : "Pick all"}</Button></legend>
             <div className="grid max-h-60 overflow-y-auto">{files.map((f) => (
               <label key={f} className="flex min-h-10 min-w-0 items-center gap-3 rounded-lg px-2 text-sm hover:bg-muted">
                 <input type="checkbox" data-put={f} className="size-4 flex-none accent-primary" checked={picked.includes(f)}

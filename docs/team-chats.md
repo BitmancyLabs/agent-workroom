@@ -42,11 +42,16 @@ name, nothing is put until you choose to keep both or to replace it, and **Undo*
 project with a repository of its own takes no files this way: a task does the work there. A quick chat's Files tab has the
 same Save and Put in a project.
 
-- If you had an agent change a file in its own chat while the team changed it too, the team's keeps its name and the
-  agent's is put beside it, as `plan (Writer).md`.
-- An agent that cannot be brought up to the team's files answers with the ones it has, and the team chat says so.
-- A file named `AGENTS.md` or `CLAUDE.md` that one agent writes is a file like the others: Workroom does not tell it to
-  the next one as instructions. A teammate's files can still lead an agent that reads them, as its words can.
+- If you had an agent change a file in its own chat while the team changed the same lines, the team's keeps its name and
+  the agent's is put beside it, as `plan (Writer).md`. Changes to different lines of a text come together in one file.
+- An agent that cannot be brought up to the team's files answers with the ones it has, and the team chat says so. The team
+  keeps its files. What an agent had written when you pressed Stop is the team's too.
+- Hidden files (the name, or a folder's, begins with a dot), links, and files that agent programs take as instructions or
+  settings by themselves (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `opencode.json` and the like) stay with the agent that wrote
+  them. They are not in the list, and are not handed to the next one: with them, one agent could change what another's
+  program does. That goes by the names of the programs Workroom knows; a program you add yourself may read others. A
+  teammate's other files can still lead an agent that reads them, as its words can.
+- A team chat made before Workroom had this shares what its agents have from your next message on.
 
 ## Where the agents run
 
@@ -80,7 +85,7 @@ Making a team chat (`room.make`: its name, organization, agents and their chats)
 | `POST /api/rooms/ID/say` | Write to it: `{"text": "..."}`, at most 16,000 characters |
 | `POST /api/rooms/ID/stop` | Stop the round |
 | `GET /api/rooms/ID/file?path=PATH` | One of its files as the page shows it |
-| `GET /api/rooms/ID/file/whole?path=PATH` | The same file whole, its bytes as base64 in `data`, at most 25 MB |
+| `GET /api/rooms/ID/file/whole?path=PATH` | The same file whole, its bytes as base64 in `data`, at most 25 MB. `&at=COMMIT`: as it was at a commit you looked at (`files_at`) |
 
 ## How it compares
 

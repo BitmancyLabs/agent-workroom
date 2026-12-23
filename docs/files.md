@@ -48,10 +48,11 @@ file must be inside the work copy. A link, or a path changed while it is read, c
   when a big folder was not looked through in time. `kept` is false for a git project of your own.
 - `GET /api/projects/N/folder-files/PATH`: one of them, its bytes as base64 in `data`, at most 8 MB. PATH is one part, its
   own `/` written `%2F`. Only a plain file inside the folder that is on the list: never a link.
-- `POST /api/projects/N/folder-files` with `{"room": N}` or `{"task": N}` (a team chat or a quick chat) and `{"files": ["PATH", ...]}`:
-  puts copies of that chat's files into a plain folder, at most 200 and 100 MB at once. `put` names where each is now and
-  `commit` is what undoes it. When the folder has other files of these names, nothing is put and `taken` names them; ask
-  again with `"there": "beside"` or `"replace"`.
+- `POST /api/projects/N/folder-files` with `{"room": N}` or `{"task": N}` (a team chat or a quick chat) and
+  `{"files": ["PATH", ...]}`: puts copies of that chat's files into a plain folder, at most 200 and 100 MB at once, 25 MB
+  each; `"head"` names the commit they are taken from (the one you looked at). `put` names where each is now and `commit` is what
+  undoes it. When the folder has other files of these names, nothing is put and `taken` names them; ask again with
+  `"there": "beside"` or `"replace"` and those names in `"asked"`. A file of a name not in `asked` is asked about again.
 - `POST /api/projects/N/folder-files/undo` with `{"commit"}`: takes them out again, and brings back what they replaced.
 - `POST /api/projects/N/files` with `{"name", "data"}` (base64): add or replace a file.
 - `POST /api/projects/N/files/remove` with `{"name"}`: take one away.

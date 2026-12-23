@@ -116,7 +116,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
         <div className="fb-text"><div>The files this chat's agent made. Open one below and save it, or put them into a project's folder. To have an agent go on with them in a project, make the chat a task.</div></div>
         <div className="row">{bar("carry", "", words.carry)}
           {there.length ? <button id="chat-put" className="primary" type="button" onClick={() => setPutting(true)}>Put in a project…</button> : null}</div>
-        {putting ? <PutInProject of={{ task: id }} files={there} onClose={() => setPutting(false)} /> : null}
+        {putting ? <PutInProject of={{ task: id }} org="" at={diff.head} files={there} onClose={() => setPutting(false)} /> : null}
       </div> : <div className="box finish-bar">
         <div className="fb-text">
           {cut && show.merge ? <div id="fin-cut" className="warn-text">{CUT_FINISH}</div> : null}
@@ -156,7 +156,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
             {file && (chat || previewOf(file)) && diff?.head ? <span className="seg rv-view" role="group" aria-label="How the file is shown">
               <button type="button" data-view="preview" className={raw ? undefined : "on"} aria-pressed={!raw} onClick={() => setRaw(false)}>Preview</button>
               <button type="button" data-view="diff" className={raw ? "on" : undefined} aria-pressed={raw} title="The lines added and taken out (the diff)" onClick={() => setRaw(true)}>Changes</button></span> : null}
-            {file && diff?.head && there.includes(file) ? <button id="rv-save" type="button" title="Save this file on the device you are at" onClick={() => void saveWhole({ task: id }, file)}>Save</button> : null}
+            {file && diff?.head && there.includes(file) ? <button id="rv-save" type="button" title="Save this file on the device you are at" onClick={() => void saveWhole({ task: id }, file, diff.head)}>Save</button> : null}
             <span id="rv-cut" className="dim small">{diff?.cut ? "the patch is cut for length" : ""}</span></div>
           {file && (chat || previewOf(file)) && diff?.head && !raw ? <FilePreview of={{ task: id }} path={file} head={diff.head} />
             : diff ? <Diff files={files} file={file} patch={diff.patch} /> : <div id="diff" className="diff numbered" />}

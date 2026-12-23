@@ -50,7 +50,7 @@ try {
 
   // Into a project: none is a plain folder yet, then one that has another plan already.
   await b.click("#chat-files-put"); await b.wait("#put-form", 5000);
-  ok(/No project of .* is a plain folder/.test(await text("#put-none")), "with no plain folder among the projects, it says so and what to do", await text("#put-form"));
+  ok(/No project (of .* )?is a plain folder/.test(await text("#put-none")), "with no plain folder among the projects, it says so and what to do", await text("#put-form"));
   await b.click("#put-go"); await b.gone("#put-form", 5000);
   const folder = path.join(w.base, "Candle shop"); fs.mkdirSync(folder);
   fs.writeFileSync(path.join(folder, "plan.md"), "My own plan\n");
@@ -71,6 +71,17 @@ try {
   await b.click("#put-undo"); await b.gone("#put-done", 10000);
   ok(fs.readdirSync(folder).filter((f) => !f.startsWith(".")).join() === "plan.md", "Undo takes them out again", fs.readdirSync(folder).join());
   await b.key("Escape"); await b.gone("#chat-files", 5000);
+
+  // The projects offered are those of the team chat's organization, also while another one is open.
+  const other = (await post("/api/orgs", { name: "Bakery", example: "small-business" })).org?.id ?? "bakery";
+  await b.evaluate(`localStorage.setItem("workroom.org", ${JSON.stringify(other)})`);
+  await b.goto(`${w.url}#team/${id}`); await b.reload(); await b.wait("#room-files", 15000);
+  await b.click("#room-files"); await b.wait("#chat-files-list", 5000); await b.click("#chat-files-put");
+  await b.wait("#put-form #put-project", 10000);
+  ok(/Candle shop/.test(await text("#put-project")), "with another organization open, the team chat's own organization's projects are offered", await text("#put-form"));
+  await b.click("#put-all"); ok(/0 of 3/.test(await text("#put-form")), "Pick none unpicks every file"); await b.click("#put-all");
+  await b.key("Escape"); await b.gone("#put-form", 5000); await b.key("Escape");
+  await b.evaluate(`localStorage.setItem("workroom.org", "default")`); await b.reload();
 
   // A quick chat's Files tab does the same.
   const chat = (await post("/api/chats", { prompt: "writenow note.txt from a quick chat" })).id;

@@ -30,6 +30,11 @@ impl Version {
         self.mode.starts_with("100")
     }
 
+    /// How git has it: "100644" a plain file, "100755" one that can be started.
+    pub fn mode(&self) -> &str {
+        &self.mode
+    }
+
     /// A folder, which [`version_at`] also finds.
     pub fn is_folder(&self) -> bool {
         self.mode == "040000"

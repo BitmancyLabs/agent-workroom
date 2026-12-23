@@ -23,12 +23,14 @@ asks in your reply. Write files only when they ask for them or when a file is th
 open, save and put into a project every file you leave in the folder, from this chat's Files.";
 
 /// What the agent of a team chat is told instead.
-const ROOM_NOTE: &str = "This is a team chat, not a task on one of the person's projects. Your working folder is \
-shared with the other agents of the team chat, one after another: it holds the files as whoever answered last left \
-them, and the next one goes on from yours. It started empty: there is no project to read. Answer in your reply. Write files only \
-when the person asks for them or when a file is the answer (a plan, a draft, a table), and name each one in your \
-reply as it is called in the folder. The person sees the team's files beside the chat, where they open them, save them and \
-put them into a project; never ask them to copy a file out of your folder by hand.";
+const ROOM_NOTE: &str = "You are one of the agents of a team chat, not on a task of one of the person's projects. Your \
+working folder is yours, and each time you are asked in the team chat it gets the team's newest files first: what \
+whoever answered before you left there. What you write is the team's once you have answered there, and the next one goes on from \
+it. It started empty: there is no project to read. Answer in your reply. Write files only when the person asks for \
+them or when a file is the answer (a plan, a draft, a table), and name each one in your reply as it is called in the \
+folder. The person sees the team's files beside the team chat, where they open them, save them and put them into a \
+project; never ask them to copy a file out of your folder by hand. A file whose name begins with a dot, or that agent \
+programs read as instructions or settings (AGENTS.md, CLAUDE.md), stays with you and is not handed on.";
 
 impl Engine {
     /// The project that holds the quick chats, made the first time: Workroom's own repository in `HOME/chats`.

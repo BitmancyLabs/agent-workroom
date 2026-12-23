@@ -159,7 +159,9 @@ function RoomView({ id }: { id: number }) {
   if (q.isError) return <div className={cn(phone && "overflow-y-auto p-3")}><ErrorState name="room" title="This team chat didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>;
   if (!v) return <div className={cn("bg-card p-5", phone ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
   const busy = v.answering !== null || v.next.length > 0;
-  const there = new Set(v.files.map((f) => f.path));
+  const listed = new Set(v.files.map((f) => f.path));
+  // Whether the team has a file still. Beyond what is listed it may: opening it says so where it has not.
+  const there = (path: string) => v.more_files > 0 || listed.has(path);
   // The agent whose turn it is can be waiting on the person, not answering: a request to use a tool, or a question.
   const asker = v.agents.find((a) => a.answering && a.waits_for_person);
   const waiting = v.agents.filter((a) => a.waits_for_person);
@@ -235,7 +237,7 @@ function RoomView({ id }: { id: number }) {
         </p>
         <Say id={id} agents={v.agents} phone={phone} />
       </div>
-      {files && <ChatFiles of={{ room: id }} files={v.files} more={v.more_files} at={v.files_at} file={files.file} setFile={(file) => setFiles({ file })} onClose={() => setFiles(null)} />}
+      {files && <ChatFiles of={{ room: id }} org={v.room.org} files={v.files} more={v.more_files} at={v.files_at} file={files.file} setFile={(file) => setFiles({ file })} onClose={() => setFiles(null)} />}
     </section>
   );
 }
@@ -279,7 +281,7 @@ function RoomAsks({ agents, phone }: { agents: Member[]; phone: boolean }) {
   );
 }
 
-function LineView({ l, there, onFile }: { l: Line; there: Set<string>; onFile: (path: string) => void }) {
+function LineView({ l, there, onFile }: { l: Line; there: (path: string) => boolean; onFile: (path: string) => void }) {
   if (l.who === "workroom") {
     const bad = l.extra?.kind === "failed";
     return (
@@ -290,7 +292,7 @@ function LineView({ l, there, onFile }: { l: Line; there: Set<string>; onFile: (
   }
   const mine = l.who === "person";
   // The files this answer wrote or changed that the team still has.
-  const made = ((l.extra?.files ?? []) as string[]).filter((f) => there.has(f));
+  const made = ((l.extra?.files ?? []) as string[]).filter(there);
   return (
     <li data-line={l.who} data-agent={l.agent ?? undefined} className={cn("flex gap-2.5", mine && "flex-row-reverse")}>
       {!mine && <AgentAvatar name={l.name ?? "Agent"} />}

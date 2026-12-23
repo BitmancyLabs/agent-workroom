@@ -65,7 +65,10 @@ pub(super) fn whole(dir: &Path, commit: &str, path: &str) -> R<Vec<u8>> {
         .then(|| worktree::blob_at(dir, commit, path, WHOLE))
         .flatten();
     match found {
-        None => Err(no(404, format!("there is no file {path:?} here"))),
+        None => Err(no(
+            404,
+            format!("{path} is not a plain file, or is not there"),
+        )),
         Some((_, true)) => Err(no(
             413,
             format!(
@@ -81,6 +84,21 @@ pub(super) fn whole(dir: &Path, commit: &str, path: &str) -> R<Vec<u8>> {
 pub(super) fn whole_view(dir: &Path, commit: &str, path: &str) -> R<Value> {
     let bytes = whole(dir, commit, path)?;
     Ok(json!({"name": path, "bytes": bytes.len(), "data": Base64::encode_string(&bytes)}))
+}
+
+/// The commit a file is read from: the one the person looked at (`at`), where the work, now at `head`, was made from it;
+/// `head` where they name none.
+pub(super) fn looked_at(dir: &Path, head: String, at: &str) -> R<String> {
+    if at.is_empty() || at == head {
+        return Ok(head);
+    }
+    if !worktree::holds(dir, &head, at) {
+        return Err(no(
+            409,
+            "these files are not the ones you looked at any more. Open them again",
+        ));
+    }
+    Ok(at.to_string())
 }
 
 impl Engine {
@@ -104,8 +122,9 @@ impl Engine {
     }
 
     /// One file of a task's work as it is, whole, for the person to save.
-    pub fn task_file_whole(&self, task_id: i64, path: &str) -> R<Value> {
+    pub fn task_file_whole(&self, task_id: i64, path: &str, at: &str) -> R<Value> {
         let (dir, head) = self.where_work_is(&self.row("tasks", task_id)?)?;
+        let head = looked_at(&dir, head, at)?;
         whole_view(&dir, &head, path)
     }
 }

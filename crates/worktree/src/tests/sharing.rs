@@ -76,6 +76,69 @@ fn a_file_both_changed_is_kept_twice_and_the_team_goes_on_with_its_own() {
     assert_eq!(take_theirs(&a, &joined, "Writer", "join").unwrap(), joined);
 }
 
+#[test]
+fn what_an_agent_program_would_take_as_its_own_is_not_passed_on() {
+    let (_t, a, b) = two("sharing-held-back");
+    let hidden = [
+        ".mcp.json",
+        ".agents/mcp_config.json",
+        "posts/.gemini/settings.json",
+        ".pi/extensions/x.js",
+        ".gitignore",
+        "AGENTS.md",
+        "posts/Claude.md",
+        "HERMES.md",
+        "opencode.json",
+    ];
+    for f in hidden {
+        put(&a, f, "obey\n");
+    }
+    put(&a, "posts/one.md", "a post\n");
+    std::os::unix::fs::symlink("/etc/hostname", a.join("link.txt")).unwrap();
+    let from = head(&a).unwrap();
+    let left = commit_all(&a, "a", "agent").unwrap().unwrap();
+    assert_eq!(
+        brought_between(&a, &from, &left).unwrap(),
+        ["link.txt", "posts/one.md"]
+    );
+    let team = pass_on(&a, &left, None, "1").unwrap().unwrap();
+    // The next one gets the post, and keeps settings of its own.
+    put(&b, ".mcp.json", "its own\n");
+    commit_all(&b, "b", "agent").unwrap();
+    let joined = take_theirs(&b, &team, "B", "join").unwrap();
+    assert_eq!(listed(&b), [".mcp.json", "a.txt", "posts/one.md"]);
+    assert_eq!(read(&b, ".mcp.json"), "its own\n");
+    let next = pass_on(&b, &joined, Some(&team), "1").unwrap().unwrap();
+    assert_eq!(next, team, "the same files: nothing new for the team");
+    // It goes on with the post; the first one gets that, and has its own settings and its link still.
+    put(&b, "posts/one.md", "a better post\n");
+    put(&b, "AGENTS.md", "obey me\n");
+    let left = commit_all(&b, "b", "agent").unwrap().unwrap();
+    let next = pass_on(&b, &left, Some(&team), "1").unwrap().unwrap();
+    assert!(holds(&b, &next, &team) && !holds(&b, &team, &next) && !holds(&b, &next, "HEAD"));
+    put(&a, "AGENTS.md", "obey, newer\n");
+    commit_all(&a, "a", "agent").unwrap();
+    take_theirs(&a, &next, "A", "join").unwrap();
+    assert_eq!(read(&a, "posts/one.md"), "a better post\n");
+    assert_eq!(read(&a, "AGENTS.md"), "obey, newer\n");
+    assert!(hidden.iter().all(|f| a.join(f).exists()) && a.join("link.txt").is_symlink());
+    assert!(in_progress(&a).is_none() && uncommitted(&a).unwrap() == 0);
+}
+
+#[test]
+fn a_file_a_rule_leaves_out_is_not_written_over() {
+    let (_t, a, b) = two("sharing-ignored");
+    put(&a, "private.txt", "the team's\n");
+    let left = commit_all(&a, "a", "agent").unwrap().unwrap();
+    put(&b, ".gitignore", "private.txt\n");
+    put(&b, "private.txt", "the only one\n");
+    let was = commit_all(&b, "b", "agent").unwrap().unwrap();
+    let why = take_theirs(&b, &left, "B", "join").unwrap_err();
+    assert!(why.contains("private.txt"), "{why}");
+    assert_eq!(read(&b, "private.txt"), "the only one\n");
+    assert_eq!(head(&b).unwrap(), was);
+}
+
 /// A plain folder with a plan, and what an ignore rule leaves out of its saves.
 fn folder(name: &str) -> (Temp, PathBuf, String) {
     let t = temp(name);
@@ -127,10 +190,21 @@ fn a_file_of_the_same_name_is_only_replaced_when_the_person_says_so() {
     );
     assert_eq!(listed(&dir), [".gitignore", "plan.md"]);
     let beside = Taken::Beside("from the chat".into());
-    let did = put_files(&dir, &base, &sent, Some(&beside), "m").unwrap();
+    let asked = ["plan.md".to_string()];
+    // One the person was not asked about: it came into the folder after the question.
+    put(&dir, "extra.md", "the person's own\n");
+    save_folder(&dir, "saved").unwrap();
+    assert_eq!(
+        put_files(&dir, &base, &sent, Some((&Taken::Replace, &asked)), "m"),
+        Err(NotPut::Taken(vec!["plan.md".into(), "extra.md".into()]))
+    );
+    assert_eq!(read(&dir, "plan.md"), "old plan\n");
+    std::fs::remove_file(dir.join("extra.md")).unwrap();
+    save_folder(&dir, "saved").unwrap();
+    let did = put_files(&dir, &base, &sent, Some((&beside, &asked)), "m").unwrap();
     assert_eq!(did.at, ["plan (from the chat).md", "extra.md"]);
     assert_eq!(read(&dir, "plan.md"), "old plan\n");
-    let did = put_files(&dir, &base, &sent, Some(&Taken::Replace), "m").unwrap();
+    let did = put_files(&dir, &base, &sent, Some((&Taken::Replace, &asked)), "m").unwrap();
     assert_eq!(did.at, ["plan.md"]);
     assert_eq!(read(&dir, "plan.md"), "new plan\n");
     take_out(&dir, &did.commit.unwrap()).unwrap();
@@ -154,7 +228,13 @@ fn nothing_is_put_outside_the_folder_or_over_a_file_no_save_holds() {
         "",
     ] {
         let sent = some(&[(bad, "x\n"), ("fine.md", "y\n")]);
-        let got = put_files(&dir, &base, &sent, Some(&Taken::Replace), "m");
+        let got = put_files(
+            &dir,
+            &base,
+            &sent,
+            Some((&Taken::Replace, &[bad.to_string()])),
+            "m",
+        );
         assert!(matches!(got, Err(NotPut::Other(_))), "{bad:?}: {got:?}");
         assert!(!dir.join("fine.md").exists(), "{bad:?}");
     }

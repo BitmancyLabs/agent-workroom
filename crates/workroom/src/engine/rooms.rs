@@ -616,7 +616,7 @@ impl Engine {
         let (told, extra) = self.room_catch_up(id, &room, me, &members);
         let by = format!("room:{id}");
         let started = self.worktree_and_session(next, "person").and_then(|sid| {
-            self.team_files_to(&room, me);
+            self.team_files_to(&room, me, &members);
             self.begin_turn_with(sid, &told, &by, extra)
                 .map(|turn| (sid, turn))
         });
@@ -818,14 +818,19 @@ impl Engine {
             let Ok(members) = self.room_members(id) else {
                 return;
             };
+            let turn = self.turn(turn_id).ok();
+            // Whether or not it answered, and also after a Stop, its files are the team's now.
+            let files = match &turn {
+                Some(t) if t.by == format!("room:{id}") => {
+                    self.team_files_from(id, task_id, turn.as_ref())
+                }
+                _ => Vec::new(),
+            };
             // The agent's turn the room started, or the one Workroom started again in its place (a retry): either
             // way it is the room's answer. A message the person wrote to the agent's own chat meanwhile waits for
             // it and runs after this, when the room no longer counts the agent as answering.
             if room["current"].as_i64() == Some(task_id) {
-                let turn = self.turn(turn_id).ok();
                 let text = said.trim();
-                // Whether or not it answered, its files are the team's now.
-                let files = self.team_files_from(&room, &task);
                 // Only a turn that finished is an answer: one stopped from the agent's own chat, cut or failed
                 // holds part of one at most, and asks no teammate.
                 if lost.is_some()
@@ -931,6 +936,7 @@ impl Engine {
                 "Workroom started again while this agent was answering; its answer was lost.",
                 json!({"kind": "failed"}),
             );
+            self.team_files_from(id, current, None);
             let _ = self.db(|c| {
                 db::exec(
                     c,
