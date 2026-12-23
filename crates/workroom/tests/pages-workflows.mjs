@@ -1,4 +1,4 @@
-// seconds: 34
+// seconds: 44
 // The Workflows page and the Board: a workflow made, given two steps and an outcome between them, its boxes dragged
 // and their places kept; a step's prompt written; a project set on it; a task moved on the board by dragging its card, and a refused move put
 // back; a workflow copied, a step of it removed, and the copy removed; a phone's width.
@@ -43,7 +43,7 @@ try {
     "a new step named in the panel takes its id from its name", await b.evaluate("location.hash"));
   await b.until(`document.querySelector(${JSON.stringify(node("checking"))})?.innerText.includes("Checking")`, "the box to take its name");
   ok((await b.evaluate("window.hid")) === 0, "a change of one step hides no other box for a moment", `hidden ${await b.evaluate("window.hid")} times`);
-  await b.drag(`${node("drafting")} .react-flow__handle-bottom.source:not(.wf-handle-quiet)`, `${node("checking")} .react-flow__handle-top`);
+  await b.drag(`${node("drafting")} .react-flow__handle-bottom.source`, `${node("checking")} .react-flow__handle-top`);
   await b.until(`!!document.querySelector('[data-outcome="next"]')`, "the outcome made by the drag", 5000).catch(() => {});
   ok(await b.evaluate(`!!document.querySelector('[data-outcome="next"]')`), "dragging from one box to another adds an outcome");
   ok(await b.evaluate(`document.querySelector('#wf-save').innerText.includes('Save') && !document.querySelector('#wf-save').disabled`), "the change waits for Save");
@@ -179,7 +179,37 @@ try {
     "a link to a workflow's step opens that workflow at that step", await hash());
   await b.goto(`${w.url}${here}`);
   await b.wait(node("checking"), 20000);
-  ok(await b.evaluate("!document.querySelector('#wf-step-name') && !!document.querySelector('#wf-panel')"), "a link to the workflow alone opens it with no step picked");
+  ok(await b.evaluate("!document.querySelector('#wf-panel')"), "a link to the workflow alone opens it with no step picked and no panel beside its graph");
+  // The graph has the page's whole width and all the height left under the head. Details opens the workflow's own panel
+  // beside it, a step picked opens that step's, and closing it gives the graph the room back.
+  const room = () => b.evaluate(`(() => { const g = document.querySelector("#wf-graph").getBoundingClientRect(), m = document.querySelector("#main").getBoundingClientRect(), p = document.querySelector("#wf-panel")?.getBoundingClientRect();
+    return { width: g.width, right: m.right - g.right, below: m.bottom - g.bottom, panel: p ? p.left - g.right : null, scrolls: document.querySelector("#main").scrollHeight > document.querySelector("#main").clientHeight + 1 }; })()`);
+  await b.viewport(1900, 1200);
+  await b.settle();
+  const whole = await room();
+  ok(whole.width > 1500 && whole.right < 40 && whole.below < 40 && !whole.scrolls, "the graph fills the page to its right and lower edge", JSON.stringify(whole));
+  await b.click("#wf-details");
+  await b.wait("#wf-panel [data-panel=workflow]");
+  const beside = await room();
+  ok(beside.panel >= 0 && beside.width < whole.width, "Details shows the workflow's panel beside the graph", JSON.stringify(beside));
+  await b.tap(node("todo"));
+  await b.wait("#wf-panel [data-panel=step]");
+  await b.tap("#wf-panel [aria-label='Close the step']");
+  await b.gone("#wf-panel");
+  ok((await room()).width === whole.width, "closing the panel gives the graph its room back", JSON.stringify(await room()));
+  // In a narrower page the panel lies over the graph's right side, and the step picked is moved out from under it.
+  await b.viewport(950, 865);
+  await b.settle();
+  const narrow = await room();
+  ok(narrow.below < 40 && !narrow.scrolls, "in a narrower window the graph still takes all the height left", JSON.stringify(narrow));
+  await b.tap(node("todo"));
+  await b.wait("#wf-panel [data-panel=step]");
+  ok((await room()).width === narrow.width, "there the panel takes no room from the graph", JSON.stringify(await room()));
+  const seen = `(() => { const n = document.querySelector(${JSON.stringify(node("todo"))}).getBoundingClientRect(), p = document.querySelector("#wf-panel").getBoundingClientRect(), g = document.querySelector("#wf-graph").getBoundingClientRect();
+    return n.left >= g.left && n.right <= p.left && n.top >= g.top && n.bottom <= g.bottom; })()`;
+  await b.until(seen, "the picked step beside the panel", 5000).catch(() => {});
+  ok(await b.evaluate(seen), "the step picked is not under its panel");
+  await b.viewport();
   await b.goto(`${w.url}#workflows/default/no-such-workflow`);
   await b.until(`document.querySelector('#view-workflows')?.innerText.includes('didn’t load')`, "the missing workflow's words", 20000).catch(() => {});
   ok((await b.text("#view-workflows")).includes("didn’t load"), "a link to a workflow that is not there says so");
@@ -292,18 +322,63 @@ try {
   ok(/Claude Code/.test(await b.text("[aria-label^='Its agents run as:']")), "the dialog asks what its agents run as, with the login every project runs chosen", await b.text("[aria-label^='Its agents run as:']"));
   await b.click("#wf-new-make");
   await b.wait(node("review"), 10000);
-  // Its graph: seven arrows, three of them back to an earlier step, and no word on one of them over another's.
-  await b.until("document.querySelectorAll('#wf-graph .react-flow__edge-textwrapper').length >= 7", "the arrows' words", 10000);
-  await b.settle();
-  const words = await b.evaluate(`[...document.querySelectorAll('#wf-graph .react-flow__edge-textwrapper')].map((g) => {
-    const r = g.getBoundingClientRect(); return { text: g.textContent, l: r.left, t: r.top, r: r.right, b: r.bottom };
-  })`);
-  const over = [];
-  for (let i = 0; i < words.length; i++) for (let j = i + 1; j < words.length; j++) {
-    const [p, q] = [words[i], words[j]];
-    if (p.l < q.r && q.l < p.r && p.t < q.b && q.t < p.b) over.push(`${p.text} / ${q.text}`);
-  }
-  ok(words.length >= 7 && over.length === 0, "the words on the workflow's arrows do not lie over one another", `${over.join("; ")} ${JSON.stringify(words.map((x) => x.text))}`);
+  // Its graph can be read: each arrow has a line of its own, none runs through a box or along another, and no word lies
+  // over another word. The same after a box is dragged among the others.
+  await b.until("document.querySelectorAll('#wf-graph .wf-word').length >= 7", "the arrows' words", 10000);
+  const tangled = () => b.evaluate(`(() => {
+    const out = [], rect = (e) => e.getBoundingClientRect();
+    const words = [...document.querySelectorAll("#wf-graph .wf-word")].map((g) => ({ text: g.textContent, r: rect(g) }));
+    for (let i = 0; i < words.length; i++) for (let j = i + 1; j < words.length; j++) {
+      const [p, q] = [words[i].r, words[j].r];
+      if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) out.push("words " + words[i].text + " / " + words[j].text);
+    }
+    const boxes = [...document.querySelectorAll("#wf-graph .react-flow__node")].map((n) => ({ id: n.dataset.id, r: rect(n) }));
+    // Each arrow as points along its line, 6 px apart on the screen.
+    const arrows = [...document.querySelectorAll("#wf-graph .react-flow__edge")].map((g) => {
+      const p = g.querySelector(".react-flow__edge-path"), m = p.getScreenCTM(), long = p.getTotalLength(), at = [];
+      for (let d = 0; d <= long; d += 6 / m.a) { const q = p.getPointAtLength(d).matrixTransform(m); at.push([q.x, q.y]); }
+      return { id: g.dataset.id, at };
+    });
+    for (const a of arrows) for (const x of boxes) if (a.at.some(([l, t]) => l > x.r.left + 2 && l < x.r.right - 2 && t > x.r.top + 2 && t < x.r.bottom - 2)) out.push(a.id + " runs through " + x.id);
+    // Two arrows that cross are near each other at one place; on one line they are for a stretch of points.
+    for (let i = 0; i < arrows.length; i++) for (let j = i + 1; j < arrows.length; j++) {
+      let run = 0;
+      for (const [l, t] of arrows[i].at) { run = arrows[j].at.some(([x, y]) => Math.hypot(x - l, y - t) < 4) ? run + 1 : 0; if (run > 4) { out.push(arrows[i].id + " along " + arrows[j].id); break; } }
+    }
+    return { arrows: arrows.length, words: words.length, out };
+  })()`);
+  const clear = async (when) => {
+    // A moment for the view to come to rest: it glides to the boxes it was given.
+    await sleep(400);
+    const t = await tangled();
+    ok(t.arrows >= 7 && t.words === t.arrows && t.out.length === 0, `${when}, each arrow runs by itself, around the boxes, with its word to be read`, JSON.stringify(t));
+  };
+  await clear("in an example's graph");
+  await w.shot?.("workflows-arrows.png");
+  await b.drag(node("review"), { dx: 170, dy: 30 });
+  await clear("after a box was dragged");
+  // Pointing at a box brings out its own arrows, and the others step back.
+  await b.evaluate(`document.querySelector(${JSON.stringify(node("needs-me"))}).scrollIntoView?.({ block: "nearest" })`);
+  const over = await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(node("needs-me"))}).getBoundingClientRect(); return [r.left + 30, r.top + 20]; })()`);
+  await b.point(...over);
+  await b.until("!!document.querySelector('#wf-graph .wf-edge.wf-lit')", "the box's arrows to stand out").catch(() => {});
+  const lit = await b.evaluate("[...document.querySelectorAll('#wf-graph .wf-edge')].map((e) => [e.dataset.id, e.classList.contains('wf-lit'), e.classList.contains('wf-dim')])");
+  ok(lit.some((e) => e[1]) && lit.some((e) => e[2]) && lit.every((e) => e[1] !== e[2]) && lit.filter((e) => e[0].startsWith("needs-me-")).every((e) => e[1]),
+    "pointing at a box brings out the arrows from it and to it, and the others step back", JSON.stringify(lit));
+  await b.point(5, 5);
+  // A press on an arrow's word opens the step it leaves.
+  await b.tap("#wf-graph .wf-word[data-arrow^=build-]");
+  await b.until("location.hash.endsWith('?step=build')", "the step the arrow leaves").catch(() => {});
+  ok((await b.evaluate("location.hash")).endsWith("?step=build"), "a press on an arrow's word opens the step it leaves", await b.evaluate("location.hash"));
+  // The picked step's arrows stand out, and still none is drawn over a word.
+  await b.point(5, 5);
+  await sleep(700);
+  const covered = await b.evaluate(`(() => { const g = document.querySelector("#wf-graph").getBoundingClientRect(), out = []; let seen = 0;
+    for (const w of document.querySelectorAll("#wf-graph .wf-word.wf-lit")) { const r = w.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (x < g.left || x > g.right || y < g.top || y > g.bottom || document.elementFromPoint(x, y)?.closest(".react-flow__controls, #wf-panel")) continue;
+      seen++; if (document.elementFromPoint(x, y)?.closest(".wf-word") !== w) out.push(w.textContent); }
+    return { seen, out }; })()`);
+  ok(covered.seen >= 3 && covered.out.length === 0, "a picked step's arrows are not drawn over their words", JSON.stringify(covered));
   const ex = await view("ship-a-fix");
   ok(ex.ok && ex.name === "Ship a fix" && ex.workflow.steps.find((s) => s.id === "review")?.agent === "reviewer", "the example becomes a workflow of the name given", JSON.stringify(ex.workflow?.steps?.map((s) => s.id)));
   const agents = (await get("/api/orgs/default/agents")).agents;

@@ -493,6 +493,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     change(first ? [set, { op: "action", step: s.id, ...STARTS, on: true }, { op: "action", step: s.id, ...FOLLOWS, on: true }] : set);
   };
 
+  const panelOpen = tab === "graph" && (step !== null || details);
   const panel = step ? (
     <StepPanel
       org={org} workflow={id} step={step} steps={steps} start={start} agents={agents} readOnly={readOnly}
@@ -514,7 +515,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
         change({ op: "outcome", step: step.id, word: freeWord(Object.keys(step.outcomes ?? {})), to: other.id });
       }}
       onRemove={() => void dropStep(step)}
-      onClose={mobile ? () => setSel(null) : undefined}
+      onClose={() => { setSel(null); setDetails(false); }}
     />
   ) : (
     <WorkflowPanel name={model?.name ?? v.name ?? id} about={model?.about ?? ""} start={start} steps={steps}
@@ -523,6 +524,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
 
   return (
     <Page
+      wide fill={!mobile}
       title={<span className="flex min-w-0 items-center gap-2"><span className="truncate">{model?.name || v.name || id}</span></span>}
       purpose={readOnly
         ? "The built-in workflow: it is not changed. Copy it to make one of your own."
@@ -558,13 +560,19 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
         {dirty && <span className="rounded-full bg-wb-s-amber/10 px-2 py-0.5 text-xs font-medium text-foreground">Not saved</span>}
         {problems.length > 0 && <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive wb-num">{problems.length} problem{problems.length === 1 ? "" : "s"}</span>}
         <span className="ml-auto flex gap-2">
-          {mobile && tab === "graph" && <Button variant="outline" className="h-10 rounded-full" onClick={() => { setSel(null); setDetails(true); }}><Settings2 />Details</Button>}
+          {tab === "graph" && (
+            <Button id="wf-details" variant="outline" className="h-10 rounded-full" aria-expanded={panelOpen && !step} onClick={() => { const show = step !== null || !details; setSel(null); setDetails(show); }}>
+              <Settings2 />Details{warnings.length > 0 && <span className="wb-num rounded-full bg-wb-s-amber/10 px-1.5 text-xs">{warnings.length}<span className="sr-only"> note{warnings.length === 1 ? "" : "s"}</span></span>}
+            </Button>
+          )}
           {!readOnly && model && <Button id="wf-add-step" variant="outline" className="wb-press h-10 rounded-full" onClick={addOne}><Plus />Add step</Button>}
         </span>
       </div>
       {tab === "graph" ? (
-        <div className="flex flex-col gap-4 @min-[48rem]/main:flex-row">
-          <div className="relative h-[62dvh] min-h-[380px] w-full min-w-0 overflow-hidden @min-[48rem]/main:w-auto @min-[48rem]/main:flex-1 rounded-2xl border bg-card wb-lift @min-[48rem]/main:h-[min(72dvh,760px)]" id="wf-graph">
+        // The graph takes all the room the page has. The panel is there only while a step is picked or Details is open:
+        // beside the graph where there is room for both, over its right side in a narrower page.
+        <div className={cn("relative flex gap-4", !mobile && "min-h-[380px] flex-1")}>
+          <div className={cn("relative min-w-0 flex-1 overflow-hidden rounded-2xl border bg-card wb-lift", mobile && "h-[62dvh] min-h-[380px]")} id="wf-graph">
             {model ? (
               <ErrorBoundary name="graph" resetKeys={[id]}>
                 <Suspense fallback={<LoadingRows rows={3} label="Loading the graph" />}>
@@ -576,13 +584,15 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
               <ErrorState name="workflow-text" title="The text cannot be drawn" body={problems.length ? `${saidLine(problems[0])}. Mend it in the Text tab.` : "Mend it in the Text tab."} action={<Button variant="outline" onClick={() => setTab("text")}>Open the text</Button>} />
             )}
           </div>
-          {!mobile && <aside className="w-full shrink-0 overflow-y-auto rounded-2xl border bg-card p-5 wb-lift @min-[48rem]/main:w-80 @min-[48rem]/main:max-h-[min(72dvh,760px)]" aria-label="Step details" id="wf-panel">{panel}</aside>}
+          {!mobile && panelOpen && (
+            <aside className="absolute inset-y-3 right-3 w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl border bg-card p-5 wb-lift @min-[56rem]/main:static @min-[56rem]/main:shrink-0" aria-label={step ? "Step details" : "Workflow details"} id="wf-panel">{panel}</aside>
+          )}
         </div>
       ) : (
         <TextTab text={text} readOnly={readOnly} problems={problems.map(saidLine)} onChange={(t) => setDraft(t)} />
       )}
       {mobile && (
-        <Sheet open={tab === "graph" && (step !== null || details)} onOpenChange={(o: boolean) => { if (!o) { setSel(null); setDetails(false); } }}>
+        <Sheet open={panelOpen} onOpenChange={(o: boolean) => { if (!o) { setSel(null); setDetails(false); } }}>
           <SheetContent side="bottom" className="max-h-[82dvh] overflow-y-auto rounded-t-2xl p-5" showCloseButton={!step}>
             <SheetTitle className="sr-only">{step ? `Step ${step.name}` : "This workflow"}</SheetTitle>
             {panel}
@@ -595,7 +605,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
 
 function TextTab({ text, readOnly, problems, onChange }: { text: string; readOnly: boolean; problems: string[]; onChange: (t: string) => void }) {
   return (
-    <div className="grid gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       {problems.length > 0 && (
         <ul role="alert" className="grid gap-1 rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
           {problems.map((p, i) => <li key={i}>{p}</li>)}
@@ -604,7 +614,7 @@ function TextTab({ text, readOnly, problems, onChange }: { text: string; readOnl
       <Textarea
         id="wf-text" aria-label="The workflow's file" spellCheck={false} readOnly={readOnly} value={text}
         onChange={(e) => onChange(e.target.value)}
-        className="h-[62dvh] min-h-[320px] resize-y rounded-2xl bg-card p-4 font-mono text-xs leading-relaxed wb-lift"
+        className="h-[62dvh] min-h-[320px] resize-y rounded-2xl md:h-auto md:flex-1 bg-card p-4 font-mono text-xs leading-relaxed wb-lift"
       />
       <p className="text-xs text-muted-foreground">
         This is the file itself{readOnly ? "" : ": what you change here is what Save writes, comments and all"}. The format is in docs/workflows.md.

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "06:26",
+  "kind": "improved",
+  "title": "Workflow pictures are bigger, and their arrows can be followed",
+  "body": "The picture of a workflow now fills the page. Arrows go around the boxes, each on its own line. Point at a box to see where its arrows lead; pick it, or press Details, to open the panel beside the picture.",
+  "open": "workflows",
+  "moved": [{ "was": "Beside every workflow's picture", "now": "Details, above the picture" }]
+}
