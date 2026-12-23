@@ -376,7 +376,7 @@ impl Engine {
         } else {
             self.save_project_setting(
                 project_id,
-                "UPDATE projects SET made_files = ?1, made_command = ?2 WHERE id = ?3",
+                &project_folder::set("made_files = ?1, made_command = ?2", 3),
                 params![kept, command, project_id],
                 "project.made_files",
                 json!({"project": project_id, "files": files.join(", "), "command": command}),

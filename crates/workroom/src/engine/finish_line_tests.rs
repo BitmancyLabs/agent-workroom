@@ -58,14 +58,15 @@ fn place(name: &str, kept: bool) -> Place {
     let e = open(&dir);
     let project = e
         .db(|c| {
-            db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts, history) VALUES ('p', ?1, 'main', 1, ?2)",
-                params![
-                    folder.to_string_lossy(),
-                    if kept { history.to_string_lossy().into_owned() } else { String::new() }
-                ],
-            )
+            let kept_in = history.to_string_lossy();
+            let new = project_folder::New {
+                name: "p",
+                folder: &folder.to_string_lossy(),
+                base_branch: "main",
+                history: if kept { &kept_in } else { "" },
+                kind: "",
+            };
+            project_folder::add(c, &new)
         })
         .unwrap();
     Place {
@@ -314,16 +315,9 @@ fn projects_do_not_wait_for_each_other() {
     let p = place("fl-projects", false);
     let other = p.dir.join("other");
     std::fs::create_dir(&other).unwrap();
-    let id = p
-        .e
-        .db(|c| {
-            db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('q', ?1, 'main', 1)",
-                params![other.to_string_lossy()],
-            )
-        })
-        .unwrap();
+    let id =
+        p.e.db(|c| project_folder::for_a_test(c, "q", &other.to_string_lossy()))
+            .unwrap();
     let _here = p.e.finish_begin(p.project).unwrap();
     assert!(p.e.finish_begin(p.project).is_none());
     assert!(p.e.finish_begin(id).is_some());
@@ -602,7 +596,7 @@ fn a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_o
             p.e.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE projects SET after_finish = ?1 WHERE id = ?2",
+                    &project_folder::set("after_finish = ?1", 2),
                     params![format!("echo x >> '{}'", ran.display()), p.project],
                 )
             })

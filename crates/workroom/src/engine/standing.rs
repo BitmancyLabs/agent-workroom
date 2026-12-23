@@ -426,11 +426,11 @@ mod tests {
     /// A task in `state` whose last turn ended as `turn` says, in a project of its own.
     fn task(e: &Engine, state: &str, turn: &str) -> i64 {
         e.db(|c| {
-            let p = db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('p', '/nonexistent/' || hex(randomblob(8)), 'main', 1)",
-                [],
-            )?;
+            let p = {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                project_folder::for_a_test(c, "p", &format!("/nonexistent/{n}"))
+            }?;
             let t = db::insert(
                 c,
                 "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', ?2, 1)",

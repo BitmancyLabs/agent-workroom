@@ -100,7 +100,7 @@ impl Engine {
         }
         self.save_project_setting(
             project_id,
-            "UPDATE projects SET after_finish = ?1 WHERE id = ?2",
+            &project_folder::set("after_finish = ?1", 2),
             params![command, project_id],
             "project.after_finish",
             json!({"project": project_id, "command": command}),

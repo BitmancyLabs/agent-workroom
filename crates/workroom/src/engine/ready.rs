@@ -794,7 +794,7 @@ impl Engine {
         let id = project["id"].as_i64().unwrap_or(0);
         self.save_project_setting(
             id,
-            "UPDATE projects SET ready_build = ?1, ready_said = '' WHERE id = ?2",
+            &project_folder::set("ready_build = ?1, ready_said = ''", 2),
             params![command, id],
             "project.ready_build",
             json!({"project": id, "command": command}),
@@ -1055,7 +1055,7 @@ impl Engine {
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE projects SET ready_said = ?1 WHERE id = ?2",
+                &project_folder::set("ready_said = ?1", 2),
                 params![said.to_string(), project_id],
             )
         });

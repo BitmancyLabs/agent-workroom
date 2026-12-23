@@ -279,7 +279,7 @@ impl Engine {
         let id = project["id"].as_i64().unwrap_or(0);
         self.save_project_setting(
             id,
-            "UPDATE projects SET quick_check = ?1 WHERE id = ?2",
+            &project_folder::set("quick_check = ?1", 2),
             params![command, id],
             "project.quick_check",
             json!({"project": id, "command": command}),

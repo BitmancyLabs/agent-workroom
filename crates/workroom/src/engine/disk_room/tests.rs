@@ -9,7 +9,8 @@ const HELD: usize = 64 << 10;
 fn engine(name: &str) -> (testdir::TestDir, Arc<Engine>) {
     let dir = testdir::TestDir::new("wr", name);
     let e = engine_in(&dir, "\n[machine]\nfree_disk = \"1\"\n");
-    sql(&e, "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (1, 'p', '/nonexistent', 'main', 1)");
+    e.db(|c| project_folder::for_a_test(c, "p", "/nonexistent"))
+        .unwrap();
     (dir, e)
 }
 

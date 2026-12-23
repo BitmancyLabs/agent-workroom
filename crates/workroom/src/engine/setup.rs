@@ -126,7 +126,7 @@ impl Engine {
         }
         self.save_project_setting(
             project_id,
-            "UPDATE projects SET task_setup = ?1 WHERE id = ?2",
+            &project_folder::set("task_setup = ?1", 2),
             params![command, project_id],
             "project.task_setup",
             json!({"project": project_id, "command": command}),
