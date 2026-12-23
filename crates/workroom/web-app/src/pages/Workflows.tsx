@@ -24,7 +24,7 @@ import { lower1 } from "../lib/words";
 import { getRoute, replace, useRoute } from "../lib/route";
 import { toast } from "../lib/toast";
 import {
-  againWorkflows, WORKFLOW_KEYS, useWorkflowExamples, saidLine, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
+  againWorkflows, WORKFLOW_KEYS, useWorkflowExamples, saidLine, useProjectWorkflows, useWorkflow, useWorkflowItems, useWorkflows, useWorkflowsLive,
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
@@ -56,7 +56,7 @@ export default function WorkflowsPage() {
   const o = orgs.find((x) => x.id === org);
   const open = rest[0] ?? null;
   const [making, setMaking] = useState<{ from: string } | null>(null);
-  useWorkflowsLive(["workflows", "workflow", "project-workflows", "prompts", "prompt"]);
+  useWorkflowsLive(["workflows", "workflow", "workflow-items", "project-workflows", "prompts", "prompt"]);
   // Also called when an answer comes back (a workflow made, one removed): not once the person is elsewhere.
   const openOne = (id: string | null) => placeHere(org, id ? workflowPlace(org, id) : "workflows");
   return (
@@ -339,6 +339,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     const now = getRoute().query;
     replace(workflowPlace(org, id, { step: "step" in p ? p.step : now.step, tab: p.tab ?? (now.view === "text" ? "text" : "graph") }));
   };
+  const items = useWorkflowItems(org, id, tab === "graph").data?.items;
   const setSel = (step: string | null) => keep({ step });
   const setTab = (t: WorkflowTab) => keep({ tab: t });
   const [details, setDetails] = useState(false);
@@ -588,7 +589,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
             {model ? (
               <ErrorBoundary name="graph" resetKeys={[id]}>
                 <Suspense fallback={<LoadingRows rows={3} label="Loading the graph" />}>
-                  <Graph steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly}
+                  <Graph steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly} items={items}
                     onSelect={(s) => { setSel(s); if (!s) setDetails(false); }} onMoved={moved} onConnect={connect} onEdgeClick={(from) => setSel(from)} />
                 </Suspense>
               </ErrorBoundary>

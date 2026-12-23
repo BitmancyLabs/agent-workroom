@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import {
   Background, BackgroundVariant, BaseEdge, Controls, EdgeLabelRenderer, Handle, MarkerType, NodeChangeset, Position, ReactFlow,
   useNodesInitialized, useReactFlow, useViewportStore, type Connection, type Edge as FlowEdge, type EdgeProps, type Node, type NodeProps,
@@ -7,18 +7,22 @@ import { Flag, Lock } from "lucide-react";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { cn } from "@/lib/utils";
 import { CATEGORY_DOT } from "../../lib/workflows";
-import type { Edge, Step } from "../../lib/workflowText";
-import { drawArrows, pathOf, wordBox, type Drawing, type Pt } from "./arrows";
+import { final, type Edge, type Step } from "../../lib/workflowText";
+import { drawArrows, lengthOf, pathOf, wordBox, type ArrowIn, type ArrowOut, type Box, type Drawing } from "./arrows";
+import { Flowing, still } from "./Flowing";
+import { itemsIn, takenNow, type Item } from "../../lib/workflowItems";
 import { placeMissing, type Positions } from "./layout";
+import { follow, glided, hold, offFrom, type Moving, type Off } from "./moving";
 
-type StepData = { step: Step; start: boolean; agentName: string };
+type StepData = { step: Step; start: boolean; agentName: string; here: number; working: number };
 type StepNode = Node<StepData, "step">;
 
 // A box's width, and its height until it has been measured.
 const W = 200, H = 86;
 
 const StepBox = memo(function StepBox({ data, selected }: NodeProps<StepNode>) {
-  const { step, start, agentName } = data;
+  const { step, start, agentName, here, working } = data;
+  const items = `${here} item${here === 1 ? "" : "s"} here${working ? `, ${working === here ? "" : `${working} `}being worked on` : ""}`;
   return (
     <div
       data-step={step.id}
@@ -33,6 +37,11 @@ const StepBox = memo(function StepBox({ data, selected }: NodeProps<StepNode>) {
       <div className="flex items-center gap-2">
         <span aria-hidden className={cn("size-2 shrink-0 rounded-full", CATEGORY_DOT[step.category] ?? "bg-muted-foreground")} />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={step.about ? `${step.name}: ${step.about}` : step.name}>{step.name || step.id}</span>
+        {here > 0 && (
+          <span className={cn("wf-here inline-flex h-4 shrink-0 items-center gap-1.5 rounded-full px-1.5 text-[10px] font-semibold wb-num", working ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")} title={items}>
+            {working > 0 && <span className="size-1.5 rounded-full bg-primary wb-live" aria-hidden />}<span aria-hidden>{here}</span><span className="sr-only">{items}</span>
+          </span>
+        )}
         {step.manual === false && <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="Only the workflow moves items here" />}
       </div>
       {step.about && <p className="wf-step-about mt-1 line-clamp-2 text-[11px] leading-snug text-muted-foreground">{step.about}</p>}
@@ -63,25 +72,83 @@ function Arrow({ id, data, markerEnd, interactionWidth }: EdgeProps<FlowEdge<Arr
 }
 const edgeTypes = { arrow: Arrow };
 
-type Word = { id: string; from: string; text: string; at: Pt; look: string };
+type Said = { id: string; from: string; text: string; at: { x: number; y: number }; look: string };
+
+/** One arrow's word. Drawn again only when its own place or look changes, not for each word at each move of a box. */
+const Word = memo(function Word({ id, from, text, x, y, look, onPick, onOver }: Omit<Said, "at"> & { x: number; y: number; onPick: (from: string) => void; onOver: (id: string | null) => void }) {
+  const b = wordBox({ x: 0, y: 0 }, text);
+  return (
+    <g data-arrow={id} className={cn("wf-word", look)} transform={`translate(${x},${y})`} onClick={() => onPick(from)} onMouseEnter={() => onOver(id)} onMouseLeave={() => onOver(null)}>
+      <rect x={b.l} y={b.t} width={b.r - b.l} height={b.b - b.t} rx={4} />
+      <text textAnchor="middle" dominantBaseline="central">{text}</text>
+    </g>
+  );
+});
 
 /** The arrows' words, in a layer of their own over all the arrows, so no arrow is drawn through a word. */
-function Words({ words, onPick, onOver }: { words: Word[]; onPick: (from: string) => void; onOver: (id: string | null) => void }) {
+function Words({ words, onPick, onOver }: { words: Said[]; onPick: (from: string) => void; onOver: (id: string | null) => void }) {
   return (
     <EdgeLabelRenderer>
       <svg className="wf-words" aria-hidden>
-        {words.map((w) => {
-          const b = wordBox(w.at, w.text);
-          return (
-            <g key={w.id} data-arrow={w.id} className={cn("wf-word", w.look)} onClick={() => onPick(w.from)} onMouseEnter={() => onOver(w.id)} onMouseLeave={() => onOver(null)}>
-              <rect x={b.l} y={b.t} width={b.r - b.l} height={b.b - b.t} rx={4} />
-              <text x={w.at.x} y={w.at.y} textAnchor="middle" dominantBaseline="central">{w.text}</text>
-            </g>
-          );
-        })}
+        {words.map(({ at, ...w }) => <Word key={w.id} {...w} x={at.x} y={at.y} onPick={onPick} onOver={onOver} />)}
       </svg>
     </EdgeLabelRenderer>
   );
+}
+
+// How long an arrow glides to a new way, and how often at most one is laid anew while a box is dragged.
+const GLIDE = 240, LAY = 100;
+
+/** Where the arrows run and their words stand, as drawn at this moment. All are laid when a box is let go, changes its
+ *  size, or the steps change. While a box is dragged its arrows stretch along with it instead (moving.ts); from one way
+ *  to another an arrow glides. */
+function useWays(boxes: Record<string, Box>, arrows: ArrowIn[], dragging: boolean) {
+  const drawing = useRef<Drawing>(null!);
+  const moving = useRef<Moving | null>(null);
+  const shown = useRef<Record<string, ArrowOut>>({});
+  const glides = useRef(new Map<string, { off: Off; from: number }>());
+  const laidAt = useRef(0);
+  const target = useMemo(() => {
+    const now = performance.now(), was = moving.current;
+    let laid: string[] = [];
+    if (dragging && drawing.current && (was ? was.drawing.ends : drawing.current.ends).size === arrows.length && arrows.every((a) => drawing.current.ends.get(a.id) === a)) {
+      const next = follow(was ?? hold(drawing.current), boxes, now - laidAt.current > LAY);
+      moving.current = next;
+      drawing.current = next.drawing;
+      laid = next.laid;
+      if (laid.length) laidAt.current = now;
+    } else {
+      moving.current = null;
+      drawing.current = drawArrows(boxes, arrows);
+      // Let go: from where the drag left them. Otherwise there is nothing a person would follow with the eye.
+      if (was && !dragging) laid = Object.keys(drawing.current.arrows); else glides.current.clear();
+    }
+    if (still()) glides.current.clear();
+    else for (const id of laid) {
+      const off = shown.current[id] && offFrom(shown.current[id], drawing.current.arrows[id]);
+      if (off) glides.current.set(id, { off, from: now }); else glides.current.delete(id);
+    }
+    return drawing.current.arrows;
+  }, [boxes, arrows, dragging]);
+  // One more drawing for each frame of the screen while an arrow glides.
+  const [frame, next] = useReducer((n: number) => n + 1, 0);
+  const ways = useMemo(() => {
+    const now = performance.now();
+    if (!glides.current.size) return target;
+    const out = { ...target };
+    for (const [id, g] of glides.current) {
+      const gone = (now - g.from) / GLIDE, left = (1 + Math.cos(Math.PI * gone)) / 2;
+      if (gone >= 1 || !target[id]) glides.current.delete(id); else out[id] = glided(target[id], g.off, left);
+    }
+    return out;
+  }, [target, frame]);
+  shown.current = ways;
+  useEffect(() => {
+    if (!glides.current.size) return;
+    const f = requestAnimationFrame(next);
+    return () => cancelAnimationFrame(f);
+  }, [ways]);
+  return { ways, drawing };
 }
 
 // The view takes in every box when the graph is drawn and when a step comes or goes, so a new one is never drawn out of
@@ -94,6 +161,10 @@ function FollowSteps({ ids, box, drawing, selected }: { ids: string; box: RefObj
   const rf = useReactFlow<StepNode>();
   const ready = useNodesInitialized();
   const width = useViewportStore((s) => s.width), height = useViewportStore((s) => s.height);
+  // With the boxes this small a finger on one lands on a dot at its edge, and draws an arrow instead of moving the box:
+  // the dots take a finger again once the view is nearer (ui.css).
+  const far = useViewportStore((s) => s.transform[2] < 0.7);
+  useEffect(() => { box.current?.classList.toggle("wf-far", far); }, [box, far]);
   // The steps the view was fitted to: it is fitted again only when they change, not each time the boxes are measured.
   const fitted = useRef<string | null>(null);
   useEffect(() => {
@@ -148,42 +219,44 @@ function FollowSteps({ ids, box, drawing, selected }: { ids: string; box: RefObj
   return null;
 }
 
-export function Graph({ steps, edges, start, positions, agents, selected, readOnly, onSelect, onMoved, onConnect, onEdgeClick }: {
+const NONE: string[] = [];
+export function Graph({ steps, edges, start, positions, agents, selected, readOnly, items, onSelect, onMoved, onConnect, onEdgeClick }: {
   steps: Step[]; edges: Edge[]; start: string; positions: Positions; agents: Record<string, string>; selected: string | null;
-  readOnly: boolean; onSelect: (id: string | null) => void; onMoved: (p: Positions) => void;
+  readOnly: boolean; items: Item[] | undefined; onSelect: (id: string | null) => void; onMoved: (p: Positions) => void;
   onConnect: (from: string, to: string) => void; onEdgeClick: (from: string) => void;
 }) {
   const [nodes, setNodes] = useState<StepNode[]>([]);
   const placed = useMemo(() => placeMissing(steps, edges, start, positions), [steps, edges, start, positions]);
+  // The items in each step, the same until one of the numbers changes.
+  const inSteps = JSON.stringify(itemsIn(items ?? []));
   // The boxes follow the text; a box the person is dragging keeps where the drag has it.
   useEffect(() => {
+    const has = JSON.parse(inSteps) as ReturnType<typeof itemsIn>;
     setNodes((was) => steps.map((s) => {
       const old = was.find((n) => n.id === s.id);
       return {
         id: s.id, type: "step", position: old?.dragging ? old.position : placed[s.id], selected: s.id === selected,
-        data: { step: s, start: s.id === start, agentName: s.agent ? agents[s.agent] ?? s.agent : "" }, dragging: old?.dragging,
+        data: { step: s, start: s.id === start, agentName: s.agent ? agents[s.agent] ?? s.agent : "",
+          // An item in a final step has ended its way.
+          ...((!final(s) && has[s.id]) || { here: 0, working: 0 }) }, dragging: old?.dragging,
         // Its size as last measured is kept: React Flow hides a box with none until it has measured it again, so without
         // this every box went away for a moment, and took no press, at each change of the text.
         measured: old?.measured,
       };
     }));
-  }, [steps, placed, start, selected, agents]);
+  }, [steps, placed, start, selected, agents, inSteps]);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const arrows = useMemo(() => edges.filter((e) => steps.some((s) => s.id === e.to)).map((e, i) => ({
     id: `${e.from}-${e.kind}-${e.word}-${i}`, from: e.from, to: e.to, kind: e.kind,
     text: e.kind === "outcome" ? e.word : e.kind === "on_cap" ? "too many visits" : e.kind === "on_stall" ? "too long here" : "moves on",
   })), [edges, steps]);
-  // Where each arrow runs: worked out again when a box moves or changes its size, and not when one is only picked. While
-  // a box is dragged only the arrows it has to do with are, for each move of the hand; all of them once it is let go.
+  // The same boxes until one moves or changes its size, and not new ones when one is only picked. In whole pixels but for
+  // a box that is being dragged: its arrows keep to it exactly.
   const dragging = nodes.some((n) => n.dragging);
-  const places = JSON.stringify(nodes.map((n) => [n.id, Math.round(n.position.x), Math.round(n.position.y), Math.round(n.measured?.width ?? W), Math.round(n.measured?.height ?? H)]));
-  const drawing = useRef<Drawing>(null!);
-  const ways = useMemo(() => {
-    const boxes = Object.fromEntries((JSON.parse(places) as [string, number, number, number, number][]).map(([id, x, y, w, h]) => [id, { l: x, t: y, r: x + w, b: y + h }]));
-    drawing.current = drawArrows(boxes, arrows, dragging ? drawing.current : undefined);
-    return drawing.current.arrows;
-  }, [places, arrows, dragging]);
+  const places = JSON.stringify(nodes.map((n) => [n.id, ...(n.dragging ? [n.position.x, n.position.y] : [Math.round(n.position.x), Math.round(n.position.y)]), Math.round(n.measured?.width ?? W), Math.round(n.measured?.height ?? H)]));
+  const boxes = useMemo<Record<string, Box>>(() => Object.fromEntries((JSON.parse(places) as [string, number, number, number, number][]).map(([id, x, y, w, h]) => [id, { l: x, t: y, r: x + w, b: y + h }])), [places]);
+  const { ways, drawing } = useWays(boxes, arrows, dragging);
   // The arrow, or the box with all its arrows, that the person points at or has picked stands out; the others step back.
   // Only a mouse points: after a tap the browser says that a mouse came there too, and never that it left.
   const [pointed, setPointed] = useState<{ arrow?: string; step?: string } | null>(null);
@@ -198,20 +271,30 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
     return lit === null ? "" : lit ? "wf-lit" : "wf-dim";
   }, [over, selected]);
   const nameOf = useCallback((id: string) => steps.find((s) => s.id === id)?.name || id, [steps]);
-  // The ones that stand out are drawn last, over the others.
+  // The arrows by which the items being worked on now came.
+  const takenKey = takenNow(items ?? [], arrows).join("\n");
+  const taken = useMemo(() => new Set(takenKey.split("\n")), [takenKey]);
+  // The ones that stand out are drawn last, over the others. An arrow whose way and look are as before is given as it was,
+  // so that only the ones that move are drawn again.
+  const drawn = useRef(new Map<string, { by: unknown[]; edge: FlowEdge<ArrowData> }>());
   const flowEdges = useMemo<FlowEdge<ArrowData>[]>(() => [...arrows].sort((a, b) => Number(look(a) === "wf-lit") - Number(look(b) === "wf-lit")).map((a) => {
-    const lit = look(a);
-    return {
+    const lit = look(a), by = [a, ways[a.id], lit, nameOf, taken.has(a.id)], had = drawn.current.get(a.id);
+    if (had?.by.every((x, i) => x === by[i])) return had.edge;
+    const edge: FlowEdge<ArrowData> = {
       id: a.id, source: a.from, target: a.to, type: "arrow",
       ariaLabel: `${nameOf(a.from)}, ${a.text}: to ${nameOf(a.to)}`,
-      className: cn("wf-edge", a.kind !== "outcome" && "wf-edge-auto", lit),
-      markerEnd: { type: MarkerType.ArrowClosed, color: lit === "wf-lit" ? "var(--primary)" : "var(--muted-foreground)", width: 16, height: 16 },
+      className: cn("wf-edge", a.kind !== "outcome" && "wf-edge-auto", taken.has(a.id) && "wf-taken", lit),
+      markerEnd: { type: MarkerType.ArrowClosed, color: lit === "wf-lit" || taken.has(a.id) ? "var(--primary)" : "var(--muted-foreground)", width: 16, height: 16 },
       data: { from: a.from, d: pathOf(ways[a.id]?.points ?? []) },
     };
-  }), [arrows, ways, look, nameOf]);
-  const words = useMemo<Word[]>(() => arrows.flatMap((a) => (ways[a.id]
+    drawn.current.set(a.id, { by, edge });
+    return edge;
+  }), [arrows, ways, look, nameOf, taken]);
+  const words = useMemo<Said[]>(() => arrows.flatMap((a) => (ways[a.id]
     ? [{ id: a.id, from: a.from, text: a.text, at: ways[a.id].word, look: cn(a.kind !== "outcome" && "wf-word-auto", look(a)) }] : [])), [arrows, ways, look]);
   const pointAt = useCallback((id: string | null) => setOver(id ? { arrow: id } : null), [setOver]);
+  const paths = useMemo(() => Object.fromEntries(flowEdges.map((e) => [e.id, { d: e.data!.d, long: lengthOf(ways[e.id]?.points ?? []) }])), [flowEdges, ways]);
+  const lit = useMemo(() => arrows.filter((a) => look(a) === "wf-lit").map((a) => a.id), [arrows, look]);
   const box = useRef<HTMLDivElement>(null);
   return (
     <ReactFlow<StepNode>
@@ -248,6 +331,7 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
     >
       <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
       <Controls showInteractive={false} position="bottom-left" />
+      <Flowing items={items} arrows={arrows} lit={dragging ? NONE : lit} paths={paths} />
       <Words words={words} onPick={onEdgeClick} onOver={pointAt} />
       <FollowSteps ids={steps.map((s) => s.id).join(" ")} box={box} drawing={drawing} selected={selected} />
     </ReactFlow>

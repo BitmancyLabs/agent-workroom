@@ -90,7 +90,7 @@ class Cheapest {
 /** An arrow's way over the lanes: the port it leaves by, each of its corners, and the port it comes in by. */
 type Way = { from: Port; to: Port; turns: [number, number][] };
 type End = { id: string; from: string; to: string };
-/** A drawing as it stands, to begin the next one from while a box is dragged (`was`). */
+/** A drawing as it stands. */
 export type Drawing = { boxes: Record<string, Box>; ways: Map<string, Way>; ends: Map<string, ArrowIn>; arrows: Record<string, ArrowOut> };
 
 // The most points the grid may have. Boxes far apart leave out the lanes nobody needs between them, so this is only
@@ -107,24 +107,14 @@ function lanesOver(spans: [number, number][], around: number, outside: number, a
   return [...all].sort((a, b) => a - b);
 }
 
-const same = (a: Box | undefined, b: Box | undefined) => !!a && !!b && a.l === b.l && a.t === b.t && a.r === b.r && a.b === b.b;
-/** Whether a path runs through a box, or nearer to it than arrows should. */
-const runsBy = (w: Way, b: Box) => w.turns.some(([x, y], i) => {
-  const [p, q] = w.turns[i - 1] ?? [x, y];
-  return Math.min(p, x) * LANE < b.r + CLEAR && Math.max(p, x) * LANE > b.l - CLEAR && Math.min(q, y) * LANE < b.b + CLEAR && Math.max(q, y) * LANE > b.t - CLEAR;
-});
-
-/** The way of each arrow. From `was`, the arrows that a moved box has nothing to do with stay where they are. */
-function layArrows(boxes: Record<string, Box>, drawn: ArrowIn[], was?: Drawing): Map<string, Way> {
+/** The way of each arrow. From `was`, the arrows that are not in `again` keep the way they have. */
+function layArrows(boxes: Record<string, Box>, drawn: ArrowIn[], was?: Drawing, again?: Set<string>): Map<string, Way> {
   const laid = new Map<string, Way>();
   if (!drawn.length) return laid;
   const all = Object.values(boxes);
-  if (was) {
-    const moved = Object.keys(boxes).filter((id) => !same(boxes[id], was.boxes[id]));
-    for (const a of drawn) {
-      const w = was.ways.get(a.id), e = was.ends.get(a.id);
-      if (w && e?.from === a.from && e.to === a.to && !moved.some((id) => id === a.from || id === a.to || runsBy(w, boxes[id]))) laid.set(a.id, w);
-    }
+  if (was) for (const a of drawn) {
+    const w = was.ways.get(a.id);
+    if (w && !again?.has(a.id)) laid.set(a.id, w);
   }
   // Room around all the boxes for every arrow that may have to go around them.
   const outside = 3 + Math.min(drawn.length, 24);
@@ -279,7 +269,7 @@ function layArrows(boxes: Record<string, Box>, drawn: ArrowIn[], was?: Drawing):
 
 // Points of its own each time: `settle` moves them, and the way may be drawn again.
 const pointsOf = (w: Way): Pt[] => corners([{ ...w.from.at }, ...w.turns.map(([x, y]) => ({ x: x * LANE, y: y * LANE })), { ...w.to.at }]);
-const through = (pts: Pt[], b: Box) => lines(pts).some((l) => l.l < b.r - 2 && l.r > b.l + 2 && l.t < b.b - 2 && l.b > b.t + 2);
+export const through = (pts: Pt[], b: Box) => lines(pts).some((l) => l.l < b.r - 2 && l.r > b.l + 2 && l.t < b.b - 2 && l.b > b.t + 2);
 
 /** A path with only its ends and its corners. */
 function corners(pts: Pt[]): Pt[] {
@@ -342,6 +332,9 @@ function settle(paths: Record<string, Pt[]>, boxes: Record<string, Box>, arrows:
   return paths;
 }
 
+/** How long a path is, along its corners. */
+export const lengthOf = (pts: Pt[]) => pts.slice(1).reduce((s, p, i) => s + Math.abs(p.x - pts[i].x) + Math.abs(p.y - pts[i].y), 0);
+
 /** A path as SVG draws it, its corners rounded. */
 export function pathOf(pts: Pt[], round = 8): string {
   if (!pts.length) return "";
@@ -398,13 +391,13 @@ function roomFor(pts: Pt[], text: string, boxes: Box[]): boolean {
 }
 
 /** Where each arrow's word goes: on its own arrow, or right beside it, near where it leaves its step, at the first place
- *  that lies over no other word, no box and no other arrow; failing that, where it lies over the least. */
-export function placeWords(paths: Record<string, Pt[]>, arrows: { id: string; text: string }[], boxes: Box[]): Record<string, Pt> {
+ *  that lies over no other word, no box and no other arrow; failing that, where it lies over the least. The words in
+ *  `stay` have their place already. */
+export function placeWords(paths: Record<string, Pt[]>, arrows: { id: string; text: string }[], boxes: Box[], stay: Record<string, Pt> = {}): Record<string, Pt> {
   const others = Object.entries(paths).flatMap(([id, pts]) => lines(pts).map((box) => ({ id, box })));
-  const placed: Box[] = [];
-  const out: Record<string, Pt> = {};
-  const long = (pts: Pt[]) => pts.slice(1).reduce((s, p, i) => s + Math.abs(p.x - pts[i].x) + Math.abs(p.y - pts[i].y), 0);
-  const all = arrows.filter((a) => a.text && (paths[a.id]?.length ?? 0) > 1).map((a) => ({ ...a, pts: paths[a.id], long: long(paths[a.id]) })).sort((a, b) => a.long - b.long);
+  const placed: Box[] = arrows.flatMap((a) => (stay[a.id] ? [wordBox(stay[a.id], a.text)] : []));
+  const out: Record<string, Pt> = { ...stay };
+  const all = arrows.filter((a) => a.text && !stay[a.id] && (paths[a.id]?.length ?? 0) > 1).map((a) => ({ ...a, pts: paths[a.id], long: lengthOf(paths[a.id]) })).sort((a, b) => a.long - b.long);
   for (const a of all) {
     const want = Math.min(a.long / 2, 72 + a.text.length * 3.3);
     let best: { p: Pt; box: Box; cost: number } | null = null;
@@ -423,13 +416,22 @@ export function placeWords(paths: Record<string, Pt[]>, arrows: { id: string; te
   return out;
 }
 
-/** Every arrow's path and the place of its word. While a box is dragged, `was` is the drawing before this move: then only
- *  the arrows the moved box has to do with are laid again, and the others keep still. */
-export function drawArrows(boxes: Record<string, Box>, arrows: ArrowIn[], was?: Drawing): Drawing {
+/** Every arrow's path and the place of its word. */
+export function drawArrows(boxes: Record<string, Box>, arrows: ArrowIn[]): Drawing {
   const drawn = arrows.filter((a) => boxes[a.from] && boxes[a.to]);
-  const ways = layArrows(boxes, drawn, was);
+  const ways = layArrows(boxes, drawn);
   const paths = settle(Object.fromEntries(drawn.flatMap((a) => { const way = ways.get(a.id); return way ? [[a.id, pointsOf(way)]] : []; })), boxes, drawn);
   const words = placeWords(paths, drawn, Object.values(boxes));
   return { boxes, ways, ends: new Map(drawn.map((a) => [a.id, a])),
     arrows: Object.fromEntries(Object.entries(paths).map(([id, points]) => [id, { points, word: words[id] ?? points[0] }])) };
+}
+
+/** The same drawing with only the arrows in `again` laid once more, among the others as they are drawn now. */
+export function drawAgain(was: Drawing, again: Set<string>): Drawing {
+  const { boxes, ends } = was, drawn = [...ends.values()], theirs = drawn.filter((a) => again.has(a.id));
+  const ways = layArrows(boxes, drawn, was, again);
+  const paths = Object.fromEntries(Object.entries(was.arrows).map(([id, a]) => { const way = again.has(id) && ways.get(id); return [id, way ? pointsOf(way) : a.points]; }));
+  settle(paths, boxes, theirs);
+  const words = placeWords(paths, drawn, Object.values(boxes), Object.fromEntries(Object.entries(was.arrows).flatMap(([id, a]) => (again.has(id) ? [] : [[id, a.word]]))));
+  return { boxes, ways, ends, arrows: Object.fromEntries(Object.entries(was.arrows).map(([id, a]) => [id, again.has(id) ? { points: paths[id], word: words[id] ?? paths[id][0] } : a])) };
 }

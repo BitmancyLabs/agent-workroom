@@ -29,7 +29,7 @@ and its step, moving a task by hand, the board, and the running of a workflow: i
 carried out ([How a workflow runs](#how-a-workflow-runs)), and schedules, which make an item at a time
 ([Schedules](#schedules)). On the page, the Workflows view lists an organization's workflows and opens each as a
 graph whose boxes you place and as its text, with a panel per step for its name, kind, agent, outcomes and prompt
-file, and two switches for the actions that make its agent work (`start_agent` when an item comes in, `use_outcome`
+file, how many items each step has now, the items going along its arrows as they move on, and two switches for the actions that make its agent work (`start_agent` when an item comes in, `use_outcome`
 when its turn ends: an agent or a prompt given in the panel to a step with no `on` turns both on, and either can be
 turned off; any other list is changed in the text); the Board view shows a project's items in the columns of its
 workflow; an item's page shows its step, why it waits, and its outcomes; and the Schedules and webhooks view lists
@@ -969,7 +969,8 @@ work to merge. Its address keeps where the board is: `#board?project=N&workflow=
 ```
 
 Only the boxes have places. The way of each arrow is worked out from them every time the graph is drawn: around the
-boxes, on a line of its own, crossing another only where it must.
+boxes, on a line of its own, crossing another only where it must. While you drag a box its arrows stretch along with it;
+one glides to another way when it has to, and all find their best way once you let go.
 
 It is optional and safe to delete. Nothing but drawing reads it: a wrong layout file is said and the boxes are laid
 out by the page. A step it names that the workflow does not have is passed over.
@@ -981,6 +982,7 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `GET /api/orgs/ORG/workflows` | every workflow of the organization, the built-in one first: each with `ok`, or `problem` and `problems` (line, step, text), its `warnings`, and which one new tasks get |
 | `GET /api/orgs/ORG/workflows/ID` | one workflow: the parsed form, the raw `text`, its `sha`, the `layout`, and `edges`, a list of `{from, to, word, kind, back}` so that a graph needs no logic of its own |
 | `POST /api/orgs/ORG/workflows` | make one from `{"text": "..."}`; its id is the `id` in the text |
+| `GET /api/orgs/ORG/workflows/ID/items` | the items under way in it, in any project of the organization: `{id, project, title, step, working, moves}`, with the last moves of each, oldest first, as `{n, from, to, word}`. The 200 that came to their step last |
 | `POST /api/orgs/ORG/workflows/ID` | replace its text. With `"base_sha"`, refused when the file is not that version any more |
 | `POST /api/orgs/ORG/workflows/ID/layout` | `{"positions": {...}}` |
 | `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project names it |
