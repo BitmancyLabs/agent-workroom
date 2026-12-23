@@ -1034,7 +1034,7 @@ pub(super) fn check_value(s: &Setting, v: &str) -> Result<(), String> {
             )),
         Shape::Word(words) if !words.contains(&v) => Err(format!(
             "{key} is {}, not {v:?}",
-            crate::words::or_list(words)
+            basics::words::or_list(words)
         )),
         _ => Ok(()),
     }

@@ -1,6 +1,7 @@
 //! With a real database file, and a second connection that holds its write lock as another program would.
 
 use super::*;
+use crate::test_script::{name_in_source, sources};
 use rusqlite::Connection;
 use std::fs;
 use testdir::TestDir;
@@ -428,9 +429,7 @@ fn no_step_that_happened_is_written_with_the_way_in_that_may_lose_it() {
     // `rec` gives an error when the step is not in the record. A caller that throws that away, or only prints it, has a
     // step that happened: it is lost then, and belongs to `happened`.
     let mut wrong = Vec::new();
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let chat = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../chat-agent/src");
-    let mut folders = vec![src.clone(), chat.clone()];
+    let mut folders = sources();
     while let Some(folder) = folders.pop() {
         for f in fs::read_dir(folder).unwrap() {
             let path = f.unwrap().path();
@@ -438,10 +437,7 @@ fn no_step_that_happened_is_written_with_the_way_in_that_may_lose_it() {
                 folders.push(path);
                 continue;
             }
-            let name = path
-                .strip_prefix(&src)
-                .or_else(|_| path.strip_prefix(&chat));
-            let name = name.unwrap().display().to_string();
+            let name = name_in_source(&path);
             // `space.rs` says how much space it gave back to the disk: nothing anybody did.
             if name.contains("tests") || name == "engine/space.rs" {
                 continue;
