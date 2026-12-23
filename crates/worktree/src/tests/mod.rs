@@ -5,6 +5,7 @@ mod changes;
 mod clash;
 mod clone;
 mod commit;
+mod cut;
 mod history;
 mod in_name;
 mod left_out;

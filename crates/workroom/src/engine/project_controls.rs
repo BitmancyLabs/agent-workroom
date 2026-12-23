@@ -155,7 +155,7 @@ impl Engine {
             .unwrap_or_default();
         ids.iter()
             .filter_map(|r| r["id"].as_i64())
-            .filter(|&id| self.stop(id).is_ok())
+            .filter(|&id| self.stop_running(id).is_ok())
             .collect()
     }
 

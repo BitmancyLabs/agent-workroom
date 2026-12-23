@@ -241,6 +241,24 @@ pub const ACTIONS: &[Action] = &[
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
     a("task.merge", "finished into {into}"),
+    a(
+        "finish.line",
+        "finished it, and it waits in line to go in, {ahead} ahead of it",
+    ),
+    a("finish.line.first", "let the finished work go in first"),
+    a(
+        "finish.line.out",
+        "its finished work left the line: {why}",
+    ),
+    a(
+        "finish.line.left",
+        "sent the finished work back out of the line: {why}",
+    ),
+    a("finish.line.still", "the line of finished work stands still: {why}"),
+    a(
+        "finish.line.take_back",
+        "had what a cut finish left in the project taken back",
+    ),
     a("task.unkeep", "took the task's kept work back out of {path}"),
     a(
         "task.after_finish_start",

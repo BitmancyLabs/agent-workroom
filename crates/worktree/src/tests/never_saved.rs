@@ -293,6 +293,15 @@ fn a_finish_onto_a_base_that_was_moved_looks_at_the_tasks_own_change() {
     put(&dir, ".gitignore", "x.txt\n");
     commit_all(&dir, "moved", "test").unwrap().unwrap();
     put(&dir, "x.txt", MINE);
+    // What is staged there would go into the task's commit: a pick takes it along without a word. To ask makes nothing.
+    put(&dir, "own.txt", MINE);
+    git(&dir, &["add", "own.txt"]).unwrap();
+    let objects = git(&dir, &["count-objects"]).unwrap();
+    let why = takes_a_finish(&dir, "main", &was, &work, "finish again").unwrap_err();
+    assert!(why.words("the task", "main").contains("staged"));
+    assert_eq!(git(&dir, &["count-objects"]).unwrap(), objects);
+    merge(&dir, "main", &was, &work, "Finish").unwrap_err();
+    git(&dir, &["rm", "-q", "--cached", "own.txt"]).unwrap();
     takes_a_finish(&dir, "main", &was, &work, "finish again").unwrap();
     merge(&dir, "main", &was, &work, "Finish").unwrap();
     assert_eq!(read(&dir, "x.txt"), MINE);

@@ -31,6 +31,16 @@ use serde_json::{json, Map, Value};
 /// it is started with (`how`: a person's `message`, which is in `queued`; a `wake` by another agent's message, which is
 /// in `messages`; or any other `turn`, kept here), the account and whether it only reads, for what it waits for, and
 /// `now` when the person said to start it without waiting for room.
+/// `finish_line` holds each task whose finished work waits to go into its project (`engine::finish_line`), lowest `pos`
+/// first: its place (`state`: `waits`, `going`, `in`, `left`), the `run` of the line it belongs to, the commit the person
+/// read (`seen`), the versions they chose (`choices`), the last check that had ended then (`checked`), the project's
+/// commit just before the work goes in (`tip`), why the line stands `still` for it (of one that is `going`: what of its
+/// finish is still to be done, its work being in), whether it could not be read if it is in (`unread`), and `why` it left
+/// and what `kind` of reason that is.
+/// `finish_half` holds what a finish that was cut half way left staged in a project, until it is gone from there: whose
+/// it was (`task_id`, the commit `seen`, counted from `was`), the project's commit then (`tip`), and the `files` in which
+/// it cannot be told from an edit of the person's (empty while that was not looked at). It is the project's, whatever
+/// becomes of the task and its place in the line.
 /// `rooms` holds the team chats (`engine::rooms`): each one's name and organization, who is in line to answer
 /// (`queue`, task ids as JSON), who answers now and in which turn, and how many answers the person's last message
 /// may still set off. `room_members` holds each agent of a room with its quick chat and the last line it was shown;
@@ -138,6 +148,13 @@ CREATE TABLE IF NOT EXISTS turn_line (task_id INTEGER PRIMARY KEY, session_id IN
   now INTEGER NOT NULL DEFAULT 0, queued INTEGER NOT NULL DEFAULT 0, prompt TEXT NOT NULL, preface TEXT NOT NULL,
   request TEXT NOT NULL, by TEXT NOT NULL, principal TEXT NOT NULL, extra TEXT NOT NULL, again TEXT NOT NULL,
   chain INTEGER NOT NULL, hop INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS finish_line (task_id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, pos INTEGER NOT NULL,
+  since INTEGER NOT NULL, run INTEGER NOT NULL, state TEXT NOT NULL, seen TEXT NOT NULL,
+  choices TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL DEFAULT 0, tip TEXT NOT NULL DEFAULT '',
+  still TEXT NOT NULL DEFAULT '', unread INTEGER NOT NULL DEFAULT 0, why TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS finish_half (project_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, seen TEXT NOT NULL,
+  was TEXT NOT NULL, tip TEXT NOT NULL, files TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS agent_offers (agent TEXT NOT NULL, program TEXT NOT NULL, args TEXT NOT NULL,
   report TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (agent, program, args));
 CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, to_task INTEGER NOT NULL,

@@ -68,6 +68,7 @@ mod check_line;
 mod composer;
 mod copilot_login;
 mod examples;
+mod finish_line;
 mod gate;
 mod git_view;
 mod glance;
@@ -340,6 +341,15 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
             "DELETE FROM turn_line WHERE task_id = ?1",
             params![task_id],
         )?;
+    }
+    // Nor does a discarded one wait to go into the project; and one taken up again is not in it with what comes now.
+    let gone = match state {
+        TaskState::Merged => "",
+        TaskState::Discarded => "DELETE FROM finish_line WHERE task_id = ?1",
+        _ => "DELETE FROM finish_line WHERE task_id = ?1 AND state = 'in'",
+    };
+    if !gone.is_empty() {
+        db::exec(c, gone, params![task_id])?;
     }
     workflows::follow_builtin(c, task_id, state)
 }
@@ -818,6 +828,8 @@ struct TurnEnd {
 /// - `offers` may acquire `offered`, a leaf like those below, which is let go before anything is written.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
 /// - `seeding`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
+/// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
+///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
 ///   `backup_next`, `restarting`, `tidied`, and the marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
@@ -843,6 +855,8 @@ pub struct Engine {
     starting: starting::Gate,
     /// The places turns take on their account and on the machine while they start (`turn_line.rs`).
     room: Mutex<turn_line::Room>,
+    /// The order in which finished work goes into its project (`finish_line.rs`).
+    finish_line: finish_line::Line,
     /// The restart that was asked for and waits for running work to end; no turn starts meanwhile (`restart.rs`).
     restarting: Mutex<restart::Restarting>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
@@ -1032,6 +1046,7 @@ impl Engine {
             bringing: Mutex::new(HashMap::new()),
             starting: starting::Gate::default(),
             room: Mutex::default(),
+            finish_line: finish_line::Line::default(),
             restarting: Mutex::new(restart::Restarting::default()),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
@@ -1089,6 +1104,8 @@ impl Engine {
         // here, and each has it done once its own work is back (`recover.rs`).
         let cut_turns = engine.cut_turns();
         engine.drop_cut_copies();
+        // Before anything else can happen to a task whose work was going into its project.
+        engine.finish_after_restart();
         engine.drop_cut_making();
         // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
         engine.settle_programs(None);

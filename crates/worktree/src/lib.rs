@@ -345,6 +345,8 @@ mod clone;
 pub use clone::*;
 mod commit;
 pub use commit::*;
+mod cut;
+pub use cut::*;
 mod history;
 pub use history::*;
 mod in_name;

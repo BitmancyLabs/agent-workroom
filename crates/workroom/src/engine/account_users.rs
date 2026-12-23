@@ -175,7 +175,7 @@ impl Engine {
             .filter(|u| u.working)
             .filter_map(|u| {
                 u.item
-                    .filter(|t| self.stop(*t).is_ok())
+                    .filter(|t| self.stop_running(*t).is_ok())
                     .map(|_| u.words.clone())
             })
             .collect()

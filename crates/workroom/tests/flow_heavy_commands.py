@@ -190,7 +190,7 @@ def heavy_commands(base, others):
     check(w["words"] == "The command that writes files again waits for room: it is next" and answer["stopped"][0] == 409 and tip() == was
           and not waits(two), "a stop ends the wait of the command that writes files, and nothing changed", json.dumps([w, answer])[:900])
 
-    # From a terminal, Finish and Update say what they wait for. Another task's Finish goes in meanwhile, at once.
+    # From a terminal, Finish and Update say what they wait for. Another task's Finish stands behind it: one goes in at a time.
     def in_terminal(what):
         p = subprocess.Popen([WORKROOM, "task", what, str(two)], env={**h.env, "WORKROOM_PORT": h.url.rsplit(":", 1)[1]},
                              text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -202,8 +202,8 @@ def heavy_commands(base, others):
     began = time.time()
     beside = h.finish(other)
     took = time.time() - began
-    check(beside[0] == 200 and took < 5 and waits(two) and terminal.poll() is None and tip() != was,
-          "another task of the project is finished at once while a Finish waits for room", f"{took:.1f} s {beside}")
+    check(beside[0] == 200 and beside[1].get("in_line") and took < 5 and waits(two) and terminal.poll() is None and tip() == was,
+          "another task of the project is answered at once while a Finish waits for room, and stands behind it", f"{took:.1f} s {beside}")
     time.sleep(8)
     stop(long)
     out, err = terminal.communicate(timeout=60)
@@ -211,6 +211,9 @@ def heavy_commands(base, others):
     check(terminal.returncode == 0 and (repo / "out.txt").read_text() == "a1\nb1\n" and ran["ok"] and ran["duration_ms"] < 8000 and not waits(two),
           "it goes by itself when there is room, and its wait is not its time", json.dumps([out, err, ran])[:900])
     check(err == told, "`workroom task finish` says what it waits for", err)
+    h.wait(other, lambda v: v["task"]["state"] == "merged")
+    order = [s.split(":")[0] for s in git(repo, "log", "--first-parent", "--format=%s", "-2", "main").splitlines()]
+    check(order == [f"Merge task T{other}", f"Merge task T{two}"], "and the one behind it goes in after it, by itself", str(order))
     h.ok("POST", f"/api/projects/{m}/setup", {"command": ""})
     one, two = pair(3)
     h.finish(one)

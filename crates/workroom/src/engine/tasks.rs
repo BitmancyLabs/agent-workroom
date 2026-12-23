@@ -389,7 +389,17 @@ impl Engine {
         })
     }
 
+    /// The person's Stop. Finished work that waits to go into the project leaves its line, whether anything runs or not.
     pub fn stop(&self, task_id: i64) -> R<Value> {
+        let waited = self.finish_stopped(task_id);
+        match self.stop_running(task_id) {
+            Err(e) if waited && e.status == 409 => Ok(json!({"ok": true})),
+            stopped => stopped,
+        }
+    }
+
+    /// Stop what runs in the task now.
+    pub(super) fn stop_running(&self, task_id: i64) -> R<Value> {
         let mut running = self.running_session(task_id)?;
         if running.is_none() {
             // A turn whose files are still being copied is stopped too, and so is a command of the task's workflow.
@@ -460,6 +470,9 @@ impl Engine {
     /// `choices` is only for a plain folder Workroom keeps: for each file the person and the agent both changed, which
     /// version they keep (`mine`, `agent` or `both`); a keep that meets such a file without a choice is refused with
     /// the files listed in the answer's `api.both_changed`, and nothing changes.
+    ///
+    /// With other finished work ahead of it, or its check still running, the task takes its place in the project's line
+    /// (`finish_line.rs`) and the answer says so (`in_line`).
     pub fn merge(&self, task_id: i64, seen: Option<&str>, choices: Option<&Value>) -> R<Value> {
         self.not_for_a_chat(task_id, "finish")?;
         let Some(seen) = seen.filter(|s| !s.trim().is_empty()) else {
@@ -468,12 +481,7 @@ impl Engine {
                 "Not merged: the request must name `head`, the commit you looked at (GET /api/tasks/N/diff gives it).",
             ));
         };
-        let ran = std::cell::Cell::new(false);
-        let done = self.merge_seen(task_id, seen, choices, &ran);
-        if ran.get() {
-            self.after_making(task_id);
-        }
-        done
+        self.finish_or_wait(task_id, seen, choices)
     }
 
     /// The task at rest, with the commit the person looked at as its work: what a finish needs. Its row, and its
@@ -520,7 +528,7 @@ impl Engine {
     }
 
     /// [`Engine::merge`] of the commit `seen`. `ran` is set when the command that writes the project's made files ran.
-    fn merge_seen(
+    pub(super) fn merge_seen(
         &self,
         task_id: i64,
         seen: &str,
@@ -531,10 +539,8 @@ impl Engine {
         let one_at_a_time = self.starting.of(task_id);
         let (task, project) = self.ready_to_finish(task_id, seen)?;
         let head = seen.to_string();
-        let (branch, base) = (
-            task["branch"].as_str().unwrap_or(""),
-            project["base_branch"].as_str().unwrap_or(""),
-        );
+        let base = project["base_branch"].as_str().unwrap_or("");
+        // `versions::finished_task` reads the task's number back from it.
         let message = format!(
             "Merge task T{task_id}: {} (Workroom)",
             task["title"].as_str().unwrap_or("")
@@ -554,6 +560,8 @@ impl Engine {
         } else {
             BTreeMap::new()
         };
+        self.finish_from(task_id, folder, base)?;
+        self.finish_cut_here("before");
         // Files a command of the person's writes, which both sides changed: written again from the two together.
         let (_one_at_a_time, made) = self.made_at_finish(
             one_at_a_time,
@@ -580,21 +588,54 @@ impl Engine {
                 .map_err(|why| self.keep_refused(why, &task, &project, &head))
                 .map_err(with_why)?
         } else {
-            let sha = match made.merged {
+            match made.merged {
                 Some(sha) => sha,
                 None => self
                     .merge_repo(&task, &project, &head, &message)
                     .map_err(with_why)?,
-            };
+            }
+        };
+        self.finish_cut_here("committed");
+        self.went_in(&task, &project, &head, &sha, &choices, None)
+    }
+
+    /// What follows once the project holds a task's work, as the commit `sha`: the task is finished, and the project's
+    /// command after Finish starts. `again`: a stop of Workroom or a fault cut this, for a task finished at that time, so
+    /// what was done of it already is not done twice.
+    ///
+    /// An error never means that the work is not in. The line brings what is left to its end (`finish_landed`); the
+    /// command after Finish starts when all before it is done. A record that cannot be written holds nothing up: the
+    /// entry waits beside it (`recorder.rs`), and there is one, however often this runs.
+    pub(super) fn went_in(
+        &self,
+        task: &Value,
+        project: &Value,
+        head: &str,
+        sha: &str,
+        choices: &BTreeMap<String, worktree::Choice>,
+        again: Option<i64>,
+    ) -> R<Value> {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let (branch, base) = (
+            task["branch"].as_str().unwrap_or(""),
+            project["base_branch"].as_str().unwrap_or(""),
+        );
+        let folder = Path::new(project["path"].as_str().unwrap_or(""));
+        let plain = kept::is_kept(project);
+        if !plain {
             // The base holds the task as one commit; its turns stay readable in Workroom, never on a branch.
             let name = format!("T{task_id}-{}", &head[..head.len().min(12)]);
-            if let Err(e) = worktree::keep_finished(folder, &name, &head) {
-                self.emit(task_id, 0, "note", json!({"text": format!(
-                    "The task's own commits could not be kept apart from {base}, so its branch stays: {e}"
-                )}));
+            match worktree::keep_finished(folder, &name, head) {
+                Err(e) if again.is_none() => {
+                    self.emit(task_id, 0, "note", json!({"text": format!(
+                        "The task's own commits could not be kept apart from {base}, so its branch stays: {e}"
+                    )}));
+                }
+                _ => {}
             }
-            sha
-        };
+        }
+        // Before the first write that can fail: only this call knows the choices.
+        self.say_kept_at_finish(task, project, head, sha, choices);
         self.db(|c| {
             db::exec(
                 c,
@@ -603,21 +644,27 @@ impl Engine {
             )
         })?;
         self.drop_task_lives(task_id);
-        self.say_kept_at_finish(&task, &project, &head, &sha, &choices);
         // Its check copy's build output seeds the first check of the project's next tasks.
         self.keep_as_seed(task_id);
-        let tidied = self.tidy_merged(
-            &task,
-            Path::new(project["path"].as_str().unwrap_or("")),
-            base,
-        );
-        self.happened(
-            "person",
-            "task.merge",
-            &subject(task_id),
-            json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
-                "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed}),
-        );
+        let mut tidied = self.tidy_merged(task, folder, base);
+        if again.is_some() {
+            // Removed by the time before, it is removed.
+            let worktree = task["worktree"].as_str().unwrap_or("");
+            tidied.worktree_removed |= !worktree.is_empty() && !Path::new(worktree).exists();
+            tidied.branch_removed |=
+                !branch.is_empty() && worktree::head_of(folder, branch).is_err();
+        }
+        self.finish_cut_here("tidied");
+        if again.is_none() || !self.merge_is_recorded(task_id, sha)? {
+            self.happened(
+                "person",
+                "task.merge",
+                &subject(task_id),
+                json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
+                    "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed}),
+            );
+        }
+        self.finish_cut_here("recorded");
         // Workroom's own source with no command for after Finish: the person is told how to run the new version.
         let after = project["after_finish"]
             .as_str()
@@ -627,26 +674,43 @@ impl Engine {
         let own_source = if after.is_empty() {
             std::env::current_exe()
                 .ok()
-                .and_then(|exe| {
-                    own_source_words(&exe, Path::new(project["path"].as_str().unwrap_or("")))
-                })
+                .and_then(|exe| own_source_words(&exe, folder))
                 .unwrap_or_default()
         } else {
             String::new()
         };
-        self.emit(
-            task_id,
-            0,
-            "note",
-            json!({"text": if plain {
-                "The task's work is in your folder now.".to_string()
-            } else {
-                format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
-            }}),
-        );
-        self.set_task(task_id, TaskState::Merged, "merged");
-        self.after_finish_start(&task, &project, &sha);
+        if task["state"] != TaskState::Merged {
+            // Written for certain first: a task that is not marked would look as if its work were still to go in.
+            self.db(|c| task_state(c, task_id, TaskState::Merged, "merged"))?;
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": if plain {
+                    "The task's work is in your folder now.".to_string()
+                } else {
+                    format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
+                }}),
+            );
+            self.set_task(task_id, TaskState::Merged, "merged");
+        }
+        self.finish_cut_here("merged");
+        if !again.is_some_and(|since| self.after_finish_began(task_id, since)) {
+            self.after_finish_start(task, project, sha);
+        }
         Ok(json!({"ok": true, "merge_commit": sha}))
+    }
+
+    /// Whether the entry for the finish that made the commit `sha` is written, or waits beside the record to be. An
+    /// error: it cannot be told now, so no second one is written.
+    fn merge_is_recorded(&self, task_id: i64, sha: &str) -> R<bool> {
+        // First what waits: a step leaves there only once it is in the record, so one that is on its way is seen.
+        if self.recorder.waits("task.merge", "merge_commit", sha) {
+            return Ok(true);
+        }
+        let there = self.record_entries(Some(task_id), Some("task.merge"), usize::MAX)?;
+        let mut entries = there["entries"].as_array().into_iter().flatten();
+        Ok(entries.any(|e| e["detail"]["merge_commit"] == sha))
     }
 
     /// Merge a task's commit into the base branch of a repository of the person's own.
@@ -670,7 +734,16 @@ impl Engine {
     /// while such a merge is not concluded (the turn failed, or left a file with both sides marked), the author is
     /// asked again.
     pub fn update(self: &Arc<Self>, task_id: i64) -> R<Value> {
-        self.update_by(task_id, "person")
+        let updated = self.update_by(task_id, "person")?;
+        // What it was sent back out of the line of finished work for is seen to now.
+        self.finish_updated(task_id);
+        Ok(updated)
+    }
+
+    /// Whose turn combines a task's work with newer work where the two clash: its author's. This is the one place
+    /// that decides it, for an update and for whatever else asks for it.
+    pub(super) fn who_combines(&self, task_id: i64) -> R<Value> {
+        self.author_session(task_id)
     }
 
     /// [`Engine::update`], asked for by `by`: the person, or the task's agent (`bring_in_newest`).
@@ -933,7 +1006,7 @@ impl Engine {
         let only_unmade = ask_instead.is_some();
         let text = ask_instead.unwrap_or(text);
         let started = self
-            .author_session(task_id)
+            .who_combines(task_id)
             .and_then(|s| self.begin_turn(s["id"].as_i64().unwrap_or(0), &text, "workroom"));
         // Said once it is known whether the agent has begun.
         let (why, does, to_do) = if only_unmade {
@@ -1154,6 +1227,7 @@ impl Engine {
             return Err(no(409, "a turn is running in this task; stop it first"));
         }
         self.not_while_flowing(task_id)?;
+        self.finish_not_owed(task_id)?;
         self.drop_task_lives(task_id);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let (branch, worktree) = (

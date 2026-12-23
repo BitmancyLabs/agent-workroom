@@ -731,6 +731,8 @@ impl Engine {
 
     /// Start what has room now, oldest first, in a thread of its own.
     pub(super) fn line_soon(&self) {
+        // The other line, of finished work, is looked at at the same moments.
+        self.finish_soon();
         if self.starts_no_turns() {
             return;
         }
