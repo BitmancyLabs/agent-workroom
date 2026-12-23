@@ -185,6 +185,8 @@ function FinishCard({ t, st, at, open }: { t: Task; st: any; at: At; open: Open 
 function AskCard({ t, p, at, open }: { t: Task; p: any; at: At; open: Open }) {
   const [busy, ans] = useAnswer(p.id);
   const [icon, kind, what] = askWhat(p);
+  // Offered here only when it lets the whole line through from now on; the task's page has the rest.
+  const always: string[] = p.still_asks?.length ? [] : p.prefixes ?? [];
   const card = { ...at, "data-perm": p.id, tone: "amber" as const, icon, kind };
   const more = t.pending > 1 ? <div className="text-xs text-muted-foreground">{`and ${t.pending - 1} more`}</div> : null;
   if (p.tool === "AskUserQuestion") return <WaitCard {...card} actions={open("Answer", true)}>{what}{more}</WaitCard>;
@@ -193,11 +195,12 @@ function AskCard({ t, p, at, open }: { t: Task; p: any; at: At; open: Open }) {
   return (
     <WaitCard {...card} actions={<>
       <CardButton main className="need-allow" disabled={busy} onClick={() => ans({ decision: "allow" })}>Allow</CardButton>
-      {COMMAND_TOOLS.includes(p.tool) && !p.prefix ? null
-        : <CardButton className="need-always" disabled={busy} title={p.prefix ? `Allow commands that start with "${p.prefix}" for the rest of this task` : `Allow ${p.tool} for the rest of this task`}
-          onClick={() => ans({ decision: "allow_always", ...(p.prefix ? { prefix: p.prefix } : {}) })}>{p.prefix ? `Always "${p.prefix}" here` : "Always in this task"}</CardButton>}
+      {COMMAND_TOOLS.includes(p.tool) && !always.length ? null
+        : <CardButton className="need-always" disabled={busy} title={always.length ? `Allow commands that start with ${always.map((w) => `"${w}"`).join(" or ")} for the rest of this task` : `Allow ${p.tool} for the rest of this task`}
+          onClick={() => ans({ decision: "allow_always", ...(always.length > 1 ? { prefixes: always } : always.length ? { prefix: always[0] } : {}) })}>{always.length > 1 ? "Always allow these" : always.length ? `Always "${always[0]}" here` : "Always in this task"}</CardButton>}
       {open("Deny…")}
-    </>}><AskNew p={p} />{what}<AskWrites p={p} busy={busy} ans={ans} />{more}</WaitCard>
+    </>}><AskNew p={p} />{what}<AskWrites p={p} busy={busy} ans={ans} />
+      {always.length > 1 ? <div className="need-words text-xs text-muted-foreground wrap-anywhere">{`“Always allow these” lets every command go ahead in this task that starts with ${always.map((w) => `“${w}”`).join(" or ")}.`}</div> : null}{more}</WaitCard>
   );
 }
 const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}</div>;

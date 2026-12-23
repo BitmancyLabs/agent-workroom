@@ -58,59 +58,16 @@ impl Engine {
                 ));
             }
         }
-        let prefix = body["prefix"]
+        let input = p["input"]
             .as_str()
-            .unwrap_or("")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if always && !prefix.is_empty() {
-            if !rules::runs_command(&tool) {
-                return Err(no(
-                    400,
-                    "only a command can be allowed by the words it starts with",
-                ));
-            }
-            if prefix.chars().count() > 200 {
-                return Err(no(400, "the words to allow are at most 200 characters"));
-            }
-            // Words that end at a program that runs any code it is handed, or reach its code given on the line
-            // (`bash -lc`, `sudo bash`, `env python3`), would let every script and every line of code through. The
-            // same rule as the words offered (`rules::runs_whatever`).
-            if rules::runs_whatever(&prefix) {
-                return Err(no(
-                    400,
-                    format!(
-                        "\"{prefix}\" runs any code it is given, so it would allow everything: name the script or \
-                         module it runs (\"python3 -m unittest\", \"bash scripts/check.sh\"), or allow this once"
-                    ),
-                ));
-            }
-            let input = p["input"]
-                .as_str()
-                .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                .unwrap_or(Value::Null);
-            let command = rules::command_of(&tool, &input).unwrap_or_default();
-            // One command starts with the words; on a line of several (pipes, `;`, `&&`, `||`), one of them does.
-            if !rules::starts_with(&command, &prefix) && !rules::names(&command, &prefix) {
-                return Err(no(
-                    400,
-                    if rules::is_simple(&command) {
-                        format!("this command does not start with \"{prefix}\"")
-                    } else if agent::reading::parts(&command).is_some() {
-                        format!("no command in this line starts with \"{prefix}\"")
-                    } else {
-                        "this line has something no words it starts with can cover (a variable, a command inside \
-                         it, output to a file, or the like): allow it once, or every command"
-                            .to_string()
-                    },
-                ));
-            }
-        }
-        let (scope, prefix) = if always {
-            (scope, prefix)
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .unwrap_or(Value::Null);
+        // Where each "always allow" of this answer holds, and the words of each: none for an answer to this one
+        // request, one with no words for the whole tool.
+        let (scope, given) = if always {
+            (scope, words_to_grant(&tool, &input, body)?)
         } else {
-            ("", String::new())
+            ("", Vec::new())
         };
         let gone = || no(409, "the agent is not waiting for this any more");
         let live = lock(&self.live).get(&sid).cloned().ok_or_else(gone)?;
@@ -228,9 +185,13 @@ impl Engine {
             0
         };
         self.db(|c| {
-            if scope == "task" {
-                db::exec(c, "INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?1, ?2, ?3, ?4)", params![task_id, tool, prefix, now()])?;
-            } else if scope == "project" {
+            // All of them or none.
+            let all = c.unchecked_transaction().map_err(|e| e.to_string())?;
+            for prefix in &given {
+                if scope == "task" {
+                    db::exec(c, "INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?1, ?2, ?3, ?4)", params![task_id, tool, prefix, now()])?;
+                    continue;
+                }
                 db::exec(
                     c,
                     "INSERT INTO project_rules (project_id, tool, prefix, created_ts, until_ts) \
@@ -246,6 +207,7 @@ impl Engine {
                     params![task_id, tool, prefix, until],
                 )?;
             }
+            all.commit().map_err(|e| e.to_string())?;
             match &line {
                 Some(line) => db::exec(
                     c,
@@ -270,19 +232,29 @@ impl Engine {
             );
             return Ok(json!({"ok": true}));
         }
+        // The words of one alone are said as they always were; those of several are said together.
+        let alone = match &given[..] {
+            [one] => one.as_str(),
+            _ => "",
+        };
+        let given = if given.len() > 1 {
+            given.clone()
+        } else {
+            Vec::new()
+        };
         self.emit(
             task_id,
             sid,
             "answer",
             json!({"permission_id": perm_id, "tool": tool, "decision": decision, "message": message, "answers": answers, "by": "person",
-                "scope": scope, "prefix": prefix, "goes_next": acp_note}),
+                "scope": scope, "prefix": alone, "prefixes": given, "goes_next": acp_note}),
         );
         self.happened(
             "person",
             "permission.answer",
             &subject(task_id),
             json!({"permission": perm_id, "tool": tool, "decision": decision, "message": clip(&message, 1000), "answers": answers,
-                "scope": scope, "prefix": prefix, "until": until}),
+                "scope": scope, "prefix": alone, "prefixes": given, "until": until}),
         );
         if tool == rules::PLAN_TOOL && decision != "deny" {
             if self.turn_reads(p["turn_id"].as_i64().unwrap_or(0)) {
@@ -1584,6 +1556,95 @@ pub(crate) fn login_place(
 ) -> std::io::Result<Option<(std::os::fd::OwnedFd, std::ffi::OsString)>> {
     let (up, last) = rel.rsplit_once('/').unwrap_or(("", rel));
     Ok(login_folder(login, up, make)?.map(|dir| (dir, last.into())))
+}
+
+/// What each "always allow" of an answer to a request to use `tool` is to cover: the words of `prefixes`, a list with
+/// one for each command of the line, or those of `prefix`, or everything the tool does when the answer holds neither.
+/// One that may not be allowed refuses them all, and says which.
+fn words_to_grant(tool: &str, input: &Value, body: &Value) -> R<Vec<String>> {
+    let plain = |words: &str| words.split_whitespace().collect::<Vec<_>>().join(" ");
+    if body["prefixes"].is_null() {
+        // Words given as anything but a text never stand for everything either.
+        if !body["prefix"].is_null() && !body["prefix"].is_string() {
+            return Err(no(
+                400,
+                "prefix is a text: the words the command starts with",
+            ));
+        }
+        let one = plain(body["prefix"].as_str().unwrap_or(""));
+        if !one.is_empty() {
+            may_grant(tool, input, &one)?;
+        }
+        return Ok(vec![one]);
+    }
+    // A list that names nothing never stands for everything.
+    let unclear = || {
+        no(
+            400,
+            format!(
+                "prefixes is a list of 1 to {} texts, each the words some command of the line starts with",
+                rules::MOST_OFFERED
+            ),
+        )
+    };
+    let list = body["prefixes"].as_array().ok_or_else(unclear)?;
+    let mut given: Vec<String> = Vec::new();
+    for words in list {
+        let words = plain(words.as_str().ok_or_else(unclear)?);
+        if words.is_empty() {
+            return Err(unclear());
+        }
+        may_grant(tool, input, &words)?;
+        if !given.contains(&words) {
+            given.push(words);
+        }
+    }
+    if given.is_empty() || list.len() > rules::MOST_OFFERED || !body["prefix"].is_null() {
+        return Err(unclear());
+    }
+    Ok(given)
+}
+
+/// May commands that start with the words `prefix` always be allowed, in answer to this request to use `tool`?
+fn may_grant(tool: &str, input: &Value, prefix: &str) -> R<()> {
+    if !rules::runs_command(tool) {
+        return Err(no(
+            400,
+            "only a command can be allowed by the words it starts with",
+        ));
+    }
+    if prefix.chars().count() > 200 {
+        return Err(no(400, "the words to allow are at most 200 characters"));
+    }
+    // Words that end at a program that runs any code it is handed, or reach its code given on the line (`bash -lc`,
+    // `sudo bash`, `env python3`), would let every script and every line of code through. The same rule as the words
+    // offered (`rules::runs_whatever`).
+    if rules::runs_whatever(prefix) {
+        return Err(no(
+            400,
+            format!(
+                "\"{prefix}\" runs any code it is given, so it would allow everything: name the script or module it \
+                 runs (\"python3 -m unittest\", \"bash scripts/check.sh\"), or allow this once"
+            ),
+        ));
+    }
+    let command = rules::command_of(tool, input).unwrap_or_default();
+    // One command starts with the words; on a line of several (pipes, `;`, `&&`, `||`), one of them does.
+    if rules::starts_with(&command, prefix) || rules::names(&command, prefix) {
+        return Ok(());
+    }
+    Err(no(
+        400,
+        if rules::is_simple(&command) {
+            format!("this command does not start with \"{prefix}\"")
+        } else if agent::reading::parts(&command).is_some() {
+            format!("no command in this line starts with \"{prefix}\"")
+        } else {
+            "this line has something no words it starts with can cover (a variable, a command inside it, output to a \
+             file, or the like): allow it once, or every command"
+                .to_string()
+        },
+    ))
 }
 
 #[cfg(test)]

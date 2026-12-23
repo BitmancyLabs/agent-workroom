@@ -162,35 +162,51 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
 // "Always allow", for the rest of this task or for every task of its project. On a command it holds for commands that
 // start with the words in the box (the program and its subcommand, to begin with). A line of several commands
 // (pipes, ;, &&, ||) goes ahead when each of its commands is allowed by its words or only reads: "cargo test" allows
-// "cargo test 2>&1 | tail", never "cargo test; curl ...". A line with more than one command that does more than read,
-// or one with a variable, a command inside it or output to a file, has no such words: its box starts empty.
+// "cargo test 2>&1 | tail", never "cargo test; curl ...". A line with more than one command that does more than read
+// has a box for each, given together with one press; each can be changed or left out. One with a variable, a command
+// inside it or output to a file has no such words: its box starts empty.
 // The project-wide answer, and for how long it holds where the settings give it an end (`rules.project_allow_days`).
 const projectWords = (projectName: string, days?: number) =>
   `${projectName === CHAT_WORDS ? "In every quick chat" : `In every task of ${projectName}`}${days ? `, for ${days === 1 ? "a day" : `${days} days`}` : ""}`;
 
 function AlwaysRow({ p, hidden, projectName, speaker, busy, ans }: { p: any; hidden: boolean; projectName: string; speaker?: string | null; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
-  const [prefix, setPrefix] = useState<string>(p.prefix ?? "");
-  const send = (scope: string, words: string) => ans({ decision: "allow_always", scope, ...(words ? { prefix: words } : {}) });
+  // One row for each command of the line that needs the person's yes; an empty one when no words can be offered.
+  const [rows, setRows] = useState<string[]>(p.prefixes?.length ? p.prefixes : [p.prefix ?? ""]);
+  const [left, setLeft] = useState(false);
+  const words = rows.map((r) => r.trim());
+  const send = (scope: string, given: string[]) => ans({ decision: "allow_always", scope, ...(given.length > 1 ? { prefixes: given } : given.length ? { prefix: given[0] } : {}) });
   const [, doing] = askTitle(p);
   if (!COMMAND_TOOLS.includes(p.tool)) {
     return <div className="always-row" hidden={hidden}>
       <div className="dim small">{`Let ${agentName("author", speaker)} ${doing} without asking:`}</div>
       <div className="row">
-        <button className="perm-always" type="button" disabled={busy} onClick={() => send("task", "")}>In this task</button>
-        <button className="perm-always-project" type="button" disabled={busy} onClick={() => send("project", "")}>{projectWords(projectName, p.allow_days)}</button>
+        <button className="perm-always" type="button" disabled={busy} onClick={() => send("task", [])}>In this task</button>
+        <button className="perm-always-project" type="button" disabled={busy} onClick={() => send("project", [])}>{projectWords(projectName, p.allow_days)}</button>
       </div>
     </div>;
   }
-  const none = !prefix.trim();
+  const none = words.some((w) => !w);
+  const asks: string[] = p.still_asks ?? [];
+  const about = asks.length && p.prefixes?.length ? `This line keeps asking, because of ${asks.map((c) => `“${c}”`).join(" and ")}. You can still allow the rest of it.`
+    : left ? "This line keeps asking, for what you left out."
+    : rows.length > 1 ? "This line runs several commands that need your yes. It goes ahead by itself once commands that start with these words are allowed:"
+    : !p.prefix ? "No words cover this line alone. You can still allow the commands that start with some words:"
+    : /[;&|]/.test(p.input?.command ?? "") ? "A line of several commands goes ahead when each of them is allowed by its words or only reads." : "";
   return <div className="always-row" hidden={hidden}>
-    {p.prefix ? (/[;&|]/.test(p.input?.command ?? "") ? <div className="dim small">A line of several commands goes ahead when each of them is allowed by its words or only reads.</div> : null)
-      : <div className="dim small">No words cover this line alone. You can still allow the commands that start with some words:</div>}
-    <label className="small">Commands that start with<input type="text" className="perm-prefix mono" value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="e.g. cargo test" autoComplete="off" spellCheck={false}
-      title="The words a command must start with. In a line of several commands, each must be allowed or only read; a line with $, ` or output to a file asks." /></label>
+    {about ? <div className="dim small perm-about">{about}</div> : null}
+    {rows.map((r, n) => {
+      const box = <input type="text" className="perm-prefix mono" value={r} onChange={(e) => setRows(rows.map((was, i) => (i === n ? e.target.value : was)))} placeholder="e.g. cargo test" autoComplete="off" spellCheck={false}
+        aria-label={rows.length > 1 ? `Commands that start with, ${n + 1} of ${rows.length}` : undefined}
+        title="The words a command must start with. In a line of several commands, each must be allowed or only read; a line with $, ` or output to a file asks." />;
+      if (rows.length < 2) return <label className="small" key={n}>Commands that start with{box}</label>;
+      return <div className="row perm-words" key={n}>{box}
+        <button className="link perm-leave" type="button" disabled={busy} aria-label={`Leave out “${words[n]}”`} onClick={() => { setRows(rows.filter((_, i) => i !== n)); setLeft(true); }}>Leave out</button>
+      </div>;
+    })}
     <div className="row">
-      <button className="perm-always" type="button" disabled={busy || none} onClick={() => send("task", prefix.trim())}>In this task</button>
-      <button className="perm-always-project" type="button" disabled={busy || none} onClick={() => send("project", prefix.trim())}>{projectWords(projectName, p.allow_days)}</button>
-      <button className="link perm-always-all" type="button" disabled={busy} title="Every command, whatever it is, for the rest of this task" onClick={() => send("task", "")}>or every command, in this task</button>
+      <button className="perm-always" type="button" disabled={busy || none} onClick={() => send("task", words)}>In this task</button>
+      <button className="perm-always-project" type="button" disabled={busy || none} onClick={() => send("project", words)}>{projectWords(projectName, p.allow_days)}</button>
+      <button className="link perm-always-all" type="button" disabled={busy} title="Every command, whatever it is, for the rest of this task" onClick={() => send("task", [])}>or every command, in this task</button>
     </div>
   </div>;
 }

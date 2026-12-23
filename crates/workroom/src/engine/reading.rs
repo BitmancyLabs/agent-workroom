@@ -313,11 +313,8 @@ impl Engine {
                 let allowed = allowed_of
                     .entry(task_id)
                     .or_insert_with(|| self.allowed_now(task_id));
-                w["prefix"] = json!(offered_prefix(
-                    w["tool"].as_str().unwrap_or(""),
-                    &input,
-                    allowed
-                ));
+                let tool = w["tool"].as_str().unwrap_or("").to_string();
+                say_offer(&mut w, &tool, &input, allowed);
                 w["allow_days"] = json!(allow_days);
                 if let Some(o) = w.as_object_mut() {
                     o.remove("input");
@@ -590,11 +587,8 @@ impl Engine {
                 .as_str()
                 .and_then(|s| serde_json::from_str(s).ok())
                 .unwrap_or(Value::Null);
-            p["prefix"] = json!(offered_prefix(
-                p["tool"].as_str().unwrap_or(""),
-                &input,
-                &allowed
-            ));
+            let tool = p["tool"].as_str().unwrap_or("").to_string();
+            say_offer(p, &tool, &input, &allowed);
             p["input"] = input;
             p["service"] = self.service_asked(p["tool"].as_str().unwrap_or(""));
             // How many days "always allow" for the project holds (`rules.project_allow_days`), 0 for until taken back.
