@@ -187,6 +187,10 @@ impl Engine {
             (task["waits"], task["line"]) = (waits, line);
             return Ok(word);
         }
+        // Its agent combined it for the line, which has not looked at it yet, or its check runs.
+        if self.finish_combining(task_id) {
+            return Ok("line_to_finish");
+        }
         if !flow.waiting_for_person().is_empty() {
             return Ok("decide");
         }
@@ -199,6 +203,10 @@ impl Engine {
         // The agent asked to read a folder and ended its turn: it goes on when it is answered.
         if self.waits(task_id, "shares", "asked")? {
             return Ok("asks");
+        }
+        // Its last turn was to combine it, and failed at that: why it did not go in says both.
+        if self.finish_not_combined_yet(task_id) {
+            return Ok("sent_back");
         }
         match self.last_author_turn(task_id)?["state"].as_str() {
             Some("failed") => return Ok("failed"),

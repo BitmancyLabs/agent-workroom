@@ -913,7 +913,7 @@ impl Engine {
         }
     }
 
-    fn facts(&self) -> crate::consent::Facts {
+    pub(crate) fn facts(&self) -> crate::consent::Facts {
         crate::consent::Facts::of_agents(&self.agents(), &self.home)
     }
 

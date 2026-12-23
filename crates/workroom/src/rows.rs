@@ -110,6 +110,7 @@ row_struct! {
         after_finish_waits: String,
         after_group: String,
         after_group_wait: String,
+        after_combine: String,
         task_setup: String,
         made_files: String,
         made_command: String,

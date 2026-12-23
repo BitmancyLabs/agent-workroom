@@ -136,6 +136,8 @@ impl Engine {
         if matches!(self.running_session(task_id), Ok(Some(_)))
             || self.in_line(task_id)
             || self.turn_held(task_id)
+            // The line of finished work looks at what its agent combined, and says how that went.
+            || self.finish_combining(task_id)
         {
             return;
         }

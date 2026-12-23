@@ -12,7 +12,7 @@ import { go, place } from "../lib/route";
 import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishLabel, finishPlace, finishWaits, finishWords, flowOf, local, notStarted, restWords, stageOf, turnCut, waitsOnYou } from "../lib/words";
+import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, local, notStarted, restWords, stageOf, turnCut, waitsOnYou } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
@@ -140,7 +140,7 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
   const place = finishPlace(t);
   if (place && (finishWaits(t) || finishBack(t))) {
     return (
-      <WaitCard {...at} data-finish-line={place.state} tone="amber" icon={Hand} kind={place.state === "left" ? "Did not go in" : "Finished work waits"} actions={open("Open", true)}>
+      <WaitCard {...at} data-finish-line={place.state} tone="amber" icon={Hand} kind={finishCombined(t) ? "Combined, ready for you" : place.state === "left" ? "Did not go in" : "Finished work waits"} actions={open("Open", true)}>
         <What>{`${place.state === "left" ? place.words : place.why}.`}</What>
       </WaitCard>
     );

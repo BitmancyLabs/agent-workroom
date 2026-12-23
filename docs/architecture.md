@@ -427,12 +427,19 @@ copy of your files. What it wrote comes back through one checked path, and you r
    Finished work goes into a project one task at a time (`engine/finish_line.rs`, table `finish_line`). With nothing
    ahead a Finish goes in at once. Else the task takes a place, kept in the database, and goes in by itself: the line
    is looked along when something about it changes, at the end of every turn and with the clock's look. It goes in only
-   as the commit the person read. A changed commit, a check that fails or is not known to have passed, a clash or a
-   versions choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs
-   is passed meanwhile. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
+   as the commit the person read. A changed commit, a check that fails or is not known to have passed, or a versions
+   choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs is passed
+   meanwhile. One that clashes goes to its agent, as with the person's own Update, and is passed too
+   (`engine/finish_combine.rs`, state `combines`). What comes of it is new work nobody has read: it is shown to the
+   person, who finishes it, and it keeps its place for that. Where the person said so for the project
+   (`projects.after_combine`), it goes in by itself once its check has passed; never in a project with a command after
+   Finish, which runs outside the sandbox and so only on work somebody read. That is asked again right before it goes in,
+   and holds for what combining and the repair of its own check made, nothing else: another turn's work in it, or a
+   question of its agent's, and it is shown (`may_go_unseen`). Its agent is asked twice at most. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
    one with an edit of the person's own in the way. This line is not the one of turns that wait for room
    (`engine/turn_line.rs`). Only the page's requests and `workroom task finish` put work in it or move it (`POST
-   /api/tasks/N/finish-line/first|out|take-back|go-on|run-again`): no agent tool and no workflow action does, which a test in
+   /api/tasks/N/finish-line/first|out|take-back|go-on|run-again`), and only the page's request sets what becomes of combined work (`POST
+   /api/projects/N/after-combine`): no agent tool and no workflow action does, which a test in
    `engine/finish_line_tests.rs` holds. While something stands in the way, a look only asks whether it still does.
    After a restart, and after any error of a finish, the commit in the project is the proof of what went in: it is
    looked for among the commits made since the place kept just before, so nothing goes in twice and what follows a
@@ -461,9 +468,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    out another task's work: it goes in when the command has ended well, also when Workroom was stopped meanwhile. When
    it did not end well, or that is not known, the line stands still and offers Run it again and Go on anyway; the person
    can go on without waiting while it runs, too, or switch the waiting off for the project
-   (`projects.after_finish_waits`; off for a command that was set before there was this choice). A second command (`projects.after_group`) runs once for all that were finished
-   together: when nobody waits in the line any more, or when the first of them has waited as long as the person set
-   (`after_group_wait`, 20 minutes). It gets `WORKROOM_TASKS` (numbers with blanks between) and `WORKROOM_TITLES` (one a
+   (`projects.after_finish_waits`; off for a command that was set before there was this choice). A second command
+   (`projects.after_group`) runs once for all that were finished together: when nobody waits in the line any more, or
+   when the first of them has waited as long as the person set (`after_group_wait`, 20 minutes). It gets `WORKROOM_TASKS` (numbers with blanks between) and `WORKROOM_TITLES` (one a
    line) in place of the task and its branch, holds the line in the same way, and each of its tasks says how it ended.
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
    events a task's conversation is read from stay. The conversation an ACP agent sends again while it is loaded is

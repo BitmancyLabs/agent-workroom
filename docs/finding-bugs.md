@@ -57,6 +57,7 @@ The person actions covered so far, and their tests:
 | Pick a model from the reply box for a local account | `crates/workroom/tests/pages-local-models.mjs` |
 | Hand a past task on with @ | `crates/workroom/tests/pages-past-task.mjs` |
 | Finish a task when newer work changed the same file: let the agent combine the two, then finish | `crates/workroom/tests/pages-base.mjs` |
+| Finish several at once, two of them on the same file: the agent combines them by itself, and you look at the result | `crates/workroom/tests/pages-finish-combine.mjs` |
 | Finish a task when another task changed the same Word document: choose which version to keep, and get the other one back | `crates/workroom/tests/pages-versions.mjs` |
 | Switch tasks quickly from the side column | `crates/workroom/tests/pages-task.mjs` |
 | Copy a task's work copy folder; push its branch or open a draft PR | `crates/workroom/tests/pages-task.mjs` |

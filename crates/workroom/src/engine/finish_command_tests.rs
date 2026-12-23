@@ -87,7 +87,7 @@ fn one_that_fails_stops_the_line_once_until_it_ran_well_again() {
         );
         assert_eq!(p.notices("finish-still-"), 1, "said once");
         p.opens("mended");
-        p.e.finish_run_again(two).unwrap();
+        p.e.finish_run_again(two, &Value::Null).unwrap();
         p.wait("the second is in", || p.state(two) == "merged");
     });
 }
@@ -104,11 +104,11 @@ fn the_person_lets_the_line_go_on_without_it() {
     p.finish(one).unwrap();
     p.finish(two).unwrap();
     assert_eq!(
-        p.e.finish_run_again(two).unwrap_err().status,
+        p.e.finish_run_again(two, &Value::Null).unwrap_err().status,
         409,
         "it still runs"
     );
-    p.e.finish_go_on(two).unwrap();
+    p.e.finish_go_on(two, &Value::Null).unwrap();
     p.wait("the second is in", || p.state(two) == "merged");
     // The second's own command holds the third.
     assert_eq!(p.finish(three).unwrap()["in_line"], true);
@@ -121,7 +121,10 @@ fn the_person_lets_the_line_go_on_without_it() {
     assert!(p.wrote().is_empty());
     p.opens("go");
     p.wait("all three ran", || p.wrote().len() == 3);
-    assert_eq!(p.e.finish_go_on(three).unwrap_err().status, 409);
+    assert_eq!(
+        p.e.finish_go_on(three, &Value::Null).unwrap_err().status,
+        409
+    );
 }
 
 #[test]
@@ -150,7 +153,7 @@ fn a_restart_keeps_the_line_waiting_and_an_end_it_missed_is_no_good_end() {
     assert!(why.contains("is not known to have gone well"), "{why}");
     assert_eq!(p.state(two), "idle");
     p.opens("go");
-    p.e.finish_go_on(two).unwrap();
+    p.e.finish_go_on(two, &Value::Null).unwrap();
     p.wait("the second is in", || p.state(two) == "merged");
     drop((old, older));
 }
@@ -346,7 +349,7 @@ fn an_older_one_run_again_is_waited_for_beside_one_that_failed() {
     // Two never run at once: not by the task's own button, and not by the line's.
     p.e.after_finish_again(old, &Value::Null).unwrap();
     assert!(p.e.after_finish_again(one, &Value::Null).is_err());
-    assert!(p.e.finish_run_again(two).is_err());
+    assert!(p.e.finish_run_again(two, &Value::Null).is_err());
     p.walk();
     assert_eq!(p.state(two), "idle");
     p.opens("go");
@@ -357,7 +360,7 @@ fn an_older_one_run_again_is_waited_for_beside_one_that_failed() {
     // The one that failed still keeps the line, and is let go past by itself.
     p.walk();
     assert_eq!(p.state(two), "idle");
-    p.e.finish_go_on(two).unwrap();
+    p.e.finish_go_on(two, &Value::Null).unwrap();
     p.wait("the next one is in", || p.state(two) == "merged");
     p.wait("and its own ran", || p.wrote().len() == 2);
     assert_eq!(p.wrote()[0], before.trim_end(), "nothing went in meanwhile");
@@ -380,6 +383,7 @@ fn going_on_past_one_that_failed_does_not_go_past_one_that_runs() {
     p.finish(two).unwrap();
     p.walk();
     let stands = p.e.finish_command(p.project).unwrap().unwrap();
+    let stands_as = stands.name().to_string();
     assert_eq!(
         (stands.tasks, stands.ended.as_deref()),
         (vec![one], Some("failed"))
@@ -388,9 +392,14 @@ fn going_on_past_one_that_failed_does_not_go_past_one_that_runs() {
     p.sets(json!({"command": p.once("go", "$WORKROOM_TASK")}));
     p.e.after_finish_again(old, &Value::Null).unwrap();
     // What is gone past is what the line said it waits for: the one that runs. The one that failed is still there.
+    // A press on the page as it was a moment ago passes neither.
+    let shown = json!({"run": stands_as});
+    assert_eq!(p.e.finish_go_on(two, &shown).unwrap_err().status, 409);
+    assert_eq!(p.e.finish_run_again(two, &shown).unwrap_err().status, 409);
     let runs = p.e.finish_command(p.project).unwrap().unwrap();
     assert_eq!((runs.tasks, runs.ended), (vec![old], None));
-    p.e.finish_go_on(two).unwrap();
+    p.e.finish_go_on(two, &json!({"run": p.view(two)["waits_run"]}))
+        .unwrap();
     p.walk();
     assert_eq!(p.state(two), "idle", "it went in though one failed");
     p.opens("go");
@@ -437,18 +446,25 @@ fn a_command_that_a_stop_kept_from_starting_is_told_of() {
     drop(old);
     p.e.after_finish_resume();
     p.e.after_finish_resume();
-    for id in [one, two] {
-        let told =
-            p.e.db(|c| {
-                db::rows(
-                    c,
-                    "SELECT data FROM events WHERE task_id = ?1 AND data LIKE '%did not start%'",
-                    params![id],
-                )
-            })
-            .unwrap();
-        assert_eq!(told.len(), 1, "task {id}: {told:?}");
-    }
+    let told = |p: &Place, id: i64| {
+        let sql = "SELECT id FROM events WHERE task_id = ?1 AND data LIKE '%did not start%'";
+        p.e.db(|c| db::rows(c, sql, params![id])).unwrap().len()
+    };
+    assert_eq!((told(&p, one), told(&p, two)), (1, 1));
     let stands = p.e.finish_command(p.project).unwrap().unwrap();
     assert_eq!(stands.ended.as_deref(), Some("unknown"));
+
+    // One that nothing waits for is told of as well, and once. Not one of days ago, and not one that was told of.
+    let (runs, at) = (p.e.home.join("after-finish"), now());
+    for name in [
+        format!("t{one}-{at}"),
+        format!("t{two}-{}", at - 200_000),
+        format!("t{two}-{at}"),
+    ] {
+        std::fs::create_dir_all(runs.join(name)).unwrap();
+    }
+    std::fs::write(runs.join(format!("t{two}-{at}")).join("result"), "failed").unwrap();
+    p.e.after_finish_resume();
+    p.e.after_finish_resume();
+    assert_eq!((told(&p, one), told(&p, two)), (2, 1));
 }

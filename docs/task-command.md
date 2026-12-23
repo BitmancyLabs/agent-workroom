@@ -110,7 +110,7 @@ For one task also:
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
 | `branch`, `head`, `page` | Its branch, the branch's last commit, its address on the page |
 | `after_finish` | How the project's command after Finish went: `state`, `text`. `null` when there is none |
-| `finish_line` | Its place in the line of finished work: `state` (`waits`, `going`, `left`), `ahead`, `order` (the lower goes in first), `words`, `why`, `still`, `waits_for` (a command after Finish that the line waits for: `runs`, or `ended` and not well). `null` when it is not in it |
+| `finish_line` | Its place in the line of finished work: `state` (`waits`, `going`, `combines`: its agent puts it together with newer work, `left`), `ahead`, `order` (the lower goes in first), `words`, `why`, `still`, `waits_for` (a command after Finish that the line waits for: `runs`, or `ended` and not well), `kind` (why it left; `combined`: it is combined and waits for you to look at it). `null` when it is not in it |
 | `merge_commit` | After `finish` only: the commit it made, `null` when it waits in line |
 
 The words of `standing`:
@@ -119,7 +119,7 @@ The words of `standing`:
 |---|---|
 | goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
 | ends with 0 | `ready`, `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished` |
-| ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
+| ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in, or its agent combined it with newer work and you have not seen that yet), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
 | ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `discarded` |
 
 ## Who may use it

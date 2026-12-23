@@ -459,6 +459,18 @@ pub fn changes_to(dir: &Path, from: &str, to: &str, file: &str) -> Result<Vec<Ch
         .collect())
 }
 
+/// The commits of a line of work since `from`, newest first, without those of the work it joined: each with whether it
+/// joined two.
+pub fn line_of_work(dir: &Path, from: &str, to: &str) -> Result<Vec<(String, bool)>, String> {
+    let range = format!("{from}..{to}");
+    let out = git(dir, &["log", "--first-parent", "--format=%H %P", &range])?;
+    Ok(out
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(commit, parents)| (commit.into(), parents.contains(' ')))
+        .collect())
+}
+
 /// The commit two lines of work parted at.
 pub fn parted_at(dir: &Path, a: &str, b: &str) -> Option<String> {
     one_line(dir, &["merge-base", a, b])

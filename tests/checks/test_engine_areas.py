@@ -35,8 +35,8 @@ AREAS = [
         org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
     ("Checks", "check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
     ("Views", "abilities glance health news notices office reading"),
-    ("Finish", """after_finish base_remote big_copy disk_room finish_command finish_line made publish push_refused tasks
-        tidy update_waits versions"""),
+    ("Finish", """after_finish base_remote big_copy disk_room finish_combine finish_command finish_line made publish
+        push_refused tasks tidy update_waits versions"""),
     ("Team", "chats leads mcp mcp_server new_task proposals reach requests session_reading wait_for messages/"),
     ("Workflow", "intake rooms workflows actions/"),
     ("Turns", "acp asking gate lapses recover referred restart session standing turn_line warm waits turn/ composer/"),
@@ -81,7 +81,6 @@ check_fix big_copy::too_big
 check_line turn_line::memory
 check_line turn_line::place_words
 disk_room Engine::bringing_back
-disk_room Engine::starts_no_turns
 examples Engine::add_workflow
 finish_line turn_line::place_words
 guidance Engine::reading_for
@@ -96,7 +95,6 @@ lead_choices Engine::with_referred
 lead_choices Engine::workflows_view
 leads Engine::line_view
 leads Engine::note_referred
-leads Engine::starts_no_turns
 leads Engine::task_summary
 links Engine::unblocked_soon
 made Engine::flow_claim
@@ -113,7 +111,6 @@ memory_watch turn_line::memory
 messages/deliver Engine::begin_turn_with
 messages/deliver Engine::not_while_flowing
 messages/deliver Engine::send
-messages/deliver Engine::starts_no_turns
 messages/deliver actions::Flow::of
 messages/deliver actions::Flow::waiting_for_person
 messages/mod actions::Flow::of
@@ -157,7 +154,6 @@ new_task composer::Extra::stored
 new_task composer::attachments::attachments_of
 new_task composer::valid_choice
 notices Engine::lead_news
-notices Engine::turn_held
 notices actions::Flow::of
 notices actions::Flow::why
 probe Engine::acp_first
@@ -183,7 +179,6 @@ reading actions::show_own_agent
 reading composer::Extra::stored_in
 reading composer::queue::queued_in
 ready Engine::remove_kept
-ready Engine::starts_no_turns
 ready big_copy::disk_short
 requests Engine::task_summary
 rest Engine::asked_again_in
@@ -191,11 +186,9 @@ rest Engine::begin_turn_with
 rest Engine::bringing_back
 rest Engine::cut_why
 rest Engine::send_queued
-rest Engine::starts_no_turns
 rest composer::Extra::whole_in
 rest restart::told_cut_on_purpose
 rooms Engine::begin_turn_with
-rooms Engine::starts_no_turns
 rooms composer::Extra::add
 rooms composer::Extra::attached
 rooms composer::Extra::from_stored

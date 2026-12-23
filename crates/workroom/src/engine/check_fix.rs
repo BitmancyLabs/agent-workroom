@@ -358,7 +358,7 @@ fn failures_list(f: &Failures, output: &str) -> String {
 }
 
 /// How [`fix_prompt`] begins, by which a turn that was sent a failed check is known ([`Engine::fix_rounds_used`]).
-const FIX_OPENING: &str =
+pub(super) const FIX_OPENING: &str =
     "Workroom ran the project's check on your last commit, in a sandbox of its own as it does \
                            after each of your turns, and it failed: `";
 

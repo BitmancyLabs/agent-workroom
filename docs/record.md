@@ -128,6 +128,9 @@ prints it as it is. Another document that names an action names one of these.
 | `task.start_failed` | the start failed: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
 | `finish.line` | finished it, and it waits in line to go in, {ahead} ahead of it | Workroom |
+| `finish.line.combines` | had its agent combine the finished work with newer work: {why} | Workroom |
+| `finish.line.combined` | found the finished work combined with newer work | Workroom |
+| `project.after_combine` | set whether combined work goes in without being shown first to {goes_in} | Workroom |
 | `finish.line.first` | let the finished work go in first | Workroom |
 | `finish.line.out` | its finished work left the line: {why} | Workroom |
 | `finish.line.left` | sent the finished work back out of the line: {why} | Workroom |

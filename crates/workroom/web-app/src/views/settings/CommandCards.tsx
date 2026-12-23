@@ -71,3 +71,27 @@ export function ProjectAfterFinish({ p }: { p: any }) {
     </section>
   );
 }
+
+// What becomes of finished work that met newer work on the same thing, once its agent has put the two together: shown to
+// the person first, or it goes in by itself. A command after Finish runs only on work the person has seen.
+export function ProjectAfterCombine({ p }: { p: any }) {
+  const saved = p.after_combine === "goes_in" ? "goes_in" : "";
+  const [goes, setGoes] = useState<string>(saved);
+  const { why, edited, save } = useCardSave(`/api/projects/${p.id}/after-combine`);
+  const runs = !!(p.after_finish || p.after_group);
+  return (
+    <section className="settings-sec" data-section="after-combine" id="ps-combine"><h3 className="text-balance">After a clash is combined</h3>
+      <p className="dim small">When two finished tasks changed the same thing, the agent of the later one puts the two together, and the others in line go in meanwhile.</p>
+      <CardRow name="after_combine" label="When that is done" htmlFor="ps-combine-goes"
+        help={runs ? "This project runs a command after Finish, and that runs only on work you have seen. So you see combined work first." : "Show me first: you look at the result and finish it. Let it go in: it goes in by itself once the project's check has passed, or at once where the project has none. A choice between two versions always comes to you."}>
+        <select id="ps-combine-goes" value={runs ? "" : goes} disabled={runs} onChange={(e) => { setGoes(e.target.value); edited(); }}>
+          <option value="">Show me first</option>
+          <option value="goes_in">Let it go in</option>
+        </select>
+      </CardRow>
+      <CardFoot id="ps-combine-save" words="Save" same={runs || goes === saved} why={why} onSave={() => void save({ goes_in: goes === "goes_in" }, {
+        said: goes === "goes_in" ? "Saved: combined work goes in by itself." : "Saved: you see combined work before it goes in.",
+      })} />
+    </section>
+  );
+}

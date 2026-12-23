@@ -37,6 +37,16 @@ pub(super) struct Out {
     pub ended: Option<String>,
 }
 
+impl Out {
+    /// Its folder's own name: all of it that a page is told.
+    pub fn name(&self) -> &str {
+        Path::new(&self.run)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+    }
+}
+
 /// Task numbers as they are kept in a row or a run's folder.
 fn numbers(list: &Value) -> Vec<i64> {
     list.as_array()
@@ -275,6 +285,21 @@ impl Engine {
         if project.after_group == command && minutes_of(&project.after_group_wait) == minutes {
             return Ok(());
         }
+        // It is for what goes in from now on: nobody finished the others with it set. Before it is saved, as a look along
+        // the line may come between, and after, for what went in meanwhile.
+        let turned = command.is_empty() || project.after_group.is_empty();
+        let forget = || {
+            self.db(|c| {
+                db::exec(
+                    c,
+                    "DELETE FROM finish_line WHERE project_id = ?1 AND state = 'in'",
+                    params![project_id],
+                )
+            })
+        };
+        if turned {
+            forget()?;
+        }
         self.save_project_setting(
             project_id,
             "UPDATE projects SET after_group = ?1, after_group_wait = ?2 WHERE id = ?3",
@@ -282,15 +307,11 @@ impl Engine {
             "project.after_group",
             json!({"project": project_id, "command": command, "minutes": minutes}),
         )?;
-        if command.is_empty() || project.after_group.is_empty() {
-            // It is for what goes in from now on: nobody finished the others with it set.
-            self.db(|c| {
-                db::exec(
-                    c,
-                    "DELETE FROM finish_line WHERE project_id = ?1 AND state = 'in'",
-                    params![project_id],
-                )
-            })?;
+        if !command.is_empty() {
+            self.combined_is_shown(project)?;
+        }
+        if turned {
+            forget()?;
             self.finish_waits_no_more(project_id, true)?;
         }
         Ok(())
@@ -368,17 +389,25 @@ impl Engine {
 
     // ------------------------------------------------------------------ what the person does
 
-    /// What the project of a task that waits in the line waits for.
-    fn finish_waited_for(&self, task_id: i64) -> R<Out> {
+    /// What the project of a task that waits in the line waits for. `body` names the run the person was shown
+    /// (`{"run": ...}`, the view's `waits_run`): where that is over by now, another is not meant.
+    fn finish_waited_for(&self, task_id: i64, body: &Value) -> R<Out> {
         let row = self.finish_waits_or_not(task_id)?;
-        self.finish_command(row["project_id"].as_i64().unwrap_or(0))?
-            .ok_or_else(|| conflict("the line does not wait for a step after Finish any more"))
+        let out = self
+            .finish_command(row["project_id"].as_i64().unwrap_or(0))?
+            .ok_or_else(|| conflict("the line does not wait for a step after Finish any more"))?;
+        match body["run"].as_str() {
+            Some(shown) if shown != out.name() => Err(conflict(
+                "the line waits for another step after Finish by now: look at it again",
+            )),
+            _ => Ok(out),
+        }
     }
 
     /// The person lets the line go on without the end of the command it waits for, or though that did not end well.
     /// Asked for on any task that waits.
-    pub fn finish_go_on(&self, task_id: i64) -> R<Value> {
-        let out = self.finish_waited_for(task_id)?;
+    pub fn finish_go_on(&self, task_id: i64, body: &Value) -> R<Value> {
+        let out = self.finish_waited_for(task_id, body)?;
         self.db(|c| {
             db::exec(
                 c,
@@ -399,8 +428,8 @@ impl Engine {
     }
 
     /// The person has the command the line stands still for run again.
-    pub fn finish_run_again(&self, task_id: i64) -> R<Value> {
-        let out = self.finish_waited_for(task_id)?;
+    pub fn finish_run_again(&self, task_id: i64, body: &Value) -> R<Value> {
+        let out = self.finish_waited_for(task_id, body)?;
         if out.ended.is_none() {
             return Err(conflict("it still runs; look again when it has ended"));
         }

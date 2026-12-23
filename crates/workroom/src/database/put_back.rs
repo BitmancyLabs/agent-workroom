@@ -338,6 +338,14 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: Some("''"),
     },
+    // Work goes in that nobody was shown.
+    May {
+        table: "projects",
+        column: "after_combine",
+        now: "n.after_combine",
+        only_same: None,
+        unknown: Some("''"),
+    },
     // It runs by itself when the base branch moves; and how the last one went belongs to the build that is on the disk.
     May {
         table: "projects",

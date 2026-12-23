@@ -456,6 +456,9 @@ fn missing_columns(tx: &Connection) -> Result<(), String> {
         // minutes the first of them waits for the others at most; empty is the default (`engine/finish_command.rs`)
         ("projects", "after_group"),
         ("projects", "after_group_wait"),
+        // whether finished work that its agent combined with newer work goes in by itself (`goes_in`) or is shown to the
+        // person first; empty is shown (`engine/finish_combine.rs`)
+        ("projects", "after_combine"),
         // a command of the person's that Workroom runs on a task's work copy, in a sandbox of its own, before the agent
         // starts in a new sandbox (an install of the project's packages); empty is none (`engine/setup.rs`)
         ("projects", "task_setup"),
@@ -609,6 +612,10 @@ fn missing_columns(tx: &Connection) -> Result<(), String> {
         ("turn_line", "still_told", "INTEGER NOT NULL DEFAULT 0"),
         // when a finished task's work went into its project; 0 while it has not (`engine/finish_command.rs`)
         ("finish_line", "went", "INTEGER NOT NULL DEFAULT 0"),
+        // how often the line had its agent combine it with newer work (`engine/finish_combine.rs`)
+        ("finish_line", "rounds", "INTEGER NOT NULL DEFAULT 0"),
+        // The task's last turn before its agent was asked to combine it.
+        ("finish_line", "turn", "INTEGER NOT NULL DEFAULT 0"),
         // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
         // the project's coordinator: 1 while it is on; its conversation (a quick chat whose `lead_of` is the

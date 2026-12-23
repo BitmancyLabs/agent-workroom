@@ -17,7 +17,7 @@ import { finds, rowsFound, wordsOf } from "../../lib/settingsFind";
 import { NothingFound, SettingsSearch } from "@/components/app/settings-search";
 import { ProjectMadeFiles } from "../MadeFiles";
 import { afterSave, closeSettings, Unusable } from "./bothWindows";
-import { ProjectAfterFinish, ProjectSetup } from "./CommandCards";
+import { ProjectAfterCombine, ProjectAfterFinish, ProjectSetup } from "./CommandCards";
 import { defaultOf, SettingRow, useSaver, type Scope } from "./controls";
 import { ProjectAllowed } from "./ProjectAllowed";
 import { ProjectCheck } from "./ProjectCheck";
@@ -53,7 +53,7 @@ export function ProjectSettingsDialog() {
   const parts: Record<string, boolean> = {
     instructions: !!project && partFound("instructions"), "new-tasks": !!project && partFound("new-tasks"), coordinator: !!project && partFound("coordinator"),
     setup: !!project && partFound("setup"), packages: !!project && !!pk.data?.lists?.length && partFound("packages"), check: !!project && partFound("check"),
-    shares: partFound("shares"), after: !!project && partFound("after"), intake: partFound("intake", "Schedules timers items hooks intake"),
+    shares: partFound("shares"), after: !!project && partFound("after"), combine: !!project && partFound("combine"), intake: partFound("intake", "Schedules timers items hooks intake"),
     made: !!project && partFound("made"),
     pause: !!project && partFound("pause"), allowed: partFound("allowed", "Always allowed in this project permissions take back"),
   };
@@ -113,6 +113,7 @@ export function ProjectSettingsDialog() {
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
         </section>
         {project ? <div hidden={!parts.after}><ProjectAfterFinish key={[project.id, project.after_finish, project.after_finish_waits, project.after_group, project.after_group_wait].join("\n")} p={project} /></div> : null}
+        {project ? <div hidden={!parts.combine}><ProjectAfterCombine key={[project.id, project.after_combine, project.after_finish, project.after_group].join("\n")} p={project} /></div> : null}
         <div hidden={!parts.intake}><ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} /></div>
         {project ? <div hidden={!parts.pause}><ProjectPauseArchive key={`pa${project.id}`} p={project} /></div> : null}
         <div hidden={!parts.allowed}><ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} /></div>

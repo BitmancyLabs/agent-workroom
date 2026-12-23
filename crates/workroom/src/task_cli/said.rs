@@ -31,7 +31,7 @@ pub fn standing(status: &Value) -> String {
         "in_line" => "waiting in line for room to start",
         "waits_for_items" => "waiting for the tasks it made",
         "line_to_finish" => "in line to finish",
-        "sent_back" => "left the line to finish; it waits for you",
+        "sent_back" => "finished, but not in; it waits for you",
         "asks" => "waiting for your answer",
         "held" => "from outside, waiting for you to let it in",
         "decide" => "waiting for you to decide in its workflow",

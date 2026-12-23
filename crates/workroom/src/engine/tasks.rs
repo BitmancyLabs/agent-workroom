@@ -520,6 +520,10 @@ impl Engine {
         // The same lock a turn starts under: no turn of this task starts while it is being merged.
         let one_at_a_time = self.starting.of(task_id);
         let (task, project) = self.ready_to_finish(task_id, seen)?;
+        // Of the project as it is used here, its command after Finish too: a setting saved since the line looked counts.
+        if !self.may_go_unseen(task_id, &project) {
+            return Err(no(409, "Not finished: look at the combined work first."));
+        }
         let head = seen.to_string();
         let base = project["base_branch"].as_str().unwrap_or("");
         // `versions::finished_task` reads the task's number back from it.
@@ -748,6 +752,9 @@ impl Engine {
         // Before the merge: an update with conflicts starts the author, and a refusal after the merge would leave
         // the worktree in a merge nobody concludes.
         self.require_consent()?;
+        // For the line of finished work: the person may take the task out of it, or stop it, at any time before its
+        // agent begins.
+        let called_off = || by == finish_combine::FOR_THE_LINE && !self.finish_combining(task_id);
         let mut ask_instead = None;
         // Files with two versions and no marks in them, and as the agent is told of them.
         let mut open: Vec<versions::TwoVersions> = Vec::new();
@@ -758,6 +765,9 @@ impl Engine {
         let mut who = String::new();
         let (base, files, again) = 'merged: {
             let one_at_a_time = self.starting.of(task_id);
+            if called_off() {
+                return self.task_view(task_id);
+            }
             let task = self.row("tasks", task_id)?;
             let state = task["state"].as_str().unwrap_or("");
             // While a turn runs, the update waits for it to end and happens then, before a waiting message goes:
@@ -840,6 +850,10 @@ impl Engine {
                 let mut base_tip =
                     worktree::head_of(Path::new(project["path"].as_str().unwrap_or("")), base)
                         .map_err(|e| no(409, e))?;
+                // The look online and the command may have taken long.
+                if called_off() && !matches!(made, made::AtUpdate::Wrote(..)) {
+                    return self.task_view(task_id);
+                }
                 let mut wrote = None;
                 let outcome = match &made {
                     made::AtUpdate::Wrote(sha, tip, note) => {
@@ -960,6 +974,14 @@ impl Engine {
                 }
             }
         };
+        if called_off() {
+            self.tell(
+                task_id,
+                0,
+                &format!("{who}. Its agent was not asked to combine the two: press Update when you want that."),
+            );
+            return self.task_view(task_id);
+        }
         let git = "Do not run git: Workroom concludes the merge when your turn ends.";
         let mut marked = without(files.clone(), &open);
         marked.retain(|f| !unsure.contains(f));

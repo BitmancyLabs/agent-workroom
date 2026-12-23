@@ -70,6 +70,7 @@ mod composer;
 mod copilot_login;
 mod disk_room;
 mod examples;
+mod finish_combine;
 mod finish_command;
 mod finish_line;
 mod gate;
@@ -1291,6 +1292,11 @@ impl Engine {
             "note",
             json!({"text": text, "error": true}),
         );
+    }
+
+    /// Whether a restart waits, so that no turn starts (`restart.rs`).
+    fn starts_no_turns(&self) -> bool {
+        lock(&self.restarting).waiting.is_some()
     }
 
     /// The open pages read the lines again, and the task they show: that of turns, of heavy commands or of finished work.

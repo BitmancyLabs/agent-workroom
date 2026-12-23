@@ -3,7 +3,7 @@
 // narrow window or a phone it opens over the conversation, the same panel.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { CHECK_WORDS, finishBack, finishPlace, local, restWords, short, stageOf } from "../lib/words";
+import { CHECK_WORDS, finishBack, finishCombined, finishPlace, local, restWords, short, stageOf } from "../lib/words";
 import { NOT_KNOWN, taskCost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName } from "../lib/runsAs";
@@ -94,7 +94,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const c = v.check;
   // Where it stands, in a sentence a first-time person reads at a glance; the pill in the task's head says it short.
   const standing: Record<string, string> = { asks: "Waiting for your answer", held: "Waiting to be let in", failed: "The last turn failed",
-    resting: task.waits?.for === "limit" ? `Its account is ${restWords(task)}` : task.waits?.why, line: ["consent", "restart"].includes(task.line?.for) ? task.line.why : "Waiting in line to start", finishing: finishPlace(task)?.words ?? "In line to finish", running: "Working on it", yours: chat ? "Answered, your turn" : finishBack(task) ? "Left the line without going in" : finishPlace(task)?.still ? "In line to finish, and the line stands still" : "Waiting for you to look it over",
+    resting: task.waits?.for === "limit" ? `Its account is ${restWords(task)}` : task.waits?.why, line: ["consent", "restart"].includes(task.line?.for) ? task.line.why : "Waiting in line to start", finishing: finishPlace(task)?.words ?? "In line to finish", running: "Working on it", yours: chat ? "Answered, your turn" : finishCombined(task) ? "Combined with newer work: look at it, then finish it" : finishBack(task) ? "Left the line without going in" : finishPlace(task)?.still ? "In line to finish, and the line stands still" : "Waiting for you to look it over",
     finish: "Done in its workflow", ended: "Done in its workflow", finished: "Finished", chat: "Answered", new: "Not started yet", other: task.state };
   const checkWords = !project.check_command ? "none set (the project's settings)" : !c ? "not run yet"
     : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier work)"}`;

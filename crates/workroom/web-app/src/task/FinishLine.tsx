@@ -1,5 +1,5 @@
 // A finished task's place in the line of finished work (the server's finish_line.rs): what goes into the project before
-// it, or why it left the line without going in, and what the person can do about either. Not the line of tasks that
+// it, that its agent combines it with newer work, or why it left the line without going in, and what the person can do about either. Not the line of tasks that
 // wait for room to start (RoomLine.tsx).
 import { Button } from "@/components/ui/button";
 import { act, api } from "../lib/api";
@@ -9,14 +9,22 @@ import { letAgentCombine } from "./versions";
 
 export function FinishLine({ id, place, onFinish, onDone }: { id: number; place: FinishPlace; onFinish?: () => void; onDone?: () => void }) {
   const say = (what: "first" | "out" | "take-back" | "go-on" | "run-again", done: string) =>
-    void act(() => api("POST", `/api/tasks/${id}/finish-line/${what}`, {}), done).then(() => onDone?.());
+    void act(() => api("POST", `/api/tasks/${id}/finish-line/${what}`, what === "go-on" || what === "run-again" ? { run: place.waits_run ?? undefined } : {}), done).then(() => onDone?.());
   if (place.state === "going") return <PlaceInLine words={place.words} why={place.why} />;
+  if (place.state === "combines") return <PlaceInLine words={place.words} why={place.why} onOut={() => say("out", "Taken out of the line: its work does not go in by itself.")} />;
+  if (place.kind === "combined") {
+    return (
+      <PlaceInLine words={place.words} why={place.why}>
+        {onFinish ? <Button size="sm" variant="outline" data-line="finish" onClick={onFinish}>Finish it</Button> : null}
+      </PlaceInLine>
+    );
+  }
   if (place.state === "left") {
     return (
       <PlaceInLine words={place.words} why="Nothing of it went in">
         {place.kind === "clash"
           ? <Button size="sm" variant="outline" data-line="combine" onClick={() => void letAgentCombine(id).then(() => onDone?.())}>Let the agent combine them</Button>
-          : onFinish ? <Button size="sm" variant="outline" data-line="finish" onClick={onFinish}>{place.kind === "choice" ? "Choose which to keep" : "Finish it again"}</Button> : null}
+          : onFinish ? <Button size="sm" variant="outline" data-line="finish" onClick={onFinish}>{place.kind === "choice" || place.kind === "choose" ? "Choose which to keep" : "Finish it again"}</Button> : null}
       </PlaceInLine>
     );
   }

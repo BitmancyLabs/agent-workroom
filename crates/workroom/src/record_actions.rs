@@ -273,6 +273,18 @@ pub const ACTIONS: &[Action] = &[
         "finish.line",
         "finished it, and it waits in line to go in, {ahead} ahead of it",
     ),
+    a(
+        "finish.line.combines",
+        "had its agent combine the finished work with newer work: {why}",
+    ),
+    a(
+        "finish.line.combined",
+        "found the finished work combined with newer work",
+    ),
+    a(
+        "project.after_combine",
+        "set whether combined work goes in without being shown first to {goes_in}",
+    ),
     a("finish.line.first", "let the finished work go in first"),
     a(
         "finish.line.out",

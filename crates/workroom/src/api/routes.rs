@@ -72,6 +72,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.set_after_finish(id_of(id)?, &body)
         }
         ("POST", ["api", "projects", id, "setup"]) => engine.set_task_setup(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "after-combine"]) => {
+            engine.set_after_combine(id_of(id)?, &body)
+        }
         ("POST", ["api", "projects", id, "made-files"]) => engine.set_made_files(id_of(id)?, &body),
         ("GET", ["api", "projects", id, "packages"]) => engine.project_packages(id_of(id)?),
         ("POST", ["api", "projects", id, "packages"]) => engine.download_packages(id_of(id)?),
@@ -180,9 +183,11 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "tasks", id, "finish-line", "first"]) => engine.finish_first(id_of(id)?),
         ("POST", ["api", "tasks", id, "finish-line", "out"]) => engine.finish_out(id_of(id)?),
         // What the line waits for, a command after Finish: go on without it, or run one that did not end well again.
-        ("POST", ["api", "tasks", id, "finish-line", "go-on"]) => engine.finish_go_on(id_of(id)?),
+        ("POST", ["api", "tasks", id, "finish-line", "go-on"]) => {
+            engine.finish_go_on(id_of(id)?, &body)
+        }
         ("POST", ["api", "tasks", id, "finish-line", "run-again"]) => {
-            engine.finish_run_again(id_of(id)?)
+            engine.finish_run_again(id_of(id)?, &body)
         }
         ("POST", ["api", "tasks", id, "finish-line", "take-back"]) => {
             engine.finish_take_back(id_of(id)?)

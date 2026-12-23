@@ -141,6 +141,21 @@ const PASSED: [&str; 8] = [
     "DBUS_SESSION_BUS_ADDRESS",
 ];
 
+/// The task whose run has its folder and did not start: Workroom was stopped in between, today. One that could not start
+/// was told of, and has its `result`.
+fn never_began(run: &Path) -> Option<i64> {
+    let (task, time) = run
+        .file_name()?
+        .to_str()?
+        .strip_prefix('t')?
+        .split_once('-')?;
+    let began: i64 = time.split('-').next()?.parse().ok()?;
+    if run.join("result").exists() || now() - began > 24 * 60 * 60 {
+        return None;
+    }
+    task.parse().ok()
+}
+
 impl Engine {
     /// Set or clear a project's after-finish command. An empty command means none.
     pub fn set_after_finish(&self, project_id: i64, body: &Value) -> R<Value> {
@@ -169,6 +184,9 @@ impl Engine {
             "project.after_finish",
             json!({"project": project_id, "command": command, "next_waits": waits}),
         )?;
+        if !command.is_empty() {
+            self.combined_is_shown(&project)?;
+        }
         if command.is_empty() || !waits {
             self.finish_waits_no_more(project_id, false)?;
         }
@@ -536,9 +554,17 @@ impl Engine {
         };
         for entry in list.flatten() {
             let run = entry.path();
-            if run.is_dir() && !run.join("told").exists() && run.join("about.json").is_file() {
+            if !run.is_dir() || run.join("told").exists() {
+                continue;
+            }
+            if run.join("about.json").is_file() {
                 let me = self.clone();
                 std::thread::spawn(move || me.after_finish_watch(run));
+            } else if let Some(task) = never_began(&run) {
+                // One that nothing waits for has no row that would tell of it (`finish_commands_resume`).
+                if std::fs::write(run.join("told"), "").is_ok() {
+                    self.after_finish_never_began(&[task], false);
+                }
             }
         }
     }

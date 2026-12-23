@@ -77,6 +77,10 @@ pub(in crate::engine) fn place(name: &str, kept: bool) -> Place {
 }
 
 impl Place {
+    pub(in crate::engine) fn is_kept(&self) -> bool {
+        self.kept
+    }
+
     fn folder(&self) -> PathBuf {
         self.dir.join("project")
     }
@@ -289,8 +293,9 @@ fn three_finished_at_once_go_in_in_order_and_the_one_that_clashes_is_passed() {
             (p.read("a.txt"), p.read("c.txt")),
             ("one's\n".into(), "three's\n".into())
         );
+        // Its agent is to combine it, which cannot start here (`finish_combine.rs`).
+        p.wait("it left", || p.view(two)["state"] == "left");
         let left = p.view(two);
-        assert_eq!(left["state"], "left");
         assert_eq!(left["kind"], if p.kept { "choice" } else { "clash" });
         let words = text(&left, "words");
         assert!(
@@ -754,6 +759,7 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "finish_or_wait(",
         "engine.merge(",
         "self.merge(",
+        "engine.set_after_combine(",
     ];
     let mut callers = BTreeSet::new();
     let mut look = vec![src.clone()];
@@ -781,10 +787,12 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "finish_line_tests.rs",
         "finish_line_fault_tests.rs",
         "finish_command_tests.rs",
+        "finish_combine_tests.rs",
     ];
     callers.retain(|c| !tests.iter().any(|t| c.contains(t)));
     let want = [
         "api/routes.rs engine.merge(",
+        "api/routes.rs engine.set_after_combine(",
         "api/routes.rs finish_first(",
         "api/routes.rs finish_go_on(",
         "api/routes.rs finish_out(",

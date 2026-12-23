@@ -56,12 +56,16 @@ export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
 // something only the person can put right; `cut`: what a restart left half done in their folder is theirs to judge;
 // `order`: the lower goes in first; `waits_for`: a command after Finish that the line waits for, which runs or has ended
 // and not well.
-export type FinishPlace = { state: "waits" | "going" | "left"; ahead: number; order: number; words: string; why: string; still: boolean; cut: boolean; kind: string; waits_for: "runs" | "ended" | null };
+export type FinishPlace = { state: "waits" | "going" | "combines" | "left"; ahead: number; order: number; words: string; why: string; still: boolean; cut: boolean; kind: string; waits_for: "runs" | "ended" | null; waits_run?: string | null };
 export const finishPlace = (t: any): FinishPlace | null => t?.finish_line ?? null;
 /** Finished, and it goes in by itself: nothing to finish again meanwhile. */
-export const finishWaits = (t: any) => ["waits", "going"].includes(finishPlace(t)?.state ?? "");
+export const finishWaits = (t: any) => ["waits", "going", "combines"].includes(finishPlace(t)?.state ?? "");
 /** Finished, and it did not go in: what the person looks at next. */
 export const finishBack = (t: any) => t?.state === "idle" && !isResting(t) && !t.line && finishPlace(t)?.state === "left";
+/** It did not go in because its agent combined it with newer work, which the person has not seen yet. */
+export const finishCombined = (t: any) => finishBack(t) && finishPlace(t)?.kind === "combined";
+// Its last turn was to combine it with newer work, and failed at that: why it did not go in says both.
+const notCombined = (t: any) => finishBack(t) && ["clash", "choice", "choose"].includes(finishPlace(t)?.kind ?? "");
 /** It did not go in because newer work changed the same: the agent combines them next. */
 export const finishClash = (t: any) => finishBack(t) && finishPlace(t)?.kind === "clash";
 // A heavy command of the task (its check, its setup, its workflow's command) that waits until the machine has room beside
@@ -73,7 +77,7 @@ export const checkWaits = (t: any) => commandWaits(t)?.what === "The project's c
 // (engine/versions.rs), and no work goes on or in until they chose, unless the agent is to go on with it.
 export const choiceWaits = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && /^Two versions wait for your choice/.test(t.last_turn.outcome ?? "");
 export const choiceWords = (t: any) => `${t.last_turn.outcome}.`;
-export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && !choiceWaits(t);
+export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && !choiceWaits(t) && !notCombined(t);
 // The limit's words are the page's own, with the time as this browser writes it. Empty for a task that waits for nothing.
 export const restWords = (t: any): string => (t.waits?.for === "limit" ? `resting until ${restEnds(t.waits.at)}` : t.waits?.words ?? "");
 /** What such an item waits for, as a sentence. */

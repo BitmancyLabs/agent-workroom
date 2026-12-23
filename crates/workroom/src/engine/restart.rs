@@ -54,7 +54,7 @@ pub(super) struct Waiting {
 /// Whether a restart waits, and why the last one did not happen.
 #[derive(Default)]
 pub(super) struct Restarting {
-    waiting: Option<Waiting>,
+    pub(super) waiting: Option<Waiting>,
     failed: String,
 }
 
@@ -94,11 +94,6 @@ pub(super) fn cut_words(update: bool, minutes: u64) -> String {
 }
 
 impl Engine {
-    /// Whether a restart waits, so that no turn starts.
-    pub(super) fn starts_no_turns(&self) -> bool {
-        lock(&self.restarting).waiting.is_some()
-    }
-
     /// A restart is asked for by the person: at once, or once what runs has ended, `minutes` at most (none given:
     /// `restart.wait_minutes`). True when it is the first ask, whose caller then waits with [`Engine::restart_due`];
     /// one that waits already takes this ask in.
@@ -424,18 +419,6 @@ impl Engine {
         self.tell(task_id, sid, words);
         self.set_task(task_id, state, "starts once Workroom has restarted");
         Ok(HELD)
-    }
-
-    /// Whether a turn of the item is kept until Workroom has restarted.
-    pub(super) fn turn_held(&self, task_id: i64) -> bool {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND held = 1",
-                params![task_id],
-            )
-        })
-        .is_ok_and(|r| r.is_some())
     }
 
     /// Why a turn was cut on purpose; empty for one that was not.
