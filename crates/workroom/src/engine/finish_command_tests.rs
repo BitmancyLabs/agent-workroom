@@ -97,6 +97,20 @@ fn a_task_is_not_finished_while_the_command_for_all_of_them_is_started() {
     });
 }
 
+/// The page may look between the end of a run and Workroom's note of it: its reads cannot write, and lose no answer.
+#[test]
+fn a_page_that_looks_as_a_command_ends_is_answered() {
+    let p = place("fc-page-looks", false);
+    let run = p.dir.join("ran");
+    std::fs::create_dir(&run).unwrap();
+    p.e.finish_waits_for(p.project, false, &[1], &run).unwrap();
+    std::fs::write(run.join("result"), "done").unwrap();
+    let look = || p.e.finish_command(p.project);
+    assert!(matches!(crate::page_reads::reading(look), Ok(None)));
+    let left = |c: &rusqlite::Connection| db::rows(c, "SELECT * FROM finish_command", []);
+    assert!(p.e.db(left).unwrap().is_empty());
+}
+
 #[test]
 fn one_that_fails_stops_the_line_once_until_it_ran_well_again() {
     in_both("fc-fails", |p| {

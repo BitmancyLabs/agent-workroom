@@ -1,7 +1,7 @@
 """What every part of the flow check (flow.py) shares: the check count and check(), the Workroom under test,
 git and process helpers, the stand-ins' paths, and every other name more than one part uses. The count lives
 here alone: a part calls check(); flow.py adds the counts of the parts it runs beside it to flowlib.checks."""
-import contextlib, http.client, json, os, pathlib, re, select, signal, sqlite3, subprocess, sys, time, urllib.request, urllib.error
+import contextlib, http.client, json, os, pathlib, re, select, signal, sqlite3, subprocess, sys, threading, time, urllib.request, urllib.error
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
@@ -134,6 +134,7 @@ class Workroom:
     def __init__(self, home, extra_env=None, accept=True):
         self.home, self.proc, self.url, self.accept = home, None, None, accept
         self.answer_lost = False  # see `restart_now`
+        self.printed = threading.Lock()  # see `how_it_is`
         self.program = WORKROOM  # a part that replaces the program under the running one names a copy
         self.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")}
         # A settings file of the person who runs the checks is not read: each run names one that is not there.
@@ -177,6 +178,26 @@ class Workroom:
                 return r.status, json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
+        except (http.client.HTTPException, ConnectionError) as e:
+            if path == "/api/restart" or not isinstance(e, ConnectionError):
+                raise
+            raise type(e)(f"{method} {path}: {e}; {self.how_it_is()}") from e
+
+    def how_it_is(self):
+        """For a call that got no answer: whether Workroom still runs, or how it ended. What it printed last is a line of
+        its own above the failed check: a request that broke off in it (a panic) says there why."""
+        try:
+            how = f"Workroom ended ({self.proc.wait(timeout=0.5)})"
+        except subprocess.TimeoutExpired:
+            how = "Workroom still runs"
+        if self.proc.stdout is None:  # a part that has it print to a file
+            return how
+        fd, said = self.proc.stdout.fileno(), b""
+        with self.printed:  # two calls may lose their answers at once
+            while select.select([fd], [], [], 0)[0] and (more := os.read(fd, 65536)):
+                said += more
+        print(f"note   what the Workroom of {pathlib.Path(self.home).name} printed last: {said.decode(errors='replace')[-3000:]!r}", flush=True)
+        return how
 
     def ok(self, method, path, body=None):
         status, data = self.call(method, path, body)
@@ -458,7 +479,7 @@ class ModelServer:
     how many requests it answers at once and the room each gets, once `slots` is set (`total_slots` and
     `default_generation_settings.n_ctx`, `room`); those asks are kept apart, in `props_asked`."""
     def __init__(self):
-        import http.server, threading
+        import http.server
         asked = self.asked = []
         props = self.props_asked = []
         me = self

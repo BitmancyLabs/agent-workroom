@@ -111,8 +111,10 @@ impl Engine {
         Ok(badly)
     }
 
+    /// The page's own reads come here too, where one falls in the moment between the end of a run and this.
     fn finish_command_gone(&self, run: &str) -> R<()> {
-        self.db(|c| db::exec(c, "DELETE FROM finish_command WHERE run = ?1", params![run]))?;
+        let sql = "DELETE FROM finish_command WHERE run = ?1";
+        crate::page_reads::writing(|| self.db(|c| db::exec(c, sql, params![run])))?;
         Ok(())
     }
 
