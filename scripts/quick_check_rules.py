@@ -155,6 +155,7 @@ RULES = [
     ("crates/agent/src/*", "flow:walk flow:accounts"),
     ("crates/agent/src/pi*", "flow:pi_flow pi-tools.mjs"),
     ("crates/agent/src/hermes.rs", "flow:hermes_flow"),
+    ("crates/agent/src/shown.rs", "flow:hermes_flow flow:pi_flow"),
     ("crates/agent/src/kinds.rs", "flow:acp_flow flow:first_install page:first-install"),
     ("crates/agent/src/entry/*", "flow:acp_flow flow:renewal flow:packages"),
     ("crates/agent/src/mcp.rs", "flow:mcp_tools flow:same_tools"),
