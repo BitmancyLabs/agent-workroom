@@ -153,6 +153,17 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 reading(|| engine.task_view(id))
             }
         },
+        // Words in what was said, in every conversation, and the part of a long one around a place (`engine::find_said`).
+        ("GET", ["api", "find"]) => {
+            let of = |name: &str| req.query.get(name).map_or("", |v| v.as_str());
+            engine.find(of("q"), of("page"), of("n").parse().unwrap_or(0))
+        }
+        ("GET", ["api", "tasks", id, "around"]) => {
+            let entry = req.query.get("entry").and_then(|e| e.parse().ok());
+            let entry = entry.ok_or_else(|| no(400, "entry is the number of an event"))?;
+            let id = id_of(id)?;
+            reading(|| engine.task_around(id, entry))
+        }
         // Where tasks stand, for a program that follows them (`engine::standing`, docs/task-command.md).
         ("GET", ["api", "tasks"]) => engine.tasks_standing(
             req.query.get("project").map(|p| id_of(p)).transpose()?,

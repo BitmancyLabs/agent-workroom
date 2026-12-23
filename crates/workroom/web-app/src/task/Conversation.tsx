@@ -58,13 +58,15 @@ export function AttachedChip({ a }: { a: any }) {
 }
 
 function ItemView({ item }: { item: Item }) {
+  // What Ctrl K finds is an event's words: its number is on what shows them (the item's key is "e" and the number).
+  const entry = item.key.slice(1);
   switch (item.t) {
     case "steps": return <Steps steps={item.steps} />;
     case "you": {
       const sent = [
         ...item.attachments.map((a: any, i: number) => <AttachedChip key={`a-${i}-${a.name}`} a={a} />),
         ...item.mentions.map((m) => <Chip key={`m-${m}`} ic="@" name={m} title="Pointed at in the work copy" />)];
-      return <div data-kind="prompt">
+      return <div data-kind="prompt" data-entry={entry}>
         {sent.length ? <div className="sent-with">{sent}</div> : null}
         <div className="say">{item.text}</div>
         {item.steered ? <div className="dim small steered">Sent while it worked: it went in after a step</div> : null}
@@ -72,9 +74,9 @@ function ItemView({ item }: { item: Item }) {
     }
     // The agent's words are Markdown; an answer the person picked stays as they gave it.
     case "say": return item.kind === "say"
-      ? <div className="say md-say" data-kind={item.kind}><Markdown text={item.text} /></div>
-      : <div className="say" data-kind={item.kind}>{item.text}</div>;
-    case "asked": return <div className="say asked md-say" data-kind="ask"><span className="asked-label">Asks you</span><Markdown text={item.question} /></div>;
+      ? <div className="say md-say" data-kind={item.kind} data-entry={entry}><Markdown text={item.text} /></div>
+      : <div className="say" data-kind={item.kind} data-entry={entry}>{item.text}</div>;
+    case "asked": return <div className="say asked md-say" data-kind="ask" data-entry={entry}><span className="asked-label">Asks you</span><Markdown text={item.question} /></div>;
     case "event": return <div className="event" data-kind={item.kind}>{item.text}</div>;
   }
 }
@@ -370,13 +372,13 @@ export function BlockView({ b }: { b: Block }) {
     case "setup":
       // One note with nothing more to it: the line says it all, so it does not open to say it again.
       if (b.rows.length === 1 && !b.rows[0].lines.length && b.rows[0].text === b.sum && !b.bad)
-        return <div className="setup one" data-kind="note"><span className="setup-sum">{plainWhy(b.sum).head}</span><span className="dim">{` · ${hm(b.ts)}`}</span></div>;
+        return <div className="setup one" data-kind="note" data-entry={b.rows[0].key.slice(1)}><span className="setup-sum">{plainWhy(b.sum).head}</span><span className="dim">{` · ${hm(b.ts)}`}</span></div>;
       return <details className={`setup${b.bad ? " bad" : ""}`} open={b.bad || undefined}>
         <summary><span className="setup-sum">{plainWhy(b.sum).head}</span><span className="dim">{` · ${hm(b.ts)}`}</span></summary>
-        <div className="setup-list">{b.rows.map((r) => <div key={r.key} data-kind="note"><div className={`step ${r.error ? "bad" : ""}`}><Said text={r.text} max={NOTE_MAX} /></div>
+        <div className="setup-list">{b.rows.map((r) => <div key={r.key} data-kind="note" data-entry={r.key.slice(1)}><div className={`step ${r.error ? "bad" : ""}`}><Said text={r.text} max={NOTE_MAX} /></div>
           {r.lines.length ? <div className="sub">{r.lines.map((x, i) => <div key={i}>{x}</div>)}</div> : null}</div>)}</div>
       </details>;
-    case "event": return <div className={`event${b.cls ? ` ${b.cls}` : ""}`} data-kind={b.kind}><Said text={b.text} more={b.more} max={NOTE_MAX} /></div>;
+    case "event": return <div className={`event${b.cls ? ` ${b.cls}` : ""}`} data-kind={b.kind} data-entry={b.key.slice(1)}><Said text={b.text} more={b.more} max={NOTE_MAX} /></div>;
     // A turn that a message from another item's agent started, not the person: one quiet line that links the sender.
     case "wake": return <div className="event wake" data-kind="wake">
       <span>{`Started by ${b.text} from `}</span>
