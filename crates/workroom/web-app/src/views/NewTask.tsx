@@ -11,6 +11,7 @@ import { byId, hide, useOpen } from "../lib/overlay";
 import { Bot, Camera, Cpu, FolderGit2, MessageSquare, Paperclip, ShieldCheck, Target, Users } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
+import { startMade } from "../lib/startTask";
 import { useAllGoals } from "../lib/goals";
 import { useHere } from "../lib/here";
 import { openProjectDialog } from "./AddProject";
@@ -166,6 +167,10 @@ export function promptMissing(prompt: string, carried?: string): string | null {
   return null;
 }
 
+// Which files of the chat are not attached, by name while they are few.
+const notAlong = (left: string[]) => (!left.length ? ""
+  : ` ${left.length > 3 ? `${left.length} more files do` : `${left.join(", ")} ${left.length === 1 ? "does" : "do"}`} not go along: save ${left.length === 1 ? "it" : "them"} from the chat's Files tab.`);
+
 export function NewTask({ el }: { el: HTMLElement }) {
   // The open organization's part: its projects, and what its quick chats can run as.
   const here = useHere();
@@ -232,6 +237,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
         // A chat carried into a task keeps the agent it ran as, where the project offers it. A task Workroom offers is one
         // like any other from here on.
         if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); setKind(asked.carry.kind ?? ""); }
+        if (asked.carry?.files?.length) void held.take(asked.carry.files);
       }
       if (asked.agent) setPending(asked.agent);
     };
@@ -243,7 +249,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const images = takesImages(st, chosen, namedNow ? (namedNow.account || namedNow.kind) : kind);
   // Files and pictures attached to the prompt: from the file chooser, a paste, a drop or a screenshot.
   const held = useHeld("A task's prompt");
-  const create = async () => {
+  // Made, and with `start` started too: what a person who fills in this form wants of it nearly always.
+  const create = async (start: boolean) => {
     stopDictation();
     // Refused here, before anything is made: the field is focused at its end, where the words go.
     const why = promptMissing(prompt, carry?.prompt);
@@ -262,13 +269,15 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const was = offer.current?.was;
     offer.current = null;
     setTitle(was?.title ?? ""); setPrompt(was?.prompt ?? ""); setCarry(null); held.clear(); hide("task-dialog");
+    if (start) await startMade(t.id);
     await loadState().catch(() => {});
     go(`task-${t.id}`);
   };
+  const off = !open || (carry !== null && !projects.length);
   return (
     <div className="panel narrow" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
       <div className="row"><h2 className="text-balance" id="task-dialog-title">{carry ? "Make a task from this chat" : chat ? "New quick chat" : "New task"}</h2></div>
-      <p id="task-dialog-help" className="dim small">{carry ? "Pick the project. The prompt holds what was said in the chat: say what to do now at its end."
+      <p id="task-dialog-help" className="dim small">{carry ? `Pick the project. The prompt holds what was said in the chat: say what to do now at its end.${carry.files?.length ? " The files made in the chat are attached." : ""}${notAlong(carry.left ?? [])}`
         : chat ? "Ask an agent anything, with no project. It works in a scratch folder of its own, in the sandbox. A chat that turns into work can become a task on a project later."
         : "A task is a prompt plus a project. You watch it, answer what it asks, then read the change."}</p>
       <div id="task-form" className="stack" onDragOver={held.onDragOver} onDrop={held.onDrop}>
@@ -299,7 +308,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
           <button type="button" className="link" onClick={() => { hide("task-dialog"); openProjectDialog(); }}>Add a project to it</button></p> : null}
         {namedNow?.instructions && !chat ? <p id="task-named-note" className="dim small">The agent is told {namedNow.name}'s instructions, as they are now. Change them on the Agents page.</p> : null}
         <div className="row spaced">
-          <button id="task-create" className="primary" type="button" disabled={!open || (carry !== null && !projects.length)} onClick={() => void create()}>{chat ? "Start chat" : "Create task"}</button>
+          <button id={chat ? "task-create" : "task-start"} className="primary" type="button" disabled={off} onClick={() => void create(!chat)}>{chat ? "Start chat" : "Start the task"}</button>
+          {chat ? null : <button id="task-create" type="button" disabled={off} title="The task is made and waits: start it from its page" onClick={() => void create(false)}>Create, start later</button>}
           <button id="task-cancel" type="button" onClick={() => hide("task-dialog")}>Cancel</button>
         </div>
       </div>

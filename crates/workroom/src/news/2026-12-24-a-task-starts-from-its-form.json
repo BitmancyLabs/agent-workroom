@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "05:10",
+  "kind": "new",
+  "title": "Start a task right from the form, with your chat's files",
+  "body": "New task now has a button that makes the task and starts it. Before, you had to press Start once more on the task's own page; \"Create, start later\" still does that. And when you make a quick chat into a task, the files its agent made there come along.",
+  "open": "",
+  "moved": []
+}

@@ -22,6 +22,7 @@ import { isChatProject } from "../lib/chats";
 import { useRooms } from "../lib/rooms";
 import { go, place, useRoute } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
+import { startMade } from "../lib/startTask";
 import { ago } from "../lib/time";
 import { finishPlace, isResting, notStarted, restWhy, restWords, stageOf } from "../lib/words";
 import { newTask } from "../lib/newTask";
@@ -156,8 +157,7 @@ function SayBox({ p, st, lead }: { p: any; st: any; lead: Task | null }) {
         const made: any = await act(() => api("POST", "/api/tasks", taskBody(st, String(p.id), { prompt: t, kind: "", model: "", mode: "" })), null);
         if (!made) return;
         setText("");
-        // The box says Start: the task is started as its own page's Start does; a refusal is said and it stays made.
-        await act(() => api("POST", `/api/tasks/${made.id}/start`), null);
+        await startMade(made.id);
         await loadState().catch(() => {});
         go(`task-${made.id}`);
       }
