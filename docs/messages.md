@@ -114,7 +114,8 @@ workflow or a goal, in any project of the same organization.
 
 A named agent can suggest a change of its own notes, and one you set so, of those of the other agents of its organization
 ([agents.md](agents.md#notes)). It waits in Needs you, and nothing changes unless you approve it. Work with no named agent,
-and an agent set to suggest nothing, are not given these tools:
+and an agent set to suggest nothing, are not given these tools; one of several attempts at the same work has no
+`suggest_note` before it is kept:
 
 | Tool | What it does |
 |---|---|
