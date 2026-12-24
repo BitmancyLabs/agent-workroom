@@ -8,7 +8,8 @@
 // copy are not part of it; and for a project with a remote, Push branch and Open draft PR show the exact commands
 // first, run only when pressed, in the project folder with the person's own git and gh, and are written to the record.
 // Previews in Review & finish (issue 251): a changed Markdown file is drawn (and HTML in it stays text), a CSV file is a
-// table with its new rows marked, a picture is shown as it was and as it is; the diff is one press away.
+// table with its new rows marked, a picture is shown as it was and as it is, a text named like a picture as its words
+// (issue 338); the diff is one press away.
 //   node pages-task.mjs WORKROOM [PICTURE-FOLDER]
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
 import fs from "node:fs";
@@ -195,6 +196,7 @@ try {
   fs.writeFileSync(`${pwt}/notes.md`, "# Field notes\n\nThe **fern** grew. <b>not bold</b>\n");
   fs.writeFileSync(`${pwt}/list.csv`, "name,kind\nfern,plant\n\"moss, green\",plant\n");
   fs.writeFileSync(`${pwt}/cover.png`, png(0, 0, 255));
+  fs.writeFileSync(`${pwt}/words.png`, "Only words in here.\n");
   await post(`/api/tasks/${p}/prompt`, { text: "say done" });
   await waitFor(async () => { const v = await get(`/api/tasks/${p}`); return v.task.state === "idle" && v.turns.length === 2 ? v : null; }, "the turn that commits them");
   await b.click(`.tnav[data-task="${p}"]`);
@@ -217,6 +219,10 @@ try {
   await b.wait('#preview[data-preview="image"] img', 10000);
   const pics = await b.evaluate("[...document.querySelectorAll('#preview figure')].map((f) => f.innerText.trim() + ':' + (f.querySelector('img').naturalWidth))");
   ok(JSON.stringify(pics) === JSON.stringify(["before:1", "after:1"]), "a picture is shown as it was and as it is", JSON.stringify(pics));
+  await b.click('#rv-files [data-file="words.png"]');
+  await b.until("/Only words/.test(document.querySelector('#preview')?.innerText ?? '')", "the words of words.png", 10000).catch(() => {});
+  ok(await b.evaluate("document.querySelector('#preview pre')?.innerText.trim() === 'Only words in here.' && !document.querySelector('#preview img')"),
+    "a text file named like a picture is shown as its words (issue 338)", await b.evaluate("document.querySelector('#preview')?.outerHTML.slice(0, 400)"));
   await w.shot("review-previews.png");
 } catch (e) { await w.done(e); }
 await w.done();
