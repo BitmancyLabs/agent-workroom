@@ -633,7 +633,8 @@ that have none, each with the reason, so a new table is not forgotten.
 The engine is one of those modules, of many files that still lead back to one another. They are sorted into areas, from
 the database and the record at the bottom to backups at the top, and an area may use the ones below it.
 `tests/checks/test_engine_areas.py` holds the areas and the calls that go up still, a list that only gets shorter: it
-refuses a new one, and a new file of the engine that has no area.
+refuses a new one, and a new file of the engine that has no area. A new file says its area itself, in the comment at its
+top (`//! Area: Finish.`): one list of all files was where changes made side by side clashed most.
 
 ### The system calls a sandbox may make
 
