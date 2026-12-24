@@ -129,6 +129,9 @@ impl Engine {
                 if let Some(key) = self.tool_key_told(server) {
                     v["key"] = key;
                 }
+                if let Some(sign_in) = self.sign_in_told(server) {
+                    v["sign_in"] = sign_in;
+                }
                 v["name"] = json!(here.mcp_names.get(&server.id));
                 v["every"] = json!(here.mcp_every.contains(&server.id));
                 if let agent::mcp::Transport::Http { url, .. } = &server.transport {
@@ -519,8 +522,22 @@ impl Engine {
         Ok(json!({"ok": true, "said": said}))
     }
 
-    /// Delete the key of a tool that is gone, or is another now, and say so. Whether there was one.
+    /// Delete the key or the sign-in of a tool that is gone, or is another now, and say so. Whether there was one.
     fn drop_key_of(&self, id: &str, was: &McpText, said: &mut String) -> bool {
+        match self.drop_sign_in(id, was) {
+            Ok(None) => {}
+            Ok(Some(one)) => {
+                said.push_str(" The sign-in to it is deleted from this computer.");
+                if let Some(one) = one {
+                    super::services::tell(one);
+                }
+                return true;
+            }
+            Err(why) => {
+                said.push_str(&format!(" But the sign-in to it is still there: {why}."));
+                return true;
+            }
+        }
         match self.drop_tool_key(id, was) {
             Ok(false) => false,
             Ok(true) => {

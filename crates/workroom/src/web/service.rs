@@ -8,13 +8,15 @@
 //! - The service is the one the person typed. No redirect is followed, and a name that leads to this machine is refused
 //!   (`proxy::Reach::Listed`). Nothing of the person, the task or this machine is sent, only the words of the call.
 //! - A service that wants a key gets it in the one header the person named, read from its file for each request
-//!   ([`Keyed`]). Nothing is sent to it while there is no key it may have. What it answers is given on without the key
+//!   ([`Keyed`]). One the person signed in to gets what came of that in the same way; when it does not take it any more,
+//!   it is renewed and the request sent once again, for a request answered 401 was not done. Nothing is sent to it while there is no key it may have. What it answers is given on without the key
 //!   ([`Hidden`]): a service that repeats a request's headers must not hand the agent what the person kept from it.
 //! - What it says of its tools is read strictly ([`Offered::read`]): a tool with a name no agent program would take, or
 //!   with a definition that cannot be kept to, is left out.
 //! - What it answers goes to the agent as text from the web ([`super::marked`]): information, not instructions.
 
 use super::search::event;
+use super::sign_in::Challenge;
 use super::{start_of, unseen};
 use agent::server::KeyHeader;
 use base64ct::{Base64, Encoding};
@@ -56,7 +58,7 @@ pub struct Trouble {
 }
 
 impl Trouble {
-    fn new(why: impl Into<String>, details: impl Into<String>) -> Trouble {
+    pub fn new(why: impl Into<String>, details: impl Into<String>) -> Trouble {
         Trouble {
             why: why.into(),
             details: details.into(),
@@ -143,7 +145,7 @@ fn in_order(v: &Value) -> Value {
 }
 
 /// `text` without the characters nobody would see in it.
-fn seen(text: &str) -> String {
+pub(super) fn seen(text: &str) -> String {
     text.chars().filter(|c| !unseen(*c)).collect()
 }
 
@@ -252,12 +254,39 @@ enum Speaks {
     },
 }
 
+/// What a request to a service that wants a key is given: the key, or what came of the person's sign-in.
+#[derive(Clone)]
+pub struct Secret {
+    pub word: String,
+    /// What else is to be taken out of an answer: what the sign-in is renewed with.
+    pub hide: Vec<String>,
+}
+
+/// Where the secret of a service is kept. What it says when there is none never holds one.
+pub trait Kept: Send + Sync {
+    fn given(&self) -> Result<Secret, Trouble>;
+    /// Is it a sign-in, not a key?
+    fn signed_in(&self) -> bool;
+    /// The service did not take this one: another in its place, when there can be one.
+    fn another(&self, refused: &str) -> Option<Result<Secret, Trouble>>;
+    /// The service wants these rights for something, which the sign-in does not have.
+    fn wants_more(&self, rights: &str);
+}
+
 /// The key of a service that wants one: which header takes it, and where it is read, afresh for each request, so that a
-/// key taken away or replaced counts at once. Its refusal says why there is none, and never holds a key.
+/// key taken away or replaced counts at once.
 #[derive(Clone)]
 pub struct Keyed {
     pub header: KeyHeader,
-    pub key: Arc<dyn Fn() -> Result<String, String> + Send + Sync>,
+    pub kept: Arc<dyn Kept>,
+}
+
+/// With what a service was asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum With {
+    Nothing,
+    Key,
+    SignIn,
 }
 
 /// What stands where a service repeated its key.
@@ -266,12 +295,19 @@ const HIDDEN: &str = "[the key]";
 /// A key as it may stand in what a service answers: as it is, and as it is written in an address, in JSON and in
 /// base64, also as a part of something longer. This is for a service that repeats what it was sent, as many do in a
 /// refusal: one that means to give the key away has it, and can write it in ways nobody can look for.
-struct Hidden {
+pub(super) struct Hidden {
     ways: Vec<String>,
 }
 
 impl Hidden {
-    fn of(key: &str) -> Hidden {
+    pub fn of(secrets: &[&str]) -> Hidden {
+        let mut ways: Vec<String> = secrets.iter().flat_map(|s| Hidden::ways(s)).collect();
+        ways.sort_by_key(|w| std::cmp::Reverse(w.len()));
+        ways.dedup();
+        Hidden { ways }
+    }
+
+    fn ways(key: &str) -> Vec<String> {
         let mut ways = vec![key.to_string()];
         let quoted = json!(key).to_string();
         ways.push(quoted[1..quoted.len() - 1].to_string());
@@ -293,9 +329,7 @@ impl Hidden {
             ways.push(written.to_string());
             ways.push(written.replace('+', "-").replace('/', "_"));
         }
-        ways.sort_by_key(|w| std::cmp::Reverse(w.len()));
-        ways.dedup();
-        Hidden { ways }
+        ways
     }
 
     fn within(&self, text: &str) -> bool {
@@ -313,7 +347,7 @@ impl Hidden {
             .fold(seen, |text, way| text.replace(way.as_str(), HIDDEN))
     }
 
-    fn value(&self, v: Value) -> Value {
+    pub fn value(&self, v: Value) -> Value {
         match v {
             Value::String(text) => Value::String(self.text(&text)),
             // A key of digits alone.
@@ -328,7 +362,7 @@ impl Hidden {
         }
     }
 
-    fn trouble(&self, trouble: Trouble) -> Trouble {
+    pub fn trouble(&self, trouble: Trouble) -> Trouble {
         Trouble {
             why: self.text(&trouble.why),
             details: self.text(&trouble.details),
@@ -387,11 +421,38 @@ impl Service {
     }
 
     fn refused(&self, code: i64, error: &Value) -> Trouble {
-        refused(code, error, self.keyed.is_some())
+        refused(code, error, self.with())
     }
 
     fn no_answer(&self, answer: &WebAnswer) -> Trouble {
-        no_answer(answer, self.keyed.is_some())
+        no_answer(answer, self.with())
+    }
+
+    fn with(&self) -> With {
+        match &self.keyed {
+            None => With::Nothing,
+            Some(keyed) if keyed.kept.signed_in() => With::SignIn,
+            Some(_) => With::Key,
+        }
+    }
+
+    /// What it says to a request with no key: how one signs in to it. None when it answers without one, or says no more.
+    pub fn challenge(&self, way: &Way) -> Result<Option<Challenge>, Trouble> {
+        let asked = Service {
+            address: self.address.clone(),
+            keyed: None,
+            speaks: Mutex::new(None),
+        };
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
+        let (answer, _) = asked.post(way, &body, &of_version(&Speaks::Now))?;
+        match answer.status {
+            300..=399 | 429 | 500..=599 => Err(asked.no_answer(&answer)),
+            _ => Ok(Challenge::of(&answer)),
+        }
+    }
+
+    pub fn address(&self) -> &WebAddress {
+        &self.address
     }
 
     fn speaks(&self) -> Option<Speaks> {
@@ -599,29 +660,53 @@ impl Service {
         body: &Value,
         headers: &[(String, String)],
     ) -> Result<(WebAnswer, Option<Hidden>), Trouble> {
-        let id = &body["id"];
-        let key = match &self.keyed {
-            None => None,
-            Some(keyed) => {
-                let key = (keyed.key)().map_err(|why| {
-                    Trouble::new(
-                        "it wants a key, and there is none Workroom may give it",
-                        why,
-                    )
-                })?;
-                Some((
-                    keyed.header.header.as_str(),
-                    keyed.header.value(&key),
-                    Hidden::of(&key),
-                ))
-            }
+        let Some(keyed) = &self.keyed else {
+            return Ok((self.sent(way, body, headers, None)?, None));
         };
+        let hidden = |s: &Secret| {
+            let more = s.hide.iter().map(String::as_str);
+            Hidden::of(&more.chain([s.word.as_str()]).collect::<Vec<_>>())
+        };
+        let send = |secret: &Secret| {
+            let value = keyed.header.value(&secret.word);
+            let key = Some((keyed.header.header.as_str(), value.as_str()));
+            self.sent(way, body, headers, key)
+                .map_err(|trouble| hidden(secret).trouble(trouble))
+        };
+        let mut secret = keyed.kept.given()?;
+        let mut answer = send(&secret)?;
+        if answer.status == 401 {
+            if let Some(another) = keyed.kept.another(&secret.word) {
+                let was = std::mem::replace(&mut secret, another?);
+                secret.hide.push(was.word);
+                answer = send(&secret)?;
+            }
+        }
+        if answer.status == 403 && keyed.kept.signed_in() {
+            if let Some(rights) = Challenge::of(&answer)
+                .filter(|c| c.error.as_deref() == Some(FEW_RIGHTS))
+                .and_then(|c| c.scope)
+            {
+                keyed.kept.wants_more(&rights);
+            }
+        }
+        Ok((answer, Some(hidden(&secret))))
+    }
+
+    /// The one request, with `key` in its header.
+    fn sent(
+        &self,
+        way: &Way,
+        body: &Value,
+        headers: &[(String, String)],
+        key: Option<(&str, &str)>,
+    ) -> Result<WebAnswer, Trouble> {
+        let id = &body["id"];
         let mut all = vec![("Accept", "application/json, text/event-stream")];
         all.extend(headers.iter().map(|(n, v)| (n.as_str(), v.as_str())));
-        all.extend(key.iter().map(|(n, v, _)| (*n, v.as_str())));
+        all.extend(key);
         let time = way.until.saturating_duration_since(Instant::now());
-        let answer = way
-            .web
+        way.web
             .ask(&WebAsk {
                 address: &self.address,
                 post: Some(body.to_string().as_bytes()),
@@ -648,13 +733,7 @@ impl Service {
                     },
                     why,
                 )
-            });
-        let hidden = key.map(|(_, _, hidden)| hidden);
-        match (answer, hidden) {
-            (Ok(answer), hidden) => Ok((answer, hidden)),
-            (Err(trouble), Some(hidden)) => Err(hidden.trouble(trouble)),
-            (Err(trouble), None) => Err(trouble),
-        }
+            })
     }
 }
 
@@ -697,6 +776,7 @@ fn as_came(answer: WebAnswer, id: &Value) -> Came {
         Some(said) if said["error"]["code"].is_i64() => {
             let mut error = said["error"].clone();
             error["status"] = json!(answer.status);
+            error["wants"] = json!(wanted_by(&answer));
             Came::Refused {
                 code: error["code"].as_i64().unwrap_or(0),
                 error,
@@ -711,11 +791,40 @@ fn as_came(answer: WebAnswer, id: &Value) -> Came {
     }
 }
 
-/// A refusal in JSON-RPC's words. `keyed`: it was asked with a key.
-fn refused(code: i64, error: &Value, keyed: bool) -> Trouble {
+/// What a refusal says when the sign-in has too few rights for what was asked.
+const FEW_RIGHTS: &str = "insufficient_scope";
+/// The words for what only the person can mend by signing in, which the page knows them by ([`wants`]).
+const SIGN_IN: &str = "it wants you to sign in";
+const NOT_TAKEN: &str = "it does not take your sign-in any more: sign in to it again";
+pub const HAS_ENDED: &str = "your sign-in there has ended: sign in to it again";
+const MORE_RIGHTS: &str =
+    "it wants more rights for this than you gave Workroom there: sign in to it again to give them";
+
+/// What the page offers for a trouble: `sign_in` for a first one, `again`, `more` rights.
+pub fn wants(why: &str) -> Option<&'static str> {
+    match why {
+        SIGN_IN => Some("sign_in"),
+        NOT_TAKEN | HAS_ENDED => Some("again"),
+        MORE_RIGHTS => Some("more"),
+        _ => None,
+    }
+}
+
+/// What a refusal's own header asks for: the trouble in the words above, or nothing.
+fn wanted_by(answer: &WebAnswer) -> Option<&'static str> {
+    let said = Challenge::of(answer)?;
+    match answer.status {
+        401 => said.metadata.map(|_| SIGN_IN),
+        403 => (said.error? == FEW_RIGHTS).then_some(MORE_RIGHTS),
+        _ => None,
+    }
+}
+
+/// A refusal in JSON-RPC's words.
+fn refused(code: i64, error: &Value, with: With) -> Trouble {
     let status = error["status"].as_u64().unwrap_or(200);
     if status == 401 || status == 403 {
-        return sign_in(status, keyed);
+        return shut(status, with, error["wants"].as_str());
     }
     let words = error["message"].as_str().unwrap_or("");
     let words = format!("It says: {} ({code})", start_of(&seen(words), 600).0);
@@ -734,19 +843,25 @@ fn refused(code: i64, error: &Value, keyed: bool) -> Trouble {
     Trouble::new("it refused the request", words)
 }
 
-fn sign_in(status: u64, keyed: bool) -> Trouble {
+/// It does not let this program in.
+fn shut(status: u64, with: With, wanted: Option<&str>) -> Trouble {
     Trouble::new(
-        match (keyed, status) {
-            (false, _) => "it wants a key or a sign-in: if it takes a key, give it one under Tools",
-            (true, 403) => "it does not allow this with the key it was given",
-            (true, _) => "it did not take the key: replace it under Tools",
+        match (with, status, wanted) {
+            (With::Nothing, 401, Some(wanted)) | (With::SignIn, 403, Some(wanted)) => wanted,
+            (With::Nothing, ..) => {
+                "it wants a key or a sign-in: if it takes a key, give it one under Tools"
+            }
+            (With::Key, 403, _) => "it does not allow this with the key it was given",
+            (With::Key, ..) => "it did not take the key: replace it under Tools",
+            (With::SignIn, 403, _) => "it does not allow this with your sign-in there",
+            (With::SignIn, ..) => NOT_TAKEN,
         },
         format!("it answered {status}"),
     )
 }
 
 /// An answer that is none of the protocol's.
-fn no_answer(answer: &WebAnswer, keyed: bool) -> Trouble {
+fn no_answer(answer: &WebAnswer, with: With) -> Trouble {
     let status = answer.status;
     let body = String::from_utf8_lossy(&answer.body[..answer.body.len().min(2000)]).into_owned();
     let (said, _) = (start_of(seen(&body).trim(), 300).0.to_string(), ());
@@ -756,7 +871,7 @@ fn no_answer(answer: &WebAnswer, keyed: bool) -> Trouble {
         format!("it answered {status}: {said}")
     };
     match status {
-        401 | 403 => sign_in(status.into(), keyed),
+        401 | 403 => shut(status.into(), with, wanted_by(answer)),
         429 => Trouble::new("it takes no more requests from here for now", details),
         300..=399 => Trouble::new(
             "it sends on to another address, which is not followed: give the address it leads to",
@@ -877,7 +992,7 @@ mod tests {
     #[test]
     fn a_key_a_service_repeats_is_taken_out_however_it_is_written() {
         let key = "sk/made+up\"key~0123";
-        let hidden = Hidden::of(key);
+        let hidden = Hidden::of(&[key]);
         let b64 = |text: &str| Base64::encode_string(text.as_bytes());
         let cut_up: String = key.chars().flat_map(|c| [c, '\u{200b}']).collect();
         for (what, said) in [
@@ -905,17 +1020,48 @@ mod tests {
         assert_eq!(hidden.text(other), other);
         let v = hidden.value(json!({"a": [key, 3], (key): {"b": true}}));
         assert_eq!(v, json!({"a": [HIDDEN, 3], (HIDDEN): {"b": true}}));
-        let digits = Hidden::of("1234567890");
+        let digits = Hidden::of(&["1234567890"]);
         assert_eq!(digits.value(json!({"n": 1234567890})), json!({"n": HIDDEN}));
     }
 
     #[test]
     fn what_to_do_about_a_key_is_said_by_what_the_service_answered() {
-        let said = |status: u16, keyed: bool| sign_in(status.into(), keyed).why;
-        assert!(said(401, false).contains("give it one under Tools"));
-        assert_eq!(said(401, false), said(403, false));
-        assert!(said(401, true).contains("replace it"));
-        assert!(said(403, true).contains("does not allow"));
+        let said = |status: u16, with: With| shut(status.into(), with, None).why;
+        assert!(said(401, With::Nothing).contains("give it one under Tools"));
+        assert_eq!(said(401, With::Nothing), said(403, With::Nothing));
+        assert!(said(401, With::Key).contains("replace it"));
+        assert!(said(403, With::Key).contains("does not allow"));
+        assert!(said(403, With::SignIn).contains("does not allow"));
+        assert_eq!(wants(&said(401, With::SignIn)), Some("again"));
+    }
+
+    #[test]
+    fn what_a_service_asks_for_beside_its_refusal_is_said_whatever_else_it_answers() {
+        let answer = |status, header: &str, body: &str| WebAnswer {
+            address: WebAddress::parse("https://a.example/mcp").unwrap(),
+            status,
+            headers: vec![("www-authenticate".into(), header.into())],
+            body: body.into(),
+            cut: false,
+            leads_to: None,
+        };
+        let said = |with, a: WebAnswer| match as_came(a, &json!(2)) {
+            Came::Refused { code, error } => refused(code, &error, with).why,
+            Came::Other(a) => no_answer(&a, with).why,
+            Came::Result(_) => panic!(),
+        };
+        let rpc = r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32001,"message":"no"}}"#;
+        let first = "Bearer resource_metadata=\"https://a.example/m\"";
+        let few = "Bearer error=\"insufficient_scope\", scope=\"b\"";
+        for body in [rpc, "no"] {
+            let wanted = |with, status, header| wants(&said(with, answer(status, header, body)));
+            assert_eq!(wanted(With::Nothing, 401, first), Some("sign_in"));
+            assert_eq!(wanted(With::Nothing, 401, "Bearer"), None);
+            assert_eq!(wanted(With::Key, 401, first), None);
+            assert_eq!(wanted(With::SignIn, 401, first), Some("again"));
+            assert_eq!(wanted(With::SignIn, 403, few), Some("more"));
+            assert_eq!(wanted(With::SignIn, 403, first), None);
+        }
     }
 
     #[test]

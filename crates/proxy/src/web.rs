@@ -134,6 +134,10 @@ impl WebAddress {
         }
     }
 
+    pub fn is_https(&self) -> bool {
+        self.https
+    }
+
     pub fn host(&self) -> &str {
         &self.host
     }
@@ -353,7 +357,7 @@ pub enum Reach {
 /// A request, as [`Web::ask`] makes it.
 pub struct WebAsk<'a> {
     pub address: &'a WebAddress,
-    /// A body of JSON to POST; none is a GET.
+    /// A body to POST, of JSON unless a header of `headers` says another `Content-Type`; none is a GET.
     pub post: Option<&'a [u8]>,
     /// Headers besides the few every request has: `Accept`, a protocol's own.
     pub headers: &'a [(&'a str, &'a str)],
@@ -655,10 +659,11 @@ impl Web {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
         if let Some(body) = ask.post {
-            head.push_str(&format!(
-                "Content-Type: application/json\r\nContent-Length: {}\r\n",
-                body.len()
-            ));
+            let said = |(name, _): &(&str, &str)| name.eq_ignore_ascii_case("content-type");
+            if !ask.headers.iter().any(said) {
+                head.push_str("Content-Type: application/json\r\n");
+            }
+            head.push_str(&format!("Content-Length: {}\r\n", body.len()));
         }
         head.push_str("\r\n");
         let mut bytes = head.into_bytes();

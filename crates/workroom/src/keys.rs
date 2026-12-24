@@ -14,6 +14,8 @@
 //!   group or others in, and the key is not used ([`for_place`] says why, without the key).
 //! - What is told of a key ([`Held`]): that one is set, when, for which place and header, and its last four
 //!   characters when it is long enough that they give nothing away ([`LAST_SHOWN_FROM`]).
+//! - A tool the person signed in to has no key here: what a sign-in gives is kept beside the keys, by the same rules
+//!   (`signins.rs`).
 //! - What this is not: a keyring. The file is plain text on this machine's disk, as a program's own sign-in file
 //!   is; whoever can read this user's files can read it. The system's keyring is for later.
 
@@ -231,19 +233,24 @@ fn check_dir(dir: &Path) -> Result<(), String> {
     private(&meta, "the folder", dir)
 }
 
-/// Read a key file whole, checked. None when there is no key.
-fn read(home: &Path, whose: Owner) -> Result<Option<(Held, String)>, String> {
-    let path = file(home, whose)?;
-    for dir in folders(home, whose) {
-        if std::fs::symlink_metadata(&dir).is_err() {
+/// The text of a file that holds a secret, in `folders`, each of which and itself is this user's alone. None when there
+/// is no such file. One of more than `most` bytes, or not of text, is `unreadable`.
+pub(crate) fn read_private(
+    folders: &[PathBuf],
+    path: &Path,
+    most: u64,
+    unreadable: &dyn Fn() -> String,
+) -> Result<Option<String>, String> {
+    for dir in folders {
+        if std::fs::symlink_metadata(dir).is_err() {
             return Ok(None);
         }
-        check_dir(&dir)?;
+        check_dir(dir)?;
     }
     let opened = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(&path);
+        .open(path);
     let f = match opened {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -261,20 +268,29 @@ fn read(home: &Path, whose: Owner) -> Result<Option<(Held, String)>, String> {
     if !meta.is_file() {
         return Err(format!("the key file {} is not a file", path.display()));
     }
-    private(&meta, "the key file", &path)?;
+    private(&meta, "the key file", path)?;
+    let mut text = String::new();
+    f.take(most + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| unreadable())?;
+    if text.len() as u64 > most {
+        return Err(unreadable());
+    }
+    Ok(Some(text))
+}
+
+/// Read a key file whole, checked. None when there is no key.
+fn read(home: &Path, whose: Owner) -> Result<Option<(Held, String)>, String> {
+    let path = file(home, whose)?;
     let unreadable = || {
         format!(
             "the key file {} is not one Workroom wrote; set the key again",
             path.display()
         )
     };
-    let mut text = String::new();
-    f.take(MAX_FILE + 1)
-        .read_to_string(&mut text)
-        .map_err(|_| unreadable())?;
-    if text.len() as u64 > MAX_FILE {
-        return Err(unreadable());
-    }
+    let Some(text) = read_private(&folders(home, whose), &path, MAX_FILE, &unreadable)? else {
+        return Ok(None);
+    };
     let v: Value = serde_json::from_str(&text).map_err(|_| unreadable())?;
     let (Some(key), Some(host), Some(port), Some(header), Some(set_at)) = (
         v["key"].as_str(),
@@ -330,20 +346,35 @@ pub fn for_place(home: &Path, whose: Owner, want: &Bound) -> Result<String, Stri
 
 /// Write a file in its keys' folder in one step, for its owner alone.
 fn write(home: &Path, whose: Owner, bytes: &[u8]) -> Result<(), String> {
-    let path = file(home, whose)?;
+    write_private(home, &folders(home, whose), &file(home, whose)?, bytes)
+}
+
+/// The folders to keep a secret in, made where they are missing, each this user's alone.
+pub(crate) fn private_folders(home: &Path, folders: &[PathBuf]) -> Result<(), String> {
     crate::fsutil::private_dir(home)?;
-    for dir in folders(home, whose) {
-        if std::fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
+    for dir in folders {
+        if std::fs::symlink_metadata(dir).is_ok_and(|m| !m.is_dir()) {
             return Err(format!(
                 "{} is not a folder, so no key is kept in it",
                 dir.display()
             ));
         }
         // A folder of ours that was opened up is closed again; one of another user's is refused below.
-        crate::fsutil::private_dir(&dir)?;
-        check_dir(&dir)?;
+        crate::fsutil::private_dir(dir)?;
+        check_dir(dir)?;
     }
-    crate::fsutil::write_atomic(&path, bytes, crate::fsutil::WriteOpts::PRIVATE)
+    Ok(())
+}
+
+/// Write a file that holds a secret in `folders` in one step, for its owner alone.
+pub(crate) fn write_private(
+    home: &Path,
+    folders: &[PathBuf],
+    path: &Path,
+    bytes: &[u8],
+) -> Result<(), String> {
+    private_folders(home, folders)?;
+    crate::fsutil::write_atomic(path, bytes, crate::fsutil::WriteOpts::PRIVATE)
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 

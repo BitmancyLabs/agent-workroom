@@ -1213,6 +1213,31 @@ What an agent does with such a tool, the service takes as done by you, with all 
 no more than you need, if the service lets you make one. A key removed here still works elsewhere: revoke it where it was
 made.
 
+### Signing in to a service
+
+Some services give no key and want you to sign in on their own page. Workroom can do that (OAuth 2.1, as the tools'
+protocol has it), over the API below; the Tools page has no button for it yet. It was tried against made-up services only.
+
+- **It takes two steps.** The first finds out where you sign in and changes nothing: it tells you the site and the rights
+  that are asked for. Then you open that site in your browser and say yes there. Workroom never sees your password.
+- **Coming back.** Your browser is sent to a small door of Workroom's own on this computer (`http://127.0.0.1:PORT/back`),
+  open for ten minutes and for this one sign-in. When your browser is on another device that page does not open: copy its
+  address and give it to Workroom, which checks it the same way.
+- **Where it is kept and where it goes.** As a key is: in one file, `keys/signins/ID.json` in Workroom's data folder,
+  outside every sandbox, readable by your user only, and in no backup, record or page. It is sent to the tool's address
+  alone, and to the site it came from when it is renewed or ended. An agent never has it.
+- **Whose agents get it.** Those of the organizations you name, at first the one that is open, as with a key. A tool has
+  a key or a sign-in: one takes the other's place. The first sign-in, one at another site, or another organization puts
+  what you allowed for the tool back to *Ask me*, and "Before you start" asks again when who may use it changed.
+- **It is renewed by itself**, shortly before it ends. When the site says that it is over, the tool says so, nothing is
+  sent to the service, and you sign in again. A site that cannot be reached ends nothing.
+- **When a service wants more rights** than you gave, the call fails and the tool says so. Nothing is asked for by itself;
+  signing in again asks for them.
+- **Signing out** deletes the sign-in from this computer first and then tells the site. Where the site has no way to be
+  told, take Workroom out of its list of connected apps. In a terminal: `workroom config mcp ID key remove`.
+
+Some services let in only the programs they know. Workroom then says so, and a key is the way, if the service has one.
+
 ### What agents may do with a service
 
 **You choose for each tool of a service.** Its row on the Tools page lists what it offers, in its own words, with three
@@ -1267,7 +1292,8 @@ away, or back from an agent, asks nothing. What you accepted before Workroom nam
 named agents, and never for every agent.
 
 Over the API, each change in the record, by the person (`settings.mcp.add`, `settings.mcp.change`,
-`settings.mcp.users`, `settings.mcp.remove`, `tool.key.set`, `tool.key.remove`; a named agent's file changed with it has an entry of its own):
+`settings.mcp.users`, `settings.mcp.remove`, `tool.key.set`, `tool.key.remove`, `tool.sign_in.set`,
+`tool.sign_in.remove`; a named agent's file changed with it has an entry of its own):
 
 | Request | What it does |
 |---|---|
@@ -1277,6 +1303,11 @@ Over the API, each change in the record, by the person (`settings.mcp.add`, `set
 | `POST /api/mcp/ID/users` | Who may use it: `{"every": true}`, or `{"agents": [{"org", "id"}]}`, exactly these named agents (an empty list: nobody). Their files are written as the Agents page writes them. With `every`, the files stay as they are, so the same agents are picked when you take it back from the rest |
 | `POST /api/mcp/ID/key` | Give a remote one a key: `{"key", "header", "orgs"}`. Without `header` it goes where it went, else in `authorization`; without `orgs`, it is for the organizations it was for, else the one that is open. Without `key`, the one that is kept stays |
 | `POST /api/mcp/ID/key/remove` | Take the key away; the header and the organizations stay |
+| `POST /api/mcp/ID/connect` | Begin to sign in to the service of a remote one: `{"orgs"}`, as for a key. The answer has the `site` where you sign in, the `address` to open in a browser, the `rights` asked for, `orgs`, `back` (where the browser is sent) and `until`. Nothing is changed yet |
+| `GET /api/mcp/ID/connect` | How far that is: `stage` (`none`, `waiting`, `changing`, `done`, `late`, `left`, or `failed` with `why` and `details`), `site`, `until` |
+| `POST /api/mcp/ID/connect/back` | The address the browser was sent back to, when it did not open: `{"address"}` |
+| `POST /api/mcp/ID/connect/stop` | Let it be: what comes back is not taken any more |
+| `POST /api/mcp/ID/disconnect` | Sign out: delete what is kept and tell the site. `said` says what was done |
 | `POST /api/mcp/ID/look` | Ask a remote one now what it offers: `tools`, each with its `name`, `description`, `takes`, `reads_only` (what the service claims), `choice`, `print` (a fingerprint of all that is said of it), `gone`, and `was` when it said something else at your last say; and `look`, when it was asked and what was wrong |
 | `POST /api/mcp/ID/choice` | Choose for one of its tools: `{"tool", "choice": "ask" \| "allow" \| "off", "print"}`. `allow` is refused when `print` is not what the service says now |
 | `POST /api/mcp/ID/remove` | Take one out of the file. Refused while a named agent names it |

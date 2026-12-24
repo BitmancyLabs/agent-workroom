@@ -484,6 +484,13 @@ fn answer(
         // The key a service wants: kept outside every sandbox, for the organizations it is given for, and in no answer.
         ("POST", ["api", "mcp", id, "key"]) => engine.set_tool_key(id, &body, org),
         ("POST", ["api", "mcp", id, "key", "remove"]) => engine.remove_tool_key(id),
+        // Signing in to a service instead (`engine/services/connect.rs`): begun, how far it is, the address a browser was
+        // sent back to, let be, and signing out.
+        ("POST", ["api", "mcp", id, "connect"]) => engine.connect_tool(id, &body, org),
+        ("GET", ["api", "mcp", id, "connect"]) => engine.connect_stage(id),
+        ("POST", ["api", "mcp", id, "connect", "back"]) => engine.connect_back(id, &body),
+        ("POST", ["api", "mcp", id, "connect", "stop"]) => engine.connect_stop(id),
+        ("POST", ["api", "mcp", id, "disconnect"]) => engine.disconnect_tool(id),
         // A service among them: what it offers, asked now, and the person's choice for one of its tools.
         ("POST", ["api", "mcp", id, "look"]) => engine.look_at_service(id),
         ("POST", ["api", "mcp", id, "choice"]) => engine.choose_service_tool(id, &body),

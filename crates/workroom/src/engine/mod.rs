@@ -958,6 +958,8 @@ pub struct Engine {
     /// The tasks whose turn the last stop cut and whose work is still being brought back (`recover.rs`).
     bringing: Mutex<HashMap<i64, recover::Bringing>>,
     starting: starting::Gate,
+    /// The sign-ins to services that wait for the person to come back from their browser.
+    connecting: services::Connecting,
     /// The places turns take on their account and on the machine while they start (`turn_line.rs`).
     room: Mutex<turn_line::Room>,
     /// The order in which finished work goes into its project (`finish_line.rs`).

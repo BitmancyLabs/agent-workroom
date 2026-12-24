@@ -37,6 +37,7 @@ mod people;
 mod pinned;
 mod programs;
 mod project_folder;
+mod query;
 mod record;
 mod record_actions;
 mod record_entry;
@@ -48,6 +49,7 @@ mod sandbox_tools;
 mod service;
 mod settings_checks;
 mod setup;
+mod signins;
 mod task_cli;
 mod task_state;
 #[cfg(test)]

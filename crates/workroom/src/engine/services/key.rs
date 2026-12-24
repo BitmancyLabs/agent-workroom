@@ -16,9 +16,10 @@ use super::*;
 use crate::keys::{self, Owner};
 use crate::keys_cli;
 use crate::settings::{McpText, Settings};
+use crate::signins;
 
 /// The organizations a request names, checked: each is there. None when it names none.
-fn orgs_named(body: &Value) -> R<Option<Vec<String>>> {
+pub(super) fn orgs_named(body: &Value) -> R<Option<Vec<String>>> {
     const SHAPE: &str = "orgs is a list of organizations' ids, with one at least";
     let list = match body.get("orgs") {
         None | Some(Value::Null) => return Ok(None),
@@ -35,9 +36,12 @@ fn orgs_named(body: &Value) -> R<Option<Vec<String>>> {
 }
 
 impl Engine {
-    /// What is told of a service's key: never the key. None for a tool that wants none.
+    /// What is told of a service's key: never the key. None for a tool that wants none, or that the person signed in to.
     pub(in crate::engine) fn tool_key_told(&self, tool: &McpServer) -> Option<Value> {
         let bound = keys::Bound::of_tool(tool)?;
+        if signins::is_there(&self.home, &tool.id) {
+            return None;
+        }
         Some(super::super::account_keys::told(
             &self.home,
             Owner::Tool(&tool.id),
@@ -90,8 +94,14 @@ impl Engine {
             keys::Bound::of_tool(&now).ok_or_else(|| no(400, keys_cli::tool_takes_none(id)))?;
         let whose = Owner::Tool(id);
         if key.is_none() {
-            let kept = keys::status(&self.home, whose).map_err(|why| no(409, why))?;
-            if kept.is_none_or(|held| held.bound != bound) {
+            let signed_in = signins::read(&self.home, id).map_err(|why| no(409, why))?;
+            let kept = match signed_in {
+                Some(one) => Some(one.bound),
+                None => keys::status(&self.home, whose)
+                    .map_err(|why| no(409, why))?
+                    .map(|held| held.bound),
+            };
+            if kept.is_none_or(|kept| kept != bound) {
                 return Err(no(400, "give the key as {\"key\": \"...\"}"));
             }
         }
@@ -125,6 +135,10 @@ impl Engine {
                 };
                 no(500, format!("{why}{and}"))
             })?;
+            // A tool has one or the other.
+            if let Ok(Some(Some(one))) = self.drop_sign_in(id, &text) {
+                super::connect::tell(one);
+            }
         }
         let consent_needed = self.require_consent().is_err();
         let mut said = format!(

@@ -33,7 +33,7 @@ fn thing_of(entry: &Value) -> Option<String> {
         named("account", "account")
     } else if action.starts_with("settings.mcp.") || action.starts_with("service.tool_") {
         named("tool", "id")
-    } else if action.starts_with("tool.key.") {
+    } else if action.starts_with("tool.key.") || action.starts_with("tool.sign_in.") {
         named("tool", "tool")
     } else if action.starts_with("hook.") {
         named("hook", "id")
@@ -629,6 +629,7 @@ mod tests {
                 json!({"id": "printer", "tool": "find", "choice": "off"}),
             ),
             ("tool.key.set", json!({"tool": "printer"})),
+            ("tool.sign_in.set", json!({"tool": "printer"})),
             // Its tool is gone.
             ("tool.key.remove", json!({"tool": "old", "orgs": ["press"]})),
             ("hook.add", json!({"id": "letters"})),
