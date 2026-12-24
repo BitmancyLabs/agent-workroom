@@ -94,7 +94,7 @@ def pi_thinking(base, others):
         server.template = switch
         h.ok("GET", "/api/accounts?fresh=1")
         v = turn(t, effort="xhigh")
-        left_out = [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "names the thinking level xhigh" in e["data"].get("text", "")]
+        left_out = [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "without the thinking level xhigh" in e["data"].get("text", "")]
         check(kwargs(server) == {"enable_thinking": True} and len(left_out) == 1 and "does not take it" in left_out[0] and names(report(v)) == ["Off", "On"],
               "a level the server takes no more is left out and said, and on and off are offered by those names", json.dumps([kwargs(server), left_out, report(v).get("efforts")])[:1200])
         # And one that always thinks the same: no choice, and why.
