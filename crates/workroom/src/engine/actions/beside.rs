@@ -62,7 +62,8 @@ pub(in crate::engine) fn check_says_it(word: &str) -> &'static str {
     if word == COMMAND_FAILED {
         "had failed already"
     } else {
-        "could not run"
+        // It could not run, or it is not known whether it passed.
+        "gave no result"
     }
 }
 
@@ -217,14 +218,15 @@ impl Engine {
         if let Some(next) = lock(&self.checking).get_mut(&task_id) {
             next.take_if(|next| next.actor != "person");
         }
+        // The way to stop it before whose it is: the check of a person's that begins in between is then seen as theirs.
+        let Some(stop) = lock(&self.check_stops).get(&task_id).cloned() else {
+            return;
+        };
         let last = self.last_check(task_id);
         if last["state"] != "running" || last["by"] == "person" || !self.check_can_be_stopped(task)
         {
             return;
         }
-        let Some(stop) = lock(&self.check_stops).get(&task_id).cloned() else {
-            return;
-        };
         self.happened(
             "workroom",
             "check.stop",

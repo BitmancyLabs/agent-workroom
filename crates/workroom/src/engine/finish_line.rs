@@ -544,6 +544,14 @@ impl Engine {
                     Check::Cut
                 }
             }
+            // Stopped before its end, as its step had no need of it: it says nothing of the work, so one is run for this.
+            check::NOT_NEEDED if new => {
+                if busy {
+                    Check::Runs
+                } else {
+                    Check::Cut
+                }
+            }
             "failed" if new => Check::Failed("its check did not pass".into()),
             // It ended after the person finished the task, so they have not seen it: they decide, not the line.
             "unsure" if new => Check::Failed("its check is not known to have passed".into()),
