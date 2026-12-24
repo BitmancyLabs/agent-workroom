@@ -15,9 +15,10 @@ What is kept saves time and decides nothing: the tests of a change can write the
 The agent cannot open that folder, so no file in it is named to it. By hand the script asks git what changed since
 `main`, keeps what is its own in target/quick-check, and names the files there.
 
-What it builds is in .quick-build at the top of the work, which Workroom keeps between a task's runs as it does every
-folder there that git ignores. `--build` fills that folder and does no more: set as the project's command to build ahead
-(docs/ready-build.md), it has a new task's first quick check build only what the task changed.
+It builds in target/, with the settings every other cargo command here has, so that nothing is built twice. Workroom keeps
+that folder between a task's runs as it does every folder at the top of the work that git ignores. `--build` fills it and
+does no more: set as the project's command to build ahead (docs/ready-build.md), it has a new task's first quick check
+build only what the task changed.
 
 usage: quick_check.py [--pick | --build]     --pick says what it would run, and runs nothing
 exit 0 = nothing failed in what it ran, 1 = something failed or does not build, 2 = not all it picked could run
@@ -224,11 +225,22 @@ def in_order(tests, seconds, failed, unfinished):
 
 # What it keeps from run to run.
 
-class Folder:
-    """A folder kept between runs, with small files of JSON in it."""
+class Kept:
+    """A folder kept between runs, with small files of JSON in it. What the last runs found: which tests failed, which it
+    was stopped before, and how long each took on this machine."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, only_read=False, by_hand=False):
         self.dir = pathlib.Path(folder)
+        self.by_hand, self.room = by_hand, DETAILS
+        self.said = self.dir / "output"
+        if not only_read:
+            shutil.rmtree(self.said, ignore_errors=True)
+            self.said.mkdir(parents=True)
+        self.state = self.read("state.json", {})
+        for name, empty in (("failed", {}), ("unfinished", []), ("seconds", {})):
+            self.state.setdefault(name, empty)
+        self.known = {f"flow:{part}": seconds for part, (_, seconds) in flow_parts(ROOT / TESTS)[0].items()}
+        self.known.update({test: seconds_of(path) for test, path in test_files(ROOT).items() if test.startswith("page:")})
 
     def read(self, name, otherwise):
         try:
@@ -240,24 +252,6 @@ class Folder:
         new = self.dir / f"{name}.new"
         new.write_text(json.dumps(value))
         new.replace(self.dir / name)
-
-
-class Kept(Folder):
-    """What the last runs found: which tests failed, which it was stopped before, and how long each took on this
-    machine."""
-
-    def __init__(self, folder, only_read=False, by_hand=False):
-        super().__init__(folder)
-        self.by_hand, self.room = by_hand, DETAILS
-        self.said = self.dir / "output"
-        if not only_read:
-            shutil.rmtree(self.said, ignore_errors=True)
-            self.said.mkdir(parents=True)
-        self.state = self.read("state.json", {})
-        for name, empty in (("failed", {}), ("unfinished", []), ("seconds", {})):
-            self.state.setdefault(name, empty)
-        self.known = {f"flow:{part}": seconds for part, (_, seconds) in flow_parts(ROOT / TESTS)[0].items()}
-        self.known.update({test: seconds_of(path) for test, path in test_files(ROOT).items() if test.startswith("page:")})
 
     def seconds(self, test):
         return self.state["seconds"].get(test, self.known.get(test, UNLISTED))
@@ -302,48 +296,55 @@ def names_of(tests):
 
 # Building once.
 
-def files_of(root):
-    """What the programs are built from, but the page's source, which is built apart."""
-    r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates", "docs", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"],
-                       cwd=root, capture_output=True)
-    return sorted({n for n in os.fsdecode(r.stdout).split("\0") if n and not n.startswith((APP, TESTS + "flow", TESTS + "page")) and (root / n).is_file()})
-
+# Cargo goes by the times of the files, and target/ is built in by others too: the agent's own commands, the build made
+# ahead. So the files keep the times they come with. Workroom gives them (engine/ready.rs, `settle`): a file that is as the
+# last run of any kind saw it has the time it had then, and one that changed, or was put back, a later one than all that was
+# built. A list of times that only this script kept would not know of a build between two quick checks, and would have a file
+# that was put back pass for older than what was built before that.
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-class Stamps:
-    """The times of the files as the last build saw them. Cargo goes by a file's time, and each run gets a new copy of
-    the work, so a file that is as it was is given the time it had, and one that changed the time of now. Only in a copy
-    that is thrown away afterwards. They are kept beside what was built."""
+class Page:
+    """The page's built files in web/ as they are now, with their times and the folder's, to be put back. git ignores them,
+    and build.rs puts them into the program when that folder is newer than what it put there before. The page that a quick
+    check builds is thrown away with its copy of the work, and its tests read it from the folder. So cargo is shown the
+    folder as the agent has it: the program is not built again for that page, nor kept with it inside."""
 
-    def __init__(self, kept, root=ROOT):
-        self.kept, self.root, self.old = kept, root, kept.read("stamps.json", {})
-        self.now = {n: digest((root / n).read_bytes()) for n in files_of(root)}
-        # build.rs reads this folder whole, so the folders' own times count too.
-        news = root / "crates/workroom/src/news"
-        for d in [news, *(p for p in news.glob("*") if p.is_dir())]:
-            self.now[d.relative_to(root).as_posix()] = digest("\0".join(sorted(p.name for p in d.iterdir())).encode())
-        self.changed = [n for n, h in self.now.items() if self.old.get(n, [None])[0] != h]
-        self.gone = [n for n in self.old if n not in self.now]
+    def __init__(self, root=ROOT):
+        self.web = root / WEB
+        self.names = [line[len(WEB) + 1:] for line in (root / ".gitignore").read_text().splitlines() if line.startswith("/" + WEB)]
+        there = [self.web / n for n in self.names if (self.web / n).is_file()]
+        self.files = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in there}
+        self.at = self.web.stat().st_mtime_ns
 
-    def only_page(self):
-        """Did nothing but the page's built files change since the last build? Then the programs need no building."""
-        return bool(self.old) and not self.gone and all(n.startswith(WEB) for n in self.changed)
+    def put(self):
+        for name in self.names:
+            path = self.web / name
+            if name in self.files:
+                text, at = self.files[name]
+                path.write_bytes(text)
+                os.utime(path, ns=(at, at))
+            else:
+                path.unlink(missing_ok=True)
+        os.utime(self.web, ns=(self.at, self.at))
 
-    def set(self, page_served):
-        for name, (was, at) in self.old.items():
-            if name in self.now and (self.now[name] == was or page_served):
-                os.utime(self.root / name, ns=(at, at))
-        if self.old and not page_served:
-            for name in self.changed:
-                os.utime(self.root / name)
-            # A build that is stopped leaves some of these built: until one ends well, they count as changed.
-            self.kept.write("stamps.json", {n: v for n, v in self.old.items() if n in self.now and n not in self.changed})
 
-    def built(self):
-        self.kept.write("stamps.json", {n: [h, (self.root / n).stat().st_mtime_ns] for n, h in self.now.items()})
+def age_page(root=ROOT):
+    """Make all in web/ older than any build, so that cargo does not build the program for a change there: the tests read it
+    from the folder. Only in a copy that is thrown away: the next run has the real times, and then it is built."""
+    for path in [root / WEB, *(root / WEB).rglob("*")]:
+        os.utime(path, (1, 1), follow_symlinks=False)
+
+
+def drop_old_builds(root=ROOT):
+    """A task, or a build made ahead, from when this script built in a folder of its own, .quick-build, and the others in
+    target/ with all debug details. Nothing uses either any more: with both gone, target/ is built once from nothing."""
+    if (root / OLD_BUILT).is_dir():
+        shutil.rmtree(root / OLD_BUILT, ignore_errors=True)
+        shutil.rmtree(root / "target/debug", ignore_errors=True)
+        say("removed what was built before builds had one folder and no debug details: this once, everything is built again")
 
 
 class Build:
@@ -352,9 +353,10 @@ class Build:
     cargo said is in `output/build.txt`."""
     PROGRAMS = {"workroom", "workroom-fence"}
 
-    def __init__(self, kept, env, done):
-        self.kept, self.out, self.env, self.done = kept, kept.said / "build.txt", env, done
+    def __init__(self, kept, env, root=ROOT):
+        self.kept, self.out, self.env, self.root = kept, kept.said / "build.txt", env, root
         self.programs, self.over = threading.Event(), threading.Event()
+        self.program = ""  # where `workroom` is
         self.good, self.built, self.tests, self.errors, self.warnings = False, False, [], {}, {}
         self.why = ""  # why there is no build, when it could not be tried
         try:
@@ -381,7 +383,7 @@ class Build:
         missing = set(self.PROGRAMS)
         with open(self.out, "w") as out, open(self.out, errors="replace") as said:
             p = subprocess.Popen([*BUILD_AGAIN.split(), "--message-format", "json"],
-                                 cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=out, **TEXT)
+                                 cwd=self.root, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=out, **TEXT)
             rendered = []
             for line in p.stdout:
                 try:
@@ -395,16 +397,17 @@ class Build:
                         self.tests.append(m)
                     else:
                         missing.discard(m["target"]["name"])
+                        if m["target"]["name"] == "workroom":
+                            self.program = m["executable"]
                         if not missing:
                             self.built = True
                             self.programs.set()
+            p.stdout.close()
             self.good = p.wait() == 0
             if not self.good and not self.errors:
                 self.errors = {line: line for line in [line for line in said.read().splitlines() if line.strip()][-6:]}
             out.write("\n".join(rendered))
-        if self.good:
-            self.done()
-        elif self.built:
+        if self.built and not self.good:
             say_errors("FAILED: the unit tests do not build", self.errors, self.out, self.kept, BUILD_AGAIN)
 
     def hear(self, said):
@@ -417,29 +420,33 @@ class Build:
         return said.get("rendered") or ""
 
 
-# What is built is in here (`target`), with its files' times: at the top of the work, where Workroom keeps it.
-BUILT = ".quick-build"
+def build_programs(kept, env, as_given, served, root=ROOT):
+    """A build whose programs are there, or could not be built; its unit tests may still be under way. `as_given`: the page
+    as the agent has it, in a copy of the work that is thrown away. `served`: the tests read web/ from the folder."""
+    built = Page(root)
+    if as_given:
+        as_given.put()
+        if served:
+            age_page(root)
+    build = Build(kept, env, root)
+    build.programs.wait()
+    if as_given:
+        built.put()
+    return build
+
+
+OLD_BUILT = ".quick-build"
+# These build the same as the project's other cargo commands, so give neither a setting (CARGO_..., RUSTFLAGS, a variable
+# build.rs reads) that those have not: each would build all of it again after the other.
 BUILD = "cargo build --offline --locked --workspace"
 BUILD_AGAIN = "cargo test --no-run --offline --locked --workspace"
 PAGE_AGAIN = f"cd {APP} && npm run build"
 
 
-def build_env(target):
-    """The program is built without its page (build.rs), and the page tests have it read the page from the work: so no
-    change of the page builds the program again."""
-    return {**os.environ, "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_TARGET_DIR": str(target), "WORKROOM_PAGE_APART": "1"}
-
-
 def build_ahead(root=ROOT):
     """Build all a quick check builds, in the folder it builds in, and run nothing. The exit code."""
-    builds = Folder(root / BUILT)
-    builds.dir.mkdir(exist_ok=True)
-    stamps = Stamps(builds, root)
-    stamps.set(False)
-    code = subprocess.run(BUILD_AGAIN.split(), cwd=root, env=build_env(builds.dir / "target"), stdin=subprocess.DEVNULL).returncode
-    if code == 0:
-        stamps.built()
-    return code
+    drop_old_builds(root)
+    return subprocess.run(BUILD_AGAIN.split(), cwd=root, stdin=subprocess.DEVNULL).returncode
 
 
 def say_errors(what, errors, out, kept, again):
@@ -851,18 +858,17 @@ def main(argv):
         say(f"no test was run: nothing here can test what this change holds ({', '.join([*changed, *removed][:5])}{' and more' if len(changed) + len(removed) > 5 else ''})")
         return 0
 
-    builds = Folder(ROOT / BUILT) if given else kept
-    builds.dir.mkdir(exist_ok=True)
+    shutil.rmtree(kept.dir / "target", ignore_errors=True)  # where it built before, some GB
     if given:
-        shutil.rmtree(kept.dir / "target", ignore_errors=True)  # where it built before: some GB in a task begun then
-    env = {**build_env(builds.dir / "target"), "PYTHONUNBUFFERED": "1"}
+        drop_old_builds()
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     bad = [f"{name}: {because}" for name, because in got.lost.items()]
     for line in bad:
         say(f"FAILED {line}")
     of_page = [p for p in [*changed, *removed] if p.startswith((APP, WEB))]
     # These look at the built page, which git does not keep.
     by_page = [t for t in order if t.startswith("page:") or t == "web-lib.mjs"]
-    page_there = page_is_fresh()
+    page_there, as_given = page_is_fresh(), Page()
     no_page = "npm is not here" if not shutil.which("npm") else ""
     said = None
     try:
@@ -890,16 +896,11 @@ def main(argv):
     programs, unit = any(t.startswith(("flow:", "page:")) for t in order), [t for t in order if t.startswith("unit:")]
     build = None
     if programs or unit:
-        served = False
-        if given:
-            stamps = Stamps(builds)
-            # Only what the server sends beside the page's program changed: that too is read from the work.
-            served = stamps.only_page() and bool(stamps.changed)
-            stamps.set(served)
         if page_there:
             env["WORKROOM_TEST_WEB_DIR"] = str(ROOT / WEB)
-        build = Build(kept, env, stamps.built if given and not served else lambda: None)
-        build.programs.wait()
+        # The unit tests look at the page's files inside the program, the page tests at those in the folder. In a clone the
+        # files are the person's own: there cargo sees them as they are.
+        build = build_programs(kept, env, as_given if given else None, page_there and not unit)
         if build.why:
             # What needs no program still runs.
             say(f"nothing is built: {build.why}")
@@ -909,8 +910,8 @@ def main(argv):
             say_errors("it does not build", build.errors, build.out, kept, BUILD_AGAIN)
             return finish(kept, order, dict.fromkeys(order, "stopped"), {}, ["it does not build"], why)
         else:
-            say("the programs build" + (" (nothing but the page changed, so they were not built again)" if served else ""))
-    program = str(builds.dir / "target/debug/workroom")
+            say("the programs build")
+    program = build.program if build else ""
 
     def commands(test):
         if test in unit and not build.good:

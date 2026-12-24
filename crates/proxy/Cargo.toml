@@ -16,4 +16,6 @@ serde = "1.0.229"
 serde_json = "1.0.151"
 
 [dev-dependencies]
-rcgen = "0.14.12"
+# With the same features as in crates/workroom: with others a build with the tests and one without them would each build
+# it, and all of workroom, for themselves.
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring", "pem"] }

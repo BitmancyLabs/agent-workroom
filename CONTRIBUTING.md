@@ -8,6 +8,7 @@
 2. Work on a branch, one logical change per commit.
 3. Run the checks your change touches (see "Commands" in AGENTS.md). CI runs every target of `make ci` on each pull
    request, split in jobs that run at once (`.github/workflows/ci.yml`), so there is no need to run all of it first.
+   Builds hold no debug details, to keep `target/` small; for a debugger, build with `CARGO_PROFILE_DEV_DEBUG=2`.
 4. Open a pull request against `main`.
 
 The hooks refuse text that should not be public, such as a path in your home folder, a private network address, or the

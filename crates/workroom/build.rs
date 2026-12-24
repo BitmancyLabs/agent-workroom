@@ -41,13 +41,9 @@ const NOT_BUILT: &str = "document.getElementById(\"app\").textContent = \"This W
 /// Puts the page's files into `out`, and in `page_built.rs` whether they are the real ones.
 fn page(out: &Path) {
     println!("cargo::rerun-if-changed=src/page_files.rs");
-    println!("cargo::rerun-if-env-changed=WORKROOM_PAGE_APART");
     let release = env::var("PROFILE").is_ok_and(|p| p == "release");
-    // The quick check's builds (scripts/quick_check.py): there the program reads the page from its folder.
-    if !release && env::var_os("WORKROOM_PAGE_APART").is_some() {
-        return put(out, false);
-    }
-    // The folder, not its files: a file that is not there would have cargo run this at every build.
+    // The folder, not its files: a file that is not there would have cargo run this at every build. The quick check goes
+    // by this (scripts/quick_check.py, `Page`): a page it builds is no reason to build the program again.
     println!("cargo::rerun-if-changed=web");
     if release {
         // Not in a debug build: each edit of the page's source would build the program again. What is in web-app one by
