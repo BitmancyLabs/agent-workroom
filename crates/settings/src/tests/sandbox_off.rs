@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::sandbox_off::{
+    Began,
     Began::{ByItself, Person},
     Held, Open, Projects,
     Runs::{self, Open as RunsOpen, Sandboxed},
@@ -131,22 +132,34 @@ fn what_is_said_to_be_open_is_what_the_answer_lets_through() {
     }
 }
 
-/// Until everything that starts with no sandbox is there, no settings file can ask for it.
+/// The settings file takes the choice, and only its own words.
 #[test]
-fn the_settings_file_does_not_take_the_choice_yet() {
-    for text in [
+fn the_settings_file_takes_the_choice() {
+    assert_eq!(from("").unwrap().sandbox_off(), SandboxOff::default());
+    let game =
+        from("[sandbox]\noff = \"attended\"\n[projects.\"/srv/game\"]\nagent.sandbox = \"off\"\n")
+            .unwrap()
+            .sandbox_off();
+    assert_eq!(game.answer("/srv/game", Began::Person), Runs::Open);
+    assert_eq!(
+        game.answer("/srv/game", Began::ByItself),
+        Runs::Held(Held::Unattended)
+    );
+    assert_eq!(game.answer("/srv/web", Began::Person), Runs::Sandboxed);
+    // Either word alone turns nothing off.
+    for alone in [
         "[sandbox]\noff = \"always\"\n",
         "[agent]\nsandbox = \"off\"\n",
-        "[projects.\"/p\"]\nagent.sandbox = \"off\"\n",
     ] {
-        let why = from(text).unwrap_err();
-        assert!(
-            why.contains("no setting") || why.contains("not a setting a project can have"),
-            "{why}"
-        );
+        assert_eq!(from(alone).unwrap().sandbox_off().open(), None, "{alone}");
     }
-    for key in [SANDBOX_OFF, AGENT_SANDBOX] {
-        assert!(setting(key).is_none() && env_of_key(key).is_none(), "{key}");
-    }
-    assert_eq!(from("").unwrap().sandbox_off(), SandboxOff::default());
+    // The switch is the computer's: a project has none of its own.
+    let why = from("[projects.\"/srv/game\"]\nsandbox.off = \"always\"\n").unwrap_err();
+    assert!(why.contains("not a setting a project can have"), "{why}");
+    let words = |key| match setting(key).unwrap().shape {
+        Shape::Word(words) => words,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(words(SANDBOX_OFF), When::WORDS);
+    assert_eq!(words(AGENT_SANDBOX), ["on", "off"]);
 }

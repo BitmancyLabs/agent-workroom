@@ -457,7 +457,7 @@ function checkBlock(e: Ev, d: any, where?: Where): BlockOf<"check"> {
   const reason = plainWhy(d.why);
   const ended = passed ? "✓ The check passed" : failed ? "✕ The project's check failed" : unsure ? "? It is not known whether the project's check passed" : "✕ The check could not run";
   return { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed, unsure, ci: /^in the project's CI/.test(String(d.why ?? "")),
-    words: `${ended}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}`, why: reason.more ? String(d.why).trim() : "",
+    words: `${ended}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}${d.no_sandbox ? " · no sandbox" : ""}`, why: reason.more ? String(d.why).trim() : "",
     // A check the person asked for is theirs to send; Workroom sends only its own.
     who: !failed ? "" : d.workflow ? "The item's workflow waited for this check and decides what follows."
       : !d.by || d.by === "workroom" ? "" : "Not sent to the agent: you ran this check.",

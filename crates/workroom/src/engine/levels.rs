@@ -8,6 +8,7 @@
 //! its project has here; its own choices (agent, model, mode) are on its page.
 
 use super::*;
+use crate::settings::sandbox_off::{AGENT_SANDBOX, SANDBOX_OFF};
 use crate::settings::{self, Settings, PROJECT_KEYS};
 use serde_json::{json, Value};
 
@@ -28,8 +29,10 @@ impl Engine {
             org.name.clone()
         };
         let every = s.resolve(&self.cfg.flags);
-        // What an agent may do first (the keys an organization can limit), then the rest a project can set.
+        // What an agent may do first (the keys an organization can limit), then the rest a project can set. The computer's
+        // switch for no sandbox is no row of its own: what it and every organization let through is in the project's.
         let mut keys: Vec<&str> = crate::orgs::LIMIT_KEYS.to_vec();
+        keys.retain(|key| *key != SANDBOX_OFF);
         keys.extend(
             PROJECT_KEYS
                 .iter()
@@ -52,7 +55,11 @@ impl Engine {
                 } else {
                     None
                 };
-                let limit = org.limit(key).map(str::to_string);
+                let not_as_set = how_runs::not_as_set(s, key, Some(&dir));
+                let limit = match org.limit(SANDBOX_OFF) {
+                    Some("never") if key == AGENT_SANDBOX => Some("on".to_string()),
+                    _ => org.limit(key).map(str::to_string),
+                };
                 let (wins, from) = match (&own, &computer) {
                     (Some(v), _) => (Some(v.clone()), "project"),
                     (None, Some(v)) => (Some(v.clone()), "computer"),
@@ -60,7 +67,7 @@ impl Engine {
                 };
                 let in_use = wins
                     .as_deref()
-                    .map(|w| org.held(key, w).to_string())
+                    .map(|w| not_as_set.map_or(org.held(key, w), |_| "on").to_string())
                     .or_else(|| limit.clone());
                 let held = in_use != wins;
                 json!({
@@ -73,12 +80,14 @@ impl Engine {
                     "computer_by": by,
                     "variable": one.var,
                     "in_use": in_use,
-                    "from": if held { "org" } else { from },
+                    "from": if held && (limit.is_some() || not_as_set.is_none()) { "org" } else if held { "computer" } else { from },
                     "held": held,
+                    // Why, where it is not this organization's limit alone.
+                    "not_as_set": not_as_set,
                     "project_can": one.project,
                     // A list a project sets takes the place of this computer's list; it does not add to it.
                     "list": matches!(one.shape, settings::Shape::List(_)),
-                    "org_can": crate::orgs::LIMIT_KEYS.contains(&key),
+                    "org_can": key == AGENT_SANDBOX || crate::orgs::LIMIT_KEYS.contains(&key),
                 })
             })
             .collect();
@@ -199,6 +208,7 @@ impl Engine {
             "effort": own(&task.effort, "the program's own choice"),
             "mode": own(&task.mode, "asks as the rules say"),
             "network": agent.as_ref().map(|a| a.reaches()),
+            "no_sandbox": self.has_no_sandbox(task_id),
         });
         lv["problem"] = json!(self.agents_problem());
         Ok(lv)

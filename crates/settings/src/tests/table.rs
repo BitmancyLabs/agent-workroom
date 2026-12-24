@@ -1,6 +1,7 @@
 //! The settings table: one variable per key, its defaults, its words, and the README made from it.
 
 use super::*;
+use crate::sandbox_off::{AGENT_SANDBOX, SANDBOX_OFF};
 
 #[test]
 fn every_key_has_one_variable() {
@@ -54,6 +55,8 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "rules.other_tools",
             INTAKE_SCHEDULES,
             INTAKE_HOOKS_START,
+            SANDBOX_OFF,
+            AGENT_SANDBOX,
             MESSAGES_REACH,
             SESSIONS_REACH,
             WEB_SEARCH,
@@ -63,7 +66,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
     assert_eq!(
         PROJECT_KEYS.join(", "),
         "agent.kind, agent.program, agent.args, agent.egress, agent.commands_egress, agent.tools, agent.extra_ro, \
-         rules.edits, rules.commands, rules.read_commands, rules.other_tools"
+         rules.edits, rules.commands, rules.read_commands, rules.other_tools, agent.sandbox"
     );
     assert_eq!(
         FOLLOW_THE_KIND,
@@ -83,6 +86,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "agent.kind",
             "agent.program",
             "agent.quiet_minutes",
+            "agent.sandbox",
             "agent.warm_minutes",
             "backup.keep",
             "base.check_remote",
@@ -107,6 +111,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "rules.other_tools",
             "rules.project_allow_days",
             "rules.read_commands",
+            "sandbox.off",
             "sessions.reach",
             "web.search",
         ]
@@ -153,6 +158,8 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             ("rules.other_tools", vec!["allow", "ask", "deny"]),
             (INTAKE_SCHEDULES, vec!["off", "on"]),
             (INTAKE_HOOKS_START, vec!["wait", "run"]),
+            (SANDBOX_OFF, vec!["never", "attended", "always"]),
+            (AGENT_SANDBOX, vec!["on", "off"]),
             (MESSAGES_REACH, vec!["project", "goal", "family", "off"]),
             (SESSIONS_REACH, vec!["project", "goal", "family", "off"]),
             (WEB_SEARCH, vec!["exa", "parallel", "searxng", "off"]),

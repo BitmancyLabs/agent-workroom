@@ -79,6 +79,7 @@ export function SandboxFacts() {
   return (
     <dl className="facts">
       <dt>Where</dt><dd>{`On this machine, in a sandbox (${a.sandbox ?? "bubblewrap"}), on a copy of the task's files`}</dd>
+      {a.some_open ? <><dt>Not all</dt><dd><b>The sandbox is off for some work.</b> Its agents run as you, and none of this holds them.</dd></> : null}
       <dt>Sees</dt><dd>its copy of the project only: not your home folder, keys or other projects</dd>
       <dt>Network</dt><dd>{net.length ? `only ${net.map((x) => x.replace(/:443$/, "")).join(", ")}` : "none at all"}</dd>
       {Object.keys(r).length ? <><dt>Rules</dt><dd>{Object.entries(r).map(([k, v]) => `${RULE_WORDS[`rules.${k}`]?.[0] ?? k.replaceAll("_", " ")}: ${CHOICE_WORDS[v] ?? v}`).join(" · ")}</dd></> : null}

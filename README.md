@@ -46,6 +46,8 @@ To keep Workroom running in the background, and after a reboot, see [Run it as a
 
 - Linux on x86-64 or ARM64, with `bwrap` (bubblewrap), `socat` and `git`. On Debian or Ubuntu:
   `sudo apt-get install bubblewrap socat git`; on Fedora: `sudo dnf install bubblewrap socat git`.
+  Where the sandbox they make is not wanted, or cannot be had, it can be turned off
+  ([docs/agents.md](docs/agents.md#without-a-sandbox)).
 - An agent program on your PATH, signed in: Claude Code (`claude`), GitHub Copilot CLI (`copilot`) or Antigravity CLI
   (`agy`). The one found is used with no setting (one signed in before one that is not; `agent.kind` picks another).
   Sign in with the program's own command, or from the page's Accounts. Workroom starts it as it is and never opens its
@@ -293,6 +295,8 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `rules.project_allow_days` | `WORKROOM_RULES_PROJECT_ALLOW_DAYS` | How many days an "always allow" given for a project holds; then it lapses, the record says so, and the agent's next such request asks again (default 0: until taken back) | |
 | `intake.schedules` | `WORKROOM_INTAKE_SCHEDULES` | Whether the schedules written in workflow files make items by themselves: on or off (default off) | |
 | `intake.hooks_start` | `WORKROOM_INTAKE_HOOKS_START` | An item a webhook made: wait (its first step's actions wait for you) or run (default wait) | |
+| `sandbox.off` | `WORKROOM_SANDBOX_OFF` | Whether anything on this computer may run without a sandbox: never, attended (only work a person starts) or always (also what a schedule, a webhook or another agent starts); alone it changes nothing, agent.sandbox says which projects ask for it (default never) | |
+| `agent.sandbox` | `WORKROOM_AGENT_SANDBOX` | Whether agents, and the checks and commands of their tasks, run in a sandbox: on, or off where sandbox.off allows it; an account with an API key keeps the sandbox (default on) | yes |
 | `messages.reach` | `WORKROOM_MESSAGES_REACH` | Which other items' agents an agent may message: project (every item of its project), goal (those, and every item of its goal in the organization's other projects), family (the items its item made, made it, or were made beside it) or off (default project) | |
 | `sessions.reach` | `WORKROOM_SESSIONS_REACH` | Which other items' sessions (conversations and records) an agent may read, read-only: project (every item of its project), goal (those, and every item of its goal in the organization's other projects), family (the items its item made, made it, or were made beside it) or off (default project) | |
 | `web.search` | `WORKROOM_WEB_SEARCH` | Where a web search goes that an agent without a working one of its own asks Workroom for: exa or parallel (hosted, no key), searxng (your own server, at web.searxng) or off; each search asks as rules.other_tools says (default exa) | |

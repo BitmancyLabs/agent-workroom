@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use super::{lock, no, unusable, Engine, R};
 use crate::project_folder::WorksIn;
+use crate::settings::sandbox_off::{AGENT_SANDBOX, SANDBOX_OFF};
 use crate::settings::{self, Setting, Settings, PROJECT_KEYS, SECTIONS, SETTINGS};
 
 /// Is the setting one the page does not change ([`Setting::terminal_only`])? The data folder holds the tasks and the
@@ -82,6 +83,10 @@ fn used_when(key: &str) -> (&'static str, &'static str) {
         settings::PROJECT_ALLOW_DAYS => (
             "It is used for the next \"always allow\" given for a project; one given before keeps the end it had.",
             "used for the next always allow",
+        ),
+        SANDBOX_OFF | AGENT_SANDBOX => (
+            "It is used from the next turn. What runs without a sandbox and no longer may is ended now.",
+            "used from the next turn; what no longer may is ended now",
         ),
         _ if key.starts_with("rules.") => (
             "Agents use it now: a stricter rule from their next request, even in a turn that runs; a looser one from their next turn.",
@@ -283,6 +288,7 @@ impl Engine {
                         // A project can set its own; for a list, its list takes this one's place.
                         "project_can": one.project,
                         "list": matches!(one.shape, settings::Shape::List(_)),
+                        "not_as_set": super::how_runs::not_as_set(&s, key, None),
                     }),
                 )
             })
@@ -471,7 +477,8 @@ impl Engine {
         let project = self.project(project_id)?;
         let dir = project.folder().to_string();
         // An empty rule is no rule of its own: the project has the one every project has.
-        let value = value.filter(|v| !v.is_empty() || !key.starts_with("rules."));
+        let value =
+            value.filter(|v| !v.is_empty() || !(key.starts_with("rules.") || key == AGENT_SANDBOX));
         if !PROJECT_KEYS.contains(&key) {
             return Err(no(
                 400,

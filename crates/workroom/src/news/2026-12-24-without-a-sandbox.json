@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "07:10",
+  "kind": "new",
+  "title": "You can turn the sandbox off",
+  "body": "Agents still work in a closed-off space by default. Where that gets in the way, Settings, Rules now lets you turn it off for one project or for all. Such agents run as you and can reach whatever you can, so Workroom asks you to read what that means first.",
+  "open": "settings",
+  "moved": []
+}

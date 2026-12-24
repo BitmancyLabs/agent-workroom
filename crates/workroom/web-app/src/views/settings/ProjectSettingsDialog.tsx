@@ -98,7 +98,7 @@ export function ProjectSettingsDialog() {
                 from: r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
                 source: r.value === null ? (lr?.levels.computer !== null && lr?.levels.computer !== undefined ? "computer" : "builtin") : "project",
                 limit: lr?.levels.org ?? null, limitBy: v.levels?.org?.name,
-                note: lr?.held ? `${v.levels.org.name} holds this to ${valueWords(lr, lr.in_use)} for every project in it, so ${valueWords(lr, r.value ?? every)} is not used here.`
+                note: lr?.not_as_set ? lr.not_as_set : lr?.held ? `${v.levels.org.name} holds this to ${valueWords(lr, lr.in_use)} for every project in it, so ${valueWords(lr, r.value ?? every)} is not used here.`
                   : lr?.list ? (r.value !== null ? "This list takes the place of this computer's list: it does not add to it." : "Uses this computer's list. A list set here takes its place, not adds to it.") : null,
                 resetWords: "Use every project's", unsetWords: `As every project (${words(every)})`,
                 means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",

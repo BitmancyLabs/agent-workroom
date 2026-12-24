@@ -162,11 +162,11 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
       <section className="d-card" aria-labelledby="d-wall-h">
         <h4 id="d-wall-h" className="d-card-h">Safety</h4>
         <KV id="d-wall" className="kv" pairs={[
-          ["Sandbox", a.sandbox ?? "", a.sandbox && a.sandbox !== "not fenced" ? "ok" : "bad"],
-          ["Internet", <span id="d-network">{!network ? "not known: the settings no longer offer its account" : network.length
+          ["Sandbox", v.no_sandbox ? "off: its agent runs as you" : a.sandbox ?? "", !v.no_sandbox && a.sandbox ? "ok" : "bad"],
+          ["Internet", <span id="d-network">{v.no_sandbox ? "open: it can connect anywhere" : !network ? "not known: the settings no longer offer its account" : network.length
             // Each address whole (a host and its port are not split across lines); the list breaks between them.
             ? network.map((x: string, i: number) => <span key={x}>{i ? ", " : ""}<span className="inline-block max-w-full">{x.replace(/:443$/, "")}</span></span>) : "none"}</span>],
-          ["Sees", <span title={sees ? local(sees) : ""}>{sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</span>],
+          ["Sees", <span title={sees ? local(sees) : ""}>{v.no_sandbox ? "all you can: your home folder and other projects too" : sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</span>],
           ["Blocked", denied ? `${denied} in this task` : "nothing so far", denied ? "bad" : ""]]} />
       </section>
 

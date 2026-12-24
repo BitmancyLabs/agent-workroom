@@ -7,7 +7,7 @@ import { api } from "../lib/api";
 import { levelName, valueWords, type Level, type LevelRow, type Levels } from "../lib/levels";
 
 type Own = { in_use: string | null; from: Level | "task" | "none" };
-type TaskLevels = Levels & { problem: string | null; task: { org_name: string; agent: Own; model: Own; effort: Own; mode: Own; network: string[] | null } };
+type TaskLevels = Levels & { problem: string | null; task: { org_name: string; agent: Own; model: Own; effort: Own; mode: Own; network: string[] | null; no_sandbox?: boolean } };
 
 const fromWords = (from: string, org: string) => from === "task" ? "this task's own" : from === "none" ? "" : levelName(from as Level, org);
 
@@ -22,7 +22,7 @@ export function WhyThis({ taskId }: { taskId: number }) {
       <span className="min-w-0 text-sm" title={title}><b className="break-words">{value ?? "not set"}</b>{from && from !== "none" ? <span className="text-xs text-muted-foreground">{` · ${fromWords(from, org)}`}</span> : null}</span>
     </div>
   );
-  const rules = (v?.rows ?? []).filter((r: LevelRow) => r.key.startsWith("rules.") || r.key.endsWith(".reach"));
+  const rules = (v?.rows ?? []).filter((r: LevelRow) => r.key.startsWith("rules.") || r.key.endsWith(".reach") || r.key === "agent.sandbox");
   return (
     <details id="d-why" className="d-card" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
       <summary className="d-card-h cursor-pointer">Why it works this way</summary>
@@ -32,9 +32,9 @@ export function WhyThis({ taskId }: { taskId: number }) {
           {row("model", "Model", v.task.model.in_use, v.task.model.from)}
           {row("effort", "Thinking", v.task.effort.in_use, v.task.effort.from)}
           {row("mode", "Mode", v.task.mode.in_use, v.task.mode.from)}
-          {rules.map((r) => row(r.key, r.label, valueWords(r, r.in_use), r.from, r.held ? `${org} holds this back` : undefined))}
-          {row("network", "Internet", v.task.network === null ? "not known" : v.task.network.length ? v.task.network.map((x) => x.replace(/:443$/, "")).join(", ") : "none",
-            v.rows.find((r) => r.key === "agent.egress")?.from ?? "none")}
+          {rules.map((r) => row(r.key, r.label, valueWords(r, r.in_use), r.from, r.not_as_set ?? (r.held ? `${org} holds this back` : undefined)))}
+          {row("network", "Internet", v.task.no_sandbox ? "open: there is no sandbox" : v.task.network === null ? "not known" : v.task.network.length ? v.task.network.map((x) => x.replace(/:443$/, "")).join(", ") : "none",
+            v.rows.find((r) => r.key === (v.task.no_sandbox ? "agent.sandbox" : "agent.egress"))?.from ?? "none")}
           {v.problem ? <p className="small bad pt-1">{v.problem}</p> : null}
           <p className="small dim pt-1">The nearest level wins: this task, its project, its organization (only ever stricter), this computer, Workroom's default. Change them in the project's settings.</p>
         </div>

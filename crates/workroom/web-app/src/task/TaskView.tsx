@@ -42,12 +42,13 @@ import { carry, progress, settle, toast } from "../lib/toast";
 import type { Place, Tab, Want } from "../lib/openTask";
 import { SHOWN_MS, showPlace } from "./showPlace";
 import { go } from "../lib/route";
+import { openProjectSettings, openSettings } from "../lib/openSettings";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
 import { checkAwaited } from "../lib/workflows";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { Button } from "@/components/ui/button";
-import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { PanelRightClose, PanelRightOpen, ShieldOff } from "lucide-react";
 import { DETAILS_KEY, DETAILS_KEYS_WORDS, isDetailsKeys, useKeptOpen } from "../lib/panels";
 
 // A note that a quick check began or ended: not that one waits, or was dropped, while another runs.
@@ -346,8 +347,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     return begin(act(() => api("POST", `/api/tasks/${id}/prompt`, { text: last.prompt })), "The turn is tried again.", turnBusy);
   };
   const actions = {
-    start: () => begin(taskAct("start", {}, null), "The agent is starting in its sandbox.", turnBusy),
-    here: () => begin(taskAct("start", {}, null), "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
+    start: () => begin(taskAct("start", {}, null), v.no_sandbox ? "The agent is starting." : "The agent is starting in its sandbox.", turnBusy),
+    here: () => begin(taskAct("start", {}, null), v.no_sandbox ? "The agent is starting, outside the workflow's steps." : "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
     stop: () => taskAct("stop", {}, "Stopped."),
     retry, merge,
     combine: () => letAgentCombine(id, combines?.name).then(readAgain),
@@ -472,6 +473,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <div className="crumbs"><button className="link" data-view="overview" type="button" aria-label="Overview" onClick={() => go("overview")}><span className="l-wide">Overview</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
           <h2 className="text-balance max-sm:text-nowrap" id="t-title">{task.title}</h2>
           <TaskStatePill id="t-state" task={{ ...ended, pending: permissions.length }} base={project.base_branch} />
+          {v.no_sandbox ? <button id="t-open" className="pill warn flex-none before:hidden" type="button" aria-label="No sandbox" title="The sandbox is off for this project: this agent runs as you, and can reach whatever you can on this computer" onClick={() => void (v.chat ? openSettings("rules") : openProjectSettings(project.id, undefined, "agent.sandbox"))}><ShieldOff className="size-3.5" aria-hidden /><span className="max-sm:hidden">no sandbox</span></button> : null}
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
           <Button id="t-panel" variant="ghost" size="icon" className="ml-auto flex-none text-muted-foreground" aria-controls="details" aria-expanded={detailsShown}
             aria-label={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`} title={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`}
@@ -506,7 +508,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {button("carry", "", words.carry, "Start a task on one of your projects with what was said in this chat")}
         </>}
         more={<>
-          {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}
+          {button("check", "", "Run the check", v.no_sandbox ? "Run the project's check command on this task's work now, as you: the sandbox is off" : "Run the project's check command on this task's work now, in a sandbox of its own")}
           {button("update", "", words.update, kept ? `Gives the task your folder's newest files. Where you both changed the same part of a file, ${combiner(combines?.name)} brings the two together.` : running ? `When this turn ends, brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch), and checks if ${project.base_branch} is behind its remote. Where both changed the same lines, ${combiner(combines?.name)} is asked to resolve it.`)}
           {button("archive", "", archived ? "Unarchive" : "Archive", archived ? "Put this task back in its project's list in the side column" : "Take this task out of its project's list and out of Needs you. Nothing else changes: its work, branch and conversation stay, and a message to it brings it back.")}
           {button("unkeep", "", "Undo keeping", "Take this task's work back out of your folder")}
@@ -654,12 +656,14 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
         </> : v.events_cut ? <div className="cutnote">Earlier output of this task is not shown here. The Record tab has every step.</div> : null}
         {place?.entry === 0 && !unstarted ? <div className="chat-empty"><p>The task’s own text:</p>{ownText}</div> : null}
         </div>
-        {unstarted ? <div className="chat-empty"><p>{v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:"
+        {unstarted ? <div className="chat-empty"><p>{v.chat && v.no_sandbox ? "The chat has not started. Start the agent, and it gets a scratch folder of its own. The sandbox is off, so it runs as you. It will be asked:"
+          : v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:"
           : v.workflow?.held ? "It came from outside and waits for you to let it in. Nothing of it runs until you do. Read what it brought first:"
           : v.workflow?.needs_person ? `It is in ${v.workflow.step?.name || "its step"} and waits for you: ${String(v.workflow.why || "the workflow could not go on by itself").replace(/\.$/, "")}. Run the step again, or move it to another step. Its text:`
           : lineOf(task)?.begins ? "It has not begun: it starts by itself once its workflow has room for it. Its text:"
           : v.workflow && !v.workflow.builtin ? `${waitsWords(v.workflow)} Its text:`
           : lineOf(task)?.for === "after" ? "The agent has not started. It starts by itself once the tasks it waits for are finished, and gets a copy of the project with their work in it, and a sandbox. It will be asked:"
+          : v.no_sandbox ? "The agent has not started. Start the agent, and it gets a copy of the project to work in. The sandbox is off, so it runs as you. It will be asked:"
           : v.project?.history ? "The agent has not started. Start the agent, and it gets its own copy of your folder to work in, inside a sandbox. Your folder changes only when you keep its work. It will be asked:"
           : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
           {task.prompt_attachments?.length ? <div className="sent-with" id="prompt-attachments">{task.prompt_attachments.map((a: any, i: number) => <AttachedChip key={`${i}-${a.name}`} a={a} />)}</div> : null}

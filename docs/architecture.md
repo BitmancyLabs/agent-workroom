@@ -762,11 +762,9 @@ that takes too long is ended with all it started, so it never keeps Workroom fro
 
 ### No sandbox, where the person chose that
 
-NOT TO BE CHOSEN YET: the settings are refused until every part is there, and only a debug build's test hook turns it on.
-
-`settings/sandbox_off.rs` gives the one answer to how something runs, from this computer's switch, the project's
-choice and the strictest organization of the whole computer. The engine asks it before each turn, check and command
-(`engine/how_runs.rs`), asks it again for each that runs so, and ends one that may no longer. A
+`settings/sandbox_off.rs` gives the one answer to how something runs, from this computer's switch (`sandbox.off`), the
+project's choice (`agent.sandbox`) and the strictest organization of the whole computer. The engine asks it before each
+turn, check and command (`engine/how_runs.rs`), asks it again for each that runs so, and ends one that may no longer. A
 sandbox that cannot be made still refuses the start: it is never a reason to do without.
 
 - **What reverses an earlier rule.** `fence::none` used to want a written allowance with a date, at most 30 days ahead.
@@ -775,10 +773,19 @@ sandbox that cannot be made still refuses the start: it is never a reason to do 
   change of the settings, or of an organization, answers differently at once.
 - **What it gives up.** Everything a sandbox holds: the program runs as the person, reaches their files, their sign-ins
   and any place on the network, and the page, which answers any program of that person. The network list, the approvals
-  and the record are no walls there, and "Before you start", the conversation and the record say so.
+  and the record are no walls there, and "Before you start", the conversation and the record say so. Nor are Workroom's
+  own settings and an organization's limit, which are files of that person: they decide what may start with no sandbox,
+  and hold nothing that already runs so.
 - **`attended`** lets only what a person started run so. A schedule, a webhook and another agent's message start work in
-  the sandbox, as does anything whose start nobody is known to have made. One narrow case is let through: another
+  the sandbox, as does anything whose start nobody is known to have made. A check or a command goes by whoever began the
+  task's newest turn, in whichever of its sessions, so one that Workroom starts by itself after your turn runs as that
+  turn did. One narrow case is let through: another
   agent's message that reaches a turn the person started, while it runs, is read in that turn.
+- **Choosing it.** Both words are settings like any other (`settings/table.rs`) and either alone turns nothing off.
+  Letting more run so asks "Before you start" again (`consent`, `no_sandbox_within`); keeping the sandbox, or going back
+  to it, asks nobody. Where a project's word is not used, its settings say why (`how_runs::not_as_set`).
+- **A computer that can make no sandbox** does not start Workroom, unless some work may run without one: then what is
+  missing is a warning (`machine_checks::machine_as_set`), and what still needs a sandbox is refused when it starts.
 - **An API key** is kept from an agent only by the sandbox (the proxy adds it outside), so such an account keeps it.
 - **A task's checks and commands** (the project's setup and check, `run_check`, a workflow's command) run as its agent does,
   by the same answer (`engine/how_runs.rs`), since they run what it wrote. A project's ready-made build belongs to no task
