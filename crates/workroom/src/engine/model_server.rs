@@ -4,10 +4,17 @@
 //! - [`server_answers`]: whether it answers `GET /v1/models` within three seconds, its status, and, from a list in its
 //!   answer, the names of the models it offers and whether the account's model is one of them.
 //! - [`server_props`]: what llama.cpp's `GET /props` says of the model it serves, read by [`share_of`] and
-//!   [`server_vision`].
+//!   [`vision_of`]. [`props_lately`] asks it only when it was not asked lately, and [`known_props`] never asks: the
+//!   answer is kept once, here ([`KNOWN`]), for everything that reads it.
+//! - [`find`]: which model servers run on this machine, with what each says of its models, for the form that adds an
+//!   account. [`try_it`]: one short question with one tool in it, for the same form.
 //! - [`key_usage`]: an account with a provider's key is not asked, and says why.
 //!
-//! An HTTPS server is not asked: this check speaks no TLS. Nothing is kept here between two questions.
+//! An HTTPS server is not asked: this check speaks no TLS. [`server_answers`], [`find`] and [`try_it`] always ask: they
+//! say how the server is now. What the server says of itself on the way takes the kept answer's place
+//! ([`keep_newer`]), so tasks go by it at once, also after the server was started again with other settings. When it
+//! says nothing, the kept answer is dropped where a person asked, or where nothing listens there any more; a server that
+//! was only slow to answer Workroom's own asking keeps it ([`Asker`]).
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -17,10 +24,13 @@ use agent::server::{ModelServer, Scheme, PLACEHOLDER_TOKEN};
 
 use super::*;
 
+mod find;
+mod try_it;
+
 /// How long a model server is given to answer.
 const SERVER_TIME: Duration = Duration::from_secs(3);
 /// The most of a model server's answer that is read, and the most model names kept from it.
-const MAX_MODELS_ANSWER: usize = 256 << 10;
+const MAX_ANSWER: usize = 1 << 20;
 const MAX_MODELS_LISTED: usize = 50;
 
 /// A key account's usage: not known, with why. A provider's key has no documented request that says what is left
@@ -38,94 +48,212 @@ pub(super) fn key_usage(server: &ModelServer) -> Value {
     })
 }
 
-/// A connection to the person's model server, from this machine, outside any sandbox, made before `until`.
-fn connect(server: &ModelServer, until: Instant) -> Option<TcpStream> {
-    let left = || until.saturating_duration_since(Instant::now());
-    (server.host.as_str(), server.port)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut addrs| {
-            addrs.find_map(|a| {
-                let wait = left();
-                (!wait.is_zero())
-                    .then(|| TcpStream::connect_timeout(&a, wait).ok())
-                    .flatten()
-            })
-        })
+/// Why there is no connection to a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoConn {
+    /// Nothing listens at its address.
+    Refused,
+    /// It did not take the connection in time, or its name or network was not to be reached.
+    Slow,
 }
 
-/// One `GET path` on a plain-HTTP connection to the server, with the placeholder for a token, read until `until`: the
-/// answer's status and the whole of what was read (head and body). The body is read only when `body` says so of the
-/// status, until the server ends it, it is whole, or [`MAX_MODELS_ANSWER`] is read. Err: why there is no answer.
+/// A connection to the person's model server, from this machine, outside any sandbox, made before `until`.
+fn connect(server: &ModelServer, until: Instant) -> Result<TcpStream, NoConn> {
+    let mut why = NoConn::Slow;
+    let addrs = (server.host.as_str(), server.port).to_socket_addrs();
+    for (i, addr) in addrs.into_iter().flatten().enumerate() {
+        let wait = until.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            return Err(NoConn::Slow);
+        }
+        match TcpStream::connect_timeout(&addr, wait) {
+            Ok(conn) => return Ok(conn),
+            // Refused only when every address of the name refuses.
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                if i == 0 {
+                    why = NoConn::Refused;
+                }
+            }
+            Err(_) => why = NoConn::Slow,
+        }
+    }
+    Err(why)
+}
+
+/// Why a server that took a connection gave no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoAnswer {
+    /// It ended the connection before it had read the request.
+    Closed,
+    /// What came is no HTTP answer, or the connection ended with none.
+    NoHttp,
+    /// The time was over before an answer began.
+    Slow,
+    /// Nobody waits for the answer any more.
+    LetGo,
+}
+
+/// What came back on a connection.
+struct Answer {
+    status: u16,
+    /// Head and body, as much of them as was read.
+    text: Vec<u8>,
+    /// The time was over before the body was whole.
+    cut: bool,
+}
+
+/// How long a read lasts at most while somebody has to be there for its answer: then it is seen whether they still are.
+const LOOK_UP: Duration = Duration::from_millis(250);
+
+/// [`ask_on`] with a `GET`, and why there is no answer in words.
 fn get_on(
-    mut conn: TcpStream,
+    conn: TcpStream,
     place: &str,
     path: &str,
     until: Instant,
     body: impl Fn(u16) -> bool,
 ) -> Result<(u16, Vec<u8>), String> {
+    match ask_on(conn, place, path, None, until, None, body) {
+        Ok(answer) => Ok((answer.status, answer.text)),
+        Err(NoAnswer::Closed) => Err(format!("{place} closed the connection")),
+        Err(_) => Err(format!(
+            "{place} gave no HTTP answer within {} seconds",
+            SERVER_TIME.as_secs()
+        )),
+    }
+}
+
+/// One request on a plain-HTTP connection to the server, with the placeholder for a token, read until `until`: a
+/// `POST` of `sent` when there is one, else a `GET`. The body is read only when `body` says so of the status, until the
+/// server ends it, it is whole, or [`MAX_ANSWER`] is read. `gone` says that nobody waits for the answer any more: the
+/// connection is then ended, so that the server can stop its work too.
+fn ask_on(
+    mut conn: TcpStream,
+    place: &str,
+    path: &str,
+    sent: Option<&Value>,
+    until: Instant,
+    gone: Option<&dyn Fn() -> bool>,
+    body: impl Fn(u16) -> bool,
+) -> Result<Answer, NoAnswer> {
     let left = || until.saturating_duration_since(Instant::now());
-    let ask = format!(
-        "GET {path} HTTP/1.1\r\nHost: {place}\r\nAuthorization: Bearer {PLACEHOLDER_TOKEN}\r\nAccept: \
-         application/json\r\nConnection: close\r\n\r\n"
+    let method = if sent.is_some() { "POST" } else { "GET" };
+    let mut ask = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {place}\r\nAuthorization: Bearer {PLACEHOLDER_TOKEN}\r\nAccept: \
+         application/json\r\nConnection: close\r\n"
     );
+    if let Some(sent) = sent {
+        let sent = sent.to_string();
+        // The version is Anthropic's Messages API's own header; a server of another API reads past it.
+        ask.push_str(&format!(
+            "Content-Type: application/json\r\nAnthropic-Version: 2023-06-01\r\nContent-Length: {}\r\n\r\n{sent}",
+            sent.len()
+        ));
+    } else {
+        ask.push_str("\r\n");
+    }
     let _ = conn.set_write_timeout(Some(left().max(Duration::from_millis(1))));
     if conn.write_all(ask.as_bytes()).is_err() {
-        return Err(format!("{place} closed the connection"));
+        return Err(NoAnswer::Closed);
     }
-    let mut answer = Vec::new();
-    let mut buf = [0u8; 256];
-    let mut read = |answer: &mut Vec<u8>| -> bool {
-        let wait = left();
-        if wait.is_zero() || conn.set_read_timeout(Some(wait)).is_err() {
-            return false;
-        }
-        match conn.read(&mut buf) {
-            Ok(0) | Err(_) => false,
-            Ok(n) => {
-                answer.extend_from_slice(&buf[..n]);
-                true
+    let mut text = Vec::new();
+    let mut buf = [0u8; 8192];
+    // Some more of the answer: false when the server ended it.
+    let mut read = |text: &mut Vec<u8>| -> Result<bool, NoAnswer> {
+        loop {
+            if gone.is_some_and(|gone| gone()) {
+                return Err(NoAnswer::LetGo);
+            }
+            let wait = left();
+            if wait.is_zero() {
+                return Err(NoAnswer::Slow);
+            }
+            let wait = if gone.is_some() {
+                wait.min(LOOK_UP)
+            } else {
+                wait
+            };
+            if conn.set_read_timeout(Some(wait)).is_err() {
+                return Ok(false);
+            }
+            use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+            match conn.read(&mut buf) {
+                Ok(n) => {
+                    text.extend_from_slice(&buf[..n]);
+                    return Ok(n > 0);
+                }
+                Err(e) if matches!(e.kind(), WouldBlock | TimedOut | Interrupted) => {}
+                Err(_) => return Ok(false),
             }
         }
     };
-    while !answer.contains(&b'\n') && answer.len() < 1024 && read(&mut answer) {}
-    let Some(status) = status_of(&answer) else {
-        return Err(format!(
-            "{place} gave no HTTP answer within {} seconds",
-            SERVER_TIME.as_secs()
-        ));
+    while !text.contains(&b'\n') && text.len() < 1024 && read(&mut text)? {}
+    let Some(status) = status_of(&text) else {
+        return Err(NoAnswer::NoHttp);
     };
+    let mut cut = false;
     if body(status) {
-        while answer.len() < MAX_MODELS_ANSWER && !whole(&answer) && read(&mut answer) {}
+        while text.len() < MAX_ANSWER && !whole(&text) {
+            match read(&mut text) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(NoAnswer::Slow) => {
+                    cut = true;
+                    break;
+                }
+                Err(why) => return Err(why),
+            }
+        }
     }
-    Ok((status, answer))
+    Ok(Answer { status, text, cut })
+}
+
+/// Who has a server asked how it is. It decides what becomes of the kept answer when the server says nothing: a person
+/// asks because something changed, and Workroom asks by itself, also while the server is busy with a long answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Asker {
+    Person,
+    Workroom,
 }
 
 /// Does the person's model server answer? One `GET /v1/models`, from this machine, outside any sandbox, with the
 /// placeholder for a token; the whole of it is given [`SERVER_TIME`]. The status of the answer is read and, for an
 /// answer of 2xx, the names of the models it lists (`models`, at most [`MAX_MODELS_LISTED`]) and whether the account's
 /// model is one of them (`model_listed`); both are left out when the answer holds no list.
-pub(super) fn server_answers(server: &ModelServer) -> Value {
+pub(super) fn server_answers(server: &ModelServer, asker: Asker) -> Value {
     let place = server.place();
     let source = format!("GET {}/v1/models", server.base_url());
-    let until = Instant::now() + SERVER_TIME;
+    let asked = Instant::now();
+    let until = asked + SERVER_TIME;
+    let nothing_said = || {
+        if asker == Asker::Person {
+            drop_kept(server, asked);
+        }
+    };
     let conn = connect(server, until);
     if server.scheme == Scheme::Https {
         return json!({
             "known": false,
             "source": source,
-            "connects": conn.is_some(),
+            "connects": conn.is_ok(),
             "why": "an HTTPS server is not asked: this check speaks no TLS. Only whether its port takes a \
                     connection is told",
         });
     }
     let no =
         |why: String| json!({"known": true, "source": source, "server_answers": false, "why": why});
-    let Some(conn) = conn else {
-        return no(format!(
-            "{place} took no connection within {} seconds",
-            SERVER_TIME.as_secs()
-        ));
+    let conn = match conn {
+        Ok(conn) => conn,
+        Err(why) => {
+            if why == NoConn::Refused {
+                drop_kept(server, asked);
+            }
+            nothing_said();
+            return no(format!(
+                "{place} took no connection within {} seconds",
+                SERVER_TIME.as_secs()
+            ));
+        }
     };
     match get_on(conn, &place, "/v1/models", until, |s| {
         (200..300).contains(&s)
@@ -143,17 +271,29 @@ pub(super) fn server_answers(server: &ModelServer) -> Value {
                     .collect::<Vec<_>>());
             }
             // How many agents it answers at once, and the room each gets, when it says (llama.cpp's does).
-            if (200..300).contains(&status) {
-                if let Some((at_once, room)) = server_props(server).as_ref().and_then(share_of) {
-                    v["at_once"] = json!(at_once);
-                    if let Some(room) = room {
-                        v["room"] = json!(room);
-                    }
+            let asked_itself = Instant::now();
+            let said = (200..300)
+                .contains(&status)
+                .then(|| server_props(server))
+                .flatten();
+            if let Some((at_once, room)) = said.as_ref().and_then(share_of) {
+                v["at_once"] = json!(at_once);
+                if let Some(room) = room {
+                    v["room"] = json!(room);
                 }
+            }
+            match said {
+                Some(said) => {
+                    keep_newer(server, asked_itself, Some(Arc::new(said)));
+                }
+                None => nothing_said(),
             }
             v
         }
-        Err(why) => no(why),
+        Err(why) => {
+            nothing_said();
+            no(why)
+        }
     }
 }
 
@@ -163,39 +303,143 @@ pub(super) fn server_answers(server: &ModelServer) -> Value {
 /// question; a server of one model reads neither. None: not known (another kind of server, a key account, HTTPS, no
 /// answer, not JSON).
 pub(super) fn server_props(server: &ModelServer) -> Option<Value> {
+    props_until(server, Instant::now() + SERVER_TIME)?.1
+}
+
+/// [`server_props`] asked until `until`, with the status of the answer: a llama.cpp server with a password refuses it
+/// (401), also an older one whose list of models is open.
+fn props_until(server: &ModelServer, until: Instant) -> Option<(u16, Option<Value>)> {
     if server.scheme == Scheme::Https || server.key.is_some() || server.model.is_empty() {
         return None;
     }
-    // The model's name goes in the query as it is when it holds only letters, digits and `-._:`; else none is named.
-    let named = server
-        .model
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-._:".contains(c));
-    let path = if named {
-        format!("/props?model={}&autoload=false", server.model)
-    } else {
-        "/props".to_string()
-    };
-    let until = Instant::now() + SERVER_TIME;
+    // A model's name holds letters, digits and `. _ : / - @ +` (`agent::server::model_ok`); of these a query reads
+    // only `+` as something else, a blank.
+    let path = format!(
+        "/props?model={}&autoload=false",
+        server.model.replace('+', "%2B")
+    );
     let (status, answer) = get_on(
-        connect(server, until)?,
+        connect(server, until).ok()?,
         &server.place(),
         &path,
         until,
         |s| (200..300).contains(&s),
     )
     .ok()?;
-    if !(200..300).contains(&status) {
-        return None;
-    }
-    json_in(&answer).filter(Value::is_object)
+    let said = (200..300)
+        .contains(&status)
+        .then(|| json_in(&answer).filter(Value::is_object))
+        .flatten();
+    Some((status, said))
 }
 
-/// Can the account's model read pictures? llama.cpp's `GET /props` says `modalities.vision` ([`server_props`]), which
-/// is false when the model was loaded without its vision part (an mmproj file). Such a server answers a picture in a
-/// message with an error, and the turn fails. None: not known; the account's program is then taken at its word.
-pub(super) fn server_vision(server: &ModelServer) -> Option<bool> {
-    server_props(server)?["modalities"]["vision"].as_bool()
+/// What a server said of itself is kept this long: it is started again with other settings, or its model loaded again
+/// with its vision part, now and then, not every minute.
+const KEPT: Duration = Duration::from_secs(600);
+/// No answer, or one that says nothing Workroom reads, is kept a minute: a server that was down, or still loading its
+/// model, is asked again soon.
+const NO_ANSWER_KEPT: Duration = Duration::from_secs(60);
+
+/// When a server was asked, and what it said.
+type Asked = (Instant, Option<Arc<Value>>);
+
+/// What each server answered to [`server_props`], by [`server_key`].
+static KNOWN: Mutex<BTreeMap<String, Asked>> = Mutex::new(BTreeMap::new());
+
+/// One name for a server and the model asked of it: two accounts with the same one share the server.
+pub(in crate::engine) fn server_key(server: &ModelServer) -> String {
+    format!("{} {}", server.base_url(), server.model)
+}
+
+/// Whether what a server said still counts. An answer is kept whole: one that says any of what Workroom reads is as
+/// good as it gets for [`KEPT`], since a server that leaves a part out leaves it out the next minute too.
+fn fresh((at, said): &Asked) -> bool {
+    let tells = said
+        .as_ref()
+        .is_some_and(|p| share_of(p).is_some() || vision_of(p).is_some());
+    at.elapsed() < if tells { KEPT } else { NO_ANSWER_KEPT }
+}
+
+/// What was kept of a server, while it counts; the inner None is a server that gave no answer.
+fn kept(server: &ModelServer) -> Option<Option<Arc<Value>>> {
+    lock(&KNOWN)
+        .get(&server_key(server))
+        .filter(|asked| fresh(asked))
+        .map(|(_, said)| said.clone())
+}
+
+/// What the server last said of itself, when it was asked lately; nothing is asked.
+pub(in crate::engine) fn known_props(server: &ModelServer) -> Option<Arc<Value>> {
+    kept(server).flatten()
+}
+
+/// What the server says of itself ([`server_props`]), asked of it unless it was asked lately. The question takes at
+/// most a few seconds; call it outside every lock.
+pub(in crate::engine) fn props_lately(server: &ModelServer) -> Option<Arc<Value>> {
+    if let Some(said) = kept(server) {
+        return said;
+    }
+    let asked = Instant::now();
+    keep_newer(server, asked, server_props(server).map(Arc::new))
+}
+
+/// Keep what a server said when it was asked at `asked`, unless the answer to a later question is there already: two
+/// can be under way at once, and the slower one is not the newer one. Gives the one that counts now.
+fn keep_newer(
+    server: &ModelServer,
+    asked: Instant,
+    said: Option<Arc<Value>>,
+) -> Option<Arc<Value>> {
+    let mut known = lock(&KNOWN);
+    let key = server_key(server);
+    if let Some((_, newer)) = known.get(&key).filter(|(at, _)| *at > asked) {
+        return newer.clone();
+    }
+    known.insert(key, (asked, said.clone()));
+    said
+}
+
+/// Drop the kept answer when the server was asked at `asked` and said nothing. It is not replaced by a "no answer" that
+/// would count for a minute: the server may be starting again right now, and what needs it next asks again.
+fn drop_kept(server: &ModelServer, asked: Instant) {
+    let mut known = lock(&KNOWN);
+    let key = server_key(server);
+    if known.get(&key).is_some_and(|(at, _)| *at <= asked) {
+        known.remove(&key);
+    }
+}
+
+/// Drop what was kept of every model of the server at this place, when a person has it asked as a whole: it may serve
+/// others now, or the same ones in another way. `localhost` and `127.0.0.1` are one place here.
+fn forget(server: &ModelServer) {
+    let mut places = vec![format!("{} ", server.base_url())];
+    for (one, other) in [("127.0.0.1", "localhost"), ("localhost", "127.0.0.1")] {
+        if server.host == one {
+            places.push(format!(
+                "{}://{other}:{} ",
+                server.scheme.word(),
+                server.port
+            ));
+        }
+    }
+    lock(&KNOWN).retain(|key, _| !places.iter().any(|p| key.starts_with(p)));
+}
+
+/// Put an answer in the kept ones, as if the server had given it `ago`.
+#[cfg(test)]
+pub(in crate::engine) fn said_before(server: &ModelServer, ago: Duration, said: Option<Value>) {
+    lock(&KNOWN).insert(
+        server_key(server),
+        (Instant::now() - ago, said.map(Arc::new)),
+    );
+}
+
+/// Can the account's model read pictures, from what its server's `GET /props` said? llama.cpp says
+/// `modalities.vision`, which is false when the model was loaded without its vision part (an mmproj file). Such a
+/// server answers a picture in a message with an error, and the turn fails. None: not known; the account's program is
+/// then taken at its word.
+pub(in crate::engine) fn vision_of(props: &Value) -> Option<bool> {
+    props["modalities"]["vision"].as_bool()
 }
 
 /// The most requests a server can be said to answer at once, and the most tokens of room it can be said to give each:
@@ -241,30 +485,37 @@ fn whole(answer: &[u8]) -> bool {
     if let Some(n) = header(&head, "content-length").and_then(|n| n.parse::<usize>().ok()) {
         return body.len() >= n;
     }
+    // The chunks are walked only where the body could end here: a chunk may hold the same letters as the end does.
     header(&head, "transfer-encoding").is_some_and(|t| t.contains("chunked"))
-        && body.windows(5).any(|w| w == b"0\r\n\r\n")
+        && body.ends_with(b"\r\n\r\n")
+        && chunks(body).1
 }
 
 /// The body of an answer whose body comes in chunks, put together; what cannot be read ends it.
-fn unchunk(mut body: &[u8]) -> Vec<u8> {
+fn unchunk(body: &[u8]) -> Vec<u8> {
+    chunks(body).0
+}
+
+/// A chunked body put together as far as it can be read, and whether its last chunk (of size 0) is there.
+fn chunks(mut body: &[u8]) -> (Vec<u8>, bool) {
     let mut out = Vec::new();
     while let Some(eol) = body.windows(2).position(|w| w == b"\r\n") {
         let size = String::from_utf8_lossy(&body[..eol]);
         let Ok(n) = usize::from_str_radix(size.split(';').next().unwrap_or("").trim(), 16) else {
             break;
         };
+        if n == 0 {
+            return (out, true);
+        }
         let start = eol + 2;
         // The size is the server's word: one past what this answer holds ends it, however large.
-        let Some(end) = start
-            .checked_add(n)
-            .filter(|&end| n > 0 && end <= body.len())
-        else {
+        let Some(end) = start.checked_add(n).filter(|&end| end <= body.len()) else {
             break;
         };
         out.extend_from_slice(&body[start..end]);
         body = body.get(end + 2..).unwrap_or(&[]);
     }
-    out
+    (out, false)
 }
 
 /// The JSON an answer's body holds, put together when it came in chunks.
@@ -308,9 +559,39 @@ fn status_of(head: &[u8]) -> Option<u16> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    /// As a person has it asked.
+    fn server_answers(server: &ModelServer) -> Value {
+        super::server_answers(server, Asker::Person)
+    }
+
+    /// The end of a chunked body is its chunk of size 0, not the same letters inside a chunk, even where the answer has
+    /// come just so far.
+    #[test]
+    fn the_end_of_a_chunked_answer_inside_a_chunk_is_not_its_end() {
+        let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let so_far = format!("{head}b\r\n{{\"a\"\r\n0\r\n\r\n");
+        assert!(!whole(so_far.as_bytes()));
+        assert!(whole(format!("{so_far}\r\n0\r\n\r\n").as_bytes()));
+        assert!(whole(format!("{head}0\r\nX-Sum: 1\r\n\r\n").as_bytes()));
+        // Sent in two parts, with the split where the first one looks like an end.
+        let far = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = far.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut conn, _) = far.accept().unwrap();
+            let _ = conn.read(&mut [0u8; 1024]);
+            // JSON takes line ends between its parts: `{"data":` CR LF `0`... is made of blanks and a number.
+            let _ = conn.write_all(format!("{head}c\r\n{{\"n\":\r\n0\r\n\r\n").as_bytes());
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = conn.write_all(b"\r\n1\r\n}\r\n0\r\n\r\n");
+            std::thread::sleep(Duration::from_secs(1));
+        });
+        let server = ModelServer::parse(&format!("http://127.0.0.1:{port}"), "m").unwrap();
+        assert_eq!(server_props(&server), Some(json!({"n": 0})));
+    }
 
     #[test]
     fn a_chunk_size_past_what_the_answer_holds_ends_the_body_without_a_panic() {
@@ -325,11 +606,175 @@ mod tests {
         assert_eq!(unchunk(b"2\r\nab\r\n1\r\nc\r\n0\r\n\r\n"), b"abc");
     }
 
-    fn serve(answer: Option<&'static str>) -> ModelServer {
+    /// A port of 127.0.0.1 that refuses every connection for as long as the socket beside it is held. The socket has
+    /// the port and never listens: one that was only free again could be taken by another test before it is asked.
+    pub(super) fn nobodys_port() -> (std::os::fd::OwnedFd, u16) {
+        use rustix::net::{bind, getsockname, socket_with, AddressFamily, SocketFlags, SocketType};
+        let held = socket_with(
+            AddressFamily::INET,
+            SocketType::STREAM,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        let any = std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0);
+        bind(&held, &any).unwrap();
+        let at = std::net::SocketAddrV4::try_from(getsockname(&held).unwrap()).unwrap();
+        (held, at.port())
+    }
+
+    pub(super) fn serve(answer: Option<&'static str>) -> ModelServer {
+        serve_counted(answer).0
+    }
+
+    /// The pages of a stand-in server: the path with its query, the status, more lines of the head, and the body.
+    pub(super) type Pages = Vec<(&'static str, u16, &'static str, Value)>;
+
+    /// A stand-in server that answers each path in its own way, and any other with 404.
+    pub(super) fn serve_pages(pages: Pages) -> ModelServer {
         let far = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = far.local_addr().unwrap().port();
         std::thread::spawn(move || {
+            for mut conn in far.incoming().flatten() {
+                // The whole request is read first: an end with some of it unread would reset the connection.
+                let mut asked = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !whole(&asked) && !(asked.starts_with(b"GET") && asked.ends_with(b"\r\n\r\n"))
+                {
+                    match conn.read(&mut buf) {
+                        Ok(n) if n > 0 => asked.extend_from_slice(&buf[..n]),
+                        _ => break,
+                    }
+                }
+                let asked = String::from_utf8_lossy(&asked).to_string();
+                let path = asked.split(' ').nth(1).unwrap_or("");
+                let none = ("", 404, "", json!({"error": {"message": "File Not Found"}}));
+                let (_, status, head, body) = pages.iter().find(|p| p.0 == path).unwrap_or(&none);
+                let body = body.to_string();
+                let _ = conn.write_all(
+                    format!(
+                        "HTTP/1.1 {status} X\r\n{head}Content-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        ModelServer::parse(&format!("http://127.0.0.1:{port}"), "m").unwrap()
+    }
+
+    /// The person started the server again and opened Accounts: what it says now is what the next task goes by.
+    #[test]
+    fn a_fresh_answer_takes_the_kept_ones_place() {
+        let mut up = serve(Some(ok_with(
+            &json!({"data": [{"id": "m"}], "total_slots": 4}),
+        )));
+        up.model = "asked-afresh".into();
+        let slots = |s: &ModelServer| known_props(s).as_deref().and_then(share_of).map(|s| s.0);
+        said_before(&up, Duration::from_secs(5), Some(json!({"total_slots": 1})));
+        server_answers(&up);
+        assert_eq!(slots(&up), Some(4));
+        // A server that is down for a moment: its old answer no longer counts, and it is asked again when needed.
+        let (_held, port) = nobodys_port();
+        let mut down = up.clone();
+        down.port = port;
+        said_before(
+            &down,
+            Duration::from_secs(5),
+            Some(json!({"total_slots": 1})),
+        );
+        server_answers(&down);
+        assert!(kept(&down).is_none());
+    }
+
+    /// Accounts asks each server again by itself. One that is busy with a long answer misses its three seconds, and
+    /// what it said of its model still holds: without it, a picture would go to a model that reads none.
+    #[test]
+    fn a_server_that_was_only_slow_keeps_its_answer_unless_a_person_asked() {
+        let blind = || Some(json!({"modalities": {"vision": false}}));
+        let recent = Duration::from_secs(5);
+        let vision = |s: &ModelServer| known_props(s).as_deref().and_then(vision_of);
+        // The whole of it is late, or only what it says of itself.
+        let silent = serve(None);
+        let mut half = serve(Some(ok_with(&json!([]))));
+        half.model = "no-props".into();
+        let list_only = serve_pages(vec![(
+            "/v1/models",
+            200,
+            "",
+            json!({"data": [{"id": "m"}]}),
+        )]);
+        std::thread::scope(|scope| {
+            for server in [&silent, &half, &list_only] {
+                scope.spawn(move || {
+                    said_before(server, recent, blind());
+                    super::server_answers(server, Asker::Workroom);
+                    assert_eq!(vision(server), Some(false), "{}", server.base_url());
+                    server_answers(server);
+                    assert_eq!(vision(server), None, "a person asked");
+                });
+            }
+        });
+        // Nothing listens there any more: it was stopped, and may come back with another model.
+        let (_held, port) = nobodys_port();
+        let mut down = silent.clone();
+        down.port = port;
+        said_before(&down, recent, blind());
+        super::server_answers(&down, Asker::Workroom);
+        assert_eq!(vision(&down), None);
+    }
+
+    /// The page asks the programs again by itself when one's sign-in, update or install has ended. A server that is busy
+    /// just then keeps its answer; "Check again", pressed by a person, lets it go.
+    #[test]
+    fn a_program_that_ended_does_not_ask_a_busy_server_as_a_person_does() {
+        use crate::engine::accounts::{server_usage, Afresh};
+        let mut busy = serve(None);
+        busy.model = "busy-when-a-program-ended".into();
+        said_before(
+            &busy,
+            Duration::from_secs(5),
+            Some(json!({"modalities": {"vision": false}})),
+        );
+        let vision = || known_props(&busy).as_deref().and_then(vision_of);
+        server_usage(&busy, Afresh::from_query(Some("programs")));
+        assert_eq!(vision(), Some(false));
+        server_usage(&busy, Afresh::from_query(Some("1")));
+        assert_eq!(vision(), None, "a person asked");
+    }
+
+    /// A question that began before the server was started again ends with nothing, after a newer one had its answer.
+    #[test]
+    fn an_older_nothing_does_not_take_a_newer_answers_place() {
+        let far = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = far.local_addr().unwrap().port();
+        let server = ModelServer::parse(&format!("http://127.0.0.1:{port}"), "older").unwrap();
+        let slow = {
+            let server = server.clone();
+            std::thread::spawn(move || props_lately(&server))
+        };
+        // Asked, and not answered yet.
+        let (mut conn, _) = far.accept().unwrap();
+        let _ = conn.read(&mut [0u8; 1024]);
+        let newer = json!({"total_slots": 4});
+        keep_newer(&server, Instant::now(), Some(Arc::new(newer.clone())));
+        drop(conn);
+        assert_eq!(slow.join().unwrap().as_deref(), Some(&newer));
+        assert_eq!(known_props(&server).as_deref(), Some(&newer));
+        // Nor does it drop it.
+        drop_kept(&server, Instant::now() - Duration::from_secs(60));
+        assert!(known_props(&server).is_some());
+    }
+
+    /// The stand-in server, and how many times it was asked.
+    fn serve_counted(answer: Option<&'static str>) -> (ModelServer, Arc<AtomicUsize>) {
+        let far = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = far.local_addr().unwrap().port();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
             for conn in far.incoming().flatten() {
+                count.fetch_add(1, Ordering::SeqCst);
                 let mut conn = conn;
                 let mut buf = [0u8; 1024];
                 let _ = conn.read(&mut buf);
@@ -342,7 +787,62 @@ mod tests {
                 }
             }
         });
-        ModelServer::parse(&format!("http://127.0.0.1:{port}"), "m").unwrap()
+        let server = ModelServer::parse(&format!("http://127.0.0.1:{port}"), "m").unwrap();
+        (server, asked)
+    }
+
+    /// An answer of 200 with this body.
+    fn ok_with(body: &Value) -> &'static str {
+        let body = body.to_string();
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+        Box::leak((head + &body).into_boxed_str())
+    }
+
+    /// How many agents a server answers at once and whether its model reads pictures come in one answer: whichever
+    /// is wanted first asks, and the other reads what was kept.
+    #[test]
+    fn a_server_is_asked_once_for_all_it_says_of_itself() {
+        use super::super::{offers::server_vision, serving::serving};
+        let both = json!({"total_slots": 4, "modalities": {"vision": false}});
+        for vision_first in [true, false] {
+            let (mut server, asked) = serve_counted(Some(ok_with(&both)));
+            server.model = format!("asked-once-{vision_first}");
+            for vision in [vision_first, !vision_first, vision_first] {
+                if vision {
+                    assert_eq!(server_vision(&server), Some(false));
+                } else {
+                    assert_eq!(serving(&server).map(|s| s.at_once), Some(4));
+                }
+            }
+            assert_eq!(asked.load(Ordering::SeqCst), 1, "{}", server.model);
+        }
+    }
+
+    /// An answer that says one of the two is kept whole for ten minutes. No answer, or one that says neither, is
+    /// kept a minute.
+    #[test]
+    fn an_answer_that_says_a_part_is_kept_as_long_as_a_whole_one() {
+        let now = json!({"total_slots": 9});
+        for (i, (said, ago, asks)) in [
+            (Some(json!({"total_slots": 4})), 120, 0),
+            (Some(json!({"modalities": {"vision": true}})), 120, 0),
+            (Some(json!({"total_slots": 4})), 601, 1),
+            (Some(json!({"error": "no such page"})), 30, 0),
+            (Some(json!({"error": "no such page"})), 61, 1),
+            (None, 30, 0),
+            (None, 61, 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mut server, asked) = serve_counted(Some(ok_with(&now)));
+            server.model = format!("kept-a-while-{i}");
+            said_before(&server, Duration::from_secs(ago), said.clone());
+            let got = props_lately(&server);
+            assert_eq!(asked.load(Ordering::SeqCst), asks, "{said:?} {ago} s ago");
+            let want = if asks == 1 { Some(now.clone()) } else { said };
+            assert_eq!(got.as_deref(), want.as_ref());
+        }
     }
 
     fn serve_model(answer: &'static str, model: &str) -> ModelServer {
@@ -393,6 +893,7 @@ mod tests {
     /// other answer, or none, says nothing.
     #[test]
     fn a_model_server_says_whether_its_model_reads_pictures() {
+        let server_vision = |server: &ModelServer| vision_of(&server_props(server)?);
         let props = |vision: &str| -> &'static str {
             let body = format!(
                 "{{\"model_alias\":\"m\",\"modalities\":{{\"vision\":{vision},\"audio\":false}}}}"
@@ -512,9 +1013,7 @@ mod tests {
             "it waits three seconds, not more"
         );
 
-        let gone = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = gone.local_addr().unwrap().port();
-        drop(gone);
+        let (_held, port) = nobodys_port();
         let down =
             server_answers(&ModelServer::parse(&format!("http://127.0.0.1:{port}"), "m").unwrap());
         assert_eq!(

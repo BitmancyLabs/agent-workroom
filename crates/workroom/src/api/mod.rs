@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use signin::address_key;
 
 use crate::checks;
-use crate::engine::{lock, no, now, Config, Engine, Refusal, R};
+use crate::engine::{lock, no, now, Afresh, Config, Engine, Refusal, R};
 use crate::machine_checks;
 use crate::password;
 use crate::settings::{self, Settings};
@@ -499,7 +499,8 @@ fn answer(
         return respond_json(stream, status, &health);
     }
     if req.path.starts_with("/api/") {
-        return match route(engine, req) {
+        let carried = route(engine, req, &|| stream.gone());
+        return match carried {
             Ok(v) => respond_json_to(stream, req, 200, &carried_out(&req.method, v)),
             Err(Refusal { status, text, api }) => {
                 let mut answer = json!({"error": text});

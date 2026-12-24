@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "09:38",
+  "kind": "new",
+  "title": "Workroom finds the model servers on this computer",
+  "body": "Add account, Model server on this machine: press Look for one on this computer and pick a model of Ollama, LM Studio, llama.cpp or vLLM. Try it then says whether the model can do tasks.",
+  "open": "accounts",
+  "moved": []
+}

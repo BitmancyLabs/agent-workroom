@@ -35,7 +35,9 @@ pub(super) fn carried_out(method: &str, mut answer: Value) -> Value {
     answer
 }
 
-pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
+/// Carries a request out. `gone` says whether the one who sent it has ended the connection, for the request that may
+/// take minutes and is of no use then.
+pub(super) fn route(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool) -> R<Value> {
     let body: Value = if req.method == "POST" && !req.body.is_empty() {
         serde_json::from_slice(&req.body)
             .map_err(|_| no(400, "the request body is not valid JSON"))?
@@ -51,7 +53,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     // The open organization, which an answer is about beside this computer's own things (`engine::placing`).
     let org = reading(|| place::check(engine, req, &parts, &body))?;
-    let answer = answer(engine, req, &parts, body, org.as_deref())?;
+    let answer = answer(engine, req, &parts, body, org.as_deref(), gone)?;
     match org {
         Some(org) => reading(|| apart::cut(engine, &req.method, &parts, &org, answer)),
         None => Ok(answer),
@@ -66,6 +68,7 @@ fn answer(
     parts: &[&str],
     body: Value,
     org: Option<&str>,
+    gone: &dyn Fn() -> bool,
 ) -> R<Value> {
     match (req.method.as_str(), parts) {
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
@@ -447,14 +450,17 @@ fn answer(
                 req.query.get("workflow").map(String::as_str),
             )
         }
-        ("GET", ["api", "accounts"]) => {
-            engine.accounts_view(req.query.get("fresh").is_some_and(|v| v == "1"))
-        }
+        ("GET", ["api", "accounts"]) => engine.accounts_view(Afresh::from_query(
+            req.query.get("fresh").map(String::as_str),
+        )),
         ("POST", ["api", "accounts"]) => engine.add_account(&body, org),
         ("POST", ["api", "accounts", id]) => engine.change_account(id, &body, org),
         ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id, &body, org),
         ("GET", ["api", "accounts", id, "users"]) => engine.account_users_view(id, org),
         ("POST", ["api", "accounts", id, "offer"]) => engine.offer_account(id, &body),
+        // For the form that adds a model server of the person's own: the ones on this machine, and one short question.
+        ("POST", ["api", "model-servers", "find"]) => engine.find_model_servers(),
+        ("POST", ["api", "model-servers", "try"]) => engine.try_model_server(&body, gone),
         // A program's own sign-in, update or install, run in a terminal of Workroom's own and shown on the page.
         ("POST", ["api", "accounts", id, "run"]) => engine.start_program_run(id, &body),
         ("GET", ["api", "program-runs"]) => engine.program_runs_view(),

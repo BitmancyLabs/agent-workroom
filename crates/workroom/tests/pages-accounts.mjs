@@ -512,6 +512,9 @@ esac
   await b.until("document.querySelector('#program-run-state')?.dataset.running === 'no'", "the sign-in to end", 15000).catch(() => {});
   ok(/Done/.test(await b.text("#program-run-state")) && /Signed in successfully/.test(await b.text("#program-run-output")),
     "the answer typed on the page reaches the program, and the run says it is done", await b.text("#program-run"));
+  const againAsked = () => b.evaluate("performance.getEntriesByType('resource').map((e) => e.name.split('/api/accounts?')[1]).filter(Boolean)");
+  await b.until("performance.getEntriesByType('resource').some((e) => e.name.endsWith('/api/accounts?fresh=programs'))", "the page to ask the programs again", 15000).catch(() => {});
+  ok((await againAsked()).at(-1) === "fresh=programs", "when the sign-in ends, the page asks the programs again, and no model server as if a person had", JSON.stringify(await againAsked()));
   await b.click("#program-run-save"); await noDialog();
   await b.until("/Signed in/.test(document.querySelector('#account-list li[data-account=copilot]')?.innerText ?? '')", "the row to say signed in", 15000).catch(() => {});
   ok(/Signed in/.test(await copState()) && !(await b.text("body")).includes("PAGETESTTOKEN"), "after signing in on the page, the row says signed in, and no token is shown", await copState());
