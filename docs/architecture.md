@@ -680,6 +680,14 @@ has no event of any of it: open pages are told with one that is not kept.
 
 `crates/workroom/tests/flow_aside.py` tries each of these with an agent that writes, asks for tools and names its servers.
 
+A task that changes other projects too (not to be used yet) has a part in each: a row of `tasks` in that project, with
+`part_of`, the task it belongs to (`engine/task_parts.rs`). So its work there has its own work copy, branch, commits and
+check, by that project's settings, through the same code as any task's. A part has no agent, conversation or turns of its
+own, is left out by the same view, and is answered 404 by its number. Only a person gives a task one, when they make
+it, in a project that they let this one's tasks change, that takes new work and that offers the task's agent. Such a
+task is not finished, updated or pushed until that is done for all its projects together: the engine says so, and a
+trigger on `finish_line` refuses it to an earlier Workroom, which knows no parts. Discarding the task discards them.
+
 ## The parts
 
 | Where | What it does |

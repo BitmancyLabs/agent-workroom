@@ -566,6 +566,7 @@ impl Engine {
         task["finish_line"] = self.finish_view().remove(&task_id).unwrap_or(Value::Null);
         task["changes"] = json!(named_files::expected_of(&task));
         task["same_files"] = self.same_files_view(task_id);
+        task["also"] = json!(self.parts_view(task_id)?);
         // What went with the task's own prompt, by name and size: what the person attached, or, for a task the
         // project's coordinator made, the summaries it handed on (`lead_choices.rs`).
         task["prompt_attachments"] = attached_row

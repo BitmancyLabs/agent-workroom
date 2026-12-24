@@ -555,6 +555,7 @@ impl Engine {
     /// project's.
     pub(super) fn ready_to_finish(&self, task_id: i64, seen: &str) -> R<(Value, Value)> {
         self.not_an_attempt(task_id, "finished")?;
+        self.not_with_parts(task_id, "finished")?;
         let task = self.row("tasks", task_id)?;
         let state = task["state"].as_str().unwrap_or("");
         if state != TaskState::Idle {
@@ -842,6 +843,7 @@ impl Engine {
     ) -> R<Value> {
         self.not_for_a_chat(task_id, "update from")?;
         self.not_an_attempt(task_id, "updated")?;
+        self.not_with_parts(task_id, "updated")?;
         // Before the merge: an update with conflicts starts the author, and a refusal after the merge would leave
         // the worktree in a merge nobody concludes.
         self.require_consent()?;
@@ -1363,14 +1365,46 @@ impl Engine {
     pub fn discard(&self, task_id: i64) -> R<Value> {
         let done = self.discard_alone(task_id)?;
         self.drop_sides(task_id);
+        self.drop_parts(task_id);
         Ok(done)
+    }
+
+    /// The task is discarded: its parts in other projects go with it, each as the task did. One whose worktree stays is
+    /// said in the task's conversation.
+    fn drop_parts(&self, task_id: i64) {
+        for part in self.parts_of(task_id).unwrap_or_default() {
+            let id = part["id"].as_i64().unwrap_or(0);
+            if let Err(e) = self.take_worktree(&part) {
+                self.emit(task_id, 0, "note", json!({"text": e.text, "error": true}));
+            }
+            self.set_task(id, TaskState::Discarded, "discarded");
+        }
+    }
+
+    /// Remove a task's worktree from its project, with what was not committed yet kept on the branch. Whether there was
+    /// one.
+    fn take_worktree(&self, task: &Value) -> R<bool> {
+        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+        if wt.as_os_str().is_empty() || !wt.exists() {
+            return Ok(false);
+        }
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        if worktree::merge_head(wt).is_none() {
+            // What Workroom brought back and could not commit is kept on the branch.
+            let id = task["id"].as_i64().unwrap_or(0);
+            let _ = self.commit_rest(id, 0, wt, "work not yet committed, at discard");
+        }
+        self.remove_worktree(Path::new(project.folder()), wt)
+            .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
+        Ok(true)
     }
 
     fn discard_alone(&self, task_id: i64) -> R<Value> {
         let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
         // The worktree in a side question's row is its task's: it never goes with the question (`aside_gone.rs`).
-        if self.is_side(task_id) {
+        // Nor does a part of a task go without it.
+        if self.is_side(task_id) || self.is_part(task_id) {
             return Err(not_found("task", task_id));
         }
         match TaskState::of(&task) {
@@ -1394,22 +1428,11 @@ impl Engine {
         self.finish_not_owed(task_id)?;
         self.stop_runs(task_id);
         self.drop_task_lives(task_id);
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let (branch, worktree) = (
             task["branch"].as_str().unwrap_or(""),
             task["worktree"].as_str().unwrap_or(""),
         );
-        let mut removed = false;
-        if !worktree.is_empty() && Path::new(worktree).exists() {
-            let wt = Path::new(worktree);
-            if worktree::merge_head(wt).is_none() {
-                // What Workroom brought back and could not commit is kept on the branch.
-                let _ = self.commit_rest(task_id, 0, wt, "work not yet committed, at discard");
-            }
-            self.remove_worktree(Path::new(project.folder()), wt)
-                .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
-            removed = true;
-        }
+        let removed = self.take_worktree(&task)?;
         self.drop_task_copies(task_id);
         self.clear_versions(task_id);
         self.happened(

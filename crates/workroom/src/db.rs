@@ -772,6 +772,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // of a side question (`engine/aside.rs`): the task it is about. Such a row is no task a person sees, and is not in
         // `seen_tasks` ([`SEEN_TASKS`]); 0 for every task
         ("tasks", "side_of", "INTEGER NOT NULL DEFAULT 0"),
+        // of a task's part in another project (`engine/task_parts.rs`): the task it belongs to. No task a person sees either
+        ("tasks", "part_of", "INTEGER NOT NULL DEFAULT 0"),
         // when the person archived the task (it leaves its project's list in the sidebar, nothing else); 0 when not
         ("tasks", "archived_ts", "INTEGER NOT NULL DEFAULT 0"),
         // when the task came into the step it is in (`engine/actions/stall.rs` counts a step's `stall_after` from it,
@@ -844,7 +846,7 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
     }
     tx.execute_batch("CREATE INDEX IF NOT EXISTS tasks_parent ON tasks (parent_id);")
         .map_err(err)?;
-    tx.execute_batch(SEEN_TASKS).map_err(err)?;
+    seen_tasks(tx)?;
     tx.execute_batch(TRACK).map_err(err)?;
     tx.execute_batch(crate::people::TABLE).map_err(err)?;
     // The table came before the page asked for a name.
@@ -858,12 +860,32 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
 }
 
 /// The rows of `tasks` that are tasks a person sees: the one place that says it. Whatever lists, searches, counts or
-/// looks for tasks reads this view and not the table, which holds a row for each side question too. A read of the table
-/// that is not of one row by its id is refused by a test, which has the few that need every row and why
-/// (`engine/aside_tests.rs`). SQLite reads `*` anew for each connection, so a column added later is in it.
+/// looks for tasks reads this view and not the table, which holds a row for each side question and for each part of a task
+/// in another project too. A read of the table that is not of one row by its id is refused by a test, which has the few
+/// that need every row and why (`engine/aside_tests.rs`). SQLite reads `*` anew for each connection, so a column added
+/// later is in it.
 const SEEN_TASKS: &str =
-    "CREATE INDEX IF NOT EXISTS tasks_side ON tasks (side_of) WHERE side_of != 0; \
-     CREATE VIEW IF NOT EXISTS seen_tasks AS SELECT * FROM tasks WHERE side_of = 0;";
+    "CREATE VIEW seen_tasks AS SELECT * FROM tasks WHERE side_of = 0 AND part_of = 0";
+
+/// Make the view, and make it anew where an earlier Workroom made it: that one knew fewer kinds of rows. It leaves this
+/// one as it is when a person goes back to it.
+fn seen_tasks(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS tasks_side ON tasks (side_of) WHERE side_of != 0;
+         CREATE INDEX IF NOT EXISTS tasks_part ON tasks (part_of) WHERE part_of != 0;",
+    )
+    .map_err(err)?;
+    let made = one(
+        conn,
+        "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'seen_tasks'",
+        [],
+    )?;
+    if made.is_some_and(|v| v["sql"] == SEEN_TASKS) {
+        return Ok(());
+    }
+    conn.execute_batch(&format!("DROP VIEW IF EXISTS seen_tasks; {SEEN_TASKS};"))
+        .map_err(err)
+}
 
 /// Earlier versions ran a review of their own, and a task could be `reviewing` (the review's turn was running) or
 /// `reviewed` (it had ended with a verdict). This version has neither state: such a task is work that waits for the

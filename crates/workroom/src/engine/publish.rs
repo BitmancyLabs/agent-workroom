@@ -70,6 +70,7 @@ impl Engine {
     fn publish_plan(&self, task_id: i64) -> R<Plan> {
         self.not_for_a_chat(task_id, "push")?;
         self.not_an_attempt(task_id, "pushed")?;
+        self.not_with_parts(task_id, "pushed")?;
         let task = self.task(task_id)?;
         let project = self.project(task.project_id)?;
         // A plain folder Workroom keeps the history of has nowhere to send work to: Keep is how its work lands.

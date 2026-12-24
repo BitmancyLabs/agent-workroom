@@ -200,6 +200,7 @@ mod task_facts;
 use access::Access;
 use no_sandbox::{may_do, reads_only, where_it_runs};
 use task_agent::*;
+mod task_parts;
 mod tasks;
 mod tidy;
 pub mod together;

@@ -792,7 +792,11 @@ impl Engine {
                 continue;
             }
             // An attempt that an earlier Workroom put here leaves: the person chooses first, and nobody waits behind it.
-            if let Err(why) = self.not_an_attempt(task_id, "finished") {
+            // So does a task that changes other projects too, put here by the same.
+            if let Err(why) = self
+                .not_an_attempt(task_id, "finished")
+                .and_then(|()| self.not_with_parts(task_id, "finished"))
+            {
                 if why.status < 500 {
                     self.finish_leaves(&row, &reason(&why.text), "refused");
                 }

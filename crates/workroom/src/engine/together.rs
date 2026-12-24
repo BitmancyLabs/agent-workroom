@@ -144,6 +144,41 @@ impl Engine {
         self.linked("project_id", "also_id", project_id)
     }
 
+    /// Refuse an agent that the other project's own settings don't offer: what holds for its tasks holds for a part there.
+    pub(super) fn other_allows(&self, other: &rows::Project, agent: &AgentEntry) -> R<()> {
+        if self.agent_of_kind(other.folder(), &agent.id).is_some() {
+            return Ok(());
+        }
+        Err(no(
+            409,
+            format!(
+                "{} can't work in the project {:?}: its own settings don't offer it there",
+                self.account_name(&agent.id),
+                other.name
+            ),
+        ))
+    }
+
+    /// The same, for every project that this task changes beside its own.
+    pub(super) fn parts_allow(&self, task_id: i64, agent: &AgentEntry) -> R<()> {
+        for part in self.parts_of(task_id)? {
+            let other = self.project(part["project_id"].as_i64().unwrap_or(0))?;
+            self.other_allows(&other, agent)?;
+        }
+        Ok(())
+    }
+
+    /// A task's parts in other projects that were not discarded, in the order of the projects' numbers.
+    pub(super) fn parts_of(&self, task_id: i64) -> R<Vec<Value>> {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT * FROM tasks WHERE part_of = ?1 AND state != 'discarded' ORDER BY project_id",
+                params![task_id],
+            )
+        })
+    }
+
     /// The projects whose tasks may change this one now, by name.
     fn may_change_it(&self, project_id: i64) -> R<Vec<rows::Project>> {
         self.linked("also_id", "project_id", project_id)
