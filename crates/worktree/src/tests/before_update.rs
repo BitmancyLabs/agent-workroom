@@ -276,3 +276,68 @@ fn in_a_plain_folder_what_the_person_changed_counts_before_it_is_saved() {
     assert_eq!(now().clashes.files, told);
     assert_eq!(t.update(), told);
 }
+
+/// A plain folder with these files, whose history is kept, and a task's worktree in which each is changed in line 1.
+fn kept(name: &str, files: &[&str]) -> Two {
+    let temp = temp(name);
+    let dir = temp.join("Family");
+    for f in files {
+        write(&dir, f, lines(f, 99, ""));
+    }
+    start_history(&dir, &temp.join("data/history/family.git"), "kept").unwrap();
+    let was = head_of(&dir, "main").unwrap();
+    let wt = temp.join("t1");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    for f in files {
+        write(&wt, f, lines(f, 1, "mine"));
+    }
+    save(&wt, "the task's");
+    Two {
+        _temp: temp,
+        dir,
+        wt,
+        was,
+    }
+}
+
+#[test]
+fn a_file_the_person_only_renamed_is_found_again_before_it_is_saved() {
+    let t = kept("before-update-renamed", &["offer.txt", "old/\"a\" b.txt"]);
+    std::fs::rename(t.dir.join("offer.txt"), t.dir.join("offer 2.txt")).unwrap();
+    std::fs::rename(t.dir.join("old"), t.dir.join("new")).unwrap();
+    let found = t.beside(&[], Some(&t.dir));
+    assert_eq!((found.newer, found.clashes), (true, Clashes::default()));
+    save_folder(&t.dir, "saved").unwrap().unwrap();
+    assert_eq!(t.update(), Vec::<String>::new());
+}
+
+#[test]
+fn no_file_is_read_through_a_folder_that_is_a_link_now() {
+    let t = kept("before-update-link", &["sub/a.txt", "b.txt"]);
+    // One of the same name elsewhere, which would fit.
+    let outside = t.dir.with_file_name("outside");
+    write(&outside, "a.txt", lines("sub/a.txt", 8, "elsewhere"));
+    std::fs::remove_dir_all(t.dir.join("sub")).unwrap();
+    std::os::unix::fs::symlink(&outside, t.dir.join("sub")).unwrap();
+    let told = t.beside(&[], Some(&t.dir)).clashes.files;
+    assert_eq!(told, ["sub/a.txt"]);
+    save_folder(&t.dir, "saved").unwrap().unwrap();
+    assert_eq!(t.update(), told);
+}
+
+#[test]
+fn a_file_whose_lines_are_all_kept_clashes_once_it_is_no_text() {
+    let t = Two::new("before-update-union", &["log.md", "list.md"]);
+    write(&t.dir, ".gitattributes", "*.md merge=union\n");
+    let was = save(&t.dir, "attributes");
+    git(&t.wt, &["reset", "-q", "--hard", &was]).unwrap();
+    let t = Two { was, ..t };
+    for (dir, said) in [(&t.wt, "mine"), (&t.dir, "theirs")] {
+        write(dir, "log.md", format!("\0{said}"));
+        write(dir, "list.md", lines("list.md", 5, said));
+        write(dir, "new.md", said);
+        save(dir, said);
+    }
+    assert_eq!(t.clashing(), ["log.md"]);
+    assert_eq!(t.update(), ["log.md"]);
+}

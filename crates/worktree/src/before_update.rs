@@ -7,10 +7,12 @@
 //!
 //! It is as near as can be told without merging: a folder in place of a file, or both sides renaming one file, is not
 //! told apart from other clashes.
+//! In a plain folder a file that the person renamed and changed counts too, until it is saved: one they only renamed is
+//! found again.
 
 use super::online::{between, blob, by_lines, Entry, LARGEST_FILE};
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The most files that are merged line by line for one answer: each costs git a few starts.
 const MOST_MERGED: usize = 100;
@@ -34,19 +36,24 @@ pub struct Beside {
     pub clashes: Clashes,
 }
 
-/// Files of a plain folder as they are on the disk, where the last commit has them otherwise: what each is, and the
-/// bytes of each by the name git would give them.
+/// Files of a plain folder as they are on the disk, where the last commit has them otherwise: what each is, and where
+/// the bytes of each are by the name git would give them. They are read one by one, once two versions are merged.
 #[derive(Default)]
 struct OnDisk {
     files: HashMap<String, Entry>,
-    bytes: HashMap<String, Vec<u8>>,
+    paths: HashMap<String, PathBuf>,
 }
 
 impl OnDisk {
-    /// Look at `names` in `folder`.
-    fn look<'a>(folder: &Path, names: impl Iterator<Item = &'a String>) -> Result<OnDisk, String> {
+    /// Look at `names` in `folder`, whose last commit is `tip`.
+    fn look<'a>(
+        folder: &Path,
+        tip: &str,
+        names: impl Iterator<Item = &'a String>,
+    ) -> Result<OnDisk, String> {
         let names: Vec<&str> = names.map(String::as_str).collect();
         let mut found = OnDisk::default();
+        let (mut there, mut gone) = (Vec::new(), Vec::new());
         for some in names.chunks(NAMES_AT_ONCE) {
             let how = [
                 "status",
@@ -57,32 +64,123 @@ impl OnDisk {
                 "--",
             ];
             let out = git(folder, &[&how, some].concat())?;
-            for name in out.split('\0').filter_map(|e| e.get(3..)) {
-                let entry = found.read(folder, name)?;
-                found.files.insert(name.to_string(), entry);
+            for entry in out.split('\0') {
+                let (Some(state), Some(name)) = (entry.get(..2), entry.get(3..)) else {
+                    continue;
+                };
+                // What git calls gone is not looked for: where its folder is a link now, a file of that name may be
+                // elsewhere on this machine.
+                if state.contains('D') {
+                    gone.push(name.to_string());
+                } else {
+                    there.push(name.to_string());
+                }
             }
+        }
+        for (name, entry) in read_all(folder, &there)? {
+            if plain_file(&entry) {
+                found.paths.insert(entry.1.clone(), folder.join(&name));
+            }
+            found.files.insert(name, entry);
+        }
+        let moved = moved_to(folder, tip, &gone)?;
+        for name in gone {
+            let now = moved.get(&name).cloned();
+            found
+                .files
+                .insert(name, now.unwrap_or((NO_MODE.into(), String::new())));
         }
         Ok(found)
     }
 
-    fn read(&mut self, folder: &Path, name: &str) -> Result<Entry, String> {
-        use std::os::unix::fs::PermissionsExt;
-        let entry = |mode: &str, id: String| (mode.to_string(), id);
-        let path = folder.join(name);
-        let Ok(is) = std::fs::symlink_metadata(&path) else {
-            return Ok(entry(NO_MODE, String::new()));
-        };
-        // Neither a link nor a file that is too large is read: it counts as one that nothing fits.
-        if !is.is_file() || is.len() > LARGEST_FILE as u64 {
-            return Ok(entry("not read", String::new()));
+    /// The bytes of a file that was looked at; none where it is another one by now.
+    fn bytes(&self, id: &str) -> Option<Result<Option<Vec<u8>>, String>> {
+        let path = self.paths.get(id)?;
+        let is = std::fs::symlink_metadata(path);
+        if !is.is_ok_and(|is| is.is_file() && is.len() <= LARGEST_FILE as u64) {
+            return Some(Ok(None));
         }
-        let bytes = std::fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
-        let id = git_with_input(folder, &["hash-object", "--stdin"], &bytes)?;
-        let id = id.trim().to_string();
-        self.bytes.insert(id.clone(), bytes);
-        let runs = is.permissions().mode() & 0o100 != 0;
-        Ok(entry(if runs { "100755" } else { "100644" }, id))
+        let read = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+        Some(read.map(Some))
     }
+}
+
+/// What each of `names` in `folder` is now, by the name git would give its bytes.
+fn read_all(folder: &Path, names: &[String]) -> Result<Vec<(String, Entry)>, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut found = Vec::new();
+    let mut asked = String::new();
+    for name in names {
+        let mode = match std::fs::symlink_metadata(folder.join(name)) {
+            Err(_) => NO_MODE,
+            // Neither a link nor a file that is too large is read: it counts as one that nothing fits.
+            Ok(is) if !is.is_file() || is.len() > LARGEST_FILE as u64 => "not read",
+            Ok(is) if is.permissions().mode() & 0o100 != 0 => "100755",
+            Ok(_) => "100644",
+        };
+        if mode.starts_with("100") {
+            // One to a line, quoted as git reads it.
+            let quoted = name.replace('\\', "\\\\").replace('"', "\\\"");
+            asked.push_str(&format!("\"{}\"\n", quoted.replace('\n', "\\n")));
+        }
+        found.push((name.clone(), (mode.to_string(), String::new())));
+    }
+    if asked.is_empty() {
+        return Ok(found);
+    }
+    let said = git_with_input(folder, &["hash-object", "--stdin-paths"], &asked)?;
+    let read = found.iter_mut().filter(|(_, entry)| plain_file(entry));
+    for ((_, entry), id) in read.zip(said.lines()) {
+        entry.1 = id.to_string();
+    }
+    Ok(found)
+}
+
+/// Which of the files `gone` from `folder` are in it under another name, just as `tip` has them: an update saves the
+/// folder first, and its merge follows them there.
+fn moved_to(folder: &Path, tip: &str, gone: &[String]) -> Result<HashMap<String, Entry>, String> {
+    let mut were = Vec::new();
+    for some in gone.chunks(NAMES_AT_ONCE) {
+        let some: Vec<&str> = some.iter().map(String::as_str).collect();
+        let out = git(
+            folder,
+            &[&["ls-tree", "-l", "-z", tip, "--"], &some[..]].concat(),
+        )?;
+        for entry in out.split('\0') {
+            let Some((what, name)) = entry.split_once('\t') else {
+                continue;
+            };
+            let words: Vec<&str> = what.split_whitespace().collect();
+            if let [mode, "blob", id, size] = words[..] {
+                let size = size.parse::<u64>().unwrap_or(0);
+                // An empty file is like any other empty one.
+                if size > 0 {
+                    were.push((name.to_string(), (mode.to_string(), id.to_string()), size));
+                }
+            }
+        }
+    }
+    if were.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let new = git(
+        folder,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )?;
+    let alike: Vec<String> = new
+        .split('\0')
+        .filter(|name| {
+            let is = std::fs::symlink_metadata(folder.join(name));
+            is.is_ok_and(|is| is.is_file() && were.iter().any(|(.., size)| *size == is.len()))
+        })
+        .map(str::to_string)
+        .collect();
+    let there: HashSet<String> = read_all(folder, &alike)?
+        .into_iter()
+        .map(|(_, (_, id))| id)
+        .collect();
+    were.retain(|(_, (_, id), _)| there.contains(id));
+    Ok(were.into_iter().map(|(name, was, _)| (name, was)).collect())
 }
 
 /// The mode git gives for a file that is not there.
@@ -154,7 +252,7 @@ pub(crate) fn clashing(
     let here = between(repo, fork, ours)?;
     let mut there = between(repo, fork, theirs)?;
     let disk = match folder {
-        Some(folder) => OnDisk::look(folder, here.keys())?,
+        Some(folder) => OnDisk::look(folder, theirs, here.keys())?,
         None => OnDisk::default(),
     };
     let newer = !there.is_empty() || !disk.files.is_empty();
@@ -192,8 +290,10 @@ pub(crate) fn clashing(
         theirs,
     )?;
 
-    let read = |e: &Entry| match disk.bytes.get(&e.1) {
-        Some(bytes) => Ok(Some(bytes.clone())),
+    let read = |e: &Entry| match disk.bytes(&e.1) {
+        Some(bytes) => bytes,
+        // A file both sides added was nothing before.
+        None if e.0 == NO_MODE => Ok(Some(Vec::new())),
         None => blob(repo, &e.1),
     };
     let mut clashes = Clashes::default();
@@ -205,10 +305,10 @@ pub(crate) fn clashing(
         };
         let (ours, theirs) = (moved(ours, &ours_now), moved(theirs, &theirs_now));
         let said = told.get(*name).map(String::as_str);
-        let by_text = plain_file(was) && plain_file(&ours) && plain_file(&theirs);
-        let fits = if plain_file(&ours) && plain_file(&theirs) && said == Some("union") {
-            true
-        } else if !by_text {
+        let files = plain_file(&ours) && plain_file(&theirs);
+        // Both sides' lines are kept then; of a file that is no text there are none.
+        let union = files && said == Some("union") && (plain_file(was) || was.0 == NO_MODE);
+        let fits = if !union && !(files && plain_file(was)) {
             false
         } else if was.1 == ours.1 || was.1 == theirs.1 || ours.1 == theirs.1 {
             // One side changed only its name, or whether it can be run.
@@ -222,7 +322,7 @@ pub(crate) fn clashing(
             merged += 1;
             match (read(was)?, read(&ours)?, read(&theirs)?) {
                 (Some(was), Some(ours), Some(theirs)) => {
-                    by_lines(&was, ours, &theirs)?.is_some_and(|m| !m.clash)
+                    by_lines(&was, ours, &theirs)?.is_some_and(|m| union || !m.clash)
                 }
                 _ => false,
             }
