@@ -66,6 +66,7 @@ row_struct! {
         named_agent: String,
         agent_name: String,
         agent_notes: String,
+        agent_learned: String,
         agent_tools: String,
         agent_messages: String,
         org: String,

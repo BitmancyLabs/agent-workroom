@@ -11,10 +11,10 @@
 
 use std::process::ExitStatus;
 
-use super::org_files::{free_id, OrgFile};
+use super::org_files::{cannot_remove, free_id, inside, FileEntry, OrgFile};
 use super::said;
 use super::*;
-use crate::agent_files;
+use crate::agent_files::{self, notes};
 
 /// How long a program is given to say its version or whether it is signed in.
 const ASK_TIME: Duration = Duration::from_secs(15);
@@ -484,7 +484,7 @@ pub(super) static SAVING_ORG_FILES: std::sync::Mutex<()> = std::sync::Mutex::new
 
 /// The settings folder, and the folder of an organization's named agents in it. The organization must be one that
 /// can be used: a folder whose `org.md` is wrong gets no agents added, and offers none.
-fn places(org: &str) -> R<(PathBuf, PathBuf)> {
+pub(super) fn places(org: &str) -> R<(PathBuf, PathBuf)> {
     let root = crate::orgs::root().ok_or_else(|| {
         no(
             409,
@@ -564,6 +564,7 @@ impl Engine {
             // offers adds its own (`efforts` of GET /api/agent-programs).
             "modes": agent_files::MODES,
             "messages": agent_files::MESSAGES,
+            "suggests": agent_files::SUGGESTS,
             "efforts": agent_files::EFFORTS,
         }))
     }
@@ -621,7 +622,18 @@ impl Engine {
                 "messages is a word (both, send, receive or off), or left out to keep the agent's own",
             ));
         }
+        // The same for whose notes it may suggest: none would be its own.
+        if body
+            .get("suggests")
+            .is_some_and(|v| !v.is_null() && !v.is_string())
+        {
+            return Err(no(
+                400,
+                "suggests is a word (off, self or org), or left out to keep the agent's own",
+            ));
+        }
         let mut a = agent_files::NamedAgent::from_json(id, body);
+        a.learned = notes::told(&notes::list(&dir, id));
         let mut kept_effort = None;
         let mut had = Vec::new();
         // A page that does not know accounts sends none: the file's account stays, when the kind stays.
@@ -641,6 +653,9 @@ impl Engine {
             // widens nothing.
             if body.get("messages").is_none_or(Value::is_null) {
                 a.messages = was.messages;
+            }
+            if body.get("suggests").is_none_or(Value::is_null) {
+                a.suggests = was.suggests;
             }
         }
         a.check().map_err(|why| no(400, why))?;
@@ -673,22 +688,38 @@ impl Engine {
         Ok(json!({"ok": true, "agent": a.json()}))
     }
 
-    /// A named agent taken away: its file is removed, and the record keeps what it said.
+    /// A named agent taken away: its file and its notes are removed, and the record keeps what they said. A file of
+    /// another kind in its folder stays where it is.
     pub fn remove_named_agent(&self, org: &str, id: &str) -> R<Value> {
         let id = named_id(id)?;
         let _one = lock(&SAVING_ORG_FILES);
         let (root, dir) = places(org)?;
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file).map_err(|_| not_found("named agent", id))?;
-        let at = OrgFile {
-            org,
-            root: &root,
-            file: &file,
-            action: "named_agent.remove",
-            subject: "agents",
-        };
-        self.remove_org_file(at, id, &before)?;
+        let kept = notes::kept(&dir, id);
+        let mut detail =
+            json!({"id": id, "org": org, "file": inside(&root, &file), "text": before});
+        if !kept.is_empty() {
+            detail["notes"] = kept
+                .iter()
+                .map(|(f, text)| json!({"file": inside(&root, f), "text": text}))
+                .collect();
+        }
+        let mut files = vec![&file];
+        files.extend(kept.iter().map(|(f, _)| f));
+        self.remove_recorded(
+            &files,
+            FileEntry {
+                action: "named_agent.remove",
+                subject: "agents",
+                detail,
+            },
+            cannot_remove,
+        )?;
+        notes::remove_folders(&dir, id);
         self.agent_was_removed(org, id);
+        // What was suggested for it waits for nobody any more.
+        self.emit(0, 0, "state", json!({"org": org}));
         Ok(json!({"ok": true}))
     }
 }

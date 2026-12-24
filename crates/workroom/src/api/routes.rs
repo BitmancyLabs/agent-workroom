@@ -168,6 +168,11 @@ fn answer(
         }
         ("POST", ["api", "proposals", id, "accept"]) => engine.accept_proposal(id_of(id)?, &body),
         ("POST", ["api", "proposals", id, "dismiss"]) => engine.dismiss_proposal(id_of(id)?),
+        // What an agent suggested for an agent's notes: only the person decides, here.
+        ("POST", ["api", "suggestions", id, "approve"]) => {
+            engine.approve_suggestion(id_of(id)?, &body)
+        }
+        ("POST", ["api", "suggestions", id, "dismiss"]) => engine.dismiss_suggestion(id_of(id)?),
         ("POST", ["api", "shares"]) => engine.add_share(&body),
         ("POST", ["api", "shares", id, "allow"]) => engine.allow_share(id_of(id)?, &body),
         ("POST", ["api", "shares", id, "decline"]) => engine.decline_share(id_of(id)?),
@@ -376,8 +381,9 @@ fn answer(
                 .and_then(|t| t.parse().ok())
                 .unwrap_or(500);
             let actions = req.query.get("actions").map(String::as_str);
-            match org {
-                Some(org) if task.is_none() => engine.record_entries_in(org, actions, limit),
+            match (org, task) {
+                (Some(org), Some(task)) => engine.task_entries_in(org, task, actions, limit),
+                (Some(org), None) => engine.record_entries_in(org, actions, limit),
                 _ => engine.record_entries(task, actions, limit),
             }
         }
@@ -411,6 +417,19 @@ fn answer(
         ("POST", ["api", "orgs", org, "agents", id]) => engine.change_named_agent(org, id, &body),
         ("POST", ["api", "orgs", org, "agents", id, "remove"]) => {
             engine.remove_named_agent(org, id)
+        }
+        ("GET", ["api", "orgs", org, "agents", id, "notes"]) => engine.agent_notes_view(org, id),
+        ("POST", ["api", "orgs", org, "agents", id, "notes"]) => {
+            engine.add_agent_note(org, id, &body)
+        }
+        ("POST", ["api", "orgs", org, "agents", id, "notes", note]) => {
+            engine.change_agent_note(org, id, note, &body)
+        }
+        ("POST", ["api", "orgs", org, "agents", id, "notes", note, "remove"]) => {
+            engine.remove_agent_note(org, id, note, &body)
+        }
+        ("POST", ["api", "orgs", org, "agents", id, "note-changes", change, "undo"]) => {
+            engine.undo_agent_note(org, id, id_of(change)?)
         }
         // How agents (and workflows, and their steps) have done: counted from the turns kept (`crate::track`).
         ("GET", ["api", "track-record"]) => {

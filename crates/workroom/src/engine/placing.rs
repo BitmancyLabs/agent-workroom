@@ -59,6 +59,8 @@ pub(crate) enum Thing {
     Org(String),
     Proposal(i64),
     Share(i64),
+    /// What an agent suggests for an agent's notes.
+    Suggestion(i64),
     Message(i64),
     Permission(i64),
     Link(i64),
@@ -87,11 +89,12 @@ pub(super) enum Place {
 impl Placing {
     /// An organization as the lists have it: one whose folder is gone counts as the built-in one, as on the page.
     fn listed(&self, org: &str) -> String {
-        if self.known.contains(org) {
-            org.to_string()
-        } else {
-            DEFAULT.to_string()
-        }
+        self.of_org(org).to_string()
+    }
+
+    /// The same, for a thing that names its organization itself.
+    pub(crate) fn of_org(&self, org: &str) -> &str {
+        self.known.get(org).map_or(DEFAULT, String::as_str)
     }
 
     pub(crate) fn of_task(&self, id: i64) -> Option<&str> {
@@ -119,7 +122,8 @@ impl Placing {
 
     /// Where an entry of the record is: at the task, project or team chat it is about, at the organization it was
     /// written with, or at the ones it names (an account that only some may use, a budget of one, a project's folder).
-    /// One about none is this computer's.
+    /// One about none is this computer's. One about a suggestion is where the agent is that it is about, as its card is,
+    /// also when the task it came from is elsewhere by now.
     pub(super) fn of_entry(&self, entry: &Value, org: &str) -> Place {
         let subject = entry["subject"].as_str().unwrap_or("");
         let detail = &entry["detail"];
@@ -128,8 +132,13 @@ impl Placing {
                 .strip_prefix(kind)
                 .and_then(|n| n.parse::<i64>().ok())
         };
-        let about = number("task/")
-            .and_then(|t| self.of_task(t))
+        let suggested = entry["action"]
+            .as_str()
+            .is_some_and(|a| a.starts_with("suggestion."));
+        let about = detail["org"]
+            .as_str()
+            .filter(|_| suggested)
+            .or_else(|| number("task/").and_then(|t| self.of_task(t)))
             .or_else(|| number("project/").and_then(|p| self.of_project(p)))
             .or_else(|| number("room/").and_then(|r| self.rooms.get(&r).map(String::as_str)))
             .or_else(|| detail["org"].as_str())
@@ -440,6 +449,11 @@ impl Engine {
                 }
             }
             Thing::Room(id) => org(self.row("rooms", *id).ok()?["org"].as_str().unwrap_or("")),
+            // Where the agent is that it is about, wherever the task it came from went since.
+            Thing::Suggestion(id) => {
+                let row = self.row("suggestions", *id).ok()?;
+                org(row["org"].as_str().unwrap_or(""))
+            }
             Thing::Proposal(id) => task(of("proposals", *id, "from_task")?),
             Thing::Message(id) => task(of("messages", *id, "to_task")?),
             Thing::Permission(id) => task(of("permissions", *id, "task_id")?),
@@ -512,6 +526,12 @@ impl Engine {
         only
     }
 
+    /// Whether a task is in this organization now, as the lists have it.
+    pub(super) fn task_is_in(&self, task: i64, org: &str) -> R<bool> {
+        let placing = self.placed()?;
+        Ok(placing.of_task(task) == Some(placing.of_org(org)))
+    }
+
     /// Whether two tasks are in one organization, as the lists have it.
     pub(super) fn same_org(&self, a: i64, b: i64) -> R<bool> {
         let placing = self.placed()?;
@@ -570,6 +590,21 @@ mod tests {
             at(json!({"subject": "task/99", "detail": {}})),
             (there, there)
         );
+        // What an agent suggests, and what the person made of it, by the agent it is about; its notes the same.
+        for (action, subject) in [
+            ("suggestion.make", "task/20"),
+            ("suggestion.dismiss", "task/20"),
+            ("suggestion.done", "task/20"),
+            ("suggestion.approve", "agents"),
+            ("agent_note.undo", "agents"),
+            ("agent_note.not_done", "agents"),
+        ] {
+            assert_eq!(
+                at(json!({"action": action, "subject": subject, "detail": {"org": "default"}})),
+                (here, there),
+                "{action}"
+            );
+        }
         // A team chat's words, which name no organization themselves; one that is gone cannot be placed.
         assert_eq!(
             at(json!({"subject": "room/5", "detail": {"text": "hello"}})),

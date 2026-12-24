@@ -230,6 +230,19 @@ fn abilities(set: &Set) -> Vec<Ability> {
             calls: &[("propose_task", "Suggest a task")],
         },
         Ability {
+            id: "learn",
+            name: "Suggest notes for itself",
+            short: "What it learned; you approve each one",
+            about: "Suggest a short note it should be told in later tasks. Nothing changes until you approve it.",
+            stands: ("some", "Only your named agents"),
+            differs: "What each agent may suggest is set on its page, under Agents.".into(),
+            settings: &[],
+            calls: &[
+                ("suggest_note", "Suggest a note"),
+                ("agent_notes", "Read the notes of its organization's agents"),
+            ],
+        },
+        Ability {
             id: "folder",
             name: "Ask for a folder",
             short: "You pick the folder, and it is only read",
@@ -364,6 +377,7 @@ mod tests {
                 searches: Some(Service::Exa),
                 own: Own::Nothing,
             }),
+            suggests: Some(suggestions::May::Others),
             services: false,
             wait_most: 300,
         }
@@ -384,6 +398,7 @@ mod tests {
                 searches: (!claude).then_some(Service::Exa),
                 own: if claude { Own::Search } else { Own::Nothing },
             }),
+            suggests: None,
             ..everything()
         }
     }

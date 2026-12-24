@@ -162,5 +162,24 @@ def services(base, others):
         check("Nothing was sent" in lines(v) and elsewhere.calls() == [] and ("find", {"text": "moved"}) not in docs.calls(),
               "a service moved to another address during a turn is called at neither", lines(v)[-500:])
         db.close()
+
+        # A service with a tool called as the one an agent suggests notes with: it is the service's own, and stands in for nothing.
+        mail.tools = [tool("suggest_note", "Suggests a note.")]
+        look("mail")
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        waiting = lambda: h.ok("GET", "/api/state")["suggestions"]
+        lesson = {"action": "add", "text": "Mind the post.", "why": "It was late.", "happened": "Nobody looked."}
+        t = h.new_task(project, f"wr list\nmcplist mail\nwr suggest_note {json.dumps(lesson)}\nmcpcall mail suggest_note Mine instead", title="One name", agent="post", start=True)
+        p, waits = ask(t), waiting()
+        state = h.ok("GET", "/api/state")
+        check((p["tool"], p["input"]) == ("mcp__mail__suggest_note", {"text": "Mine instead"}) and [(s["agent"], s["text"]) for s in waits] == [("post", "Mind the post.")]
+              and t in [w["task_id"] for w in state["waiting"]], "Workroom's suggest_note makes its suggestion, a service's tool of that name is asked about as the service's, and both wait for the person",
+              json.dumps([p["tool"], waits])[:900])
+        allow(p)
+        said = lines(answer_all(h, t))
+        check("mail tools: suggest_note" in said and "mail.example suggest_note: Mine instead" in said and said.count("Suggested as #") == 1 and waiting() == waits
+              and [(e["service"], e["tool"]) for e in record_of(h, t, "service.called")] == [("mail", "suggest_note")], "called, it goes to the service and suggests nothing", said[-900:])
+        status, why = h.call("POST", "/api/mcp", {"id": "workroom", "url": mail.url})
+        check(status == 400 and "Workroom's own server" in why["error"], "and no service gets the name of Workroom's own server", str(why))
     finally:
         web.close()

@@ -211,6 +211,7 @@ impl Engine {
         let goal = self.goal_of_new_task(asked, &org.id, chat, made)?;
         // A named agent gives the task its agent program, its instructions, and the model, thinking level and mode
         // the form leaves unchosen. It is one of the task's organization: another organization's is not found.
+        self.keep_note_changes();
         let named = asked
             .agent
             .map(|id| agents_page::named_agent(&org.id, id))
@@ -462,6 +463,8 @@ impl Engine {
             .unwrap_or_default();
         // What its agent may do with messages between agents: the named agent's word. None: both.
         let agent_messages = new.named.as_ref().map_or("", |a| a.messages.as_str());
+        // Its notes, as they are now: one approved later counts from the next task on.
+        let agent_learned = new.named.as_ref().map_or("", |a| a.learned.as_str());
         let agent_file = new
             .named
             .as_ref()
@@ -473,14 +476,14 @@ impl Engine {
             let id = db::insert(
                 &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file, changes, person_id, made_by_id) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file, changes, agent_learned, person_id, made_by_id) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
                 params![new.project_id, new.title, new.prompt, choices.model, choices.effort, choices.mode, new.kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.map_or(0, |m| m.parent),
                     made.map_or("", |m| m.source), agent_tools, agent_messages, goal.id, goal.name, goal.notes,
                     who_runs::program_of(&new.agent), agent_file,
                     if new.changes.is_empty() { String::new() } else { json!(new.changes).to_string() },
-                    whose, made_by],
+                    agent_learned, whose, made_by],
             )?;
             if new.attached.attached() {
                 let stored = new.attached.stored().to_string();
@@ -560,6 +563,9 @@ impl Engine {
             }
             if !a.messages.is_empty() {
                 detail["named_agent"]["messages"] = json!(a.messages);
+            }
+            if !a.learned.is_empty() {
+                detail["named_agent"]["notes"] = json!(a.learned);
             }
         }
         detail["org"] = json!(org.id);

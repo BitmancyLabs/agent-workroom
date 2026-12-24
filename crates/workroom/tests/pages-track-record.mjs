@@ -35,7 +35,7 @@ try {
   await w.open("agents");
   const card = `.ag-card[data-agent="${editor}"]`;
   await b.until(`!!document.querySelector('${card} .ag-line')`, "the short line on the card", 20000);
-  ok(await text(`${card} .ag-line`) === "1 finished, 1 sent back", "an agent's card says in one line how it has done", await text(`${card} .ag-line`));
+  ok(await text(`${card} .ag-line`) === "1 finished, 1 task sent back", "an agent's card says in one line how it has done", await text(`${card} .ag-line`));
   ok(!(await there(`.ag-card[data-agent="${idler}"] .ag-line`)), "a card of an agent that has done nothing says nothing of it");
 
   await b.click(`${card} .ag-open`);
@@ -139,7 +139,7 @@ try {
   await b.wait("#gone-agents .rec-open", 20000);
   await agent("Careful editor", "The new one");
   await b.reload(); await b.wait(`${card}`, 20000); await b.wait("#gone-agents .rec-open", 20000);
-  ok(!(await there(`${card} .ag-line`)) && /1 finished, 1 sent back/.test(await text("#gone-agents")), "a removed agent keeps its numbers, and a new one of its name starts with none", await text("#gone-agents"));
+  ok(!(await there(`${card} .ag-line`)) && /1 finished, 1 task sent back/.test(await text("#gone-agents")), "a removed agent keeps its numbers, and a new one of its name starts with none", await text("#gone-agents"));
   await b.click("#gone-agents .rec-open");
   await b.wait("#ag-record [data-figure=tasks]", 20000);
   ok(/^Tasks 2 /.test(await figure("tasks")), "and its record still opens", await figure("tasks"));

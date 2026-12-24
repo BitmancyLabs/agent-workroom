@@ -4,7 +4,7 @@
 //! database's place, in one rename; the database until then is kept beside the copies. So whatever moment this is
 //! stopped at, there is a whole database under the database's name.
 //!
-//! Five things do not go back with the rest:
+//! Six things do not go back with the rest:
 //! - **What the record is checked against.** The database holds the hash of every entry of the record (`ledger_index`,
 //!   and `ledger_intent`), apart from the record's own file: an entry that was changed, added or cut shows because the two differ. The
 //!   record goes on, so these rows are taken over as they are in the database that is put aside, every one, unread and
@@ -14,12 +14,14 @@
 //! - **Permissions and limits.** An "always allow" or a shared folder that the person took back since the copy was made
 //!   does not come back, and neither does a task's or a coordinator's wider leave. What agents used since still counts
 //!   against the budgets, and a webhook taken in since is not taken in again.
+//! - **Agents.** Their files stay as they are, and with them which agent has a name now (`agent_versions`): one made
+//!   again under an old name is not the one before, whose suggestions and numbers it would otherwise be given.
 //! - **People.** Who is kept as a person now stays one, under the same id: the record names them by it. Also when another
 //!   part of that database is damaged; where they cannot be read, the copy's own stay.
 //!   So do the ids of the work (`uid.rs`): a task that is there now and in the copy is the same task. Where they cannot be
 //!   read, a task, a project and the Workroom itself have the one the record names.
 //! - **Numbers.** A task made since the copy leaves its working copy, its branch and its entries in the record under
-//!   its number, so no number is given twice.
+//!   its number, so no number is given twice. That goes for a table the copy does not have yet, too.
 //! - **A choice between attempts** at one piece of work (`db/tries.rs`): made since, it stays made, or a second attempt
 //!   could be finished beside the first. Where the present database cannot be read, the copy's own stands.
 //!
@@ -157,6 +159,10 @@ fn locked_by_another(file: &Path) -> bool {
         })
 }
 
+/// How a table says that its rows are numbered, and that no number is given twice.
+const ROW_NUMBER: &str = "(id INTEGER PRIMARY KEY,";
+const NUMBERED_ONCE: &str = "(id INTEGER PRIMARY KEY AUTOINCREMENT,";
+
 /// Have SQLite never give a number of a table twice (`AUTOINCREMENT`), for every table whose rows are numbered: the
 /// highest number ever given is then kept apart from the rows. The rows are stored the same either way, so only the
 /// table's own words change; SQLite's documentation gives this way for such a change ("Making Other Kinds Of Table Schema
@@ -168,8 +174,8 @@ pub(super) fn number_once(file: &Path) -> Result<(), String> {
         .map_err(err)?;
     conn.execute_batch(&format!(
         "PRAGMA writable_schema = ON; BEGIN; \
-         UPDATE sqlite_master SET sql = replace(sql, '(id INTEGER PRIMARY KEY,', '(id INTEGER PRIMARY KEY AUTOINCREMENT,') \
-           WHERE type = 'table' AND sql LIKE '%(id INTEGER PRIMARY KEY,%'; \
+         UPDATE sqlite_master SET sql = replace(sql, '{ROW_NUMBER}', '{NUMBERED_ONCE}') \
+           WHERE type = 'table' AND sql LIKE '%{ROW_NUMBER}%'; \
          PRAGMA schema_version = {}; COMMIT; PRAGMA writable_schema = OFF;",
         version + 1
     ))
@@ -179,7 +185,7 @@ pub(super) fn number_once(file: &Path) -> Result<(), String> {
 fn numbered(conn: &Connection, schema: &str) -> Result<Vec<String>, String> {
     let rows = db::rows(
         conn,
-        &format!("SELECT name FROM {schema}.sqlite_master WHERE type = 'table' AND sql LIKE '%(id INTEGER PRIMARY KEY AUTOINCREMENT,%'"),
+        &format!("SELECT name FROM {schema}.sqlite_master WHERE type = 'table' AND sql LIKE '%{NUMBERED_ONCE}%'"),
         [],
     )?;
     Ok(rows
@@ -201,6 +207,24 @@ fn in_record(home: &Path, what: &str) -> i64 {
         .filter_map(|(_, rest)| rest.split('"').next()?.parse::<i64>().ok())
         .max()
         .unwrap_or(0)
+}
+
+/// The numbered tables that came after the copy was made: each is made in it now, empty, so that its numbers go on too.
+/// The next start would make it without a word of what was given before, and a card that is still open in a page would
+/// then mean another suggestion.
+fn newer_tables(conn: &Connection, then: &str) -> Result<Vec<String>, String> {
+    let mut made = Vec::new();
+    for (table, sql) in db::made_when_missing()? {
+        if !sql.contains(ROW_NUMBER) || !columns(conn, then, &table)?.is_empty() {
+            continue;
+        }
+        let sql = sql
+            .replacen("CREATE TABLE ", &format!("CREATE TABLE {then}."), 1)
+            .replacen(ROW_NUMBER, NUMBERED_ONCE, 1);
+        conn.execute_batch(&sql).map_err(err)?;
+        made.push(table);
+    }
+    Ok(made)
 }
 
 /// Give the tasks and projects of the file made ready that have no id everywhere (`uid.rs`), and the Workroom itself, the
@@ -237,10 +261,16 @@ fn uids_in_record(home: &Path, at: &Path) -> Result<(), String> {
     tx.commit().map_err(err)
 }
 
-/// Keep the numbers given until now from being given again. `then_` is the database being made ready, `main` the
-/// present one, when that can be read.
-fn keep_numbers(conn: &Connection, then: &str, home: &Path, present: bool) -> Result<(), String> {
-    for table in numbered(conn, then)? {
+/// Keep the numbers given until now in these tables from being given again. `then_` is the database being made ready,
+/// `main` the present one, when that can be read.
+fn keep_numbers(
+    conn: &Connection,
+    then: &str,
+    tables: Vec<String>,
+    home: &Path,
+    present: bool,
+) -> Result<(), String> {
+    for table in tables {
         let highest = |schema: &str| -> i64 {
             let max = conn
                 .query_row(
@@ -541,18 +571,68 @@ fn permissions_as_now(conn: &Connection, then: &str, present: bool) -> Result<()
 /// What Workroom counts or remembers so that a limit holds, which going back does not undo: what agents used
 /// (`meter`, for budgets), which budgets were told of, the webhooks taken in (one is not taken twice), and when a tool
 /// server was changed (an answer given for the tool before it does not hold for the one after); and what each service
-/// says of its tools now, with what the person chooses for them now.
+/// says of its tools now, with what the person chooses for them now. And what the person said to agents' suggestions,
+/// with each change of an agent's notes: the notes are files, which stay as they are, so a suggestion that was dismissed
+/// or approved since does not wait for them again.
 const COUNTS: &[&str] = &[
     "meter",
     "budget_marks",
     "hook_seen",
     "mcp_changes",
+    "suggestions",
+    "note_changes",
     "service_tools",
 ];
 
 /// What is not about the work but about the projects' own folders, which going back does not touch: there it says what
-/// is so now. (What a finish that was cut half way left in one.)
-const OF_THE_DISK: &[&str] = &["finish_half"];
+/// is so now. What a finish that was cut half way left in one; and the agents' files, each time one was seen to say
+/// something else or to be another agent's: what counts a turn (`meter`) or a suggestion as an agent's goes by that.
+const OF_THE_DISK: &[&str] = &["finish_half", VERSIONS];
+const VERSIONS: &str = "agent_versions";
+
+/// Which agent of its name an agent is now, and how much of that was read out of the record: all of it as it is in the
+/// present database, or the next start would read the record's history in once more. Where the present one cannot say,
+/// a suggestion that waits in the copy could be for the agent before: none stays, as with a permission.
+fn agents_as_now(conn: &Connection, then: &str, present: bool) -> Result<(), String> {
+    let run = |sql: String| conn.execute(&sql, []).map(|_| ()).map_err(err);
+    if !present || shared(conn, then, VERSIONS)?.is_empty() {
+        if !columns(conn, then, "suggestions")?.is_empty() {
+            run(format!(
+                "DELETE FROM {then}.suggestions WHERE state = 'open'"
+            ))?;
+        }
+        return Ok(());
+    }
+    let both = shared(conn, then, "upkeep")?.join(", ");
+    if !both.is_empty() {
+        let names = crate::track::older::FILLED_IN
+            .map(|n| format!("'{n}'"))
+            .join(", ");
+        run(format!("DELETE FROM {then}.upkeep WHERE name IN ({names})"))?;
+        run(format!(
+            "INSERT INTO {then}.upkeep ({both}) SELECT {both} FROM main.upkeep WHERE name IN ({names})"
+        ))?;
+    }
+    Ok(())
+}
+
+/// Forget the changes of agents' notes that were under way when the copy was made: the files did not go back, so there is
+/// nothing of them to go on with. One that is under way in the present database is taken over with the others after this
+/// (`keep_counts`), where the copy has the table. A copy from before the table existed takes over none of its rows, that
+/// one neither: it gets an empty table, whose numbers go on ([`newer_tables`]).
+fn no_cut_changes(conn: &Connection, then: &str) -> Result<(), String> {
+    if columns(conn, then, "note_changes")?
+        .iter()
+        .any(|c| c == "done")
+    {
+        conn.execute(
+            &format!("DELETE FROM {then}.note_changes WHERE done = 0"),
+            [],
+        )
+        .map_err(err)?;
+    }
+    Ok(())
+}
 
 fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
     for table in OF_THE_DISK {
@@ -797,11 +877,15 @@ fn fill(
         if present {
             take_anchors(conn, then)?;
         }
-        keep_numbers(conn, then, home, present)?;
+        keep_numbers(conn, then, numbered(conn, then)?, home, present)?;
         permissions_as_now(conn, then, present)?;
+        no_cut_changes(conn, then)?;
         if present {
             keep_counts(conn, then)?;
         }
+        agents_as_now(conn, then, present)?;
+        // After all that is taken over by what the copy has a place for.
+        keep_numbers(conn, then, newer_tables(conn, then)?, home, present)?;
         nothing_goes_on(conn, then, now)?;
         // Written with the data itself, so that whichever Workroom opens this database next can say it in the record.
         conn.execute_batch(&format!(

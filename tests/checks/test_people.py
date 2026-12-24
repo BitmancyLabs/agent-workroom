@@ -12,8 +12,9 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src"
 
-# Every table that keeps a person, as `db.rs` adds the column.
-KEEP = set(re.findall(r'\(\s*"(\w+)",\s*"person_id",', (SRC / "db.rs").read_text("utf-8")))
+# Every table that keeps a person, as `db.rs` adds the column. `note_changes` had it from the start; `suggestions` too, but
+# there it says who decided, which nobody has when the row is made.
+KEEP = set(re.findall(r'\(\s*"(\w+)",\s*"person_id",', (SRC / "db.rs").read_text("utf-8"))) | {"note_changes"}
 INSERT = re.compile(r"\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+(\w+)\s*\(([^)]*)\)([^\"]*)")
 # What an agent asks for waits for a person: they are written down with their answer.
 ASKED = {"permissions": "'pending'", "shares": "'asked'"}

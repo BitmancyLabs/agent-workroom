@@ -18,6 +18,7 @@ never the name: a name changes, the record cannot. A person who is removed keeps
 A step that no person took (`workroom`, an agent, a schedule, a webhook) has the id of the person whose task it is about.
 One that a workflow took because a person set it off (`principal` is `person`) has that person's. An entry without the
 field is from before Workroom kept this, or about nobody's work, such as a start of Workroom: nothing is filled in afterwards.
+An approval of an agent's note that a stop cut, and the next start finishes or gives up, has the person who had approved it.
 
 There is one person so far, the one who runs this computer, and the page's password is theirs. A step taken with a sign-in has
 the id of the person whose sign-in it is, and so has the sign-in itself (`page.sign_in`) and choosing the password
@@ -165,6 +166,15 @@ prints it as it is. Another document that names an action names one of these.
 | `named_agent.add` | added the agent {name} | Workroom |
 | `named_agent.change` | changed the agent {name} | Workroom |
 | `named_agent.remove` | removed the agent {id} | Workroom |
+| `agent_note.add` | added the note {note} for the agent {agent} | Workroom |
+| `agent_note.change` | changed the note {note} of the agent {agent} | Workroom |
+| `agent_note.remove` | removed the note {note} of the agent {agent} | Workroom |
+| `agent_note.undo` | undid a change of the note {note} of the agent {agent} | Workroom |
+| `agent_note.not_done` | did not make a change of the note {note} of the agent {agent} after all ({change}) | Workroom |
+| `suggestion.make` | suggested something for the agent {agent} ({action}) | Workroom |
+| `suggestion.approve` | approved suggestion #{suggestion}: the note {note} of the agent {agent} ({action}) | Workroom |
+| `suggestion.done` | marked suggestion #{suggestion} for the agent {agent} as done | Workroom |
+| `suggestion.dismiss` | dismissed suggestion #{suggestion} for the agent {agent} ({action}) | Workroom |
 | `goal.add` | added the goal {name} | Workroom |
 | `goal.change` | changed the goal {name} | Workroom |
 | `goal.remove` | removed the goal {id} | Workroom |

@@ -38,6 +38,10 @@
 //! `messages.reach` lets agents message at all: `both` (the default: it sends and is messaged), `send` (it sends and
 //! no agent messages it), `receive` (it is messaged and sends none) or `off` (neither, and it is given no message
 //! tools). It can only narrow what the machine allows.
+//!
+//! And `suggests`, whose notes (`agent_files/notes.rs`, in the folder `ID/notes/` beside the file) it may suggest a change of:
+//! `off` (nobody's), `self` (the default: its own) or `org` (those of the other agents of its organization too). A
+//! suggestion changes nothing: the person approves it or not.
 
 use std::path::{Path, PathBuf};
 
@@ -46,12 +50,16 @@ use serde_json::{json, Value};
 
 pub use crate::names::file_id_ok as id_ok;
 
+pub mod notes;
+
 /// The keys a header may have, in the order they are written.
-pub const KEYS: [&str; 9] = [
-    "name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages",
+pub const KEYS: [&str; 10] = [
+    "name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages", "suggests",
 ];
 /// What a named agent may do with messages between agents (`messages`). Empty is `both`.
 pub const MESSAGES: [&str; 4] = ["both", "send", "receive", "off"];
+/// Whose notes a named agent may suggest a change of (`suggests`). Empty is `self`.
+pub const SUGGESTS: [&str; 3] = ["off", "self", "org"];
 /// The most tools one agent names.
 pub const MAX_TOOLS: usize = 16;
 /// The modes a named agent may start a task in: as the reply box's mode menu.
@@ -88,7 +96,12 @@ pub struct NamedAgent {
     pub tools: Vec<String>,
     /// What it may do with messages between agents, one of [`MESSAGES`]. Empty: `both`.
     pub messages: String,
+    /// Whose notes it may suggest a change of, one of [`SUGGESTS`]. Empty: `self`.
+    pub suggests: String,
     pub instructions: String,
+    /// Its notes as it is told them ([`notes::told`]): from their own files, so set by [`list`] and
+    /// [`load`], and never written to this one.
+    pub learned: String,
 }
 
 /// The ids of a `tools` line: `[docs, search]`, or the same without the brackets. An empty list names none.
@@ -249,6 +262,13 @@ impl NamedAgent {
                 self.messages
             ));
         }
+        if !self.suggests.is_empty() && !SUGGESTS.contains(&self.suggests.as_str()) {
+            return Err(format!(
+                "suggests is one of {} (got {:?})",
+                SUGGESTS.join(", "),
+                self.suggests
+            ));
+        }
         if !self.mode.is_empty() && !MODES.contains(&self.mode.as_str()) {
             return Err(format!(
                 "mode is one of {} (got {:?})",
@@ -357,6 +377,7 @@ impl NamedAgent {
                 "effort" => a.effort = v,
                 "tools" => a.tools = parse_tools(&v)?,
                 "messages" => a.messages = v,
+                "suggests" => a.suggests = v,
                 _ => a.mode = v,
             }
         }
@@ -386,6 +407,9 @@ impl NamedAgent {
         if !self.messages.is_empty() {
             out.push_str(&format!("messages: {}\n", self.messages));
         }
+        if !self.suggests.is_empty() {
+            out.push_str(&format!("suggests: {}\n", self.suggests));
+        }
         out.push_str("---\n");
         if !self.instructions.is_empty() {
             out.push('\n');
@@ -407,6 +431,7 @@ impl NamedAgent {
             "mode": self.mode,
             "tools": self.tools,
             "messages": self.messages,
+            "suggests": self.suggests,
             "instructions": self.instructions,
         })
     }
@@ -424,6 +449,8 @@ impl NamedAgent {
             effort: s("effort"),
             mode: s("mode"),
             messages: s("messages"),
+            suggests: s("suggests"),
+            learned: String::new(),
             // A list of ids, or the same as one line of text.
             tools: match &v["tools"] {
                 Value::Array(ids) => ids
@@ -451,6 +478,15 @@ pub(crate) fn read_folder<T>(
     what: &'static str,
     parse: impl Fn(&str, &str) -> Result<T, String>,
 ) -> impl Iterator<Item = (String, PathBuf, Result<T, String>)> {
+    files_of(dir).into_iter().map(move |file| {
+        let id = id_of(&file);
+        let read = read_one(&file, &id, what, &parse);
+        (id, file, read)
+    })
+}
+
+/// The `.md` files of a folder, by name.
+fn files_of(dir: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -460,25 +496,32 @@ pub(crate) fn read_folder<T>(
         .collect();
     files.sort();
     files.truncate(MAX_FILES);
-    files.into_iter().map(move |file| {
-        let id = file
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let read = if !id_ok(&id) {
-            Err("its file name is not lower-case letters, digits and dashes".into())
-        } else {
-            match std::fs::metadata(&file) {
-                Ok(m) if m.len() > (MAX_INSTRUCTIONS as u64) + 4096 => {
-                    Err(format!("the file is too long to be {what}"))
-                }
-                _ => std::fs::read_to_string(&file)
-                    .map_err(|e| format!("it cannot be read: {e}"))
-                    .and_then(|t| parse(&id, &t)),
-            }
-        };
-        (id, file, read)
-    })
+    files
+}
+
+fn id_of(file: &Path) -> String {
+    file.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn read_one<T>(
+    file: &Path,
+    id: &str,
+    what: &str,
+    parse: impl Fn(&str, &str) -> Result<T, String>,
+) -> Result<T, String> {
+    if !id_ok(id) {
+        return Err("its file name is not lower-case letters, digits and dashes".into());
+    }
+    match std::fs::metadata(file) {
+        Ok(m) if m.len() > (MAX_INSTRUCTIONS as u64) + 4096 => {
+            Err(format!("the file is too long to be {what}"))
+        }
+        _ => std::fs::read_to_string(file)
+            .map_err(|e| format!("it cannot be read: {e}"))
+            .and_then(|t| parse(id, &t)),
+    }
 }
 
 /// Write the text of `ID.md` in such a folder, in place of any there: whole, then moved into place.
@@ -499,9 +542,33 @@ pub struct Listed {
 
 /// Every `.md` file of the folder, by name. A folder that is not there is an empty one.
 pub fn list(dir: &Path) -> Vec<Listed> {
-    read_folder(dir, "a named agent", NamedAgent::parse)
-        .map(|(id, file, agent)| Listed { id, file, agent })
+    files_of(dir)
+        .into_iter()
+        .map(|file| listed(dir, file).0)
         .collect()
+}
+
+/// The file of one agent, read alone: with many agents, one of them costs no more than with few.
+pub fn find(dir: &Path, id: &str) -> Option<Listed> {
+    find_with_notes(dir, id).map(|(l, _)| l)
+}
+
+/// The same with its notes as they were read for it.
+pub fn find_with_notes(dir: &Path, id: &str) -> Option<(Listed, Vec<notes::Listed>)> {
+    files_of(dir)
+        .into_iter()
+        .find(|f| id_of(f) == id)
+        .map(|file| listed(dir, file))
+}
+
+fn listed(dir: &Path, file: PathBuf) -> (Listed, Vec<notes::Listed>) {
+    let id = id_of(&file);
+    let all = notes::list(dir, &id);
+    let agent = read_one(&file, &id, "a named agent", NamedAgent::parse).map(|mut a| {
+        a.learned = notes::told(&all);
+        a
+    });
+    (Listed { id, file, agent }, all)
 }
 
 /// One named agent by its id, as its file says it now; or why it cannot be used.
@@ -509,9 +576,7 @@ pub fn load(dir: &Path, id: &str) -> Result<NamedAgent, String> {
     if !id_ok(id) {
         return Err(format!("there is no named agent {id:?}"));
     }
-    list(dir)
-        .into_iter()
-        .find(|l| l.id == id)
+    find(dir, id)
         .ok_or_else(|| format!("there is no named agent {id:?}"))?
         .agent
         .map_err(|why| format!("the named agent {id:?} cannot be used: {why}"))
@@ -539,8 +604,39 @@ mod tests {
             mode: "ask".into(),
             tools: vec![],
             messages: String::new(),
+            suggests: String::new(),
             instructions: "Look for what breaks.\n\n- first\n- second".into(),
+            learned: String::new(),
         }
+    }
+
+    #[test]
+    fn whose_notes_an_agent_may_suggest_is_one_of_three_words() {
+        for word in SUGGESTS {
+            let a = NamedAgent {
+                suggests: word.into(),
+                ..sample()
+            };
+            assert_eq!(NamedAgent::parse(&a.id, &a.render()), Ok(a.clone()));
+            assert_eq!(NamedAgent::from_json(&a.id, &a.json()), a);
+        }
+        assert!(!sample().render().contains("suggests"));
+        let wrong = "---\nname: a\nkind: claude\nsuggests: everyone\n---\n";
+        let said = NamedAgent::parse("a", wrong).unwrap_err();
+        assert!(said.contains("suggests is one of off, self, org"), "{said}");
+    }
+
+    #[test]
+    fn an_agents_notes_come_with_it_and_are_never_in_its_own_file() {
+        let dir = testdir::TestDir::new("wr-agent-files", "notes");
+        save(&dir, &sample()).unwrap();
+        let folder = notes::folder(&dir, "careful-reviewer");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("one.md"), "Look twice.").unwrap();
+        let a = load(&dir, "careful-reviewer").unwrap();
+        assert_eq!(a.learned, "- [one] Look twice.");
+        assert_eq!(list(&dir).len(), 1, "the folder is no agent");
+        assert!(!a.render().contains("Look twice") && !a.json().to_string().contains("Look twice"));
     }
 
     #[test]

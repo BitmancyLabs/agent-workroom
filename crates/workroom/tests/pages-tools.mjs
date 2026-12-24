@@ -29,9 +29,10 @@ async function walk(width, height, at) {
     `${at}: each ability has a name in plain words, and no call's own name shows`, page);
   ok(/Finds pages and what they say/.test(await b.text(row("search"))) && /Asks you first/.test(await b.text(row("search"))) && /in projects with a check/.test(await b.text(row("check"))),
     `${at}: a closed row says what it is and how it stands, in one line each`, page);
-  // On a phone the whole list was more than three screens long when each row showed everything.
-  const tall = await b.evaluate(`document.querySelector("#abilities").getBoundingClientRect().height`);
-  ok(tall < (width < 600 ? 1400 : 800), `${at}: all of them take little room`, `${tall}px`);
+  // On a phone the whole list was more than three screens long when each row showed everything. So much for each row, the
+  // card's head shared among them: a new ability brings its own room, and one row that shows everything is still too much.
+  const [tall, rows] = await b.evaluate(`[document.querySelector("#abilities").getBoundingClientRect().height, document.querySelectorAll("#abilities li[data-ability]").length]`);
+  ok(rows > 0 && tall < rows * (width < 600 ? 100 : 55), `${at}: all of them take little room`, `${tall}px for ${rows} rows`);
   ok(!(await b.evaluate(`!!document.querySelector(${JSON.stringify(`${row("notes")} [data-setting]`)})`)) && !/setting/i.test(await b.text(row("notes"))),
     `${at}: a row nothing decides says nothing of settings`, await b.text(row("notes")));
   ok(/You have added none/.test(await b.text("#tool-list")) && (await b.evaluate("document.querySelectorAll('#view-tools #tool-add').length")) === 1 && !/file lists|tools: \[/.test(page),

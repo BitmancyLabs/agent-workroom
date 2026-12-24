@@ -32,6 +32,8 @@ pub const TABLES: &[&str] = &[
     "rooms",
     "room_lines",
     "checks",
+    "suggestions",
+    "note_changes",
     "tries",
 ];
 

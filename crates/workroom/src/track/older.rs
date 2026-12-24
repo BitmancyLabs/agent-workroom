@@ -33,6 +33,8 @@ const DONE: &str = "track_older";
 const NAMES: &str = "track_older_names";
 /// In `upkeep`: how long the record was, in bytes, at the first start that kept versions.
 const RECORD: &str = "track_record_then";
+/// The rows of `upkeep` that say what of `agent_versions` and `meter` is filled in: they go where those go.
+pub const FILLED_IN: [&str; 3] = [DONE, NAMES, RECORD];
 /// How many turns are filled in at a time.
 const BATCH: i64 = 500;
 /// How many of the lines kept of agents' programs are looked at in one read.

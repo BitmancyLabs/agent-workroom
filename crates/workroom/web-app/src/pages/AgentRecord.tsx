@@ -81,13 +81,14 @@ function CostPart({ n }: { n: Numbers }) {
     <Part name="cost" title="Cost">
       <ul className="flex flex-col gap-1.5 text-sm">
         <li data-cost="all">
-          <span className="wb-num font-semibold">{dollars(cost.usd)}</span> for all of it, as its programs reported.
-          {missing(n) ? ` ${missing(n)}${cost.usd === null ? "." : ", so it was more."}` : ""}
+          {cost.usd === null ? `What all of it cost is not known${missing(n) ? `: ${missing(n)}` : ""}.` : <>
+            <span className="wb-num font-semibold">{dollars(cost.usd)}</span> for all of it, as its programs reported.
+            {missing(n) ? ` ${missing(n)}, so it was more.` : ""}
+          </>}
         </li>
         <li data-cost="each">
-          <span className="wb-num font-semibold">{dollars(cost.each_finished)}</span> for each finished task{cost.each_finished === null
-            ? `: ${n.finished ? "no finished task’s cost is known in full" : "none is finished yet"}.`
-            : `, from ${count(of.finished, "finished task")}${of.dropped ? ` and what ${count(of.dropped, "dropped one")} cost` : ""}.`}
+          {cost.each_finished === null ? `What a finished task cost is not known: ${n.finished ? "no finished task’s cost is known in full" : "none is finished yet"}.`
+            : <><span className="wb-num font-semibold">{dollars(cost.each_finished)}</span>{` for each finished task, from ${count(of.finished, "finished task")}${of.dropped ? ` and what ${count(of.dropped, "dropped one")} cost` : ""}.`}</>}
           {cost.each_finished !== null && of.left_out ? ` ${count(of.left_out, "more task")} left out: part of the cost is not known.` : ""}
         </li>
         {was ? (
@@ -109,7 +110,7 @@ function CostPart({ n }: { n: Numbers }) {
 function Changes({ changes, kindName }: { changes: NonNullable<TrackRecord["changes"]>; kindName: (k: string) => string }) {
   const [all, setAll] = useState(false);
   const { dates, latest } = changes;
-  if (!dates.length || !latest) return <Part name="changes" title="What changed in it"><p className="text-sm text-muted-foreground">Its instructions, model, login, tools and what it may do without asking have not changed since Workroom keeps track.</p></Part>;
+  if (!dates.length || !latest) return <Part name="changes" title="What changed in it"><p className="text-sm text-muted-foreground">Its instructions, notes, model, login, tools and what it may do without asking have not changed since Workroom keeps track.</p></Part>;
   return (
     <Part name="changes" title="What changed in it">
       <ul className="flex flex-col gap-1.5 text-sm">
@@ -183,7 +184,7 @@ export function AgentRecord({ org, who, kindName }: { org: string; who: Who; kin
                 <Figure name="tasks" label="Tasks" value={n.tasks}>{outcomes(n)}</Figure>
                 <Figure name="sent-back" label="Sent back" value={count(n.sent_back.times, "time")}>{n.sent_back.times ? `in ${n.sent_back.tasks} of ${count(n.tasks, "task")}` : "no work came back"}</Figure>
                 <Figure name="follow-ups" label="Follow-ups" value={n.follow_ups}>your later messages; many are new wishes</Figure>
-                <Figure name="cost" label="Cost for each finished task" value={dollars(n.cost.each_finished)}>{dollars(n.cost.usd)}{n.cost.usd === null ? "" : " reported"} in all</Figure>
+                <Figure name="cost" label="Cost for each finished task" value={dollars(n.cost.each_finished)}>{n.cost.usd !== null ? `${dollars(n.cost.usd)} reported in all` : n.cost.earlier ? "see Cost, below" : "no turn reported a cost"}</Figure>
               </dl>
               <Part name="reasons" title="Why work was sent back">
                 <ul className="flex flex-col gap-1 text-sm">

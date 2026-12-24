@@ -453,16 +453,18 @@ impl Engine {
                 ),
             ));
         }
+        let agents_dir = orgs::agents_of(&root, id);
+        let agents = agent_files::list(&agents_dir);
         let mut files = vec![dir.join("org.md")];
-        files.extend(
-            agent_files::list(&orgs::agents_of(&root, id))
-                .into_iter()
-                .map(|a| a.file),
-        );
-        let kept: Vec<(PathBuf, String)> = files
+        files.extend(agents.iter().map(|a| a.file.clone()));
+        let mut kept: Vec<(PathBuf, String)> = files
             .into_iter()
             .filter_map(|f| std::fs::read_to_string(&f).ok().map(|text| (f, text)))
             .collect();
+        // And what each agent had learned.
+        for a in &agents {
+            kept.extend(agent_files::notes::kept(&agents_dir, &a.id));
+        }
         let detail = json!({
             "org": id,
             "files": kept.iter().map(|(f, text)| json!({"file": inside(&root, f), "text": text})).collect::<Vec<_>>(),
@@ -477,6 +479,12 @@ impl Engine {
             },
             cannot_remove,
         )?;
+        for a in &agents {
+            agent_files::notes::remove_folders(&agents_dir, &a.id);
+        }
+        self.org_was_removed(id);
+        // What was suggested for its agents waits for nobody any more.
+        self.emit(0, 0, "state", json!({"org": id}));
         for d in ["agents", "workflows", ""] {
             let _ = std::fs::remove_dir(dir.join(d));
         }

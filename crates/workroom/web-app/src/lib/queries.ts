@@ -80,11 +80,14 @@ export type NamedAgent = {
   name: string; about: string; kind: string; account: string; model: string; effort: string; mode: string; tools: string[]; instructions: string;
   // What it may do with messages between agents (docs/messages.md); "" is both. Absent where Workroom has no such key yet.
   messages?: string;
+  /** Whose notes it may suggest a change of (docs/agents.md, "Notes"); "" is its own. */
+  suggests?: string;
 };
 /** An organization's named agents, and the words each choice of one may take: `modes` (the first, `ask`, is what an
- *  agent does when its file names none), `messages` (the first, `both`, likewise) and `efforts`, the thinking levels
- *  any program takes (a program that says which it offers adds its own: `efforts` of /api/agent-programs). */
-type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[]; modes: string[]; messages: string[]; efforts: string[] };
+ *  agent does when its file names none), `messages` (the first, `both`, likewise), `suggests` (`self`, for none) and
+ *  `efforts`, the thinking levels any program takes (a program that says which it offers adds its own: `efforts` of
+ *  /api/agent-programs). */
+type OrgAgents = { agents: NamedAgent[]; kinds: { kind: string; name: string }[]; modes: string[]; messages: string[]; suggests: string[]; efforts: string[] };
 
 /** Where an organization's agents are read and written. */
 export const agentsPath = (org: string) => `/api/orgs/${enc(org)}/agents`;

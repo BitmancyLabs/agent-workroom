@@ -26,9 +26,16 @@ pub(super) struct FileEntry<'a> {
     pub detail: Value,
 }
 
-/// The first of `ID`, `ID-2`, `ID-3` and so on that names no `.md` file of the folder yet.
+/// The first of `ID`, `ID-2`, `ID-3` and so on that names no `.md` file of the folder yet, and no folder in it: what a
+/// removed agent left there (its notes, where they could not be removed) is not the next one's. A link that leads
+/// nowhere has its name too.
 pub(super) fn free_id(dir: &Path, id: String) -> String {
-    let taken = |id: &str| dir.join(format!("{id}.md")).exists();
+    let taken = |id: &str| {
+        let folder = dir.join(id);
+        dir.join(format!("{id}.md")).symlink_metadata().is_ok()
+            || folder.is_symlink()
+            || folder.is_dir()
+    };
     if !taken(&id) {
         return id;
     }
@@ -172,6 +179,8 @@ mod tests {
         assert_eq!(free_id(&dir, "writer".into()), "writer-2");
         take("writer-2");
         assert_eq!(free_id(&dir, "writer".into()), "writer-3");
+        std::fs::create_dir(dir.join("left")).unwrap();
+        assert_eq!(free_id(&dir, "left".into()), "left-2");
         // Cut to leave room for the number, and never at a dash before it.
         let long = format!("{}-{}", "a".repeat(35), "b".repeat(4));
         take(&long);

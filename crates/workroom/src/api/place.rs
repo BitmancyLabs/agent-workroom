@@ -126,6 +126,7 @@ pub(super) fn about(
         (_, ["rooms", id, ..]) => numbered(id, Thing::Room),
         ("POST", ["proposals", id, _]) => numbered(id, Thing::Proposal),
         ("POST", ["shares", id, _]) => numbered(id, Thing::Share),
+        ("POST", ["suggestions", id, _]) => numbered(id, Thing::Suggestion),
         ("POST", ["messages", id, _]) => numbered(id, Thing::Message),
         ("POST", ["permissions", id, _]) => numbered(id, Thing::Permission),
         ("POST", ["links", id, _]) => numbered(id, Thing::Link),
@@ -148,6 +149,7 @@ pub(super) fn about(
             things.extend(counts.map(|org| Thing::Org(org.into())));
             Some(Things(things))
         }
+        // Its agents with their notes and the undo of one, its goals, workflows and prompts.
         (_, ["orgs", org, _, ..]) => with(Some(Thing::Org((*org).into()))),
 
         (
@@ -250,6 +252,7 @@ fn not_here(thing: &Thing, parts: &[&str]) -> Refusal {
         Thing::Room(id) => ("room", id),
         Thing::Proposal(id) => ("proposal", id),
         Thing::Share(id) => ("share", id),
+        Thing::Suggestion(id) => ("suggestion", id),
         Thing::Message(id) => ("message", id),
         Thing::Permission(id) => ("permission", id),
         Thing::Link(id) => ("link", id),

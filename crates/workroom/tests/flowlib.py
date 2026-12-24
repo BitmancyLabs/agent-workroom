@@ -30,9 +30,13 @@ CONSENT = "12"
 # How long a start may take to print the line that says where its page is.
 START_LIMIT = 120
 # How a start's warning begins when its trial of a sandbox inside a sandbox took too long (machine_checks.rs, UNKNOWN):
-# the one thing a start may print before its first line here. It says the machine is busy, which a machine that runs
+# the one warning a start may print before its first line here. It says the machine is busy, which a machine that runs
 # several parts at once is, and proves nothing about Workroom.
 BUSY = "Workroom could not find out whether Claude Code can run commands on this computer"
+# How the lines begin that a start prints before it where a part gave it such a home: a database it has to change first,
+# or a change of an agent's notes that a stop cut and that it cannot finish yet. They are no warning, and are read past.
+READ_PAST = ("Workroom has to change its database for this version", "Workroom keeps a copy of its database before it changes it",
+             "workroom: a change of an agent's notes is not finished")
 
 
 class TookTooLong(BaseException):
@@ -76,9 +80,9 @@ def first_line(proc, name):
     """The line in which the Workroom just started as `proc` says where its page is. A start prints it first. What
     it prints before, it has to be asked about at once: the Workroom lives on, so waiting for the end of its output
     would wait for ever, and whoever reads the run would see nothing at all. So: anything else than the warning of a
-    busy machine ends the start here, with the words it printed, and so does a start that does not get there in time.
+    busy machine and the lines of READ_PAST ends the start here, with the words it printed, and so does a start that does not get there in time.
     Read a byte at a time, so that every later line is still there for whoever reads `proc.stdout` after this."""
-    fd, end, before, line, why = proc.stdout.fileno(), time.monotonic() + START_LIMIT, [], b"", None
+    fd, end, before, past, line, why = proc.stdout.fileno(), time.monotonic() + START_LIMIT, [], [], b"", None
     while why is None:
         left = end - time.monotonic()
         if left <= 0:
@@ -98,6 +102,9 @@ def first_line(proc, name):
             if before:
                 print(f"note   {name}: this start first said that the machine is busy: {' '.join(''.join(before).split())}", flush=True)
             return text
+        if text.startswith(READ_PAST):
+            past.append(text)
+            continue
         before.append(text)
         # The warning's own lines begin with spaces; another one, or any other first line, is not let through.
         said = "".join(before)
@@ -117,7 +124,7 @@ def first_line(proc, name):
         rest = late.output or ""
         rest = rest.decode(errors="replace") if isinstance(rest, bytes) else rest
         held = "; something it started still holds its output open"
-    said = "".join(before) + line.decode(errors="replace") + rest
+    said = "".join(past + before) + line.decode(errors="replace") + rest
     raise SystemExit(f"workroom start did not come up ({name}): it {why}{held}. It printed: {said!r}{as_root(said)}")
 
 

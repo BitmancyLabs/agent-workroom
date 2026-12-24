@@ -21,12 +21,13 @@ use super::*;
 
 /// What of an item's row says which agent runs it and how: what a step of its workflow puts on it, and what
 /// `own_agent` keeps of the agent the item was made to run as.
-pub(super) const WHO: [&str; 11] = [
+pub(super) const WHO: [&str; 12] = [
     "kind",
     "named_agent",
     "agent_file",
     "agent_name",
     "agent_notes",
+    "agent_learned",
     "agent_tools",
     "agent_messages",
     "model",

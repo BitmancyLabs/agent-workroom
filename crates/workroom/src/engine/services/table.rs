@@ -403,8 +403,9 @@ mod tests {
         }
     }
 
-    fn store() -> Connection {
-        let dir = testdir::TestDir::new("workroom", "service-tools");
+    /// A database in a folder of the test's own: tests run side by side, and each empties its folder first.
+    fn store(test: &str) -> Connection {
+        let dir = testdir::TestDir::new("workroom-service-tools", test);
         db::open(&dir.path().join("w.db")).unwrap()
     }
 
@@ -423,7 +424,7 @@ mod tests {
 
     #[test]
     fn a_tool_that_says_something_else_asks_again_and_keeps_the_words_the_person_knew() {
-        let c = store();
+        let c = store("asks-again");
         assert!(compare(
             &c,
             "far",
@@ -478,7 +479,7 @@ mod tests {
 
     #[test]
     fn a_tool_that_went_and_one_at_another_address_are_not_allowed_unseen() {
-        let c = store();
+        let c = store("went");
         compare(
             &c,
             "far",
