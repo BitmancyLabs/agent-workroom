@@ -5,7 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, Bot, Brain, Check, CircleDashed, Globe, KeyRound, MessageSquarePlus, Plus, RotateCw, Shield, Terminal, Trash2, Wrench, X,
+  AlertTriangle, Bot, Brain, Check, CircleDashed, Globe, KeyRound, MessageSquare, MessageSquarePlus, Plus, RotateCw, Shield, Terminal, Trash2, Wrench, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,7 +36,7 @@ import { queryClient } from "../lib/query";
 import { againAgents, agentsPath, checkAgain, useAccounts, useAgentPrograms, useBudgets, useOrgAgents, useTools, type NamedAgent } from "../lib/queries";
 import { place, useNav } from "../lib/route";
 import { toast } from "../lib/toast";
-import { newTask } from "../lib/newTask";
+import { CHAT, newTask } from "../lib/newTask";
 import { shortLine, useTrackRecords, type Short, type Who } from "../lib/trackRecord";
 import { AgentRecord, OtherWork } from "./AgentRecord";
 import { Page } from "./Page";
@@ -367,13 +367,18 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
     <form id="ag-form" className="flex flex-col gap-5 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28" aria-label={start ? `${start.name}` : "New agent"} onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <PanelHead name={d.name || (start ? start.name : "New agent")} sub={start ? (d.about || "No line yet on what it is for") : `A new agent of ${orgName}`} onClose={close}
         ready={start ? readyOf(d, accounts) : null}>
-        {start ? (
+        {start ? <>
+          <Button type="button" variant="outline" className="ag-chat wb-press h-9 rounded-full" disabled={!start.ok}
+            title={start.ok ? `A quick chat with ${start.name}, with no project` : `${start.name} can’t be used as it is`}
+            onClick={() => { logAction("agent.chat", { id: start.id }); newTask(CHAT, undefined, start.id); }}>
+            <MessageSquare />Chat
+          </Button>
           <Button type="button" variant="outline" className="ag-task wb-press h-9 rounded-full" disabled={project === undefined}
             title={project === undefined ? noProject(org, orgName) : `A new task, started as ${start.name}`}
             onClick={() => newTask(project, undefined, start.id)}>
             <MessageSquarePlus />New task
           </Button>
-        ) : null}
+        </> : null}
       </PanelHead>
 
       {start ? <AgentRecord org={org} who={{ agent: start.id }} kindName={(k) => kindName(k, kinds)} /> : null}

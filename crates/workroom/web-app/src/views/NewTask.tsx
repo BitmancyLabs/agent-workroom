@@ -14,6 +14,7 @@ import { go } from "../lib/route";
 import { startMade } from "../lib/startTask";
 import { useAllGoals } from "../lib/goals";
 import { useHere } from "../lib/here";
+import { agentsPath } from "../lib/queries";
 import { openProjectDialog } from "./AddProject";
 import { noProjectYet } from "./Projects";
 import { modelsOf } from "../task/chatView";
@@ -130,13 +131,14 @@ export function taskBody(st: any, projectId: string, f: { prompt: string; title?
     ...agentModelBody(st, projectId, f.kind, f.model), mode: modeOf(editsOptions(editsRuleOf(st, projectId)), f.mode) };
 }
 
-// The named agents a task can be started as: those of the project's organization whose files can be used. None for
-// a quick chat.
-export function useNamedAgents(projectId: string): any[] {
-  const on = !!projectId && projectId !== CHAT;
+// The named agents a task can be started as: those of the project's organization whose files can be used. A quick chat
+// has no project: those of the organization it is begun in (`org`).
+export function useNamedAgents(projectId: string, org?: string): any[] {
+  const chat = projectId === CHAT;
+  const on = chat ? !!org : !!projectId;
   const q = useQuery({
-    queryKey: ["named-agents", "project", projectId], enabled: on, staleTime: 10_000,
-    queryFn: () => api("GET", `/api/projects/${encodeURIComponent(projectId)}/agents`),
+    queryKey: ["named-agents", "project", chat ? `${CHAT}:${org}` : projectId], enabled: on, staleTime: 10_000,
+    queryFn: () => api("GET", chat ? agentsPath(org!) : `/api/projects/${encodeURIComponent(projectId)}/agents`),
   });
   return on ? (q.data?.agents ?? []).filter((a: any) => a.ok) : [];
 }
@@ -202,7 +204,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   // Until then the form shows the agent the chat ran as, as a project that offers it does.
   const like = unsaid ? String((projects.find((p) => kindsOf(st, String(p.id)).some((k) => k.word === kind)) ?? projects[0]).id) : chosen;
   // Another project may be in another organization, with other named agents.
-  const agents = useNamedAgents(chosen);
+  const agents = useNamedAgents(chosen, here?.id);
   const namedNow = agents.find((a) => a.id === named);
   // Another project may be in another organization, with other goals: a goal it has not got is none.
   const goals = useGoalOptions(st, chosen);
@@ -216,7 +218,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     // program's own login.
     setKind(a.account || a.kind); setModel(a.model ?? ""); setMode(a.mode ?? "");
   };
-  // A named agent asked for (from the Agents page) is picked once its file has been read.
+  // A named agent asked for (from the Agents page, or the one a chat was held with) is picked once its file has been read.
   const [pending, setPending] = useState("");
   useEffect(() => {
     if (pending && agents.some((a) => a.id === pending)) { pickNamed(pending); setPending(""); }
@@ -244,7 +246,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const take = () => {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
-        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); setNoProject(false); held.clear();
+        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); setNoProject(false); setPending(asked.carry?.agent ?? ""); held.clear();
         if (!asked.project) setProject(asked.carry?.from ? "" : stood.current);
         putBack();
         if (asked.carry) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, chat: !!asked.carry.from, was: now.current };
@@ -278,7 +280,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     }
     if (unsaid) { byId("task-project")?.querySelector("button")?.focus(); return; }
     // A quick chat is no project's, so it says which organization it is begun in: its notes, limits and list are that one's.
-    const body = chat ? { title: title.trim(), prompt, ...(here ? { org: here.id } : {}), ...agentModelBody(st, chosen, kind, model), mode: modeNow }
+    const body = chat ? { title: title.trim(), prompt, ...(here ? { org: here.id } : {}), ...agentModelBody(st, chosen, kind, model), mode: modeNow, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}) }
       : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}) };
     const attachments = held.files.length ? { attachments: held.wire() } : {};
     const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", { ...body, ...attachments }), null);
@@ -316,15 +318,15 @@ export function NewTask({ el }: { el: HTMLElement }) {
           <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={(p) => { setProject(p); if (p) setNoProject(false); }} options={options} />
           {goals.length && !chat ? <Choose id="task-goal" name="task-goal" label="Goal" icon={Target} value={goalNow} onChange={setGoal} options={goals}
             title="A goal from the Goals page: the task counts toward it, and its agent is told the goal's notes" /> : null}
-          {agents.length && !chat ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={namedNow ? named : ""} onChange={pickNamed} options={namedOptions(agents)}
+          {agents.length ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={namedNow ? named : ""} onChange={pickNamed} options={namedOptions(agents)}
             title="A named agent from the Agents page: its program, model, mode and instructions" /> : null}
-          <AgentModel idPrefix="task" st={st} projectId={like} borrowed={unsaid} kind={kind} model={model} onKind={(k) => { setKind(k); if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={setModel} />
+          <AgentModel idPrefix="task" st={st} projectId={like} borrowed={unsaid} kind={kind} model={model} onKind={(k) => { setKind(k); setPending(""); if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={setModel} />
           <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={setMode} options={edits} />
         </div>
         {noProject ? <p id="task-project-missing" role="alert" className="text-xs font-medium text-destructive">Choose the project this task is for.</p> : null}
         {here?.many && !here.projects.length ? <p id="task-no-project" className="dim small">{`${noProjectYet(here)}, so this is a quick chat. `}
           <button type="button" className="link" onClick={() => { hide("task-dialog"); openProjectDialog(); }}>Add a project to it</button></p> : null}
-        {namedNow?.instructions && !chat ? <p id="task-named-note" className="dim small">The agent is told {namedNow.name}'s instructions, as they are now. Change them on the Agents page.</p> : null}
+        {namedNow?.instructions ? <p id="task-named-note" className="dim small">The agent is told {namedNow.name}'s instructions, as they are now. Change them on the Agents page.</p> : null}
         <div className="row spaced">
           <button id={chat ? "task-create" : "task-start"} className="primary" type="button" disabled={off} onClick={() => void create(!chat)}>{chat ? "Start chat" : "Start the task"}</button>
           {chat ? null : <button id="task-create" type="button" disabled={off} title="The task is made and waits: start it from its page" onClick={() => void create(false)}>Create, start later</button>}

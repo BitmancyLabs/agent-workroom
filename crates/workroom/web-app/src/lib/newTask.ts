@@ -5,9 +5,9 @@ import { queryClient } from "./query";
 
 // The project picker's value for "no project": a quick chat.
 export const CHAT = "chat";
-// What the form is filled in with: what was said in the chat `from` and the files made there (`left`: the names of
+// What the form is filled in with: what was said in the chat `from`, the named agent it was held with (`agent`), and the files made there (`left`: the names of
 // the ones that do not go along), or, with no chat, a task Workroom offers.
-export type Carry = { from?: number; title: string; prompt: string; kind?: string; files?: File[]; left?: string[] };
+export type Carry = { from?: number; title: string; prompt: string; kind?: string; agent?: string; files?: File[]; left?: string[] };
 
 // Letting an agent edit without asking is chosen for one task: the form never carries it over to the next one.
 export let asked: { project?: string; carry?: Carry; agent?: string; goal?: string; n: number } = { n: 0 };
