@@ -279,15 +279,18 @@ would be longer than an account's name may be (60 characters). Setup's step Your
 | LM Studio | `127.0.0.1:1234` | `GET /api/v1/models`, for a model it has loaded |
 | llama.cpp's server | `127.0.0.1:9931`, and `:8080`, its default until October 2026 | `GET /props`, the room each request gets |
 | vLLM | `127.0.0.1:8000` | `max_model_len` in its list of models |
+| SGLang | `127.0.0.1:30000` | `max_model_len` in its list of models |
+| Any of them, told another port | `127.0.0.1:8001` to `:8099` | as above |
 
-- These five addresses are asked, all at once, only when you press the button: no other machine and no other port. Each
+- These addresses are asked, all at once, only when you press the button: no other machine and no other port. Each
   has a second for its list of models (`GET /v1/models`) and one more for what it says of them. A server elsewhere is
   typed in, as before.
 - The size is the server's own word ("room for 131,072 tokens, says the server"), or the field stays empty and the form
   says that the server doesn't say, or says it only once the model is loaded. The most a model could take, which Ollama
   and LM Studio also tell, is not what the server gives, and is never filled in.
 - A server that asks for a password (401 or 403) is listed and said so. Workroom can't give it one yet. Any program may
-  answer that, so one that doesn't say what it is is called "a server", not a model server. One that is still loading
+  answer that, so one that doesn't say what it is is called "a server", not a model server, and is listed only at a
+  program's own default address, not at `:8001` to `:8099`. One that is still loading
   its model is listed too. A model whose name in Ollama ends in `cloud` runs on Ollama's servers and not on your
   computer, and is marked so.
 - A model whose name an account can't hold (a file's path with a blank or a bracket) is not offered, nor is one that

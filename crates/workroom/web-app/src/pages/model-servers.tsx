@@ -1,5 +1,5 @@
 // Help for the form that adds a model server of the person's own: "Look for one on this computer" lists the servers that
-// run at the usual places there, so that nobody has to type an address, a model's name and a context size, and "Try it"
+// run at the usual places there or near them, so that nobody has to type an address, a model's name and a context size, and "Try it"
 // asks the model one short question with a tool in it before anything is saved. Workroom asks both itself
 // (engine/model_server); every name and word of a server is shown as plain text.
 import { useEffect, useRef, useState } from "react";
@@ -98,7 +98,7 @@ export function FindServers({ picked, said, onPick }: { picked: { base_url: stri
         <Button type="button" id="find-servers-look" variant="outline" className="wb-press h-10 rounded-full px-4" aria-disabled={busy} onClick={() => void look()}>
           {busy ? <Loader2 className="motion-safe:animate-spin" /> : <Search />}{busy ? "Looking…" : servers ? "Look again" : "Look for one on this computer"}
         </Button>
-        <p className="min-w-0 flex-1 basis-56 text-xs text-muted-foreground">Asks the usual addresses of Ollama, LM Studio, llama.cpp and vLLM on the computer Workroom runs on, and nothing else.</p>
+        <p className="min-w-0 flex-1 basis-56 text-xs text-muted-foreground">Asks the usual addresses of Ollama, LM Studio, llama.cpp, vLLM and SGLang on the computer Workroom runs on, and those near them (ports 8001 to 8099). Nothing else is asked.</p>
       </div>
       <div role="status" className="grid gap-3 empty:hidden">
         {servers && !busy && (servers.length ? servers.map((s) => <ServerFound key={s.base_url} s={s} picked={picked} onPick={onPick} />) : <NoneFound />)}
@@ -114,7 +114,7 @@ export function FindServers({ picked, said, onPick }: { picked: { base_url: stri
 function NoneFound() {
   return (
     <div id="find-servers-none" className="grid gap-2 text-sm">
-      <p>No model server answered at the usual addresses on this computer.</p>
+      <p>No model server answered at the usual addresses on this computer, or near them (ports 8001 to 8099).</p>
       <p className="text-xs text-muted-foreground">Install one of these, get a model with it and start it, then look again. Workroom installs, downloads and starts no model itself. Is yours at another address? Type it below.</p>
       <div className="flex flex-wrap gap-2">
         {INSTALL.map(([name, url]) => (

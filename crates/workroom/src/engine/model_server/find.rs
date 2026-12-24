@@ -1,12 +1,14 @@
 //! Which model servers run on this machine: the form that adds an account asks when the person presses "Look for one
 //! on this computer", so that nobody has to type an address, a model's name and a context size.
 //!
-//! - Only `127.0.0.1` is asked, at the ports in [`PLACES`]: the ones the four usual programs take unless they are told
-//!   another. No other machine is asked and no other port is tried, and nothing is asked before the person presses.
+//! - Only `127.0.0.1` is asked, at the ports in [`PLACES`], which the five usual programs take unless they are told
+//!   another, and in [`NEAR`], where people put a second server or one beside another program. No other machine is asked
+//!   and no other port is tried, and nothing is asked before the person presses.
 //! - Each place is asked for its list of models (`GET /v1/models`, [`LIST_TIME`]), all of them at once, and one that
 //!   gives a list is asked what it says of them ([`TELL_TIME`]).
-//! - A server that wants a password (401 or 403) is told of too, and so is one that is still loading its model. What
-//!   answers in any other way is no model server.
+//! - A server that wants a password (401 or 403) is told of too, and so is one that is still loading its model. In
+//!   [`NEAR`] any program of the person's may want one, so there it is told of only when it says that it is a model
+//!   server. What answers in any other way is no model server.
 //! - The context size of a model is told only where the server says what it really gives. The most a model could take
 //!   (Ollama's `/api/show`, LM Studio's `max_context_length`) is not that, and is not told.
 //!
@@ -17,9 +19,11 @@ use agent::server::{model_ok, MAX_CONTEXT_TOKENS, MIN_CONTEXT_TOKENS};
 
 use super::*;
 
-/// The usual ports, by their makers' own documentation (read 2026-12-23): Ollama, LM Studio, vLLM, and llama.cpp's
-/// server, whose port was 8080 until October 2026 and is 9931 since; its older builds are still about.
-const PLACES: [u16; 5] = [11434, 1234, 8080, 9931, 8000];
+/// The usual ports, by their makers' own documentation (read 2026-12-24): Ollama, LM Studio, vLLM, SGLang, and
+/// llama.cpp's server, whose port was 8080 until October 2026 and is 9931 since; its older builds are still about.
+const PLACES: [u16; 6] = [11434, 1234, 8080, 9931, 8000, 30000];
+/// The ports next to vLLM's and llama.cpp's. One that nobody listens at refuses at once.
+const NEAR: std::ops::RangeInclusive<u16> = 8001..=8099;
 /// How long a place is given for its list of models, and after it for all that it says of them.
 const LIST_TIME: Duration = Duration::from_secs(1);
 const TELL_TIME: Duration = Duration::from_secs(1);
@@ -54,7 +58,7 @@ pub(super) struct Found {
 }
 
 impl Engine {
-    /// `POST /api/model-servers/find`: the model servers that answer at the usual places on this machine.
+    /// `POST /api/model-servers/find`: the model servers that answer on this machine, at the usual places and near them.
     pub fn find_model_servers(&self) -> R<Value> {
         let ports: Vec<u16> = ports()
             .into_iter()
@@ -72,7 +76,10 @@ fn ports() -> Vec<u16> {
             .split(',')
             .filter_map(|p| p.trim().parse().ok())
             .collect(),
-        None => PLACES.to_vec(),
+        None => {
+            let near = NEAR.filter(|port| !PLACES.contains(port));
+            PLACES.into_iter().chain(near).collect()
+        }
     }
 }
 
@@ -85,7 +92,11 @@ fn find(ports: &[u16]) -> Vec<Value> {
                 scope.spawn(move || {
                     let server =
                         ModelServer::parse(&format!("http://127.0.0.1:{port}"), "any").ok()?;
-                    Some(told(&server, look(&server)?))
+                    let found = look(&server)?;
+                    // Any program near the usual places may want a password: it is told of when it says what it is.
+                    let usual = PLACES.contains(port) || !NEAR.contains(port);
+                    (usual || !found.password || found.program.is_some())
+                        .then(|| told(&server, found))
                 })
             })
             .collect();
@@ -351,8 +362,55 @@ mod tests {
     }
 
     #[test]
-    fn the_ports_asked_are_the_usual_ones() {
-        assert_eq!(PLACES, [11434, 1234, 8080, 9931, 8000]);
+    fn the_ports_asked_are_the_usual_ones_and_those_near_them() {
+        assert_eq!(PLACES, [11434, 1234, 8080, 9931, 8000, 30000]);
+        let asked = ports();
+        assert_eq!(asked[..6], PLACES, "the usual ones are told first");
+        assert!(asked.contains(&8002) && asked.contains(&8010));
+        let each: HashSet<u16> = asked.iter().copied().collect();
+        assert_eq!((each.len(), asked.len()), (104, 104), "each port once");
+    }
+
+    /// A stand-in at one of the ports near the usual ones, whichever is free.
+    fn near(status: u16, head: &'static str, body: &'static str) -> u16 {
+        let door = NEAR
+            .rev()
+            .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok())
+            .expect("a free port from 8001 to 8099");
+        let port = door.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut conn in door.incoming().flatten() {
+                let _ = conn.read(&mut [0u8; 1024]);
+                let _ = conn.write_all(
+                    format!(
+                        "HTTP/1.1 {status} X\r\n{head}Content-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn a_server_near_the_usual_ports_is_found_and_a_program_with_a_password_there_is_not() {
+        let list = r#"{"data": [{"id": "m", "owned_by": "vllm", "max_model_len": 40960}]}"#;
+        let refusal = r#"{"error": "Unauthorized"}"#;
+        let there = near(200, "", list);
+        let other = near(401, "Server: Jetty\r\n", refusal);
+        let locked = near(401, LLAMA, refusal);
+        let found = find(&[there, other, locked]);
+        let at = |port: u16| json!(format!("http://127.0.0.1:{port}"));
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(
+            (&found[0]["base_url"], &found[0]["program"]),
+            (&at(there), &json!("vLLM"))
+        );
+        assert_eq!(
+            (&found[1]["base_url"], &found[1]["password"]),
+            (&at(locked), &json!(true))
+        );
     }
 
     #[test]

@@ -281,7 +281,7 @@ try {
   await look();
   const none = await b.text("#find-servers");
   const links = await b.evaluate("[...document.querySelectorAll('#find-servers-none a')].map((a) => a.href)");
-  ok(/No model server answered at the usual addresses on this computer\./.test(none) && JSON.stringify(links) === '["https://ollama.com/download","https://lmstudio.ai/download"]',
+  ok(/No model server answered at the usual addresses on this computer, or near them \(ports 8001 to 8099\)\./.test(none) && JSON.stringify(links) === '["https://ollama.com/download","https://lmstudio.ai/download"]',
     "when nothing answers it says so, with where to get Ollama or LM Studio", `${none} ${links}`);
   await w.shot("servers-none.png");
   // Nobody listens at another loopback address with a port that a stand-in still has at 127.0.0.1.
