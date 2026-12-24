@@ -74,12 +74,13 @@ export function WhoseAgents({ orgs: picked, onChange, error, what }: { orgs: str
   );
 }
 
-export function KeyFields({ f, set, error, orgsError, hint, optional }: {
-  f: KeyForm; set: (f: KeyForm) => void; error?: string | null; orgsError?: string | null; hint: string; optional?: boolean;
+/** `optional`: the form can be sent without a key. `wanted`: the service does nothing without one, so it isn't called optional. */
+export function KeyFields({ f, set, error, orgsError, hint, optional, wanted }: {
+  f: KeyForm; set: (f: KeyForm) => void; error?: string | null; orgsError?: string | null; hint: string; optional?: boolean; wanted?: boolean;
 }) {
   return (
     <div className="grid gap-4">
-      <Field label="Key" optional={optional} error={error ?? null} hint={hint}>
+      <Field label="Key" optional={optional && !wanted} error={error ?? null} hint={hint}>
         {(p) => <TextInput {...p} name="tool-key" type="password" mono autoComplete="new-password" spellCheck={false} value={f.key} onChange={(e) => set({ ...f, key: e.target.value })} />}
       </Field>
       {(!optional || f.key) && (
