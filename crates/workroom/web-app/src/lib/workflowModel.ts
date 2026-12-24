@@ -24,6 +24,8 @@ export type OpOf<K extends Op["op"]> = Extract<Op, { op: K }>;
 export const actionsOn = (s: Step, trigger: string): unknown[] => (Array.isArray(s.on?.[trigger]) ? s.on![trigger] : []);
 // Where a `move_to` action moves an item; undefined for any other action.
 export const moveTarget = (action: unknown): unknown => (action && typeof action === "object" ? (action as Record<string, unknown>).move_to : undefined);
+// A step that ends the workflow.
+export const final = (s: Step) => s.category === "done" || s.category === "stopped";
 
 // ------------------------------------------------------------------------------------------------------------
 // What the changes share. The model given is never changed: each change works on copies of the steps.
