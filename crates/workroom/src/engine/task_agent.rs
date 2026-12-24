@@ -670,13 +670,18 @@ impl Engine {
 /// of the person's own, which has no sign-in. For the quick chats' folder the accounts only some organizations may use
 /// are there too, each with those (`orgs`): an answer for one of the others leaves them out.
 pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<Value> {
-    let default = agents.default_word(dir);
+    let default = agents.default_for(dir);
     let own_id = agents.for_dir(dir).id.clone();
     let mut all: Vec<Value> = agents
         .offered(dir)
         .iter()
         .map(|o| {
-            let first = if default.is_empty() { o.id == own_id } else { o.id == default };
+            // None is, where what new work runs as is not offered: such work is refused until the person chooses.
+            let first = match &default {
+                Ok(word) if word.is_empty() => o.id == own_id,
+                Ok(word) => o.id == *word,
+                Err(_) => false,
+            };
             // How it reaches its model, for the words of a choice: a model server of the person's own (no sign-in),
             // an API key, or the program's own sign-in.
             let way = match o.server.as_ref() {
