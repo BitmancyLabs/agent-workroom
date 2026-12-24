@@ -453,7 +453,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A project that checks in its CI can also have the CI run what failed once more, for tests that fail now and then
    without a fault in the work (`check_ci_again` is `once`; `ci_again` in `POST /api/projects/N/check-command`; off
    unless you turn it on). Then a failed job whose lines, those Workroom would hand to the agent, name a file the
-   commit changes is the check's failure at once, as ever, and so is one whose lines Workroom could not read (a
+   commit changes (by its whole name, or by its name without the ending when that has six letters or more and is a
+   made-up name such as `check_ci`, or is joined to another name as in `engine::restart`, `app.restart` or
+   `src/restart`; an ordinary word in a sentence names no file)
+   is the check's failure at once, as ever, and so is one whose lines Workroom could not read (a
    check of another CI among them). One that names none is not: Workroom waits for the
    commit's other checks without stopping them, asks GitHub once to run the failed jobs of that run again
    (`rerun-failed-jobs`), and reads on until the run says it is at its second time and has ended. A check that

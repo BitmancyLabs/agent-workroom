@@ -377,22 +377,50 @@ fn unfinished_runs(runs: &[Run]) -> Vec<String> {
     workflow_runs(runs.iter().filter(|r| !r.2))
 }
 
+/// Whether a file's name without its ending is a made-up name (`check_ci`, `pages-task`, `TaskView`, `HTTPServer`,
+/// `step22`) and not a word a sentence may hold for other reasons (`record`, `Record`, `README`).
+fn made_up(stem: &str) -> bool {
+    let mixed =
+        stem.chars().skip(1).any(char::is_uppercase) && stem.chars().any(char::is_lowercase);
+    mixed
+        || stem
+            .chars()
+            .any(|c| c == '_' || c == '-' || c.is_ascii_digit())
+}
+
 /// The first of the `files` a commit changed that the words of a failed job name: by its whole name (`flow_x.py`), or
-/// by its name without the ending when that has six letters or more (`check_ci` in `engine::check_ci::tests`), and
-/// never as a part of a longer name. This is how Workroom tells a failure the change may have caused from one it
-/// cannot have: a guess from names, so one that names no changed file can still be the change's.
+/// by its name without the ending when that has six letters or more, and never as a part of a longer name. A name
+/// without its ending that is an ordinary word counts only where it is joined to another name, as in a path
+/// (`engine::restart::tests`, `app.restart`, `restart.test.ts`, `src/restart`): "every step in the record says
+/// which person" does not name `docs/record.md`. This is how Workroom tells a failure the change may have caused
+/// from one it cannot have: a guess from names, so one that names no changed file can still be the change's.
 fn names_changed<'a>(words: &str, files: &'a [String]) -> Option<&'a str> {
     let part = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
-    let whole = |name: &str| {
+    // Joined to a name before it or after it: by `::`, by a `/` before it (`./restart`, `x/restart`), or by a `.` or a
+    // `/` with a name right beyond it (a full stop at a sentence's end joins nothing).
+    let joined = |before: &str, after: &str| {
+        let named = |c: Option<char>| c.is_some_and(part);
+        before.ends_with("::")
+            || after.starts_with("::")
+            || before.ends_with('/')
+            || named(before.strip_suffix('.').and_then(|r| r.chars().next_back()))
+            || ['.', '/']
+                .iter()
+                .any(|&j| named(after.strip_prefix(j).and_then(|r| r.chars().next())))
+    };
+    let stands = |name: &str, in_a_path: bool| {
         words.match_indices(name).any(|(at, _)| {
-            !words[..at].chars().next_back().is_some_and(part)
-                && !words[at + name.len()..].chars().next().is_some_and(part)
+            let (before, after) = (&words[..at], &words[at + name.len()..]);
+            !before.chars().next_back().is_some_and(part)
+                && !after.chars().next().is_some_and(part)
+                && (!in_a_path || joined(before, after))
         })
     };
     files.iter().map(String::as_str).find(|f| {
         let name = f.rsplit('/').next().unwrap_or(f);
         let stem = name.split('.').next().unwrap_or(name);
-        (!name.is_empty() && whole(name)) || (stem.len() >= 6 && stem != name && whole(stem))
+        (!name.is_empty() && stands(name, false))
+            || (stem.chars().count() >= 6 && stem != name && stands(stem, !made_up(stem)))
     })
 }
 
@@ -1479,6 +1507,73 @@ mod tests {
             None
         );
         assert_eq!(names_changed("anything", &[]), None);
+    }
+
+    #[test]
+    fn an_ordinary_word_in_a_line_does_not_name_the_file_called_so() {
+        let files: Vec<String> = [
+            "docs/record.md",
+            "docs/agents.md",
+            "crates/workroom/src/engine/restart.rs",
+            "web/src/task/TaskView.tsx",
+        ]
+        .map(String::from)
+        .to_vec();
+        let named = |words: &str| names_changed(words, &files);
+        // Seen on a real check: lines of tests that passed, which hold the word and not the file.
+        assert_eq!(
+            named("ok   every step of a person in h-check-ci's record says which person"),
+            None
+        );
+        assert_eq!(named("ok   the agents of a project are listed"), None);
+        assert_eq!(
+            named("the restart waited for the check, then it failed"),
+            None
+        );
+        // The file by its whole name, and the word in a path of code, still name it.
+        assert_eq!(named("see docs/record.md, line 40"), Some("docs/record.md"));
+        assert_eq!(
+            named("test engine::restart::tests::it_waits ... FAILED"),
+            Some("crates/workroom/src/engine/restart.rs")
+        );
+        assert_eq!(
+            named("thread 'record::tests::a' panicked"),
+            Some("docs/record.md")
+        );
+        // A made-up name is no ordinary word: it names its file wherever it stands.
+        assert_eq!(
+            named("Error: TaskView did not render"),
+            Some("web/src/task/TaskView.tsx")
+        );
+        // Joined to another name, as paths are written in other languages' output too.
+        for line in [
+            "FAIL src/restart.test.ts",
+            "ModuleNotFoundError: No module named 'app.restart'",
+            "FAIL: test_waits (tests.restart.Waits)",
+            "FAIL example.com/x/restart 0.01s",
+            "Cannot find module './restart'",
+        ] {
+            assert_eq!(
+                named(line),
+                Some("crates/workroom/src/engine/restart.rs"),
+                "{line}"
+            );
+        }
+        // A full stop at a sentence's end joins nothing, nor does one with a blank after it.
+        assert_eq!(named("it waited for the restart."), None);
+        assert_eq!(named("after the restart. Then it failed"), None);
+        for (stem, is) in [
+            ("check_ci", true),
+            ("pages-task", true),
+            ("TaskView", true),
+            ("HTTPServer", true),
+            ("step22", true),
+            ("record", false),
+            ("Record", false),
+            ("README", false),
+        ] {
+            assert_eq!(made_up(stem), is, "{stem}");
+        }
     }
 
     #[test]
