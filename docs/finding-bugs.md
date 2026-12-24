@@ -62,6 +62,8 @@ The person actions covered so far, and their tests:
 | Find with Ctrl K what was said in any conversation, open it at that place, and reach every page | `crates/workroom/tests/pages-find-said.mjs` |
 | Open a page or another task beside the conversation, make it wider, put it aside, bring it back, close it, reload and go Back | `crates/workroom/tests/pages-page-beside.mjs` |
 | The same by the keyboard alone, from Ctrl K, on a narrow window and on a phone | `crates/workroom/tests/pages-beside-small.mjs` |
+| Go to the next one that needs you, to the reply box and to New task by keys; bring the last message back with the up arrow | `crates/workroom/tests/pages-keys.mjs` |
+| Change a key, switch it off and set it back in Settings, Keyboard; type a character that is a key | `crates/workroom/tests/pages-keys-settings.mjs` |
 | Switch tasks quickly from the side column | `crates/workroom/tests/pages-task.mjs` |
 | Copy a task's work copy folder; push its branch or open a draft PR | `crates/workroom/tests/pages-task.mjs` |
 | Preview a changed Markdown, CSV or picture file in Review & finish | `crates/workroom/tests/pages-task.mjs` |

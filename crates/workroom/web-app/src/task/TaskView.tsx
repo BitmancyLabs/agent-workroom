@@ -53,7 +53,9 @@ import { Button } from "@/components/ui/button";
 import { useNarrow } from "@/hooks/use-narrow";
 import { cn } from "@/lib/utils";
 import { PanelRightClose, PanelRightOpen, ShieldOff } from "lucide-react";
-import { DETAILS_KEY, DETAILS_KEYS_WORDS, isDetailsKeys, useKeptOpen } from "../lib/panels";
+import { useKey, useKeyWords, withKeys } from "../lib/keys";
+import { lastSent } from "../chat/lastMessage";
+import { DETAILS_KEY, useKeptOpen } from "../lib/panels";
 
 // A note that a quick check began or ended: not that one waits, or was dropped or ended by a restart, while another runs.
 const quickRan = (e: { kind: string; data?: any }) => e.kind === "note" && !!e.data?.check_quick && !["waiting", "room", "dropped", "cut"].includes(e.data.check_quick);
@@ -236,16 +238,17 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     frame.addEventListener("click", close);
     return () => { frame.removeEventListener("click", close); frame.classList.remove("side-wide", "info-open", "details-shut"); };
   }, [frame]);
-  // Ctrl Alt B (Cmd Option B) shows or hides them; Escape closes them where they are open over the conversation, unless
-  // a menu or a dialog is open and takes its own Escape.
+  // Their keys show or hide them; Escape closes them where they are open over the conversation, unless a menu or a dialog
+  // is open and takes its own Escape.
+  useKey("details", () => { if (forThisTask(frame)) toggleDetails(); });
+  const detailsKeys = useKeyWords("details");
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (isDetailsKeys(e)) { e.preventDefault(); if (forThisTask(frame)) toggleDetails(); return; }
       if (e.key === "Escape" && info && narrow && !frame.closest("[inert]") && !document.querySelector(".overlay:not([hidden]), [data-slot$=-content][data-open]")) setInfo(false);
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [toggleDetails, info, narrow, frame]);
+  }, [info, narrow, frame]);
 
   // The reply box keeps one bridge for its life; each call goes to what this render knows.
   const latest = useRef<Bridge | null>(null);
@@ -474,7 +477,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <div className="head-end ml-auto flex flex-none items-center gap-2">
             {finishInHead ? <Button id="t-finish" size="sm" variant={cut || show.combine ? "outline" : "default"} className="wb-press h-8 rounded-full max-[640px]:hidden" title={cut ? CUT_FINISH : finishTitle(project.base_branch)} onClick={() => void actions.merge()}>{words.merge}</Button> : null}
             <Button id="t-panel" variant="ghost" size="icon" className="text-muted-foreground" aria-controls="details" aria-expanded={detailsShown}
-              aria-label={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`} title={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`}
+              aria-label={withKeys(`${detailsShown ? "Hide" : "Show"} the details`, detailsKeys)} title={withKeys(`${detailsShown ? "Hide" : "Show"} the details`, detailsKeys)}
               onClick={(e) => { e.stopPropagation(); toggleDetails(); }}>
               {detailsShown ? <PanelRightClose /> : <PanelRightOpen />}
             </Button>
@@ -491,7 +494,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <CheckPill c={check} finished={task.state === "merged"} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} early={early && { blocks: earlyBlocks, more: early.earlier }} place={asked} doing={doing} projectName={projectName}
-          view={withPendingQueue(chatView(st, v, textBack, agentMenu(v.chat ? here?.st ?? st : st, v)), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
+          view={withPendingQueue(chatView(st, v, textBack, agentMenu(v.chat ? here?.st ?? st : st, v)), stillPending(pending, events, v.queued ?? []), events)} bridge={bridge}
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} onFinish={show.merge ? () => void actions.merge() : undefined} now={now} />
       </div>
       <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}
@@ -539,10 +542,10 @@ function waitsWords(flow: any): string {
 
 // A message sent while a turn runs waits in the line under the box: until the server has it there, it shows at the
 // line's end, marked as being sent.
-function withPendingQueue(view: View, pending: Pending[]): View {
-  const mine = pending.filter((p) => p.queue);
-  if (!mine.length) return view;
-  return { ...view, queue: { ...view.queue, items: [...view.queue.items,
+function withPendingQueue(view: View, pending: Pending[], events: Ev[]): View {
+  const mine = pending.filter((p) => p.queue), last = lastSent(events, pending);
+  if (!mine.length) return { ...view, last };
+  return { ...view, last, queue: { ...view.queue, items: [...view.queue.items,
     ...mine.map((p, i) => ({ id: -1 - i, text: p.text, when: "sending…", label: `“${p.text}”`, sending: true }))] } };
 }
 

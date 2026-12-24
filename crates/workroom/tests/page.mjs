@@ -81,7 +81,7 @@ try {
     `not on the page: ${known.filter((k) => !onPage.includes(k))}; on the page: ${onPage}`);
   ok(/given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
-  ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects,Changes"
+  ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects,Keyboard,Changes"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
   ok(await b.evaluate(`document.querySelector('[data-key="rules.edits"] .setting-label').textContent.startsWith('Changing a file') && document.querySelector('[data-key="rules.edits"] .setting-key .mono').textContent === 'rules.edits'`)
     && await b.evaluate("document.querySelectorAll('#settings .setting-save').length") === 0, "each setting has a plain label first and its key beneath, and no Save button of its own");

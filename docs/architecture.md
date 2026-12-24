@@ -1956,7 +1956,8 @@ event that changes it. The page and that answer each carry `page_build`, a short
 Workroom was updated under an open tab, and a line under the top bar offers the reload. The page's shell (`web-app/src/shell`) is the top bar with the jump box and the record and
 sandbox buttons, the left column, a phone's tab bar and More sheet, the toast, the tab's title and notifications, and
 which view shows. Every page is named once, in `shell/places.tsx`: the side column and Ctrl K both draw from that list, and a
-view without a line there does not build. The address says which view (`#overview`, `#task-7`), read as it is, so links people keep still work;
+view without a line there does not build. Every key is named once too, in `lib/keys.ts`, which the code that does it,
+Keyboard in Settings and Ctrl K all read ([keyboard.md](keyboard.md)). The address says which view (`#overview`, `#task-7`), read as it is, so links people keep still work;
 a view that was renamed keeps its old address too (`#cockpit` opens the Overview and puts the address right).
 A view with places of its own says them after its name: `#workflows/ORG/ID?step=STEP&view=text` and `#agents/ORG/ID`
 (`lib/route.ts`); a pick made inside the view replaces the address rather than adding to the history.

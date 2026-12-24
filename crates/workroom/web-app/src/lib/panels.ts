@@ -1,6 +1,6 @@
-// The two panels beside the page, as Claude's app has them: the side column on the left (Ctrl B, Cmd B on a Mac) and a
-// task's details on the right (Ctrl Alt B, Cmd Option B). Each is shown or hidden by a button or its keys, and this
-// browser remembers the choice, so a reload or the next task opens them as they were left.
+// The two panels beside the page, as Claude's app has them: the side column on the left and a task's details on
+// the right. Each is shown or hidden by a button or its keys (lib/keys.ts), and this browser remembers the choice, so a
+// reload or the next task opens them as they were left.
 import { useCallback, useState } from "react";
 
 export const SIDE_KEY = "workroom.side";
@@ -22,9 +22,3 @@ export function useKeptOpen(key: string): [boolean, (open: boolean | ((was: bool
   }, [key]);
   return [open, setOpen];
 }
-
-// The keys, by the key's place on the keyboard (e.code): Option B on a Mac types "∫", not "b".
-export const isSideKeys = (e: KeyboardEvent) => e.code === "KeyB" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
-export const isDetailsKeys = (e: KeyboardEvent) => e.code === "KeyB" && (e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey;
-export const SIDE_KEYS_WORDS = "Ctrl B";
-export const DETAILS_KEYS_WORDS = "Ctrl Alt B";

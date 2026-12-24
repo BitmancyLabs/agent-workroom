@@ -4,7 +4,7 @@
 // shows the open tasks, newest first, and every command. A phone has the same under the box in its side column.
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  FolderGit2, FolderPlus, Megaphone, MessageSquare, MessageSquareText, Moon, Plus, Search, Settings as SettingsIcon, Sun, Wand2,
+  BellRing, FolderGit2, FolderPlus, Keyboard, Megaphone, MessageSquare, MessageSquareText, Moon, Plus, Search, Settings as SettingsIcon, Sun, Wand2,
 } from "lucide-react";
 import { useSidebar } from "@/components/ui/sidebar";
 import { logAction } from "@/components/workbench/log";
@@ -12,7 +12,9 @@ import { cn } from "@/lib/utils";
 import { isArchived } from "../lib/archive";
 import { useFound, type Found, type Hit } from "../lib/findSaid";
 import type { Here } from "../lib/here";
+import { chosen, FIXED, isOff, KEYS, keyWords, useKeyWords, type KeyId } from "../lib/keys";
 import { CHAT, newTask } from "../lib/newTask";
+import { openNext } from "../lib/nextNeeds";
 import { openSettings } from "../lib/openSettings";
 import { openPlace } from "../lib/openTask";
 import { goOrBeside } from "../lib/beside";
@@ -28,6 +30,7 @@ import { STAGE_DOT } from "./stageDot";
 import { openNews } from "./WhatsNew";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const KBD = "rounded border bg-muted px-1.5 font-mono text-[11px] whitespace-nowrap text-muted-foreground";
 
 // Which task a place is in, beside its title: the project, and its number, which tells two tasks of one title apart.
 const whereOf = (here: Here | null, hit: Hit) => `${here?.nameOf(hit.project_id) ?? ""} · #${hit.task}`;
@@ -57,16 +60,19 @@ function FoundWords({ found, here }: { found: Found; here: Here | null }) {
   return <div role="status" data-found={found.state} className={cn("px-2.5 text-xs text-muted-foreground", words && "pb-2 pt-1")}>{words}</div>;
 }
 
-// `run` is what it does, or the address it goes to: that one may open beside the open task too.
-type Cmd = [icon: Icon, words: string, help: string, run: string | (() => void), when?: () => boolean];
+// `run` is what it does, or the address it goes to: that one may open beside the open task too. `key`: the keys that do
+// the same, shown at the row's end.
+type Cmd = [icon: Icon, words: string, help: string, run: string | (() => void), when?: () => boolean, key?: KeyId];
 // To do, then every page of the side column (places.tsx), then what its foot has beside pages.
-function commands(st: any, dark: boolean): Cmd[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+function commands(st: any, here: Here | null, dark: boolean): Cmd[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   return [
-    [Plus, "New task", "A prompt and a project", () => newTask(), () => !!st?.projects?.length],
+    [Plus, "New task", "A prompt and a project", () => newTask(), () => !!st?.projects?.length, "new"],
+    [BellRing, KEYS.next.words, "What has waited longest on you, in any project", () => openNext(here), undefined, "next"],
     [MessageSquare, "New quick chat", "Ask an agent anything, with no project", () => newTask(CHAT)],
     [FolderPlus, "Add a project", "A folder agents work in", () => openProjectDialog()],
     ...pages().map(([view, p]): Cmd => [p.icon, p.words, p.help, view]),
     [SettingsIcon, "Settings", "Rules, network, agent, this browser", () => void openSettings()],
+    [Keyboard, "Keyboard", "Every key Workroom has, and changing them", () => void openSettings("keyboard")],
     [dark ? Sun : Moon, dark ? "Switch to light" : "Switch to dark", "How the page looks, its theme: light or dark", () => setTheme(otherTheme())],
     [Wand2, "Run setup again", "The first-run steps", () => openSetup()],
     [Megaphone, "What’s new", "What changed in Workroom", () => openNews()],
@@ -83,6 +89,7 @@ function matchTasks(here: Here | null, raw: string, projectName: (id: number) =>
     : openOnly ? all.filter((t) => !["merged", "discarded"].includes(t.state) && !isArchived(t)) : [];
   return filtered.sort((a, b) => Number(b.id === n) - Number(a.id === n) || Number(a.state === "merged") - Number(b.state === "merged") || b.id - a.id);
 }
+const named = (words: string, q: string) => { const at = words.toLowerCase().indexOf(q); return at === 0 ? 2 : at > 0 ? 1 : 0; };
 type Item = { task?: Task; cmd?: Cmd; hit?: Hit };
 function jumpResults(st: any, here: Here | null, raw: string, projectName: (id: number) => string, dark: boolean): Item[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const q = raw.trim().toLowerCase();
@@ -90,12 +97,13 @@ function jumpResults(st: any, here: Here | null, raw: string, projectName: (id: 
   // Typed words find a project too, by its name: its own page opens.
   const projects: Cmd[] = !q ? [] : (here?.projects ?? []).filter((p: any) => p.name.toLowerCase().includes(q)) // eslint-disable-line @typescript-eslint/no-explicit-any
     .slice(0, 4).map((p: any): Cmd => [FolderGit2, p.name, "The project's page: its tasks, its instructions, its coordinator", place("project", [String(p.id)])]); // eslint-disable-line @typescript-eslint/no-explicit-any
-  const cmds = [...projects, ...commands(st, dark).filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)))
-    // Its own name before one whose explanation has the words: "tools" is Tools first.
-    .sort((a, b) => (q ? Number(b[1].toLowerCase().includes(q)) - Number(a[1].toLowerCase().includes(q)) : 0))];
+  const cmds = [...projects, ...commands(st, here, dark).filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)))
+    // A name that begins with the words, then one that has them, then an explanation: "tools" is Tools first.
+    .sort((a, b) => (q ? named(b[1], q) - named(a[1], q) : 0))];
   return [...tasks.map((t) => ({ task: t })), ...cmds.map((c) => ({ cmd: c }))];
 }
 export function Jump({ st, here, projectName }: { st: any; here: Here | null; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const jumpKeys = useKeyWords("jump");
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
@@ -140,8 +148,8 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
     </>;
     if (it.task) { const t = it.task; return <div {...attrs} data-task={t.id}>{body(MessageSquare, t.title, projectName(t.project_id))}<span className="legacy"><StatePill task={t} /></span></div>; }
     if (it.hit) return <div {...attrs} data-said={it.hit.entry} data-task={it.hit.task}><HitRow hit={it.hit} where={whereOf(here, it.hit)} /></div>;
-    const [ic, words, help] = it.cmd!;
-    return <div {...attrs} data-command={words}>{body(ic, words, help)}</div>;
+    const [ic, words, help, , , key] = it.cmd!;
+    return <div {...attrs} data-command={words}>{body(ic, words, help)}{key && !isOff(key) ? <kbd className={KBD}>{keyWords(chosen(key))}</kbd> : null}</div>;
   };
   const tasks = items.filter((x) => x.task), cmds = items.filter((x) => x.cmd), said = items.filter((x) => x.hit);
   const head = "px-2.5 pb-1 pt-2 font-mono text-[11px] text-muted-foreground";
@@ -153,7 +161,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
           className="min-w-0 flex-1 text-sm text-foreground focus-visible:outline-none placeholder:text-muted-foreground"
           role="combobox" aria-expanded={open} aria-controls="jump-list" aria-autocomplete="list" aria-activedescendant={open && items.length ? `jump-${on}` : undefined}
           value={text} onFocus={() => setOpen(true)} onInput={() => { setAt(0); setOpen(true); }} onBlur={() => setOpen(false)} onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true); }} onKeyDown={keys} />
-        <kbd className="rounded border bg-muted px-1.5 font-mono text-[11px] @max-xl/top:hidden">Ctrl K</kbd>
+        {jumpKeys ? <kbd className={cn(KBD, "@max-xl/top:hidden")}>{jumpKeys}</kbd> : null}
       </label>
       <div id="jump-menu" ref={menu} className="wb-float wb-enter absolute left-0 top-[calc(100%+6px)] z-30 max-h-[min(70vh,540px)] w-[min(max(100%,460px),calc(100cqw-4.5rem))] overflow-y-auto rounded-2xl border bg-popover p-1.5 text-sm text-popover-foreground" hidden={!open}>
         {!open ? null : <>
@@ -167,7 +175,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
           {said.map((it) => row(it, items.indexOf(it)))}
           </div>
           <FoundWords found={found} here={here} />
-          {onTask ? <div data-jump-beside className="border-t px-2.5 pb-1 pt-2 text-xs text-muted-foreground"><kbd className="font-mono">Ctrl Enter</kbd> opens a task or a page beside this one</div> : null}
+          {onTask ? <div data-jump-beside className="border-t px-2.5 pb-1 pt-2 text-xs text-muted-foreground"><kbd className="font-mono">{keyWords(FIXED.beside.keys)}</kbd> opens a task or a page beside this one</div> : null}
         </>}
       </div>
     </div>

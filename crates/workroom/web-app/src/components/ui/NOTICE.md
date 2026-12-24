@@ -18,5 +18,5 @@ classes and the menus' and selects' `animate-none!` are replaced, and `transitio
 rail) names its properties. `DropdownMenuContent` also passes `collisionPadding` to its positioner. `command.tsx` marks
 the highlighted item with `data-[selected=true]:` instead of `data-selected:`: cmdk writes `data-selected="false"` on
 every other item, which the bare attribute variant matched, so every row of a list looked highlighted. The side column's keys
-are matched by `event.code` (`KeyB`) and only without Alt or Shift, so Ctrl Alt B (a task's details) leaves it alone. A side column
+come from Workroom's one list of keys (`src/lib/keys.ts`), where a person can change them, in place of its own listener. A side column
 hidden off the side is `inert`: its links take no Tab while it cannot be seen.
