@@ -69,6 +69,10 @@ pub const SANDBOX_WORKROOM_URL: &str = "http://127.0.0.1:8081";
 pub const SANDBOX_HOME: &str = "/tmp/home";
 /// Where the work copy is shown when the request asks for the same place in every fence ([`Spec::work_same_place`]).
 pub const SANDBOX_WORK: &str = "/workroom/work";
+/// What a refusal calls a further work copy.
+const MORE_WORK: &str = "more_work";
+/// Where the further work copies are in such a fence, each under its own name: beside the work copy, as on this machine.
+pub const SANDBOX_MORE_WORK: &str = "/workroom/more";
 /// Where a session shows its agent's sign-in, read-only (`agent::entry::FENCED_LOGIN_DIR`).
 pub const SIGN_IN_DIR: &str = "/run/workroom-login";
 /// Where Claude Code reads managed settings from, which no settings file an agent can write outranks. Workroom's say
@@ -444,13 +448,15 @@ pub fn describe(
 
 /// The descriptor numbers an argument list refers to. They must be open, and stay open across exec, in the
 /// process that runs the list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fds {
     pub etc: EtcNumbers,
     /// The list of system calls ([`seccomp::filter_bytes`]).
     pub seccomp: i32,
     /// The work copy's handle; needed when the bubblewrap in use binds by handle.
     pub work: Option<i32>,
+    /// The handles of the further work copies, in the order the request names them; needed likewise.
+    pub more_work: Vec<i32>,
     /// The login folder's handle; needed likewise when there is a login folder.
     pub login: Option<i32>,
     /// Where bubblewrap writes its status records, if anywhere.
@@ -472,6 +478,7 @@ impl Fds {
         ]
         .into_iter()
         .flatten()
+        .chain(self.more_work.iter().copied())
         .collect()
     }
 }
@@ -483,6 +490,7 @@ pub struct Held {
     etc: EtcFds,
     seccomp: OwnedFd,
     work: Option<OwnedFd>,
+    more_work: Vec<OwnedFd>,
     login: Option<OwnedFd>,
 }
 
@@ -492,6 +500,7 @@ impl Held {
             etc: self.etc.numbers(),
             seccomp: self.seccomp.as_raw_fd(),
             work: self.work.as_ref().map(AsRawFd::as_raw_fd),
+            more_work: self.more_work.iter().map(AsRawFd::as_raw_fd).collect(),
             login: self.login.as_ref().map(AsRawFd::as_raw_fd),
             status,
         }
@@ -534,21 +543,25 @@ pub fn hold(spec: &Spec, caps: &Caps) -> Result<Held, Error> {
     if let Some(node) = &spec.node_bin {
         check_node(node)?;
     }
-    let (work, login) = if caps.bind_fd {
+    let (work, more_work, login) = if caps.bind_fd {
         (
             Some(open_checked_dir(&spec.work_copy, "work_copy")?),
+            (spec.more_work.iter())
+                .map(|dir| open_checked_dir(dir, MORE_WORK))
+                .collect::<Result<_, _>>()?,
             match &spec.login_dir {
                 Some(dir) => Some(open_checked_dir(dir, "login_dir")?),
                 None => None,
             },
         )
     } else {
-        (None, None)
+        (None, Vec::new(), None)
     };
     Ok(Held {
         etc: make_etc_fds()?,
         seccomp: sys::data_pipe(&seccomp::filter_bytes(spec.opening())?)?,
         work,
+        more_work,
         login,
     })
 }
@@ -701,6 +714,10 @@ impl Default for Scope {
 pub struct Spec {
     /// The agent's copy of the work, writable inside the fence at its own path.
     pub work_copy: PathBuf,
+    /// The agent's copies of further folders, side by side in one folder that has nothing else to show. Each is held as
+    /// the work copy is: writable, or read-only when that is asked for the work copy. The folder they are in is at its
+    /// own path or, with `work_same_place`, at [`SANDBOX_MORE_WORK`], and takes no file beside them.
+    pub more_work: Vec<PathBuf>,
     /// Show the work copy read-only inside the fence: the fenced program reads it and cannot change, add or
     /// remove a file in it. Every other rule treats the folder as one the program can write, as before.
     pub work_read_only: bool,
@@ -792,10 +809,11 @@ impl Spec {
         }
     }
 
-    /// The folders of this machine that this request's fenced program can write: its work copy, its login folder and
+    /// The folders of this machine that this request's fenced program can write: its work copies, its login folder and
     /// its scratch folder.
     pub fn writable(&self) -> Vec<&Path> {
         let mut writable = vec![self.work_copy.as_path()];
+        writable.extend(self.more_work.iter().map(PathBuf::as_path));
         writable.extend(self.login_dir.as_deref());
         writable.extend(self.scratch.as_deref());
         writable
@@ -856,6 +874,9 @@ impl Spec {
         let mut add =
             |items: &[&std::ffi::OsStr]| out.extend(items.iter().map(|i| i.to_os_string()));
         add(&["--work-copy".as_ref(), self.work_copy.as_os_str()]);
+        for more in &self.more_work {
+            add(&["--more-work".as_ref(), more.as_os_str()]);
+        }
         if self.work_read_only {
             add(&["--work-read-only".as_ref()]);
         }
@@ -929,6 +950,8 @@ impl Spec {
 /// The checked places of a request.
 struct Layout {
     work: PathBuf,
+    /// The folder with the further work copies, and each of them.
+    more_work: Option<(PathBuf, Vec<PathBuf>)>,
     login: Option<PathBuf>,
     scratch: Option<PathBuf>,
 }
@@ -1016,25 +1039,32 @@ pub fn check_bwrap_place(bwrap: &Path, writable: &[&Path]) -> Result<(), Error> 
 
 /// The rules on where things are, beyond each folder being real and this user's. Bubblewrap follows links it
 /// finds while it sets a fence up, so nothing may be
-/// bound from or onto a place a fenced program can write: its work copy and its login folder.
+/// bound from or onto a place a fenced program can write: its work copies and its login folder.
 fn check_layout(spec: &Spec) -> Result<Layout, Error> {
     let work = validate_real_dir(&spec.work_copy, "work_copy")?;
     let login = match &spec.login_dir {
         Some(dir) => Some(validate_real_dir(dir, "login_dir")?),
         None => None,
     };
-    if let Some(login) = &login {
-        if within(login, &work) || within(&work, login) {
-            return refused(format!(
-                "work_copy and login_dir must not be inside one another: {} and {}",
-                work.display(),
-                login.display()
-            ));
+    let more_work = check_more_work(spec)?;
+    let shown: Vec<(&str, &Path)> = std::iter::once(("work_copy", work.as_path()))
+        .chain(login.iter().map(|l| ("login_dir", l.as_path())))
+        .chain((more_work.iter()).map(|(folder, _)| (MORE_WORK, folder.as_path())))
+        .collect();
+    for (at, (name, folder)) in shown.iter().enumerate() {
+        for (other_name, other) in &shown[at + 1..] {
+            if within(other, folder) || within(folder, other) {
+                return refused(format!(
+                    "{name} and {other_name} must not be inside one another: {} and {}",
+                    folder.display(),
+                    other.display()
+                ));
+            }
         }
     }
-    let scratch = check_scratch(spec, &work, login.as_deref())?;
-    let writable: Vec<(&str, &Path)> = std::iter::once(("work_copy", work.as_path()))
-        .chain(login.iter().map(|l| ("login_dir", l.as_path())))
+    let scratch = check_scratch(spec, &shown)?;
+    let writable: Vec<(&str, &Path)> = shown
+        .into_iter()
         .chain(scratch.iter().map(|s| ("the scratch folder", s.as_path())))
         .collect();
     for (src, dst) in &spec.extra_ro_binds {
@@ -1054,11 +1084,14 @@ fn check_layout(spec: &Spec) -> Result<Layout, Error> {
             }
         }
         if spec.work_same_place {
-            let (work, dst) = (Path::new(SANDBOX_WORK), Path::new(dst));
-            if within(dst, work) || within(work, dst) {
-                return refused(format!(
-                    "a read-only bind must not land on, in or above the place the work copy is shown at: {dst:?}"
-                ));
+            let dst = Path::new(dst);
+            let more = more_work.as_ref().map(|_| SANDBOX_MORE_WORK);
+            for place in std::iter::once(SANDBOX_WORK).chain(more).map(Path::new) {
+                if within(dst, place) || within(place, dst) {
+                    return refused(format!(
+                        "a read-only bind must not land on, in or above the place the work copy is shown at: {dst:?}"
+                    ));
+                }
             }
         }
         for (name, folder) in &writable {
@@ -1138,16 +1171,37 @@ fn check_layout(spec: &Spec) -> Result<Layout, Error> {
     }
     Ok(Layout {
         work,
+        more_work,
         login,
         scratch,
     })
 }
 
-/// The request's scratch folder, checked: a real folder of this user's, closed to everyone else, outside the work copy
-/// and the login folder, whose two parts are real folders with nothing in them. Bubblewrap then binds the parts by
+/// The request's further work copies, checked, and the one folder they all lie right in.
+fn check_more_work(spec: &Spec) -> Result<Option<(PathBuf, Vec<PathBuf>)>, Error> {
+    let copies = (spec.more_work.iter())
+        .map(|dir| validate_real_dir(dir, MORE_WORK))
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(folder) = copies.first().and_then(|copy| copy.parent()) else {
+        return Ok(None);
+    };
+    for (at, copy) in copies.iter().enumerate() {
+        if copy.parent() != Some(folder) || copies[..at].contains(copy) {
+            return refused(format!(
+                "each further work copy must be a folder of its own in {}: {}",
+                folder.display(),
+                copy.display()
+            ));
+        }
+    }
+    Ok(Some((folder.to_path_buf(), copies)))
+}
+
+/// The request's scratch folder, checked: a real folder of this user's, closed to everyone else, outside the `others` the
+/// fenced program can write, whose two parts are real folders with nothing in them. Bubblewrap then binds the parts by
 /// their path. No fenced program was ever shown the folder above them, and nothing has run in this one yet, so there is
 /// nobody who could put a link in their place.
-fn check_scratch(spec: &Spec, work: &Path, login: Option<&Path>) -> Result<Option<PathBuf>, Error> {
+fn check_scratch(spec: &Spec, others: &[(&str, &Path)]) -> Result<Option<PathBuf>, Error> {
     let Some(named) = &spec.scratch else {
         if !spec.memory_dirs.is_empty() || spec.home_on_disk {
             return refused(
@@ -1163,7 +1217,7 @@ fn check_scratch(spec: &Spec, work: &Path, login: Option<&Path>) -> Result<Optio
             "the scratch folder must be this user's alone (mode 0700): {shown}"
         ));
     }
-    for other in std::iter::once(work).chain(login) {
+    for (_, other) in others {
         if within(&dir, other) || within(other, &dir) {
             return refused(format!(
                 "the scratch folder must not be inside a folder the fenced program can write, nor hold one: {shown} and {}",
@@ -1262,6 +1316,7 @@ pub fn build_argv(
     }
     let Layout {
         work,
+        more_work,
         login,
         scratch,
     } = check_layout(spec)?;
@@ -1414,6 +1469,26 @@ pub fn build_argv(
         argv.push("--remount-ro".into());
         argv.push(shown.clone().into_os_string());
     }
+    if let Some((folder, copies)) = &more_work {
+        let place = match spec.work_same_place {
+            true => Path::new(SANDBOX_MORE_WORK),
+            false => folder,
+        };
+        push(&mut argv, &["--tmpfs"]);
+        argv.push(place.into());
+        for (at, copy) in copies.iter().enumerate() {
+            let shown = place.join(copy.file_name().unwrap_or_default());
+            let fd = fds.more_work.get(at).copied();
+            bind_folder(&mut argv, caps, fd, copy, &shown, MORE_WORK)?;
+            if spec.work_read_only {
+                argv.push("--remount-ro".into());
+                argv.push(shown.into_os_string());
+            }
+        }
+        // A file put beside the copies would be in none of them and lost with the fence: writing one fails at once.
+        argv.push("--remount-ro".into());
+        argv.push(place.into());
+    }
     argv.push("--chdir".into());
     argv.push(shown.into_os_string());
 
@@ -1527,6 +1602,7 @@ mod tests {
             },
             seccomp: 14,
             work: Some(20),
+            more_work: Vec::new(),
             login: Some(21),
             status: None,
         }
@@ -1776,6 +1852,125 @@ mod tests {
                 "{said}"
             );
         }
+    }
+
+    #[test]
+    fn further_work_copies_are_shown_and_held_as_the_work_copy_is() {
+        let base = scratch("more-work");
+        let folder = |name: &str| {
+            std::fs::create_dir_all(base.join(name)).expect("a folder");
+            base.join(name)
+        };
+        let (work, one, two) = (folder("work"), folder("more/one"), folder("more/two"));
+        let words = |p: &Path| p.to_string_lossy().into_owned();
+        let asked = Spec {
+            more_work: vec![one.clone(), two.clone()],
+            ..spec(&work)
+        };
+        let caps = Caps::default();
+        let argv = list(&asked, &["/bin/true"], &fds(), &caps).expect("a list");
+        // The list is the one without them, and right after the work copy's bind one for each.
+        let plain = list(&spec(&work), &["/bin/true"], &fds(), &caps).expect("a list");
+        let at = argv.iter().position(|a| a == "--chdir").expect("a folder");
+        let (more, one, two) = (words(&base.join("more")), words(&one), words(&two));
+        #[rustfmt::skip]
+        assert_eq!(argv[at - 10..at], [
+            "--tmpfs", &more, "--bind", &one, &one, "--bind", &two, &two, "--remount-ro", &more,
+        ]);
+        assert_eq!([&argv[..at - 10], &argv[at..]].concat(), plain);
+        // The same at the one place, each under its own name.
+        let same = Spec {
+            work_same_place: true,
+            ..asked.clone()
+        };
+        let argv = list(&same, &["/bin/true"], &fds(), &caps).expect("a list");
+        let at = argv.iter().position(|a| a == "--chdir").expect("a folder");
+        let (in_one, in_two) = ("/workroom/more/one", "/workroom/more/two");
+        #[rustfmt::skip]
+        assert_eq!(argv[at - 10..at + 2], [
+            "--tmpfs", SANDBOX_MORE_WORK, "--bind", &one, in_one, "--bind", &two, in_two,
+            "--remount-ro", SANDBOX_MORE_WORK, "--chdir", SANDBOX_WORK,
+        ]);
+        // Read-only with the work copy, and bound by their own handles where bubblewrap can.
+        let held = Spec {
+            work_read_only: true,
+            ..asked.clone()
+        };
+        let by_handle = Caps {
+            bind_fd: true,
+            ..Caps::default()
+        };
+        let handles = Fds {
+            more_work: vec![31, 32],
+            ..fds()
+        };
+        let argv = list(&held, &["/bin/true"], &handles, &by_handle).expect("a list");
+        let at = argv.iter().position(|a| a == "--chdir").expect("a folder");
+        #[rustfmt::skip]
+        assert_eq!(argv[at - 14..at], [
+            "--tmpfs", &more, "--bind-fd", "31", &one, "--remount-ro", &one,
+            "--bind-fd", "32", &two, "--remount-ro", &two, "--remount-ro", &more,
+        ]);
+        assert!(handles.all().ends_with(&[31, 32]), "they stay open");
+        let said = why(list(&held, &["/bin/true"], &fds(), &by_handle));
+        assert!(said.contains("no open handle"), "{said}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_further_work_copy_lies_in_no_other_folder_and_nothing_is_put_on_it() {
+        let base = scratch("more-layout");
+        for name in ["work/in", "more/one/in", "more/two", "other/one", "login"] {
+            std::fs::create_dir_all(base.join(name)).expect("a folder");
+        }
+        std::os::unix::fs::symlink(base.join("login"), base.join("link")).expect("a link");
+        let fine = Spec {
+            more_work: vec![base.join("more/one"), base.join("more/two")],
+            login_dir: Some(base.join("login")),
+            ..spec(&base.join("work"))
+        };
+        let none = Caps::default();
+        assert!(list(&fine, &["/bin/true"], &fds(), &none).is_ok());
+        let one = base.join("more/one").to_string_lossy().into_owned();
+        let refusal = |change: &dyn Fn(&mut Spec)| {
+            let mut s = fine.clone();
+            change(&mut s);
+            why(list(&s, &["/bin/true"], &fds(), &none))
+        };
+        for bad in ["work", "more/one/in", "more", "more/two", "other/one"] {
+            let said = refusal(&|s| s.more_work.push(base.join(bad)));
+            assert!(said.contains("a folder of its own in"), "{bad}: {said}");
+        }
+        assert!(refusal(&|s| s.more_work.push(base.join("link"))).contains("link"));
+        // The folder they are in is covered, so neither the work copy nor the login folder lies in it.
+        for bad in ["work", "login", "work/in"] {
+            let said = refusal(&|s| s.more_work = vec![base.join(bad)]);
+            assert!(said.contains("inside one another"), "{bad}: {said}");
+        }
+        for (source, place) in [(&one[..], "/opt/x"), ("/opt/x", &one)] {
+            let said = refusal(&|s| s.extra_ro_binds = vec![(source.into(), place.into())]);
+            assert!(said.contains("inside more_work"), "{said}");
+        }
+        for place in [
+            SANDBOX_MORE_WORK,
+            "/workroom/more/one/bin",
+            "/workroom/more/new",
+        ] {
+            let said = refusal(&|s| {
+                s.work_same_place = true;
+                s.extra_ro_binds = vec![("/opt/x".into(), place.into())]
+            });
+            assert!(
+                said.contains("the place the work copy is shown at"),
+                "{said}"
+            );
+        }
+        let program = Some(base.join("more/two/program"));
+        assert!(refusal(&|s| s.node_bin = program.clone()).contains("inside more_work"));
+        assert!(refusal(&|s| s.status_file = program.clone()).contains("inside more_work"));
+        assert!(refusal(&|s| s.bwrap = program.clone()).contains("can write"));
+        assert!(fine.writable().contains(&base.join("more/two").as_path()));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

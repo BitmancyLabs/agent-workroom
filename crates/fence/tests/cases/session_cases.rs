@@ -162,6 +162,86 @@ pub fn the_five_jobs(rig: &dyn Rig) {
     rig.check_nothing_left();
 }
 
+/// Further folders: each has a work copy of its own beside the first, and comes back by itself. What one copy holds of
+/// another, a link into it, is not carried to the host.
+pub fn further_folders_go_in_and_come_back_each_by_itself(rig: &dyn Rig) {
+    let place = Place::new(&format!("more-{}", rig.tag()));
+    let host = |name: &str| place.base.join(name);
+    for name in ["site", "docs"] {
+        std::fs::create_dir(host(name)).expect("a folder");
+        std::fs::write(host(name).join("page.txt"), format!("{name}\n")).expect("a file");
+    }
+    let mut session = Session::start(rig.start(&place)).expect("starts");
+    session.hand_in(&place.host()).expect("handed in");
+    assert!(
+        !place.session().join("more").exists(),
+        "none until one is asked for"
+    );
+    assert_eq!(session.more_copy("site"), None);
+    assert!(refusal(session.take_back_more("site")).contains("no further folder"));
+    for name in ["site", "docs"] {
+        let report = session.hand_in_more(name, &host(name)).expect("handed in");
+        assert_eq!(report.files, 1);
+    }
+    for bad in ["", ".", "..", ".git", "-x", "a/b", "../x", "a b", "a\n"] {
+        let said = refusal(session.hand_in_more(bad, &host("site")));
+        assert!(said.contains("plain name"), "{bad:?}: {said}");
+    }
+    assert!(refusal(session.hand_in_more("site", &host("docs"))).contains("already"));
+    let said = session.describe().expect("describes").lines.join("\n");
+    for name in ["site", "docs"] {
+        let copy = session.more_copy(name).expect("its work copy");
+        assert_eq!(copy, place.session().join("more").join(name));
+        assert!(
+            said.contains(&format!("{} ", host(name).display())),
+            "{said}"
+        );
+        assert!(said.contains(&format!("../more/{name}")), "{said}");
+    }
+    let script = "cat notes.txt ../more/site/page.txt ../more/docs/page.txt
+        echo new > new.txt; echo changed > ../more/site/page.txt; rm ../more/docs/page.txt
+        ln -s ../docs ../more/site/across; ln -s ../../work ../more/site/up; ln -s page.txt ../more/site/within";
+    let mut run = session.command(&sh(script)).expect("a command");
+    let out = run.command.output().expect("runs");
+    assert_eq!(
+        session.outcome(&run, out.status),
+        Outcome::Program(0),
+        "{out:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "from the host\nsite\ndocs\n"
+    );
+    // One comes back; the others are as they were.
+    let receipt = session.take_back_more("site").expect("taken back");
+    assert_eq!(receipt.host(), host("site"));
+    let page = |name: &str| std::fs::read_to_string(host(name).join("page.txt")).ok();
+    assert_eq!(page("site").as_deref(), Some("changed\n"));
+    assert_eq!(page("docs").as_deref(), Some("docs\n"));
+    assert!(!place.host().join("new.txt").exists());
+    let link = |name: &str| std::fs::symlink_metadata(host("site").join(name)).is_ok();
+    assert_eq!(
+        [link("across"), link("up"), link("within")],
+        [false, false, true]
+    );
+    session.take_back_more("docs").expect("taken back");
+    assert_eq!(page("docs"), None, "what was removed there is removed here");
+    session.take_back().expect("taken back");
+    assert!(place.host().join("new.txt").exists());
+    // Each goes on from its own list.
+    assert!(session
+        .take_back_more("site")
+        .expect("again")
+        .report()
+        .written
+        .is_empty());
+    session.discard().expect("discarded");
+    assert_eq!(
+        std::fs::read_dir(place.session()).expect("listed").count(),
+        0
+    );
+}
+
 /// A program that itself ends with 70 (the fence's own refusal code) or 1 (the code a bubblewrap that fails ends
 /// with) is reported as the program's.
 pub fn a_programs_own_exit_codes_are_the_programs(rig: &dyn Rig) {
