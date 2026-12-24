@@ -1064,3 +1064,68 @@ fn when_an_agent_was_turned_off_is_the_change_that_took_its_word_out() {
     );
     assert_eq!(eng.agent_turned_off("claude")["action"], "settings.unset");
 }
+
+/// The hang of two looks at one waiting task: a thread held the mark of the tasks being looked at and asked for it
+/// again. Every new task waited behind it for ever, and the health answer passed. A thread of its own now looks at
+/// such parts without waiting for them, and the health answer fails with what to do.
+#[test]
+fn a_part_of_the_engine_that_is_never_given_back_fails_the_health_answer() {
+    let dir = testdir::TestDir::new("wr", "health-stuck");
+    let eng = engine_in(&dir, "");
+    let starting = |eng: &Engine| eng.health()["checks"]["work:starting"][0].clone();
+    assert_eq!(starting(&eng)["status"], "pass", "{}", starting(&eng));
+
+    let (held, hold) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+    let keeper = {
+        let eng = eng.clone();
+        std::thread::spawn(move || {
+            let _mark = lock(&eng.after_looking);
+            held.0.send(()).unwrap();
+            let _ = hold.1.recv();
+        })
+    };
+    held.1.recv().unwrap();
+    // The engine started its own watch, which looks every few seconds: its first look at the held part comes.
+    let by = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while eng.held_seen.looks("after_looking") == 0 {
+        assert!(
+            std::time::Instant::now() < by,
+            "the engine's own watch never looked"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(starting(&eng)["status"], "pass", "one look is not stuck");
+    // The rest of the minute with a watch that looks often, so the test waits for the thing and not for the time.
+    eng.start_held_watch(std::time::Duration::from_millis(5));
+    // A look does not wait for the part.
+    let began = std::time::Instant::now();
+    eng.held_look(now());
+    assert!(began.elapsed() < std::time::Duration::from_secs(2));
+    let until = |want: &str| {
+        let by = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while starting(&eng)["status"] != want {
+            assert!(
+                std::time::Instant::now() < by,
+                "never {want}: {}",
+                starting(&eng)
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        starting(&eng)
+    };
+    let said = until("fail");
+    let (output, fix) = (
+        said["output"].as_str().unwrap(),
+        said["fix"][0].as_str().unwrap(),
+    );
+    assert!(
+        output.ends_with("(for a report of this fault: after_looking)"),
+        "{said}"
+    );
+    assert!(fix.contains("workroom service restart --now"), "{said}");
+    assert_eq!(eng.health()["status"], "fail");
+
+    drop(hold.0);
+    keeper.join().unwrap();
+    until("pass");
+}

@@ -16,10 +16,10 @@ def health(base, others):
         until(lambda: h.entries("workroom.backup"), "the clock thread's first look", 20, 0.2)
         status, v = h.call("GET", "/api/health")
         c = {k: x[0] for k, x in v.get("checks", {}).items()}
-        check(status == 200 and set(c) == {"database:responsive", "record:intact", "disk:free", "clock:looked", "consent:accepted", "backup:recent", "cut-work:left"}
+        check(status == 200 and set(c) == {"database:responsive", "record:intact", "disk:free", "clock:looked", "work:starting", "consent:accepted", "backup:recent", "cut-work:left"}
               and c["cut-work:left"]["observedValue"] == 0
               and c["database:responsive"]["status"] == "pass" and c["record:intact"]["status"] == "pass" and c["record:intact"]["observedValue"] > 0
-              and c["clock:looked"]["status"] == "pass" and c["clock:looked"]["observedValue"] < 30 and c["disk:free"]["observedUnit"] == "bytes"
+              and c["clock:looked"]["status"] == "pass" and c["clock:looked"]["observedValue"] < 30 and c["work:starting"]["status"] == "pass" and c["disk:free"]["observedUnit"] == "bytes"
               and v["version"] and v["uptime_s"] >= 0 and v["running_turns"] == 0,
               "the health answer names each check, what it saw and its status", str(v)[:600])
         check(all(x["name"] == k and x["words"] and x["status"] in ("pass", "warn", "fail") for k, x in c.items())

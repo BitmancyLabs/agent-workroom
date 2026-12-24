@@ -12,7 +12,8 @@
 //!
 //! Each check is quick and changes nothing: the database answers a question, the record checks out (the same check as
 //! the page's, which goes on from the last one), the data folder has room to write, the thread that looks at the
-//! clock (schedules, usage-limit resets, the daily look at merged work) has looked lately, and "Before you start" is
+//! clock (schedules, usage-limit resets, the daily look at merged work) has looked lately, no part of the engine that
+//! new work needs has been stuck for a minute (`work:starting`: a hang the pages do not show), and "Before you start" is
 //! accepted (no agent starts until it is), a backup was made in the last two days (`backup.rs`), and how many tasks'
 //! work the last stop cut is still being brought back (`recover.rs`; it holds up nothing else). It says nothing of the agents' sign-ins: the Agents page asks the programs.
 
@@ -110,6 +111,113 @@ impl ClockSeen {
         (c, late)
     }
 }
+/// How often the parts that are held for a moment only are looked at (`HeldSeen`).
+pub const HELD_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+/// A part that could not be had at this many looks in a row, a minute of them, is not busy: it is stuck.
+pub const STUCK_LOOKS: u32 = 12;
+
+/// The parts of the engine that a thread holds for a moment only, as a thread of its own found them at each of its
+/// looks, for `work:starting`. One that a thread took and never gives back (it asked for it a second time while it
+/// held it, say) stops whatever needs it next: a new task, a start, the clock at its next schedule. The pages
+/// still open, so nobody sees it, and nothing in the program can free it: this check is how it is noticed.
+#[derive(Default)]
+pub(super) struct HeldSeen {
+    /// Each part that could not be had at the last look: since when, and at how many looks in a row.
+    held: Mutex<std::collections::BTreeMap<&'static str, (i64, u32)>>,
+}
+
+impl HeldSeen {
+    /// What a look found: each part by its name, and whether it could be had.
+    pub(super) fn looked(&self, now: i64, found: &[(&'static str, bool)]) {
+        let mut held = lock(&self.held);
+        for (name, free) in found {
+            if *free {
+                held.remove(name);
+            } else {
+                held.entry(name).or_insert((now, 0)).1 += 1;
+            }
+        }
+    }
+
+    /// At how many looks in a row a part could not be had.
+    #[cfg(test)]
+    pub(super) fn looks(&self, name: &str) -> u32 {
+        lock(&self.held).get(name).map_or(0, |(_, looks)| *looks)
+    }
+
+    /// The check, and for how many seconds the part that is stuck longest has been held; 0 when none is.
+    pub(super) fn check(&self, now: i64) -> (Check, i64) {
+        const NAME: &str = "work:starting";
+        let held = lock(&self.held);
+        let stuck: Vec<(&str, i64)> = held
+            .iter()
+            .filter(|(_, (_, looks))| *looks >= STUCK_LOOKS)
+            .map(|(name, (since, _))| (*name, now - since))
+            .collect();
+        let Some(longest) = stuck.iter().map(|(_, secs)| *secs).max() else {
+            let words = "none of the parts of Workroom that are watched for it is stuck";
+            return (check(NAME, Status::Pass, words, vec![]), 0);
+        };
+        let names: Vec<&str> = stuck.iter().map(|(name, _)| *name).collect();
+        let words = format!(
+            "a part of Workroom has been stuck for {longest} s and will not get on by itself: new tasks, starts or \
+             schedules that need it wait for ever, though the page still opens (for a report of this fault: {})",
+            names.join(", ")
+        );
+        // Not the restart that waits for running work: it asks the engine what runs, and that may be what is stuck.
+        let fix = "restart Workroom without waiting for running work: `workroom service restart --now` (with \
+                   `--name NAME` for a service of another name). Turns that this cuts go on by themselves afterwards.";
+        (check(NAME, Status::Fail, words, vec![fix.into()]), longest)
+    }
+}
+
+impl Engine {
+    /// One look at the parts that are held for a moment only (`HeldSeen`). It takes none of them for longer than
+    /// it takes to see that it could, and never waits for one.
+    ///
+    /// A part belongs in this list only when every use of it, everywhere, holds it for a moment: no guard kept
+    /// under a name across a call, and no statement that reads the database, a file or another lock while it
+    /// holds it. One that is held for a minute in ordinary work would be called stuck.
+    pub(super) fn held_look(&self, now: i64) {
+        /// A moment's use by another thread is no hold, so it is asked a few times.
+        fn free<T>(m: &Mutex<T>) -> bool {
+            (0..20).any(|n| {
+                if n > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                !matches!(m.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+            })
+        }
+        self.held_seen.looked(
+            now,
+            &[
+                ("after_looking", free(&self.after_looking)),
+                ("changed_files", free(&self.changed_files)),
+                ("commands", free(&self.commands)),
+                ("lead_settling", free(&self.lead_settling)),
+                ("making", free(&self.making)),
+                ("refusal_told", free(&self.refusal_told)),
+                ("retried", free(&self.retried)),
+            ],
+        );
+    }
+
+    /// Start the thread that looks at those parts every `every`, for as long as the engine lives. It is not the
+    /// clock's thread: that one can be slow, or wait behind the very part that is stuck.
+    pub(super) fn start_held_watch(self: &Arc<Self>, every: std::time::Duration) {
+        let me = Arc::downgrade(self);
+        let _ = std::thread::Builder::new()
+            .name("held".into())
+            .spawn(move || loop {
+                std::thread::sleep(every);
+                let Some(engine) = me.upgrade() else {
+                    return;
+                };
+                engine.held_look(now());
+            });
+    }
+}
+
 /// Backups are made daily; when the newest is older than two days, one was missed.
 pub const BACKUP_LATE_SECS: i64 = 2 * 24 * 3600;
 
@@ -275,6 +383,9 @@ impl Engine {
         let (clock, late) = self.clock_seen.check(now, started);
         add(clock, json!(late), "s");
 
+        let (starting, held) = self.held_seen.check(now);
+        add(starting, json!(held), "s");
+
         let left = self.bringing_back_count();
         let words = match left {
             0 => "no task waits for work a stop of Workroom cut".to_string(),
@@ -395,6 +506,39 @@ mod tests {
         seen.begin(2000);
         seen.end(2001, true);
         assert_eq!(seen.check(2002, 900).0.status, Status::Pass);
+    }
+
+    /// A part that could not be had at some looks is busy; one that could not at `STUCK_LOOKS` looks in a row is
+    /// stuck, however long ago the first of them was, and stays so until a look finds it free.
+    #[test]
+    fn a_part_held_at_every_look_is_stuck_and_one_that_came_free_between_is_not() {
+        let seen = HeldSeen::default();
+        assert_eq!(seen.check(1000).0.status, Status::Pass);
+        for look in 0..STUCK_LOOKS as i64 - 1 {
+            // "b" is held like "a", but for the third look, which finds it free.
+            seen.looked(1000 + 5 * look, &[("a", false), ("b", look == 2)]);
+        }
+        // One look short, however much time has passed: a slow computer's looks are further apart.
+        let (c, held) = seen.check(9000);
+        assert_eq!((c.status, held), (Status::Pass, 0), "{}", c.words);
+        seen.looked(1055, &[("a", false), ("b", false)]);
+        let (c, held) = seen.check(1060);
+        assert_eq!((c.status, held), (Status::Fail, 60), "{}", c.words);
+        assert!(c.words.contains("stuck for 60 s"), "{}", c.words);
+        assert!(
+            c.words.ends_with("(for a report of this fault: a)"),
+            "{}",
+            c.words
+        );
+        assert!(
+            c.fix[0].contains("workroom service restart --now"),
+            "{:?}",
+            c.fix
+        );
+        // No look since, as when the thread is gone: it is still said, with the time going on.
+        assert_eq!(seen.check(1100).1, 100);
+        seen.looked(1105, &[("a", true), ("b", false)]);
+        assert_eq!(seen.check(1105).0.status, Status::Pass, "given back");
     }
 
     /// A look that is slow but gets on (each part stamps when it ends) passes past `CLOCK_LATE_SECS`, up to
