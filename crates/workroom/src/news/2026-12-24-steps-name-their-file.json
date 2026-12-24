@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "05:40",
+  "kind": "new",
+  "title": "See which file an agent read",
+  "body": "In a conversation, the lines about what an agent did now name the Word or Excel file it read or made, and the web page it opened. Open such a line to see what the file says, without the notes Workroom adds for the agent.",
+  "open": "",
+  "moved": []
+}

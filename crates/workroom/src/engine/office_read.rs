@@ -17,7 +17,8 @@ use std::path::Component;
 
 pub(super) const INSTRUCTIONS: &str =
     "read_office_file tells you what a Word document or an Excel workbook in your work copy or a shared folder says: \
-use it instead of writing a program for it, which the person would have to allow.";
+use it rather than a command or a program of your own, which leaves out notes, comments, headers or dates unless it \
+looks for each, and may need the person to allow it.";
 
 /// The largest file read, in bytes.
 const MOST_FILE: u64 = 25 << 20;
