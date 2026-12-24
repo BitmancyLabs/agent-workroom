@@ -41,7 +41,7 @@ import { MessagesPane, useMessages } from "./Messages";
 import { carry, progress, settle, toast } from "../lib/toast";
 import type { Place, Tab, Want } from "../lib/openTask";
 import { SHOWN_MS, showPlace } from "./showPlace";
-import { ownWordsOf } from "../lib/ownWords";
+import { ownWordsOf, ownWordsUsed } from "../lib/ownWords";
 import { useNav } from "../lib/route";
 import { AsideButton } from "../shell/AsideButton";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
@@ -387,12 +387,15 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const step = (["start", "retry", "merge", "carry"] as const).find((k) => show[k]);
   const inPanel = detailsShown && (tab === "session" || (tab === "changes" && (step === "merge" || step === "carry")));
   const goesOn = running || !!line || !!place || isResting(task) || !!v.account_stop;
+  // Two versions of a file: the conversation asks which one to keep.
+  const toChoose = choiceWaits(task);
   // The bar of a workflow of the person's own says it, but for a turn that failed after the workflow's end.
   const inBar = own && !(step === "retry" && v.workflow.step?.final);
   // The card of an agent that is off says how it takes a turn again; the one of the quick check it made has its Finish.
-  const inCard = step === "merge" ? ownWordsOf(st?.projects?.find((p: any) => p.id === task.project_id))?.task === id : step !== "carry" && !!v.agent_off;
+  const inProject = st?.projects?.find((p: any) => p.id === task.project_id), ownWords = ownWordsOf(inProject);
+  const inCard = step === "merge" ? ownWords?.task === id && !ownWordsUsed(inProject, ownWords, true) : step !== "carry" && !!v.agent_off;
   // Whether there is anything to finish is known once the change is read.
-  const next = inPanel || goesOn || inBar || inCard || (step === "merge" && !diff.data) ? undefined : step;
+  const next = inPanel || goesOn || toChoose || inBar || inCard || (step === "merge" && !diff.data) ? undefined : step;
   const NEXT = {
     start: ["Start the agent", "Start the agent on this task's text"],
     retry: ["Retry the turn", RETRY_TITLE],

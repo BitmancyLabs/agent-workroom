@@ -93,7 +93,7 @@ export function AgentModel({ idPrefix, st, projectId, borrowed = false, kind, mo
   const one = kinds.length < 2;
   return <>
     <Choose id={`${idPrefix}-kind`} name={`${idPrefix}-kind`} label="Agent" icon={Bot} value={kindNow} disabled={one} onChange={onKind} options={kinds}
-      title={one ? "The agent this project runs. Settings, Agent, More agents to choose adds Antigravity or Copilot." : "The agent program that does this task"} />
+      title={one ? `${borrowed ? "The agent a task runs" : "The agent this project runs"}. Settings, Agent, More agents to choose adds Antigravity or Copilot.` : "The agent program that does this task"} />
     <Choose id={`${idPrefix}-model`} name={`${idPrefix}-model`} label="Model" icon={Cpu} value={modelNow} onChange={onModel} options={models}
       title="The model the agent uses; it can be changed later in the task's reply box" />
   </>;

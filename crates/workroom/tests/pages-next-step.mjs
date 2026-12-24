@@ -3,7 +3,7 @@
 // What a person does next stands on a task's page with its words at every window size: while the details panel is out of
 // sight (a window too narrow for it, a phone, or hidden by the person), Start the agent, Finish, Keep the work, Retry the
 // turn or Make it a task is in the task's head, or on a phone on the line under it. Not twice, and not where the page says
-// already what comes next: a workflow's bar, a usage limit, an agent that is off.
+// already what comes next: a workflow's bar, a usage limit, a start or a retry whose agent is off.
 //   node pages-next-step.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
