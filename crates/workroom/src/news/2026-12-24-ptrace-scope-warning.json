@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "09:10",
+  "kind": "new",
+  "title": "A warning where an agent's memory is readable",
+  "body": "Where this computer lets one program read another's memory and an agent other than Claude Code may run, a command it runs could read its sign-in from the agent program's memory. `workroom doctor` and the setup page now point this out, naming the agents and the one setting that closes it.",
+  "open": "",
+  "moved": []
+}

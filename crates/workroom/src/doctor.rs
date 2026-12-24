@@ -61,6 +61,11 @@ pub fn every(
         let commands = commands_check(fence_bin, at, settings, user_home.as_deref(), &data);
         checks.splice(n + 1..n + 1, commands);
     }
+    checks.extend(crate::machine_checks::memory_read_check(
+        settings,
+        user_home.as_deref(),
+        &data,
+    ));
     checks.extend(configured(settings, home, port));
     checks
 }

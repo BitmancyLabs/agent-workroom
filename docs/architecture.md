@@ -185,6 +185,18 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `crates/workroom/tests/flow_own_login.py` with whole turns — where a whole turn of an agent with egress also finds
    the debugger port already held. The hold itself has `crates/workroom/tests/hold_ports.rs` against the real
    subcommand, and `fence::sys` and `fence::bwrap` units.
+   The other door named above — a command an agent runs in a sandbox reading the agent's sign-in out of the agent
+   program's memory, where `kernel.yama.ptrace_scope` is 0 (or the kernel has no such setting at all) — is not closed
+   here, but it is named to the person. In a sandbox it is a gap only for an agent other than Claude Code: Claude Code
+   runs each command in a process namespace of its own, so a command of its cannot reach the agent's memory, while
+   another agent runs its commands beside itself. (Without a sandbox any agent already runs with the person's full
+   access, sign-in files included, so this setting is not what guards it there.) So where an agent other than Claude
+   Code may run and the kernel does not restrict it, `workroom doctor` and the setup page warn, naming the agents and,
+   where the kernel has the setting, the one line that closes it for every sandboxed agent on this computer
+   (`sudo sysctl kernel.yama.ptrace_scope=1`); Workroom does not change the host setting itself. Closing it from inside
+   the sandbox — a preload that sets the agent process non-dumpable — is in development: it has to leave the agent's own
+   egress working (the proxy reads the agent's open sockets through `/proc`) and be confirmed live before it ships, so
+   for now the warning is the whole of it.
    An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
    (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address
