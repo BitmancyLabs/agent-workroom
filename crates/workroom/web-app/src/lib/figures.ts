@@ -17,6 +17,15 @@ export function taskCost(v: { sessions?: { cost_usd?: number | null }[]; turns?:
   if (!missing) return cost(sum);
   return sum ? `${usd(sum)}, and ${missing} ${missing === 1 ? "turn" : "turns"} ${NOT_KNOWN}` : NOT_KNOWN;
 }
+/** What stands under a task's cost: what the figure is, and why a turn's is not known (the server's own words, one of
+ *  each). `spend` is what `taskCost` says. */
+export function costWords(spend: string, reasons: string[]): string {
+  const why = [...new Set(reasons.filter(Boolean))].join("; ");
+  const some = "What the agent's program reported, not a bill.";
+  if (!spend.includes(NOT_KNOWN)) return `${some} With a plan, you pay the plan's price.`;
+  if (spend === NOT_KNOWN) return why ? `No cost is known: ${why}.` : "The agent's program did not say what it cost.";
+  return `${some} ${why ? `Some turns are not in it: ${why}.` : "It did not say what the other turns cost."}`;
+}
 export const whole = (n: number | null | undefined) => (n === null || n === undefined ? "—" : new Intl.NumberFormat("en-US").format(n));
 export const compact = (n: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 

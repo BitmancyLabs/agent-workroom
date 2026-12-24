@@ -367,7 +367,7 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
                     "not every program says how many tokens a turn used".to_string(),
                 ),
                 (Measure::Usd, _) if own_server => Some(
-                    "its model runs on a server of your own, for which no program reports a cost".to_string(),
+                    "it runs on a model server of your own or an API key, and no cost is kept for either".to_string(),
                 ),
                 _ => None,
             };

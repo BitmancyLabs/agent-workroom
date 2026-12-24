@@ -311,16 +311,12 @@ impl Engine {
         Self::total_said(end);
         let so_far = end.count.used().0;
         end.answer_cost = so_far.unwrap_or(answered);
-        // On a model server of the person's own the program's cost is an estimate from another company's price
+        // On another server than its own sign-in's the program's cost is an estimate from another company's price
         // list: it is not shown, and `no_cost` says why.
         let cost = so_far
-            .filter(|_| !ctx.own_server && v["total_cost_usd"].is_number())
+            .filter(|_| ctx.no_price.is_empty() && v["total_cost_usd"].is_number())
             .map(|used| (used - answered).max(0.0));
-        let no_cost = if ctx.own_server {
-            super::budgets::SERVER_NO_COST
-        } else {
-            ""
-        };
+        let no_cost = ctx.no_price;
         self.emit(
             ctx.task_id,
             ctx.sid,

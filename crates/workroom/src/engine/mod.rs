@@ -847,6 +847,8 @@ struct TurnCtx {
     /// meter needs to say why a turn reported no cost.
     kind: AgentKind,
     own_server: bool,
+    /// Why no cost of its turns is kept, empty where one is (`budgets::no_price`).
+    no_price: &'static str,
     /// That server's address as the account gives it, empty for none: what a failed turn's words name in place of
     /// the sandbox's bridge to it.
     server_url: String,
@@ -898,6 +900,7 @@ impl TurnCtx {
             total_before: crate::budgets::Total::default(),
             kind: AgentKind::Claude,
             own_server: false,
+            no_price: "",
             server_url: String::new(),
             model: String::new(),
             effort: String::new(),

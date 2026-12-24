@@ -11,6 +11,7 @@ import { byId, hide, useOpen } from "../lib/overlay";
 import { Bot, Camera, Cpu, FolderGit2, MessageSquare, Paperclip, ShieldCheck, Target, Users } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
+import { titleFrom } from "../lib/words";
 import { startMade } from "../lib/startTask";
 import { useAllGoals } from "../lib/goals";
 import { useHere } from "../lib/here";
@@ -127,7 +128,7 @@ export const modeOf = (edits: Option[], mode: string) => (edits.some(([v]) => v 
 // What a form sends to make a task on a project (POST /api/tasks): a title from the prompt's first line when none is
 // given, the agent and model as the project offers them, and the file-edits choice its rules leave.
 export function taskBody(st: any, projectId: string, f: { prompt: string; title?: string; kind: string; model: string; mode: string }) {
-  return { project_id: Number(projectId), title: f.title?.trim() || f.prompt.trim().split("\n")[0].slice(0, 80), prompt: f.prompt,
+  return { project_id: Number(projectId), title: f.title?.trim() || titleFrom(f.prompt), prompt: f.prompt,
     ...agentModelBody(st, projectId, f.kind, f.model), mode: modeOf(editsOptions(editsRuleOf(st, projectId)), f.mode) };
 }
 
@@ -164,9 +165,10 @@ const CHAT_OPTION: Option = [CHAT, "No project: quick chat", "A scratch folder o
 
 // What is missing before a task carried from a chat can be made, in words for the person, or null. Its prompt ends by
 // asking what to do now (the carried prompt's last line): with nothing written after it, the agent would be told what
-// was said and nothing to do. (An empty prompt is the server's to refuse, in a toast, as for every task.)
+// was said and nothing to do. (Any other task's empty prompt is the server's to refuse, in a toast.)
 export function promptMissing(prompt: string, carried?: string): string | null {
   const ask = carried?.trimEnd().split("\n").pop()?.trim();
+  if (ask && !prompt.trim()) return "Say what to do: the prompt is empty.";
   if (ask && prompt.trimEnd().endsWith(ask)) return `Say what to do now: write it after “${ask}”, at the end of the prompt.`;
   return null;
 }

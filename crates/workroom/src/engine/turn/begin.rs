@@ -609,6 +609,7 @@ impl Engine {
             total_before: from.total,
             kind: agent.kind,
             own_server: agent.server.is_some(),
+            no_price: super::budgets::no_price(agent),
             server_url: agent
                 .server
                 .as_ref()

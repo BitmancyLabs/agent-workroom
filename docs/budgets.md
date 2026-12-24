@@ -38,7 +38,7 @@ What each program reports (read from their documentation on 2026-12-15; Claude C
 | Program | Tokens | Cost in US dollars |
 |---|---|---|
 | Claude Code, signed in | Its running total: `modelUsage` of its `result` message, and while the turn runs its answer to `get_session_cost` ([below](#how-a-turn-is-counted-as-it-goes)). Its subagents' tokens and those of its own summarising of a long conversation are in it. Where that says less than the turn's messages and answers do (`usage`), the larger number stands | Its running total: `total_cost_usd` of the `result` message, and `get_session_cost` before that. The turn's share is what was added since the turn began. **It is Claude Code's own estimate**, worked out on your machine from the price list built into the program; on a subscription it is what the same use would cost at list prices, not what you are billed |
-| Claude Code on a [model server of your own](agents.md#local-models) | As above | Unknown. Claude Code's estimate is from Anthropic's price list, which says nothing about your server, so it is not kept |
+| Claude Code on a [model server of your own](agents.md#local-models) or with an [API key](agents.md#api-keys) | As above | Unknown. Claude Code's estimate is from Anthropic's price list, which says nothing about your server, so it is not kept. The same with an API key: whoever gave you the key bills you for its use |
 | Antigravity CLI (1.6.2) | The turn's own numbers, which it sends with every answer of its model (`_meta.antigravity.turnUsage` of an update) and at the turn's end (`usage`). Thinking is in the tokens out | Only when the agent sends one: `cost` in a `usage_update` is optional (`amount` and `currency`, the conversation's total so far). A cost in `USD` is metered like Claude Code's total. A cost in another unit, such as credits, is unknown: Workroom converts nothing. Neither program's documentation says it sends one; Copilot's own accounting is in AI credits, and Antigravity's is a plan quota ([what each account says of its own use](agents.md#accounts)) |
 | Copilot CLI (1.0.129) | The `usage` of its answer to a prompt, which is a total since the program was started: the turn's share is what was added. A turn that was cut has no such answer; Workroom then reads what the program wrote of each answer in its own notes of the session (`session-state/ID/events.jsonl`) | As above |
 | Hermes Agent | The `usage` of its answer to a prompt, a total since the program was started, as with Copilot. A turn that was cut has none | As above |
@@ -135,8 +135,8 @@ A turn belongs to the period it started in. A file with a budget that cannot be 
 number, a scope that is none of the four) is refused as a whole, as with any other setting: a typo is not read as
 no limit. A running Workroom that finds its file in that state keeps the budgets it had and says so.
 
-A budget in `usd` for an account that runs Claude Code on a model server of your own is refused when it is added or
-changed, on the page and over the API: such a server has no price, so no cost is kept for its turns and the budget
+A budget in `usd` for an account that runs Claude Code on a model server of your own or with an API key is refused when it is added or
+changed, on the page and over the API: neither names a price, so no cost is kept for its turns and the budget
 could never count one. Count its `turns` or `tokens` instead. (An ACP program's cost is optional, so a budget in
 `usd` for one is saved, and says when it cannot count.) The page's form starts on turns for such an account.
 

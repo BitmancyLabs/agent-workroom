@@ -40,6 +40,7 @@ try {
   await stop(quiet);
   await b.until("!!document.querySelector('#d-cost')", "the cost", 10000);
   ok(await said("#d-cost") === "not known", "a task whose agent says no use has a cost that is not known, not $0", await said("#d-cost"));
+  ok(/reported no cost/.test(await said("#d-cost-why")), "and the reason stands under it, with no pointer needed", await said("#d-cost-why"));
 
   await w.restart();
   for (const [width, height, phone] of [[2300, 1200, false], [1280, 900, false], [950, 865, false], [710, 865, false], [390, 844, true]]) {
