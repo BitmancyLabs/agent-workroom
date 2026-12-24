@@ -136,6 +136,16 @@ def server_off(base, others):
         v = h.wait(f, lambda v: idle(v) and "after the cut" in says(v))
         check(says(v).index("after the cut") > next(i for i, x in enumerate(says(v)) if x.startswith("model said: pong")),
               "a message written meanwhile comes after the cut request", str(says(v)))
+        # It goes on saying nothing: the cut turn waits, also after a start of Workroom, which knows of no server that is off.
+        f = hanging("Its server says nothing for long")
+        waits(f)
+        h.kill(signal.SIGTERM); asked = server.met; h.start()
+        until(lambda: server.met > asked, "the server to be asked for the turn that waits")
+        waits(f)
+        check([t["state"] for t in h.task(f)["turns"]] == ["failed"], "a cut turn does not start on a server that still says nothing", str(line(f)))
+        answers(); look()
+        v = h.wait(f, lambda v: idle(v) and len(v["turns"]) == 2)
+        check(v["turns"][-1]["state"] == "done", "and starts once it answers", str([t["outcome"] for t in v["turns"]]))
         f = hanging("Workroom ends while the server is asked")
         h.kill(signal.SIGKILL); answers(); h.start()
         v = h.wait(f, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
