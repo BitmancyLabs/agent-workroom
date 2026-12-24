@@ -181,14 +181,38 @@ impl Engine {
         self.start_task_as(task_id, "person")
     }
 
+    /// The person runs the agent on the task's text where the task is, whatever its workflow would begin.
+    pub fn start_task_here(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        self.start_before(task_id, "person", true)
+            .unwrap_or_else(|| self.begin_task_as(task_id, "person"))
+    }
+
+    /// A task that was just made is started, unless its workflow's first step does something by itself as an item comes
+    /// in: it is on its way then.
+    pub(super) fn start_made(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
+        let task = self.row("tasks", task_id)?;
+        let text = |key: &str| task[key].as_str().unwrap_or("");
+        let begins = text("workflow") != crate::workflows::BUILTIN
+            && self
+                .version(text("workflow_sha"))
+                .ok()
+                .and_then(|p| task_facts::step_of(&p, text("step")).cloned())
+                .is_some_and(|s| s["on"]["enter"].as_array().is_some_and(|a| !a.is_empty()));
+        if begins {
+            return self.task_view(task_id);
+        }
+        self.start_task_as(task_id, by)
+    }
+
     /// [`Engine::start_task`], by whoever starts it: the person, or a project's coordinator (`leads.rs`), whose
     /// agent the record then names. One that waits (for other tasks, for room in its workflow) is started from there.
     pub(super) fn start_task_as(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
-        self.start_before(task_id, by)
+        self.start_before(task_id, by, false)
             .unwrap_or_else(|| self.begin_task_as(task_id, by))
     }
 
-    /// The start itself, once nothing of the task's own waits.
+    /// The start itself, once nothing of the task's own waits and its workflow has no step to begin in: a turn on the
+    /// task's text, where the task is.
     pub(super) fn begin_task_as(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
         self.require_consent()?;
         self.has_a_program(task_id)?;

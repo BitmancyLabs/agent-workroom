@@ -252,7 +252,11 @@ fn answer(
         ),
         // A past task's summary, for the reply box of another task (`engine::referred`).
         ("GET", ["api", "tasks", id, "summary"]) => engine.task_summary_view(id_of(id)?),
-        ("POST", ["api", "tasks", id, "start"]) => engine.start_task(id_of(id)?),
+        // `"here": true` runs the agent on the task's text where it is, and leaves its workflow aside.
+        ("POST", ["api", "tasks", id, "start"]) => match body["here"] == json!(true) {
+            true => engine.start_task_here(id_of(id)?),
+            false => engine.start_task(id_of(id)?),
+        },
         ("POST", ["api", "tasks", id, "prompt"]) => engine.prompt_from_person(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "config"]) => engine.set_config(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "runs-as"]) => engine.set_runs_as(id_of(id)?, &body),

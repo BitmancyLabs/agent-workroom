@@ -347,28 +347,44 @@ impl Engine {
 
     /// The task starts, as a press of Start does; one whose workflow has not begun begins it.
     fn after_start(self: &Arc<Self>, task_id: i64, by: &str, cause: actions::Cause) -> R<()> {
-        if !self.flow_begins_after(task_id, by, cause)? {
+        let here = cause.by == actions::starts::HERE;
+        if !self.flow_begins_after(task_id, by, cause)?
+            && (here || !self.flow_begins(task_id, by)?)
+        {
             self.begin_task_as(task_id, by)?;
         }
         self.after_over(task_id);
         Ok(())
     }
 
-    /// The person (`by`) starts a task that waits for others, or whose workflow has not begun since it was to; or anyone
-    /// starts one that has to wait for room in its workflow (`actions/room.rs`). None: it is neither, and starts as any
-    /// other.
-    pub(super) fn start_before(self: &Arc<Self>, task_id: i64, by: &str) -> Option<R<Value>> {
-        if let Some(done) = self.room_before_start(task_id, by) {
+    /// What comes before a plain start by `by`: the person starts a task that waits for others, or whose workflow has not
+    /// begun since it was to; anyone starts one that has to wait for room in its workflow (`actions/room.rs`), or whose
+    /// workflow begins with a start (`actions/starts.rs`), unless its agent is to run where it is (`here`). None: it is
+    /// none of these, and starts as any other.
+    pub(super) fn start_before(
+        self: &Arc<Self>,
+        task_id: i64,
+        by: &str,
+        here: bool,
+    ) -> Option<R<Value>> {
+        let how = if here { actions::starts::HERE } else { "start" };
+        if let Some(done) = self.room_before_start(task_id, by, how) {
             return Some(done.and_then(|()| self.task_view(task_id)));
         }
-        if by != "person" {
-            return None;
-        }
-        let begun = self
-            .row("tasks", task_id)
-            .is_ok_and(|t| !actions::Flow::of(&t).starts_after());
-        if begun && !self.waits_for_tasks(task_id) {
-            return None;
+        let waits = by == "person"
+            && (self.waits_for_tasks(task_id)
+                || self
+                    .row("tasks", task_id)
+                    .is_ok_and(|t| actions::Flow::of(&t).starts_after()));
+        if !waits {
+            if here {
+                return None;
+            }
+            return match self.flow_begins(task_id, by) {
+                Ok(false) => None,
+                Ok(true) => Some(self.task_view(task_id)),
+                Err(e) => Some(Err(e)),
+            };
         }
         // It is starting by itself in this moment.
         let Some(_only_one) = self.after_claim(task_id) else {
@@ -376,7 +392,7 @@ impl Engine {
         };
         Some(
             self.require_consent()
-                .and_then(|()| self.after_start(task_id, "person", actions::Cause::person("start")))
+                .and_then(|()| self.after_start(task_id, "person", actions::Cause::person(how)))
                 .and_then(|()| self.task_view(task_id)),
         )
     }

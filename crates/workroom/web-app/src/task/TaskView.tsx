@@ -349,7 +349,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   };
   const actions = {
     start: () => begin(taskAct("start", {}, null), v.no_sandbox ? "The agent is starting." : "The agent is starting in its sandbox.", turnBusy),
-    here: () => begin(taskAct("start", {}, null), v.no_sandbox ? "The agent is starting, outside the workflow's steps." : "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
+    here: () => begin(taskAct("start", { here: true }, null), v.no_sandbox ? "The agent is starting, outside the workflow's steps." : "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
     stop: () => taskAct("stop", {}, "Stopped."),
     retry, merge,
     combine: () => letAgentCombine(id, combines?.name).then(readAgain),

@@ -113,7 +113,7 @@ impl Engine {
         let started = if body["start"] == json!(false) {
             Value::Null
         } else {
-            match self.start_task(to) {
+            match self.start_made(to, "person") {
                 Ok(_) => json!(true),
                 Err(e) => json!(e.text),
             }

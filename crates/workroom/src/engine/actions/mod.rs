@@ -62,6 +62,7 @@ mod outcomes;
 mod project_check;
 mod room;
 mod stall;
+pub(super) mod starts;
 pub(super) mod status;
 
 /// How much of the end of a command's output is kept, shown and given to an agent that is started after it.
@@ -911,6 +912,17 @@ impl Engine {
                 "workflow": {"waiting": "flagged", "step": at.step_id()}}),
         );
         self.flow_state(at.task_id);
+        // Whoever had it started was told that it starts, and no turn ends that would say otherwise.
+        let not_begun = self
+            .row("tasks", at.task_id)
+            .is_ok_and(|t| t["state"] == TaskState::New);
+        if not_begun {
+            self.lead_news(
+                at.task_id,
+                "failed",
+                &format!("it has not started, and waits for the person: {why}"),
+            );
+        }
     }
 
     /// Does the workflow wait for the end of a turn it started, or asked to start?

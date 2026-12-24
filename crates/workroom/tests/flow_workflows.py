@@ -252,12 +252,13 @@ def workflows(base, others):
               and len(va["turns"]) == turns_before + 2 and any("Making started again by a person." == e["data"].get("text") for e in va["events"]),
               "a person runs the step a task is in again: it is a move in the record, counted as a visit, and the step's agent starts again; again names only that step",
               json.dumps({"bad": bad, "again": {k: again.get(k) for k in ("again", "visits")}, "last": last, "turns": [len(va["turns"]), turns_before]})[:700])
-        busy = h.new_task(pb, "sleep 3\nsay hi", title="Busy", start=True)
+        busy = h.new_task(pb, "sleep 3\nsay hi", title="Busy")
+        h.ok("POST", f"/api/tasks/{busy}/start", {"here": True})
         status, said = h.call("POST", f"/api/tasks/{busy}/move", {"step": "make"})
         # Rested, not only idle: what the workflow does after a turn runs once the task is idle again.
         h.wait(busy, rested)
         check(status == 409 and "a turn is running" in said.get("error", "") and row(busy)["step"] == "todo" and row(busy)["state"] == "idle",
-              "a task is not moved while an agent's turn runs in it, and a task on a workflow of the person's own stays in its step when it is started", f"{status} {said} {row(busy)['step']}")
+              "a task is not moved while an agent's turn runs in it, and a task whose agent is run where it is (\"here\") stays in its step", f"{status} {said} {row(busy)['step']}")
         h.ok("POST", f"/api/tasks/{busy}/move", {"step": "dropped"})
         h.ok("POST", f"/api/tasks/{busy}/discard")
         status, said = h.call("POST", f"/api/tasks/{busy}/move", {"step": "make"})

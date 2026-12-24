@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "14:10",
+  "kind": "fixed",
+  "title": "Start begins the workflow",
+  "body": "A task on a workflow that opens with a To do step now goes to the first working step when it is started, also by a coordinator or from the terminal. Before, its agent ran once and the steps after it, such as a review, never came.",
+  "open": "",
+  "moved": []
+}
