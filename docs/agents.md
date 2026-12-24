@@ -296,7 +296,9 @@ would be longer than an account's name may be (60 characters). Setup's step Your
   its model is listed too. A model whose name in Ollama ends in `cloud` runs on Ollama's servers and not on your
   computer, and is marked so.
 - A model whose name an account can't hold (a file's path with a blank or a bracket) is not offered, nor is one that
-  LM Studio says only makes embeddings. A server that has nothing else says which of the two it is.
+  only helps a search: LM Studio says so of a model that makes embeddings, and of any server's a name with `embed` or
+  `rerank` in it does. A server that has nothing else says which of the two it is. Such a name can still be typed into
+  the form.
 - What a server answers is read up to 1 MB and shown as plain text, at most 500 models of each server.
 - When nothing answers, the form links to where Ollama and LM Studio are to be had. Workroom installs, downloads and
   starts no model itself.
@@ -677,7 +679,7 @@ Accounts are listed and changed over the API, and each change is in the record, 
 | `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed. Refused while the environment's `WORKROOM_AGENT_KINDS` names it, which Workroom does not change |
 | `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key. Also for the password of a local-model account with `wants_password`: its server is asked at once, and `usage` and `said` say whether it accepts it |
 | `POST /api/accounts/ID/key/remove` | Take the key away |
-| `POST /api/model-servers/find` | Look for [model servers](#local-models) on this machine: `servers`, each with `base_url`, `program` (null when it does not say), `password` and `loading` (true or false), `models` (`name`, `context`, a number or null, `said_once_loaded`, true when it says the size only once the model is loaded, and `cloud`), `total`, how many there are to pick from (`models` holds at most 500), and how many are left out: `unnameable` (a name no account can hold) and `embeddings`. With `{"base_url", "password"}`, or `"account"` for the password kept for it, that one server is asked alone. Nothing is saved |
+| `POST /api/model-servers/find` | Look for [model servers](#local-models) on this machine: `servers`, each with `base_url`, `program` (null when it does not say), `password` and `loading` (true or false), `models` (`name`, `context`, a number or null, `said_once_loaded`, true when it says the size only once the model is loaded, and `cloud`), `total`, how many there are to pick from (`models` holds at most 500), and how many are left out: `unnameable` (a name no account can hold) and `embeddings` (they only help a search). With `{"base_url", "password"}`, or `"account"` for the password kept for it, that one server is asked alone. Nothing is saved |
 | `POST /api/model-servers/try` | Ask a model one short question with a tool: `{"kind", "base_url", "model"}`, and `password`, or `account` for the password kept for it. The answer has `works` (true, false, or null when it is not known), `result` (one word), `said` (the words for a person) and `context` (the size the server says now, or null). It can take two minutes, and ends when the connection it was asked on is closed. With three under way another is refused (429). Nothing is saved |
 
 `POST /api/accounts` takes `"offer": true` as well: the account is then named in `agent.kinds` in the same write, as
