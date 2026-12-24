@@ -31,6 +31,10 @@ try {
   const given = (await get(`/api/tasks/${id}`)).events.filter((e) => e.kind === "answer").pop();
   ok(/Warm/.test(JSON.stringify(given)) && /Email, Leaflet/.test(JSON.stringify(given)) && /27 euro/.test(JSON.stringify(given)), "all three answers go together", JSON.stringify(given));
 
+  await b.until("document.querySelectorAll('#stream .asked li').length === 3", "all three questions in the conversation", 10000);
+  await b.until("[...document.querySelectorAll('#stream .say')].some((e) => /1\\. Warm\\s+2\\. Email, Leaflet\\s+3\\. 27 euro/.test(e.innerText))", "the answers in the order asked", 10000);
+  ok(true, "afterwards all questions stand in the conversation, and the answers in their order");
+
   await b.until("/\\$0\\.17/.test(document.querySelector('#d-cost')?.textContent ?? '')", "the cost", 20000);
   ok(/What the agent's program reported, not a bill\. With a plan, you pay the plan's price/.test(await b.text("#d-cost-why")), "under the cost stands what it is", await b.text("#d-facts"));
   await b.viewport(390, 844); await b.reload(); await b.wait(`#t-key[data-id="${id}"]`, 20000); await b.settle();

@@ -23,7 +23,7 @@ export type Item =
   | { t: "steps"; key: string; steps: Step[] }
   | { t: "you"; key: string; text: string; attachments: any[]; mentions: string[]; steered: boolean }
   | { t: "say"; key: string; text: string; kind: string }
-  | { t: "asked"; key: string; question: string }
+  | { t: "asked"; key: string; questions: string[] }
   | { t: "event"; key: string; kind: string; text: string };
 export type Block =
   | { t: "msg"; key: string; who: "you" | "agent" | "reviewer"; role: string; name?: string; session?: string | null; ts?: number; items: Item[] }
@@ -217,6 +217,8 @@ class Building {
   readonly stepOfCall = new Map<string, Step>();
   /** What each request to the person was for: a step, or a question of the agent's. */
   readonly stepOfRequest = new Map<string, Step | "question">();
+  /** The questions of each card that asked the person something, in their order. */
+  readonly questionsOf = new Map<string, string[]>();
   /** The steps whose request to the person has no answer written down yet. */
   private readonly unanswered = new Set<Step>();
   /** The person said no to a request in the turn that runs: calls that then fail with nothing to say were not tried. */
@@ -376,7 +378,9 @@ function showToolResult(c: Building, _e: Ev, d: any) {
 function showAsk(c: Building, e: Ev, d: any) {
   if (d.question) {
     c.stepOfRequest.set(d.permission_id, "question");
-    const asked: Item = { t: "asked", key: `e${e.id}`, question: d.input?.questions?.[0]?.question ?? "" };
+    const questions: string[] = (d.input?.questions ?? []).map((q: any) => String(q?.question ?? ""));
+    c.questionsOf.set(d.permission_id, questions);
+    const asked: Item = { t: "asked", key: `e${e.id}`, questions };
     c.message("agent", e).items.push(asked);
     return;
   }
@@ -395,9 +399,19 @@ function showAnswer(c: Building, e: Ev, d: any) {
   else allow(c, s, d);
 }
 
+// What the person answered, in the order it was asked (answers are kept by the question's words, in no order): one
+// alone as it is, several numbered as the questions above them are.
+function answersInOrder(answers: Record<string, unknown>, questions: string[]): string {
+  const given = Object.entries(answers);
+  if (questions.length < 2 && given.length < 2) return given.map(([, a]) => a).join("");
+  // The questions may stand further up than what is loaded, or an answer have other words: it is said with its own.
+  const others = given.filter(([q]) => !questions.includes(q)).map(([q, a]) => `${q} ${a}`);
+  return [...questions.map((q, i) => `${i + 1}. ${answers[q] ?? "no answer"}`), ...others].join("\n");
+}
+
 function showAnswerToQuestion(c: Building, e: Ev, d: any) {
   const said: Item = d.decision === "deny" ? { t: "event", key: `e${e.id}`, kind: e.kind, text: "You did not answer the question." }
-    : { t: "say", key: `e${e.id}`, text: Object.values(d.answers ?? {}).join(", "), kind: e.kind };
+    : { t: "say", key: `e${e.id}`, text: answersInOrder(d.answers ?? {}, c.questionsOf.get(d.permission_id) ?? []), kind: e.kind };
   c.message("you", e).items.push(said);
 }
 
@@ -613,14 +627,16 @@ function showWarning(c: Building, e: Ev, d: any) {
 
 // What came of the agent's files at the end of a turn, for the group's line. The note's own words, with their numbers
 // and each file, are in its row.
-function plainNote(text: string): string {
+function plainNote(text: string, lines: string[]): string {
   if (/^Sandbox ready/.test(text)) return "Workroom set up the sandbox";
   if (/^No sandbox,/.test(text)) return "The agent runs with no sandbox";
   const out = /^Out of the sandbox: (\d+) files written, (\d+) removed, (\d+) left out\./.exec(text);
   if (!out) return text;
   const [saved, removed, left] = out.slice(1).map(Number);
-  const did = [saved && `${plural(saved, "file")} saved`, removed && `${plural(removed, "file")} removed`, left && `${plural(left, "file")} not taken over`].filter(Boolean);
-  return `The agent's work: ${did.join(", ")}`;
+  // The folder's own `.git` is never the agent's work, and says of no file that it was lost.
+  const own = lines.filter((l) => /^left out \.git: git metadata(: not removed on the host)?$/.test(l)).length;
+  const did = [saved && `${plural(saved, "file")} saved`, removed && `${plural(removed, "file")} removed`, left > own && `${plural(left - own, "file")} not taken over`].filter(Boolean);
+  return `The agent's work: ${did.join(", ") || "no file saved or removed"}`;
 }
 
 function showSetupNote(c: Building, e: Ev, d: any) {
@@ -634,7 +650,7 @@ function showSetupNote(c: Building, e: Ev, d: any) {
   if (d.error && (d.workflow?.waiting === "flagged" || /^The workflow stopped/.test(d.text ?? ""))) b.stop = d.text;
   else if (d.moved || d.workflow?.waiting === "") b.stop = undefined;
   // Otherwise the line says the latest note, marked as that note is: an earlier error stays marked on its own row.
-  b.sum = d.error ? d.text : b.stop ?? plainNote(d.text ?? "");
+  b.sum = d.error ? d.text : b.stop ?? plainNote(d.text ?? "", d.lines ?? []);
   b.bad = !!d.error || b.stop !== undefined;
 }
 
