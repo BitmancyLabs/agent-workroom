@@ -5,6 +5,7 @@
 import { browser, openBrowser, sleep } from "./browser.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 
 export { sleep };
@@ -67,13 +68,14 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
   const url = await launch(0);
   if (!url) { console.log(`${name}: the program did not start: ${notUp} ${out}`); leave(); process.exit(1); }
   const call = async (method, p, body) => {
-    const r = await fetch(new URL(p, url), { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(`${method} ${p}: ${r.status} ${JSON.stringify(data)}`);
+    const r = await answerTo(new URL(p, url), { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+    let data = {};
+    try { data = JSON.parse(r.text); } catch { /* an answer in no JSON is none */ }
+    if (r.status < 200 || r.status > 299) throw new Error(`${method} ${p}: ${r.status} ${JSON.stringify(data)}`);
     return data;
   };
   const get = (p) => call("GET", p), post = (p, body) => call("POST", p, body);
-  // Asks for a restart that waits for nothing. The program may be gone before its answer is out (a TypeError of fetch), so
+  // Asks for a restart that waits for nothing. The program may be gone before its answer is out (a TypeError of `answerTo`), so
   // the caller must see by itself that it started again.
   const restartNow = () => post("/api/restart", { now: true }).catch((e) => { if (!(e instanceof TypeError)) throw e; });
   // Sends a task a message, and waits for the turn it starts to end.
@@ -137,6 +139,19 @@ export const FITS = "document.scrollingElement.scrollWidth <= innerWidth && (doc
 
 const DIALOG_BUTTONS = "[data-slot=dialog-content] button, [data-slot=alert-dialog-content] button";
 export const MENU_ITEM = "[data-slot=popover-content] [data-slot=command-item]";
+
+// The server's answer to one call, read to its end: `{ status, text }`; none is a TypeError, as with fetch. Not with
+// fetch itself: up to Node 22.23 it ends the whole program ("assert(!this.paused)") when an answer of more than 64 KB
+// is there, and its connection closed, before a busy machine comes to read it.
+export const answerTo = (url, { method = "GET", headers = {}, body } = {}) => new Promise((resolve, reject) => {
+  const none = (e) => reject(new TypeError(`no answer: ${e.message}`, { cause: e }));
+  const r = http.request(url, { method, agent: false, headers: body === undefined ? headers : { ...headers, "content-length": Buffer.byteLength(body) } }, (answer) => {
+    const parts = [];
+    answer.on("data", (part) => parts.push(part)).on("error", none).on("end", () => resolve({ status: answer.statusCode, text: Buffer.concat(parts).toString() }));
+  });
+  r.on("error", none);
+  r.end(body);
+});
 
 // The section of a view that shows, with its page in it: many pages are a file of their own (lib/later.ts), and right
 // after a load the section says "Loading" until that file is here.
