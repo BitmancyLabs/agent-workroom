@@ -275,8 +275,13 @@ pub fn ignored_work(dir: &Path, also: &[String]) -> Result<Vec<String>, String> 
                 .iter()
                 .any(|a| p == a || p.starts_with(&format!("{a}/")))
         })
-        // Git ends the path of a real folder in `/`, never that of a link.
-        .filter(|path| !(path.ends_with('/') && holds_no_file(&dir.join(path))))
+        // Git ends the path of a real folder in `/`, never that of a link. A path with U+FFFD may stand for a name that
+        // is not UTF-8, and then another folder than the one meant would be looked into: it is named.
+        .filter(|path| {
+            !(path.ends_with('/')
+                && !path.contains(char::REPLACEMENT_CHARACTER)
+                && holds_no_file(&dir.join(path)))
+        })
         .map(str::to_string)
         .collect())
 }

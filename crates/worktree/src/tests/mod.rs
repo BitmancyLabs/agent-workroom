@@ -82,6 +82,7 @@ fn ignored_work_names_what_no_commit_holds_but_build_output_and_carried_folders(
 /// with a file far down, a link, or a folder that cannot be read is named.
 #[test]
 fn ignored_work_passes_over_folders_with_no_file_in_them() {
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
     let (_temp, dir, wt) = repo("ignored-empty");
     std::fs::write(dir.join(".gitignore"), "cache/\nnotes/\nlinks/\nshut/\n").unwrap();
@@ -110,6 +111,16 @@ fn ignored_work_passes_over_folders_with_no_file_in_them() {
     std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
     let expected: &[&str] = if readable { &[] } else { &["shut/"] };
     assert_eq!(named, expected);
+
+    // Two folders whose names read the same once what is not UTF-8 is replaced: the empty one does not speak for both.
+    let odd = wt.join(std::ffi::OsStr::from_bytes(b"odd\xff/cache"));
+    std::fs::create_dir_all(&odd).unwrap();
+    std::fs::write(odd.join("mine.txt"), "x").unwrap();
+    std::fs::create_dir_all(wt.join("odd\u{fffd}/cache")).unwrap();
+    let both = ["odd\u{fffd}/cache/", "odd\u{fffd}/cache/"];
+    assert_eq!(ignored_work(&wt, &[]).unwrap(), both);
+    std::fs::remove_dir_all(odd.parent().unwrap()).unwrap();
+    std::fs::remove_dir_all(wt.join("odd\u{fffd}")).unwrap();
 
     // More empty folders than are looked at: it may hold something further on.
     for i in 0..MOST_LOOKED_AT {
