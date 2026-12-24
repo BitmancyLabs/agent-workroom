@@ -539,6 +539,53 @@ fn what_waits_behind_a_quick_check_does_not_begin_when_a_stop_ends_it() {
     assert!(!eng.check_line.busy(7));
 }
 
+/// A quick check that went past what it is held to waits for its place again. The end of the turn ends it there, whether
+/// it finds it waiting or comes just before it does.
+#[test]
+fn a_quick_check_that_waits_to_begin_again_ends_with_the_turn() {
+    use check_line::Seen;
+    let dir = testdir::TestDir::new("wr", "begin-again");
+    let eng = engine_in(&dir, "[machine]\ncommands = \"1\"\n");
+    let never = || false;
+    let long = eng.heavy_place(1, "Long", &never, &|| {});
+    assert!(long.is_some());
+    let clock = std::time::Instant::now();
+    for waits_first in [true, false] {
+        let n = eng.join_run(7, "look", true).ok().unwrap();
+        assert!(eng.check_line.room(7, n, false));
+        let whose = (7, if waits_first { "one" } else { "other" });
+        let place = eng.heavy_place_within(7, whose, ("look", 1 << 20), &never, &|| {});
+        let gone = || {
+            assert!(clock.elapsed() < Duration::from_secs(30), "it waits on");
+            matches!(eng.check_line.seen(7, n), Seen::Ended(_))
+                || eng.check_line.stop_of(7, n).load(Ordering::SeqCst)
+        };
+        let waits = || {
+            if waits_first {
+                assert!(eng.check_line.room(7, n, true));
+                assert_eq!(eng.check_line.seen(7, n), Seen::Room);
+                eng.end_runs(7);
+            } else {
+                // The turn's end looked for what waits, then it came to wait, then what goes was told to stop.
+                assert!(eng.check_line.drop_waiting(7).is_empty());
+                assert!(eng.check_line.room(7, n, true));
+                eng.check_line.stop_quick(7);
+            }
+        };
+        let mut runs = 0;
+        let came = eng.run_in_place(7, place.unwrap(), &gone, &waits, |ceiling| {
+            runs += 1;
+            ceiling.unwrap().went_past();
+        });
+        assert_eq!((came, runs), (None, 1), "{waits_first}");
+        let end = check_line::End {
+            text: String::new(),
+            state: "error",
+        };
+        eng.check_line.end(7, n, end);
+    }
+}
+
 /// An engine of its own in `dir`, with two projects, by their ids.
 fn engine_with_two_projects(dir: &std::path::Path) -> (Arc<Engine>, i64, i64) {
     let eng = engine_in(dir, "");

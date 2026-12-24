@@ -477,7 +477,7 @@ impl Engine {
             return true;
         };
         // Its place is given back at the end of the trial: a Finish that is waited for below may wait for room itself.
-        let tried = self.run_in_place(task_id, place, &gone, |ceiling| {
+        let tried = self.run_in_place(task_id, place, &gone, &|| {}, |ceiling| {
             // As they are now: it may have waited long.
             let (task, project, kept) = self.own_words_of(task_id)?;
             let files = self.own_words_to_try(&task, &project, &kept)?;

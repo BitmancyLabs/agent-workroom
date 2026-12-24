@@ -261,15 +261,24 @@ fn going(heavy: &[Heavy]) -> Vec<Goes> {
         .collect()
 }
 
+/// Whether one that needs `small` may go past one before it that needs `before`, when there is no room for that: a small
+/// one past a big one and the other way round, and of two small ones the one that needs less.
+fn passes(small: Option<u64>, before: Option<u64>) -> bool {
+    match (small, before) {
+        (Some(small), Some(before)) => small < before,
+        _ => small.is_some() != before.is_some(),
+    }
+}
+
 /// Whether the command at `at` may go now: the first that waits when there is room for it; and while there is none for
-/// the big ones before it, the first small one there is room for, and the other way round.
+/// those before it, the first there is room for that [`passes`] them.
 fn may_go(has: &Has, heavy: &[Heavy], at: usize) -> bool {
-    let (goes, small) = (going(heavy), heavy[at].small.is_some());
-    short(has, &goes, heavy[at].small).is_none()
+    let (goes, small) = (going(heavy), heavy[at].small);
+    short(has, &goes, small).is_none()
         && heavy[..at]
             .iter()
             .filter(|h| h.went.is_none())
-            .all(|h| h.small.is_some() != small && short(has, &goes, h.small).is_some())
+            .all(|h| passes(small, h.small) && short(has, &goes, h.small).is_some())
 }
 
 /// A heavy command's place on the machine, or in the line for one. Dropping it gives it back, however its command ended.
@@ -455,10 +464,12 @@ impl Lines {
         self.stop_going(task, |_| true);
     }
 
+    /// Also one that waits for its place: one that went past its ceiling ([`Engine::run_in_place`]) may have come to wait
+    /// again since those that wait were dropped.
     fn stop_going(&self, task: i64, which: impl Fn(&Run) -> bool) {
         if let Some(l) = lock(&self.lines).get(&task) {
             for r in &l.runs {
-                if which(r) && matches!(r.stage, Stage::Going { .. }) {
+                if which(r) && matches!(r.stage, Stage::Going { .. } | Stage::Room) {
                     r.stop.store(true, Ordering::SeqCst);
                 }
             }
@@ -695,14 +706,16 @@ impl Lines {
             .map(|(at, h)| {
                 let short = short(&has, &goes, h.small);
                 // A small one goes past the big ones, but not where all wait for the memory the person set.
-                let passes =
+                let goes_past =
                     h.small.is_some() && (has.floor.is_some() || short == Some(Short::Places));
                 let before = waits[..at].iter();
                 Waits {
                     task: h.task,
                     what: h.what,
                     asked: h.asked,
-                    ahead: before.filter(|b| !passes || b.small.is_some()).count(),
+                    ahead: before
+                        .filter(|b| !goes_past || !passes(h.small, b.small))
+                        .count(),
                     short,
                     must: has.must(h.small),
                     small: h.small.is_some(),
@@ -926,13 +939,14 @@ impl Engine {
 
     /// Run a command of the task in its `place`, which is given back after. A program of Workroom's own that was let in
     /// as a small one is given the ceiling it is held to. When it goes past that, what came of it is dropped and it
-    /// runs once more as a big command, with the limits any other has; nobody is told of a fault. None when `gone` says
-    /// meanwhile that it is not to be run any more.
+    /// runs once more as a big command, with the limits any other has; nobody is told of a fault. `waits` is called when
+    /// it has to wait for that. None when `gone` says meanwhile that it is not to be run any more.
     pub(super) fn run_in_place<T>(
         &self,
         task_id: i64,
         place: Place<'_>,
         gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
         mut run: impl FnMut(Option<&Ceiling>) -> T,
     ) -> Option<T> {
         let what = place.own.as_ref().map(|o| (o.whose, o.command.clone()));
@@ -941,7 +955,7 @@ impl Engine {
             return Some(came);
         };
         drop((came, place));
-        let place = self.heavy_place(task_id, whose.1, gone, &|| {})?;
+        let place = self.heavy_place(task_id, whose.1, gone, waits)?;
         let came = run(None);
         place.ran(whose, &command, true);
         Some(came)
@@ -1159,6 +1173,19 @@ mod tests {
         ];
         let big = [1, 2, 3].map(|at| may_go(&has(1, 60), &behind, at));
         assert_eq!(big, [false, true, false]);
+        // One that needs very little goes past a small one there is no room for, and behind none that there is.
+        let less = [
+            heavy(1, true, None),
+            heavy(2, false, small),
+            heavy(3, false, Some(GB / 2)),
+        ];
+        let little = |free| {
+            let mut has = has(0, 0);
+            has.free = Some(free);
+            [1, 2].map(|at| may_go(&has, &less, at))
+        };
+        assert_eq!(little(3 * GB + GB / 2), [false, true]);
+        assert_eq!(little(4 * GB), [true, false]);
         let seen = |has: Has| {
             lines
                 .waiting(&|| has)

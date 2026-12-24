@@ -264,6 +264,11 @@ impl PassedOn {
         })
     }
 
+    /// The command begins again: what it printed before is not shown with what it prints now.
+    fn again(&self) {
+        lock(&self.said).clear();
+    }
+
     /// The run is over: nothing more is told once this returns.
     fn end(mut self) {
         self.over.store(true, Ordering::SeqCst);
@@ -392,13 +397,6 @@ impl Engine {
         for d in [&kept, &lists] {
             crate::fsutil::private_dir(d).map_err(|e| no(500, e))?;
         }
-        self.emit(
-            task_id,
-            0,
-            "note",
-            json!({"text": format!("The agent runs the project's quick check on what this task has changed so far: `{command}`"),
-                "check_quick": "running", "run": n, "command": command}),
-        );
         let me = self.me.get().cloned().unwrap_or_default();
         let passed_on = PassedOn::start(move |output| {
             if let Some(engine) = me.upgrade() {
@@ -415,12 +413,38 @@ impl Engine {
             may_run: Box::new(|work| self.own_words_may_run(task_id, repo, work)),
         };
         let limit: check::Limits<'a> = limit.into();
-        let stopped = || given.stop.load(Ordering::SeqCst);
-        let mut clock = std::time::Instant::now();
-        let ran = self.run_in_place(task_id, place, &stopped, |ceiling| {
+        // The end of the turn drops it from the line while it waits, and sets its flag while it goes.
+        let dropped = || matches!(self.check_line.seen(task_id, n), check_line::Seen::Ended(_));
+        let gone = || given.stop.load(Ordering::SeqCst) || dropped();
+        // It read the work once, and will read it anew: it is back where a run is that waits for its place.
+        let waits = || {
+            if self.check_line.room(task_id, n, true) {
+                self.emit(
+                    task_id,
+                    0,
+                    "note",
+                    json!({"text": format!("The project's quick check, `{command}`, needs more memory than it was started with. It begins again once this machine has room."),
+                        "check_quick": "room", "run": n, "command": command}),
+                );
+            }
+        };
+        let (mut clock, mut times) = (std::time::Instant::now(), 0);
+        let ran = self.run_in_place(task_id, place, &gone, &waits, |ceiling| {
+            if !self.check_line.room(task_id, n, false) {
+                return None;
+            }
+            times += 1;
+            passed_on.again();
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("The agent runs the project's quick check on what this task has changed so far: `{command}`"),
+                    "check_quick": "running", "run": n, "command": command}),
+            );
             clock = std::time::Instant::now();
             let mut builds = self.kept_for_runs(task_id, project);
-            self.check_in_sandbox(
+            Some(self.check_in_sandbox(
                 (
                     &format!("a{task_id}"),
                     check::Keeps::Folder(&mut builds),
@@ -431,15 +455,23 @@ impl Engine {
                 (repo, head),
                 ("", command, &check_fix::check_needs(project), false),
                 (Some(&given), &|| self.check_line.copied(task_id, n)),
-            )
+            ))
         });
+        passed_on.end();
+        let ran = ran.flatten();
+        if ran.is_none() && dropped() {
+            // Said by the one that dropped it, to the agent and in the conversation.
+            return Ok(check_line::End {
+                text: String::new(),
+                state: "dropped",
+            });
+        }
         let mut end = ran.unwrap_or_else(|| CheckEnd {
             state: "error",
             exit_code: None,
             output: String::new(),
             why: ENDED_WITH_TURN.into(),
         });
-        passed_on.end();
         self.say_what_is_big(task_id, &mut end, (repo, work));
         let ms = clock.elapsed().as_millis() as i64;
         let output = check::tail(&redact(&end.output), check_fix::RUN_CHECK_OUTPUT);
@@ -475,9 +507,15 @@ impl Engine {
             }
             _ => String::new(),
         };
+        let anew = if times > 1 {
+            " It needed more memory than it was started with, so it began again when this machine had room: this is of \
+             your work copy as it was then."
+        } else {
+            ""
+        };
         Ok(check_line::End {
             text: format!(
-                "The project's quick check {ended}{code}, after {:.1} s. It was given {}. It is a quick look at this \
+                "The project's quick check {ended}{code}, after {:.1} s. It was given {}.{anew} It is a quick look at this \
                  task's changes and not the project's check: say what it looked at, not that the work passed.\n{printed}",
                 ms as f64 / 1000.0,
                 counted(counts),
