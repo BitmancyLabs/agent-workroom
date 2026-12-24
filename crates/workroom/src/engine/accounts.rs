@@ -15,7 +15,8 @@
 //! - A key account (`api`, or `base_url` with `key_header`) is listed with its place and header and, as `key`, with
 //!   what is told of its key (`keys::Held`): whether one is set, when, for which place, and its last four
 //!   characters. `POST /api/accounts/ID/key` with `{"key": "..."}` keeps a key and `/api/accounts/ID/key/remove`
-//!   takes it away; both write to the record that it happened, never the key. No answer of this API holds a key,
+//!   takes it away; both write to the record that it happened, never the key. The password that a local-model
+//!   account's server asks for (`wants_password`) is told, kept and taken away in the same places. No answer of this API holds a key,
 //!   the one that sets it included.
 //! - Each row has `usage`, what the account says of its own use ([`usage_of`]), asked with the rest and not stored.
 //! - Workroom signs nobody in and moves no sign-in: the command is for the person's own terminal.
@@ -119,7 +120,12 @@ impl Afresh {
 /// What a model server says of itself, kept a while.
 pub(super) fn server_usage(server: &agent::server::ModelServer, afresh: Afresh) -> Value {
     let server = server.clone();
-    let key = format!("server {} {}", server.base_url(), server.model);
+    // Another password is another question.
+    let password = server.password.as_ref().map_or(String::new(), |at| {
+        let file = keys::file_of(&at.data, keys::Owner::Login(&at.account));
+        format!("{} {}", at.account, said::stamp(file.as_deref()))
+    });
+    let key = format!("server {} {} {password}", server.base_url(), server.model);
     let person = afresh == Afresh::Everything;
     let asker = if person {
         model_server::Asker::Person
@@ -164,6 +170,12 @@ fn model_check(server: &agent::server::ModelServer) -> Option<(String, Value)> {
         return None;
     }
     let asked = model_server::server_answers(server, model_server::Asker::Person);
+    if asked["password"] == "wanted" {
+        return Some((
+            "The server asks for a password: give it one with Edit, on Accounts.".into(),
+            json!({"model": server.model, "password": "wanted"}),
+        ));
+    }
     if asked["model_listed"] != json!(false) {
         return None;
     }
@@ -211,6 +223,7 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
         "model": text.model,
         "api": text.api,
         "key_header": text.key_header,
+        "wants_password": a.server.as_ref().is_some_and(|s| s.password.is_some()),
         "context_tokens": a.server.as_ref().and_then(|s| s.context_tokens).map(|n| n.get()),
         "args": text.args,
         "egress": text.egress,
@@ -393,6 +406,8 @@ impl Engine {
                             "api": row.server.as_ref().and_then(|s| s.key.as_ref()).and_then(|k| k.api),
                             "api_name": row.server.as_ref().and_then(|s| s.api()).map(|a| a.short),
                             "key_header": row.server.as_ref().and_then(|s| s.key.as_ref()).map(|k| k.header.clone()),
+                            // Its own model server asks for a password; whether there is one is told in `key`.
+                            "wants_password": row.server.as_ref().is_some_and(|s| s.password.is_some()),
                             // How many tokens the model takes, when a local-model account says so.
                             "context_tokens": row.server.as_ref().and_then(|s| s.context_tokens).map(|n| n.get()),
                             // An open ACP agent's account: the words that start its program and its network list.
@@ -504,8 +519,8 @@ impl Engine {
         Ok((account, s.account_text(id).unwrap_or_default()))
     }
 
-    /// A new account: `{"id", "kind", "label", "login_dir", "program"}`, with `base_url`, `model` and
-    /// `context_tokens` for a local-model account. Without an id it is named after its label, with a number where
+    /// A new account: `{"id", "kind", "label", "login_dir", "program"}`, with `base_url`, `model`,
+    /// `context_tokens` and `wants_password` for a local-model account (the password itself goes to `/key`). Without an id it is named after its label, with a number where
     /// that id is taken.
     pub fn add_account(self: &Arc<Self>, body: &Value, open: Option<&str>) -> R<Value> {
         let text = text_of(body, None);
@@ -579,6 +594,11 @@ impl Engine {
             Some(server) if server.key.is_some() => said.push(format!(
                 "It has no sign-in: its tasks reach {} and no other place, with a key that Workroom adds outside \
                  the sandbox. Give it the key in a terminal on this machine: workroom config account {id} key",
+                server.base_url()
+            )),
+            Some(server) if server.password.is_some() => said.push(format!(
+                "It has no sign-in: its tasks reach {} and no other place, with a password that Workroom adds outside \
+                 the sandbox.",
                 server.base_url()
             )),
             Some(server) => said.push(format!(
@@ -727,9 +747,13 @@ impl Engine {
             || was.api != text.api
             || was.key_header != text.key_header
             || was.context_tokens != text.context_tokens
+            || was.wants_password != text.wants_password
         {
             said.push("Its tasks reach the server and ask for the model it names now, from their next turn.".into());
-            if was.base_url != text.base_url || was.model != text.model {
+            if was.base_url != text.base_url
+                || was.model != text.model
+                || was.wants_password != text.wants_password
+            {
                 checked = account.server.as_ref().and_then(model_check);
             }
         }
@@ -740,10 +764,37 @@ impl Engine {
             if keys::status(&self.home, keys::Owner::Login(id))
                 .is_ok_and(|held| held.is_some_and(|h| h.bound != bound))
             {
-                said.push(format!(
-                    "Its key was set for another place or header and is not used for {}: set the key again.",
-                    bound.words()
-                ));
+                said.push(if bound.password {
+                    format!(
+                        "Its password was set for another server and is not used for {}: set the password again.",
+                        bound.words()
+                    )
+                } else {
+                    format!(
+                        "Its key was set for another place or header and is not used for {}: set the key again.",
+                        bound.words()
+                    )
+                });
+            }
+        }
+        // A password goes with the wish for one: left behind, it would be used again unseen when the server is said to
+        // ask for one once more.
+        if !was.wants_password.is_empty() && text.wants_password.is_empty() {
+            match keys::remove(&self.home, keys::Owner::Login(id)) {
+                Ok(true) => {
+                    self.happened(
+                        "person",
+                        "account.key.remove",
+                        keys_cli::SUBJECT,
+                        json!({"account": id, "via": "page", "with": "wants_password"}),
+                    );
+                    said.push("Its password is removed from this machine.".into());
+                }
+                Ok(false) => {}
+                Err(_) => said.push(
+                    "Its password file could not be removed: remove it by hand from the keys folder of the data folder."
+                        .into(),
+                ),
             }
         }
         if was.login_dir != text.login_dir || was.kind != text.kind {
@@ -890,12 +941,17 @@ impl Engine {
         let detail = json!({
             "id": id, "kind": was.kind, "label": was.label, "login_dir": was.login_dir, "program": was.program,
             "base_url": was.base_url, "model": was.model, "api": was.api, "key_header": was.key_header,
-            "context_tokens": was.context_tokens,
+            "context_tokens": was.context_tokens, "wants_password": !was.wants_password.is_empty(),
         });
         let file =
             self.save_accounts(&before, &after, "settings.account.remove", detail, Some(id))?;
         let stopped = self.stop_working(&users);
         // A key goes with its account: one left behind would be given to an account of the same name made later.
+        let word = if was.wants_password.is_empty() {
+            "key"
+        } else {
+            "password"
+        };
         let key_said = match keys::remove(&self.home, keys::Owner::Login(id)) {
             Ok(true) => {
                 self.happened(
@@ -904,10 +960,12 @@ impl Engine {
                     keys_cli::SUBJECT,
                     json!({"account": id, "via": "page", "with": "the account"}),
                 );
-                " Its key is removed from this machine."
+                format!(" Its {word} is removed from this machine.")
             }
-            Ok(false) => "",
-            Err(_) => " Its key file could not be removed: remove it by hand from the keys folder of the data folder.",
+            Ok(false) => String::new(),
+            Err(_) => format!(
+                " Its {word} file could not be removed: remove it by hand from the keys folder of the data folder."
+            ),
         };
         let stopped_said = if stopped.is_empty() {
             String::new()
@@ -1015,6 +1073,12 @@ fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
         model: pick("model", was.map(|w| &w.model)),
         api: pick("api", was.map(|w| &w.api)),
         key_header: pick("key_header", was.map(|w| &w.key_header)),
+        // Yes or no; "true" and "" as the file has it are read too.
+        wants_password: match body.get("wants_password").and_then(Value::as_bool) {
+            Some(true) => "true".into(),
+            Some(false) => String::new(),
+            None => pick("wants_password", was.map(|w| &w.wants_password)),
+        },
         // A number, or its digits in quotes.
         context_tokens: match body.get("context_tokens").filter(|v| v.is_number()) {
             Some(n) => n.to_string(),

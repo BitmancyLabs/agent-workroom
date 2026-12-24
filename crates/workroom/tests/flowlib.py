@@ -477,7 +477,8 @@ class ModelServer:
     llama.cpp's server does: `GET /v1/models` and `POST /v1/messages`. It calls no model, and keeps what it was asked.
     `GET /props` says whether its model reads pictures, as llama.cpp's does, once `vision` is set (True or False), and
     how many requests it answers at once and the room each gets, once `slots` is set (`total_slots` and
-    `default_generation_settings.n_ctx`, `room`); those asks are kept apart, in `props_asked`."""
+    `default_generation_settings.n_ctx`, `room`); those asks are kept apart, in `props_asked`. Once `password` is set, it
+    answers 401 to every request without `Authorization: Bearer PASSWORD`, and what it serves is in `served`."""
     def __init__(self):
         import http.server
         asked = self.asked = []
@@ -485,6 +486,8 @@ class ModelServer:
         me = self
         self.vision = None
         self.slots, self.room = None, 131072
+        self.password = None
+        served = self.served = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -492,6 +495,14 @@ class ModelServer:
             def answer(self):
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
                 sent = json.loads(body) if body else {}
+                if me.password is not None and self.headers.get("authorization") != f"Bearer {me.password}":
+                    asked.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "model": sent.get("model")})
+                    data = b'{"error": "Unauthorized"}'
+                    self.send_response(401)
+                    self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data)))
+                    self.end_headers(); self.wfile.write(data)
+                    return
+                served.append(f"{self.command} {self.path}")
                 if self.command == "GET" and self.path.split("?")[0] == "/props":
                     props.append(self.path)
                     out = None

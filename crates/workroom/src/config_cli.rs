@@ -9,6 +9,7 @@ use crate::settings::{
     accounts_of, check_all, env_of_key, home_folder, kept_places, mcp_of, setting, Setting,
     Settings, Source, ACCOUNTS, ACCOUNT_KEYS, CONTEXT_TOKENS, HOOK_KEYS, NOT_IN_THE_FILE,
     PROJECT_INTAKE, PROJECT_KEYS, PROJECT_ORG, PROJECT_WORKFLOW, PROJECT_WORKSPACE, SETTINGS,
+    WANTS_PASSWORD,
 };
 
 fn usage() -> ExitCode {
@@ -673,7 +674,7 @@ fn change(settings: &mut Settings, key: &str, new: Option<&str>) -> ExitCode {
 fn account_key_refused(id: &str, key: &str) -> Option<String> {
     if NOT_IN_THE_FILE.contains(&key.to_ascii_lowercase().as_str()) {
         return Some(format!(
-            "{key} in [{ACCOUNTS}.{id}]: a key is never written in the settings file. Give it to \
+            "{key} in [{ACCOUNTS}.{id}]: a key or a password is never written in the settings file. Give it to \
              `workroom config account {id} key`, which keeps it outside every sandbox"
         ));
     }
@@ -767,6 +768,8 @@ fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&s
         "model" => text.model = v,
         "api" => text.api = v,
         "key_header" => text.key_header = v,
+        WANTS_PASSWORD if v == "false" => text.wants_password = String::new(),
+        WANTS_PASSWORD => text.wants_password = v,
         CONTEXT_TOKENS => text.context_tokens = v,
         _ => {
             eprintln!("workroom config: {key} cannot be changed here");

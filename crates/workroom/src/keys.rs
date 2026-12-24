@@ -16,6 +16,8 @@
 //!   characters when it is long enough that they give nothing away ([`LAST_SHOWN_FROM`]).
 //! - A tool the person signed in to has no key here: what a sign-in gives is kept beside the keys, by the same rules
 //!   (`signins.rs`).
+//! - A password that a model server of the person's own asks for ([`Bound::password`]) is kept and given out by the same
+//!   rules, and may be short: the person chose it, or the server's settings did.
 //! - What this is not: a keyring. The file is plain text on this machine's disk, as a program's own sign-in file
 //!   is; whoever can read this user's files can read it. The system's keyring is for later.
 
@@ -80,17 +82,29 @@ pub struct Bound {
     pub url: String,
     /// The header's name, in lower case.
     pub header: String,
+    /// It is the password of a model server of the person's own, not a key.
+    pub password: bool,
 }
 
 impl Bound {
-    /// The binding of a key account's server. None for a server that wants no key.
+    /// The binding of an account's key or password. None for a server that wants neither.
     pub fn of(server: &agent::server::ModelServer) -> Option<Bound> {
-        server.key.as_ref().map(|key| Bound {
+        server.secret_header().map(|header| Bound {
             host: server.host.clone(),
             port: server.port,
             url: String::new(),
-            header: key.header.clone(),
+            header: header.to_string(),
+            password: server.key.is_none(),
         })
+    }
+
+    /// What it is called: a key or a password.
+    pub fn word(&self) -> &'static str {
+        if self.password {
+            "password"
+        } else {
+            "key"
+        }
     }
 
     /// The binding of a service's key. None for one that wants no key, and for a program.
@@ -106,13 +120,26 @@ impl Bound {
                 port: *port,
                 url: url.clone(),
                 header: key.header.header.clone(),
+                password: false,
             }),
             _ => None,
         }
     }
 
+    /// Can this be the key or the password that goes there? A password may be of one character: the server's settings
+    /// chose it, and Workroom only passes it on.
+    pub fn accepts(&self, key: &str) -> Result<(), String> {
+        if self.password {
+            one_word("password", 1, key)
+        } else {
+            acceptable(key)
+        }
+    }
+
     pub fn words(&self) -> String {
-        if self.url.is_empty() {
+        if self.password {
+            format!("{}:{}", self.host, self.port)
+        } else if self.url.is_empty() {
             format!("{}:{}, header {}", self.host, self.port, self.header)
         } else {
             format!("{}, header {}", self.url, self.header)
@@ -161,19 +188,28 @@ fn file(home: &Path, whose: Owner) -> Result<PathBuf, String> {
     Ok(folder(home, whose).join(format!("{}.json", whose.id())))
 }
 
+/// The file this one's key is in, whether it is there or not, to see whether it changed.
+pub(crate) fn file_of(home: &Path, whose: Owner) -> Option<PathBuf> {
+    file(home, whose).ok()
+}
+
 /// Can this be a key? One word of printable ASCII: it is written as a header's value, where a space or a line end
 /// would be read as something else.
 pub fn acceptable(key: &str) -> Result<(), String> {
-    if key.len() < MIN_LEN || key.len() > MAX_LEN {
+    one_word("key", MIN_LEN, key)
+}
+
+fn one_word(what: &str, least: usize, key: &str) -> Result<(), String> {
+    if key.len() < least || key.len() > MAX_LEN {
         return Err(format!(
-            "a key has {MIN_LEN} to {MAX_LEN} characters (got {})",
+            "a {what} has {least} to {MAX_LEN} characters (got {})",
             key.len()
         ));
     }
     if !key.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(
-            "a key is one word of letters, digits and signs, with no space and no line end".into(),
-        );
+        return Err(format!(
+            "a {what} is one word of letters, digits and signs, with no space and no line end"
+        ));
     }
     Ok(())
 }
@@ -301,16 +337,18 @@ fn read(home: &Path, whose: Owner) -> Result<Option<(Held, String)>, String> {
     ) else {
         return Err(unreadable());
     };
-    if v["schema_version"] != 1 || acceptable(key).is_err() {
+    let bound = Bound {
+        host: host.to_string(),
+        port,
+        url: v["url"].as_str().unwrap_or("").to_string(),
+        header: header.to_string(),
+        password: v["password"] == true,
+    };
+    if v["schema_version"] != 1 || bound.accepts(key).is_err() {
         return Err(unreadable());
     }
     let held = Held {
-        bound: Bound {
-            host: host.to_string(),
-            port,
-            url: v["url"].as_str().unwrap_or("").to_string(),
-            header: header.to_string(),
-        },
+        bound,
         set_at,
         last4: last4(key),
     };
@@ -329,16 +367,19 @@ pub fn status(home: &Path, whose: Owner) -> Result<Option<Held>, String> {
 pub fn for_place(home: &Path, whose: Owner, want: &Bound) -> Result<String, String> {
     let Some((held, key)) = read(home, whose)? else {
         return Err(format!(
-            "the {whose} has no key: set it with `{}`",
+            "the {whose} has no {}: set it with `{}`",
+            want.word(),
             whose.command()
         ));
     };
     if held.bound != *want {
         return Err(format!(
-            "the key of the {whose} was set for {}, and the {} now names {}: set the key again",
+            "the {} of the {whose} was set for {}, and the {} now names {}: set the {} again",
+            held.bound.word(),
             held.bound.words(),
             whose.word(),
-            want.words()
+            want.words(),
+            want.word()
         ));
     }
     Ok(key)
@@ -380,13 +421,16 @@ pub(crate) fn write_private(
 
 /// Keep `key` for `bound`, in place of any other. `now` is the time, in seconds since 1970.
 pub fn set(home: &Path, whose: Owner, key: &str, bound: &Bound, now: i64) -> Result<Held, String> {
-    acceptable(key)?;
+    bound.accepts(key)?;
     let mut text = json!({
         "schema_version": 1, "key": key, "host": bound.host, "port": bound.port, "header": bound.header,
         "set_at": now,
     });
     if !bound.url.is_empty() {
         text["url"] = json!(bound.url);
+    }
+    if bound.password {
+        text["password"] = json!(true);
     }
     write(home, whose, format!("{text:#}\n").as_bytes())?;
     Ok(Held {
@@ -452,6 +496,7 @@ mod tests {
             port: 443,
             url: String::new(),
             header: "x-api-key".into(),
+            password: false,
         }
     }
 
@@ -516,6 +561,44 @@ mod tests {
             );
         }
         assert_eq!(for_place(&home, WORK, &bound()).as_deref(), Ok(KEY));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// A server's password may be short, and a key that was set for the same place is not sent as one.
+    #[test]
+    fn a_password_may_be_short_and_is_no_key() {
+        let home = home("password");
+        let to_server = Bound {
+            host: "127.0.0.1".into(),
+            port: 8000,
+            url: String::new(),
+            header: "authorization".into(),
+            password: true,
+        };
+        let as_key = Bound {
+            password: false,
+            ..to_server.clone()
+        };
+        assert_eq!(
+            for_place(&home, WORK, &to_server).unwrap_err(),
+            "the account work has no password: set it with `workroom config account work key`"
+        );
+        for bad in ["", "two words", "a\r\nb", "ünicode"] {
+            assert!(set(&home, WORK, bad, &to_server, 1).is_err(), "{bad:?}");
+        }
+        assert!(set(&home, WORK, "abc", &as_key, 1).is_err());
+        let held = set(&home, WORK, "abc", &to_server, 1).unwrap();
+        assert_eq!(held.last4, "", "nothing of a short one is shown");
+        assert_eq!(status(&home, WORK), Ok(Some(held)));
+        assert_eq!(for_place(&home, WORK, &to_server).as_deref(), Ok("abc"));
+        let said = for_place(&home, WORK, &as_key).unwrap_err();
+        assert!(said.contains("the password of the account work"), "{said}");
+        set(&home, WORK, KEY, &as_key, 2).unwrap();
+        let said = for_place(&home, WORK, &to_server).unwrap_err();
+        assert!(
+            said.contains("set the password again") && !said.contains(KEY),
+            "{said}"
+        );
         std::fs::remove_dir_all(home).unwrap();
     }
 

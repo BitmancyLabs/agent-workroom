@@ -1,6 +1,7 @@
 // The form that adds or changes an account, and the one that sets its key: Accounts uses both, and setup's account
 // step uses the first. A sign-in is the person's own, in their own terminal: the form shows the command and never asks
-// for a password. A key goes to /key and is never shown back.
+// for one. An API key, and the password that a model server of the person's own asks for, go to /key and are never shown
+// back.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, KeyRound, LogIn, Server } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
@@ -18,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { useHere, type Here } from "@/lib/here";
 import { useOrgs } from "@/lib/org";
 import { useQuery } from "@tanstack/react-query";
+import { ServerPassword } from "./server-password";
 import { ContextWords, FindServers, suggestedName, TryIt, type ContextSaid, type Picked } from "./model-servers";
 
 // Who uses an account, as the page says it: those of the open organization by name, and of the others only how many.
@@ -72,12 +74,14 @@ export const KEYS = [["accounts"], ["agent-programs"]];
 type Form = {
   way: Way; id: string; label: string; kind: string; login_dir: string; program: string;
   keyMode: "provider" | "gateway"; api: string; base_url: string; key_header: string; model: string; context_tokens: string; key: string;
+  /** The password a model server asks for, as typed, and whether one that is kept stays. */
+  password: string; keepPassword: boolean;
   /** An open ACP agent's own: the words after its program, its network list and its sign-in file. */
   args: string; egress: string; login_file: string;
   /** The organizations whose projects may use it, split at commas; empty for every one. */
   orgs: string;
 };
-const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", api: "anthropic", base_url: "", key_header: "", model: "", context_tokens: "", key: "", args: "", egress: "", login_file: "", orgs: "" };
+const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", api: "anthropic", base_url: "", key_header: "", model: "", context_tokens: "", key: "", password: "", keepPassword: false, args: "", egress: "", login_file: "", orgs: "" };
 
 function formOf(a: Account): Form {
   const way = wayOf(a);
@@ -85,6 +89,7 @@ function formOf(a: Account): Form {
     ...blank, way, id: a.id, label: a.label, kind: a.kind, login_dir: a.login_dir ?? "",
     keyMode: a.api ? "provider" : "gateway", api: a.api ?? "anthropic",
     base_url: a.api ? "" : (a.base_url ?? ""), key_header: a.api ? "" : (a.key_header ?? ""),
+    keepPassword: way === "server" && !!a.wants_password,
     model: a.model ?? "", context_tokens: a.context_tokens ? String(a.context_tokens) : "",
     // An ACP agent of a program Workroom does not know has its program written: the form starts with it, so an edit
     // of its other values is not refused for a program left out.
@@ -109,6 +114,7 @@ function bodyOf(f: Form, kinds: KindFacts[], apis: ApiFacts[]): Record<string, s
     key_header: f.way === "key" && f.keyMode === "gateway" ? f.key_header.trim() : "",
     model: f.way === "signin" ? "" : f.model.trim(),
     context_tokens: f.way === "server" && f.context_tokens.trim() ? Number(f.context_tokens.trim()) : "",
+    wants_password: f.way === "server" && (f.keepPassword || f.password.trim()) ? "true" : "",
     args: open ? f.args.trim() : "",
     egress: open ? f.egress.trim() : "",
     login_file: open ? f.login_file.trim() : "",
@@ -123,8 +129,9 @@ function keyKind(f: Form, kinds: KindFacts[], apis: ApiFacts[]): string {
   return kindsFor(kinds, "key").some((k) => k.kind === f.kind) ? f.kind : kindsFor(kinds, "key")[0]?.kind ?? f.kind;
 }
 
-/** What is missing before the server is asked, in words; the server still checks the rest and says what it refuses. */
-function missingIn(f: Form, kinds: KindFacts[], apis: ApiFacts[]): Partial<Record<keyof Form, string>> {
+/** What is missing before the server is asked, in words; the server still checks the rest and says what it refuses.
+ *  `start` is the form as it opened. */
+function missingIn(f: Form, kinds: KindFacts[], apis: ApiFacts[], start: Form): Partial<Record<keyof Form, string>> {
   const out: Partial<Record<keyof Form, string>> = {};
   if (!f.label.trim() && !f.id.trim()) out.label = NAME_FIRST;
   const k = kinds.find((x) => x.kind === f.kind);
@@ -136,11 +143,19 @@ function missingIn(f: Form, kinds: KindFacts[], apis: ApiFacts[]): Partial<Recor
   if (f.way === "key" && keyKind(f, kinds, apis) === "model" && !f.model.trim()) out.model = "Give the model’s name, as the provider lists it.";
   if (f.way === "key" && f.keyMode === "gateway" && !f.key_header.trim()) out.key_header = "Say which header takes the key, such as authorization.";
   if (f.way === "server" && f.context_tokens.trim() && !/^\d+$/.test(f.context_tokens.trim())) out.context_tokens = "A whole number, such as 131072.";
+  if (f.way === "server" && /\s/.test(f.password.trim())) out.password = "A password here is one word, with no space in it.";
+  else if (f.way === "server" && f.keepPassword && !f.password.trim() && f.base_url.trim() !== start.base_url) out.password = "The kept one is for the old address alone: give it again for this one.";
   return out;
 }
 
 /** What a saved account's answer says. */
-type Saved = { said?: string; account?: { id: string; sign_in_command: string | null }; model_check?: { model: string; listed: boolean; offers: string[] } | null };
+type Saved = { said?: string; account?: { id: string; sign_in_command: string | null }; model_check?: ModelCheck | null };
+/** `password`: the server asks for one, and says nothing of its models without it. */
+type ModelCheck = { model: string; listed?: boolean; offers?: string[]; password?: "wanted" };
+type PasswordKept = { said?: string; usage?: Account["usage"] };
+/** A password that the server refused is said in the form, where it is typed again, and not as something done. */
+const unlessRefused = (r: PasswordKept) => (r.usage?.password === "refused" ? null : r.said || "Saved.");
+const checkWords = (c: ModelCheck) => (c.password === "wanted" ? "The server asks for a password, and none was given." : !c.listed ? modelNotListed(c.model, c.offers) : null);
 
 // An ACP agent of any other program, in the server's words for it, as Settings offers it.
 const acpKind = (): PickOption => {
@@ -195,7 +210,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   const currentReady = currentReadiness?.tone === "green";
   const [useIt, setUseIt] = useState(!currentReady);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
-  const missing = tried ? missingIn(f, kinds, apis) : {};
+  const missing = tried ? missingIn(f, kinds, apis, start) : {};
   // What the servers said of their context sizes, each kept for the address and model it was said of: an answer of "Try
   // it" about one model that comes after another was picked leaves the other's alone.
   const [ctxSaid, setCtxSaid] = useState<Record<string, ContextSaid>>({});
@@ -209,7 +224,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     const named = lastName.current;
     const name = suggestedName(p, (facts?.accounts ?? []).map((a) => a.label));
     lastName.current = name;
-    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", label: !s.label.trim() || s.label === named ? name : s.label }));
+    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", password: p.password, label: !s.label.trim() || s.label === named ? name : s.label }));
     keepSaid(p);
   };
   // "Try it" makes a server load the model, and some say its size only then. It fills an empty field of a new account;
@@ -264,15 +279,16 @@ export function AccountDialog({ account, programs, current, onClose }: { account
 
   const save = async () => {
     setTried(true); setRefused(null); setInUse(null);
-    if (Object.keys(missingIn(f, kinds, apis)).length) return;
+    if (Object.keys(missingIn(f, kinds, apis, start)).length) return;
+    const password = f.way === "server" ? f.password.trim() : "";
     setBusy(true);
     const body = bodyOf(f, kinds, apis);
     let r: Saved | null, error: string | null;
     if (editing) {
       const before = bodyOf(start, kinds, apis);
       const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
-      if (!Object.keys(changed).length) { setBusy(false); onClose(); return; }
-      ({ r, error } = await change(changed));
+      if (!Object.keys(changed).length && !password) { setBusy(false); onClose(); return; }
+      ({ r, error } = Object.keys(changed).length ? await change(changed) : { r: {}, error: null });
       if (!r && inUseNow.current) { setBusy(false); return; }
     } else {
       const fresh = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== ""));
@@ -286,10 +302,17 @@ export function AccountDialog({ account, programs, current, onClose }: { account
       const k = await send<{ said?: string }>(`/api/accounts/${encodeURIComponent(id)}/key`, { key: f.key.trim() }, KEYS, null);
       keyNote = k.r ? "Its key is kept outside every sandbox." : `The account is saved, but its key was not kept: ${k.error}`;
     }
-    setBusy(false);
     // The server was asked for its models: a model it does not list is said, and the account is kept as typed.
-    const check = r.model_check;
-    const modelNote = check && !check.listed ? modelNotListed(check.model, check.offers) : null;
+    let modelNote = r.model_check && !password ? checkWords(r.model_check) : null;
+    if (password) {
+      const k = await send<PasswordKept>(`/api/accounts/${encodeURIComponent(id)}/key`, { key: password }, KEYS, unlessRefused);
+      keyNote = k.r ? k.r.said ?? null : null;
+      // The server was asked again with it: what it says now is what counts.
+      if (!k.r) modelNote = `The account is saved, but its password was not kept: ${k.error}`;
+      else if (k.r.usage?.password === "refused") { modelNote = k.r.said ?? "The server didn’t accept the password."; keyNote = null; }
+      else if (k.r.usage?.ok && k.r.usage.model_listed === false) modelNote = modelNotListed(f.model.trim(), k.r.usage.models);
+    }
+    setBusy(false);
     if (editing && !modelNote) { onClose(); return; }
     setDone({ id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote, offered: offer, modelNote });
   };
@@ -446,7 +469,9 @@ export function AccountDialog({ account, programs, current, onClose }: { account
               hint: "What the server was started with (llama.cpp: --ctx-size). From 1024 to 10000000." })}
             {saidNow && <ContextWords said={saidNow} />}
           </div>
-          <TryIt kind={f.kind} base_url={f.base_url.trim()} model={f.model.trim()} onContext={triedContext} />
+          <ServerPassword value={f.password} onChange={(v) => set("password", v)} kept={f.keepPassword} had={start.keepPassword} onKeep={(v) => set("keepPassword", v)} error={missing.password} />
+          <TryIt kind={f.kind} base_url={f.base_url.trim()} model={f.model.trim()} password={f.password.trim()}
+            account={f.keepPassword && !f.password.trim() ? account?.id ?? "" : ""} onContext={triedContext} />
         </>
       )}
       <OrgsField value={f.orgs} onChange={(v) => set("orgs", v)} id={editing ? account?.id : undefined} />
@@ -484,22 +509,26 @@ export function KeyDialog({ account, onClose }: { account: Account; onClose: () 
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const k = account.key;
+  // A model server's password is set in the same way as a key, and asks the server at once whether it takes it.
+  const word = account.wants_password ? "password" : "key";
   const save = async () => {
     setTried(true); setRefused(null);
     if (!key.trim()) return;
     setBusy(true);
-    const { r, error } = await send(`/api/accounts/${encodeURIComponent(account.id)}/key`, { key: key.trim() }, KEYS);
+    const { r, error } = await send<PasswordKept>(`/api/accounts/${encodeURIComponent(account.id)}/key`, { key: key.trim() }, KEYS, unlessRefused);
     setBusy(false);
-    if (r) { setKey(""); onClose(); } else setRefused(error);
+    if (r?.usage?.password === "refused") setRefused(r.said ?? "The server didn’t accept the password.");
+    else if (r) { setKey(""); onClose(); } else setRefused(error);
   };
   return (
     <FormDialog id="key-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()}
-      title={`${k?.set ? "Replace" : "Set"} the key of ${account.label}`} submit="Keep key"
+      title={`${k?.set ? "Replace" : "Set"} the ${word} of ${account.label}`} submit={`Keep ${word}`}
       description={<>It is sent only to <span className="font-mono">{k?.host ? `${k.host}:${k.port}` : account.base_url}</span>, by Workroom, outside the sandbox. The agent never holds it, and no page shows it again.</>}>
       {k?.set && (
-        <p className="text-sm text-muted-foreground">Now: a key{k.last4 ? <> ending in <span className="font-mono">{k.last4}</span></> : null}{k.set_at ? `, set ${dateTime(k.set_at)}` : ""}{k.usable ? "." : `, not usable: ${k.why}`}</p>
+        <p className="text-sm text-muted-foreground">Now: a {word}{k.last4 ? <> ending in <span className="font-mono">{k.last4}</span></> : null}{k.set_at ? `, set ${dateTime(k.set_at)}` : ""}{k.usable ? "." : `, not usable: ${k.why}`}</p>
       )}
-      <Field label="Key" error={tried && !key.trim() ? "Paste the key." : null} hint="One word of 8 to 512 characters. Give the account a key with a spending limit, made for this use.">
+      <Field label={word === "key" ? "Key" : "Password"} error={tried && !key.trim() ? (word === "key" ? "Paste the key." : "Type the password.") : null}
+        hint={word === "key" ? "One word of 8 to 512 characters. Give the account a key with a spending limit, made for this use." : "The one the model server was started with (vLLM and llama.cpp: --api-key)."}>
         {(p) => <TextInput {...p} name="key" type="password" mono autoComplete="new-password" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />}
       </Field>
       <Refusal text={refused} />

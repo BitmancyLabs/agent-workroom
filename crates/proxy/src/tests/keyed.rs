@@ -359,11 +359,11 @@ pub(super) fn authority(dir: &Path, name: &str) -> Authority {
 }
 
 /// What a TLS stand-in tells its test: the head of each request it could read.
-type Seen = std::sync::mpsc::Receiver<String>;
+pub(super) type Seen = std::sync::mpsc::Receiver<String>;
 
 /// A stand-in for a provider over TLS. It answers each request with a stream of two events, the second only
 /// once the test says the first has arrived (`go`).
-fn tls_stand_in(
+pub(super) fn tls_stand_in(
     config: Arc<rustls::ServerConfig>,
     go: std::sync::mpsc::Receiver<()>,
 ) -> (u16, Seen) {

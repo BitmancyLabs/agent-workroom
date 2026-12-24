@@ -569,6 +569,7 @@ fn the_text_follows_the_accounts_offered_and_names_no_sign_in_that_is_not_there(
             api: None,
             header: h.into(),
         }),
+        password: None,
         context_tokens: None,
     };
     let local = entry("local", None, Some(server(None)));

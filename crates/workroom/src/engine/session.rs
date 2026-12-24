@@ -544,33 +544,57 @@ impl Engine {
                 ));
             }
         }
-        // A key account: its key is there and is for the place the account names now, and TLS can be checked,
-        // before anything is made. The key itself is not kept here: the proxy asks for it at each connection.
-        let keyed = match agent.server.as_ref().and_then(keys::Bound::of) {
+        // A key account, or one whose own server asks for a password: the key is there and is for the place the account
+        // names now, and TLS can be checked, before anything is made. The key itself is not kept here: the proxy asks
+        // for it at each connection.
+        let (keyed, password) = match agent.server.as_ref().and_then(keys::Bound::of) {
             Some(bound) => {
                 keys::for_place(&self.home, keys::Owner::Login(&agent.id), &bound)
                     .map_err(|why| no(409, why))?;
-                let more = keys::extra_roots();
-                let (tls, _) = proxy::tls_config(more.as_deref()).map_err(|why| {
-                    no(
-                        409,
-                        format!("no TLS connection can be checked, so the key is not sent: {why}"),
-                    )
-                })?;
+                let plain = agent
+                    .server
+                    .as_ref()
+                    .is_some_and(|s| s.scheme == agent::server::Scheme::Http);
+                let tls = match plain {
+                    true => None,
+                    false => {
+                        let more = keys::extra_roots();
+                        let (tls, _) = proxy::tls_config(more.as_deref()).map_err(|why| {
+                            no(
+                                409,
+                                format!(
+                                    "no TLS connection can be checked, so the {} is not sent: {why}",
+                                    bound.word()
+                                ),
+                            )
+                        })?;
+                        Some(tls)
+                    }
+                };
                 let (home, id, place) = (self.home.clone(), agent.id.clone(), bound.clone());
                 let header = agent.server.as_ref().and_then(|s| s.key.clone());
-                Some(proxy::Keyed {
-                    host: bound.host.clone(),
-                    port: bound.port,
-                    header: bound.header.clone(),
-                    value: Arc::new(move || {
-                        let key = keys::for_place(&home, keys::Owner::Login(&id), &place)?;
-                        Ok(header.as_ref().map_or(key.clone(), |h| h.value(&key)))
-                    }),
-                    tls: Some(tls),
-                })
+                let value: proxy::KeyValue = Arc::new(move || {
+                    let key = keys::for_place(&home, keys::Owner::Login(&id), &place)?;
+                    Ok(match &header {
+                        Some(header) => header.value(&key),
+                        // A password (`agent::server::PASSWORD_HEADER`).
+                        None => format!("Bearer {key}"),
+                    })
+                });
+                if bound.password {
+                    (None, Some(proxy::Password { value, tls }))
+                } else {
+                    let keyed = proxy::Keyed {
+                        host: bound.host.clone(),
+                        port: bound.port,
+                        header: bound.header.clone(),
+                        value,
+                        tls,
+                    };
+                    (Some(keyed), None)
+                }
             }
-            None => None,
+            None => (None, None),
         };
         let dir = self.home.join("sessions").join(format!("s{sid}"));
         let pending = self.row("sessions", sid)?["work_pending"]
@@ -1000,7 +1024,8 @@ impl Engine {
             }
         }
         // Model only: Workroom's own chat agent is told the server, the model and its size. It speaks plain HTTP,
-        // so it reaches only a server behind the bridge: one of plain HTTP, or one with a key the proxy adds.
+        // so it reaches only a server behind the bridge: one of plain HTTP, or one with a key or a password the
+        // proxy adds.
         if agent.kind == AgentKind::Model {
             match &agent.server {
                 Some(server) if server.bridged() => {
@@ -1013,7 +1038,7 @@ impl Engine {
                         409,
                         format!(
                             "Model only reaches a model server through Workroom's own bridge: one at an http:// \
-                             address, or one with a key. {} is an https:// address with no key",
+                             address, or one with a key or a password. {} is an https:// address with neither",
                             server.base_url()
                         ),
                     ))
@@ -1096,7 +1121,12 @@ impl Engine {
                 None => agent.server.as_ref().and_then(|s| {
                     let (host, port) = s.joined()?;
                     let model = Some(s.model.clone()).filter(|m| !m.is_empty());
-                    Some(proxy::Server { host, port, model })
+                    Some(proxy::Server {
+                        host,
+                        port,
+                        model,
+                        password,
+                    })
                 }),
             };
             let local = messages.then(|| self.workroom_local(sid));
@@ -1245,9 +1275,14 @@ impl Engine {
                 server.base_url()
             )),
             Some(server) => lines.push(format!(
-                "model: {} on your own server {}, the only place this agent reaches; no sign-in is shown to it",
+                "model: {} on your own server {}, the only place this agent reaches; no sign-in is shown to it{}",
                 server.model,
-                server.base_url()
+                server.base_url(),
+                if server.password.is_some() {
+                    ". The server's password is added by Workroom's proxy, outside the sandbox, which holds a placeholder"
+                } else {
+                    ""
+                }
             )),
             None => {}
         }
@@ -1291,10 +1326,16 @@ impl Engine {
                     // That a key is added, and in which header. Nothing of the key.
                     Some(key) => json!({"address": s.base_url(), "model": s.model, "key_header": key.header,
                         "key": "added by the proxy, outside the sandbox"}),
-                    None => match s.context_tokens {
-                        Some(tokens) => json!({"address": s.base_url(), "model": s.model, "context_tokens": tokens.get()}),
-                        None => json!({"address": s.base_url(), "model": s.model}),
-                    },
+                    None => {
+                        let mut told = json!({"address": s.base_url(), "model": s.model});
+                        if let Some(tokens) = s.context_tokens {
+                            told["context_tokens"] = json!(tokens.get());
+                        }
+                        if s.password.is_some() {
+                            told["password"] = json!("added by the proxy, outside the sandbox");
+                        }
+                        told
+                    }
                 }),
                 "sign_in": match (&agent.login_file, &sign_in) {
                     (None, _) => "none",

@@ -6,6 +6,8 @@
 //!   workroom config account ID key status     say whether one is set, when, and its last four characters
 //!   workroom config mcp ID key [remove|status]
 //!
+//! An account whose own model server asks for a password (`wants_password`) is given that password in the same way.
+//!
 //! A tool the person signed in to has that in place of a key: `status` says so, `remove` takes it away, and a key given
 //! here takes its place. Signing in is done in the page, since it takes a browser.
 //!
@@ -60,12 +62,8 @@ fn place_of(settings: &Settings, home: Option<String>, whose: Owner) -> Result<P
                 .iter()
                 .find(|a| a.id == id)
                 .ok_or_else(|| format!("there is no account {id:?} in the settings file"))?;
-            account.server.as_ref().and_then(Bound::of).ok_or_else(|| {
-                format!(
-                    "the account {id} is not a key account: it has no `api`, and no `base_url` with `key_header`, so \
-                     there is no place a key would be sent to"
-                )
-            })?
+            let bound = account.server.as_ref().and_then(Bound::of);
+            bound.ok_or_else(|| takes_none(id))?
         }
         Owner::Tool(id) => {
             let text = settings
@@ -76,6 +74,14 @@ fn place_of(settings: &Settings, home: Option<String>, whose: Owner) -> Result<P
         }
     };
     Ok(Place { data, bound, orgs })
+}
+
+/// Why an account has no key and no password to set, and what to do.
+pub fn takes_none(id: &str) -> String {
+    format!(
+        "the account {id} takes no key and no password: it has no `api`, no `base_url` with `key_header`, and no \
+         `base_url` with `wants_password`, so there is no place one would be sent to"
+    )
 }
 
 /// Why a tool has no key to set, and what to do.
@@ -150,11 +156,12 @@ pub fn remove_recorded(
 fn set(place: &Place, whose: Owner) -> Result<String, String> {
     let Place { data, bound, .. } = place;
     let key = crate::password::read_secret(&format!(
-        "Key for the {whose} ({}), not shown: ",
+        "{} for the {whose} ({}), not shown: ",
+        if bound.password { "Password" } else { "Key" },
         bound.words()
     ))?;
     let key = key.trim();
-    keys::acceptable(key)?;
+    bound.accepts(key)?;
     // A tool has one or the other.
     sign_out(place, whose)?;
     let held = set_recorded(data, whose, key, bound, "terminal", |detail| match whose {
@@ -162,8 +169,9 @@ fn set(place: &Place, whose: Owner) -> Result<String, String> {
         Owner::Tool(_) => place.append("tool.key.set", detail),
     })?;
     Ok(format!(
-        "key kept for the {whose}{}, in {} (readable by you alone). It is sent only to {}, by Workroom itself; no \
+        "{} kept for the {whose}{}, in {} (readable by you alone). It is sent only to {}, by Workroom itself; no \
          agent's sandbox holds it. A running Workroom uses it from the next {}.",
+        bound.word(),
         if held.last4.is_empty() {
             String::new()
         } else {
@@ -220,7 +228,12 @@ fn remove(place: &Place, whose: Owner) -> Result<String, String> {
         },
     )?;
     if !removed {
-        return Ok(format!("the {whose} had no key"));
+        return Ok(format!("the {whose} had no {}", bound.word()));
+    }
+    if bound.password {
+        return Ok(format!(
+            "password of the {whose} removed. A running Workroom sends it nowhere from the next connection on"
+        ));
     }
     Ok(format!(
         "key of the {whose} removed. A running Workroom sends it nowhere from the next {} on. To end the key itself, \
@@ -248,9 +261,10 @@ fn status(place: &Place, whose: Owner) -> Result<String, String> {
         }
     }
     Ok(match keys::status(data, whose)? {
-        None => format!("the {whose} has no key ({})", bound.words()),
+        None => format!("the {whose} has no {} ({})", bound.word(), bound.words()),
         Some(held) => format!(
-            "the {whose} has a key{}, set at {} (seconds since 1970) for {}{}",
+            "the {whose} has a {}{}, set at {} (seconds since 1970) for {}{}",
+            held.bound.word(),
             if held.last4.is_empty() {
                 String::new()
             } else {
@@ -262,9 +276,10 @@ fn status(place: &Place, whose: Owner) -> Result<String, String> {
                 String::new()
             } else {
                 format!(
-                    "; the {} now names {}, so the key is not used until it is set again",
+                    "; the {} now names {}, so the {} is not used until it is set again",
                     whose.word(),
-                    bound.words()
+                    bound.words(),
+                    bound.word()
                 )
             }
         ),

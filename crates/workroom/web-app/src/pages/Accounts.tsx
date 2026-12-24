@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Download, ExternalLink, KeyRound, LogIn, Pencil, Plus, RefreshCw, RotateCw, ShieldCheck, ShieldOff, Terminal, Trash2 } from "lucide-react";
+import { Download, ExternalLink, KeyRound, Lock, LogIn, Pencil, Plus, RefreshCw, RotateCw, ShieldCheck, ShieldOff, Terminal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
@@ -213,6 +213,7 @@ function AccountRow({ a, users, scope, shared, onEdit, onRemove, onKey, onRemove
     // A program is updated once for every account of it: from its own login's row.
     ...(a.default && a.can_update ? [{ label: `Update ${a.kind_name}`, icon: RefreshCw, run: () => onRun("update"), id: `account-update-${a.id}` }] : []),
     ...(!a.default ? [{ label: "Edit", icon: Pencil, run: onEdit, id: `account-edit-${a.id}` }] : []),
+    ...(a.wants_password ? [{ label: a.key?.set ? "Replace password" : "Set password", icon: Lock, run: onKey, id: `account-key-${a.id}` }] : []),
     ...(way === "key" ? [{ label: a.key?.set ? "Replace key" : "Set key", icon: ShieldCheck, run: onKey, id: `account-key-${a.id}` }] : []),
     ...(way === "key" && a.key?.set ? [{ label: "Remove key", icon: ShieldOff, run: onRemoveKey, danger: true, id: `account-key-remove-${a.id}` }] : []),
     ...(!a.default ? [{ label: "Remove", icon: Trash2, run: onRemove, danger: true, id: `account-remove-${a.id}` }] : []),

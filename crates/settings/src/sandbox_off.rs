@@ -85,7 +85,8 @@ pub enum Held {
     Organization,
     /// It began by itself, and only work that a person started may run with no sandbox.
     Unattended,
-    /// Its account has an API key, which is kept from the agent only by the sandbox. Said by whoever starts an agent.
+    /// Its account has an API key, or a model server's password, which is kept from the agent only by the sandbox. Said
+    /// by whoever starts an agent.
     Key,
 }
 
@@ -103,8 +104,8 @@ impl Held {
                  without one (sandbox.off = attended)"
             }
             Held::Key => {
-                "the project asks for no sandbox, but this account uses an API key, and only the sandbox keeps the key \
-                 from the agent"
+                "the project asks for no sandbox, but this account uses an API key or a password, and only the sandbox \
+                 keeps it from the agent"
             }
         }
     }

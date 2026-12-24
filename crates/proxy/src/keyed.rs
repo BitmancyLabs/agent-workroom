@@ -90,7 +90,7 @@ pub(super) enum Body {
 
 /// Headers of the fenced program's that never pass to a place with a key, besides the key's own header: each
 /// could carry a credential, or would take the connection out of this proxy's reading.
-const NEVER_PASSED: [&str; 5] = [
+pub(super) const NEVER_PASSED: [&str; 5] = [
     "host",
     "authorization",
     "x-api-key",
@@ -99,7 +99,7 @@ const NEVER_PASSED: [&str; 5] = [
 ];
 
 /// Can this be written as a header's value? Printable ASCII and spaces only: nothing that ends a line.
-fn header_value_ok(value: &str) -> bool {
+pub(super) fn header_value_ok(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 4096
         && value.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
@@ -244,19 +244,20 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
     Ok((out, read.body))
 }
 
-/// The far side of a connection to a place with a key: TLS, or for this crate's tests a plain connection.
+/// The far side of a connection to a place with a key, or to a model server with a password: TLS, or a plain
+/// connection, for a model server on this computer and for this crate's tests.
 ///
 /// One thread writes requests and another reads answers. The TLS state is shared behind a lock that is held only to
 /// move bytes in and out of it, never while the socket is read or written: a place that answers early and stops
 /// reading a long request blocks the thread that writes, and its answer still reaches the program.
 #[derive(Clone)]
-enum Far {
+pub(super) enum Far {
     Plain(Arc<TcpStream>),
     Tls(Arc<TlsFar>),
 }
 
 /// The TLS side of a [`Far`].
-struct TlsFar {
+pub(super) struct TlsFar {
     /// The TLS state, and the records it made that are not yet on the socket, in the order they were made.
     tls: Mutex<(rustls::ClientConnection, Vec<u8>)>,
     /// Held by whoever writes to the socket, so records go out in the order they were made.
@@ -288,12 +289,17 @@ fn take_records(tls: &mut (rustls::ClientConnection, Vec<u8>)) -> std::io::Resul
 }
 
 impl Far {
-    /// Open TLS on a connection that is up, and check the server's certificate for the place's name.
-    fn open(tcp: TcpStream, keyed: &Keyed) -> Result<Far, String> {
-        let Some(config) = &keyed.tls else {
+    /// Open TLS on a connection that is up, and check the server's certificate for the place's name (`host`). With no
+    /// `tls` the connection stays as it is.
+    pub(super) fn open(
+        tcp: TcpStream,
+        host: &str,
+        tls: Option<&Arc<rustls::ClientConfig>>,
+    ) -> Result<Far, String> {
+        let Some(config) = tls else {
             return Ok(Far::Plain(Arc::new(tcp)));
         };
-        let name = rustls::pki_types::ServerName::try_from(keyed.host.clone())
+        let name = rustls::pki_types::ServerName::try_from(host.to_string())
             .map_err(|e| format!("{e}"))?;
         let mut tls =
             rustls::ClientConnection::new(config.clone(), name).map_err(|e| format!("{e}"))?;
@@ -312,7 +318,7 @@ impl Far {
         })))
     }
 
-    fn write_all(&self, mut data: &[u8]) -> std::io::Result<()> {
+    pub(super) fn write_all(&self, mut data: &[u8]) -> std::io::Result<()> {
         match self {
             Far::Plain(tcp) => (&**tcp).write_all(data),
             Far::Tls(far) => {
@@ -332,7 +338,7 @@ impl Far {
     }
 
     /// Nothing more will be written: say so to the far side.
-    fn end_writing(&self) {
+    pub(super) fn end_writing(&self) {
         match self {
             Far::Plain(tcp) => {
                 let _ = tcp.shutdown(Shutdown::Write);
@@ -351,7 +357,7 @@ impl Far {
     }
 
     /// End the connection both ways, so a thread that waits on it stops waiting.
-    fn close(&self) {
+    pub(super) fn close(&self) {
         let tcp = match self {
             Far::Plain(tcp) => &**tcp,
             Far::Tls(far) => &far.tcp,
@@ -360,7 +366,7 @@ impl Far {
     }
 
     /// Pass what the far side sends to the fenced side until one of them closes. Each read is written on at once.
-    fn pump_down(&self, mut to: &UnixStream) {
+    pub(super) fn pump_down(&self, mut to: &UnixStream) {
         let far = match self {
             Far::Plain(tcp) => return pump(&**tcp, to),
             Far::Tls(far) => far,
@@ -556,7 +562,7 @@ pub(super) fn serve_keyed(conn: UnixStream, head: &[u8], keyed: &Keyed, counts: 
         Err(why) if why.starts_with("refused") => return fail("403 Forbidden", &why),
         Err(_) => return fail("502 Bad Gateway", &format!("{place} could not be reached")),
     };
-    let far = match Far::open(tcp, keyed) {
+    let far = match Far::open(tcp, &keyed.host, keyed.tls.as_ref()) {
         Ok(far) => far,
         Err(why) => {
             return fail(

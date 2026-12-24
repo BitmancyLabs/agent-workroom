@@ -2,8 +2,8 @@
 //! anything is saved. An agent does its work through tools, so a model that cannot call one can do no task, and the
 //! person learns it here and not from a task that fails.
 //!
-//! - The question goes out from this machine, outside any sandbox, only when the person presses, with the placeholder
-//!   for a token: over the API that the chosen agent program speaks, Anthropic's Messages API for Claude Code and the
+//! - The question goes out from this machine, outside any sandbox, only when the person presses, with the password they
+//!   typed or a placeholder: over the API that the chosen agent program speaks, Anthropic's Messages API for Claude Code and the
 //!   OpenAI chat API for the others.
 //! - The tool does nothing: whether the model asks for it is all that is looked at, and nothing is carried out.
 //! - What the server says is told in plain words ([`judge`]), with a short piece of its own where it refused.
@@ -74,7 +74,8 @@ fn verdict(result: &'static str, works: Option<bool>, said: impl Into<String>) -
 
 impl Engine {
     /// `POST /api/model-servers/try` with `{"kind", "base_url", "model"}`, the form's values as they are: nothing is
-    /// saved, and no account is needed. `gone`: whether the one who asked still waits.
+    /// saved, and no account is needed. `password` is one typed there, `account` an account whose kept password is asked
+    /// with. `gone`: whether the one who asked still waits.
     pub fn try_model_server(&self, body: &Value, gone: &dyn Fn() -> bool) -> R<Value> {
         let text = |key: &str| body[key].as_str().unwrap_or("").trim().to_string();
         let kind = AgentKind::ALL
@@ -83,18 +84,8 @@ impl Engine {
             .filter(|k| k.takes("server"))
             .ok_or_else(|| bad_input("say which agent program is to run on the server (kind)"))?;
         let server = ModelServer::parse(&text("base_url"), &text("model")).map_err(bad_input)?;
-        if server.scheme == Scheme::Https {
-            return Err(bad_input(
-                "a server with an https:// address can't be tried from here: Workroom asks only http:// servers \
-                 itself. You can save the account and give it a small task",
-            ));
-        }
-        if self.is_this_page(&server.host, server.port) {
-            return Err(bad_input(format!(
-                "{} is Workroom's own page, not a model server",
-                server.base_url()
-            )));
-        }
+        self.may_be_asked(&server)?;
+        let password = self.password_for(&server, body)?;
         let api = match kind {
             AgentKind::Claude => Api::Messages,
             _ => Api::Chat,
@@ -108,15 +99,61 @@ impl Engine {
                 ),
             ));
         };
-        Ok(try_it(&server, api, TRY_TIME, gone))
+        Ok(try_it(&server, password.as_ref(), api, TRY_TIME, gone))
+    }
+
+    /// Whether Workroom can ask the server at an address from a form itself.
+    pub(super) fn may_be_asked(&self, server: &ModelServer) -> R<()> {
+        if server.scheme == Scheme::Https {
+            return Err(bad_input(
+                "a server with an https:// address can't be tried from here: Workroom asks only http:// servers \
+                 itself. You can save the account and give it a small task",
+            ));
+        }
+        if self.is_this_page(&server.host, server.port) {
+            return Err(bad_input(format!(
+                "{} is Workroom's own page, not a model server",
+                server.base_url()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The password a form asks a server with: the one typed there (`password`), or the one kept for `account`, which goes
+    /// only to the server it was set for.
+    pub(super) fn password_for(&self, server: &ModelServer, body: &Value) -> R<Option<Password>> {
+        let word = |key: &str| body[key].as_str().unwrap_or("").trim();
+        if let Some(typed) = Password::typed(word("password"), server).map_err(bad_input)? {
+            return Ok(Some(typed));
+        }
+        let account = word("account");
+        if account.is_empty() {
+            return Ok(None);
+        }
+        let at = agent::server::PasswordAt {
+            data: self.home.clone(),
+            account: account.to_string(),
+        };
+        let asked = server.clone().with_password(at).map_err(bad_input)?;
+        Password::kept(&asked).map_err(bad_input)
     }
 }
 
 /// Ask the question, and then the server about itself.
-fn try_it(server: &ModelServer, api: Api, time: Duration, gone: &dyn Fn() -> bool) -> Value {
-    let found = ask(server, api, time, gone);
+fn try_it(
+    server: &ModelServer,
+    password: Option<&Password>,
+    api: Api,
+    time: Duration,
+    gone: &dyn Fn() -> bool,
+) -> Value {
+    let mut found = ask(server, password, api, time, gone);
+    // Only what is quoted of the server can hold the password.
+    if let Some((password, (ours, theirs))) = password.zip(found.said.split_once('“')) {
+        found.said = format!("{ours}“{}", password.out_of(theirs));
+    }
     let context = (found.result != LET_GO)
-        .then(|| find::look(server))
+        .then(|| find::look(server, password))
         .flatten()
         .and_then(|now| now.models.into_iter().find(|m| m.name == server.model))
         .and_then(|m| m.context);
@@ -126,10 +163,16 @@ fn try_it(server: &ModelServer, api: Api, time: Duration, gone: &dyn Fn() -> boo
 /// The word for a question that nobody waited for; nobody reads it either.
 const LET_GO: &str = "let_go";
 
-fn ask(server: &ModelServer, api: Api, time: Duration, gone: &dyn Fn() -> bool) -> Verdict {
+fn ask(
+    server: &ModelServer,
+    password: Option<&Password>,
+    api: Api,
+    time: Duration,
+    gone: &dyn Fn() -> bool,
+) -> Verdict {
     let place = server.place();
     // The connection is there at once or not at all; the time is for the model.
-    let Ok(conn) = connect(server, Instant::now() + SERVER_TIME) else {
+    let Ok(conn) = connect(server, password, Instant::now() + SERVER_TIME) else {
         return verdict(
             "no_server",
             Some(false),
@@ -152,6 +195,7 @@ fn ask(server: &ModelServer, api: Api, time: Duration, gone: &dyn Fn() -> bool) 
     let everything = |_| true;
     match ask_on(
         conn,
+        password,
         &place,
         path,
         Some(&question),
@@ -164,6 +208,11 @@ fn ask(server: &ModelServer, api: Api, time: Duration, gone: &dyn Fn() -> bool) 
         Ok(a) if a.cut && !matches!(a.status, 401 | 403) => {
             slow("The server began to answer and did not finish")
         }
+        Ok(a) if password.is_some() && matches!(a.status, 401 | 403) => verdict(
+            "password_refused",
+            Some(false),
+            "The server didn't accept the password. Check it, and try again.",
+        ),
         Ok(a) => judge(api, &server.model, a.status, json_in(&a.text).as_ref()),
         Err(NoAnswer::Slow) => slow("No answer"),
         Err(NoAnswer::LetGo) => verdict(LET_GO, None, "Nobody waited for the answer any more."),
@@ -210,7 +259,7 @@ fn judge(api: Api, model: &str, status: u16, body: Option<&Value>) -> Verdict {
         return verdict(
             "password",
             Some(false),
-            "The server asks for a password. Workroom can't give it one yet.",
+            "The server asks for a password. Give it above, and try again.",
         );
     }
     if body.is_some_and(find::says_loading) {
@@ -359,18 +408,18 @@ fn own_words(body: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{nobodys_port, serve, serve_pages};
+    use super::super::tests::{nobodys_port, serve, serve_pages, serve_to};
     use super::*;
 
     const SHORT: Duration = Duration::from_millis(600);
 
     /// Somebody waits for the answer all along.
     fn ask(server: &ModelServer, api: Api, time: Duration) -> Verdict {
-        super::ask(server, api, time, &|| false)
+        super::ask(server, None, api, time, &|| false)
     }
 
     fn try_it(server: &ModelServer, api: Api, time: Duration) -> Value {
-        super::try_it(server, api, time, &|| false)
+        super::try_it(server, None, api, time, &|| false)
     }
 
     /// A stand-in that says `start` and then nothing: the connection stays open until the other end ends it, which it
@@ -398,7 +447,7 @@ mod tests {
         let (server, ended) = begins("");
         let looks = AtomicUsize::new(0);
         let gone = || looks.fetch_add(1, Ordering::SeqCst) >= 2;
-        let v = super::try_it(&server, Api::Chat, Duration::from_secs(3600), &gone);
+        let v = super::try_it(&server, None, Api::Chat, Duration::from_secs(3600), &gone);
         assert_eq!(v["result"], json!(LET_GO), "{v}");
         ended.recv_timeout(Duration::from_secs(20)).unwrap();
     }
@@ -536,6 +585,41 @@ mod tests {
         // The stand-in has no chat API: a program that speaks it can't use this server.
         let v = try_it(&server, Api::Chat, SERVER_TIME);
         assert_eq!(v["result"], json!("no_api"), "{v}");
+    }
+
+    #[test]
+    fn a_question_goes_with_the_password_and_its_verdict_never_holds_it() {
+        const WORD: &str = "made-up-word";
+        let error = json!({"error": {"message": format!("out of memory for {WORD}")}});
+        let mut server = serve_to(WORD, vec![("/v1/chat/completions", 500, "", error)]);
+        server.model = "m".into();
+        let ask = |word: &str| {
+            let password = Password::typed(word, &server).unwrap();
+            super::try_it(&server, password.as_ref(), Api::Chat, SERVER_TIME, &|| {
+                false
+            })
+        };
+        assert_eq!(ask("")["result"], "password");
+        let wrong = ask("not-it");
+        assert_eq!(wrong["result"], "password_refused", "{wrong}");
+        assert!(!wrong.to_string().contains("not-it"), "{wrong}");
+        let v = ask(WORD);
+        assert_eq!(v["result"], "refused", "{v}");
+        assert!(
+            v["said"]
+                .as_str()
+                .unwrap()
+                .ends_with("“out of memory for …”"),
+            "{v}"
+        );
+        // In plain HTTP it goes to this computer alone.
+        for other in ["http://192.0.2.7:8000", "http://localhost.example.org:8000"] {
+            let other = ModelServer::parse(other, "m").unwrap();
+            assert!(Password::typed(WORD, &other)
+                .err()
+                .is_some_and(|why| why.contains("ssh -N -L")));
+        }
+        assert!(Password::typed("two words", &server).is_err());
     }
 
     #[test]
