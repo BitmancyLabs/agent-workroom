@@ -56,6 +56,10 @@ struct Asked<'a> {
 
 impl<'a> Asked<'a> {
     fn read(body: &'a Value) -> R<Asked<'a>> {
+        // Whoever makes a task makes one. Several attempts at it are asked for in a request of their own (`tries.rs`).
+        if !body["attempts"].is_null() {
+            return Err(attempts::only_a_person());
+        }
         let said = |key: &str| body[key].as_str().map(str::trim).filter(|s| !s.is_empty());
         Ok(Asked {
             body,
@@ -164,6 +168,11 @@ impl Engine {
     }
 
     // Checking what was asked for.
+
+    /// Whether such a task could be made now, and the workflow it would follow. No task is made.
+    pub(super) fn could_make_task(&self, body: &Value) -> R<String> {
+        Ok(self.check_new_task(&Asked::read(body)?, None)?.placed.id)
+    }
 
     /// Every check of a new task, in the order their refusals are told. Nothing is written before the last of them
     /// but the version of its workflow (`place_new_task`).

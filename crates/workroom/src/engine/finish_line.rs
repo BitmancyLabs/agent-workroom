@@ -137,6 +137,7 @@ fn reason(words: &str) -> String {
     let said = [
         "Not finished, and nothing changed: ",
         "Not finished yet, and nothing changed. ",
+        "Not finished: ",
         "Not kept yet: ",
         "Not kept: ",
         "Not merged: ",
@@ -788,6 +789,13 @@ impl Engine {
                 continue;
             }
             if task["state"] != TaskState::Idle {
+                continue;
+            }
+            // An attempt that an earlier Workroom put here leaves: the person chooses first, and nobody waits behind it.
+            if let Err(why) = self.not_an_attempt(task_id, "finished") {
+                if why.status < 500 {
+                    self.finish_leaves(&row, &reason(&why.text), "refused");
+                }
                 continue;
             }
             let wt = Path::new(text(&task, "worktree"));

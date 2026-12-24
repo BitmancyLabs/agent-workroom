@@ -4,7 +4,7 @@
 //! database's place, in one rename; the database until then is kept beside the copies. So whatever moment this is
 //! stopped at, there is a whole database under the database's name.
 //!
-//! Four things do not go back with the rest:
+//! Five things do not go back with the rest:
 //! - **What the record is checked against.** The database holds the hash of every entry of the record (`ledger_index`,
 //!   and `ledger_intent`), apart from the record's own file: an entry that was changed, added or cut shows because the two differ. The
 //!   record goes on, so these rows are taken over as they are in the database that is put aside, every one, unread and
@@ -20,6 +20,8 @@
 //!   read, a task, a project and the Workroom itself have the one the record names.
 //! - **Numbers.** A task made since the copy leaves its working copy, its branch and its entries in the record under
 //!   its number, so no number is given twice.
+//! - **A choice between attempts** at one piece of work (`db/tries.rs`): made since, it stays made, or a second attempt
+//!   could be finished beside the first. Where the present database cannot be read, the copy's own stands.
 //!
 //! And nothing goes on by itself from a state that is over: what ran or waited then is stopped, and every project is
 //! paused until the person resumes it.
@@ -572,6 +574,7 @@ fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
     for of in uid::TABLES.iter().chain([&uid::WORKROOM]) {
         uid::as_now(conn, then, of)?;
     }
+    db::tries::as_now(conn, then)?;
     cut_finishes(conn, then)
 }
 

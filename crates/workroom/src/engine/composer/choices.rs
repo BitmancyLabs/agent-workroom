@@ -7,6 +7,9 @@ impl Engine {
     /// in the conversation.
     pub fn set_config(&self, task_id: i64, body: &Value) -> R<Value> {
         let task = self.row("tasks", task_id)?;
+        if !body["model"].is_null() || !body["effort"].is_null() {
+            self.not_an_attempt(task_id, "changed")?;
+        }
         let report: Value = task["agent_report"]
             .as_str()
             .and_then(|s| serde_json::from_str(s).ok())

@@ -212,6 +212,15 @@ impl Engine {
             .ok_or_else(|| no(404, format!("there is no task {id} in the project")))
     }
 
+    /// [`Engine::lead_task`], for one whose work is read: attempts at one piece of work are not there for a coordinator
+    /// until the person has chosen.
+    pub(super) fn lead_reads(&self, project_id: i64, id: i64) -> R<Value> {
+        if self.open_attempts()?.contains(&id) {
+            return Err(no(404, format!("there is no task {id} in the project")));
+        }
+        self.lead_task(project_id, id)
+    }
+
     /// What a call of `start_task` chose, checked as things are now: `agent`, `workflow` and `goal` by their ids, each
     /// with its name (`agent_name`, ...) for the person's card, `summaries`, the tasks whose summaries go with it,
     /// `after`, those it is to start after, and `changes`, what it is expected to change.
@@ -268,7 +277,7 @@ impl Engine {
         if !args["summaries"].is_null() {
             for n in args["summaries"].as_array().ok_or_else(wrong)? {
                 let n = n.as_i64().ok_or_else(wrong)?;
-                self.lead_task(project["id"].as_i64().unwrap_or(0), n)?;
+                self.lead_reads(project["id"].as_i64().unwrap_or(0), n)?;
                 if !handed.contains(&n) {
                     handed.push(n);
                 }

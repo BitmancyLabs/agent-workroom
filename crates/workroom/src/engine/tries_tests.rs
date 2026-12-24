@@ -1,0 +1,452 @@
+//! Attempts at one piece of work, with a real engine over real folders: what is refused before the choice and after it, in
+//! which words, and what the choice does. With agents at work: `tests/flow_tries.py` and `tests/flow_tries_cut.py`.
+
+use super::*;
+use crate::engine::finish_line::tests::{place, Place};
+
+/// `n` tasks at rest, each with work of its own, as the attempts at one piece of work.
+fn attempts(p: &Place, n: i64) -> (i64, Vec<i64>) {
+    let tasks: Vec<i64> = (1..=n)
+        .map(|i| p.task("a.txt", &format!("attempt {i}\n")))
+        .collect();
+    let base = p.e.row("tasks", tasks[0]).unwrap()["base_sha"].clone();
+    let id = tried_as(p, &tasks, base.as_str().unwrap());
+    (id, tasks)
+}
+
+fn tried_as(p: &Place, tasks: &[i64], base: &str) -> i64 {
+    p.e.db(|c| {
+        let id = db::insert(
+            c,
+            "INSERT INTO tries (project_id, title, base_sha, created_ts) VALUES (?1, 't', ?2, 1)",
+            params![p.project, base],
+        )?;
+        for (place, task) in (1i64..).zip(tasks) {
+            db::exec(
+                c,
+                "INSERT INTO attempts (task_id, try_id, place) VALUES (?1, ?2, ?3)",
+                params![task, id, place],
+            )?;
+        }
+        Ok(id)
+    })
+    .unwrap()
+}
+
+/// A task that has not begun.
+fn unbegun(p: &Place) -> i64 {
+    p.e.db(|c| {
+        db::insert(
+            c,
+            "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'new', 1)",
+            params![p.project],
+        )
+    })
+    .unwrap()
+}
+
+fn refused<T>(said: R<T>, with: &str) {
+    match said {
+        Ok(_) => panic!("not refused; expected: {with}"),
+        // The words of the refusal are not printed: they can name an account.
+        Err(e) => assert!(
+            e.status == 409 && e.text.contains(with),
+            "refused with other words than: {with}"
+        ),
+    }
+}
+
+/// How often the record's writer was given this action.
+fn recorded(p: &Place, id: i64) -> i64 {
+    p.e.row("tries", id).unwrap()["recorded"].as_i64().unwrap()
+}
+
+#[test]
+fn before_the_choice_an_attempt_is_not_finished_sent_on_or_moved() {
+    let p = place("tries-gates", false);
+    let (_, t) = attempts(&p, 2);
+    let first = "one of 2 attempts at the same work. Choose the one to keep first";
+    refused(
+        p.finish(t[0]),
+        &format!("Not finished: this task is {first}"),
+    );
+    refused(p.e.update_by(t[0], "person"), "Not updated: this task");
+    refused(
+        p.e.prompt_from_person(t[0], &json!({"text": "go on"})),
+        "Not sent: this task",
+    );
+    refused(
+        p.e.set_runs_as(t[0], &json!({"runs_as": "claude"})),
+        "Not given to another agent",
+    );
+    refused(
+        p.e.set_config(t[0], &json!({"model": "other"})),
+        "Not changed",
+    );
+    let other = p.task("b.txt", "other\n");
+    refused(
+        p.e.add_link(other, &json!({"task": t[0], "as": "blocked_by"}), "person"),
+        "Not linked",
+    );
+    refused(
+        p.e.after_of_new_task(p.project, &json!([t[0]])),
+        "Not made to start after",
+    );
+    assert_eq!(p.e.fallback_from("claude", t[0]), None);
+    assert!(p.e.newest_for(t[0]).is_none() && p.e.newest_for(other).is_some());
+    assert_eq!(p.read("a.txt"), "one\n", "nothing of it went in");
+    p.finish(other).unwrap();
+}
+
+#[test]
+fn the_one_that_is_kept_is_a_task_like_any_other_and_the_others_are_gone() {
+    let p = place("tries-keep", false);
+    let (id, t) = attempts(&p, 3);
+    let view =
+        p.e.keep_attempt(p.project, id, &json!({"task": t[1]}))
+            .unwrap();
+    assert_eq!(
+        (&view["state"], &view["kept_task"]),
+        (&json!("kept"), &json!(t[1]))
+    );
+    let rows: Vec<&Value> = view["attempts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| &a["own_row"])
+        .collect();
+    assert_eq!(
+        rows,
+        [&json!(false), &json!(true), &json!(false)],
+        "which of them a list shows"
+    );
+    assert_eq!(
+        (p.state(t[0]), p.state(t[1]), p.state(t[2])),
+        ("discarded".into(), "idle".into(), "discarded".into())
+    );
+    // Even brought back by hand, another one is refused in words that say where the work goes on, and behind them by
+    // the database.
+    p.e.db(|c| {
+        db::exec(
+            c,
+            "UPDATE tasks SET state = 'idle' WHERE id = ?1",
+            params![t[0]],
+        )
+    })
+    .unwrap();
+    refused(
+        p.finish(t[0]),
+        &format!("another attempt at the same work was kept, task {}", t[1]),
+    );
+    let past = p.e.db(|c| {
+        db::exec(
+            c,
+            "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen) VALUES (?1, ?2, 1, 1, 1, 'waits', 'c')",
+            params![t[0], p.project],
+        )
+    });
+    assert!(past
+        .unwrap_err()
+        .text
+        .contains("another attempt at this work"));
+    p.finish(t[1]).unwrap();
+    p.wait("the kept one is in", || p.state(t[1]) == "merged");
+    assert_eq!(p.read("a.txt"), "attempt 2\n");
+}
+
+#[test]
+fn of_two_keeps_at_one_moment_one_wins() {
+    let p = place("tries-two-keeps", false);
+    let (id, t) = attempts(&p, 2);
+    let gate = std::sync::Barrier::new(2);
+    let said: Vec<R<Value>> = std::thread::scope(|s| {
+        let both: Vec<_> = t
+            .iter()
+            .map(|&task| {
+                let (gate, p) = (&gate, &p);
+                s.spawn(move || {
+                    gate.wait();
+                    p.e.keep_attempt(p.project, id, &json!({ "task": task }))
+                })
+            })
+            .collect();
+        both.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(said.iter().filter(|r| r.is_ok()).count(), 1);
+    let kept = p.e.row("tries", id).unwrap()["kept_task"].as_i64().unwrap();
+    let lost = if kept == t[0] { t[1] } else { t[0] };
+    assert_eq!(
+        (p.state(kept), p.state(lost)),
+        ("idle".into(), "discarded".into())
+    );
+}
+
+#[test]
+fn a_choice_is_made_once_and_only_among_its_own_attempts() {
+    let p = place("tries-once", false);
+    let (id, t) = attempts(&p, 2);
+    let other = p.task("b.txt", "x\n");
+    assert_eq!(
+        p.e.keep_attempt(p.project, id, &json!({"task": other}))
+            .unwrap_err()
+            .status,
+        404
+    );
+    assert_eq!(
+        p.e.keep_attempt(p.project + 1, id, &json!({"task": t[0]}))
+            .unwrap_err()
+            .status,
+        404
+    );
+    p.e.keep_no_attempt(p.project, id).unwrap();
+    assert_eq!(
+        (p.state(t[0]), p.state(t[1])),
+        ("discarded".into(), "discarded".into())
+    );
+    refused(
+        p.e.keep_no_attempt(p.project, id),
+        "none of these attempts was kept",
+    );
+    refused(p.e.start_try(p.project, id), "none starts again");
+    assert_eq!(recorded(&p, id), 1);
+    assert_eq!(p.state(other), "idle");
+}
+
+#[test]
+fn a_choice_that_was_only_written_is_brought_to_its_end_later() {
+    let p = place("tries-cut", false);
+    let (id, t) = attempts(&p, 2);
+    let sql = "UPDATE tries SET state = 'kept', kept_task = ?1, chosen_by = 'local' WHERE id = ?2";
+    p.e.db(|c| db::exec(c, sql, params![t[0], id])).unwrap();
+    // No turn starts in the other one meanwhile.
+    refused(
+        p.e.not_given_up(t[1]),
+        "another attempt at the same work was kept",
+    );
+    p.e.not_given_up(t[0]).unwrap();
+    p.e.settle_tries();
+    assert_eq!(
+        (p.state(t[0]), p.state(t[1]), recorded(&p, id)),
+        ("idle".into(), "discarded".into(), 1)
+    );
+}
+
+#[test]
+fn one_an_earlier_workroom_finished_is_the_one_that_was_kept() {
+    let p = place("tries-older", false);
+    let (id, t) = attempts(&p, 2);
+    let sql = "UPDATE tasks SET state = 'merged', merge_sha = 'm' WHERE id = ?1";
+    p.e.db(|c| db::exec(c, sql, params![t[1]])).unwrap();
+    p.e.settle_tries();
+    let row = p.e.row("tries", id).unwrap();
+    assert_eq!(
+        (&row["state"], &row["kept_task"], &row["chosen_by"]),
+        (&json!("kept"), &json!(t[1]), &json!(""))
+    );
+    assert_eq!(
+        (p.state(t[0]), p.state(t[1])),
+        ("discarded".into(), "merged".into())
+    );
+}
+
+#[test]
+fn with_the_last_one_discarded_the_work_is_over_and_with_one_left_it_is_not() {
+    let p = place("tries-all-gone", false);
+    let (id, t) = attempts(&p, 2);
+    p.e.discard(t[0]).unwrap();
+    p.e.settle_tries();
+    assert_eq!(p.e.row("tries", id).unwrap()["state"], "open");
+    refused(
+        p.e.keep_attempt(p.project, id, &json!({"task": t[0]})),
+        "was discarded",
+    );
+    p.e.discard(t[1]).unwrap();
+    p.e.settle_tries();
+    assert_eq!(p.e.row("tries", id).unwrap()["state"], "none");
+}
+
+#[test]
+fn a_later_attempt_starts_from_the_noted_commit_and_from_no_other() {
+    for kept in [false, true] {
+        let p = place(
+            if kept {
+                "tries-base-kept"
+            } else {
+                "tries-base"
+            },
+            kept,
+        );
+        let (a, b) = (unbegun(&p), unbegun(&p));
+        let id = tried_as(&p, &[a, b], "");
+        let base = |t: i64| {
+            p.e.row("tasks", t).unwrap()["base_sha"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        p.e.worktree_and_session(a, "person").unwrap();
+        assert_eq!(p.e.row("tries", id).unwrap()["base_sha"], json!(base(a)));
+        // The project moves on: in a plain folder by the person's own edit.
+        if kept {
+            std::fs::write(p.dir.join("project/b.txt"), "moved on\n").unwrap();
+        } else {
+            let other = p.task("b.txt", "moved on\n");
+            p.finish(other).unwrap();
+            p.wait("the other is in", || p.state(other) == "merged");
+        }
+        p.e.worktree_and_session(b, "person").unwrap();
+        assert_eq!(base(b), base(a));
+        let copy = p.dir.join(format!("home/worktrees/t{b}/b.txt"));
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), "one\n");
+        // One that is no attempt starts from the project as it is now.
+        let plain = unbegun(&p);
+        p.e.worktree_and_session(plain, "person").unwrap();
+        assert_ne!(base(plain), base(a));
+    }
+}
+
+#[test]
+fn where_the_noted_commit_is_gone_the_attempt_says_so_and_does_not_start() {
+    let p = place("tries-base-gone", false);
+    let (a, b) = (unbegun(&p), unbegun(&p));
+    tried_as(&p, &[a, b], &"d".repeat(40));
+    refused(
+        p.e.worktree_and_session(b, "person"),
+        "does not have it any more",
+    );
+    let row = p.e.row("tasks", b).unwrap();
+    assert_eq!(
+        (&row["state"], &row["worktree"]),
+        (&json!("new"), &json!(""))
+    );
+    assert!(row["note"]
+        .as_str()
+        .unwrap()
+        .contains("does not have it any more"));
+}
+
+#[test]
+fn a_request_for_one_task_cannot_ask_for_attempts() {
+    let p = place("tries-asked", false);
+    let body = json!({"project_id": p.project, "title": "t", "prompt": "p",
+        "attempts": [{"agent": "a"}, {"agent": "b"}]});
+    // A schedule, a hook, a workflow's action and a coordinator all make their task here.
+    for by in ["person", "schedule:x", "hook:x", "lead:1", "agent"] {
+        refused(p.e.create_task_by(&body, by, None), "only a person");
+    }
+    for tool in ["start_task", "propose_task"] {
+        refused(p.e.call_for_attempts(1, tool, &body), "only a person");
+    }
+    assert!(p
+        .e
+        .db(|c| db::rows(c, "SELECT id FROM tasks", []))
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn an_attempt_has_no_tool_that_writes_for_others_before_it_is_kept() {
+    let p = place("tries-tools", false);
+    let (id, t) = attempts(&p, 2);
+    let all = || {
+        vec![
+            json!({"name": "memory_read"}),
+            json!({"name": "memory_write"}),
+            json!({"name": "propose_task"}),
+        ]
+    };
+    assert_eq!(
+        p.e.tools_for_attempt(t[0], all()),
+        [json!({"name": "memory_read"})]
+    );
+    let said =
+        p.e.call_for_attempts(t[0], "memory_write", &json!({}))
+            .unwrap_err()
+            .text;
+    assert!(
+        !said.contains("attempt"),
+        "it is not told of the others: {said}"
+    );
+    assert!(!p.e.not_given_words(t[0]).contains("attempt"));
+    p.e.keep_attempt(p.project, id, &json!({"task": t[0]}))
+        .unwrap();
+    assert_eq!(p.e.tools_for_attempt(t[0], all()).len(), 3);
+    p.e.call_for_attempts(t[0], "memory_write", &json!({}))
+        .unwrap();
+}
+
+#[test]
+fn a_release_answers_that_it_cannot_be_used_yet() {
+    assert!(not_yet().text.contains("can't be used yet"));
+    assert_eq!(not_yet().status, 409);
+}
+
+/// A Finish as an earlier Workroom, which knows no attempts, left it: its place in the line.
+fn finished_there(p: &Place, task: i64) {
+    let head = worktree::head(&p.dir.join(format!("home/worktrees/t{task}"))).unwrap();
+    p.e.db(|c| {
+        db::exec(
+            c,
+            "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds, person_id) \
+             VALUES (?1, ?2, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line), 1, 1, 'waits', ?3, '', 0, 0, '')",
+            params![task, p.project, head],
+        )
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_attempt_that_waits_in_the_line_leaves_it_and_nobody_waits_behind_it() {
+    let p = place("tries-line", false);
+    let (_, t) = attempts(&p, 2);
+    let other = p.task("b.txt", "other\n");
+    p.held(|| {
+        finished_there(&p, t[0]);
+        finished_there(&p, other);
+    });
+    p.wait("the other is in", || p.state(other) == "merged");
+    let view = p.view(t[0]);
+    assert_eq!(view["state"], "left", "{view}");
+    assert!(
+        view.to_string().contains("Choose the one to keep first"),
+        "{view}"
+    );
+    assert_eq!(
+        (p.state(t[0]), p.read("a.txt")),
+        ("idle".into(), "one\n".into())
+    );
+}
+
+#[test]
+fn beside_one_an_earlier_workroom_finished_none_is_chosen() {
+    for none in [false, true] {
+        let p = place(
+            if none {
+                "tries-in-none"
+            } else {
+                "tries-in-keep"
+            },
+            false,
+        );
+        let (id, t) = attempts(&p, 2);
+        p.set(
+            "UPDATE tasks SET state = 'merged', merge_sha = 'm' WHERE id = ?1",
+            t[0],
+        );
+        // Asked for before the clock has looked.
+        let said = if none {
+            p.e.keep_no_attempt(p.project, id)
+        } else {
+            p.e.keep_attempt(p.project, id, &json!({"task": t[1]}))
+        };
+        refused(
+            said,
+            &format!("the choice is made already: task {} was kept", t[0]),
+        );
+        let row = p.e.row("tries", id).unwrap();
+        assert_eq!(
+            (&row["state"], &row["kept_task"]),
+            (&json!("kept"), &json!(t[0]))
+        );
+    }
+}

@@ -38,6 +38,8 @@ impl Engine {
     /// a file it wrote count as made of two versions (`versions.rs`).
     pub(super) fn keep_work(&self, live: &Arc<Live>, ctx: &TurnCtx, ended_well: bool) -> KeptWork {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
+        // The program has ended and its work is still to be brought back: a test holds the turn here.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_KEEP_HOLD"));
         if ctx.read_only {
             // A turn that only reads leaves nothing to bring back: its work copy was read-only where the agent
             // saw it. Nothing is copied out and nothing is committed, so nothing the program did, by whatever

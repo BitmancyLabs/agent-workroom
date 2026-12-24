@@ -856,6 +856,43 @@ fn a_damaged_page_elsewhere_keeps_the_anchors() {
 }
 
 #[test]
+fn a_choice_between_attempts_made_since_stays_made() {
+    let t = TestDir::new("wr-database", "attempts");
+    let home = data(&t);
+    raw(&home)
+        .execute_batch(
+            "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) \
+               SELECT value, 1, 't', 'p', 'idle', 1 FROM json_each('[11, 12, 13, 14]'); \
+             INSERT INTO tries (id, project_id, title, created_ts) VALUES (1, 1, 't', 1), (2, 1, 't', 1), (3, 1, 't', 1), (4, 1, 't', 1); \
+             INSERT INTO attempts (task_id, try_id, place) VALUES (1, 1, 1), (2, 1, 2), (11, 2, 1), (12, 2, 2), (13, 3, 1), (14, 3, 2);",
+        )
+        .unwrap();
+    // Task 1 goes in with no choice made, as an earlier Workroom finishes it.
+    let copy = went_on(&home);
+    raw(&home)
+        .execute_batch("UPDATE tries SET state = 'kept', kept_task = 12, recorded = 1, chosen_by = 'me' WHERE id = 2; \
+             DELETE FROM tries WHERE id = 4; \
+             INSERT INTO tries (id, project_id, title, created_ts, state, kept_task) VALUES (4, 1, 'other work', 2, 'kept', 77)")
+        .unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(
+        all(
+            &home,
+            "SELECT state, kept_task, recorded FROM tries ORDER BY id"
+        ),
+        [
+            json!({"state": "kept", "kept_task": 1, "recorded": 0}),
+            json!({"state": "kept", "kept_task": 12, "recorded": 1}),
+            json!({"state": "open", "kept_task": 0, "recorded": 0}),
+            // Its number is another work's by now.
+            json!({"state": "open", "kept_task": 0, "recorded": 0}),
+        ]
+    );
+    let second = "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen) VALUES (11, 1, 9, 1, 1, 'waits', 'c')";
+    assert!(raw(&home).execute_batch(second).is_err());
+}
+
+#[test]
 fn finished_work_that_waited_to_go_in_does_not_and_a_folder_is_as_it_is_now() {
     let t = TestDir::new("wr-database", "finish-line");
     let home = data(&t);

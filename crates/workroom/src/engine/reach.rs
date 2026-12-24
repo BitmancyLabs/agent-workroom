@@ -52,9 +52,13 @@ impl Engine {
             "" => None,
             _ => Some(self.placed()?),
         };
+        let apart_yet = self.open_attempts()?;
         let mut out = Vec::new();
         for t in rows {
             let id = number(&t, "id");
+            if id != me && apart_yet.contains(&id) {
+                continue;
+            }
             let elsewhere = number(&t, "project_id") != project;
             // An item of another project is reached only through the goal (the look above), and only in the same
             // organization: two organizations' goals of one name are two goals.
