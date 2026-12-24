@@ -27,7 +27,7 @@ async function walk(width, height, at) {
   await b.wait("[data-look=docs]");
   // The second time round the same service is known from before.
   const known = at === "phone" ? /Nobody has asked it yet/ : /It offers 2 tools/;
-  ok(/Workroom calls it for your agents/.test(await row()) && known.test(await row()), `${at}: an open row says who calls the service, and what is known of it`, await row());
+  ok(/Workroom calls it for them/.test(await row()) && known.test(await row()), `${at}: an open row says who calls the service, and what is known of it`, await row());
   await b.click("[data-look=docs]");
   await b.wait(OFFERED, 10000);
   let words = await row();
