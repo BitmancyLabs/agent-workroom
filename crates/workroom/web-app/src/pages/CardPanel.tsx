@@ -15,7 +15,7 @@ import { Markdown } from "../lib/Markdown";
 import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
 import { readTask } from "../lib/queries";
-import { go } from "../lib/route";
+import { useNav } from "../lib/route";
 import { ago, hm } from "../lib/time";
 import { agentName, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, lineOf, turnFailed } from "../lib/words";
 import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
@@ -108,6 +108,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
   card: PanelCard | null; state: CardState | null; agent: string; steps: Step[]; builtin: boolean; onClose: () => void;
 }) {
   const phone = useIsMobile();
+  const { go } = useNav();
   const q = useTaskLive(boardCard?.id ?? null);
   const v: any = q.data?.task?.id === boardCard?.id ? q.data : undefined; // eslint-disable-line @typescript-eslint/no-explicit-any
   // The item as its own view has it, read on its own events: the board's card can lag behind a move the workflow made

@@ -810,13 +810,14 @@ impl Engine {
             }
             lines
         } else {
+            let scope = crate::machine_checks::ptrace_guard().scope_text();
             acp_wall_lines(
                 agent.kind.name(),
                 agent.login_file.is_some(),
                 sign_in.is_some(),
                 not_taken_out.as_deref(),
                 wall::replaced_by_at(&agent.extra_ro, entry::FENCED_LOGIN_DIR),
-                ptrace_scope().as_deref(),
+                scope.as_deref(),
             )
         };
         // Hermes Agent: its managed settings, which win over any it writes for itself, from a folder of Workroom's that
@@ -1355,6 +1356,7 @@ impl Engine {
             fence: Mutex::new(fence),
             open,
             ended_for: Mutex::new(None),
+            ended_early: Mutex::new(None),
             egress,
             started: super::launchers::Started::of(&agent),
             turn: Mutex::new(None),
@@ -1636,12 +1638,6 @@ fn acp_wall_lines(
         )),
     }
     lines
-}
-
-/// The kernel's rule on one program reading another's memory: `0` lets any program of the same user do it, `1` only
-/// a program's own parents and their parents. Commands an agent runs are below the agent program, not above it.
-fn ptrace_scope() -> Option<String> {
-    std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").ok()
 }
 
 /// A `NO_PROXY` list with Workroom's own address in it (`proxy::LOCAL_AUTHORITY`, the bridge's second port), so the

@@ -52,6 +52,7 @@ use crate::workflows::{
 
 mod agents;
 mod beside;
+pub(super) use beside::{check_says_it, ENDED_EARLY};
 mod blocked;
 mod children;
 mod command;
@@ -579,7 +580,7 @@ impl Engine {
         }
     }
 
-    fn flow_claim_wait(&self, task_id: i64) -> Option<Claim> {
+    pub(super) fn flow_claim_wait(&self, task_id: i64) -> Option<Claim> {
         let until = std::time::Instant::now() + CLAIM_WAIT;
         loop {
             if let Some(claim) = self.flow_try_claim(task_id) {
@@ -709,7 +710,7 @@ impl Engine {
     /// A run has ended: let the task go, and see whether the items it made have all ended meanwhile, whether a
     /// message the person wrote while it ran can go now, and then whether another agent's message that asks
     /// something can wake it: a wake is refused while the workflow acts on the item, and nothing else looks again.
-    fn flow_done(self: &Arc<Self>, claim: Claim) {
+    pub(super) fn flow_done(self: &Arc<Self>, claim: Claim) {
         let task_id = claim.task_id;
         drop(claim);
         self.let_go(task_id);
@@ -1191,8 +1192,15 @@ impl Engine {
                             ),
                         })
                 });
-                match led {
+                let waits = match &led {
                     Ok((_, r)) if r.from == "message" && beside::has_check(&at.step) => {
+                        let word = r.word.clone();
+                        !self.beside_word_settles(at, chain, &word)
+                    }
+                    _ => false,
+                };
+                match led {
+                    Ok((_, r)) if waits => {
                         self.beside_waits(at, chain, &r.word, about.as_deref());
                         Did::Rest
                     }

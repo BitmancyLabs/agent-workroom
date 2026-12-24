@@ -407,6 +407,7 @@ impl Engine {
         let Chosen { task, agent, .. } = chosen;
         let live = self.live_for(sid, task, chosen.read_only, self.began(task_id, asked.by))?;
         *lock(&live.ended_for) = None;
+        *lock(&live.ended_early) = None;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
         live.plan_approved.store(false, Ordering::SeqCst);

@@ -6,12 +6,13 @@ import { ChevronRight, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "../lib/api";
 import { PROJECT_PARTS } from "../lib/projectParts";
-import { go, place } from "../lib/route";
+import { place, useNav } from "../lib/route";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
 import { ProjectPackages } from "../views/settings/ProjectPackages";
 import { WhereFrom } from "../views/Levels";
 
 export function ProjectSettingsTab({ p }: { p: any }) {
+  const { go } = useNav();
   const q = useQuery({ queryKey: ["project-settings", p.id], queryFn: () => api("GET", `/api/projects/${p.id}/settings`) });
   // Python packages is a part only for a project that lists some, as its window shows it only then.
   const pk = useQuery({ queryKey: ["project-packages", p.id], queryFn: () => api("GET", `/api/projects/${p.id}/packages`) });

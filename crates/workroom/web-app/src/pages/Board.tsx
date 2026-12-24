@@ -13,7 +13,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
-import { go, place, replace, useRoute } from "../lib/route";
+import { place, useNav, useRoute } from "../lib/route";
 import { useOrgAgents } from "../lib/queries";
 import { ago, useNow } from "../lib/time";
 import { isResting, restWhy } from "../lib/words";
@@ -58,6 +58,7 @@ export default function BoardPage() {
   // workflow with that card beside it, so a reload or a kept link comes back to it. Without them: the project of the open
   // organization this browser chose last, else its first, on its own workflow.
   const route = useRoute();
+  const { go, replace } = useNav();
   const pid = Number(route.query.project) || stored();
   const project = projects.find((p) => p.id === pid) ?? projects[0];
   const wf = route.query.workflow ?? "";
@@ -81,7 +82,7 @@ export default function BoardPage() {
     <Page
       title="Board"
       purpose="Every work item in the open project, in the steps of its workflow. Drag a card to move it; open one to see it and write to its agent beside the board."
-      actions={project ? <Button className="wb-press wb-glow h-10 rounded-full px-4 md:ml-auto" onClick={() => newTask(project.id)}><Plus />New task</Button> : undefined}
+      actions={project ? <Button className="wb-press wb-glow h-10 rounded-full px-4" onClick={() => newTask(project.id)}><Plus />New task</Button> : undefined}
     >
       {!here ? <BoardSkeleton />
         : !project ? (
@@ -244,7 +245,7 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
               : board.workflow.default ? <Button className="rounded-full" onClick={() => newTask(projectId)}><Plus />New task</Button> : undefined} />
         </div>
       )}
-      <div id="board-lanes" className={cn("-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-4 md:snap-none", total > 0 && "min-h-[50dvh]")} aria-label={`Board of ${board.workflow.name}`}>
+      <div id="board-lanes" className={cn("-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-4 @min-[40rem]/main:snap-none", total > 0 && "min-h-[50dvh]")} aria-label={`Board of ${board.workflow.name}`}>
         {lanes.map((lane) => {
           const folded = lane.tasks.length === 0 && !open[lane.id] && hover !== lane.id && drag?.over !== lane.id;
           const target = drag && drag.over === lane.id && drag.from !== lane.id;

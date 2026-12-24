@@ -10,7 +10,7 @@ import { Segmented } from "@/components/app/form";
 import { Pill } from "@/components/app/pill";
 import { dollars, NOT_KNOWN } from "@/lib/figures";
 import { cn } from "@/lib/utils";
-import { openTask } from "../lib/openTask";
+import { useOpenTask } from "../lib/openTask";
 import { ago, dateTime } from "../lib/time";
 import {
   changeWords, count, reasons, shortLine, useTrackRecord, useTrackRecords, type Numbers, type Short, type TaskRow, type TrackRecord, type Who,
@@ -133,6 +133,7 @@ function Changes({ changes, kindName }: { changes: NonNullable<TrackRecord["chan
 
 const TONES = { finished: "green", dropped: "muted", open: "primary" } as const;
 function Tasks({ rows, total }: { rows: TaskRow[]; total: number }) {
+  const openTask = useOpenTask();
   const [all, setAll] = useState(false);
   return (
     <Part name="tasks" title="The tasks behind these numbers">

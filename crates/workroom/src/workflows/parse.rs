@@ -426,7 +426,8 @@ impl Reader {
             }
             "show" => step.show = self.words(v, "show", &SHOWS),
             "beside" => step.beside = self.words(v, "beside", &BESIDE),
-            "independent_of" => step.independent_of = self.independent_of(v),
+            "stop_rest_on" => step.stop_rest_on = self.names(v, "stop_rest_on", "word"),
+            "independent_of" => step.independent_of = self.names(v, "independent_of", "step"),
             "max_items" => {
                 step.max_items = self
                     .whole(v, "max_items", 1, MAX_ITEMS_LIMIT)
@@ -552,26 +553,27 @@ impl Reader {
         words
     }
 
-    /// The steps of `independent_of`, each once.
-    fn independent_of(&mut self, item: &Item) -> Vec<String> {
-        let mut steps = Vec::new();
-        let words = self.list(item, "independent_of").unwrap_or_default();
+    /// The steps or words that the key `what` names, each once. Whether there are such is looked at once the whole file
+    /// is read.
+    fn names(&mut self, item: &Item, what: &str, kind: &str) -> Vec<String> {
+        let mut names = Vec::new();
+        let words = self.list(item, what).unwrap_or_default();
         if words.len() > MAX_LIST {
             self.no(
                 item.line,
-                format!("independent_of names at most {MAX_LIST} steps"),
+                format!("{what} names at most {MAX_LIST} {kind}s"),
             );
         }
         for w in words {
-            match self.word(w, "a step of independent_of") {
-                Some(t) if steps.contains(&t) => {
-                    self.no(w.line, format!("independent_of names {t:?} twice"))
+            match self.word(w, &format!("a {kind} of {what}")) {
+                Some(t) if names.contains(&t) => {
+                    self.no(w.line, format!("{what} names {t:?} twice"))
                 }
-                Some(t) => steps.push(t),
+                Some(t) => names.push(t),
                 None => {}
             }
         }
-        steps
+        names
     }
 
     /// The triggers of `on`, each with its actions.
@@ -862,6 +864,7 @@ fn check_named_steps(w: &Workflow, start_line: usize, wrong: &mut Vec<Said>) {
     check_item_limits(w, wrong);
     check_independent_of_others(w, wrong);
     check_beside(w, wrong);
+    check_stop_rest_on(w, wrong);
 }
 
 /// Is a named step there? No name is none to look for: it was not given, or was refused when it was read.
@@ -956,6 +959,26 @@ fn check_independent_of_others(w: &Workflow, wrong: &mut Vec<Said>) {
             s,
             "independent_of names the step itself: name the steps whose agent may not take a turn here",
         ));
+    }
+}
+
+/// The words that settle a step at once are words it goes on by, where two things run at the same time.
+fn check_stop_rest_on(w: &Workflow, wrong: &mut Vec<Said>) {
+    for s in w.steps.iter().filter(|s| !s.stop_rest_on.is_empty()) {
+        if s.beside.is_empty() {
+            wrong.push(of_step(
+                s,
+                "stop_rest_on needs beside: [run_check]: nothing else runs in this step that could be stopped",
+            ));
+        }
+        for word in &s.stop_rest_on {
+            if !s.outcomes.iter().any(|(w, _)| w == word) {
+                wrong.push(of_step(
+                    s,
+                    format!("stop_rest_on names {word:?}, which is no outcome of the step"),
+                ));
+            }
+        }
     }
 }
 

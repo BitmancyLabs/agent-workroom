@@ -15,7 +15,7 @@ import { isArchived } from "./archive";
 import { isChatProject, placeName } from "./chats";
 import { chooseOrg, setOrg, useOrg, useOrgs, type Org, type Orgs } from "./org";
 import { queryClient } from "./query";
-import { getRoute, go, useRoute, type Route, type View } from "./route";
+import { dropBeside, getRoute, go, useRoute, type Beside, type Route, type View } from "./route";
 import { roomsNow, useRooms, type RoomRow } from "./rooms";
 import { isHeld, waitsOnYou } from "./words";
 
@@ -171,6 +171,31 @@ export function useOrgOfPlace(): boolean {
     if (org && org !== id) void setOrg(org).then((open) => { if (!open) done.current = null; });
   }, [st, route, org, id]);
   return !org || org === id;
+}
+
+/** Whether the page beside the open task may show: it belongs to the open organization, as the task does. One of another
+ *  organization (an old link, a link in the page) never opens there. False too while the organization of the task is
+ *  still being opened, so it never shows the lists of the one before. When something in it opens another organization (a
+ *  schedule's workflow, a project's settings), the task and it both give way to the Overview, as `switchOrg` has it. */
+export function useBesideFits(beside: Beside | null): boolean {
+  const st = useAppState();
+  const route = getRoute();
+  const { id, orgs } = useOrg();
+  const rooms = useRooms().data?.rooms;
+  const known = !!st && orgs.length > 0 && !!beside;
+  const task = known ? orgOfPlace(st, orgs, route, rooms) : null;
+  const its = !known ? null : orgOfPlace(st, orgs, beside.route, rooms) ?? (OF_ONE.includes(beside.route.view) ? beside.route.path[0] : null);
+  // The task whose organization was the open one, and that one: from then on another one open is the person's change.
+  const settled = useRef<{ task: number | null; id: string } | null>(null);
+  const opened = !task || task === id;
+  const was = settled.current?.task === route.task ? settled.current : null;
+  const out = known && (opened ? !!its && its !== id : !!was);
+  useLayoutEffect(() => {
+    if (known && opened) settled.current = { task: route.task, id };
+    if (!out) return;
+    if (!opened && was && was.id !== id) go("overview"); else dropBeside(true);
+  });
+  return !!beside && opened && !out;
 }
 
 // Organizations looked for once more: one that is really gone is not asked for again with every change of the state.

@@ -60,6 +60,8 @@ The person actions covered so far, and their tests:
 | Finish several at once, two of them on the same file: the agent combines them by itself, and you look at the result | `crates/workroom/tests/pages-finish-combine.mjs` |
 | Finish a task when another task changed the same Word document: choose which version to keep, and get the other one back | `crates/workroom/tests/pages-versions.mjs` |
 | Find with Ctrl K what was said in any conversation, open it at that place, and reach every page | `crates/workroom/tests/pages-find-said.mjs` |
+| Open a page or another task beside the conversation, make it wider, put it aside, bring it back, close it, reload and go Back | `crates/workroom/tests/pages-page-beside.mjs` |
+| The same by the keyboard alone, from Ctrl K, on a narrow window and on a phone | `crates/workroom/tests/pages-beside-small.mjs` |
 | Switch tasks quickly from the side column | `crates/workroom/tests/pages-task.mjs` |
 | Copy a task's work copy folder; push its branch or open a draft PR | `crates/workroom/tests/pages-task.mjs` |
 | Preview a changed Markdown, CSV or picture file in Review & finish | `crates/workroom/tests/pages-task.mjs` |

@@ -133,7 +133,6 @@ def as_root(said):
 class Workroom:
     def __init__(self, home, extra_env=None, accept=True):
         self.home, self.proc, self.url, self.accept = home, None, None, accept
-        self.answer_lost = False  # see `restart_now`
         self.printed = threading.Lock()  # see `how_it_is`
         self.program = WORKROOM  # a part that replaces the program under the running one names a copy
         self.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")}
@@ -206,18 +205,9 @@ class Workroom:
         return data
 
     def restart_now(self, body=None):
-        """Ask for a restart that waits for nothing, and give the answer. The program ends 0.3 seconds after it has
-        taken the ask, and sooner where a restart was waiting already, whether its answer has gone out or not: a busy
-        machine loses one now and then. None is given for a lost answer, once for each Workroom, and the caller must
-        see by itself that it started again."""
-        try:
-            return self.ok("POST", "/api/restart", body)
-        except (http.client.HTTPException, ConnectionError) as e:
-            if self.answer_lost:
-                raise
-            self.answer_lost = True
-            print(f"note   the answer to a restart was lost ({type(e).__name__})", flush=True)
-            return None
+        """Ask for a restart that waits for nothing, and give the answer. Workroom does not replace itself before that
+        answer is written (`api/restart.rs`), so a lost one is a fault."""
+        return self.ok("POST", "/api/restart", body)
 
     def task(self, tid):
         return self.ok("GET", f"/api/tasks/{tid}")

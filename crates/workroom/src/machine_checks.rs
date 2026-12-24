@@ -373,6 +373,145 @@ fn claude_commands(fence_bin: &Path, at: &Places, cannot: Status) -> Check {
     }
 }
 
+/// The name of the check that an agent's own memory is kept from its commands ([`memory_read_check`]).
+const MEMORY: &str = "agent-memory";
+
+/// The non-Claude agent kinds new work may run, by their names, whose program is here. The memory-read gap is theirs
+/// alone: Claude Code puts each command in a process namespace of its own, so a command of its cannot reach the agent
+/// program's memory, but another agent runs its commands beside itself.
+fn others_on_offer(
+    settings: &Settings,
+    user_home: Option<&Path>,
+    data: &Path,
+) -> Vec<&'static str> {
+    let Ok(agents) = settings::Agents::of(settings, user_home, data) else {
+        return Vec::new();
+    };
+    let mut names: Vec<&'static str> = std::iter::once(&agents.every)
+        .chain(agents.projects.values())
+        .chain(agents.choices.values())
+        .filter(|a| a.program_found())
+        .map(|a| a.kind)
+        .filter(|k| *k != agent::kinds::AgentKind::Claude)
+        .map(agent::kinds::AgentKind::name)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// How this computer's `kernel.yama.ptrace_scope` stands for one program reading the memory of another of the same
+/// user. The one reader of that setting, shared with the Sandbox tab's line in `engine::session`.
+#[derive(Clone, Copy)]
+pub(crate) enum PtraceGuard {
+    /// `0`: any program of the same user may read another's memory.
+    Open,
+    /// `1` or more: the kernel forbids it between unrelated processes.
+    Closed(u8),
+    /// No such file: this kernel has no Yama rule, so nothing restricts it and there is no sysctl to set.
+    Absent,
+    /// Present but could not be read or made sense of.
+    Unreadable,
+}
+
+/// Read `kernel.yama.ptrace_scope` once, telling the open, closed, absent and unreadable cases apart.
+pub(crate) fn ptrace_guard() -> PtraceGuard {
+    match std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope") {
+        Ok(s) => match s.trim().parse::<u8>() {
+            Ok(0) => PtraceGuard::Open,
+            Ok(n) => PtraceGuard::Closed(n),
+            Err(_) => PtraceGuard::Unreadable,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => PtraceGuard::Absent,
+        Err(_) => PtraceGuard::Unreadable,
+    }
+}
+
+impl PtraceGuard {
+    /// The scope as the Sandbox tab's line shows it: `Some("0")` or `Some("2")`, or `None` ("not known") where there is
+    /// no readable value.
+    pub(crate) fn scope_text(self) -> Option<String> {
+        match self {
+            PtraceGuard::Open => Some("0".into()),
+            PtraceGuard::Closed(n) => Some(n.to_string()),
+            PtraceGuard::Absent | PtraceGuard::Unreadable => None,
+        }
+    }
+}
+
+/// `names` as a phrase: "A", "A and B", "A, B and C".
+fn names_phrase(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    }
+}
+
+/// A warning where an agent other than Claude Code may run in a sandbox and this computer lets one program read the
+/// memory of another of the same user: such an agent's command could read the agent's sign-in out of the agent
+/// program's memory. The person is shown the one kernel setting that closes it, where the kernel has that setting.
+/// None where only Claude Code is on offer (the namespace keeps its commands off its memory) or the kernel already
+/// forbids it. Only a warning: Workroom does not change the host setting, and nothing on main closes it from inside
+/// the sandbox yet.
+pub fn memory_read_check(
+    settings: &Settings,
+    user_home: Option<&Path>,
+    data: &Path,
+) -> Option<Check> {
+    let others = others_on_offer(settings, user_home, data);
+    memory_read_decision(&others, ptrace_guard())
+        .map(|(words, fix)| check(MEMORY, Status::Warn, words, fix))
+}
+
+/// Whether to warn about the memory-read gap, and the words and fix if so: a warning only where a non-Claude agent is
+/// on offer (`others`) and the kernel does not already forbid one program reading another's memory. The three open
+/// cases are told apart so the fix fits: the setting is 0 (the sysctl below closes it), the kernel has no such setting
+/// at all (nothing to set — say so, with no sysctl line), or it could not be read. Pure, so the wording of each is
+/// tested (`tests`).
+fn memory_read_decision(others: &[&str], guard: PtraceGuard) -> Option<(String, Vec<String>)> {
+    if others.is_empty() {
+        return None;
+    }
+    let lead = match guard {
+        PtraceGuard::Closed(_) => return None,
+        PtraceGuard::Open => {
+            "This computer lets a program read the memory of another of the same user \
+             (kernel.yama.ptrace_scope is 0)."
+                .to_string()
+        }
+        PtraceGuard::Absent => {
+            "This computer's kernel has no kernel.yama.ptrace_scope setting, so nothing stops a \
+             program reading the memory of another of the same user."
+                .to_string()
+        }
+        PtraceGuard::Unreadable => {
+            "This computer may let a program read the memory of another of the same user \
+             (kernel.yama.ptrace_scope could not be read)."
+                .to_string()
+        }
+    };
+    let words = format!(
+        "{lead} In a sandbox, a command run by {} could read that agent's sign-in out of the agent program's memory; \
+         Claude Code is not affected, because it runs each command in a namespace of its own. Without a sandbox an \
+         agent already runs with your full access, so this setting is not what guards it there.",
+        names_phrase(others)
+    );
+    let fix = match guard {
+        PtraceGuard::Absent => vec![
+            "This kernel has no kernel.yama.ptrace_scope control, so there is nothing to set to close it here; a \
+             kernel with Yama (most Linux kernels have it) restricts this."
+                .into(),
+        ],
+        _ => vec![
+            "Close it for every agent that runs in a sandbox on this computer, until the next restart:".into(),
+            "  sudo sysctl kernel.yama.ptrace_scope=1".into(),
+            "To keep it across restarts, add `kernel.yama.ptrace_scope = 1` to a file in /etc/sysctl.d/.".into(),
+        ],
+    };
+    Some((words, fix))
+}
+
 /// What to do when no sandbox starts inside Claude Code's: `profile` is the AppArmor profile that held the trial, `why`
 /// what it said, and `restricted` whether Ubuntu's restriction on user namespaces is on. It goes by what stopped the
 /// trial. That the restriction is on is no sign by itself: it stays on after the fix Workroom recommends for it, a
@@ -657,6 +796,55 @@ mod tests {
     use super::*;
     use crate::checks::{blocking, render};
     use crate::test_script::script;
+
+    #[test]
+    fn a_list_of_names_reads_as_a_phrase() {
+        assert_eq!(names_phrase(&[]), "");
+        assert_eq!(names_phrase(&["Pi"]), "Pi");
+        assert_eq!(
+            names_phrase(&["GitHub Copilot CLI", "Pi"]),
+            "GitHub Copilot CLI and Pi"
+        );
+        assert_eq!(
+            names_phrase(&["Antigravity CLI", "GitHub Copilot CLI", "Pi"]),
+            "Antigravity CLI, GitHub Copilot CLI and Pi",
+        );
+    }
+
+    #[test]
+    fn the_memory_gap_warns_only_for_a_non_claude_agent_on_an_open_kernel() {
+        // No non-Claude agent: no warning, whatever the kernel.
+        assert!(memory_read_decision(&[], PtraceGuard::Open).is_none());
+        // The kernel already forbids it: no warning, even with another agent.
+        assert!(memory_read_decision(&["Pi"], PtraceGuard::Closed(1)).is_none());
+        assert!(memory_read_decision(&["Pi"], PtraceGuard::Closed(2)).is_none());
+        // Open kernel and another agent: a warning that names the agent, the setting and the fix, and scopes the
+        // claim to a sandbox (without one the agent already has full reach).
+        let (words, fix) =
+            memory_read_decision(&["GitHub Copilot CLI"], PtraceGuard::Open).unwrap();
+        assert!(words.contains("ptrace_scope is 0"), "{words}");
+        assert!(words.contains("GitHub Copilot CLI"), "{words}");
+        assert!(words.contains("Claude Code is not affected"), "{words}");
+        assert!(words.contains("In a sandbox"), "{words}");
+        assert!(words.contains("Without a sandbox"), "{words}");
+        assert!(
+            fix.iter().any(|l| l.contains("kernel.yama.ptrace_scope=1")),
+            "{fix:?}"
+        );
+        // The kernel has no such setting: still a warning, but no sysctl line to run (it would fail to stat the file).
+        let (absent, afix) = memory_read_decision(&["Pi"], PtraceGuard::Absent).unwrap();
+        assert!(
+            absent.contains("no kernel.yama.ptrace_scope setting"),
+            "{absent}"
+        );
+        assert!(
+            !afix.iter().any(|l| l.contains("sysctl")),
+            "the absent case must give no sysctl line: {afix:?}"
+        );
+        // The setting could not be read: still a warning, worded so.
+        let (unknown, _) = memory_read_decision(&["Pi"], PtraceGuard::Unreadable).unwrap();
+        assert!(unknown.contains("could not be read"), "{unknown}");
+    }
 
     #[test]
     fn the_narrow_fix_comes_first_and_names_the_system_bubblewrap() {

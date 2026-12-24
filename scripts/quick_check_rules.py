@@ -21,7 +21,7 @@ SRC = "crates/workroom/src/"
 APP = "crates/workroom/web-app/src/"
 TESTS = "crates/workroom/tests/"
 # Every place of the page at many window widths, a file for each two or three of them (layout-check.mjs).
-LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-small page:layout-laptop page:layout-wide"
+LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-small page:layout-laptop page:layout-wide page:layout-beside page:layout-beside-wide"
 
 RULES = [
     # The engine: turns, tasks and what they run behind.
@@ -122,8 +122,9 @@ RULES = [
     (ENGINE + "actions/stall.rs", "flow:stall"),
     (ENGINE + "actions/limits.rs", "flow:fresh_rounds"),
     (ENGINE + "actions/project_check.rs", "flow:check_step"),
-    (ENGINE + "actions/project_check.rs", "page:check-step flow:beside"),
-    (ENGINE + "actions/beside.rs", "flow:beside page:beside"),
+    (ENGINE + "actions/project_check.rs", "page:check-step flow:beside flow:stop_rest"),
+    (ENGINE + "actions/beside.rs", "flow:beside flow:stop_rest page:beside"),
+    (ENGINE + "ended_early.rs", "flow:stop_rest page:beside"),
     (ENGINE + "actions/command.rs", "flow:packages flow:big_copy"),
     (ENGINE + "intake.rs", "page:triggers"),
     (ENGINE + "rooms.rs", "flow:team_chat page:team flow:team_files flow:cut_consent"),
@@ -265,6 +266,13 @@ RULES = [
         "Choose.tsx", "Markdown.tsx", "api.ts", "appState.ts", "call.ts", "chats.ts", "consent.ts", "figures.ts", "icons.tsx",
         "no-markdown-writer.ts", "openTask.ts", "overlay.ts", "queries.ts", "query.ts", "record.ts", "recordWords.ts", "route.ts",
         "sonner-shim.ts", "soon.ts", "theme.ts", "time.ts", "toast.ts", "utils.ts")],
+    # The page beside a task's conversation, and what tells a page which of the two places it is in.
+    *[(APP + name, "page:page-beside page:beside-small") for name in (
+        "lib/route.ts", "lib/beside.ts", "lib/overlay.ts", "hooks/use-narrow.ts", "shell/Shell.tsx", "shell/Beside.tsx",
+        "shell/AsideButton.tsx", "shell/PlaceView.tsx", "shell/Jump.tsx", "task/TaskView.tsx")],
+    (APP + "shell/Beside.tsx", "page:layout-beside"),
+    (APP + "shell/PlaceView.tsx", "page:layout-beside page:page-beside-later"),
+    (APP + "lib/here.ts", "page:page-beside-later"),
     (APP + "lib/commandWrites.ts", "web-lib.mjs"),
     (APP + "lib/newest.ts", "web-lib.mjs page:live page:setup"),
     (APP + "lib/appState.ts", "page:live"),

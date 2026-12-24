@@ -186,7 +186,7 @@ function CheckEnd({ b, inner }: { b: Block & { t: "check" }; inner?: boolean }) 
     setBusy(false);
     setSent(true);
   };
-  return <div className={`event check ${b.passed ? "ok" : b.unsure ? "ask" : "bad"}${inner ? " inner" : ""}`} data-kind="check">
+  return <div className={`event check ${b.passed ? "ok" : b.unsure ? "ask" : b.stopped ? "" : "bad"}${inner ? " inner" : ""}`} data-kind="check">
     <span>{b.words}</span>
     {b.failing.length ? <ul className="check-failing small">{b.failing.map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
     {b.passed ? null : <div className="check-who small">{sent ? "The agent has it: you sent it to fix." : b.who}</div>}

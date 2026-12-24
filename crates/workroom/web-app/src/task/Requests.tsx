@@ -14,7 +14,7 @@ import { Choose, type Option } from "../lib/Choose";
 import { projectsIn, taskTitle, useHere, type Here } from "../lib/here";
 import { useAllGoals } from "../lib/goals";
 import { queryClient } from "../lib/query";
-import { go } from "../lib/route";
+import { useNav } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
 import { Markdown } from "../lib/Markdown";
 
@@ -36,6 +36,7 @@ const again = (id: number) => {
 const goalNameOf = (here: Here | null, st: any, id: number, fallback: string) => (!here || here.holdsTask(id) ? st?.tasks?.find((t: any) => t.id === id)?.goal_name || fallback : "");
 
 export function Requests({ task, st }: { task: any; st: any }) {
+  const { go } = useNav();
   const q = useQuery<{ requests: any[] }>({ queryKey: key(task.id), queryFn: () => api("GET", `/api/tasks/${task.id}/requests`) });
   useLiveReread([key(task.id)], (e) => e.kind === "state", { ms: 400, mode: "throttle" });
   const [asking, setAsking] = useState(false);

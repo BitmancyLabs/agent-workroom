@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/components/workbench/confirm";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { Picker, type PickOption } from "@/components/workbench/picker";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useNarrowPlace } from "@/hooks/use-narrow";
 import { cn } from "@/lib/utils";
 import { api, send } from "../lib/api";
 import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
@@ -21,14 +21,14 @@ import { queryClient } from "../lib/query";
 import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
 import { preferredLogin, readiness, signedIn, type Account } from "../lib/accounts";
 import { lower1 } from "../lib/words";
-import { getRoute, replace, useRoute } from "../lib/route";
+import { useNav, useRoute } from "../lib/route";
 import { toast } from "../lib/toast";
 import {
   againWorkflows, WORKFLOW_KEYS, useWorkflowExamples, saidLine, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
-  apply, blankText, checkPrefill, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, runsCheck, STARTS, workflowId,
+  apply, blankText, checkPrefill, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, runsCheck, STARTS, wordsGone, workflowId,
   type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
@@ -93,7 +93,7 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
     <Page
       title="Workflows"
       purpose="The steps work goes through in this organization, written by you. Drag the boxes to arrange them."
-      actions={<Button id="wf-new" className="wb-press wb-glow h-10 rounded-full px-4 md:ml-auto" onClick={() => onNew("")}><Plus />New workflow</Button>}
+      actions={<Button id="wf-new" className="wb-press wb-glow h-10 rounded-full px-4" onClick={() => onNew("")}><Plus />New workflow</Button>}
     >
       {dialog}
       <OtherOrgs id="wf-elsewhere" org={org} orgs={orgs} count={q.data?.elsewhere ?? 0} />
@@ -103,7 +103,7 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
           : (
             <ul className="divide-y" id="wf-list">
               {list.map((w) => (
-                <li key={w.id} data-workflow={w.id} className="group flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 md:px-5">
+                <li key={w.id} data-workflow={w.id} className="group flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 @min-[40rem]/main:px-5">
                   <span aria-hidden className={cn("grid size-9 shrink-0 place-items-center rounded-xl", w.ok ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive")}>
                     <WorkflowIcon className="size-4" />
                   </span>
@@ -323,7 +323,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
 function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: () => void; onCopy: (from: string) => void }) {
   const q = useWorkflow(org, id);
   const agentsQ = useOrgAgents(org);
-  const mobile = useIsMobile();
+  const mobile = useNarrowPlace();
   const [dialog, confirm] = useConfirm();
   const [draft, setDraftText] = useState<string | null>(null);
   // The version of the file the draft was made from: Save is refused (409) when the file is not that one any more,
@@ -333,6 +333,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   const [positions, setPositions] = useState<Positions>({});
   // The step picked and the tab are the address's (`?step=`, `?view=text`): each change is written there.
   const at = useRoute().query;
+  const { getRoute, replace } = useNav();
   const sel = at.step ?? null;
   const tab: WorkflowTab = at.view === "text" ? "text" : "graph";
   const keep = (p: { step?: string | null; tab?: WorkflowTab }) => {
@@ -403,7 +404,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   // it): all of them or none.
   const change = (o: Op | Op[]) => {
     if (readOnly || !model) return false;
-    const ops = Array.isArray(o) ? o : [o];
+    const asked = Array.isArray(o) ? o : [o];
+    const ops = [...asked, ...wordsGone(asked.reduce((m, x) => apply(m, x), model))];
     try { setDraft(ops.reduce((t, x) => edit(t, x), text)); setOwn(ops.reduce((m, x) => apply(m, x), model)); return true; }
     catch (e) { toast(e instanceof FlowForm ? `Not changed here: ${e.message}.` : (e as Error).message, true); return false; }
   };
@@ -518,7 +520,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
         // The program's rule for a word of a workflow (workflows.rs, word_ok), said in its words.
         if (!/^[a-z][a-z0-9-]*$/.test(to) || to.length > 40) { toast("An outcome word is a lower-case letter, then lower-case letters, digits and dashes, 40 at most.", true); return; }
         if (to !== w && step.outcomes && to in step.outcomes) { toast(`This step has the word ${to} already.`, true); return; }
-        change({ op: "rename-outcome", step: step.id, word: w, to });
+        const settles = step.stop_rest_on?.includes(w) ? step.stop_rest_on.map((x) => (x === w ? to : x)) : null;
+        change([{ op: "rename-outcome", step: step.id, word: w, to }, ...(settles ? [{ op: "key", step: step.id, key: "stop_rest_on", value: settles } as Op] : [])]);
       }}
       onDrop={(w) => change({ op: "drop-outcome", step: step.id, word: w })}
       onAddOutcome={() => {
@@ -541,7 +544,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
         ? "The built-in workflow: it is not changed. Copy it to make one of your own."
         : "Steps are boxes and outcomes are arrows. Drag the boxes anywhere; they stay where you put them."}
       actions={
-        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="ghost" className="h-10 rounded-full" onClick={() => void back()}><ArrowLeft />All workflows</Button>
           {dirty && <Button variant="outline" className="wb-press h-10 rounded-full" onClick={() => { setDraft(null); setOwn(null); }}><Undo2 />Discard</Button>}
           {!readOnly && (
@@ -600,7 +603,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
           </div>
           {!mobile && panelOpen && (
             <aside
-              onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(e.target as globalThis.Node)) closePanel(); }}
+              onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(e.target as globalThis.Node)) { e.preventDefault(); closePanel(); } }}
               className="absolute inset-y-3 right-3 w-80 max-w-[62%] overflow-y-auto rounded-2xl border bg-card p-5 wb-lift @min-[56rem]/main:static @min-[56rem]/main:shrink-0" aria-label={step ? "Step details" : "Workflow details"} id="wf-panel">{panel}</aside>
           )}
         </div>
@@ -630,7 +633,7 @@ function TextTab({ text, readOnly, problems, onChange }: { text: string; readOnl
       <Textarea
         id="wf-text" aria-label="The workflow's file" spellCheck={false} readOnly={readOnly} value={text}
         onChange={(e) => onChange(e.target.value)}
-        className="h-[62dvh] min-h-[320px] resize-y rounded-2xl md:h-auto md:flex-1 bg-card p-4 font-mono text-xs leading-relaxed wb-lift"
+        className={cn("min-h-[320px] resize-y rounded-2xl bg-card p-4 font-mono text-xs leading-relaxed wb-lift", useNarrowPlace() ? "h-[62dvh]" : "flex-1")}
       />
       <p className="text-xs text-muted-foreground">
         This is the file itself{readOnly ? "" : ": what you change here is what Save writes, comments and all"}. The format is in docs/workflows.md.

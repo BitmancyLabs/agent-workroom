@@ -262,7 +262,10 @@ impl Engine {
         if self.finish_not_combined_yet(task_id) {
             return Ok("sent_back");
         }
-        match self.last_author_turn(task_id)?["state"].as_str() {
+        let turn = self.last_author_turn(task_id)?;
+        match turn["state"].as_str() {
+            // Its step ended it, having its answer already: nothing was left undone.
+            Some("stopped") if ended_early::is_so(&turn) => {}
             Some("failed") => return Ok("failed"),
             Some("stopped") => return Ok("stopped"),
             Some("interrupted") => return Ok("interrupted"),
@@ -547,6 +550,18 @@ mod tests {
         ] {
             assert_eq!(word(task(&e, state, turn)), want, "{state} {turn}");
         }
+        // A turn that its own step ended was not cut short by anyone: the work is as after any turn.
+        let id = task(&e, "idle", "stopped");
+        e.db(|c| {
+            db::exec(
+                c,
+                "UPDATE turns SET outcome = 'ended early: the project''s check had failed already' \
+                 WHERE session_id = (SELECT id FROM sessions WHERE task_id = ?1)",
+                params![id],
+            )
+        })
+        .unwrap();
+        assert_eq!(word(id), "ready");
         let id = task(&e, "working", "");
         let set = |sql: &str| e.db(|c| db::exec(c, sql, params![id])).unwrap();
         set("INSERT INTO permissions (task_id, session_id, turn_id, request_id, tool, input, state, asked_ts) VALUES (?1, 1, 1, 'r', 'Bash', '{\"command\":\"ls\"}', 'pending', 1)");

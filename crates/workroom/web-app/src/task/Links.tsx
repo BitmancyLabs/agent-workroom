@@ -9,7 +9,7 @@ import { Choose, type Option } from "../lib/Choose";
 import { isChatProject, placeName } from "../lib/chats";
 import { ELSEWHERE, useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
-import { go } from "../lib/route";
+import { useNav } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
 import { lineOf } from "../lib/words";
 
@@ -34,6 +34,7 @@ const again = (id: number) => {
 const wordOf = (l: any) => LINK_WORDS[l.as === "blocked_by" && l.starts ? "after" : l.as]?.[0] ?? l.as;
 
 export function Links({ taskId, st }: { taskId: number; st: any }) {
+  const { go } = useNav();
   const q = useQuery<{ links: any[]; blocked: boolean }>({ queryKey: linksKey(taskId), queryFn: () => api("GET", `/api/tasks/${taskId}/links`) });
   // A task linked or ended anywhere changes what this list says.
   useLiveReread([linksKey(taskId)], (e) => e.kind === "state", { ms: 400, mode: "throttle" });

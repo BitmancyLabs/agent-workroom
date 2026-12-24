@@ -77,6 +77,7 @@ mod check;
 mod check_ci;
 mod check_fix;
 mod check_line;
+mod clash_count;
 mod clashing_files;
 mod clock;
 mod command_memory;
@@ -84,6 +85,7 @@ mod composer;
 mod copilot_login;
 pub mod cuts;
 mod disk_room;
+mod ended_early;
 mod examples;
 mod find_said;
 mod finish_combine;
@@ -755,6 +757,9 @@ pub struct Live {
     open: Option<no_sandbox::Open>,
     /// Why Workroom ended the turn that runs, when it did for a reason of its own; cleared as the next one starts.
     ended_for: Mutex<Option<String>>,
+    /// The outcome of the turn that runs, where Workroom ended it early as its step had no need of it any more
+    /// (`ended_early.rs`); cleared by a person's stop, and as the next one starts.
+    ended_early: Mutex<Option<String>>,
     egress: Option<Proxy>,
     /// The agent program it was made for, for what is said when that is only a launcher (`launchers.rs`).
     started: launchers::Started,
@@ -987,7 +992,7 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `changed_files`, `restarting`, `servers_off`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -1042,7 +1047,7 @@ pub struct Engine {
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
     /// The checks a person can end now, by their task: set, the check ends (`Engine::stop_check`).
-    check_stops: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    check_stops: Mutex<HashMap<i64, check::Stop>>,
     /// The trials that are made of quick checks from a person's sentences: the task, and whether how it goes on hangs on
     /// it (`own_words.rs`).
     own_words_trials: Mutex<Vec<(i64, bool)>>,
@@ -1122,6 +1127,8 @@ pub struct Engine {
     after_looking: Mutex<HashSet<i64>>,
     /// The files each open task has changed, as last read (`same_files.rs`).
     changed_files: Mutex<HashMap<i64, same_files::Changed>>,
+    /// How many files of a task clash with the newest version of its project, as last worked out (`clash_count.rs`).
+    clash_counts: Mutex<HashMap<i64, clash_count::Counted>>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.

@@ -56,19 +56,25 @@ fn changed_between(repo: &Path, a: &str, b: &str) -> Result<BTreeSet<String>, St
 }
 
 impl Sides<'_> {
+    /// The commit the two parted at, as an update counts it; None where they have none in common.
+    pub(crate) fn fork(&self) -> Result<Option<String>, String> {
+        if base_let_go_of(self.repo, self.was, self.base, self.tip, self.work)? {
+            return Ok(Some(self.was.to_string()));
+        }
+        let (code, out, err) = run(self.repo, &["merge-base", self.tip, self.work])?;
+        match code {
+            0 => Ok(Some(out.lines().next().unwrap_or("").to_string())),
+            1 => Ok(None),
+            _ => Err(format!("git merge-base failed: {}", err.trim())),
+        }
+    }
+
     /// When both sides changed any made file since they parted: the made files both changed and do not agree on (none
     /// where each changed others: what each wrote still knows nothing of the other's sources). `None` when at most one
     /// side changed any.
     pub fn both_made(&self) -> Result<Option<Vec<String>>, String> {
-        let fork = if base_let_go_of(self.repo, self.was, self.base, self.tip, self.work)? {
-            self.was.to_string()
-        } else {
-            let (code, out, err) = run(self.repo, &["merge-base", self.tip, self.work])?;
-            match code {
-                0 => out.lines().next().unwrap_or("").to_string(),
-                1 => return Ok(None),
-                _ => return Err(format!("git merge-base failed: {}", err.trim())),
-            }
+        let Some(fork) = self.fork()? else {
+            return Ok(None);
         };
         let made = |to: &str| -> Result<BTreeSet<String>, String> {
             let mut names = changed_between(self.repo, &fork, to)?;

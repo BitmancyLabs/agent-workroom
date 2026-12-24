@@ -418,8 +418,37 @@ impl Engine {
             }
             return Err(no(409, "the session is not running in this Workroom"));
         };
-        // The flag first: a turn whose program does not exist yet reads it before and after starting the program.
-        live.stop_asked.store(true, Ordering::SeqCst);
+        self.end_turn(
+            (task_id, sid, &live),
+            None,
+            (
+                "Stop asked by a person. The agent's processes were ended.",
+                "Stop asked by a person before the agent's program had started. It is not started.",
+            ),
+        );
+        Ok(json!({"ok": true}))
+    }
+
+    /// End the turn that runs in a session: for the person, or with the outcome `early` as its step has no need of it any
+    /// more (`ended_early.rs`). The item is told the first of `said`, or the second where the agent's program had not
+    /// started yet.
+    pub(super) fn end_turn(
+        &self,
+        (task_id, sid, live): (i64, i64, &Live),
+        early: Option<String>,
+        said: (&str, &str),
+    ) {
+        let by_person = early.is_none();
+        {
+            // Both at once: where the person stops it too, whoever comes first or last, the stop is theirs.
+            let mut outcome = lock(&live.ended_early);
+            if !by_person && live.stop_asked.load(Ordering::SeqCst) {
+                return;
+            }
+            *outcome = early;
+            // The flag first: a turn whose program does not exist yet reads it before and after starting the program.
+            live.stop_asked.store(true, Ordering::SeqCst);
+        }
         *lock(&live.steerable) = None;
         self.stop_runs(task_id);
         // The program is ended through its own handle. Its input is not touched here: a write to a program that
@@ -439,18 +468,18 @@ impl Engine {
             units = lock(&live.fence).stop();
         }
         self.happened(
-            "person",
+            if by_person { "person" } else { "workroom" },
             "session.stop",
             &subject(task_id),
             json!({"session": sid, "units_stopped": units, "program_was_running": had_program}),
         );
-        let text = if had_program {
-            "Stop asked by a person. The agent's processes were ended."
-        } else {
-            "Stop asked by a person before the agent's program had started. It is not started."
-        };
-        self.emit(task_id, sid, "note", json!({"text": text}));
-        Ok(json!({"ok": true}))
+        let text = if had_program { said.0 } else { said.1 };
+        let mut note = json!({"text": text});
+        if !by_person {
+            // A line of its own in the conversation: nobody asked for this one.
+            note["ended_early"] = json!(true);
+        }
+        self.emit(task_id, sid, "note", note);
     }
 
     // ------------------------------------------------------------------ merge

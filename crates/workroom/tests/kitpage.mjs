@@ -75,9 +75,9 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
     return data;
   };
   const get = (p) => call("GET", p), post = (p, body) => call("POST", p, body);
-  // Asks for a restart that waits for nothing. The program may be gone before its answer is out (a TypeError of `answerTo`), so
-  // the caller must see by itself that it started again.
-  const restartNow = () => post("/api/restart", { now: true }).catch((e) => { if (!(e instanceof TypeError)) throw e; });
+  // Asks for a restart that waits for nothing. Workroom does not replace itself before the answer is written
+  // (`api/restart.rs`), so a lost one is a fault.
+  const restartNow = () => post("/api/restart", { now: true });
   // Sends a task a message, and waits for the turn it starts to end.
   const turn = async (id, text) => {
     const view = () => get(`/api/tasks/${id}`);
