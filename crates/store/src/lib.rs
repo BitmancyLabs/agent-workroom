@@ -1,6 +1,6 @@
 //! The anchor copy of the record in SQLite: one table, entry number to hash, and beside it the one entry being
 //! written now (`ledger_intent`, at most one row), put down before its line goes to the file. WAL mode, so a reader
-//! does not block the writer, and a wait of 5 s when the database is busy.
+//! does not block the writer, and a wait of up to 30 s when the database is busy.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -37,7 +37,7 @@ impl Store {
     }
 
     /// From now on, wait for a busy database until `at` and no longer, however many writes are made until then; None:
-    /// up to 5 s for each write.
+    /// up to 30 s for each write (`giving_way::WAIT`).
     pub fn give_up_at(&self, at: Option<std::time::Instant>) {
         *self
             .until

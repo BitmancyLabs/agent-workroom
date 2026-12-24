@@ -552,16 +552,6 @@ impl Engine {
         }
     }
 
-    /// The meter's row of a turn that has ended, with what its program reported.
-    pub(super) fn meter_finish(&self, turn_id: i64, state: &str, reported: &Reported) {
-        if let Err(e) = self.db(|c| budgets::meter_end(c, turn_id, state, reported, now())) {
-            eprintln!(
-                "workroom: what turn {turn_id} used is not in the meter: {}",
-                e.text
-            );
-        }
-    }
-
     // ------------------------------------------------------------------ the API
 
     /// `GET /api/budgets`: each budget with how much of it is used in its period now. Asked for one organization, not

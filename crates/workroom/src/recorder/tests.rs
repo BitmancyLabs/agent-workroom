@@ -10,6 +10,7 @@ use testdir::TestDir;
 /// and with them the record's lock, until it runs its own code, and on a busy machine that is long.
 const QUICK: Waits = Waits {
     ask: Duration::from_secs(2),
+    each: Duration::from_secs(2),
     happened: Duration::from_millis(400),
     again: Duration::from_millis(20),
 };
@@ -203,6 +204,36 @@ fn a_step_that_is_asked_first_is_refused_while_the_record_cannot_be_written() {
         ["happened", "later"],
         "the refused one is nowhere"
     );
+    p.whole();
+}
+
+#[test]
+fn a_step_that_is_asked_first_waits_for_the_database_and_lets_who_reads_the_record_go_between() {
+    let p = Place::new("asked-waits");
+    let waits = Waits {
+        ask: Duration::from_secs(120),
+        each: Duration::from_millis(200),
+        ..QUICK
+    };
+    let rec = Arc::new(Recorder::open(p.file(), p.store(), waits).unwrap());
+    rec.ask(e("first")).unwrap();
+    let stall = p.stall();
+    let asks = {
+        let rec = Arc::clone(&rec);
+        std::thread::spawn(move || rec.ask(e("second")))
+    };
+    // Until it is at it: it has the record's lock.
+    soon("the step to hold the record", || {
+        let lock = fs::File::open(p.dir.join("record/ledger.ndjson.lock")).unwrap();
+        lock.try_lock_shared().is_err()
+    });
+    // The database is held for as long as this waits: the lock is had only if the step lets go of it.
+    let read = ledger::record::read_lock(&p.file());
+    assert!(read.is_some() && !asks.is_finished());
+    drop(read);
+    drop(stall);
+    asks.join().unwrap().unwrap();
+    assert_eq!(p.actions(), ["first", "second"]);
     p.whole();
 }
 

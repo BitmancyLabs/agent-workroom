@@ -494,7 +494,8 @@ fn answer(
     }
     if req.method == "GET" && req.path == "/api/health" {
         // Its own status: 503 when Workroom cannot go on with its work, so a monitor needs read nothing else.
-        let health = engine.health();
+        // It waits for no write: that nothing can be saved is what it is asked for.
+        let health = crate::page_reads::reading(|| engine.health());
         let status = if health["status"] == "fail" { 503 } else { 200 };
         return respond_json(stream, status, &health);
     }

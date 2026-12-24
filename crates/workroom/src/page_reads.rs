@@ -1,7 +1,7 @@
 //! What the page reads of all there is, and of a task, on a database connection of its own.
 //!
 //! Workroom's other work shares one connection, one user at a time. While another program holds the database's write
-//! lock, or the disk stalls, a write on it waits up to 5 seconds, the next one after it again, and whoever only wants
+//! lock, or the disk stalls, a write on it waits up to 30 seconds, the next one after it again, and whoever only wants
 //! to read waits behind them all: a page that was open showed nothing new, and one opened then showed nothing at all,
 //! for as long as the stall lasted. In the database's write-ahead mode a reader waits for no writer, so these answers
 //! are read here instead, and give what was last written.
