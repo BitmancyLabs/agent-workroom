@@ -313,6 +313,12 @@ def left_behind(h, base):
     def command(*args):
         subprocess.run([h.program, "config", "project", str(folders["goes"]), *args], env=h.env, check=True, capture_output=True)
 
+    def tasks_of(org):
+        """What an organization's track record says of the task."""
+        listed = h.ok("GET", f"/api/track-record?org={org}")
+        asked = [f"login={row['login']}" for row in listed["logins"]] + (["unknown=1"] if listed["unknown"] else [])
+        return [task for who in asked for task in h.ok("GET", f"/api/track-record?org={org}&{who}")["tasks"] if task["id"] == t]
+
     moves = (("on the page", "press", lambda: h.ok("POST", f"/api/projects/{goes}/settings", {"key": "org", "value": "press"})),
              ("with the command line", "desk", lambda: command("set", "org", "desk")))
     h.ok("POST", "/api/orgs", {"id": "desk", "name": "Desk"})
@@ -341,9 +347,24 @@ def left_behind(h, base):
     command("unset", "org")
     check(shared() == before and h.entries("project.left_behind")[-1]["detail"]["shares"] == [] and len(asks("one")) == 1,
           "moved to the organization the shared folders are of, it keeps them and asks again", str(h.entries("project.left_behind")[-1]))
+    here = tasks_of("default")
     # A folder its own settings show its agents is the person's setting: it stays, and is named.
     h.ok("POST", f"/api/projects/{goes}/settings", {"key": "agent.extra_ro", "value": f"{folders['stays']}=/stays,{free}=/free"})
     moved = h.ok("POST", f"/api/projects/{goes}/settings", {"key": "org", "value": "press"})
     named = [str(folders["stays"])]
     check(moved["still_shown"] == named and h.entries("project.left_behind")[-1]["detail"]["still_shown"] == named,
           "a folder of another organization that its own settings show it is named, on the page and in the record", str(moved.get("still_shown")))
+    # Its work still counts where it was done, by its number alone.
+    left = tasks_of("default")
+    check(here and all(x["title"] == "Goes along" and x["project"] and "elsewhere" not in x for x in here)
+          and left and all((x["title"], x["project"], x["project_id"], x.get("elsewhere")) == ("", "", None, True) for x in left),
+          "the track record of the organization it left says no more what it is called", str([here, left]))
+    # A login that only another organization may use by now has its id there, and not what it is called.
+    h.ok("POST", "/api/accounts", {"id": "lark", "kind": "claude", "login_dir": "~/logins/lark", "label": "Lark clients", "offer": True})
+    accept(h)
+    h.wait(h.new_task(stays, "say sung", start=True, title="Sings", kind="lark"), lambda v: idle(v) and v["turns"])
+    called = lambda: next(row["name"] for row in h.ok("GET", "/api/track-record?org=default")["logins"] if row["login"] == "lark")
+    before = called()
+    h.ok("POST", "/api/accounts/lark", {"orgs": ["press"]})
+    whole = json.dumps([h.ok("GET", f"/api/track-record?org=default{who}") for who in ("", "&login=lark")])
+    check(before == "Lark clients" and called() == "lark" and "Lark clients" not in whole, "a login limited to another organization is named by its id alone in the track record", f"{before} {whole[:600]}")
