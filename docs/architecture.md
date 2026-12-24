@@ -862,10 +862,34 @@ in with the page password, or is refused when there is none. What holds the door
   hold it.
 - **The sign-in is checked from outside, by another project's rules.** `scripts/sign_in_check.py`, an unchanged copy
   of Latchwise's own check, drives a running Workroom as a stranger would (`crates/workroom/tests/sign_in_rules.rs`,
-  in `cargo test`, so on every pull request). Where it cannot run, the test fails and says NOT RUN. One
-  difference is chosen, and the test gives the check Workroom's own number: Latchwise says a body is at most 2 MB, and
-  a signed-in person's may be 12 MB here, for attached files. Three more differences that its check does not ask about
-  are written at the top of `crates/signin/src/lib.rs`.
+  in `cargo test`, so on every pull request). Where it cannot run, the test fails and says NOT RUN. Where Workroom
+  differs from the rules is written at the top of `crates/signin/src/lib.rs` and in the README, the same in both. The check
+  is given Workroom's own number for one of them: Latchwise says a body is at most 2 MB, and a signed-in person's may be
+  12 MB here, for attached files. It does not ask about the others.
+- **A sign-in is a person's** (`crates/signin/src/account.rs`). The account is a person's id and their password, nothing
+  else. The password stays in `page-password`; `page-account` beside it says whose it is, so an older Workroom still opens
+  with the same files. There is one account and no way to add another. A password from before is the one person's from the
+  first start on. A request with a sign-in is that person's, one from this user's own browser or a command here is the
+  person's who runs the computer, and one that is only signing in, or choosing the first password, is nobody's until it
+  succeeded. A person who was removed is let in no more, and their sign-ins end at their next request or the next start.
+  Each kept sign-in says whose it is, when it began and was last used, and the kind of device in words of Workroom's own,
+  never a browser's text. At most 100 are kept; one more ends the one not used for the longest time.
+  What a missing or damaged file does: `page-account` missing while the password is there is as at the first start, the
+  password is the one person's; `page-password` missing, or either file unreadable or damaged, lets nobody in from
+  elsewhere, and the page says why. This user's own browser goes on in every case.
+  The account is in no backup and outlives the database, which can be put back or made anew. When it names somebody the
+  database does not know, a start makes them again with the same id and has them run the computer in the place of the one
+  just made (`people::at_start`), so there are never two of one person. That is only for somebody just made, who has
+  nothing: where the person who runs the computer has a name, or anything in the database is kept with their id, the
+  account is another data folder's, started with the same settings. Nobody and no file changes then, nobody is let in from
+  elsewhere, and the page, the start's log and `workroom password status` say to delete `page-account` if this is the
+  right data folder: the password is then the person's here, at once.
+  Whether a person is known and not removed is read for every request with a sign-in. When that read fails, the request is
+  answered 503 "try again" and lets nobody in, the sign-in stays, and an open live stream sends nothing and asks again
+  until it can tell: a read that failed is never shown as a sign-in that ended.
+  What this does not hold: with `page-account` deleted and the database made anew, nothing says who the person was. They
+  get a new id, and browsers that were signed in must sign in again. Tests in `crates/signin/src/tests.rs`, `people.rs`,
+  `api/tests.rs`, `database/tests.rs`, `pages-sign-in.mjs` and the flow parts `harder` and `whose_password` hold it.
 - **No one address holds every connection.** At most 256 connections are served at once; one more is closed
   unanswered. An address other than this user's own programs on this machine holds at most 32 of them (an IPv6
   address is counted by its /64, the block one network is given), and all such addresses together at most 224, so
@@ -978,7 +1002,7 @@ the record's lock keeps appends out, and the database after, without the lock, w
 rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
 moment, and appends are not held up for the database's copy. With them goes the settings folder; keys stay out, as each
 is promised to be in one file only, and so does what is secret in the settings folder (`backup/secrets.rs`): the local
-authority's folder `https/`, `page-password` and `page-sessions`, the file `https.key` names, agents' sign-in files and
+authority's folder `https/`, `page-password`, `page-account` and `page-sessions`, the file `https.key` names, agents' sign-in files and
 accounts' login folders, all known by their real paths wherever in the folder they are; and any other file that is a
 private key or a sign-in by its name (`.pem`, `.key`, `.env`, `credentials.json` and the like) or by what it holds (a
 PEM or PGP private key, a password's hash). When the settings file cannot be read, so that what it names is not known,
@@ -1142,7 +1166,8 @@ new word of that file is read one version before anything writes it: this one is
 
 A person (`people.rs`, [record.md](record.md#which-person)) is a row of the table `people`: an id no other Workroom gives,
 and a name that may be empty. The first start makes one, for whoever runs the computer, and asks nobody for a name. Which
-person a request is from is answered in one place, `person_of` in `api/mod.rs`: today it is always that one. From there the
+person a request is from is answered in one place, `person_of` in `api/mod.rs`: whose sign-in it came with, and without one,
+from this computer, whoever runs it. Today that is one and the same person. From there the
 person goes along with the thread (`people::by`), as what set a workflow's run off does (`engine/acting.rs`), and whoever
 writes an entry or a row takes it from there. Tasks (whose it is, and who made it), turns, waiting messages, messages between
 agents, answers, rules, shared folders, checks and places in a line keep the id in `person_id`. What happens later (a message

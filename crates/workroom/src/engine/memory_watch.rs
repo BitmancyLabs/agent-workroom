@@ -650,12 +650,20 @@ mod tests {
     }
 
     fn eater(mb: u64) -> Eater {
-        let script = format!("a = bytearray({mb} << 20)\nn = 0\nwhile True: n += 1");
+        let script = format!(
+            "a = bytearray({mb} << 20)\nprint('held', flush=True)\nn = 0\nwhile True: n += 1"
+        );
         let child = Program::new("python3")
             .args(["-c", &script])
             .stdin(Stdio::null())
+            .stdout(Stdio::piped())
             .spawn();
-        let child = Eater(child.unwrap());
+        let mut child = Eater(child.unwrap());
+        // Its own word for it comes first: for a moment after its start a program is still a copy of the one that started
+        // it, and shows the memory of these tests as its own.
+        let mut said = [0; 5];
+        let out = child.0.stdout.as_mut().unwrap();
+        std::io::Read::read_exact(out, &mut said).expect("it takes its memory");
         let until = Instant::now() + Duration::from_secs(20);
         while Processes::now().own_memory(&[child.id()]) < mb * MB {
             assert!(Instant::now() < until, "it takes its memory");

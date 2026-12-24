@@ -3,12 +3,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use basics::random::random;
 use ledger::hex::hex;
 
-use crate::password;
+use crate::{account, password, Account, Device};
 
 /// How long a sign-in lasts without use by a person (the server says what that is), and how long the browser keeps
 /// its cookie. Each use starts both again.
@@ -28,17 +28,48 @@ pub const SESSION_KEEP_SECS: i64 = 3600;
 pub const TRIES_PER_MINUTE: usize = 5;
 const TRIES_PER_HOUR: usize = 30;
 pub const TRIES_PER_HOUR_ALL: usize = 300;
+/// The most sign-ins kept at once (Latchwise's SI-8). One more ends the one that was not used for the longest time.
+pub(crate) const SESSIONS_MOST: usize = 100;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 struct Session {
     /// When it ends if it is not used again.
     expires: i64,
-    /// `expires` as the sessions file has it.
-    kept: i64,
+    /// When a person last used it.
+    used: i64,
+    /// `expires` and `used` as the sessions file has them.
+    kept: (i64, i64),
     /// When the browser signed in.
     made: i64,
     /// The fingerprint of the password it was made under.
     under: [u8; 32],
+    /// Whose it is: the person's id. Empty for one from before sign-ins had a person, which is the account's.
+    person: String,
+    /// What it was made on. None for one from before this was kept.
+    device: Option<Device>,
+}
+
+impl Session {
+    fn is_of(&self, person: &str) -> bool {
+        self.person.is_empty() || self.person == person
+    }
+}
+
+/// A password that was right, or was just chosen: what [`SignIns::begin`] makes a sign-in of. Only a check that was
+/// passed gives one.
+#[derive(Debug)]
+pub struct Right {
+    pub(crate) person: String,
+    pub(crate) under: [u8; 32],
+}
+
+impl Right {
+    fn to(account: &Account) -> Right {
+        Right {
+            person: account.person.clone(),
+            under: password::fingerprint(&account.hash), // leak-gate: allow password module call, no secret
+        }
+    }
 }
 
 /// The page password's side of the server: who has signed in, and the recent wrong guesses.
@@ -46,6 +77,8 @@ pub struct SignIns {
     /// The settings file, beside which the password is kept. It is read at each sign-in and each signed-in request,
     /// so `workroom password set` or `clear` takes effect at once.
     settings_file: Option<PathBuf>,
+    /// The id of the one person there is, whose the password is while no file names somebody ([`SignIns::belongs_to`]).
+    own: OnceLock<String>,
     sessions: Mutex<HashMap<[u8; 32], Session>>,
     /// Where the sessions are kept, so that a restart (an update, a deploy) does not sign every browser out. None
     /// when there is no settings file, and so no password either.
@@ -77,7 +110,8 @@ fn unhex32(word: &str) -> Option<[u8; 32]> {
 
 /// The sessions kept in `file` that have not ended by `at`. A line that does not read is passed over: the browser
 /// it was for signs in again. A line of three words is from before a sign-in was renewed by use: it was made
-/// [`SESSION_SECS`] before its end.
+/// [`SESSION_SECS`] before its end. One of four is from before it said whose it is: its last use is the one its end was
+/// counted from.
 fn read_sessions(file: &Path, at: i64) -> HashMap<[u8; 32], Session> {
     let Ok(text) = std::fs::read_to_string(file) else {
         return HashMap::new();
@@ -92,22 +126,42 @@ fn read_sessions(file: &Path, at: i64) -> HashMap<[u8; 32], Session> {
                 Some(word) => word.parse().ok()?,
                 None => expires.checked_sub(SESSION_SECS)?,
             };
+            let person = words.next().unwrap_or_default().to_string();
+            let used = match words.next() {
+                Some(word) => word.parse().ok()?,
+                None => expires.checked_sub(SESSION_SECS)?.max(made),
+            };
             let session = Session {
                 expires,
-                kept: expires,
+                used,
+                kept: (expires, used),
                 made,
                 under,
+                person,
+                device: Device::from_words(&words.collect::<Vec<_>>().join(" ")),
             };
             (expires > at).then_some((key, session))
         })
         .collect()
 }
 
+/// A session's line in the file. New words go at its end, so that an older Workroom still reads it.
+fn line(key: &[u8; 32], s: &Session) -> String {
+    let mut words = vec![
+        hex(key),
+        s.expires.to_string(),
+        hex(&s.under),
+        s.made.to_string(),
+    ];
+    if !s.person.is_empty() {
+        words.extend([s.person.clone(), s.used.to_string()]);
+        words.extend(s.device.map(|d| d.to_string()));
+    }
+    words.join(" ") + "\n"
+}
+
 fn write_sessions(file: &Path, sessions: &HashMap<[u8; 32], Session>) -> Result<(), String> {
-    let mut lines: Vec<String> = sessions
-        .iter()
-        .map(|(key, s)| format!("{} {} {} {}\n", hex(key), s.expires, hex(&s.under), s.made))
-        .collect();
+    let mut lines: Vec<String> = sessions.iter().map(|(key, s)| line(key, s)).collect();
     lines.sort();
     basics::fsutil::write_atomic(
         file,
@@ -133,11 +187,53 @@ impl SignIns {
             .unwrap_or_default();
         SignIns {
             settings_file,
+            own: OnceLock::new(),
             sessions: Mutex::new(kept),
             sessions_file,
             wrong: Mutex::new(HashMap::new()),
             setup: Mutex::new(None),
             checking: Mutex::new(()),
+        }
+    }
+
+    /// Say who the one person is (`own`, their id), once, at the start. A password that is nobody's yet is theirs from
+    /// here on: one from before there were accounts, or one whose account's file is gone. So are the sign-ins from before,
+    /// unless the account is somebody else's: they stay as they are then, for when it is mended.
+    pub fn belongs_to(&self, own: &str) {
+        let _ = self.own.set(own.to_string());
+        if let Ok(Some(account)) = self.account() {
+            self.name(&account.person);
+            if account.person != own {
+                return;
+            }
+            for s in lock(&self.sessions).values_mut() {
+                if s.person.is_empty() {
+                    s.person.clone_from(&account.person);
+                }
+            }
+        }
+    }
+
+    /// Whose the password is, or will be once one is chosen: the person the account's file names, else the one person.
+    /// An error, in words for the person, when the file is damaged or cannot be read.
+    pub fn person(&self) -> Result<String, String> {
+        let named = account::named(self.settings_file.as_deref())?;
+        Ok(named.unwrap_or_else(|| self.own.get().cloned().unwrap_or_default()))
+    }
+
+    /// The account that can be signed in to now. None when no password is set; an error, in words for the person, when
+    /// its password or whose it is cannot be read: then nobody is let in.
+    pub fn account(&self) -> Result<Option<Account>, String> {
+        let person = self.person()?;
+        let hash = password::stored(self.settings_file.as_deref())?; // leak-gate: allow password module call, no secret
+        Ok(hash.map(|hash| Account { person, hash }))
+    }
+
+    /// Write down whose the password is, where nothing says so yet. A failure is said in the log and tried again at the
+    /// next sign-in and the next start: until then it is the one person's all the same.
+    fn name(&self, person: &str) {
+        if let Err(e) = account::name(self.settings_file.as_deref(), person) {
+            eprintln!("workroom: whose the page password is was not written down: {e}");
         }
     }
 
@@ -191,19 +287,30 @@ impl SignIns {
             .push_back(at);
     }
 
-    /// A new session under this password hash: its token, for the cookie.
-    fn new_session(&self, hash: &str, at: i64) -> Result<String, (u16, String)> {
+    /// Begin a sign-in, after a password that was right or was just chosen: its token, for the cookie.
+    pub fn begin(&self, right: Right, device: Device, at: i64) -> Result<String, (u16, String)> {
         let bytes = random::<32>();
         let token = hex(&bytes.map_err(|_| (500, "no random bytes for a session".to_string()))?);
+        self.name(&right.person);
         let mut sessions = lock(&self.sessions);
         sessions.retain(|_, s| s.expires > at);
+        while sessions.len() >= SESSIONS_MOST {
+            let longest = sessions.iter().min_by_key(|(_, s)| s.used);
+            let Some(key) = longest.map(|(key, _)| *key) else {
+                break;
+            };
+            sessions.remove(&key);
+        }
         sessions.insert(
             session_key(&token),
             Session {
                 expires: at + SESSION_SECS,
-                kept: at + SESSION_SECS,
+                used: at,
+                kept: (at + SESSION_SECS, at),
                 made: at,
-                under: password::fingerprint(hash), // leak-gate: allow password module call, no secret
+                under: right.under,
+                person: right.person,
+                device: Some(device),
             },
         );
         self.keep(&mut sessions);
@@ -222,7 +329,9 @@ impl SignIns {
         }
         let end = (at + SESSION_SECS).min(s.made.saturating_add(SESSION_MOST_SECS));
         s.expires = s.expires.max(end);
-        if s.expires - s.kept >= SESSION_KEEP_SECS {
+        s.used = s.used.max(at);
+        // The end stands still in the last week before the 90 days are over; the last use goes on.
+        if s.expires - s.kept.0 >= SESSION_KEEP_SECS || s.used - s.kept.1 >= SESSION_KEEP_SECS {
             self.keep(&mut sessions);
         }
         true
@@ -233,7 +342,7 @@ impl SignIns {
     fn keep(&self, sessions: &mut HashMap<[u8; 32], Session>) {
         // Counted as kept even when the write fails, so a full disk is tried again after an hour, not every request.
         for s in sessions.values_mut() {
-            s.kept = s.expires;
+            s.kept = (s.expires, s.used);
         }
         if let Some(file) = &self.sessions_file {
             if let Err(e) = write_sessions(file, sessions) {
@@ -243,20 +352,20 @@ impl SignIns {
     }
 
     /// Choose the first password with the setup code. The right code, unused, and an acceptable password: `record` <!-- leak-gate: allow names the password step, no secret -->
-    /// writes it down, the password is kept, the code is used up and this browser is signed in. Returns the
-    /// session's token.
+    /// writes it down or refuses it, the password is kept as [`SignIns::person`]'s and the code is used up. The browser
+    /// is then signed in with [`SignIns::begin`].
     pub fn set_up(
         &self,
         code: &str,
         given: &str,
         from: &str,
         at: i64,
-        record: impl FnOnce() -> Result<(), String>,
-    ) -> Result<String, (u16, String)> {
+        record: impl FnOnce() -> Result<(), (u16, String)>,
+    ) -> Result<Right, (u16, String)> {
         let from = &counted_as(from);
         // Held to the end, so two browsers with the code cannot both choose.
         let mut setup = lock(&self.setup);
-        if self.password_hash().is_some() {
+        if self.account().map_err(|why| (403, why))?.is_some() {
             return Err((
                 409,
                 "a page password is already set: sign in with it".into(),
@@ -281,40 +390,32 @@ impl SignIns {
         }
         let fits = password::acceptable(given); // leak-gate: allow password module call, no secret
         fits.map_err(|why| (400, why))?;
-        record().map_err(|e| {
-            (
-                500,
-                format!("the new password could not be written to the record: {e}"),
-            )
-        })?;
+        let person = self.person().map_err(|why| (403, why))?;
+        record()?;
         let kept = password::choose(self.settings_file.as_deref(), given); // leak-gate: allow password module call, no secret
         let hash = kept.map_err(|why| (500, why))?;
         *setup = None;
-        self.new_session(&hash, at)
+        Ok(Right::to(&Account { person, hash }))
     }
 
-    /// The stored hash of the password that is set now; None when there is none.
-    pub fn password_hash(&self) -> Option<String> {
-        password::stored(self.settings_file.as_deref()) // leak-gate: allow password module call, no secret
-    }
-
-    /// Is this the token of a sign-in that holds now, made under the password that is set now (`hash`)?
-    pub fn holds(&self, token: &str, hash: &str, at: i64) -> bool {
-        let under = password::fingerprint(hash); // leak-gate: allow password module call, no secret
+    /// Is this the token of a sign-in of this account that holds now, made under the password it has now?
+    pub fn holds(&self, token: &str, account: &Account, at: i64) -> bool {
+        let under = password::fingerprint(&account.hash); // leak-gate: allow password module call, no secret
         let sessions = lock(&self.sessions);
         sessions
             .get(&session_key(token))
-            .is_some_and(|s| s.expires > at && s.under == under)
+            .is_some_and(|s| s.expires > at && s.under == under && s.is_of(&account.person))
     }
 
-    /// Check a password. Right: a new session's token. Too many wrong ones lately: refused without a check.
-    pub fn sign_in(
+    /// Check a password against the account's. Too many wrong ones lately: refused without a check. A right one is no
+    /// sign-in yet: that is [`SignIns::begin`].
+    pub fn check(
         &self,
         given: &str,
-        hash: &str,
+        account: &Account,
         from: &str,
         at: i64,
-    ) -> Result<String, (u16, String)> {
+    ) -> Result<Right, (u16, String)> {
         let from = &counted_as(from);
         // Counted before it is checked, and checked one at a time: each check holds some 19 MB for a moment
         // (Argon2id), so many at once from anyone who reaches the port could take the machine's memory.
@@ -326,13 +427,23 @@ impl SignIns {
         }
         let right = {
             let _one = lock(&self.checking);
-            password::verify(given, hash) // leak-gate: allow password module call, no secret
+            password::verify(given, &account.hash) // leak-gate: allow password module call, no secret
         };
         if !right {
             return Err((401, "that is not the page password".into()));
         }
         self.forgive(from, at);
-        self.new_session(hash, at)
+        Ok(Right::to(account))
+    }
+
+    /// End every sign-in of this person, who was removed.
+    pub fn end_all(&self, person: &str) {
+        let mut sessions = lock(&self.sessions);
+        let before = sessions.len();
+        sessions.retain(|_, s| !s.is_of(person));
+        if sessions.len() < before {
+            self.keep(&mut sessions);
+        }
     }
 
     /// End the sign-in of this token.

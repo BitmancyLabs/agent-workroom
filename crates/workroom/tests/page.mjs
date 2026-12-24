@@ -1085,6 +1085,8 @@ try {
   await b.evaluate(`location.href = ${JSON.stringify(away2 + link.slice(link.indexOf("#")))}; location.reload()`);
   await b.until("!!document.querySelector('#setup-part') && !document.querySelector('#setup-part').hidden", "the page that chooses the password", 20000);
   await shot("choose-password.png");
+  ok(/At least 15 characters/.test(await b.text("#setup-part")) && await b.evaluate("[...document.querySelectorAll('#setup input')].every((i) => i.minLength === 15)"),
+    "it says how long a password has to be, and its fields hold to it", await b.text("#setup-part"));
   await b.type("#new-password", "a password chosen in the browser");
   await b.type("#again", "a different one, by mistake");
   await b.click("#setup button");

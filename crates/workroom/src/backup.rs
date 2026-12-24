@@ -381,8 +381,9 @@ settings folder (~/.config/workroom), and start Workroom again.\n\n\
 Keys, passwords and sign-ins are left out of every backup on purpose, so that a copy of it gives nobody access.\n\
 Copying settings/ over the settings folder does not remove those still there: they go on working. If they were\n\
 lost too:\n\n\
-- The page's password (page-password) and who was signed in (page-sessions): choose a password again with\n\
-\x20 `workroom password set`, then sign in again in each browser.\n\
+- The page's password (page-password), whose it is (page-account) and who was signed in (page-sessions): choose a\n\
+\x20 password again with `workroom password set`, then sign in again in each browser. It is the password of the person\n\
+\x20 who runs the computer.\n\
 - Workroom's own https certificates (the https folder): nothing to do on this machine. Workroom makes new ones by\n\
 \x20 itself at the next start that serves https. Each phone or computer that trusted the old one must trust the new\n\
 \x20 one: open /https on it and follow the steps there.\n\
@@ -833,6 +834,7 @@ mod tests {
             ("https/authority.crt", "public"),
             ("https/server.key", "secret"),
             ("page-password", "secret"),
+            ("page-account", "secret"),
             ("page-sessions", "secret"),
             (".page-password.12.new", "secret"),
             ("own/cert.crt", "public"),
@@ -878,6 +880,7 @@ mod tests {
                 "settings/login",
                 "settings/own/plain",
                 "settings/own/plain.old",
+                "settings/page-account",
                 "settings/page-password",
                 "settings/page-sessions",
                 "settings/prompts/.credentials.json",
@@ -890,6 +893,7 @@ mod tests {
         assert_eq!(got, ["config.toml", "org.md", "prompts/page-password.md"]);
         let never = [
             "settings/https",
+            "settings/page-account",
             "settings/page-password",
             "settings/page-sessions",
             "settings/prompts/.credentials.json",

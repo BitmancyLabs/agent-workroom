@@ -1503,4 +1503,4 @@ fn deny_response(request_id: &str, message: &str) -> Value {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

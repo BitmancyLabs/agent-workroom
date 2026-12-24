@@ -1,4 +1,5 @@
 use super::*;
+use signin::{Account, Device};
 
 /// A password no one wrote down, made when the test runs (as in `crates/signin/src/tests.rs`, which says why).
 fn made_up() -> String {
@@ -9,6 +10,32 @@ fn made_up() -> String {
 fn page_password() -> &'static str {
     static CHOSEN: OnceLock<String> = OnceLock::new();
     CHOSEN.get_or_init(made_up)
+}
+
+/// Somebody's account with this password.
+fn account_with(password: &str) -> Account {
+    Account {
+        person: "somebody".into(),
+        hash: password::hash(password).unwrap(), // leak-gate: allow test password, no secret
+    }
+}
+
+/// A sign-in without the server around it, to an account that is in no file: the password checked, and begun when it was
+/// right; and does a request bring one that holds.
+trait InOneStep {
+    fn sign_in(&self, given: &str, to: &Account, from: &str, at: i64) -> Answer;
+    fn signed_in(&self, req: &Request, to: &Account, at: i64) -> bool;
+}
+
+type Answer = Result<String, (u16, String)>;
+
+impl InOneStep for Gate {
+    fn sign_in(&self, given: &str, to: &Account, from: &str, at: i64) -> Answer {
+        self.begin(self.check(given, to, from, at)?, Device::of(""), at)
+    }
+    fn signed_in(&self, req: &Request, to: &Account, at: i64) -> bool {
+        cookie_of(req).is_some_and(|token| self.holds(token, to, at))
+    }
 }
 
 #[test]
@@ -232,39 +259,39 @@ fn a_change_is_taken_only_as_json_from_its_own_page() {
 #[test]
 fn a_browser_signs_in_with_the_password_and_its_session_ends_when_the_password_changes() {
     let gate = Gate::new(None);
-    let hash = password::hash(page_password()).unwrap();
+    let account = account_with(page_password());
     let t0 = 1_000_000;
     assert_eq!(
-        gate.sign_in(&made_up(), &hash, "192.0.2.1", t0)
+        gate.sign_in(&made_up(), &account, "192.0.2.1", t0)
             .unwrap_err()
             .0,
         401
     );
     let token = gate
-        .sign_in(page_password(), &hash, "192.0.2.1", t0)
+        .sign_in(page_password(), &account, "192.0.2.1", t0)
         .unwrap();
     assert_eq!(token.len(), 64);
     let mut with = req(
         "GET",
         &[("cookie", &format!("theme=dark; {COOKIE}={token}"))],
     );
-    assert!(gate.signed_in(&with, &hash, t0));
-    assert!(!gate.signed_in(&req("GET", &[]), &hash, t0), "no cookie");
+    assert!(gate.signed_in(&with, &account, t0));
+    assert!(!gate.signed_in(&req("GET", &[]), &account, t0), "no cookie");
     with.headers
         .insert("cookie".into(), format!("{COOKIE}={}", "0".repeat(64)));
-    assert!(!gate.signed_in(&with, &hash, t0), "a made-up token");
+    assert!(!gate.signed_in(&with, &account, t0), "a made-up token");
     let with = Request::with_cookie(&token);
-    let other = password::hash(&made_up()).unwrap();
+    let other = account_with(&made_up());
     assert!(
         !gate.signed_in(&with, &other, t0),
         "a changed password ends it"
     );
     assert!(
-        !gate.signed_in(&with, &hash, t0 + SESSION_SECS),
+        !gate.signed_in(&with, &account, t0 + SESSION_SECS),
         "a session not used lasts a week"
     );
     gate.sign_out(&with);
-    assert!(!gate.signed_in(&with, &hash, t0), "signed out");
+    assert!(!gate.signed_in(&with, &account, t0), "signed out");
 }
 
 /// A restart (an update, a deploy) does not sign a browser out: the session is kept beside the password, as the
@@ -277,13 +304,13 @@ fn a_sign_in_outlives_a_restart_and_the_kept_file_holds_no_token() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let settings_file = dir.join("config.toml");
-    let hash = password::hash(page_password()).unwrap();
+    let account = account_with(page_password());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64;
     let token = Gate::new(Some(settings_file.clone()))
-        .sign_in(page_password(), &hash, "192.0.2.1", now)
+        .sign_in(page_password(), &account, "192.0.2.1", now)
         .unwrap();
     let kept = password::sessions_file_for(Some(&settings_file)).unwrap();
     let text = std::fs::read_to_string(&kept).unwrap();
@@ -300,22 +327,22 @@ fn a_sign_in_outlives_a_restart_and_the_kept_file_holds_no_token() {
     let with = Request::with_cookie(&token);
     let restarted = Gate::new(Some(settings_file.clone()));
     assert!(
-        restarted.signed_in(&with, &hash, now),
+        restarted.signed_in(&with, &account, now),
         "still signed in after a restart"
     );
-    let other = password::hash(&made_up()).unwrap();
+    let other = account_with(&made_up());
     assert!(
         !restarted.signed_in(&with, &other, now),
         "a changed password still ends it"
     );
     assert!(
-        !restarted.signed_in(&with, &hash, now + SESSION_SECS),
+        !restarted.signed_in(&with, &account, now + SESSION_SECS),
         "it still lasts a week"
     );
 
     restarted.sign_out(&with);
     assert!(
-        !Gate::new(Some(settings_file.clone())).signed_in(&with, &hash, now),
+        !Gate::new(Some(settings_file.clone())).signed_in(&with, &account, now),
         "signing out is kept too"
     );
 
@@ -325,7 +352,7 @@ fn a_sign_in_outlives_a_restart_and_the_kept_file_holds_no_token() {
         format!("not a line\n{} 5 {}\n", "ab".repeat(32), "cd".repeat(32)),
     )
     .unwrap();
-    assert!(!Gate::new(Some(settings_file)).signed_in(&with, &hash, now));
+    assert!(!Gate::new(Some(settings_file)).signed_in(&with, &account, now));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -333,31 +360,31 @@ fn a_sign_in_outlives_a_restart_and_the_kept_file_holds_no_token() {
 fn a_sign_in_ends_after_a_week_without_use_and_never_later_than_90_days() {
     let day = 24 * 3600;
     let gate = Gate::new(None);
-    let hash = password::hash(page_password()).unwrap();
+    let account = account_with(page_password());
     let t0 = 1_000_000;
     let sign_in = || {
-        let token = gate.sign_in(page_password(), &hash, "192.0.2.1", t0);
+        let token = gate.sign_in(page_password(), &account, "192.0.2.1", t0);
         Request::with_cookie(&token.unwrap())
     };
     let (daily, once) = (sign_in(), sign_in());
     gate.used(&once, t0 + day);
-    assert!(gate.signed_in(&once, &hash, t0 + 8 * day - 1));
+    assert!(gate.signed_in(&once, &account, t0 + 8 * day - 1));
     assert!(
-        !gate.signed_in(&once, &hash, t0 + 8 * day),
+        !gate.signed_in(&once, &account, t0 + 8 * day),
         "a week after its last use"
     );
     gate.used(&once, t0 + 8 * day);
     assert!(
-        !gate.signed_in(&once, &hash, t0 + 8 * day),
+        !gate.signed_in(&once, &account, t0 + 8 * day),
         "one that ended is not brought back by a request"
     );
     for d in 1..90 {
-        assert!(gate.signed_in(&daily, &hash, t0 + d * day), "day {d}");
+        assert!(gate.signed_in(&daily, &account, t0 + d * day), "day {d}");
         gate.used(&daily, t0 + d * day);
     }
-    assert!(gate.signed_in(&daily, &hash, t0 + 90 * day - 1));
+    assert!(gate.signed_in(&daily, &account, t0 + 90 * day - 1));
     assert!(
-        !gate.signed_in(&daily, &hash, t0 + 90 * day),
+        !gate.signed_in(&daily, &account, t0 + 90 * day),
         "used every day, it still ends 90 days after signing in"
     );
 }
@@ -366,10 +393,10 @@ fn a_sign_in_ends_after_a_week_without_use_and_never_later_than_90_days() {
 #[test]
 fn the_cookie_lasts_a_week_and_is_sent_again_at_each_use() {
     let gate = Gate::new(None);
-    let hash = password::hash(page_password()).unwrap();
+    let account = account_with(page_password());
     let t0 = 1_000_000;
     let token = gate
-        .sign_in(page_password(), &hash, "192.0.2.1", t0)
+        .sign_in(page_password(), &account, "192.0.2.1", t0)
         .unwrap();
     let with = Request::with_cookie(&token);
     let again = gate.used(&with, t0 + 3600).unwrap();
@@ -410,7 +437,7 @@ fn use_is_kept_now_and_then_and_older_kept_sessions_still_hold() {
     std::fs::create_dir_all(&dir).unwrap();
     let settings_file = dir.join("config.toml");
     let kept = password::sessions_file_for(Some(&settings_file)).unwrap();
-    let hash = password::hash(page_password()).unwrap();
+    let account = account_with(page_password());
     let day = 24 * 3600;
     let t0 = now();
     // Signed in 5 days ago, as the older version wrote it.
@@ -420,16 +447,16 @@ fn use_is_kept_now_and_then_and_older_kept_sessions_still_hold() {
         "{} {} {}\n",
         hex(&password::fingerprint(&token)),
         t0 + 2 * day,
-        hex(&password::fingerprint(&hash))
+        hex(&password::fingerprint(&account.hash)) // leak-gate: allow test password, no secret
     );
     std::fs::write(&kept, &line).unwrap();
     let with = Request::with_cookie(&token);
     let gate = Gate::new(Some(settings_file.clone()));
     assert!(
-        gate.signed_in(&with, &hash, t0),
+        gate.signed_in(&with, &account, t0),
         "it holds after the update"
     );
-    assert!(!gate.signed_in(&with, &hash, t0 + 2 * day));
+    assert!(!gate.signed_in(&with, &account, t0 + 2 * day));
 
     gate.used(&with, t0);
     let written = std::fs::read_to_string(&kept).unwrap();
@@ -445,18 +472,18 @@ fn use_is_kept_now_and_then_and_older_kept_sessions_still_hold() {
 
     // After a restart: its new end, and still 90 days from the sign-in, which was 5 days ago.
     let gate = Gate::new(Some(settings_file));
-    assert!(gate.signed_in(&with, &hash, t0 + 7 * day));
+    assert!(gate.signed_in(&with, &account, t0 + 7 * day));
     for d in 1..85 {
         gate.used(&with, t0 + d * day);
     }
-    assert!(gate.signed_in(&with, &hash, t0 + 85 * day - 1));
-    assert!(!gate.signed_in(&with, &hash, t0 + 85 * day));
+    assert!(gate.signed_in(&with, &account, t0 + 85 * day - 1));
+    assert!(!gate.signed_in(&with, &account, t0 + 85 * day));
     let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A live stream in a thread of its own, as `handle` runs one: where its events are put in, and the browser's end.
 fn a_stream(
-    still: Option<Box<dyn Fn() -> bool + Send>>,
+    still: Option<Box<dyn Fn() -> Still + Send>>,
 ) -> (std::sync::mpsc::Sender<(i64, String)>, TcpStream) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -466,7 +493,7 @@ fn a_stream(
     let (server_side, _) = listener.accept().unwrap();
     let (put, live) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let still = still.as_ref().map(|f| f.as_ref() as &dyn Fn() -> bool);
+        let still = still.as_ref().map(|f| f.as_ref() as &dyn Fn() -> Still);
         follow(&live, &mut Conn::plain(server_side), 0, still, &Some);
     });
     (put, browser)
@@ -486,23 +513,27 @@ fn a_live_stream_ends_with_its_sign_in_and_this_users_own_goes_on() {
     use std::sync::atomic::{AtomicI64, Ordering};
     for way in ["signed out", "password changed", "time ran out"] {
         let gate = Arc::new(Gate::new(None));
-        let hash = Arc::new(Mutex::new(password::hash(page_password()).unwrap()));
+        let account = Arc::new(Mutex::new(account_with(page_password())));
         let clock = Arc::new(AtomicI64::new(1_000_000));
-        let given = lock(&hash).clone();
+        let given = lock(&account).clone();
         let token = gate
             .sign_in(page_password(), &given, "192.0.2.1", 1_000_000)
             .unwrap();
-        let (g, h, c, t) = (gate.clone(), hash.clone(), clock.clone(), token.clone());
+        let (g, a, c, t) = (gate.clone(), account.clone(), clock.clone(), token.clone());
         let still = move || {
-            let hash = lock(&h).clone();
-            g.signed_in(&Request::with_cookie(&t), &hash, c.load(Ordering::SeqCst))
+            let account = lock(&a).clone();
+            let at = c.load(Ordering::SeqCst);
+            match g.signed_in(&Request::with_cookie(&t), &account, at) {
+                true => Still::Holds,
+                false => Still::Ended,
+            }
         };
         let (put, mut browser) = a_stream(Some(Box::new(still)));
         put.send((1, "first".into())).unwrap();
         assert!(next_event(&mut browser).contains("first"), "{way}");
         match way {
             "signed out" => gate.sign_out(&Request::with_cookie(&token)),
-            "password changed" => *lock(&hash) = password::hash(&made_up()).unwrap(),
+            "password changed" => *lock(&account) = account_with(&made_up()),
             _ => clock.store(1_000_000 + SESSION_SECS, Ordering::SeqCst),
         }
         // With an event at once, or with none at all.
@@ -521,25 +552,25 @@ fn a_live_stream_ends_with_its_sign_in_and_this_users_own_goes_on() {
 #[test]
 fn wrong_passwords_are_checked_only_so_often() {
     let gate = Gate::new(None);
-    let hash = password::hash(page_password()).unwrap();
+    let account = account_with(page_password());
     let t0 = 1_000_000;
     for i in 0..TRIES_PER_MINUTE {
         assert_eq!(
-            gate.sign_in(&made_up(), &hash, "192.0.2.1", t0 + i as i64)
+            gate.sign_in(&made_up(), &account, "192.0.2.1", t0 + i as i64)
                 .unwrap_err()
                 .0,
             401
         );
     }
     assert_eq!(
-        gate.sign_in(page_password(), &hash, "192.0.2.1", t0 + 10)
+        gate.sign_in(page_password(), &account, "192.0.2.1", t0 + 10)
             .unwrap_err()
             .0,
         429,
         "not even the right one is checked for now"
     );
     assert!(
-        gate.sign_in(page_password(), &hash, "192.0.2.1", t0 + 70)
+        gate.sign_in(page_password(), &account, "192.0.2.1", t0 + 70)
             .is_ok(),
         "a minute later it is"
     );
@@ -548,20 +579,20 @@ fn wrong_passwords_are_checked_only_so_often() {
 #[test]
 fn one_address_guessing_wrong_does_not_lock_out_another() {
     let gate = Gate::new(None);
-    let hash = password::hash(page_password()).unwrap();
+    let account = account_with(page_password());
     let t0 = 1_000_000;
     for i in 0..TRIES_PER_MINUTE {
-        let _ = gate.sign_in(&made_up(), &hash, "192.0.2.66", t0 + i as i64);
+        let _ = gate.sign_in(&made_up(), &account, "192.0.2.66", t0 + i as i64);
     }
     assert_eq!(
-        gate.sign_in(page_password(), &hash, "192.0.2.66", t0 + 10)
+        gate.sign_in(page_password(), &account, "192.0.2.66", t0 + 10)
             .unwrap_err()
             .0,
         429,
         "the guessing address waits"
     );
     assert!(
-        gate.sign_in(page_password(), &hash, "192.0.2.7", t0 + 10)
+        gate.sign_in(page_password(), &account, "192.0.2.7", t0 + 10)
             .is_ok(),
         "another address signs in"
     );
@@ -571,13 +602,13 @@ fn one_address_guessing_wrong_does_not_lock_out_another() {
         gate.guessed_wrong(&format!("guesser-{i}"), t0);
     }
     assert_eq!(
-        gate.sign_in(page_password(), &hash, "192.0.2.7", t0 + 1)
+        gate.sign_in(page_password(), &account, "192.0.2.7", t0 + 1)
             .unwrap_err()
             .0,
         429
     );
     assert!(
-        gate.sign_in(page_password(), &hash, "192.0.2.7", t0 + 3601)
+        gate.sign_in(page_password(), &account, "192.0.2.7", t0 + 3601)
             .is_ok(),
         "an hour later they are forgotten"
     );
@@ -588,24 +619,24 @@ fn one_address_guessing_wrong_does_not_lock_out_another() {
 #[test]
 fn wrong_passwords_from_one_ipv6_network_are_counted_together() {
     let gate = Gate::new(None);
-    let hash = password::hash(page_password()).unwrap();
+    let account = account_with(page_password());
     let t0 = 1_000_000;
     for i in 0..TRIES_PER_MINUTE {
         let from = format!("2001:db8:1:2::{:x}", i + 1);
         assert_eq!(
-            gate.sign_in(&made_up(), &hash, &from, t0).unwrap_err().0,
+            gate.sign_in(&made_up(), &account, &from, t0).unwrap_err().0,
             401
         );
     }
     assert_eq!(
-        gate.sign_in(&made_up(), &hash, "2001:db8:1:2:ffff::99", t0 + 1)
+        gate.sign_in(&made_up(), &account, "2001:db8:1:2:ffff::99", t0 + 1)
             .unwrap_err()
             .0,
         429,
         "a new address of the same network waits too"
     );
     assert!(gate
-        .sign_in(page_password(), &hash, "2001:db8:1:3::1", t0 + 1)
+        .sign_in(page_password(), &account, "2001:db8:1:3::1", t0 + 1)
         .is_ok());
     // The same for the setup code.
     let gate = Gate::new(None);
@@ -852,13 +883,13 @@ fn one_address_cannot_hold_every_connection_and_this_user_always_gets_one() {
 #[test]
 fn sign_ins_that_arrive_together_are_checked_no_more_than_the_limit() {
     let gate = Arc::new(Gate::new(None));
-    let hash = password::hash(page_password()).unwrap();
+    let account = account_with(page_password());
     let t0 = 1_000_000;
     let answers: Vec<u16> = (0..20)
         .map(|_| {
-            let (gate, hash) = (gate.clone(), hash.clone());
+            let (gate, account) = (gate.clone(), account.clone());
             std::thread::spawn(move || {
-                gate.sign_in(&made_up(), &hash, "192.0.2.5", t0)
+                gate.sign_in(&made_up(), &account, "192.0.2.5", t0)
                     .unwrap_err()
                     .0
             })
@@ -878,7 +909,7 @@ fn sign_ins_that_arrive_together_are_checked_no_more_than_the_limit() {
     let other = Gate::new(None);
     for i in 0..TRIES_PER_MINUTE + 2 {
         assert!(other
-            .sign_in(page_password(), &hash, "192.0.2.6", t0 + i as i64)
+            .sign_in(page_password(), &account, "192.0.2.6", t0 + i as i64)
             .is_ok());
     }
 }
@@ -990,26 +1021,27 @@ fn the_setup_link_chooses_the_first_password_once() {
         "a made-up code"
     );
     assert_eq!(
-        gate.set_up(&code, &made_up()[..11], "192.0.2.1", t0, ok)
+        gate.set_up(&code, &made_up()[..14], "192.0.2.1", t0, ok)
             .unwrap_err()
             .0,
         400
     );
     let refused = gate.set_up(&code, page_password(), "192.0.2.1", t0, || {
-        Err("disk full".into())
+        Err((500, "disk full".into()))
     });
     assert_eq!(refused.unwrap_err().0, 500);
     assert!(
-        gate.password_hash().is_none(),
+        gate.account().unwrap().is_none(),
         "a choice the record does not hold is not kept"
     );
-    let token = gate
+    let chosen = gate
         .set_up(&code, page_password(), "192.0.2.1", t0, ok)
         .unwrap();
-    let hash = gate.password_hash().expect("the password is kept");
-    assert!(password::verify(page_password(), &hash)); // leak-gate: allow test password, no secret
+    let token = gate.begin(chosen, Device::of(""), t0).unwrap();
+    let account = gate.account().unwrap().expect("the password is kept");
+    assert!(password::verify(page_password(), &account.hash)); // leak-gate: allow test password, no secret
     assert!(
-        gate.signed_in(&Request::with_cookie(&token), &hash, t0),
+        gate.signed_in(&Request::with_cookie(&token), &account, t0),
         "and the browser that chose it is signed in"
     );
     assert!(!gate.in_setup(), "the code is used up");
@@ -1020,6 +1052,351 @@ fn the_setup_link_chooses_the_first_password_once() {
         409
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// One request as `handle` takes it from `peer`: the whole answer, head and body.
+fn ask(on: &(Arc<Engine>, Arc<Gate>), peer: Peer, line: &str, head: &str, body: &str) -> String {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let host = match peer {
+        Peer::Me => format!("127.0.0.1:{port}"),
+        _ => "workroom.example.test".to_string(),
+    };
+    let sent = format!(
+        "{line} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{head}\r\n{body}",
+        body.len()
+    );
+    c.write_all(sent.as_bytes()).unwrap();
+    let tcp = listener.accept().unwrap().0;
+    let (engine, gate) = on.clone();
+    let served = std::thread::spawn(move || handle(engine, gate, tcp, peer, port, None));
+    let mut answer = String::new();
+    c.read_to_string(&mut answer).unwrap();
+    drop(c);
+    served.join().unwrap();
+    answer
+}
+
+/// The people the record names for this action, oldest first; "nobody" where it names none.
+fn who_did(engine: &Engine, action: &str) -> Vec<String> {
+    let all = engine
+        .record_entries(None, Some(action), usize::MAX)
+        .unwrap();
+    let mut all: Vec<_> = all["entries"].as_array().unwrap().iter().collect();
+    all.sort_by_key(|e| e["seq"].as_i64());
+    all.iter()
+        .map(|e| e["detail"][crate::people::FIELD].as_str())
+        .map(|id| id.unwrap_or("nobody").to_string())
+        .collect()
+}
+
+/// The account here is Ben's, and Ada runs the computer: so what comes with a sign-in is told from what comes without.
+#[test]
+fn a_request_is_the_persons_who_signed_in_and_nobodys_until_then() {
+    let dir = testdir::TestDir::new("wr", "api-person");
+    let engine = crate::engine::tests::engine_in(&dir, "");
+    let db = rusqlite::Connection::open(crate::paths::db_file(&engine.home)).unwrap();
+    let ada = engine.own_person.clone();
+    let ben = crate::people::make(&db, None, false).unwrap();
+    let settings_file = dir.join("page").join("config.toml");
+    let gate = Arc::new(Gate::new(Some(settings_file.clone())));
+    gate.belongs_to(&ben);
+    let on = (engine.clone(), gate.clone());
+    let secret = |given: &str| json!({ "password": given }).to_string(); // leak-gate: allow form field name, no secret
+
+    // Choosing the first password: nobody's with a wrong code, Ben's once it worked.
+    let code = gate.open_setup().unwrap();
+    let choose = |code: &str| {
+        let body = json!({"code": code, "password": page_password()}).to_string(); // leak-gate: allow test password, no secret
+        ask(&on, Peer::Away, "POST /api/setup", "", &body)
+    };
+    assert!(choose("guess").starts_with("HTTP/1.1 403"));
+    assert_eq!(who_did(&engine, "page.password_chosen"), [""; 0]);
+    assert!(choose(&code).starts_with("HTTP/1.1 200"));
+    assert_eq!(who_did(&engine, "page.password_chosen"), [ben.as_str()]);
+
+    // Signing in, the same; and what the browser says of itself is kept in our words alone.
+    let sign_in = |given: &str| {
+        let head = "User-Agent: Mozilla/5.0 (X11; Linux) <mine> Firefox/140.0\r\n";
+        ask(&on, Peer::Away, "POST /api/signin", head, &secret(given))
+    };
+    assert!(sign_in(&made_up()).starts_with("HTTP/1.1 401"));
+    assert_eq!(who_did(&engine, "page.sign_in"), [""; 0]);
+    let answer = sign_in(page_password());
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert_eq!(who_did(&engine, "page.sign_in"), [ben.as_str()]);
+    let kept = password::sessions_file_for(Some(&settings_file)).unwrap(); // leak-gate: allow password module call, no secret
+    let lines = std::fs::read_to_string(&kept).unwrap();
+    assert!(lines.contains("Firefox on Linux\n") && !lines.contains("mine"));
+
+    let token = answer.split_once(&format!("{COOKIE}=")).unwrap().1;
+    let token = token.split_once(';').unwrap().0;
+    let with = Request::with_cookie(token);
+    let without = Request::empty();
+    let who = |req: &Request, by_sign_in: bool| person_of(&engine, &gate, req, by_sign_in).unwrap();
+    assert_eq!(
+        (who(&with, true), who(&without, true)),
+        (ben.clone(), String::new())
+    );
+    assert_eq!(
+        (who(&with, false), who(&without, false)),
+        (ada.clone(), ada.clone()),
+        "a browser on this computer is Ada's"
+    );
+    let cookie = format!("Cookie: {COOKIE}={token}\r\n");
+    let state = |peer: Peer| ask(&on, peer, "GET /api/signin", &cookie, "");
+    assert!(state(Peer::Away).contains("\"signed_in\":true"));
+
+    // Another sign-in, that is signed out: Ben's too.
+    let other = sign_in(page_password());
+    let other = other.split_once(&format!("{COOKIE}=")).unwrap().1;
+    let other = format!("Cookie: {COOKIE}={}\r\n", other.split_once(';').unwrap().0);
+    ask(&on, Peer::Away, "POST /api/signout", &other, "{}");
+    assert_eq!(who_did(&engine, "page.sign_out"), [ben.as_str()]);
+
+    // Removed: the sign-in has ended, also in the file, and the right password lets nobody in.
+    let removed = |ts: i64| {
+        db.execute(
+            "UPDATE people SET removed_ts = ?1 WHERE id = ?2",
+            (ts, &ben),
+        )
+        .unwrap()
+    };
+    removed(5);
+    assert!(state(Peer::Away).contains("password_set"));
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "");
+    let answer = sign_in(page_password());
+    assert!(answer.starts_with("HTTP/1.1 403") && answer.contains("was removed"));
+    assert_eq!(who_did(&engine, "page.sign_in").len(), 2);
+    assert!(state(Peer::Me).contains("\"signed_in\":true"));
+    removed(0);
+    assert!(!state(Peer::Away).contains("signed_in"), "it stays ended");
+}
+
+/// An engine with a page password that is its own person's, a browser signed in with it (its cookie line), and a
+/// connection to the database beside the engine's.
+fn signed_in_here(
+    dir: &std::path::Path,
+) -> ((Arc<Engine>, Arc<Gate>), String, rusqlite::Connection) {
+    let engine = crate::engine::tests::engine_in(dir, "");
+    let settings_file = dir.join("page").join("config.toml");
+    password::choose(Some(&settings_file), page_password()).unwrap(); // leak-gate: allow password module call, no secret
+    let gate = Arc::new(Gate::new(Some(settings_file)));
+    gate.belongs_to(&engine.own_person);
+    let account = gate.account().unwrap().unwrap();
+    let token = gate
+        .sign_in(page_password(), &account, "192.0.2.1", now())
+        .unwrap();
+    let db = rusqlite::Connection::open(crate::paths::db_file(&engine.home)).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    let cookie = format!("Cookie: {COOKIE}={token}\r\n");
+    ((engine, gate), cookie, db)
+}
+
+/// A read that fails for a moment says nothing of the person: the request is told to try again, never that the sign-in
+/// ended, and the sign-in is there when it can be read again.
+#[test]
+fn a_request_whose_person_cannot_be_read_just_now_is_told_to_try_again() {
+    let dir = testdir::TestDir::new("wr", "api-cannot-tell");
+    let (on, cookie, db) = signed_in_here(&dir);
+    let read = |fails: bool| {
+        let (from, to) = match fails {
+            true => ("people", "aside"),
+            false => ("aside", "people"),
+        };
+        db.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+            .unwrap();
+    };
+    read(true);
+    for path in ["/", "/api/state", "/api/signin", "/api/events"] {
+        let answer = ask(&on, Peer::Away, &format!("GET {path}"), &cookie, "");
+        assert!(answer.starts_with("HTTP/1.1 503"), "{path}: {answer}");
+        assert!(answer.contains("try again") && answer.contains("Retry-After: "));
+        assert!(!answer.contains("Set-Cookie") && !answer.contains("password_set"));
+    }
+    // Nor is anybody let in with the right password, and a browser with no sign-in still gets the page to sign in on.
+    let body = json!({"password": page_password()}).to_string(); // leak-gate: allow test password, no secret
+    let answer = ask(&on, Peer::Away, "POST /api/signin", "", &body);
+    assert!(answer.starts_with("HTTP/1.1 503") && answer.contains("try again"));
+    assert_eq!(who_did(&on.0, "page.sign_in"), [""; 0]);
+    let answer = ask(&on, Peer::Away, "GET /api/signin", "", "");
+    assert!(answer.contains("\"password_set\":true"), "{answer}");
+    assert!(ask(&on, Peer::Me, "GET /api/signin", "", "").starts_with("HTTP/1.1 200"));
+    read(false);
+    let answer = ask(&on, Peer::Away, "GET /api/signin", &cookie, "");
+    assert!(answer.contains("\"signed_in\":true"), "{answer}");
+}
+
+/// The live updates themselves, as `handle` opens them for a signed-in browser: they wait while it cannot be told whether
+/// the person may see them, miss nothing, and end when the person is removed.
+#[test]
+fn the_live_updates_wait_while_it_cannot_be_told_and_end_for_a_removed_person() {
+    let dir = testdir::TestDir::new("wr", "api-live-person");
+    let (on, cookie, db) = signed_in_here(&dir);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let head = format!("GET /api/events HTTP/1.1\r\nHost: workroom.example.test\r\n{cookie}\r\n");
+    browser.write_all(head.as_bytes()).unwrap();
+    let tcp = listener.accept().unwrap().0;
+    let (engine, gate) = on.clone();
+    let served = std::thread::spawn(move || handle(engine, gate, tcp, Peer::Away, 1, None));
+    let mut got = String::new();
+    let mut read_until = |word: &str| {
+        browser
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        while !got.contains(word) {
+            let more = next_event(&mut browser);
+            assert!(!more.is_empty(), "it ended before {word}: {got}");
+            got.push_str(&more);
+        }
+        std::mem::take(&mut got)
+    };
+    let say = |text: &str| on.0.emit(0, 0, "note", json!({"text": text}));
+    say("the first");
+    let opened = read_until("the first");
+    assert!(opened.starts_with("HTTP/1.1 200"), "{opened}");
+
+    db.execute_batch("ALTER TABLE people RENAME TO aside")
+        .unwrap();
+    say("the second");
+    // Nothing is sent, for longer than the stream goes without asking, and it does not end.
+    browser
+        .set_read_timeout(Some(Duration::from_millis(1500)))
+        .unwrap();
+    let nothing = browser.read(&mut [0u8; 256]).unwrap_err().kind();
+    assert!(matches!(
+        nothing,
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+    db.execute_batch("ALTER TABLE aside RENAME TO people")
+        .unwrap();
+    browser
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let mut got = String::new();
+    // To the end of that event: nothing of it is left for what is read next.
+    while !(got.contains("the second") && got.ends_with("\n\n")) {
+        let more = next_event(&mut browser);
+        assert!(!more.is_empty(), "it ended: {got}");
+        got.push_str(&more);
+    }
+
+    db.execute("UPDATE people SET removed_ts = 5", []).unwrap();
+    say("not for them");
+    // Nothing but the end: a stream that went on would say this, or a keep-alive, first.
+    let rest = next_event(&mut browser);
+    assert_eq!(rest, "", "it goes on for a removed person");
+    served.join().unwrap();
+}
+
+/// The account's file names somebody of another data folder: nobody signs in here, the words say what to do, and once the
+/// file is deleted the password is the person's here, with no start between.
+#[test]
+fn an_account_of_another_data_folders_person_lets_nobody_in_until_its_file_is_deleted() {
+    let dir = testdir::TestDir::new("wr", "api-strange");
+    let ((engine, gate), cookie, _db) = signed_in_here(&dir);
+    let whose = dir.join("page").join("page-account");
+    let elsewhere = signin::SignIns::new(Some(dir.join("page").join("config.toml")));
+    std::fs::remove_file(&whose).unwrap();
+    elsewhere.belongs_to("ben");
+    let named = std::fs::read(&whose).unwrap();
+    let on = (engine.clone(), gate.clone());
+    let sign_in = || {
+        let body = json!({"password": page_password()}).to_string(); // leak-gate: allow test password, no secret
+        ask(&on, Peer::Away, "POST /api/signin", "", &body)
+    };
+    for (peer, path) in [
+        (Peer::Away, "/"),
+        (Peer::Away, "/api/state"),
+        (Peer::Away, "/api/signin"),
+        (Peer::Here, "/"),
+    ] {
+        let answer = ask(&on, peer, &format!("GET {path}"), &cookie, "");
+        assert!(
+            answer.starts_with("HTTP/1.1 403") && answer.contains(crate::people::STRANGE),
+            "{path}: {answer}"
+        );
+    }
+    assert!(sign_in().starts_with("HTTP/1.1 403"));
+    // Nor when the file was changed while the password was being checked, nor a browser signed in at the other folder's
+    // Workroom, whose sign-in is not this one's to end.
+    let changed = let_in(&engine, "ben", "page.sign_in", json!({})).unwrap_err();
+    assert_eq!(changed, (403, crate::people::STRANGE.to_string()));
+    let bens = gate.account().unwrap().unwrap();
+    let token = gate.sign_in(page_password(), &bens, "192.0.2.1", now());
+    let with = Request::with_cookie(&token.unwrap());
+    assert_eq!(person_of(&engine, &gate, &with, true).unwrap(), "");
+    assert!(gate.signed_in(&with, &bens, now()));
+    // Nor with a setup link, where the password is gone.
+    let password_file = dir.join("page").join("page-password");
+    let kept = std::fs::read(&password_file).unwrap();
+    std::fs::remove_file(&password_file).unwrap();
+    let code = gate.open_setup().unwrap();
+    let body = json!({"code": code, "password": page_password()}).to_string(); // leak-gate: allow test password, no secret
+    let answer = ask(&on, Peer::Away, "POST /api/setup", "", &body);
+    assert!(answer.starts_with("HTTP/1.1 403") && !password_file.exists());
+    std::fs::write(&password_file, kept).unwrap();
+
+    assert!(ask(&on, Peer::Me, "GET /api/signin", "", "").starts_with("HTTP/1.1 200"));
+    assert_eq!(std::fs::read(&whose).unwrap(), named, "no file is changed");
+    assert_eq!(who_did(&engine, "page.sign_in"), [""; 0]);
+
+    std::fs::remove_file(&whose).unwrap();
+    let answer = ask(&on, Peer::Away, "GET /api/signin", &cookie, "");
+    assert!(answer.contains("\"signed_in\":true"), "{answer}");
+    assert!(sign_in().starts_with("HTTP/1.1 200"));
+    let own = engine.own_person.as_str();
+    assert_eq!(who_did(&engine, "page.sign_in"), [own]);
+    assert_eq!(gate.person().unwrap(), own);
+    assert!(std::fs::read_to_string(&whose).unwrap().starts_with(own));
+}
+
+/// Nobody is let in from elsewhere while a file is damaged, and the page says why; this computer's own browser goes on.
+#[test]
+fn a_damaged_file_lets_nobody_in_and_the_page_says_why() {
+    let dir = testdir::TestDir::new("wr", "api-damaged");
+    let engine = crate::engine::tests::engine_in(&dir, "");
+    let settings_file = dir.join("page").join("config.toml");
+    password::choose(Some(&settings_file), page_password()).unwrap(); // leak-gate: allow password module call, no secret
+    let gate = Arc::new(Gate::new(Some(settings_file.clone())));
+    gate.belongs_to(&engine.own_person);
+    let account = gate.account().unwrap().unwrap();
+    let token = gate
+        .sign_in(page_password(), &account, "192.0.2.1", now())
+        .unwrap();
+    let cookie = format!("Cookie: {COOKIE}={token}\r\n");
+    let on = (engine.clone(), gate.clone());
+    let signed_in =
+        || ask(&on, Peer::Away, "GET /api/signin", &cookie, "").contains("\"signed_in\":true");
+    for name in ["page-password", "page-account"] {
+        assert!(signed_in());
+        let file = settings_file.with_file_name(name);
+        let whole = std::fs::read(&file).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        for (peer, path) in [
+            (Peer::Away, "/"),
+            (Peer::Away, "/api/state"),
+            (Peer::Away, "/api/signin"),
+            (Peer::Here, "/"),
+        ] {
+            let answer = ask(&on, peer, &format!("GET {path}"), &cookie, "");
+            assert!(
+                answer.starts_with("HTTP/1.1 403") && answer.contains(name),
+                "{path}: {answer}"
+            );
+        }
+        let body = json!({"password": page_password()}).to_string(); // leak-gate: allow test password, no secret
+        let answer = ask(&on, Peer::Away, "POST /api/signin", "", &body);
+        assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+        assert!(ask(&on, Peer::Me, "GET /api/signin", "", "").starts_with("HTTP/1.1 200"));
+        std::fs::write(&file, whole).unwrap();
+    }
+    assert!(signed_in(), "whole again, it goes on");
+    std::fs::remove_file(settings_file.with_file_name("page-password")).unwrap();
+    let answer = ask(&on, Peer::Away, "GET /", &cookie, "");
+    assert!(answer.starts_with("HTTP/1.1 403") && answer.contains("has no page password"));
 }
 
 #[test]

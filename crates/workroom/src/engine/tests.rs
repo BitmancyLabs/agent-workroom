@@ -2,7 +2,7 @@ use super::*;
 
 /// An engine of its own for a test: its data in `dir`, its settings file there too, with an agent program that does
 /// nothing and `more` below its `[agent]`.
-pub(super) fn engine_in(dir: &Path, more: &str) -> Arc<Engine> {
+pub(crate) fn engine_in(dir: &Path, more: &str) -> Arc<Engine> {
     let file = dir.join("settings.toml");
     std::fs::write(&file, format!("[agent]\nprogram = \"/bin/true\"\n{more}")).unwrap();
     let settings = crate::settings::Settings::load_from(Some(file)).unwrap();

@@ -203,7 +203,15 @@ Open it on your phone or laptop, choose a password, and that browser is signed i
 sign-in page; your own browser on the machine still does not. `workroom password set` chooses or changes it from the
 terminal instead, `workroom password clear` removes it and signs every browser out, and `workroom password status` says
 whether one is set. `workroom config set host 0.0.0.0` keeps the address for every start. The password is kept as a
-hash in `page-password`, beside the settings file. A sign-in ends after a week in which nobody used the page in
+hash in `page-password`, beside the settings file, and a new one has at least 15 characters (a shorter one from before works
+until it is changed). `page-account`, beside it, says whose it is: yours, the person who runs the computer. There is one
+account for now, and no way to add another. When either file is damaged or cannot be read, nobody signs in and the page
+says why; your own browser on the machine goes on. When `page-account` alone is missing, the password is yours again. When it
+is missing and the database is new too, nothing says who you were: you get a new id, and browsers that were signed in must
+sign in again. When another data folder was started with the same settings first, the password is its person's, and yours
+says so and lets nobody in from elsewhere: delete `page-account`, and the password is yours. A
+sign-in is kept with whose it is, when it began and was last used, and the kind of device ("Chrome on Windows"), never what the
+browser said of itself. A sign-in ends after a week in which nobody used the page in
 that browser (opened it, or pressed, typed or scrolled in it; a tab only left open does not count), and at the latest
 90 days after signing in. It outlives a restart of Workroom (an update or a deploy): `page-sessions`, beside it, keeps a
 SHA-256 of each session's token, never the token itself. Setting or clearing the password signs every browser out. A
@@ -215,8 +223,19 @@ carry at most 16 KB, and the page serves at most 256 connections at once. Behind
 proxy's address, so they share one count.
 
 The sign-in is checked against the rules of [Latchwise](https://github.com/Ait0u5hi/latchwise) (a project of its own)
-on every pull request (`crates/workroom/tests/sign_in_rules.rs`). One difference is chosen: Latchwise says a
-request may carry at most 2 MB, and here a signed-in person's may carry 12 MB, because people attach files.
+on every pull request (`crates/workroom/tests/sign_in_rules.rs`). What differs from its rules, and is known (the top of
+`crates/signin/src/lib.rs` has the same list):
+
+- Wrong guesses are limited for each address they come from, with a total for all addresses beside it. The rules count
+  them for the whole app (SI-7).
+- A password is taken as it was typed. The rules bring it to one Unicode form first (SI-5); an older Workroom would then
+  refuse the same password.
+- A signed-in person's request may carry 12 MB, because people attach files. The rules say 2 MB (SI-12).
+- A change sent with `Sec-Fetch-Site: none` is taken, and so is one from the page's own address over plain HTTP when the
+  page is served over HTTPS. The rules refuse both (SI-12).
+- A wrong password or setup code is not written to the record. The rules want failures there too (SI-22).
+- Left out for now: roles (SI-21), backup codes (SI-19), and deleting an account or exporting a person's data from the
+  page (SI-23). A person marked as removed is let in no more, and their sign-ins end.
 
 **HTTPS, served by Workroom itself.** A page that listens beyond this machine is served over HTTPS on the same port
 (`https.serve`: `auto`, the default, `on` or `off`). Browsers give the microphone and the clipboard only to a secure

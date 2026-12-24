@@ -72,7 +72,7 @@ pub(crate) fn searching<T>(path: &Path, f: impl FnOnce() -> T) -> Result<T, Stri
 }
 
 /// A connection that cannot write, to a database that is there already.
-fn open_to_read(path: &Path) -> Result<Connection, String> {
+pub(crate) fn open_to_read(path: &Path) -> Result<Connection, String> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Connection::open_with_flags(path, flags)
         .and_then(|c| c.busy_timeout(Duration::from_secs(5)).map(|()| c))

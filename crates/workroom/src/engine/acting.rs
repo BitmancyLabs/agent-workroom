@@ -40,6 +40,12 @@ impl Engine {
         self.person_of_task(task_id)
     }
 
+    /// What the database knows of this person. Asked of every request with a sign-in, so it is read beside whatever waits
+    /// to write. An error: it could not be read just now, which says nothing of the person.
+    pub fn person_standing(&self, id: &str) -> Result<people::Standing, String> {
+        crate::page_reads::reading(|| self.db(|c| people::standing(c, id))).map_err(|e| e.text)
+    }
+
     /// The id that the task, the project or the Workroom an entry is about has on every computer (`crate::uid`).
     pub(super) fn uid_of_subject(&self, subject: &str) -> Option<String> {
         if subject == uid::WORKROOM {

@@ -26,13 +26,13 @@
     <p>Choose the password that this page will ask for. This browser is signed in once it is saved.</p>
     <form id="setup">
       <label for="new-password">New page password</label>
-      <input id="new-password" name="new-password" type="password" autocomplete="new-password" minlength="12" required>
+      <input id="new-password" name="new-password" type="password" autocomplete="new-password" minlength="15" required>
       <label for="again">The same again</label>
-      <input id="again" name="again" type="password" autocomplete="new-password" minlength="12" required>
+      <input id="again" name="again" type="password" autocomplete="new-password" minlength="15" required>
       <button type="submit">Save and sign in</button>
       <p id="setup-error" role="alert"></p>
     </form>
-    <p class="note">At least 12 characters. To change it later: <code>workroom password set</code>.</p>
+    <p class="note">At least 15 characters. To change it later: <code>workroom password set</code>.</p>
   </section>
   <section id="waiting-part" hidden>
     <p>This Workroom has no page password yet. Open the one-time setup link that was printed in the terminal where
