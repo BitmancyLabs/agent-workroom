@@ -1,7 +1,9 @@
 // seconds: 30
 // A workflow step whose agent reads while the project's check runs, as a person sees it: two switches in the step's panel
-// write it into the file; the item's page says that both run and stops the check alone; and it says what each of them said.
+// write it into the file; the item's page says that both run and stops the check alone; and it says what each of them said,
+// also while the check waits for room on the machine.
 //   node pages-beside.mjs WORKROOM [PICTURE-FOLDER]
+import fs from "node:fs";
 import { FITS, startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-beside");
@@ -68,8 +70,12 @@ try {
   ok(/access: read/.test(await text()) && /beside: \[run_check\]/.test(await text()), "the two switches write the step's two keys", await text());
 
   // The item's page: both run, and the person stops the check alone.
-  const { id } = await post("/api/tasks", { project_id: pid, title: "The page", prompt: "writenow page.txt draft\noutcome done", mode: "accept-edits", workflow: "reviewed" });
-  if (!(await item(id)).workflow.busy && (await item(id)).task.state === "new") await post(`/api/tasks/${id}/move`, { step: "build", again: true });
+  const begin = async (title, workflow = "reviewed", step = "build") => {
+    const { id } = await post("/api/tasks", { project_id: pid, title, prompt: "writenow page.txt draft\noutcome done", mode: "accept-edits", workflow });
+    if (!(await item(id)).workflow.busy && (await item(id)).task.state === "new") await post(`/api/tasks/${id}/move`, { step, again: true });
+    return id;
+  };
+  const id = await begin("The page");
   await waitFor(async () => { const v = await item(id); return v.workflow.step.id === "review" && v.workflow.can_stop_check; }, "both to run");
   await b.goto(`${w.url}#task-${id}`);
   await b.wait("#t-flow-stop-check", 20000);
@@ -90,5 +96,46 @@ try {
   await b.until("/you stopped the project.s check/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the item to wait for the person", 30000);
   ok(/^you stopped the project's check \(its agent reported approve\)$/i.test((await why()).trim()), "the page says what became of the check, and what the agent said", await why());
   await w.shot("beside-stopped.png");
+
+  // One heavy command at once: the second item's check waits for the first one's, and its reader does not.
+  fs.writeFileSync(`${w.base}/settings.toml`, '[machine]\ncommands = "1"\n');
+  const first = await begin("Has the room");
+  await waitFor(async () => (await item(first)).workflow.can_stop_check, "the first item's check");
+  const second = await begin("Waits for room");
+  await waitFor(async () => { const v = await item(second); return v.workflow.step.id === "review" && v.task.command_waits; }, "the second item's check to wait");
+  await b.goto(`${w.url}#task-${second}`);
+  await b.until("/its agent is working, and the project.s check waits for room on this machine/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the page to say that the reader works and the check waits", 6000);
+  await w.shot("beside-waits.png");
+  await b.until("/its agent has reported approve, and the project.s check waits for room on this machine/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the page to say what the reader reported", 20000);
+  ok(await b.evaluate("!!document.querySelector('#t-flow-stop-check')"), "while the check waits for room the page says what the reader does, and the check can be stopped", await why());
+
+  // The setup of the project comes before the agent's turn: while that waits, no agent works.
+  await post("/api/orgs/default/workflows", { text: `schema: 1
+id: read-only
+name: Read only
+start: read
+steps:
+  - id: read
+    name: Reading
+    category: active
+    prompt: prompts/review.md
+    access: read
+    beside: [run_check]
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      approve: finished
+      failed: finished
+  - id: finished
+    name: Finished
+    category: done
+` });
+  await post(`/api/projects/${pid}/setup`, { command: "echo set up" });
+  const third = await begin("Setup waits", "read-only", "read");
+  await waitFor(async () => (await item(third)).task.command_waits?.what === "The project's setup", "the third item's setup to wait");
+  await b.goto(`${w.url}#task-${third}`);
+  await b.wait("#t-flow-why", 20000);
+  ok(/^In this step a command waits for room on this machine/.test(await why()), "while the project's setup waits for room the page does not say that the agent works", await why());
 } catch (e) { await w.done(e); }
 await w.done();
