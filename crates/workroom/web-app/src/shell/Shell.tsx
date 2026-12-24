@@ -45,7 +45,7 @@ import { checkRecord, recordSoon, useVerified } from "../lib/record";
 import { Toast } from "./toast";
 import { toast } from "../lib/toast";
 import { dropWant, want } from "../lib/openTask";
-import { byId, hide, useOpen } from "../lib/overlay";
+import { byId, useOpen } from "../lib/overlay";
 import { api } from "../lib/api";
 import { isArchived, setArchived } from "../lib/archive";
 import { Overview, NeedsView, TasksView } from "../views/Overview";
@@ -59,7 +59,7 @@ import { placeName } from "../lib/chats";
 import { openSettings } from "../lib/openSettings";
 import { openSetup } from "../lib/openSetup";
 import ProjectPage from "../pages/Project";
-import { Fetched } from "@/components/app/fetched";
+import { Fetched, WaitingDialog } from "@/components/app/fetched";
 import { LATER, laterPages, type Pages } from "../lib/later";
 import { forgetDrafts } from "../chat/drafts";
 import { useRooms } from "../lib/rooms";
@@ -90,12 +90,7 @@ function LaterDialog({ el, children }: { el: HTMLElement | null; children: (page
   const [seen, setSeen] = useState(false);
   if (open && !seen) setSeen(true);
   if (!el || !seen) return null;
-  return createPortal(typeof now === "object" ? children(now) : (
-    <div className="panel" role="dialog" aria-modal="true" aria-label="A part of the page that is not here yet">
-      <Fetched part={laterPages}>{() => null}</Fetched>
-      <div className="row"><span className="grow"></span><button data-close className="primary" type="button" onClick={() => hide(el.id)}>Close</button></div>
-    </div>
-  ), el);
+  return createPortal(typeof now === "object" ? children(now) : <WaitingDialog id={el.id}><Fetched part={laterPages}>{() => null}</Fetched></WaitingDialog>, el);
 }
 
 export function Shell() {

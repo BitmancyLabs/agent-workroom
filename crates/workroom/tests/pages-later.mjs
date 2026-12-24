@@ -19,6 +19,11 @@ b.listen((m) => {
   if (how === "hold") held.push(requestId);
   else void b.send(...(how === "lose" ? ["Fetch.failRequest", { requestId, errorReason: "ConnectionReset" }] : ["Fetch.continueRequest", { requestId }]));
 });
+// Settings, from the side column, which a phone opens first.
+const ask = async () => {
+  if (await b.evaluate("innerWidth < 641")) await b.click("button[aria-label='Open the side column']");
+  await b.click("#settings-open");
+};
 const letGo = async () => { how = "come"; for (const requestId of held.splice(0)) await b.send("Fetch.continueRequest", { requestId }); };
 
 async function walk(width, height, at) {
@@ -31,6 +36,35 @@ async function walk(width, height, at) {
   await letGo();
   await b.wait("#account-add", 10000);
   ok(!(await b.evaluate(`!!document.querySelector('${LOST}')`)), `${at}: and shows as soon as it is here`);
+
+  // Settings asked for while the file is on its way: at once a dialog that waits, then the settings. Closed meanwhile,
+  // they do not open by themselves.
+  how = "hold";
+  await go("overview"); await b.reload(); await b.wait("#view-overview:not([hidden])");
+  await ask(); await b.wait("#settings:not([hidden]) [aria-busy=true]", 10000);
+  await b.until("document.activeElement?.matches('#settings [data-close]')", "the focus in the dialog that waits", 5000);
+  ok(await w.fits(), `${at}: settings asked for before their file is here show a dialog that waits, at once`);
+  await w.shot(`later-waits-${width}.png`);
+  await b.click("#settings [data-close]");
+  await letGo(); await b.until("!!document.querySelector('#settings #settings-close')", "the settings to be here", 10000); await b.settle();
+  ok(await b.evaluate("document.querySelector('#settings').hidden"), `${at}: closed meanwhile, they do not open by themselves`);
+  how = "hold";
+  await b.reload(); await b.wait("#view-overview:not([hidden])");
+  await ask(); await b.wait("#settings:not([hidden]) [aria-busy=true]", 10000);
+  await letGo();
+  await b.until("document.activeElement?.id === 'settings-close'", "the settings, with the focus in them", 10000);
+  ok(/Settings/.test(await b.text("#settings")), `${at}: left open, they show as soon as they are here`);
+  await b.click("#settings-close");
+
+  // Held for longer than a person waits (shortened here), it counts as not come. It is still taken when it does.
+  const quick = await b.onLoad("{ const set = window.setTimeout; window.setTimeout = (fn, ms, ...more) => set(fn, ms === 15000 ? 1500 : ms, ...more); }");
+  how = "hold";
+  await b.reload(); await b.wait("#view-overview:not([hidden])");
+  await go("accounts"); await b.wait(`#view-accounts ${LOST}`, 10000);
+  ok(true, `${at}: a file that takes too long is said to have not loaded`);
+  await letGo(); await b.wait("#account-add", 10000);
+  ok(!(await b.evaluate(`!!document.querySelector('${LOST}')`)), `${at}: and its page shows when it comes after all`);
+  await quick();
 
   // The file does not come: said on the page and in the settings' place, and asked for again the next time.
   how = "lose";

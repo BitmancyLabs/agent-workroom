@@ -6,19 +6,24 @@ import { getAppState } from "./appState";
 import { loadedBuild } from "./pageBuild";
 
 export type Later<T> = {
-  /** Fetch it now, once. Null when it did not come; never throws. */
-  fetch: () => Promise<T | null>;
+  /** Fetch it now, unless it is here or on its way. Never throws: `now` says how it went. */
+  fetch: () => void;
   /** The part, "coming" while it is on its way, or "missing". */
   now: () => T | "coming" | "missing";
+  /** Calls `fn` at each change of it, until what this gives back is called. */
   listen: (fn: () => void) => () => void;
 };
 
+// A browser waits for a file as long as the connection stands. After this long the person is told, and it is still
+// taken when it comes.
+const LONG = 15_000;
+
 export function later<T extends object>(get: () => Promise<T>): Later<T> {
   let now: T | "coming" | "missing" = "coming";
-  let asked: Promise<T | null> | null = null;
+  let asked = false;
   const fns = new Set<() => void>();
   const set = (to: typeof now) => { now = to; for (const fn of fns) fn(); };
-  const fetch = async () => {
+  const come = async () => {
     // The file served now belongs to the page served now: with this tab's ui.js from before it would not work.
     const served = getAppState()?.page_build;
     if (served && loadedBuild() && served !== loadedBuild()) return null;
@@ -27,16 +32,20 @@ export function later<T extends object>(get: () => Promise<T>): Later<T> {
   return {
     now: () => now,
     listen: (fn) => { fns.add(fn); return () => { fns.delete(fn); }; },
-    fetch: () => (asked ??= (now === "missing" && set("coming"), fetch()).then((part) => {
-      set(part ?? "missing");
-      if (!part) asked = null;
-      return part;
-    })),
+    fetch: () => {
+      if (asked) return;
+      asked = true;
+      if (now === "missing") set("coming");
+      // Here once, it stays: nothing said later of another try takes it away.
+      const settle = (part: T | null) => { if (typeof now === "object") return; asked = !!part; set(part ?? "missing"); };
+      const long = setTimeout(() => settle(null), LONG);
+      void come().then((part) => { clearTimeout(long); settle(part); });
+    },
   };
 }
 
 export function useLater<T>(part: Later<T>) {
-  useEffect(() => { void part.fetch(); }, [part]);
+  useEffect(() => part.fetch(), [part]);
   return useSyncExternalStore(part.listen, part.now);
 }
 
@@ -56,4 +65,4 @@ let bring = (): Promise<Pages> => Promise.reject(new Error("nobody said where th
 export const pagesFrom = (from: () => Promise<Pages>) => { bring = from; };
 
 /** Fetch them a moment after the page shows, so that they open at once, and also when Workroom is updated meanwhile. */
-export const fetchSoon = () => { setTimeout(() => void laterPages.fetch(), 1000); };
+export const fetchSoon = () => { setTimeout(laterPages.fetch, 1000); };
