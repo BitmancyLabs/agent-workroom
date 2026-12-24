@@ -6,6 +6,7 @@
 // person's answer go along too, and with more than one project the form asks which one the task is for.
 //   node pages-chat-to-task.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
+import http from "node:http";
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-chat-to-task");
@@ -42,6 +43,11 @@ try {
   ok(/\n\nAgent: What does a pot cost\?\n\nMe: 36 dollars\n\nAgent: /.test(text), "what the agent asked and the person's answer are in the prompt", text);
   const tasks = async () => (await get("/api/state")).tasks.length;
   const before = await tasks();
+  await b.click("#task-start"); await b.wait("#task-project-missing", 5000).catch(() => {});
+  ok(/Say what to do now/.test(await b.text("#task-prompt-missing")) && /Choose the project/.test(await b.text("#task-project-missing")) && await b.evaluate("document.activeElement?.id") === "task-prompt",
+    "with neither said, what to do and the project are asked for at once, and the keyboard is where the words go", await b.text("#task-form"));
+  const box = await b.evaluate("(() => { const e = document.querySelector('#task-prompt'); return Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)); })()");
+  ok(box >= 8, "the box shows enough lines to read what was asked and answered", `${box} lines`);
   await b.type("#task-prompt", `${text}blocks\nattached`);
   await b.click("#task-start"); await b.wait("#task-project-missing", 5000).catch(() => {});
   ok(await b.evaluate("document.querySelector('#task-project').dataset.value") === "" && /Choose one/.test(await b.text("#task-project"))
@@ -72,5 +78,26 @@ try {
   await b.wait("#act-start", 10000);
   const waits = await get(`/api/tasks/${later}`);
   ok(waits.task.state === "new" && waits.turns.length === 0, "Create, start later makes a task that waits for Start on its page", waits.task.state);
+
+  // A chat that ran as another agent: the form says that one before a project is chosen, and after.
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(req.url === "/v1/models" ? { object: "list", data: [{ id: "small" }] }
+        : { id: "msg", type: "message", role: "assistant", model: "small", content: [{ type: "text", text: "pong" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r)); server.unref();
+  await post("/api/accounts", { id: "small-one", kind: "claude", label: "Small model here", base_url: `http://127.0.0.1:${server.address().port}`, model: "small", offer: true });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  const other = await post("/api/chats", { title: "Names", prompt: "say Fern", kind: "small-one" });
+  await answered(other.id);
+  await b.goto(`${w.url}#task-${other.id}`); await b.until(`document.querySelector('#t-key')?.dataset.id === '${other.id}'`, "the other chat", 20000);
+  await b.click("#act-carry"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 15000);
+  const runs = () => b.text("#task-kind");
+  const first = [await b.text("#task-project"), await runs()];
+  await w.pick("#task-project", "Spring shop");
+  ok(/Choose one/.test(first[0]) && /Small model here/.test(first[1]) && /Small model here/.test(await runs()), "the agent the chat ran as is shown before a project is chosen, and stays", `${first} | ${await runs()}`);
 } catch (e) { await w.done(e); }
 await w.done();

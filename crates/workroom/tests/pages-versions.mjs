@@ -59,6 +59,10 @@ try {
   ok(/The task \u201cAutumn budget\u201d changed offer\.docx too/.test(asked) && !GIT.test(asked),
     "the agent left the document alone: the conversation says so, names the other task, and offers the choice", asked);
   await b.until("/waits for your choice/.test(document.querySelector('#t-state').textContent)", "the task to say it waits for a choice");
+  // With the details hidden the head has the next step, but no Finish while the choice is the person's.
+  await b.click("#t-panel"); await b.until("!document.querySelector('.details').checkVisibility()", "the details to be hidden", 5000);
+  ok(!(await b.evaluate("!!document.querySelector('#t-next')")) && await b.evaluate("!document.querySelector('#act-merge').hidden"), "with the details hidden, no Finish in the head stands over the choice");
+  await b.click("#t-panel"); await b.until("document.querySelector('.details').checkVisibility()", "the details to be back", 5000);
   await w.shot("versions-asked.png");
   await b.goto(`${w.url}#overview`);
   await b.wait(`[data-task="${two}"] .need-open`, 20000);
