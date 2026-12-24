@@ -4,6 +4,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useLiveReread } from "../lib/soon";
+import { isClosed } from "../lib/words";
 import { filesWord } from "./Diff";
 
 /** `newer`: the project has something this task does not. `count` files clash with it; `files` names the first of them,
@@ -19,7 +20,7 @@ const AGAIN_MS = 60_000;
  *  task's work changes, and when another task is finished or its project changes. */
 export function useClashes(v: any): Clashes | null {
   const { task } = v;
-  const on = !v.chat && !!task.worktree && !["new", "merged", "discarded"].includes(task.state);
+  const on = !v.chat && !!task.worktree && task.state !== "new" && !isClosed(task);
   const key = ["clash-count", task.id];
   const q = useQuery<Clashes>({ queryKey: [...key, task.head_sha, task.base_sha], enabled: on, staleTime: 0, placeholderData: keepPreviousData,
     refetchInterval: AGAIN_MS, refetchOnWindowFocus: true, retry: false, queryFn: () => api("GET", `/api/tasks/${task.id}/clashes`) });

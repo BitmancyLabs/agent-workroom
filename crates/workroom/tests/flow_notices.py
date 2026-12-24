@@ -32,7 +32,7 @@ def notices(base, others):
     v = h.wait(tid, idle)
     turn = v["turns"][-1]["id"]
     ready = wait_notice(lambda n: n["kind"] == "ready", "the item is ready")
-    check(ready.get("key") == f"ready-{turn}" and ready["title"] == "Draft the letter is ready for you" and ready["open"] == f"task-{tid}"
+    check(ready.get("key") == f"ready-{turn}" and ready["title"] == "Draft the letter: its answer is ready to read" and ready["open"] == f"task-{tid}"
           and ready["read"] is False and ready["task_id"] == tid and ready["waiting"] is None and listed()["unread"] == 1,
           "an item that waits for the person after its turn is one unread notice that opens the item", str(ready))
     check(ready["body"] == "more", "the notice says what the agent said last, in its first line", ready.get("body", ""))
@@ -151,10 +151,12 @@ def notices(base, others):
     h.ok("POST", f"/api/tasks/{shipped}/discard")
     done = [n for n in listed()["notices"] if n["id"] == done["id"]][0]
     check(done["now"] == "discarded", "a discarded item's notice says it was discarded", str(done))
-    # With nothing on its branch, there is nothing to finish, and the notice says that instead.
+    # With nothing on its branch, there is nothing to finish: the notice says that instead, and the workflow's last step
+    # closes the item (`done.rs`), so its notice is read by itself.
     empty = h.new_task(project, "say OUTCOME: ship", title="Look at the parser", workflow="ship")
     h.ok("POST", f"/api/tasks/{empty}/move", {"step": "build"})
-    h.wait(empty, at("finished"))
+    h.wait(empty, lambda v: v["task"]["state"] == "done" and v["task"]["step"] == "finished")
     told = wait_notice(lambda n: n["task_id"] == empty and n["kind"] == "ready", "the item with no change is done in its workflow")
-    check(told["title"] == "Look at the parser is done in its workflow" and told["body"] == "Its branch has no change to merge." and told["now"] is None
-          and in_state(empty)["ended_in"]["changed"] is False, "an item done in its workflow with no change on its branch has nothing to finish, and is told so", str(told))
+    check(told["title"] == "Look at the parser is done in its workflow" and told["body"] == "Its branch has no change to merge." and told["now"] == "done"
+          and told["read"] and in_state(empty)["ended_in"] is None,
+          "an item done in its workflow with no change on its branch has nothing to finish: it is told so, and closed", str([told, in_state(empty)]))

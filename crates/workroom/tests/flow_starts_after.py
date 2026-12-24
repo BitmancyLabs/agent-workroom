@@ -110,6 +110,17 @@ def starts_after(base, others):
     h.wait(w, begun_and_idle)
     check(len(h.task(w)["turns"]) == 1 and line(w) is None and h.entries("task.start", task=w)[0]["actor"] == "person", "the person starts one without waiting")
 
+    # One that changed nothing and is closed is finished too: what waits for it starts by itself, not before.
+    read = h.new_task(p, "say read", title="Only read", start=True)
+    next_one = h.new_task(p, "say after-read", title="After the reading", after=[read])
+    # Its answer is there and all that follows its turn is over: nothing of it could start the next one any more.
+    h.wait(read, lambda v: v["task"]["move"]["why"] == "answer")
+    waited, early = line(next_one), begun(next_one)
+    h.ok("POST", f"/api/tasks/{read}/done", {})
+    v = h.wait(next_one, begun_and_idle)
+    check(waited and waited["for"] == "after" and not early and "after-read" in says(v) and len(v["turns"]) == 1,
+          "a task closed with nothing changed counts as finished, and what waited for it starts", json.dumps(waited))
+
     # Where it cannot be.
     j, k = h.new_task(p, "say j", title="J"), h.new_task(p, "say k", title="K")
     link(j, k, "after")

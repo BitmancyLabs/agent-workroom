@@ -77,7 +77,7 @@ try {
     "the agent brought it over: the conversation says so, and asks nothing", told);
   await w.shot("taken-apart-brought.png");
   await finish();
-  await b.until("document.querySelector('#t-state').textContent === 'finished'", "the task to be finished");
+  await b.until("document.querySelector('#t-state').textContent === 'in the project'", "the task to be finished");
   ok(has(split.at, "chapter-2.docx", docx(fixed(TWO))) && !fs.existsSync(`${split.at}/report.docx`), "finished: the chapter has the right figure, the report stays away", fs.readdirSync(split.at).join(", "));
 
   const gone = await folder("removed", ["helper rm report.docx", "writenow list.md Something else"],

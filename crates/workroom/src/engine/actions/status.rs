@@ -6,7 +6,7 @@ use super::*;
 /// `json_extract` fails the whole query on that, so it is asked only of JSON.
 pub(in crate::engine) const WAITING_FOR_ITEMS: &str = "SELECT id FROM tasks \
      WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.kids') END = 'waiting' \
-     AND state NOT IN ('merged', 'discarded')";
+     AND state NOT IN ('merged', 'done', 'discarded')";
 
 impl Engine {
     /// At a start: a task whose row says its workflow was doing something when the last Workroom ended is left

@@ -83,11 +83,14 @@ row_struct! {
         own_agent: String,
         runs_program: String,
         source: String,
+        driver: String,
+        handed: String,
         room: String,
         update_after: String,
         made_due: String,
         changes: String,
         parent_id: i64,
+        driver_ts: i64,
         lead_of: i64,
         archived_ts: i64,
         step_ts: i64,
@@ -192,7 +195,7 @@ impl WorksIn for Project {
 }
 
 impl Task {
-    /// Merged or discarded: nothing more runs on it until it is reopened.
+    /// Merged, done or discarded: nothing more runs on it until it is reopened.
     pub fn is_closed(&self) -> bool {
         TaskState::parse(&self.state).is_some_and(TaskState::closed)
     }

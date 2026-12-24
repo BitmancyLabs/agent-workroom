@@ -241,6 +241,14 @@ mod tests {
             "a command of this computer after a finish, by its own name",
         ),
         ("clash_quiet", "said of a file of a project"),
+        (
+            "drivers",
+            "when a script on this computer was last heard of, by the name it gave",
+        ),
+        (
+            "same_work",
+            "what git said of two commits, named by the commits",
+        ),
         ("workflow_versions", "named by the hash of its text"),
         ("workflow_prompts", "named by the hash of its text"),
         ("workflow_files", "what files of this computer were seen"),

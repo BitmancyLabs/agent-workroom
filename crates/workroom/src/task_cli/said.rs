@@ -40,6 +40,7 @@ pub fn standing(status: &Value) -> String {
         "waits_for_tasks" => "waiting for other tasks to be finished",
         "waits_for_items" => "waiting for the tasks it made",
         "line_to_finish" => "in line to finish",
+        "sent_back" if text(&status["move"], "who") == "maker" => "finished, but not in",
         "sent_back" => "finished, but not in; it waits for you",
         "asks" => "waiting for your answer",
         "held" => "from outside, waiting for you to let it in",
@@ -49,11 +50,14 @@ pub fn standing(status: &Value) -> String {
         "interrupted" => "needs you: cut when Workroom stopped, and does not go on by itself",
         "check_failed" => "its check did not pass",
         "check_unsure" => "its check is not known to have passed: look at it",
+        "ready" if text(&status["move"], "who") == "maker" => "its work is ready to finish",
         "ready" => "ready for you to finish",
-        "ended" => "done, with nothing to merge",
+        "answer" => "its answer is ready to read, no file changed",
+        "ended" => "at the end of its workflow, with nothing to bring in",
         "answered" => "answered",
-        "finishing" => "merged; the project's command after Finish runs",
-        "finished" => "finished",
+        "finishing" => "its work is in the project; the project's command after Finish runs",
+        "finished" => "finished: its work is in the project",
+        "done" => "closed: there was nothing to bring in",
         "discarded" => "discarded",
         other => other,
     }
@@ -73,6 +77,33 @@ fn why(status: &Value) -> &str {
     }
 }
 
+/// Where a task stands and, when somebody else drives it, who has the next move and when they were last heard of.
+pub fn stands(status: &Value) -> String {
+    let at = standing(status);
+    let next = &status["move"];
+    let words = plain(text(next, "words"));
+    if words.is_empty() {
+        return at.to_string();
+    }
+    // A time as the machine's own clock shows it.
+    let time = |key: &str| {
+        next[key]
+            .as_i64()
+            .map(|ts| crate::budgets::shown(ts, &jiff::tz::TimeZone::system()))
+            .unwrap_or_default()
+    };
+    let (seen, since) = (time("seen"), time("since"));
+    if next["quiet"] == true {
+        format!("{at}. {words} {seen}")
+    } else if seen.is_empty() {
+        format!("{at}. {words}")
+    } else if since.is_empty() {
+        format!("{at}, {words} (last seen {seen})")
+    } else {
+        format!("{at}, {words} since {since} (last seen {seen})")
+    }
+}
+
 /// How a wait that ended on this status ends: 0 when the work is there, [`NEEDS_AN_ANSWER`] when it goes on once a
 /// person has answered or decided, 1 when it went wrong.
 pub fn wait_code(status: &Value) -> u8 {
@@ -85,7 +116,7 @@ pub fn wait_code(status: &Value) -> u8 {
         {
             1
         }
-        "ready" | "ended" | "answered" | "finished" => 0,
+        "ready" | "answer" | "ended" | "answered" | "finished" | "done" => 0,
         "asks" | "held" | "decide" | "not_started" | "before_you_start" | "sent_back"
         | "check_unsure" => NEEDS_AN_ANSWER,
         "working" | "resting" | "restarting" | "starts_later" | "in_line" | "waits_for_tasks"
@@ -127,7 +158,7 @@ fn indented(text: &str, by: &str) -> String {
 pub fn line(status: &Value) -> String {
     let place = &status["finish_line"];
     let in_it = ["line_to_finish", "sent_back"].contains(&text(status, "standing"));
-    let (mut stands, mut more) = (standing(status).to_string(), String::new());
+    let (mut stands, mut more) = (stands(status), String::new());
     if in_it && !text(place, "words").is_empty() {
         stands = plain(text(place, "words")).replace('\n', " ");
         if place["still"] == true {
@@ -144,18 +175,37 @@ pub fn line(status: &Value) -> String {
     )
 }
 
-/// The tasks as a table: number, where each stands, project, title.
+/// The tasks as tables: number, where each stands, project, title. Apart, as the server says whose move each waits
+/// for: the person's, somebody else's, and those that wait for nobody.
 pub fn list(tasks: &[Value]) -> String {
     if tasks.is_empty() {
-        return "No open tasks (--all shows the finished, discarded and archived ones too).\n"
+        return "No open tasks (--all shows the finished, closed, discarded and archived ones too).\n"
             .into();
     }
+    [
+        ("you", "Waiting for you"),
+        ("maker", "Waiting for someone else"),
+        ("", "Waiting for nobody"),
+    ]
+    .iter()
+    .filter_map(|(who, title)| {
+        let of: Vec<&Value> = tasks
+            .iter()
+            .filter(|t| text(&t["move"], "who") == *who)
+            .collect();
+        (!of.is_empty()).then(|| format!("{title} ({})\n{}", of.len(), table(&of)))
+    })
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+fn table(tasks: &[&Value]) -> String {
     let rows: Vec<[String; 4]> = tasks
         .iter()
         .map(|t| {
             [
                 t["id"].to_string(),
-                standing(t),
+                stands(t),
                 plain(text(t, "project")),
                 plain(text(t, "title")).replace('\n', " "),
             ]
@@ -165,7 +215,7 @@ pub fn list(tasks: &[Value]) -> String {
     let (a, b, c) = (wide(0), wide(1), wide(2));
     rows.iter()
         .map(|[id, stands, project, title]| {
-            format!("{id:>a$}  {stands:<b$}  {project:<c$}  {title}\n")
+            format!("  {id:>a$}  {stands:<b$}  {project:<c$}  {title}\n")
         })
         .collect()
 }
@@ -546,7 +596,7 @@ mod tests {
     #[test]
     fn a_wait_ends_well_only_when_the_work_is_there() {
         let code = |word: &str| wait_code(&json!({ "standing": word }));
-        for word in ["ready", "ended", "answered", "finished"] {
+        for word in ["ready", "answer", "ended", "answered", "finished", "done"] {
             assert_eq!(code(word), 0, "{word}");
         }
         // Finished work that was sent back is never told as done.
@@ -587,6 +637,52 @@ mod tests {
             |s: &str| wait_code(&json!({"standing": "finished", "after_finish": {"state": s}}));
         assert_eq!((after("done"), after("failed")), (0, 1));
         assert_eq!(after("unsure"), NEEDS_AN_ANSWER);
+    }
+
+    /// The three endings say what became of the work, and none reads as another.
+    #[test]
+    fn each_ending_says_what_became_of_the_work() {
+        let said = |word: &str| standing(&json!({ "standing": word })).to_string();
+        let ends = [said("finished"), said("done"), said("discarded")];
+        assert!(ends[0].contains("in the project"));
+        assert!(ends[1].contains("nothing to bring in"));
+        assert_eq!(ends[2], "discarded");
+        assert!(!ends.iter().any(|e| e.contains("done")), "{ends:?}");
+    }
+
+    /// Ten tasks at rest, two of them the person's: the list says two, and names who the others wait for.
+    #[test]
+    fn the_list_keeps_apart_what_waits_for_somebody_else() {
+        let task = |id: i64, who: &str, more: Value| {
+            let mut t = json!({"id": id, "title": format!("T{id}"), "project": "p", "standing": "ready",
+                "move": {"who": who, "words": "", "seen": null, "quiet": false}});
+            for (k, v) in more.as_object().unwrap() {
+                t["move"][k] = v.clone();
+            }
+            t
+        };
+        let held = json!({"words": "waiting for night-build", "since": 1_690_000_000, "seen": 1_700_000_000});
+        let mut tasks: Vec<Value> = (3..=10).map(|n| task(n, "maker", held.clone())).collect();
+        tasks.push(task(1, "you", json!({})));
+        tasks.push(task(
+            2,
+            "you",
+            json!({"words": "night-build has not looked since", "seen": 1_700_000_000, "quiet": true}),
+        ));
+        let out = list(&tasks);
+        let (mine, others) = out.split_once("Waiting for someone else (8)").unwrap();
+        assert!(mine.starts_with("Waiting for you (2)\n"), "{out}");
+        assert!(mine.contains("night-build has not looked since 2023-11-1"));
+        // Each with since when it waits, and when who it waits for was last heard of.
+        assert_eq!(
+            others
+                .matches("waiting for night-build since 2023-07-2")
+                .count(),
+            8,
+            "{out}"
+        );
+        assert_eq!(others.matches("(last seen 2023-11-1").count(), 8, "{out}");
+        assert!(!others.contains("ready for you"), "{out}");
     }
 
     #[test]

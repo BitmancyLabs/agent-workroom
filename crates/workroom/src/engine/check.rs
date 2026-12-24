@@ -675,6 +675,7 @@ impl Engine {
                 }
                 // The item may wait for this in a step of its workflow.
                 me.check_has_ended(task_id);
+                me.at_rest_now(task_id);
             });
         if let Err(e) = started {
             lock(&self.checking).remove(&task_id);

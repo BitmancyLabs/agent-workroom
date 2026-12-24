@@ -1379,6 +1379,9 @@ fn a_notice_told_twice_rings_and_reaches_the_coordinator_once() {
     let dir = testdir::TestDir::new("wr", "notice-told-once");
     let (eng, one, _two) = engine_with_two_projects(&dir);
     let (lead, task) = lead_and_its_task(&eng, one);
+    // The person has taken it up, so nobody else drives it and the bell rings at once. For one that the coordinator
+    // drives: `whose_move::tests::the_bell_of_a_task_its_coordinator_drives_waits_and_rings_once`.
+    eng.driven_by(task, &whose_move::Driver::Person);
     let tell = |key: &str| {
         eng.notice(notices::Notice {
             key: key.to_string(),

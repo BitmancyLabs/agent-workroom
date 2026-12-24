@@ -77,6 +77,7 @@ fn state_words(task: &Value, chat: bool) -> &'static str {
         Some(TaskState::Idle) if chat => "answered",
         Some(TaskState::Idle) => "waiting for the person",
         Some(TaskState::Merged) => "finished",
+        Some(TaskState::Done) => "ended, with nothing to bring into the project",
         Some(TaskState::Discarded) => "discarded",
         None => "in an unknown state",
     }

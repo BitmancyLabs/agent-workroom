@@ -112,25 +112,26 @@ def acp_flow(base, others):
             step_yaml("passed", "Passed", "done"))})
         r = h.new_task(project["id"], "say Findings: none worth holding the change.\nsay OUTCOME: approve", title="Read it", workflow="acp-review")
         h.ok("POST", f"/api/tasks/{r}/move", {"step": "review"})
-        v = h.wait(r, lambda v: v["task"]["step"] == "passed" and rested(v))
+        v = h.wait(r, lambda v: v["task"]["step"] == "passed" and v["task"]["state"] == "done")
         moved = [(e["actor"], e["detail"]["to"], e["detail"].get("word", "")) for e in h.entries("task.move", task=r)]
-        check(moved == [("person", "review", ""), ("workflow:default/acp-review", "passed", "approve")] and len(v["sessions"]) == 1 and v["task"]["state"] == "idle",
+        check(moved == [("person", "review", ""), ("workflow:default/acp-review", "passed", "approve")] and len(v["sessions"]) == 1,
               "an ACP agent at a review step of the person's workflow: the outcome it reports is read, and moves the item where the step says", str(moved))
         # Two messages with nothing between them but their ids: the second does not go on in the first one's line.
         r = h.new_task(project["id"], "messages Looked at all of it.|OUTCOME: approve", title="Read it again", workflow="acp-review")
         h.ok("POST", f"/api/tasks/{r}/move", {"step": "review"})
-        v = h.wait(r, lambda v: v["task"]["step"] == "passed" and rested(v))
+        v = h.wait(r, lambda v: v["task"]["step"] == "passed" and v["task"]["state"] == "done")
         check(len(says(v)) == 2 and says(v)[0].endswith("\nLooked at all of it.") and says(v)[1] == "OUTCOME: approve", "an ACP agent's message with an id of its own begins a line of its own", str(says(v)))
         # The same step with access: read: the agent's working folder is read-only whatever protocol it speaks, its
         # requests to edit and to run a command that writes are refused with nobody asked, and nothing comes back.
         h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("acp-reads", "todo",
             step_yaml("todo", "To do", "backlog"),
-            step_yaml("look", "Looking", "active", access="read", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "passed"}),
-            step_yaml("passed", "Passed", "done"))})
+            step_yaml("look", "Looking", "active", access="read", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "looked"}),
+            # Not its last step: that one ends an item with no change, and its folder is then gone.
+            step_yaml("looked", "Looked at", "waiting"), step_yaml("passed", "Passed", "done"))})
         ro = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Only read it", "workflow": "acp-reads",
                                          "prompt": "writenow planted.txt x\nwrite asked.txt x\nbash echo x > by-command.txt\nsay OUTCOME: done"})["id"]
         h.ok("POST", f"/api/tasks/{ro}/move", {"step": "look"})
-        v = h.wait(ro, lambda v: v["task"]["step"] == "passed" and rested(v))
+        v = h.wait(ro, lambda v: v["task"]["step"] == "looked" and rested(v))
         wt_ro = pathlib.Path(v["task"]["worktree"])
         said = " | ".join(says(v))
         refused = [(e["data"]["tool"], e["data"]["decision"]) for e in v["events"] if e["kind"] == "answer" and e["data"].get("by") != "person"]

@@ -71,3 +71,10 @@ def step_room_finish(base, others):
     check("2 items wait for you" in json.dumps(held), "and counts as one that waits for the person where new work stops for those", json.dumps(held)[:300])
     status, done = h.goes_in(second)
     check(status == 200 and h.task(second)["task"]["state"] == "merged", "and goes in once they finish it", json.dumps(done)[:300])
+
+    # Closed with nothing to bring in is ended too: it holds no place in its step any more.
+    fourth = h.new_task(p, "outcome done", title="Fourth", workflow="desks")  # its first step starts its agent by itself
+    h.wait(fourth, lambda v: rested(v) and v["task"]["line"])
+    h.ok("POST", f"/api/tasks/{third}/done")
+    v = h.wait(fourth, lambda v: rested(v) and v["task"]["step"] == "desk")
+    check(h.task(third)["task"]["state"] == "done" and not v["task"]["line"], "one in the step that is closed, having changed nothing, frees its place", json.dumps(v["task"]["line"]))

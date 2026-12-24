@@ -169,13 +169,6 @@ impl Engine {
         )
     }
 
-    /// The same, for one task, its row read now.
-    pub(super) fn waits_now(&self, task: &Value, all: &HoldsAll) -> R<Value> {
-        let id = task["id"].as_i64().unwrap_or(0);
-        let rows = self.db(|c| reading::to_start(c, id))?;
-        Ok(self.waits_for(task, rows.first(), all))
-    }
-
     /// A task's place in the line as it is told (`line_view`'s, or null). Nothing of the line starts while "Before you
     /// start" is not accepted or a restart waits, whatever room there is; what holds this task alone is said first.
     ///

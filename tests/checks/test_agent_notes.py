@@ -74,6 +74,7 @@ NAMES_A_TABLE = {
     "api/place.rs",
     "api/apart.rs",
     "engine/placing.rs",
+    "engine/whose_move.rs",  # counts the state's list among what waits for the person, and asks the table nothing
 }
 
 # The files that name the folder of an agent's notes, by the functions that give it or act on it.

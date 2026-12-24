@@ -28,7 +28,7 @@ import { useOrg } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place, setCovered, useBeside, useRoute, type View } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
-import { plural, stageOf } from "../lib/words";
+import { isClosed, plural, stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
 import { keysAsked, useKeyWords, withKeys } from "../lib/keys";
 import { SIDE_KEY, useKeptOpen } from "../lib/panels";
@@ -414,7 +414,7 @@ function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
   );
 }
 
-// A project's tasks in the side column: those not archived, then the three newest merged ones, then a line that shows
+// A project's tasks in the side column: those not archived, then the three newest that have ended, then a line that shows
 // or hides the archived ones. Archiving the task that is open takes it out of the list at once too, as Claude Code does
 // and as the note says ("It left the list"); the task stays open where it is.
 function ProjectTasks({ tasks, projectId, openId }: { tasks: Task[]; projectId: number; openId: number | null }) {
@@ -423,8 +423,8 @@ function ProjectTasks({ tasks, projectId, openId }: { tasks: Task[]; projectId: 
   const archived = tasks.filter((t) => !shown(t));
   return (
     <>
-      {tasks.filter((t) => t.state !== "merged" && shown(t)).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
-      {tasks.filter((t) => t.state === "merged" && shown(t)).slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+      {tasks.filter((t) => !isClosed(t) && shown(t)).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+      {tasks.filter((t) => isClosed(t) && shown(t)).slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
       {archived.length ? (
         <SidebarMenuItem>
           <SidebarMenuButton size="sm" className="archived-toggle pl-3 text-xs text-muted-foreground" data-project={projectId} aria-expanded={showArchived}

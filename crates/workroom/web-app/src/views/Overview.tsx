@@ -15,7 +15,10 @@ const useOpens = () => {
   const { go } = useNav();
   return (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
 };
-import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, local, notStarted, restWords, stageOf, turnCut, waitsOnYou, finishCombined } from "../lib/words";
+import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
+import { moveOf, othersOf, yoursOf } from "../lib/move";
+import { MoveLine } from "../task/MoveLine";
+import { AnswerCard, OtherMoves } from "./OtherMoves";
 import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
@@ -49,16 +52,18 @@ import { openSetup } from "../lib/openSetup";
 import { GettingStarted } from "./GettingStarted";
 
 type Task = any;
+const LEVEL: Record<string, number> = { stops: 0, turn: 1, read: 2 };
 const ORDER: Record<string, number> = { asks: 0, held: 1, failed: 2, yours: 3, finish: 4 };
 const baseOf = (st: any, projectId: number): string => st?.projects?.find((p: any) => p.id === projectId)?.base_branch ?? "";
 const projectNameOf = placeName;
 // A task is called by its title; a discarded one is not in the list any more.
 const taskTitleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title ?? "";
 
-// What waits on the person: questions first, oldest wait first; then what is ready to finish; then the rest.
+// What waits on the person, as the server says (lib/move.ts): what stops work first, then their turn, then answers to
+// read; oldest wait first in each.
 function needsOf(st: any): Task[] {
-  return (st?.tasks ?? []).filter(waitsOnYou)
-    .sort((a: Task, b: Task) => ORDER[stageOf(a)] - ORDER[stageOf(b)] || (a.state_ts ?? 0) - (b.state_ts ?? 0));
+  const at = (t: Task) => (LEVEL[moveOf(t).level] ?? 1) * 10 + (ORDER[stageOf(t)] ?? 5);
+  return yoursOf(st).sort((a: Task, b: Task) => at(a) - at(b) || (a.state_ts ?? 0) - (b.state_ts ?? 0));
 }
 
 // What each waiting task asks, read once per set of open requests: the Overview shows the command or the question
@@ -138,14 +143,20 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
       <WaitCard {...at} tone="red" icon={CircleAlert} kind="Turn failed"
         actions={<><CardButton main className="need-retry" onClick={() => void retryTurn(t.id)}>Retry the turn</CardButton>{open("Open")}</>}>
         <What>{plainWhy(failWords(t.last_turn)).head}</What>
+        <MoveLine task={t} />
       </WaitCard>
     );
   }
+  // Its next turn waits for "Before you start", which only the person can accept: no turn has ended.
+  const start = t.waits?.for === "consent" ? restWhy(t) : lineOf(t)?.for === "consent" ? lineOf(t)!.why : "";
+  if (start) return <WaitCard {...at} tone="amber" icon={Hand} kind="Waits to start" actions={open("Open", true)}><What>{capital(start)}</What></WaitCard>;
+  if (stage === "answer") return <AnswerCard t={t} at={at} open={open} said={<What>{activityWords(t.activity) || "The agent's turn ended."}</What>} />;
   const place = finishPlace(t);
   if (place && (finishWaits(t) || finishBack(t))) {
     return (
       <WaitCard {...at} data-finish-line={place.state} tone="amber" icon={Hand} kind={finishCombined(t) ? "Combined, ready for you" : place.state === "left" ? "Did not go in" : "Finished work waits"} actions={open("Open", true)}>
         <What>{`${place.state === "left" ? place.words : place.why}.`}</What>
+        <MoveLine task={t} />
       </WaitCard>
     );
   }
@@ -165,6 +176,7 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
     <WaitCard {...at} data-cut={cut ?? undefined} tone="grey" icon={cut ? CircleStop : MessageSquareText}
       kind={cut === "interrupted" ? "Needs you" : cut === "stopped" ? "Stopped" : flow ? "Your turn" : "Agent replied"} actions={open("Open", flow && !cut)}>
       <What>{cut ? cutWords(t) : activityWords(t.activity) || "The agent's turn ended."}</What>
+      <MoveLine task={t} />
     </WaitCard>
   );
 }
@@ -180,6 +192,7 @@ function FinishCard({ t, st, at, open }: { t: Task; st: any; at: At; open: Open 
       actions={<><CardButton main className="need-finish" onClick={() => void finish(t.id, base)}>{finishLabel(base)}</CardButton>{open("Review", false, "changes")}</>}>
       {dialog}
       <What>{finishWords(t, base)}</What>
+      <MoveLine task={t} />
     </WaitCard>
   );
 }
@@ -282,7 +295,7 @@ function GoalRows({ st, here }: { st: any; here: Here | null }) {
 // What waits on other tasks, in any project of the open organization: each task a link says another blocks, while that one has not ended, with
 // the tasks it waits on. Shown only while something waits.
 export function waitsOn(st: any): Map<number, number[]> {
-  const open = new Set((st?.tasks ?? []).filter((t: any) => t.state !== "merged").map((t: any) => t.id));
+  const open = new Set((st?.tasks ?? []).filter((t: any) => !isClosed(t)).map((t: any) => t.id));
   const out = new Map<number, number[]>();
   for (const l of st?.links ?? []) {
     if (l.kind !== "blocks" || l.ended || !open.has(l.to)) continue;
@@ -334,7 +347,7 @@ function Requests({ st, here }: { st: any; here: Here | null }) {
   );
 }
 
-const BOARD: [string, string, string][] = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["finished", "Finished today", "dim"]];
+const BOARD: [string, string, string][] = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["finished", "Ended today", "dim"]];
 export function Overview({ el }: { el: HTMLElement }) {
   const st = useAppState();
   const opens = useOpens();
@@ -360,7 +373,7 @@ export function Overview({ el }: { el: HTMLElement }) {
     new: tasks.filter((t) => notStarted(t) || stageOf(t) === "line"), needs,
     // Finished, with its work on its way into the project by itself: it is under way too, and its card says so.
     running: tasks.filter((t) => ["running", "finishing"].includes(stageOf(t))),
-    finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today),
+    finished: tasks.filter((t) => isClosed(t) && (t.state_ts ?? 0) >= today),
   };
   const name = (id: number) => projectNameOf(st, id);
   const waits = waitsOn(st);
@@ -399,6 +412,7 @@ export function Overview({ el }: { el: HTMLElement }) {
           <h4 className="sec warn">Needs you · <span id="needs-n">{String(waiting)}</span></h4>
           <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><SuggestionCards st={own} /><HeldMessages st={own} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</CardGrid>
         </div>
+        <OtherMoves st={own} id="overview-others" className="mt-[22px]" />
         <GoalRows st={st} here={here} />
         <Waiting st={st} here={here} />
         <Requests st={st} here={here} />
@@ -426,11 +440,12 @@ export function Overview({ el }: { el: HTMLElement }) {
             <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
             {col[key].length ? col[key].map((t) => (
               <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? plainWhy(failWords(t.last_turn)).head : undefined} {...opens(t.id)}>
-                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.line ? ` · ${t.line.words}` : ""}${stageOf(t) === "resting" ? ` · ${restWords(t)}` : ""}${t.finish_line ? ` · ${t.finish_line.words}` : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}`}</span>{t.title}
+                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.line ? ` · ${t.line.words}` : ""}${stageOf(t) === "resting" ? ` · ${restWords(t)}` : ""}${t.finish_line ? ` · ${t.finish_line.words}` : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}${isClosed(t) ? ` · ${STATE_WORDS[t.state as TaskState][0]}` : ""}`}</span>{t.title}
               </div>
             )) : <div className="col-empty">Nothing here</div>}
           </div>
         ))}</div>
+        {mode === "board" ? <OtherMoves st={own} id="board-others" className="mt-[22px]" /> : null}
       </div>
     </>
   );
@@ -464,8 +479,9 @@ export function NeedsView() {
   const [confirmDialog, confirm] = useConfirm();
   const all = needsCount(here);
   const running: Task[] = (own?.tasks ?? []).filter(goesOn);
-  const answers = needs.filter((t) => ["asks", "held"].includes(stageOf(t)));
-  const turns = needs.filter((t) => !answers.includes(t));
+  // The server says how much waits on each: work that stops without an answer, a next move, an answer to read.
+  const answers = needs.filter((t) => moveOf(t).level === "stops"), reads = needs.filter((t) => moveOf(t).level === "read");
+  const turns = needs.filter((t) => !answers.includes(t) && !reads.includes(t));
   const cards = (list: Task[]) => list.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />);
   return (
     <Page wide title={<>Needs you <span id="needs-h-n" className="count warn wb-num ml-1 align-middle text-sm" hidden={!all}>{String(all)}</span></>}
@@ -474,15 +490,18 @@ export function NeedsView() {
       {here ? <OtherOrgs id="needs-elsewhere" org={here.id} orgs={here.orgs} count={(o) => here.others.find((x) => x.org.id === o.id)?.waiting} more={(n) => (n === 1 ? "waits" : "wait")} /> : null}
       <div className="grid min-w-0 items-start gap-6 @min-[75rem]/main:grid-cols-[minmax(0,1fr)_20rem]">
         <div id="needs-list" className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-8">
-          <NeedGroup name="answer" title="Waiting for your answer" hint="these agents are paused until you reply" n={shareAsksOf(own).length + (own?.held_messages?.length ?? 0) + answers.length}>
+          <NeedGroup name="answer" title="Waiting for your answer" hint="this work stands still until you reply" n={shareAsksOf(own).length + (own?.held_messages?.length ?? 0) + answers.length}>
             <ShareAskCards st={own} /><HeldMessages st={own} confirm={confirm} />{cards(answers)}
           </NeedGroup>
           <NeedGroup name="turn" title="Your turn" hint="you say what comes next" n={turns.length}>{cards(turns)}</NeedGroup>
           <NeedGroup name="suggested" title="Suggested tasks" hint="nothing starts until you say so" n={proposalsOf(own).length}><ProposalCards st={own} /></NeedGroup>
           <NeedGroup name="notes" title="Suggested for your agents" hint="nothing about an agent changes until you say so" n={suggestionsOf(own).length}><SuggestionCards st={own} /></NeedGroup>
+          {/* On a line of its own at every width: below what stops work, never beside it. */}
+          {reads.length ? <div className="flex w-full min-w-0"><NeedGroup name="read" title="Answers to read" hint="no file changed; nothing stops while they wait" n={reads.length}>{cards(reads)}</NeedGroup></div> : null}
           {all ? null : <div id="needs-none" className="w-full rounded-2xl border border-border bg-card">
             <EmptyState icon={<CheckCheck className="size-5" />} title="Nothing waits on you" body="When an agent asks you something, ends its turn or suggests something, it shows here." />
           </div>}
+          <OtherMoves st={own} id="needs-others" className="w-full" />
         </div>
         <aside aria-label="Running now" className="wb-lift min-w-0 rounded-2xl border border-border bg-card p-4">
           <h2 className="flex items-center gap-2 px-2 font-display text-base font-semibold tracking-tight">Running now
@@ -502,6 +521,14 @@ export function NeedsView() {
   );
 }
 
+// The list in the parts `workroom task list` has too: the person's, somebody else's, and those that wait for nobody.
+// `own` is the open organization's part of the state: what waits in another one is not in this list.
+function taskParts(own: any): [string, string, Task[]][] {
+  const tasks: Task[] = own?.tasks ?? [], mine = needsOf(own), others = othersOf(own);
+  const rest = tasks.filter((t) => !mine.includes(t) && !others.includes(t));
+  const parts: [string, string, Task[]][] = [["you", "Waiting for you", mine], ["others", "Waiting for someone else", others], ["nobody", "Waiting for nobody", rest]];
+  return parts.filter(([, , part]) => part.length);
+}
 export function TasksView() {
   const opens = useOpens();
   const st = useAppState();
@@ -516,12 +543,14 @@ export function TasksView() {
         : <NothingYet icon={FolderGit2} title="No tasks yet" body={`A task needs a project first: the folder its agent works in.${addedHere(here)}`} label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
           <thead><tr>{["task", "project", "state", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
-          <tbody>{tasks.map((t) => (
+          {taskParts(here.st).map(([key, title, part]) => <tbody key={key} data-part={key}>
+            <tr className="t-part"><th colSpan={6} scope="rowgroup" className="text-left text-sm font-semibold">{`${title} · ${part.length}`}</th></tr>
+            {part.map((t) => (
             <tr key={t.id} className="click" data-task={t.id} {...opens(t.id)}>
-              <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><TaskStatePill task={t} base={baseOf(st, t.project_id)} /></td>
+              <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state">{stageOf(t) === "maker" && !turnFailed(t) ? null : <TaskStatePill task={t} base={baseOf(st, t.project_id)} />}<MoveLine task={t} /></td>
               <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check"><CheckPill c={t.check} finished={t.state === "merged"} waits={checkWaits(t)} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>
-          ))}</tbody>
+          ))}</tbody>)}
         </table>}</div>
       <h3 className="sec text-balance">Projects</h3>
       <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, in a sandbox with no network: any command that ends with 0 when the work is fine, such as tests, a linter or a build. Set or change it in the project's settings.</p>

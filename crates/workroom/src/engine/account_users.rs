@@ -240,7 +240,7 @@ fn items_using(c: &Connection, id: &str) -> Result<Vec<(i64, String, bool)>, Str
         "SELECT * FROM (SELECT id, title, state, (kind = ?1 OR id IN \
          (SELECT task_id FROM sessions WHERE agent = ?1 AND agent_session != '')) AS runs, \
          CASE WHEN json_valid(own_agent) THEN json_extract(own_agent, '$.kind') ELSE '' END AS own \
-         FROM tasks WHERE state NOT IN ('merged', 'discarded')) WHERE runs OR own = ?1 ORDER BY id",
+         FROM tasks WHERE state NOT IN ('merged', 'done', 'discarded')) WHERE runs OR own = ?1 ORDER BY id",
         params![id],
     )?
     .iter()

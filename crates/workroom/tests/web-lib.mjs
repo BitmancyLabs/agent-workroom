@@ -571,7 +571,8 @@ try {
     for (const far of [now + 5 * 86400, now - 60]) assert.equal(time.resetWords(iso(far), now), time.dateTime(far));
     assert.equal(time.resetWords("next week", now), "next week");
   });
-  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';" });
+  await load("move", { "./time": 'export * from "./time.mjs";' });
+  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";' });
   const figures = await load("figures", {});
   check("a cost says what it is, and why a turn's is not known", () => {
     assert.match(figures.costWords("$0.17", [""]), /reported, not a bill\. With a plan/);
@@ -595,6 +596,20 @@ try {
     assert.equal(words.stageOf({ state: "new", flow: JSON.stringify({ waiting: "asked" }) }), "yours", "asked before its first turn too");
     assert.equal(words.stageOf({ state: "merged", flow: flagged }), "finished");
     assert.equal(words.stageOf({ state: "discarded", flow: JSON.stringify({ waiting: "asked" }) }), "other");
+  });
+  check("a task at rest is the person's only where the server says so", () => {
+    const at = (who, why, more = {}) => ({ state: "idle", move: { who, why, words: "" }, ...more });
+    assert.equal(words.stageOf(at("you", "ready")), "yours");
+    assert.equal(words.stageOf(at("you", "answer")), "answer");
+    assert.equal(words.stageOf(at("maker", "ready")), "maker");
+    // Put away by the person, or waiting for the tasks it made: nobody's, whatever else its row says.
+    for (const t of [at("", "ready"), at("", "answer"), at("", "waits_for_items"), at("", "decide", { flow: { waiting: "flagged" } }), at("", "sent_back", { finish_line: { state: "left", kind: "check" } })]) assert.equal(words.stageOf(t), "rest", JSON.stringify(t));
+    assert.equal(words.atRestWords(at("", "waits_for_items")), "waits for the tasks it made");
+    assert.equal(words.atRestWords(at("", "ready")), "at rest");
+    assert.equal(words.stageOf(at("", "working")), "busy");
+  });
+  check("the button is called Discard, so what it leaves is called discarded", () => {
+    assert.equal(words.STATE_WORDS.discarded[0], "discarded");
   });
   check("a turn that waits says its own reason, and only the account's limit is called one", () => {
     const said = (state, waits, more = {}) => { const t = { state, waits, ...more }; return [words.stageOf(t), words.restWords(t), words.restWhy(t)]; };
@@ -1104,7 +1119,7 @@ try {
     const ran = box({ state: "discarded" }), never = box({ state: "discarded", report: { context: { used: 10, size: 100 } } }, { turns: [] });
     assert.deepEqual([ran.closed, ran.disabled, ran.placeholder], [false, false, "Discarded. A message brings it back, with its work"]);
     assert.deepEqual([never.closed, never.disabled, never.placeholder, never.ctx], [true, true, "This task was discarded before it started", null]);
-    assert.equal(box({ state: "merged" }, { project: { base_branch: "trunk" } }).placeholder, "Finished. Write to keep going from trunk");
+    assert.equal(box({ state: "merged" }, { project: { base_branch: "trunk" } }).placeholder, "Its work is in the project. Write to keep going from trunk");
   });
   check("the reply box: a reply names the step's agent, else the task's own, and says when it only reads", () => {
     const to = (reply_to) => box({}, { workflow: { reply_to } }).placeholder;

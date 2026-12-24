@@ -705,6 +705,7 @@ impl Engine {
         let listens = self.task(task_id).ok().is_some_and(|t| {
             steps_own
                 && t.state != "merged"
+                && t.state != "done"
                 && self
                     .version(&t.workflow_sha)
                     .ok()

@@ -89,9 +89,9 @@ try {
   ok((await flowOf(id)).step.id === "finished", "choosing an outcome moves the item where it leads", JSON.stringify(chosen).slice(0, 300));
   await b.until("document.querySelector('#t-flow-step')?.innerText === 'Finished'", "the page to show the last step");
   ok(!(await b.evaluate("!!document.querySelector('#t-flow-again') || !!document.querySelector('#t-flow [data-outcome]')")), "a final step offers nothing to run or choose");
-  await b.until("/done in its workflow/.test(document.querySelector('#t-state')?.innerText ?? '')", "the head to say it is done", 10000).catch(() => {});
-  ok(/^done in its workflow$/.test(await b.text("#t-state")) && !(await b.evaluate("!!document.querySelector('#t-flow-finish')")),
-    "with no change on its branch, the head says it is done in its workflow, and offers no Finish", await b.text("#t-state"));
+  await b.until("/nothing to bring in/.test(document.querySelector('#t-state')?.innerText ?? '')", "the head to say how it ended", 10000).catch(() => {});
+  ok(/^closed, nothing to bring in$/.test(await b.text("#t-state")) && !(await b.evaluate("!!document.querySelector('#t-flow-finish')")),
+    "with no change on its branch, its workflow's last step ends it: the head says there was nothing to bring in, and offers no Finish", await b.text("#t-state"));
 
   // An item with work on its branch that its workflow brings to its last step, by the person's choice: the head, the
   // note and the bar say that Finish is what is left, and Finish asks first, naming what it merges.
@@ -124,8 +124,8 @@ try {
   await b.click("#t-flow-finish");
   await answer("Add to main");
   await waitFor(async () => (await get(`/api/tasks/${work}`)).task.state === "merged", "the merge");
-  await b.until("/finished/.test(document.querySelector('#t-state')?.innerText ?? '')", "the head to say finished", 10000).catch(() => {});
-  ok((await b.text("#t-state")) === "finished" && !(await b.evaluate("!!document.querySelector('#t-flow-finish')")), "once merged, it is finished and nothing is left to finish", await b.text("#t-state"));
+  await b.until("/in the project/.test(document.querySelector('#t-state')?.innerText ?? '')", "the head to say where the work is", 10000).catch(() => {});
+  ok((await b.text("#t-state")) === "in the project" &&!(await b.evaluate("!!document.querySelector('#t-flow-finish')")), "once merged, its head says the work is in the project, and nothing is left to finish", await b.text("#t-state"));
 
   // A stop of the workflow stays marked in the conversation when the person writes to the item afterwards: their
   // message does not make it go on, so the group's line still says the stop, as a failure.
