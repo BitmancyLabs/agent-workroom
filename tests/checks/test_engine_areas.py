@@ -70,7 +70,7 @@ allowed Engine::wait_for_person
 big_copy Engine::commit_rest
 budgets Engine::notice
 budgets Engine::save_settings
-check Engine::flow_check_look
+check Engine::check_has_ended
 check Engine::task_view
 check actions::command_copy
 check_ci publish::plain

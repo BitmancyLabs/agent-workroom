@@ -363,6 +363,7 @@ fn check_words(check: &Value, finished: bool) -> String {
         "passed" => "passed",
         "failed" => "failed",
         "unsure" => "is not known to have passed",
+        "stopped" => "was stopped before its end",
         _ => "could not run",
     };
     let older = if check["current"] == true || text(check, "state") == "running" {

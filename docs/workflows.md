@@ -263,6 +263,7 @@ A step's keys:
 | `on_stall` | | the step an item goes to when it has stayed here longer than `stall_after`. Not the step itself, and not on a final step |
 | `show` | | a list of `diff`, `last_message`, `command_output`, `check` and `notes`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
 | `beside` | | `[run_check]`: the project's check runs at the same time as the step's agent, which only reads. Nothing when not said. See [The check beside a reader](#the-check-beside-a-reader) |
+| `stop_rest_on` | | a list of this step's outcomes, only with `beside`: whichever of the two says one of them first, the other is stopped. Nothing is stopped when not said. See [Stop the rest](#stop-the-rest) |
 | `independent_of` | | a list of steps of this workflow whose agent may not take a turn here, not the step itself. See [A step someone else must do](#a-step-someone-else-must-do) |
 | `max_items` | | how many items the workflow itself puts into this step at once: 1 to 100. No limit when not said. Not on a final step. See [How much is under way](#how-much-is-under-way) |
 | `max_visits` | | how often one item may come into this step, counted from your last decision about it: 1 to 50, 3 when not said. See [Limits](#limits) |
@@ -449,7 +450,7 @@ twenty when each has a step of its own. A step whose agent only reads can have t
   outcome of such a step. `failed` and `not-run` are the check's words: the agent is not offered them.
 - **The next step's agent is told both**: what the check said, and which word the agent reported. What the agent found goes
   along as always, with `show: [last_message]`.
-- **When one side fails, the other goes on to its end.** An agent that reads may still find what no check shows. An agent
+- **When one side fails, the other goes on to its end**, unless the step says otherwise ([stop the rest](#stop-the-rest)). An agent that reads may still find what no check shows. An agent
   whose turn fails, or that reports no outcome, leaves the item waiting for you, with the check's result on it.
 - **The two cannot get in each other's way.** The agent changes nothing, and the check runs on a copy of the commit. Only the
   agent can ask you something; the check goes on while it waits for your answer.
@@ -462,6 +463,28 @@ twenty when each has a step of its own. A step whose agent only reads can have t
   check takes its usual place among the machine's heavy commands, and a restart or a pause is waited out.
 
 Leave `beside` out and nothing runs side by side.
+
+<a id="stop-the-rest"></a>**Stop the rest.** Often one answer is enough: when the check has failed, the work goes back whatever
+the review says, and when the review wants changes, the check of work that is about to change says little. Name the outcomes
+that settle it, and whichever of the two says one of them first ends the other:
+
+```yaml
+    beside: [run_check]
+    stop_rest_on: [failed, changes]    # outcomes of this step; leave it out and both always run to their end
+```
+
+- **The check says one of the words**: the agent's turn is ended, with whatever it had not said yet and any question it waited
+  with, and the item goes where that word leads. An agent that waits in line for room is not started, and neither is one whose commit the check had
+  looked at before. What the turn cost until then counts as always.
+- **The agent says one of them**: the item goes where the word leads, and the check is stopped. It then says nothing of the
+  work, neither that it passed nor that it failed: a later step that waits for the check of the same commit runs it anew. A
+  check you asked for yourself goes on, and so does one in the project's CI, which Workroom cannot stop. The item does not
+  wait for it.
+- **The next step's agent is told** which one had not come to its end, so it does not take silence for a good sign.
+- **It saves time and tokens, and costs findings.** Without it, the next round starts with what both had to say; with it, with
+  what the first one said. It pays where one of the two takes much longer than the other, or where its answer alone sends the
+  work back. A word that lets work through, such as `approve`, is better left out: the check would then not be waited for.
+- **Your own Stop still means stop.** An item whose turn you stopped waits for you, also when the check fails at that moment.
 
 <a id="who-gets-your-message"></a>**Who gets your message.** An agent belongs to a step, not to the item it
 worked on last. A message you write to an item goes to **the agent of the step the item is in**: the step's
@@ -513,7 +536,9 @@ both models are known: the model the named agent is set to, or the one its accou
 agent, or one model, does not check its own work. It holds for every turn that starts in the step, the one
 `start_agent` begins and one your message begins; a refused start leaves the item waiting for you with why, and a
 refused message is answered 409. A step no turn has ended in yet stops nothing, and nothing stops you from moving
-the item on yourself. Nothing is checked in a workflow that does not say it.
+the item on yourself. Nothing is checked in a workflow that does not say it. In the picture, a step whose agent only
+reads says so when the same agent wrote the work in a step before it: it then reads its own work, and goes on in the
+conversation it wrote it in.
 
 <a id="a-steps-time-limit"></a>**A step's time limit.** A step can say how long an item may stay in it with nothing
 running, and where it then goes:

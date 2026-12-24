@@ -746,12 +746,15 @@ impl Engine {
         left
     }
 
+    /// Whether a task waits in line only to send a message, not for a turn of its own.
+    pub(super) fn in_line_for_a_message(&self, task_id: i64) -> bool {
+        self.line_entry(task_id)
+            .is_some_and(|e| e.text("how") == "message")
+    }
+
     /// The person took back a message that waits: a task that waited in line only to send it waits no more.
     pub(super) fn line_message_dropped(&self, task_id: i64) -> R<()> {
-        let for_it = self
-            .line_entry(task_id)
-            .is_some_and(|e| e.text("how") == "message");
-        if for_it && !self.message_goes(task_id)? {
+        if self.in_line_for_a_message(task_id) && !self.message_goes(task_id)? {
             self.leave_line(task_id);
         }
         Ok(())

@@ -92,9 +92,11 @@ export const restWords = (t: any): string => (t.waits?.for === "limit" ? `restin
 export const restWhy = (t: any): string => (t.waits?.for === "limit" ? `Its account reached its usage limit. Its next turn starts by itself at ${restEnds(t.waits.at)}.` : t.waits?.why ?? "");
 // A turn cut before it ended, its work so far kept: by a restart of Workroom (`interrupted`, the server's recover.rs)
 // or by a Stop (`stopped`). The item waits for a follow-up to go on, not as one whose turn ended, and a Finish would
-// take half-done work.
+// take half-done work. A turn that its own step ended, as the check beside it had settled where the item goes, left nothing
+// undone (the server's `ended_early`).
+const endedEarly = (t: any) => String(t?.last_turn?.outcome ?? "").startsWith("ended early: ");
 export const turnCut = (t: any): "interrupted" | "stopped" | null =>
-  t?.state === "idle" && !isResting(t) && !t.line && ["interrupted", "stopped"].includes(t.last_turn?.state) ? t.last_turn.state : null;
+  t?.state === "idle" && !endedEarly(t) && !isResting(t) && !t.line && ["interrupted", "stopped"].includes(t.last_turn?.state) ? t.last_turn.state : null;
 // A turn a restart cut goes on by itself; one that stays cut is the person's, such as when Workroom gave up starting it again.
 export const INTERRUPTED: [string, string] = ["needs you to go on", "warn"];
 // The server says how often it was cut, and why it does not go on by itself.
@@ -167,7 +169,7 @@ export function failWords(turn: any) {
   return why ? `The agent's last turn failed: ${why}.` : "The agent's last turn failed.";
 }
 
-export const CHECK_WORDS: Record<string, [string, string]> = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], unsure: ["check not sure", "warn"], error: ["check could not run", "warn"] };
+export const CHECK_WORDS: Record<string, [string, string]> = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], unsure: ["check not sure", "warn"], error: ["check could not run", "warn"], stopped: ["check stopped", ""] };
 // The words an "always allow" was given for, from an answer's detail: none when it was for everything the tool does,
 // one, or one for each command of a line (`prefixes`).
 export const allowedWords = (d: { prefix?: string; prefixes?: string[] }): string[] => (d.prefixes?.length ? d.prefixes : d.prefix ? [d.prefix] : []);

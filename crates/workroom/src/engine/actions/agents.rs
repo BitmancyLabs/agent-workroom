@@ -387,6 +387,9 @@ impl Engine {
         chain: &mut Chain,
     ) -> Result<(), String> {
         let task = self.row("tasks", at.task_id).map_err(|r| r.text)?;
+        if self.beside_needs_no_agent(at, chain, &task) {
+            return Ok(());
+        }
         let session = self.author_session(at.task_id).ok();
         let started = self.start_step_agent(at, chain);
         if started.is_err() {
@@ -723,6 +726,14 @@ impl Engine {
         let waits = ran["action"] == "run_check" && ran["said"].is_object();
         if listens && waits && (state != "done" || reported.is_err()) {
             // The end of the hold on the item looks at the check.
+        } else if listens
+            && ran["beside"].is_object()
+            && turn
+                .as_ref()
+                .is_some_and(|t| t.outcome.starts_with(beside::ENDED_EARLY))
+        {
+            // The check beside it had settled where the item goes, and the end of the hold on the item follows that.
+            self.beside_cut(task_id, &ran);
         } else if listens && state != "done" {
             self.flow_stuck(
                 task_id,

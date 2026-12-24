@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "08:40",
+  "kind": "new",
+  "title": "Stop the rest once the answer is known",
+  "body": "Where a workflow step runs a review and the project's check at the same time, pick the words that settle it, such as “failed”. The first one to say such a word ends the other, which saves its time and cost. Nothing is stopped until you pick a word.",
+  "open": "workflows",
+  "moved": []
+}

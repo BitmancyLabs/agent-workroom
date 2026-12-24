@@ -328,7 +328,9 @@ impl Engine {
         let alone =
             goes_in(project) && self.only_combined(row, &own) && !self.asks_the_person(task_id);
         // Work that nobody looks at goes in only checked, also where the project's check runs only when asked for.
-        let unchecked = !checked || text(&last, "why") == check::CUT_BY_A_STOP;
+        let unchecked = !checked
+            || text(&last, "state") == check::NOT_NEEDED
+            || text(&last, "why") == check::CUT_BY_A_STOP;
         if unchecked && alone && !text(project, "check_command").is_empty() {
             if let Err(e) = self.finish_check_again(task_id) {
                 let why = format!("combined, but its check could not run: {}", e.text);

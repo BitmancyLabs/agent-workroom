@@ -24,6 +24,42 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub(super) const CUT_BY_A_STOP: &str = "Workroom ended while it ran";
 /// Why a check that a person ended has no result ([`Engine::stop_check`]).
 pub(super) const STOPPED: &str = "a person stopped it";
+/// The state of a check that its step stopped, as the agent it ran beside had settled where the item goes
+/// (`stop_rest_on`), and why it was. It says nothing of the work: for whoever asks later, no check has run.
+pub(super) const NOT_NEEDED: &str = "stopped";
+const WHY_NOT_NEEDED: &str = "the step's agent had already said where the item goes";
+
+/// The way to end a check that runs: the flag it looks at, and whether only its step has no need of it any more. A
+/// person's stop goes before the step's.
+#[derive(Clone, Default)]
+pub(super) struct Stop {
+    asked: Arc<AtomicBool>,
+    by_person: Arc<AtomicBool>,
+}
+
+impl Stop {
+    pub(super) fn by_a_person(&self) {
+        self.by_person.store(true, Ordering::SeqCst);
+        self.not_needed();
+    }
+
+    pub(super) fn not_needed(&self) {
+        self.asked.store(true, Ordering::SeqCst);
+    }
+
+    fn asked(&self) -> bool {
+        self.asked.load(Ordering::SeqCst)
+    }
+
+    /// How a check that was stopped has ended: its state and why.
+    fn end(&self) -> (&'static str, &'static str) {
+        if self.by_person.load(Ordering::SeqCst) {
+            ("error", STOPPED)
+        } else {
+            (NOT_NEEDED, WHY_NOT_NEEDED)
+        }
+    }
+}
 /// The longest for a check the person let start sandboxes or browsers of its own (`check_fix::CHECK_NEEDS`): a
 /// project's whole verification, page tests in a browser included.
 pub(super) const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
@@ -638,7 +674,7 @@ impl Engine {
                     }
                 }
                 // The item may wait for this in a step of its workflow.
-                me.flow_check_look(task_id);
+                me.check_has_ended(task_id);
             });
         if let Err(e) = started {
             lock(&self.checking).remove(&task_id);
@@ -713,11 +749,11 @@ impl Engine {
         let was_closed = TaskState::is_closed(&task);
         let here = !check_ci::in_ci(&project);
         let why_gone = std::cell::Cell::new("");
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Stop::default();
         lock(&self.check_stops).insert(task_id, stop.clone());
         let gone = || {
-            if stop.load(Ordering::SeqCst) {
-                why_gone.set(STOPPED);
+            if stop.asked() {
+                why_gone.set(stop.end().1);
             } else if !was_closed {
                 why_gone.set(why_no_check(&self.row("tasks", task_id)));
             }
@@ -748,7 +784,7 @@ impl Engine {
         let end = match self.agent_of_task(task_id) {
             _ if given_up => not_run(why_gone.get().into()),
             Ok(_) => self.check_commit(
-                (cid, &format!("t{task_id}"), &stop),
+                (cid, &format!("t{task_id}"), &stop.asked),
                 &project,
                 &worktree,
                 &head,
@@ -758,16 +794,20 @@ impl Engine {
         };
         lock(&self.check_stops).remove(&task_id);
         // One that ended by itself as it was stopped keeps its end.
-        let stopped = end.state == "error" && stop.load(Ordering::SeqCst);
-        let end = CheckEnd {
-            why: if stopped { STOPPED.into() } else { end.why },
-            ..end
+        let stopped = end.state == "error" && stop.asked();
+        let end = match stopped.then(|| stop.end()) {
+            Some((state, why)) => CheckEnd {
+                state,
+                why: why.into(),
+                ..end
+            },
+            None => end,
         };
         let ms = clock.elapsed().as_millis() as i64;
         drop(place);
         // Its workflow waits for it: what follows is the workflow's, and the page offers nothing beside it. Asked before
         // the end is written: whoever reads that end may move the item on at once, and it waits no more.
-        let followed = self.check_is_followed(task_id);
+        let followed = end.state == NOT_NEEDED || self.check_is_followed(task_id);
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {
             db::exec(

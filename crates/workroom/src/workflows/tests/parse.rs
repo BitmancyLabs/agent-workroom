@@ -130,6 +130,44 @@ fn the_check_runs_beside_an_agent_that_only_reads_and_whose_word_is_followed() {
 }
 
 #[test]
+fn only_outcomes_of_a_step_where_two_things_run_at_once_may_stop_the_rest() {
+    let with = |lines: &str| {
+        let text = PLAIN.replace(
+            "    category: active\n",
+            &format!("    category: active\n    access: read\n{lines}    on:\n      enter: [start_agent]\n      turn_end: [use_outcome]\n    outcomes:\n      approve: done\n      changes: todo\n      failed: todo\n"),
+        );
+        parse("plain", &text).map_err(|said| super::super::first(&said))
+    };
+    let beside = "    beside: [run_check]\n";
+    let plain = with(beside).unwrap();
+    assert!(plain.workflow.json()["steps"][1]["stop_rest_on"].is_null());
+    let fine = with(&format!("{beside}    stop_rest_on: [failed, changes]\n")).unwrap();
+    assert!(fine.warnings.is_empty(), "{:?}", fine.warnings);
+    assert_eq!(
+        fine.workflow.json()["steps"][1]["stop_rest_on"],
+        json!(["failed", "changes"])
+    );
+    for (lines, said) in [
+        ("    stop_rest_on: [failed]\n".to_string(), "needs beside"),
+        (
+            format!("{beside}    stop_rest_on: [not-run]\n"),
+            "names \"not-run\", which is no outcome of the step",
+        ),
+        (
+            format!("{beside}    stop_rest_on: [failed, failed]\n"),
+            "names \"failed\" twice",
+        ),
+        (
+            format!("{beside}    stop_rest_on: failed\n"),
+            "must be a list",
+        ),
+    ] {
+        let why = with(&lines).unwrap_err();
+        assert!(why.contains(said), "{why}");
+    }
+}
+
+#[test]
 fn a_schedule_may_name_the_step_its_items_are_made_in() {
     let head = "schema: 1\nid: daily\nname: Daily\nstart: todo\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n  \
                 - id: work\n    name: Working\n    category: active\n  - id: check\n    name: Checking\n    category: active\n    \
@@ -1038,7 +1076,7 @@ fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
             ("", "name must be text, not a number: put it in quotes"),
             ("", "about must be text, not a number: put it in quotes"),
             // Each step: its keys in the file's order, then the keys it lacks.
-            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, beside, independent_of, max_items, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
+            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, beside, stop_rest_on, independent_of, max_items, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
             ("a", "the outcome word \"No\" must be a lower-case letter, then lower-case letters, digits and dashes"),
             ("a", "\"push\" is not a trigger (enter, turn_end, comment, children_done, unblocked)"),
             ("a", "\"merge\" is not an action (start_agent, use_outcome, wait_for_person, run_check, move_to, run_command, create_items)"),

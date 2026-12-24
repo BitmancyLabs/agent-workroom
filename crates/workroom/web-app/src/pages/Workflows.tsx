@@ -28,7 +28,7 @@ import {
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
-  apply, blankText, checkPrefill, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, runsCheck, STARTS, workflowId,
+  apply, blankText, checkPrefill, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, runsCheck, STARTS, wordsGone, workflowId,
   type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
@@ -403,7 +403,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   // it): all of them or none.
   const change = (o: Op | Op[]) => {
     if (readOnly || !model) return false;
-    const ops = Array.isArray(o) ? o : [o];
+    const asked = Array.isArray(o) ? o : [o];
+    const ops = [...asked, ...wordsGone(asked.reduce((m, x) => apply(m, x), model))];
     try { setDraft(ops.reduce((t, x) => edit(t, x), text)); setOwn(ops.reduce((m, x) => apply(m, x), model)); return true; }
     catch (e) { toast(e instanceof FlowForm ? `Not changed here: ${e.message}.` : (e as Error).message, true); return false; }
   };
@@ -518,7 +519,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
         // The program's rule for a word of a workflow (workflows.rs, word_ok), said in its words.
         if (!/^[a-z][a-z0-9-]*$/.test(to) || to.length > 40) { toast("An outcome word is a lower-case letter, then lower-case letters, digits and dashes, 40 at most.", true); return; }
         if (to !== w && step.outcomes && to in step.outcomes) { toast(`This step has the word ${to} already.`, true); return; }
-        change({ op: "rename-outcome", step: step.id, word: w, to });
+        const settles = step.stop_rest_on?.includes(w) ? step.stop_rest_on.map((x) => (x === w ? to : x)) : null;
+        change([{ op: "rename-outcome", step: step.id, word: w, to }, ...(settles ? [{ op: "key", step: step.id, key: "stop_rest_on", value: settles } as Op] : [])]);
       }}
       onDrop={(w) => change({ op: "drop-outcome", step: step.id, word: w })}
       onAddOutcome={() => {

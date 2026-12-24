@@ -34,7 +34,7 @@ export type Block =
   // `sent`: the button no longer applies (Workroom sent it, a newer check came, or the person sent it). `who`: who has
   // the failure now, in words ("The agent has it: ..." or "Not sent to the agent: ..."), when that is known.
   // `unsure`: it ended without an error, and is not known to have passed: neither a pass nor a failure.
-  | { t: "check"; key: string; ts?: number; passed: boolean; failed: boolean; unsure: boolean; ci: boolean; words: string; why: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
+  | { t: "check"; key: string; ts?: number; passed: boolean; failed: boolean; unsure: boolean; stopped: boolean; ci: boolean; words: string; why: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
   // The agent's own runs of a check (run_check): one line each, the command and output folded. `copy`: what a run in the
   // state `room` waits for is the task's copy of the ready-made build, not a place on the machine.
   | { t: "tried"; key: string; run: number | null; command: string; state: string; copy: boolean;why: string; secs: number | null; failing: string[]; output: string }
@@ -455,8 +455,8 @@ function checkBlock(e: Ev, d: any, where?: Where): BlockOf<"check"> {
   // The server's why says how it ended ("it ended with 101; 1 test failed: ..."), and the tests it named.
   // Its line is the reason's first plain words; the whole reason, with what a program printed, is under Details.
   const reason = plainWhy(d.why);
-  const ended = passed ? "✓ The check passed" : failed ? "✕ The project's check failed" : unsure ? "? It is not known whether the project's check passed" : "✕ The check could not run";
-  return { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed, unsure, ci: /^in the project's CI/.test(String(d.why ?? "")),
+  const ended = passed ? "✓ The check passed" : failed ? "✕ The project's check failed" : unsure ? "? It is not known whether the project's check passed" : d.state === "stopped" ? "The check was stopped" : "✕ The check could not run";
+  return { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed, unsure, stopped: d.state === "stopped", ci: /^in the project's CI/.test(String(d.why ?? "")),
     words: `${ended}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}${d.no_sandbox ? " · no sandbox" : ""}`, why: reason.more ? String(d.why).trim() : "",
     // A check the person asked for is theirs to send; Workroom sends only its own.
     who: !failed ? "" : d.workflow ? "The item's workflow waited for this check and decides what follows."
@@ -660,6 +660,7 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d) => Array.isArray(d.cleared), show: showCleared },
   { is: (d) => d.put_back, show: showPutBack },
   { is: (d) => Array.isArray(d.disk_short), show: showDiskShort },
+  { is: (d) => d.ended_early, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.builds_cleared > 0, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.after_no || d.combine || d.made === "wrote", show: showStartedOrCombined },
 ];

@@ -496,6 +496,21 @@ fn a_check_that_ends_unsure_sends_the_work_back_and_the_person_decides() {
     p.finish_at_once(t);
 }
 
+/// A check that its step stopped, having no need of it any more, says nothing of the work: it does not let it in.
+#[test]
+fn a_check_that_its_step_stopped_lets_nothing_in() {
+    let p = place("fl-check-stopped", false);
+    let t = p.task("a.txt", "2\n");
+    p.check(t, "running");
+    p.finish(t).unwrap();
+    p.set("UPDATE checks SET state = 'stopped' WHERE task_id = ?1", t);
+    // One is run for it then, which this project cannot: it has no check command.
+    p.wait("it left", || p.view(t)["state"] == "left");
+    assert_eq!(p.went_in(t), 0);
+    let words = p.view(t)["words"].to_string();
+    assert!(words.contains("its check could not run again"), "{words}");
+}
+
 /// The check fails at any moment while the line is looked along: its work never goes in.
 #[test]
 fn a_check_that_fails_while_the_line_is_looked_at_keeps_the_work_out() {

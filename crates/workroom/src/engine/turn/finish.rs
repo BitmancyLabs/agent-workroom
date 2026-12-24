@@ -80,7 +80,11 @@ impl Engine {
             && result.is_none()
             && end.count.used() == (None, None)
             && matches!(end.outcome, Some(Outcome::Fence(_)));
-        let (mut state, mut outcome) = ended_as(ctx, &end, stopped, lingered);
+        let stopped_by = || {
+            let early = lock(&live.ended_early).clone();
+            early.unwrap_or_else(|| "stopped by a person".into())
+        };
+        let (mut state, mut outcome) = ended_as(ctx, &end, stopped.then(stopped_by), lingered);
         // Said plainly, with the program's own words under Details.
         let mut details = None;
         if state == "failed" && pi_part_missing(ctx, &end, &outcome) {
@@ -126,7 +130,7 @@ impl Engine {
         if may_be_off && live.stop_asked.load(Ordering::SeqCst) {
             stopped = true;
             server_off = false;
-            (state, outcome) = ended_as(ctx, &end, stopped, lingered);
+            (state, outcome) = ended_as(ctx, &end, Some(stopped_by()), lingered);
         }
         if server_off {
             outcome.push_str(super::runs_as::SERVER_OFF);
@@ -443,16 +447,21 @@ fn failed_itself(ctx: &TurnCtx, end: &TurnEnd, lingered: bool) -> bool {
         && (ctx.kind.protocol() != Protocol::Acp || end.acp.has_prompted())
 }
 
-/// How the turn went, as its state and the words for it.
-fn ended_as(ctx: &TurnCtx, end: &TurnEnd, stopped: bool, lingered: bool) -> (&'static str, String) {
+/// How the turn went, as its state and the words for it. `stopped`: those of a turn that was stopped.
+fn ended_as(
+    ctx: &TurnCtx,
+    end: &TurnEnd,
+    stopped: Option<String>,
+    lingered: bool,
+) -> (&'static str, String) {
     let result = end.result.as_ref();
     let is_error = result.is_some_and(|r| r["is_error"].as_bool().unwrap_or(false));
     // A program kept ready after its answer has not ended: its turn went as one that ended well does.
     let ok = result.is_some()
         && !is_error
         && (end.outcome == Some(Outcome::Program(0)) || lingered || end.parked);
-    if stopped {
-        ("stopped", "stopped by a person".to_string())
+    if let Some(by) = stopped {
+        ("stopped", by)
     } else if ok && lingered {
         (
             "done",

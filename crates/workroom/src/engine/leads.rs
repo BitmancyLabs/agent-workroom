@@ -193,6 +193,7 @@ fn check_words(check: &Value) -> String {
         Some("failed") => "its check failed".to_string(),
         Some("error") => "its check could not run".to_string(),
         Some("unsure") => "its check is not known to have passed".to_string(),
+        Some(check::NOT_NEEDED) => "its check was stopped before its end".to_string(),
         _ => return String::new(),
     };
     if check["current"] != json!(true) {
