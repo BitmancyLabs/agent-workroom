@@ -14,12 +14,12 @@ def cargo(at, mb):
 
 
 # fits: crates/workroom/src/engine/disk_room.rs crates/workroom/src/engine/disk_room/*
-# seconds: 25
+# seconds: 35
 def disk_room(base, others):
     """While the disk is short of room Workroom removes what it kept from the test runs of the task that has been still the
     longest, and no more than is missing; the next run there builds it again and passes. A finished task's copy that stays
     for a note in it keeps the note, and its build files are moved out for a day. When there is still too little room a new task says which
-    tasks hold the most, and a press removes the build files there and nothing else."""
+    tasks of its organization hold the most, and a press removes the build files there and nothing else."""
     home, repo, clock = base / "h-disk-room", new_repo(base / "repo-disk-room"), base / "disk-room-clock"
     clock.write_text("0")  # a look at the disk each second
     (repo / ".gitignore").write_text("target/\nout/\n.notes/\n.env\n"); (repo / "Cargo.toml").write_text("[package]\n")
@@ -118,6 +118,23 @@ def disk_room(base, others):
     r = h.ok("POST", f"/api/tasks/{newer}/clear-builds")
     check(r["bytes"] >= 12 * MB and not (wt[newer] / "target/debug").exists() and tree(wt[newer]) == mine and ".env" in mine and "later.txt" in mine,
           "pressed, the build files there go, and all else stays", f"{r} {tree(wt[newer])}")
+    # A project that goes to another organization takes its tasks along: they are named there, and no longer here.
+    moved = new_repo(base / "repo-disk-moved")
+    (moved / ".gitignore").write_text("target/\n"); (moved / "Cargo.toml").write_text("[package]\n")
+    git(moved, "add", "-A"); git(moved, "commit", "-q", "-m", "another that is built")
+    m = h.ok("POST", "/api/projects", {"path": str(moved)})["id"]
+    big = h.new_task(m, "say ready", title="Of the lab", mode="accept-edits", start=True); h.wait(big, idle)
+    turn(big, "bash " + cargo("target/debug", 12))
+    h.ok("POST", "/api/orgs", {"name": "Lab"}); h.ok("POST", f"/api/projects/{m}/settings", {"key": "org", "value": "lab"})
+    again(100 * MB)
+    def named(project):
+        t = h.new_task(project, "say ready", title="New", start=True)
+        h.wait(t, idle)
+        return notes(t, "disk_short")
+    there = until(lambda: named(m), "a new task of the moved project to say that the disk is short", 60, 2)
+    here = until(lambda: named(p), "a new task of the project that stayed to say so", 60, 2)
+    check([x["task"] for x in there[0]["disk_short"]] == [big] and here[0]["disk_short"] == [] and "Of the lab" not in str(here) and "another organization on this computer do" in here[0]["text"],
+          "a task whose project went to another organization is named there, and not where it was made", f"{there} {here}")
     who = h.entries("builds.cleared", task=newer)
     check(who[-1]["actor"] == "person" and "You removed this task's build files (" in notes(newer)[-1]["text"], "the record and the conversation say who did it", str(who[-1:]))
     check(h.ok("POST", f"/api/tasks/{newer}/clear-builds")["bytes"] == 0 and h.call("POST", "/api/tasks/9999/clear-builds")[0] == 404, "pressed again, there is nothing left")

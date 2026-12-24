@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "10:05",
+  "kind": "improved",
+  "title": "Short of room: only your own organization's tasks",
+  "body": "When the disk is short of room, a new task names the tasks that hold the most build files. It now names only tasks of its own organization, and says which project each is in when that is another one.",
+  "open": "",
+  "moved": []
+}

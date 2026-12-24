@@ -18,12 +18,15 @@ try {
   fs.writeFileSync(`${w.repo}/.gitignore`, "target/\n");
   fs.writeFileSync(`${w.repo}/pom.xml`, "<project/>\n");
   git(w.repo, "add", "-A"); git(w.repo, "commit", "-q", "-m", "a project that is built");
-  const start = async (title) => {
-    const t = (await post("/api/tasks", { project_id: w.project.id, title, prompt: "say ready" })).id;
+  const start = async (title, project = w.project.id) => {
+    const t = (await post("/api/tasks", { project_id: project, title, prompt: "say ready" })).id;
     await post(`/api/tasks/${t}/start`);
     await waitFor(async () => (await get(`/api/tasks/${t}`)).task.state === "idle", `${title} to be at rest`);
     return t;
   };
+  const other = `${w.base}/fair`;
+  fs.mkdirSync(other); git(other, "init", "-q", "-b", "main"); fs.writeFileSync(`${other}/a.txt`, "a\n"); git(other, "add", "-A"); git(other, "commit", "-q", "-m", "a");
+  const fair = (await post("/api/projects", { path: other, name: "Autumn fair" })).id;
   const holds = [["Spring catalogue for the shop, with every picture", 24], ["Prices", 12]];
   const wt = {};
   const big = [];
@@ -61,6 +64,14 @@ try {
   ok(!fs.existsSync(`${wt[big[0]]}/target`) && fs.readFileSync(`${wt[big[0]]}/letter.txt`, "utf8") === "mine\n" && fs.existsSync(`${wt[big[1]]}/target/app.jar`)
     && JSON.stringify(await names()) === JSON.stringify([second]), "pressed, that task's build files are gone, its other files and the other task's stay", await b.text(".disk-short"));
   await w.shot("disk-room-pressed.png");
+  // Told in another project of the same organization, the task that is left is named with its own.
+  await w.restart();
+  await waitFor(async () => {
+    fresh = await start("Fair", fair);
+    return (await get(`/api/tasks/${fresh}`)).events.some((e) => e.data?.disk_short?.length === 1);
+  }, "a new task of the other project to say so", 40000);
+  await b.goto(`${w.url}#task-${fresh}`); await b.wait(".disk-short .disk-short-clear", 20000);
+  ok(JSON.stringify(await names()) === JSON.stringify([`Remove the build files of “Prices” in the project ${w.project.name} (12 MB)`]), "a task of another project is named with its project", String(await names()));
   await b.goto(`${w.url}#task-${big[0]}`);
   await b.until("/You removed this task's build files \\(24 MB\\)/.test(document.querySelector('#stream')?.innerText ?? '')", "that task's conversation to say so", 10000);
 } catch (e) { await w.done(e); }

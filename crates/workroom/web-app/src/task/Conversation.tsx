@@ -149,7 +149,7 @@ function DiskShort({ b }: { b: Block & { t: "diskShort" } }) {
     {b.items.map((x) => <div key={x.task} data-task={x.task}>
       {gone[x.task] ? <span className="disk-short-gone">{`${x.title}: ${gone[x.task]}`}</span>
         : <button type="button" className="link disk-short-clear" disabled={!!busy} onClick={() => void go(x.task)} title="Its work, its conversation and all you wrote stay">
-          {busy === x.task ? `Removing the build files of “${x.title}”…` : `Remove the build files of “${x.title}” (${x.size})`}</button>}</div>)}
+          {busy === x.task ? `Removing the build files of “${x.title}”…` : `Remove the build files of “${x.title}”${x.project ? ` in the project ${x.project}` : ""} (${x.size})`}</button>}</div>)}
   </div>;
 }
 

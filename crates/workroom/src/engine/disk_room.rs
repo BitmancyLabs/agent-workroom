@@ -56,7 +56,7 @@ const AGAIN_SECS: u64 = 60;
 /// How long what was found of the tasks that hold the most is told before it is looked for again.
 const HOLDERS_SECS: u64 = 1800;
 const DAY: i64 = 24 * 3600;
-/// The most tasks named to the person, and the least one must hold to be worth it.
+/// The most tasks named to the person, all of the organization they are told in, and the least one must hold to be worth it.
 const NAMED: usize = 5;
 const WORTH_NAMING: u64 = 10 << 20;
 
@@ -77,8 +77,8 @@ struct Seen {
     next: i64,
     /// Which tasks held the most when there was still too little room, and when that was found.
     holders: Option<(i64, Vec<Holder>)>,
-    /// When a new task was last told.
-    told: i64,
+    /// When a new task of an organization was last told.
+    told: HashMap<String, i64>,
 }
 
 /// An open task and what the person's press would clear there.
@@ -86,6 +86,7 @@ struct Seen {
 struct Holder {
     task_id: i64,
     title: String,
+    project_id: i64,
     bytes: u64,
 }
 
@@ -697,14 +698,15 @@ impl Engine {
         folders.into_iter().chain(caches).collect()
     }
 
-    /// The open tasks at rest that hold the most of what the person's press would clear, the biggest first.
+    /// The open tasks at rest that hold much of what the person's press would clear, the biggest first, of every
+    /// organization: which of them a task is told of is found as it is told ([`Engine::say_short`]).
     fn find_holders(&self) -> Vec<Holder> {
         let kept = self.kept_for_tasks();
         let rows = self
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, title, worktree FROM tasks WHERE state IN ('new', 'idle', 'merged') ORDER BY id",
+                    "SELECT id, title, project_id, worktree FROM tasks WHERE state IN ('new', 'idle', 'merged') ORDER BY id",
                     [],
                 )
             })
@@ -726,34 +728,77 @@ impl Engine {
                 (bytes >= WORTH_NAMING).then(|| Holder {
                     task_id,
                     title: r["title"].as_str().unwrap_or("").to_string(),
+                    project_id: r["project_id"].as_i64().unwrap_or(0),
                     bytes,
                 })
             })
             .collect();
         found.sort_by_key(|h| std::cmp::Reverse(h.bytes));
-        found.truncate(NAMED);
         found
     }
 
     /// Before a new task's first turn: when there is too little room still, after Workroom cleared what it may by itself,
-    /// its conversation says how much is free and which tasks hold the most, each with a button. Once a day, or at every
-    /// start when less than half of the room is free. The task starts all the same.
+    /// its conversation says how much is free and which tasks of its organization hold the most, each with a button. Once
+    /// a day in each organization, or at every start when less than half of the room is free. Where only the tasks of other
+    /// organizations hold something, nothing is said before that: nothing here would help. The task starts all the same.
     pub(super) fn say_short_of_room(&self, task_id: i64, sid: i64) {
         let Some((free, floor)) = self.short_of_room() else {
             return;
         };
-        let holders = {
+        // Where each task is now: a project that went to another organization took its tasks along.
+        match self.placed() {
+            Ok(at) => self.say_short(task_id, sid, (free, floor), |id| at.of_task(id)),
+            Err(e) => eprintln!(
+                "workroom: task {task_id} is not told that the disk is short of room: {}",
+                e.text
+            ),
+        }
+    }
+
+    /// The same, with `free` bytes left of the `floor` that is to stay free, and `at`: the organization a task is in now.
+    fn say_short<'a>(
+        &self,
+        task_id: i64,
+        sid: i64,
+        (free, floor): (u64, u64),
+        at: impl Fn(i64) -> Option<&'a str>,
+    ) {
+        let Some(org) = at(task_id) else {
+            return;
+        };
+        let (holders, elsewhere) = {
             let mut seen = lock(&self.disk_room.seen);
             let Some((_, holders)) = seen.holders.clone() else {
                 return;
             };
-            if now() - seen.told < DAY && free >= floor / 2 {
+            let any = !holders.is_empty();
+            let mut here: Vec<Holder> = holders
+                .into_iter()
+                .filter(|h| at(h.task_id) == Some(org))
+                .collect();
+            here.truncate(NAMED);
+            let elsewhere = any && here.is_empty();
+            let told = seen.told.get(org).copied().unwrap_or(0);
+            if free >= floor / 2 && (elsewhere || now() - told < DAY) {
                 return;
             }
-            seen.told = now();
-            holders
+            // Told only that another organization holds something, this one is still told once it holds something itself.
+            if !elsewhere {
+                seen.told.insert(org.to_string(), now());
+            }
+            (here, elsewhere)
         };
-        let what = if holders.is_empty() {
+        // The project of a task that is named is said where it is another one than this task's.
+        let own = self.task(task_id).map_or(0, |t| t.project_id);
+        let project = |id: i64| match self.project(id) {
+            Ok(p) if id != own && !p.is_chats() => p.name,
+            _ => String::new(),
+        };
+        let what = if elsewhere {
+            "No task at rest in this organization holds much that Workroom could make again; tasks of another organization \
+             on this computer do. Switch to it and finish or discard tasks you are done with there, or make room elsewhere on \
+             this computer."
+        } else if holders.is_empty() {
             "Workroom has nothing left there that it could make again. Finish or discard tasks you are done with, or make \
              room elsewhere on this computer."
         } else {
@@ -773,7 +818,10 @@ impl Engine {
                 ),
                 "disk_short": holders
                     .iter()
-                    .map(|h| json!({"task": h.task_id, "title": h.title, "size": bytes_words(h.bytes)}))
+                    .map(|h| {
+                        json!({"task": h.task_id, "title": h.title, "project": project(h.project_id),
+                            "size": bytes_words(h.bytes)})
+                    })
                     .collect::<Vec<_>>(),
             }),
         );
