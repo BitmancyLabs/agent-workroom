@@ -382,7 +382,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    program runs a command of yours on the files of the base branch's newest commit, in the check's sandbox with nothing
    more shown to it, and keeps what it built in a folder of its own that no sandbox shows. It never takes anything from a
    folder an agent's run wrote in, or one task could hand its build to the next. A task's first `run_check` gets a copy:
-   new files, put into the run's own copy of the work, where what the task's earlier runs built was put already. So the
+   new files, put into the run's own copy of the work, where what the task's earlier runs built was put already. The copy
+   may be made before that run, while the agent reads (`engine/ahead.rs`): in the same folder of Workroom's that no
+   sandbox shows, never as links to the kept build's files, held against a list of hashes from when the build was made,
+   and taken by the run only once it is whole (`flow_ready_ahead.py`). So the
    check's sandbox is handed that one thing it was not before, and a write there reaches neither the kept build nor
    another task. Runs that start from such a build, and the build itself, find that same copy of the work under another
    name, `/workroom/work` (`fence`, `--work-same-place`), since tools write whole paths into what they build; it shows

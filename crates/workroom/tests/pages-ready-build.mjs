@@ -1,13 +1,14 @@
 // seconds: 20
 // fits: crates/workroom/src/engine/ready.rs crates/workroom/web-app/src/views/settings/ProjectCheck.tsx
 // A build made ready for new tasks, as a person sets it up and sees it: the command in the project's settings, how the
-// build went (one that fails, then one that works), and what a new task says of it.
+// build went (one that fails, then one that works), what a new task says of it, and what a run says that waits for its copy.
 //   node pages-ready-build.mjs WORKROOM [PICTURE-FOLDER]
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-ready-build");
+// While these files are there the copying of a build stands still after a piece (64 files), ahead and for a run.
+const w = await startWorkroom("pages-ready-build", { env: (base) => ({ WORKROOM_TEST_SLOW_AHEAD: `${base}/ahead`, WORKROOM_TEST_SLOW_AHEAD_REST: `${base}/rest` }) });
 const { b, ok, get, post } = w;
 const pid = w.project.id;
 const project = async () => (await get("/api/state")).projects.find((x) => x.id === pid);
@@ -33,7 +34,7 @@ try {
     "a build that fails says so in the open settings by itself, with what it printed folded under it", await b.text("#ps-check-ready-said"));
   await w.shot("ready-build-failed.png");
 
-  await b.type("#ps-check-ready", "mkdir -p out && echo built > out/all");
+  await b.type("#ps-check-ready", "mkdir -p out && touch $(seq -f out/%g 200) && echo built > out/all");
   await b.click("#ps-check-save");
   await b.until(`/^Ready: built .* in \\d+ s, 1 MB\\. New tasks start from a copy of it\\.$/.test(document.querySelector("#ps-check-ready-said")?.textContent ?? "")`, "the build", 40000);
   ok((await project()).quick_check === "true", "one that works says when it was built, how long it took and its size, and the other fields stay as they were");
@@ -46,5 +47,15 @@ try {
   await waitFor(async () => (await get(`/api/tasks/${id}`)).task.state === "idle", "the turn to end");
   ok((await get(`/api/tasks/${id}`)).events.some((e) => e.kind === "say" && /passed/.test(e.data.text) && /built/.test(e.data.text)), "a new task's conversation says that its test runs start from a copy, and they do");
   await w.shot("ready-build-task.png");
+
+  for (const f of ["ahead", "rest"]) writeFileSync(`${w.base}/${f}`, "");
+  const slow = (await post("/api/tasks", { project_id: pid, title: "Waits for it", prompt: 'wrs [["run_check", {"command": "cat out/all"}]]\nwrs [["wait_for", {"run": 1, "seconds": 60}]]', mode: "accept-edits" })).id;
+  await post(`/api/tasks/${slow}/start`);
+  await b.goto(`${w.url}#task-${slow}`);
+  await b.until(`/asked for a check: it waits for this task’s copy of the ready-made build/.test(document.querySelector("#stream")?.textContent ?? "")`, "the wait to be said", 40000);
+  await w.shot("ready-build-waits.png");
+  for (const f of ["ahead", "rest"]) rmSync(`${w.base}/${f}`);
+  await b.until(`/checked its work: all good/.test(document.querySelector("#stream")?.textContent ?? "")`, "the run to go on", 40000);
+  ok(!/it waits for/.test(await b.text("#stream")), "a run whose copy is not whole yet says that it waits for it, and then runs", await b.text("#stream"));
 } catch (e) { await w.done(e); }
 await w.done();

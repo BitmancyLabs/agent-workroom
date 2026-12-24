@@ -96,6 +96,7 @@ impl Engine {
             seeding: Mutex::new(()),
             ready: Mutex::new(()),
             making_ready: AtomicBool::new(false),
+            ahead: Mutex::default(),
             offered: Mutex::default(),
             offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),

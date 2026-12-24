@@ -118,6 +118,28 @@ fn what_is_used_or_waits_keeps_all_of_it() {
 }
 
 #[test]
+fn a_copy_made_ahead_stays_while_the_agent_works() {
+    let (_dir, e) = engine("disk-room-ahead");
+    // Whole, with its list, and half made: of tasks whose last turn before this one is long over.
+    task(&e, 1, "working", 400 * 24 * HOUR);
+    task(&e, 2, "working", 400 * 24 * HOUR);
+    let (whole, half) = (
+        holds(&e, "check-builds/a1.ahead3"),
+        holds(&e, "check-builds/a2.ahead4"),
+    );
+    let list = ready::list_of(&whole);
+    std::fs::write(&list, "l").unwrap();
+    for daily in [false, true] {
+        e.make_room_on(daily, &|| Some(1));
+        assert!(whole.is_dir() && list.is_file() && half.is_dir());
+    }
+    // One that is left there with nobody at work is known, and goes.
+    sql(&e, "UPDATE tasks SET state = 'idle'");
+    e.make_room_on(false, &|| Some(1));
+    assert!(!whole.exists() && !list.exists() && !half.exists());
+}
+
+#[test]
 fn what_nobody_touched_for_days_goes_with_room_on_the_disk() {
     let (_dir, e) = engine("disk-room-old");
     let (old, newer) = (

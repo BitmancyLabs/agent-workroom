@@ -59,6 +59,7 @@ mod actions;
 mod adding;
 mod after_finish;
 mod agents_page;
+mod ahead;
 mod allowed;
 mod archive;
 mod asking;
@@ -965,6 +966,10 @@ struct TurnEnd {
 /// - `offers` may acquire `offered`, a leaf like those below, which is let go before anything is written.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
 /// - `seeding`, `ready`, `firing`, `flowing`, `checking`, `own_words_trials`, and `following` are independent operation gates.
+/// - A copy of a ready-made build (`ahead.rs`) has locks of its own. Its `work` is taken before `ready` and `db`, as it is
+///   decided whether the copy is made, so nobody who holds one of those waits for a piece of it. `ahead` may be taken under
+///   `ready`, and acquires only a copy's `stands` and `source`, which are leaf locks. A thread at the lowest priority
+///   takes none of `Engine`'s locks, and of a copy's only what it needs for a piece.
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
@@ -1041,6 +1046,9 @@ pub struct Engine {
     ready: Mutex<()>,
     /// A ready-made build is being made: one at a time.
     making_ready: AtomicBool,
+    /// The copies of ready-made builds that are made, or lie ready, for tasks that have made no run yet (`ahead.rs`), by
+    /// the task.
+    ahead: Mutex<HashMap<i64, Arc<ahead::Copying>>>,
     /// What each agent said it offers, at Workroom's start or in a turn, by the agent's name, program and words, as
     /// the `agent_offers` table keeps it (see `probe`).
     offered: Mutex<probe::Offered>,

@@ -204,8 +204,10 @@ impl Engine {
         let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra, &live);
         self.say_begun(&ctx);
 
-        // It runs.
+        // It runs. What it may need for its first test run is copied meanwhile, begun before it, so that its end finds it.
+        self.copy_ahead(&ctx, self.disk_floor());
         if let Err(e) = self.run_on_a_thread(&live, &ctx, &chosen.agent) {
+            self.drop_ahead(task_id);
             self.take_turn_back(&live, &ctx, begun.taken.as_ref(), &handed);
             put_on.give_back(no(500, ""));
             return Err(no(500, format!("the turn could not be started: {e}")));

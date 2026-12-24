@@ -217,7 +217,7 @@ def ready_build(base, others):
     made("the build with one more")
     more = "more.txt" in (kept / "build/out/list").read_text()
     five, rules = task("Five"), task("Rules")
-    run(five, "echo nothing built")  # so that this is not its first run
+    run(five, "test -e a.txt && echo nothing built")  # so that this is not its first run
     told = run(five, "make; cat out/list || echo none", "helper rm more.txt\n")
     git(repo, "rm", "-q", "more.txt"); git(repo, "commit", "-q", "-m", "no more")
     after = made("the build with one less")

@@ -98,7 +98,7 @@ try {
   // Heavy commands wait for each other in the same words: one place, taken by one task's check, and another's waits.
   fs.writeFileSync(`${w.base}/settings.toml`, '[machine]\ncommands = "1"\n');
   await post(`/api/projects/${pid}/check-command`, { command: "sleep 20" });
-  const [first, next] = [await make("Checks the figures", "writenow a.txt a"), await make("Checks the letter", 'writenow b.txt b\nwrs [["run_check", {"command": "echo mine"}]]\nsleep 6')];
+  const [first, next] = [await make("Checks the figures", "writenow a.txt a"), await make("Checks the letter", 'writenow b.txt b\nwrs [["run_check", {"command": "test -e b.txt"}]]\nsleep 6')];
   await post(`/api/tasks/${first}/start`);
   await waitFor(async () => (await get(`/api/tasks/${first}`)).check?.state === "running", "the first check to run", 30000);
   await post(`/api/tasks/${next}/start`);

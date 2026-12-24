@@ -454,7 +454,8 @@ not in the project's CI), the command that writes its made files again, a check 
   than that.
 
 Behind all of them stands the [build made ready for new tasks](ready-build.md): whatever joins the line goes before it,
-until it has waited for five minutes.
+until it has waited for five minutes. An agent's `run_check` of a command that surely only reads, such as `ls` or
+`git log`, takes no place and starts at once.
 
 One command alone always starts, whatever is free, so none waits for ever for memory that other programs hold. With
 nothing set and memory free nothing waits. The rest wait oldest first and start by themselves, within a second. A wait

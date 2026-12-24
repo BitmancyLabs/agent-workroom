@@ -383,6 +383,7 @@ impl Engine {
     /// The project's quick check for the agent of `task` in its turn `turn_id`, on the work copy `work` as it is now:
     /// what the agent is told, and how it ended (`nothing`, `found` or `error`). It is run `n` of the task's line, and
     /// its turn there has come, and it has its `place` on the machine (`check_line.rs`), so its time begins here.
+    /// `no_copy`: why it has no copy of the ready-made build ([`Engine::copy_for_run`]).
     pub(super) fn quick_check_call<'a>(
         &self,
         (task, project): (&Value, &Value),
@@ -390,6 +391,7 @@ impl Engine {
         command: &str,
         (work, repo, head): (&Path, &Path, &str),
         limit: impl Into<check::Limits<'a>>,
+        no_copy: Option<&str>,
     ) -> R<check_line::End> {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let dir = self.quick_check_dir(task_id);
@@ -444,7 +446,7 @@ impl Engine {
                     "check_quick": "running", "run": n, "command": command}),
             );
             clock = std::time::Instant::now();
-            let mut builds = self.kept_for_runs(task_id, project);
+            let mut builds = self.kept_for_runs(task_id, project, no_copy);
             open = self.with_no_sandbox(task_id, "workroom");
             Some(self.check_in_sandbox(
                 (
