@@ -399,6 +399,11 @@ not in the project's CI), the command that writes its made files again, a check 
   A first run, a changed command, one that grew past what it was let in with, and one that may need more than 2 GB or
   2 minutes wait as any other. Workroom forgets these numbers when it restarts. When you set `machine.command_memory`
   yourself, your number holds for every command.
+- **The program that reads your files for a check [in your own words](quick-check.md#one-made-from-your-own-sentences)**
+  is Workroom's own and was measured, so it is small from its first run on: it needs 512 MB beside what is to stay free,
+  and does not wait until a big command that has just started has taken its memory. It is held to those 512 MB: when it
+  takes more, it is ended and made once more as a big command, and so is each run after it until one needed no more
+  than that.
 
 Behind all of them stands the [build made ready for new tasks](ready-build.md): whatever joins the line goes before it,
 until it has waited for five minutes.

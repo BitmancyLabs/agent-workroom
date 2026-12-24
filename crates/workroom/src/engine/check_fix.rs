@@ -805,12 +805,16 @@ impl Engine {
             } else {
                 "The agent's check"
             };
-            // Of a quick check too: `quick_check_call` takes none of its own, or it would wait for this one.
-            let place = engine.heavy_place(task_id, what, &gone, &waits);
-            if place.is_some() && engine.check_line.room(task_id, n, false) {
-                let end = engine.make_try(&run);
-                // Before the result is told: whoever acts on it finds the place free.
-                drop(place);
+            // Of a quick check too: `quick_check_call` is given this one, or it would wait for it.
+            let place = if is_quick && Engine::is_own_words(&run.project) {
+                engine.look_place(task_id, &run.project, what, &run.command, &gone, &waits)
+            } else {
+                engine.heavy_place(task_id, what, &gone, &waits)
+            };
+            let begins = place.filter(|_| engine.check_line.room(task_id, n, false));
+            if let Some(place) = begins {
+                // The place is given back before the result is told: whoever acts on it finds it free.
+                let end = engine.make_try(&run, place);
                 engine.check_line.end(task_id, n, end);
                 // Once the run is over: the folder stays while one goes on.
                 if is_quick {
@@ -912,7 +916,7 @@ impl Engine {
     }
 
     /// Make a run whose turn in the line has come, and say in the conversation and the record how it ended.
-    fn make_try(&self, run: &Try) -> End {
+    fn make_try(&self, run: &Try, place: check_line::Place<'_>) -> End {
         let Try {
             task_id,
             turn_id,
@@ -929,7 +933,7 @@ impl Engine {
             return self
                 .quick_check_call(
                     (task, project),
-                    (turn_id, n),
+                    (turn_id, n, place),
                     command,
                     (&run.work, repo, &head),
                     check::Limits::of_an_agent(&stop),

@@ -34,6 +34,7 @@
 //! - `used`, the check they said yes to that is in the project: its `tree`, `task` and `sentences`, the quick check the
 //!   project had `before` it, and the `earlier` one of these whose place it took, for Undo.
 
+use super::command_memory::Ceiling;
 use super::*;
 
 mod ask;
@@ -49,6 +50,10 @@ const SHOW: &str = "python3 quick-check/look.py --show";
 const SHOWN: &str = "SHOWN ";
 /// The file that reads the person's files, the same in every project.
 const LOOK: &str = include_str!("own_words/look.py");
+/// The memory it needs to read the files, in bytes, and is held to (`command_memory.rs`). Measured: 20 MB for a few files
+/// or for 5,000 small ones, 125 MB for a workbook of 10,000 rows and 12 columns (210 for four of them), 290 MB for a
+/// text of 40 MB. A workbook of 50,000 rows takes 530 MB and is read as a big command.
+const LOOK_NEEDS: u64 = 512 << 20;
 /// The longest the trial may take.
 const TRIAL_TIME: Duration = Duration::from_secs(120);
 
@@ -467,23 +472,27 @@ impl Engine {
             self.row("tasks", task_id)
                 .map_or(true, |t| TaskState::of(&t) == Some(TaskState::Discarded))
         };
-        let Some(place) = self.heavy_place(task_id, "The trial of the quick check", &gone, &|| {})
-        else {
+        let what = "The trial of the quick check";
+        let Some(place) = self.look_place(task_id, &project, what, SHOW, &gone, &|| {}) else {
             return true;
         };
-        // As they are now: it may have waited long.
-        let Some((task, project, kept)) = self.own_words_of(task_id) else {
-            return true;
-        };
-        let Some(files) = self.own_words_to_try(&task, &project, &kept) else {
+        // Its place is given back at the end of the trial: a Finish that is waited for below may wait for room itself.
+        let tried = self.run_in_place(task_id, place, &gone, &|| {}, |ceiling| {
+            // As they are now: it may have waited long.
+            let (task, project, kept) = self.own_words_of(task_id)?;
+            let files = self.own_words_to_try(&task, &project, &kept)?;
+            let clock = std::time::Instant::now();
+            let judged = self.judge_own_words(&task, &project, &files, &asked, ceiling);
+            let ms = clock.elapsed().as_millis() as i64;
+            Some((task, kept, files, judged, ms))
+        });
+        let Some((task, kept, files, judged, ms)) = tried.flatten() else {
             return true;
         };
         let (head, tree) = (&files.commit, &files.tree);
-        let clock = std::time::Instant::now();
-        let Some(judged) = self.judge_own_words(&task, &project, &files, &asked, place) else {
+        if self.own_words_went(task_id, &files, &judged) {
             return false;
-        };
-        let ms = clock.elapsed().as_millis() as i64;
+        }
         // Rules that take the place of ones the person said yes to, in a task they did not ask to change them.
         let changed = !used_tree(&kept).is_empty()
             && used_tree(&kept) != tree
@@ -537,16 +546,36 @@ impl Engine {
         true
     }
 
-    /// What a trial of these files comes to, made in the machine's `place` for it, which is given back at its end. None
-    /// when they went away under it.
+    /// The machine's place for a run of [`LOOK`] with `command`, for [`Engine::run_in_place`]. It is Workroom's own
+    /// program and needs little, so it does not wait as a command does that nobody knows.
+    pub(super) fn look_place(
+        &self,
+        task_id: i64,
+        project: &Value,
+        what: &'static str,
+        command: &str,
+        gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
+    ) -> Option<check_line::Place<'_>> {
+        let whose = (project["id"].as_i64().unwrap_or(0), what);
+        self.heavy_place_within(task_id, whose, (command, LOOK_NEEDS), gone, waits)
+    }
+
+    /// Whether the project's quick check is one made from the person's sentences and in use: nothing else is run then
+    /// ([`Engine::own_words_may_run`]).
+    pub(super) fn is_own_words(project: &Value) -> bool {
+        quick_check::command_of(project) == Some(COMMAND) && !kept_in(project).is_null()
+    }
+
+    /// What a trial of these files comes to, held to the memory `ceiling` says.
     fn judge_own_words(
         &self,
         task: &Value,
         project: &Value,
         files: &Files,
         asked: &[String],
-        place: impl Sized,
-    ) -> Option<Judged> {
+        ceiling: Option<&Ceiling>,
+    ) -> Judged {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let (wt, head) = (&files.dir, &files.commit);
         let not_ready = |why: String, told: String| Judged {
@@ -558,7 +587,7 @@ impl Engine {
         };
         let clock = std::time::Instant::now();
         let look = worktree::blob_at(wt, head, &format!("{FOLDER}/look.py"), LOOK.len());
-        let judged = if look != Some((LOOK.as_bytes().to_vec(), false)) {
+        if look != Some((LOOK.as_bytes().to_vec(), false)) {
             // It is what the trial is believed for, so it is Workroom's own or nothing is run.
             not_ready(
                 format!("{FOLDER}/look.py is not the file Workroom put there"),
@@ -574,7 +603,7 @@ impl Engine {
             } else {
                 task["base_sha"].as_str().unwrap_or("")
             };
-            match self.run_trial(task_id, project, (wt, head), base) {
+            match self.run_trial(task_id, project, (wt, head), base, ceiling) {
                 Ok(end) => {
                     let mut judged = read_trial(asked, &end);
                     // `look.py` keeps the time itself and says which file is too big. What it cannot end is a rule that
@@ -589,20 +618,18 @@ impl Engine {
                 }
                 Err(why) => not_ready(format!("it could not be tried: {why}"), String::new()),
             }
-        };
-        // Given back first: a Finish that is waited for below may wait for room itself.
-        drop(place);
-        let gone =
-            judged.state == "not_ready" && !files.in_project && self.own_words_moved(task_id, wt);
-        (!gone).then_some(judged)
+        }
     }
 
-    /// Whether a Finish took the task's copy `wt` away from under a trial that did not come out well. That says nothing of
+    /// Whether a Finish took the task's copy away from under a trial that did not come out well. That says nothing of
     /// the check: its files are in the project now, and are tried there.
-    fn own_words_moved(&self, task_id: i64, wt: &Path) -> bool {
+    fn own_words_went(&self, task_id: i64, files: &Files, judged: &Judged) -> bool {
+        if judged.state != "not_ready" || files.in_project {
+            return false;
+        }
         // One lock with the Finish: one that is under way has ended when this looks.
         let _one_at_a_time = self.starting.of(task_id);
-        !wt.exists()
+        !files.dir.exists()
             || self
                 .row("tasks", task_id)
                 .map_or(true, |t| TaskState::is_closed(&t))
@@ -615,13 +642,15 @@ impl Engine {
         project: &Value,
         (wt, head): (&Path, &str),
         base: &str,
+        ceiling: Option<&Ceiling>,
     ) -> Result<check::CheckEnd, String> {
+        let limits = check::Limits::from(TRIAL_TIME).within(ceiling);
         let key = format!("w{task_id}");
         let copy = self.check_copy(&key, wt, head, false)?;
         let given = self.given_for_trial(task_id, base).map_err(|e| e.text);
         let end = given.map(|given| {
             self.check_in_sandbox(
-                (&key, check::Keeps::CheckCopy(&key), TRIAL_TIME),
+                (&key, check::Keeps::CheckCopy(&key), limits),
                 &self.project_agent(project),
                 &copy,
                 (wt, head),
@@ -940,7 +969,10 @@ mod tests {
                 tree: "1".repeat(40),
                 in_project,
             };
-            e.judge_own_words(&task(state), &json!({}), &files, &asked(), ())
+            let task = task(state);
+            let judged = e.judge_own_words(&task, &json!({}), &files, &asked(), None);
+            let went = e.own_words_went(task["id"].as_i64().unwrap(), &files, &judged);
+            (!went).then_some(judged)
         };
         // Its files are there and not as they should be: that is the check's.
         assert_eq!(judge("idle", false).unwrap().state, "not_ready");

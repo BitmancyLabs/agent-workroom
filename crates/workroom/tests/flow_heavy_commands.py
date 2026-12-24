@@ -2,12 +2,13 @@
 What the parts share is in flowlib.py."""
 import http.client, json, pathlib, subprocess, threading, time
 from types import SimpleNamespace
+import own_words_samples as samples
 from flowlib import check, git, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
 
 GB = 1024 * 1024  # in the kB of /proc/meminfo
 
 
-def bench(base, others, name):
+def bench(base, others, name, held="600000"):
     """A Workroom whose limits and free memory a part sets, with a project and two workflows that each run a command,
     and what a part needs to fill the machine's one place and to look at what waits for it."""
     cfg, memory = base / f"{name}-settings" / "config.toml", base / f"{name}-meminfo"
@@ -17,7 +18,7 @@ def bench(base, others, name):
     cfg.write_text("")
     # Ten minutes instead of 3 seconds for a call of run_check to come back with its result: an answer that comes here
     # before the run is over came because the run waits for room, however slow this machine is.
-    h = Workroom(base / f"h-{name}", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MEMINFO_FILE": str(memory), "WORKROOM_TEST_HELD_MS": "600000"}).start()
+    h = Workroom(base / f"h-{name}", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MEMINFO_FILE": str(memory), "WORKROOM_TEST_HELD_MS": held}).start()
     others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"repo-{name}"))})["id"]
     for flow, run in (("long", ["sleep", "300"]), ("short", ["echo", "worked"])):
@@ -125,7 +126,7 @@ def heavy_commands(base, others):
     t = begin("Too little")
     until(lambda: waits(t), "the setup to wait")
     w = waits(t)
-    check(w["why"] == "another heavy command is running, and 4.2 GB of memory must be free for this one, which took little the last times: 4 GB is free now"
+    check(w["why"] == "another heavy command is running, and 4.2 GB of memory must be free for this one, which takes little: 4 GB is free now"
           and w["words"] == "The project's setup waits for room: it is next", "with less free than is to stay free beside it, it waits and says so", json.dumps(w))
     # A person's own number holds for it as for any other.
     cfg.write_text('[machine]\ncommand_memory = "6"\n')
@@ -243,6 +244,105 @@ def heavy_commands(base, others):
 
     # A line that moved is told to every page, and kept in no task's events.
     check(not [e for x in (c, d, t) for e in h.task(x)["events"] if e["data"].get("line")], "that the line moved is not among a task's events")
+
+
+# Put before rules: reading them takes more memory than the reader of a quick check in a person's own words is held to,
+# but not while the agent's letter says that it is short. It takes it after the agent was told that its run goes on.
+HUNGRY = """import pathlib, time
+letter = pathlib.Path("l1.md")
+if not letter.exists() or "short" not in letter.read_text():
+    time.sleep(2)
+    held = b"x" * (900 << 20)
+    time.sleep(2)
+"""
+
+
+# fits: crates/workroom/src/engine/own_words.rs crates/workroom/src/engine/own_words/first.rs crates/workroom/src/engine/command_memory.rs crates/workroom/src/engine/quick_check.rs
+# seconds: 45
+def heavy_commands_look(base, others):
+    """A quick check in a person's own words is read by a program of Workroom's own that needs little. From its first run
+    on it waits behind no big command, however little memory is free; and one that takes more after all is ended and made
+    again as a big command, which nobody is told of as a fault."""
+    w = bench(base, others, "hl", held="1000")
+    h, p, free, waits, stop, state, occupy, written = w.h, w.p, w.free, w.waits, w.stop, w.state, w.occupy, w.written
+    h.ok("POST", f"/api/projects/{p}/check-command", {"command": "echo checked"})
+    occupy()
+    free(4)
+    theirs = written("Its check")
+    until(lambda: waits(theirs), "the project's own check to wait")
+    much = "8 GB of memory must be free for one more"
+    still = lambda: much in (waits(theirs) or {}).get("why", "") and state(theirs) == "running"
+    own = lambda pid: json.loads(next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == pid)["own_words"])
+    faults = lambda t: [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and (e["data"].get("error") or e["data"].get("warn"))]
+
+    def button(name, rules):
+        samples.lay_out(base / name, {**samples.TEXTS, **samples.turns([samples.put(rules)])})
+        pid = h.ok("POST", "/api/projects", {"path": str(base / name), "keep_history": True})["id"]
+        return pid, h.ok("POST", f"/api/projects/{pid}/own-words", {"text": "\n".join(samples.TEXT_SENTENCES)})["task"]
+
+    def in_use(pid, making):
+        h.wait(making, idle)
+        h.ok("POST", f"/api/projects/{pid}/own-words/yes", {"tree": own(pid)["shown"]["tree"]})
+        h.finish(making)
+        until(lambda: own(pid)["used"], "the check to be in use")
+
+    def asks(pid, letter="The cheapest tin."):
+        """A task whose agent asks for the quick check on a letter with a word that is never wanted."""
+        return h.new_task(pid, f'writenow l1.md {letter}\nwr run_check {{"quick": true}}', title="Work", mode="accept-edits", start=True)
+
+    quick = lambda t: [e["data"]["check_quick"] for e in h.task(t)["events"] if e["kind"] == "note" and e["data"].get("check_quick")]
+
+    clock = time.time()
+    pid, making = button("Brand", samples.TEXT_RULES)
+    shown = until(lambda: own(pid)["shown"], "the card, with little memory free")
+    print(f"note    from the button to the card beside a big command, with little memory free: {time.time() - clock:.1f} s", flush=True)
+    looked = record_of(h, making, "check.described")
+    check(shown["state"] == "ready" and looked and looked[0]["ok"] and still(),
+          "the look at the files and the trial start with little memory free, and a project's own check waits on", json.dumps([shown["state"], shown["why"], looked, waits(theirs)])[:800])
+    in_use(pid, making)
+    t = asks(pid)
+    ran = until(lambda: record_of(h, t, "check.quick"), "the quick check with little memory free")
+    check(ran[0]["state"] == "found" and still(), "and so does each later run that an agent asks for", json.dumps([ran, waits(theirs)]))
+
+    # One that takes more than it is held to.
+    pid, making = button("Hungry", HUNGRY + samples.TEXT_RULES)
+    until(lambda: waits(making), "the trial that went past what it is held to")
+    wait = waits(making)
+    check(wait["words"].startswith("The trial of the quick check waits for room") and much in wait["why"] and own(pid)["shown"] is None,
+          "one that takes more memory than it is held to waits as a big command, and its card says so", json.dumps(wait))
+    free(40)
+    shown = until(lambda: own(pid)["shown"], "the trial as a big command")
+    check(shown["state"] == "ready" and not faults(making), "it ends well then, and nobody reads of a fault", json.dumps([shown["state"], shown["why"], faults(making)]))
+    in_use(pid, making)
+    until(lambda: not waits(theirs), "the project's own check to go")
+    free(4)
+    stopped = asks(pid)
+    until(lambda: "room" in quick(stopped) and waits(stopped), "the agent's quick check that went past it")
+    stop(stopped)
+    h.wait(stopped, idle)
+
+    # One run that needed much makes the next one wait, and no more than that one.
+    t = asks(pid, "The cheapest tin, short.")
+    until(lambda: waits(t), "the next one, as a big command")
+    free(40)
+    until(lambda: record_of(h, t, "check.quick"), "it to run")
+    h.wait(t, idle)
+    # Looked at only now: a second word of its end would have come after the stop was answered.
+    check(quick(stopped) == ["running", "room", "dropped"] and not waits(stopped) and not record_of(h, stopped, "check.quick"),
+          "a stop ends one that waits to begin again, and says so once", json.dumps([quick(stopped), waits(stopped)]))
+    free(4)
+    t = asks(pid)
+    until(lambda: "room" in quick(t) and waits(t), "one that was small again and went past it")
+    wait, told = waits(t), lambda: json.dumps(h.task(t)["events"])
+    anew = "It will read your work copy as it is when it begins"
+    until(lambda: anew in told(), "its agent to be told that it waits")
+    goes_on = "nothing you do now changes it" in told()
+    free(40)
+    ran = until(lambda: record_of(h, t, "check.quick"), "that quick check as a big command")
+    v = h.wait(t, idle)
+    check(goes_on and wait["words"].startswith("The agent's quick check waits for room") and "it began again when this machine had room" in says(v)[-1],
+          "an agent whose quick check has to begin again is told that it will read its work then", json.dumps([goes_on, wait, says(v)[-1]])[:900])
+    check([r["state"] for r in ran] == ["found"] and quick(t) == ["running", "room", "running", "found"], "and hears one result", json.dumps([ran, quick(t)])[:800])
 
 
 # fits: crates/workroom/src/engine/check_line.rs crates/workroom/src/engine/made.rs
