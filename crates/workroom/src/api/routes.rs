@@ -72,10 +72,16 @@ fn answer(
 ) -> R<Value> {
     match (req.method.as_str(), parts) {
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
-        ("GET", ["api", "state"]) => reading(|| engine.state()).map(|mut state| {
+        ("GET", ["api", "state"]) => reading(|| {
+            let mut state = engine.state()?;
             state["page_build"] = json!(page_build());
-            state
+            state["me"] = engine.person_called()?;
+            state["others"] = engine.others_called()?;
+            Ok(state)
         }),
+        // What the person who asks is called (`engine::me`).
+        ("POST", ["api", "me"]) => engine.say_name(&body),
+        ("POST", ["api", "me", "later"]) => engine.name_later(),
         ("POST", ["api", "projects"]) => engine.add_project(&body),
         ("POST", ["api", "projects", "check"]) => engine.check_project(&body),
         ("POST", ["api", "projects", "scan"]) => engine.scan_projects(&body),

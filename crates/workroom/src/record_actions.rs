@@ -103,6 +103,8 @@ pub const ACTIONS: &[Action] = &[
     a("page.password_chosen", "chose the page password"),
     a("page.sign_in", "signed in to the page"),
     a("page.sign_out", "signed out of the page"),
+    // Never the name itself: it is in the person's row alone (`people.rs`).
+    a("person.name", "changed what Workroom calls them"),
     a("consent.accept", "accepted Before you start"),
     a("consent.withdraw", "took back Before you start"),
     // Projects.

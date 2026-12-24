@@ -9,6 +9,7 @@ import { queryClient } from "./query";
 import { AUTONOMY_WORDS, CHOICE_WORDS, choiceLabel, settingWords } from "./settingWords";
 import { agentName, allowedWords, capital, local, short } from "./words";
 import { getAppState } from "./appState";
+import { otherName } from "./me";
 import { runsAsName } from "./runsAs";
 
 // A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
@@ -29,7 +30,8 @@ const CHECK_ENDS: Record<string, string> = { passed: "passed", failed: "failed",
 // The page's own sentences, for actions whose words depend on their detail more than the server's list can say
 // (whether a check passed, how a request was answered). Every other action is said with the server's words.
 const ACTION_WORDS: Record<string, (d: any) => string> = {
-  "task.merge": (d) => `finished into ${d.into ?? "the base"}`,
+  "person.name": (d) => `changed what Workroom calls ${otherName(d.person_id) ? "them" : "you"}`,
+  "task.merge": (d) =>`finished into ${d.into ?? "the base"}`,
   "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : d.tool === "ExitPlanMode" ? `wants to start work on its ${d.what ?? "plan"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
   "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : d.tool === "ExitPlanMode" ? (d.decision === "deny" ? "kept the agent planning" : "let the agent start work on its plan") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${allowedWords(d).length ? `commands that start with ${allowedWords(d).map((w) => `"${w}"`).join(" or ")}` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
   // Entries of earlier versions, which kept agents' decisions and ran a review of their own: a record that has them
@@ -116,7 +118,7 @@ export const actionWords = (e: any): string => {
 
 export function whoWords(e: any) {
   const [who, name] = String(e.actor ?? "").split(":");
-  if (who === "person") return "You";
+  if (who === "person") return otherName(e.detail?.person_id) ?? "You";
   if (who === "workroom") return "Workroom";
   if (who === "reviewer") return name ? `Reviewer (${capital(name)})` : "Reviewer";
   // `agent:ID` or `agent:ORG/ID`: the account or program by the name the person reads, not its id.

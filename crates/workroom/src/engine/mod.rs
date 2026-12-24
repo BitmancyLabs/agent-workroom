@@ -111,6 +111,7 @@ mod links;
 mod made;
 mod mcp;
 mod mcp_server;
+mod me;
 mod memory;
 mod memory_watch;
 mod messages;
