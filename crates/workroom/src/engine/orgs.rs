@@ -342,6 +342,11 @@ impl Engine {
             match (picked.contains(&account), only.is_empty()) {
                 (false, true) => only.clone_from(&others),
                 (true, false) if !only.iter().any(|o| o == id) => only.push(id.to_string()),
+                // Still for one of this name that was removed. For that one alone it stays so: a list with none in it
+                // would be every organization's.
+                (false, false) if only.len() > 1 && only.iter().any(|o| o == id) => {
+                    only.retain(|o| o != id);
+                }
                 _ => continue,
             }
             text.orgs = only.join(",");
