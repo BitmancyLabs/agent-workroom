@@ -258,8 +258,10 @@ def one_removed_it(d, plain, first_removed, choice):
     t = d.behind(p, *((gone, change) if first_removed else (change, gone)))
     n = len(d.h.task(t)["turns"])
     d.h.ok("POST", f"/api/tasks/{t}/update")
-    v = d.h.task(t)
+    # An update that is asked for while something of the task still ends comes after that, not with the answer.
+    v = d.h.wait(t, lambda v: idle(v) and any(x.get("ask_versions") for x in notes(v)))
     status, said = d.h.finish(t)
+    assert status != 409 or "versions" in said["api"], f"finish was refused for something else: {said} {texts(v)[-4:]}"
     shown = said["api"]["versions"][0] if status == 409 else {}
     check(len(v["turns"]) == n and idle(v) and any(x.get("ask_versions") == ["notes.txt"] for x in notes(v)) and status == 409 and not said["api"]["agent"]
           and shown["theirs"]["removed"] is first_removed and shown["ours"]["removed"] is not first_removed and shown["second"] is None,
