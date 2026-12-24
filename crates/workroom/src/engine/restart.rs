@@ -241,6 +241,7 @@ impl Engine {
     /// called off, and the page says why.
     pub fn restart_failed(self: &Arc<Self>, why: &str) {
         self.restart_dropped(why);
+        self.drop_kept_places();
         eprintln!("workroom: {why}");
         self.start_what_was_held();
     }
@@ -472,6 +473,8 @@ impl Engine {
                 .any(|s| s["id"].as_i64() == Some(sid) && s["work_pending"] != "");
             self.drop_live(sid, !kept);
         }
+        // The line for heavy commands ends with this process: its order is written down for the start that follows.
+        self.keep_places();
         stopping::let_go();
         Ok(())
     }

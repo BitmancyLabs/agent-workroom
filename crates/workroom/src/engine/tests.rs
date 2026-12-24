@@ -516,6 +516,72 @@ fn a_tasks_runs_go_on_counting_after_a_restart() {
     assert_eq!(join(9, false), Ok(1));
 }
 
+/// A restart writes the order of the line for heavy commands down, and the start that follows puts it back once; an
+/// order that is old, or of a restart that was not made, is not used.
+#[test]
+fn a_restart_writes_the_line_down_and_the_next_start_puts_it_back_once() {
+    let dir = testdir::TestDir::new("wr", "kept-places");
+    let (eng, _, _) = engine_with_two_projects(&dir);
+    let row = || {
+        eng.db(|c| {
+            db::one(
+                c,
+                "SELECT stage, lines FROM upkeep WHERE name = 'kept_places'",
+                [],
+            )
+        })
+        .unwrap()
+    };
+    let written = |stage: &str, ts: i64| {
+        eng.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO upkeep (name, stage, ts) VALUES ('kept_places', ?1, ?2)",
+                params![stage, ts],
+            )
+        })
+        .unwrap();
+    };
+    // With nobody in line an empty order is written, and the start that reads it keeps nothing.
+    eng.keep_places();
+    assert_eq!(row().unwrap()["stage"], "[]");
+    eng.places_kept();
+    assert!(row().is_none() && eng.check_line.order().is_empty());
+    // An order from long ago is of a restart that did not come to a start: taken away, not used.
+    let two = r#"[[7,100,"The agent's check"],[3,140,"The project's check"]]"#;
+    let kept = [
+        (7, 100, "The agent's check".to_string()),
+        (3, 140, "The project's check".to_string()),
+    ];
+    written(two, now() - 3600);
+    eng.places_kept();
+    assert!(row().is_none() && eng.check_line.order().is_empty());
+    // The order a restart wrote a moment ago stands in the line again, and is read once.
+    written(two, now());
+    eng.places_kept();
+    assert_eq!(eng.check_line.order(), kept);
+    assert!(row().is_none());
+    eng.places_kept();
+    assert_eq!(eng.check_line.order(), kept);
+    // Nothing waits for a place that no command has taken: no page shows it, and a restart counts nobody for it.
+    assert!(eng.heavy_view().is_empty());
+    assert_eq!(
+        eng.check_line.tasks(),
+        (HashMap::new(), std::collections::HashSet::new())
+    );
+    // A restart asked for now writes the order as it stands, kept places too; one that cannot be made takes it away.
+    eng.keep_places();
+    assert_eq!(
+        (
+            row().unwrap()["stage"].clone(),
+            row().unwrap()["lines"].clone()
+        ),
+        (json!(two), json!(2))
+    );
+    eng.restart_failed("on purpose");
+    assert!(row().is_none());
+}
+
 /// A start closes the runs that the conversations still show as waiting or going, once, and keeps how far it looked.
 /// At the first look they may be of any earlier life: closed with no time, and no turn that goes on is told of them.
 #[test]

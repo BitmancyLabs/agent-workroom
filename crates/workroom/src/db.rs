@@ -52,7 +52,9 @@ pub mod folders;
 /// `room_lines` what was said in it, by the person, an agent or Workroom. `notices` holds what the page's bell
 /// lists (`engine::notices`): each once by its key, with when the person read and cleared it. `news_told` holds
 /// the entries of What's new already told (`engine::news`). `upkeep` holds work done once on an installation's data, how
-/// far it is and how much it cleared (`engine::repeats`: 'clearing', 'cleared', 'done'). `database_log` holds what was
+/// far it is and how much it cleared (`engine::repeats`: 'clearing', 'cleared', 'done'). It also holds what one start
+/// leaves for the next to read: how far the conversations were looked through for checks a stop ended
+/// (`engine::cut_runs`), and the order of the line for heavy commands at a restart (`engine::kept_places`). `database_log` holds what was
 /// done to the database itself (`crate::database`) until the record has it: written in the same step as the change.
 /// `people` holds the people of this Workroom (`crate::people`, which makes the table).
 ///

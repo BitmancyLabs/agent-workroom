@@ -1336,7 +1336,14 @@ it was before. What is promised of them:
   machine. Once the wait is over and the restart is being made, none starts at all: it would only be cut. A workflow's
   command that is cut in the end is not run again, and its task says so (`GET /api/restart` marks it `again: false`).
   What would have started is kept: a message in its line, any other turn in the store (`resume_after_limit`, `held`), and
-  starts after the restart, or at once when the person calls it off (`POST /api/restart/cancel`). `GET /api/restart`
+  starts after the restart, or at once when the person calls it off (`POST /api/restart/cancel`). The line for
+  heavy commands is in memory, so its order is written down as the restart is made (`engine/kept_places.rs`, one row
+  of `upkeep`) and put back by the start as marks: for half an hour a task's next command of the same kind stands
+  where that one stood, before whatever waits and came after the start (`flow_kept_places.py`). A mark holds nobody
+  back (with room, whoever asks goes), another kind of command of the task does not take it (the setup of the
+  sandbox a cut turn goes on in comes first), a workflow's command leaves none, and a stop nobody asked for keeps
+  none (the tests in `engine/check_line.rs`).
+  `GET /api/restart`
   says what is at work and, for each, whether the restart waits for it (`waited`). A turn whose files are still being
   copied into its sandbox is waited for even past the limit, since nothing in the store says yet that it is there; a
   Stop finds it too. A turn cut in the end stays marked as running, so the start treats it as any cut turn; that it

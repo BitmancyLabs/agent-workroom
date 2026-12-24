@@ -20,6 +20,15 @@
 //! that waits has no thread yet and outlives a restart. A command that waits is a thread that waits here.
 //!
 //! All of it is kept in memory: a restart of Workroom ends the runs, and with them the line.
+//!
+//! **A task keeps its place across a restart that was asked for.** The order of the line is written down when the
+//! restart is made (`kept_places.rs`), and the next start puts a mark for each command back, in that order, with no
+//! command behind it ([`Lines::keep`]). The task's next command of the same kind (its agent's check, say) stands
+//! where the mark stood: before every command that waits and came after the start, as it stood before them. Another
+//! kind of command of the task does not take it: the setup of the sandbox a cut turn goes on in comes first, and
+//! would use up the place the agent's check had waited for. A mark holds nobody back: with room on
+//! the machine, whoever asks goes, since a machine that stands free for a command that may never come costs everyone.
+//! A mark nobody took is forgotten after [`KEPT_FOR`]. A stop nobody asked for keeps nothing.
 
 use super::command_memory::{Ceiling, Needs, Run as Took, Whose};
 use super::*;
@@ -72,6 +81,15 @@ pub(super) const SHUT_WORDS: &str =
 const KEPT: usize = 8;
 /// How often a waiting call looks whether its program still waits.
 const LOOK: Duration = Duration::from_millis(250);
+/// For how long after a start a place from before the restart is kept. A turn that was cut may itself stand in line
+/// before it goes on, the setup of its new sandbox comes before its agent asks for anything, and on a full machine
+/// that setup waits its turn too. A mark holds nobody back, so the time only bounds what is remembered.
+pub(super) const KEPT_FOR: Duration = Duration::from_secs(30 * 60);
+/// What a kept place is called while no command has taken it. Never shown: nothing that says who waits gives it.
+const KEPT_PLACE: &str = "a place kept from before the restart";
+/// A place in the line as it is kept across a restart: the task, when its command was asked for, and whose command
+/// it is, as the line names it ("The agent's check").
+pub(super) type Kept = (i64, i64, String);
 
 /// How a run ended: what the agent is told, and the word for it (`passed`, `failed`, `error`, `dropped`; a
 /// quick check's are `nothing`, `found`, `error` and `dropped`).
@@ -168,6 +186,19 @@ struct Heavy {
     most: Option<u64>,
     /// It starts also while a restart waits, and the restart waits for it ([`Lines::place_through`]).
     through: bool,
+    /// No command, only a mark: the place a command of its task had before the restart, kept until then for the next
+    /// one of the kind named ([`Lines::keep`]). It neither goes nor waits, and nothing stands behind it: only the
+    /// command that takes it does.
+    kept: Option<(Instant, String)>,
+}
+
+impl Heavy {
+    /// A kept place that nobody took in its time.
+    fn lapsed(&self) -> bool {
+        self.kept
+            .as_ref()
+            .is_some_and(|(until, _)| Instant::now() >= *until)
+    }
 }
 
 /// What the machine has for heavy commands: the person's limits, 0 for none, and the memory that is free now, where
@@ -304,7 +335,7 @@ fn may_go(has: &Has, heavy: &[Heavy], at: usize, shut: bool) -> bool {
     short(has, &goes, small).is_none()
         && heavy[..at]
             .iter()
-            .filter(|h| h.went.is_none() && (!shut || h.through))
+            .filter(|h| h.went.is_none() && h.kept.is_none() && (!shut || h.through))
             .all(|h| passes(small, h.small) && short(has, &goes, h.small).is_some())
 }
 
@@ -656,27 +687,36 @@ impl Lines {
         let (came, last) = (Instant::now(), lets.is_some());
         let place = {
             let mut heavy = lock(&self.heavy);
+            heavy.retain(|h| !h.lapsed());
             let id = heavy.iter().map(|h| h.id).max().unwrap_or(0) + 1;
-            // The list is the order they go in.
-            let behind = heavy
-                .iter()
-                .position(|h| !last && h.last && h.went.is_none());
-            let at = behind.unwrap_or(heavy.len());
-            heavy.insert(
-                at,
-                Heavy {
-                    id,
-                    task,
-                    last,
-                    what,
-                    asked: now(),
-                    went: None,
-                    by: std::thread::current().id(),
-                    small,
-                    most: None,
-                    through,
-                },
-            );
+            let mut one = Heavy {
+                id,
+                task,
+                last,
+                what,
+                asked: now(),
+                went: None,
+                by: std::thread::current().id(),
+                small,
+                most: None,
+                through,
+                kept: None,
+            };
+            // The place a command of this kind of its task had before the restart is its place now, with the time it
+            // has waited since then. Not for one a restart does not hold back: none of those leaves a mark.
+            let kind = |h: &Heavy| h.kept.as_ref().is_some_and(|(_, kind)| kind == what);
+            let mine = |h: &Heavy| task != 0 && !through && h.task == task && kind(h);
+            if let Some(at) = heavy.iter().position(mine) {
+                one.asked = heavy[at].asked;
+                heavy[at] = one;
+            } else {
+                // The list is the order they go in.
+                let behind = heavy
+                    .iter()
+                    .position(|h| !last && h.last && h.went.is_none());
+                let at = behind.unwrap_or(heavy.len());
+                heavy.insert(at, one);
+            }
             Place {
                 lines: self,
                 id,
@@ -689,6 +729,7 @@ impl Lines {
                 return None;
             }
             let mut heavy = lock(&self.heavy);
+            heavy.retain(|h| !h.lapsed());
             if lets.is_some_and(|l| came.elapsed() >= l) {
                 if let Some(h) = heavy.iter_mut().find(|h| h.id == place.id) {
                     h.last = false;
@@ -698,7 +739,9 @@ impl Lines {
             // only those go that it does not hold back, and they pass the others.
             let level = self.shut.load(Ordering::SeqCst);
             let shut = level != OPEN;
-            let may = |h: &Heavy| h.went.is_none() && (!shut || h.through && level == WAITS);
+            let may = |h: &Heavy| {
+                h.went.is_none() && h.kept.is_none() && (!shut || h.through && level == WAITS)
+            };
             let first = heavy.iter().position(may);
             let me = heavy.iter().position(|h| h.id == place.id);
             if let Some(at) =
@@ -757,9 +800,11 @@ impl Lines {
     /// those whose command only stands in line. A restart waits for one that has its place and runs, and for one it
     /// does not hold back ([`Lines::place_through`]) from when it is asked for. A task with both is in the first, and
     /// of two commands it waits for, the one that runs is said.
-    /// A command of no task (a project's ready-made build, which gives up by itself) is in neither.
+    /// A command of no task (a project's ready-made build, which gives up by itself) is in neither, and neither is a
+    /// place kept from before a restart, which no command has taken.
     pub(super) fn tasks(&self) -> (HashMap<i64, Waited>, HashSet<i64>) {
         let heavy = lock(&self.heavy);
+        let heavy: Vec<&Heavy> = heavy.iter().filter(|h| h.kept.is_none()).collect();
         let mut goes: HashMap<i64, Waited> = HashMap::new();
         for h in heavy
             .iter()
@@ -783,6 +828,61 @@ impl Lines {
         (goes, waits)
     }
 
+    /// The order of the line now, for the next start ([`Lines::keep`]): each kind of command of a task once (task,
+    /// when it was asked for, whose command it is), those that go and those that wait alike, and a place still kept
+    /// from the restart before. Not a command that nothing asks for again after a restart (a workflow's): no command
+    /// would come for its place.
+    pub(super) fn order(&self) -> Vec<Kept> {
+        let mut seen = HashSet::new();
+        lock(&self.heavy)
+            .iter()
+            .filter(|h| h.task != 0 && !h.through && !h.lapsed())
+            .map(|h| {
+                let kind = h.kept.as_ref().map_or(h.what, |(_, kind)| kind.as_str());
+                (h.task, h.asked, kind.to_string())
+            })
+            .filter(|(task, _, kind)| seen.insert((*task, kind.clone())))
+            .collect()
+    }
+
+    /// The places commands had in the line before a restart (`places`, in their order), marked in front of whatever
+    /// asks from now on, each for `time`. The next command of that kind of its task stands where its mark stood
+    /// ([`Lines::place`]); a mark holds nobody back, and one that nobody took is forgotten. None is marked twice, and
+    /// none for a kind of command of the task that stands in the line already.
+    pub(super) fn keep(&self, places: &[Kept], time: Duration) {
+        let until = Instant::now() + time;
+        let mut heavy = lock(&self.heavy);
+        let first = heavy.iter().map(|h| h.id).max().unwrap_or(0) + 1;
+        let mut here: HashSet<(i64, String)> = heavy
+            .iter()
+            .map(|h| {
+                let kind = h.kept.as_ref().map_or(h.what, |(_, kind)| kind.as_str());
+                (h.task, kind.to_string())
+            })
+            .collect();
+        let kept: Vec<Heavy> = places
+            .iter()
+            .filter(|(task, _, kind)| *task != 0 && here.insert((*task, kind.clone())))
+            .zip(first..)
+            .map(|((task, asked, kind), id)| Heavy {
+                id,
+                task: *task,
+                last: false,
+                what: KEPT_PLACE,
+                asked: *asked,
+                went: None,
+                by: std::thread::current().id(),
+                small: None,
+                most: None,
+                through: false,
+                kept: Some((until, kind.clone())),
+            })
+            .collect();
+        heavy.splice(0..0, kept);
+        drop(heavy);
+        self.freed.notify_all();
+    }
+
     /// The heavy command that has its place through this thread: its task, and whose command it is.
     pub(super) fn here(&self) -> Option<(i64, &'static str)> {
         let me = std::thread::current().id();
@@ -801,16 +901,19 @@ impl Lines {
         }
     }
 
-    /// The heavy commands that wait, oldest first.
+    /// The heavy commands that wait, oldest first. A place kept from before a restart is none of them.
     pub(super) fn waiting(&self, has: &dyn Fn() -> Has) -> Vec<Waits> {
         let heavy = lock(&self.heavy);
-        if heavy.iter().all(|h| h.went.is_some()) {
+        if heavy.iter().all(|h| h.went.is_some() || h.kept.is_some()) {
             return Vec::new();
         }
         let (has, goes) = (has(), going(&heavy));
         // While a restart waits, one it does not hold back passes those it holds.
         let passing = self.shut.load(Ordering::SeqCst) == WAITS;
-        let waits: Vec<&Heavy> = heavy.iter().filter(|h| h.went.is_none()).collect();
+        let waits: Vec<&Heavy> = heavy
+            .iter()
+            .filter(|h| h.went.is_none() && h.kept.is_none())
+            .collect();
         waits
             .iter()
             .enumerate()
@@ -1270,6 +1373,7 @@ mod tests {
             small,
             most: None,
             through: false,
+            kept: None,
         };
         let small = Some(GB);
         let lines = Lines::default();
@@ -1442,6 +1546,132 @@ mod tests {
         });
         assert_eq!(went.load(Ordering::SeqCst), 1);
         assert!(lock(&lines.heavy).is_empty(), "nothing is left in the line");
+    }
+
+    /// A place as a restart keeps it: of the agent's check of a task.
+    fn kept(task: i64, asked: i64) -> Kept {
+        (task, asked, "The agent's check".to_string())
+    }
+
+    #[test]
+    fn after_a_restart_a_command_stands_where_it_stood_and_its_mark_holds_nobody_back() {
+        let lines = Lines::default();
+        let one = || Has {
+            most: 1,
+            ..Has::default()
+        };
+        let never = || false;
+        // Before the restart 7 stood before 3, and 3 before 8. A command of no task keeps no place.
+        let before = [kept(7, 100), kept(3, 140), kept(0, 150), kept(8, 160)];
+        lines.keep(&before, Duration::from_secs(600));
+        assert_eq!(lines.order(), [kept(7, 100), kept(3, 140), kept(8, 160)]);
+        // No command waits yet: there is none to show, and none a restart would wait for or count as standing in line.
+        assert!(lines.waiting(&one).is_empty());
+        assert_eq!(lines.tasks(), (HashMap::new(), HashSet::new()));
+        // One that did not stand there comes first after the start. The machine is free, so it goes: nobody waits
+        // for a command that has not come.
+        let new = lines
+            .place(5, "The agent's check", &one, &never, &|| {
+                panic!("a mark holds nobody back")
+            })
+            .unwrap();
+        let order = Mutex::new(Vec::new());
+        let seen = || -> Vec<(i64, &'static str, usize, i64)> {
+            let waits = lines.waiting(&one);
+            waits
+                .iter()
+                .map(|w| (w.task, w.what, w.ahead, w.asked))
+                .collect()
+        };
+        let until = |n: usize| {
+            let clock = Instant::now();
+            while lines.waiting(&one).len() != n {
+                assert!(clock.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let tasks = || seen().iter().map(|w| (w.0, w.1)).collect::<Vec<_>>();
+        let (check, setup) = ("The agent's check", "The project's setup");
+        std::thread::scope(|s| {
+            let ask = |task: i64, what: &'static str| {
+                let (lines, order, one, never) = (&lines, &order, &one, &never);
+                s.spawn(move || {
+                    let _place = lines.place(task, what, one, never, &|| {});
+                    lock(order).push((task, what));
+                });
+            };
+            // Another that did not stand there waits, as the first has the machine's one place.
+            ask(6, check);
+            until(1);
+            // The sandbox of 8's turn is set up before its agent asks for anything. The setup is another kind of
+            // command: it stands at the end like any new one, and leaves the check's place alone.
+            ask(8, setup);
+            until(2);
+            assert_eq!(tasks(), [(6, check), (8, setup)]);
+            // 8, 3 and 7 ask for their checks again in the opposite order: each stands where it stood, with the
+            // time it has waited since before the restart, and before those that came after the start.
+            ask(8, check);
+            until(3);
+            assert_eq!(seen()[0], (8, check, 0, 160));
+            ask(3, check);
+            until(4);
+            ask(7, check);
+            until(5);
+            let now = [(7, check), (3, check), (8, check), (6, check), (8, setup)];
+            assert_eq!(tasks(), now);
+            assert_eq!(seen()[0], (7, check, 0, 100));
+            // A second restart now would keep that order, with the one that goes.
+            let again: Vec<(i64, String)> = lines
+                .order()
+                .into_iter()
+                .map(|(task, _, kind)| (task, kind))
+                .collect();
+            let whole = [
+                (7, check),
+                (3, check),
+                (8, check),
+                (5, check),
+                (6, check),
+                (8, setup),
+            ];
+            assert_eq!(again, whole.map(|(task, kind)| (task, kind.to_string())));
+            drop(new);
+        });
+        assert_eq!(
+            *lock(&order),
+            [(7, check), (3, check), (8, check), (6, check), (8, setup)]
+        );
+        assert!(lock(&lines.heavy).is_empty());
+    }
+
+    #[test]
+    fn a_mark_that_nobody_takes_is_forgotten_and_a_workflows_command_keeps_and_takes_none() {
+        let lines = Lines::default();
+        let one = || Has {
+            most: 1,
+            ..Has::default()
+        };
+        let never = || false;
+        // A place is kept once, also where it is named twice.
+        lines.keep(&[kept(9, 100), kept(9, 120)], Duration::from_secs(600));
+        lines.keep(&[kept(9, 100)], Duration::from_secs(600));
+        assert_eq!(lines.order(), [kept(9, 100)]);
+        // What nothing asks for again after a restart is not written down: no command would come for its place. And
+        // it takes no mark, whatever it is called.
+        let through = lines.place_through(9, "The agent's check", &one, &never, &|| {});
+        assert_eq!(lines.order(), [kept(9, 100)]);
+        drop(through);
+        // One whose time is over is no place any more: not written down again, and gone at the next look at the line.
+        let lines = Lines::default();
+        lines.keep(&[kept(9, 100)], Duration::ZERO);
+        assert!(lines.order().is_empty());
+        let place = lines.place(5, "The agent's check", &one, &never, &|| {});
+        assert_eq!(lock(&lines.heavy).len(), 1);
+        // And none is kept for a command whose like stands in the line already.
+        lines.keep(&[kept(5, 1), kept(9, 100)], Duration::from_secs(600));
+        let again: Vec<i64> = lines.order().iter().map(|k| k.0).collect();
+        assert_eq!(again, [9, 5]);
+        drop(place);
     }
 
     #[test]
