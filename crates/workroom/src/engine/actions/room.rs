@@ -358,7 +358,8 @@ impl Engine {
         if begins && self.require_consent().is_err() {
             return Some("“Before you start” waits for you to read it".into());
         }
-        if !matches!(self.running_session(task_id), Ok(None))
+        if self.turn_to_follow(task_id)
+            || !matches!(self.running_session(task_id), Ok(None))
             || self.in_line(task_id)
             || lock(&self.bringing).contains_key(&task_id)
         {

@@ -131,6 +131,7 @@ impl Engine {
 
     /// What is to be done for a waiting item now.
     fn check_look(&self, task_id: i64) -> Look {
+        let ends = self.turn_to_follow(task_id);
         let Ok(task) = self.row("tasks", task_id) else {
             return Look::Rest;
         };
@@ -141,6 +142,7 @@ impl Engine {
             || !Self::on_own_workflow(&task)
             || waits["step"] != task["step"]
             // The turn's end looks again, and so does the project's going on.
+            || ends
             || !matches!(self.running_session(task_id), Ok(None))
             || self.task_held(task_id).is_some()
         {

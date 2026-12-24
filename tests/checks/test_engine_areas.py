@@ -107,7 +107,7 @@ memory Engine::lead_project
 memory Engine::workroom_server_for
 memory_watch turn_line::memory
 messages/deliver Engine::begin_turn_with
-messages/deliver Engine::not_while_flowing
+messages/deliver Engine::row_at_rest
 messages/deliver Engine::send
 messages/deliver actions::Flow::of
 messages/deliver actions::Flow::waiting_for_person
@@ -210,7 +210,7 @@ tasks actions::Flow::waiting_for_person
 tasks composer::Extra::stored_in
 tasks warm::end_kept
 track orgs::usable
-update_waits Engine::not_while_flowing
+update_waits Engine::row_at_rest
 versions Engine::commit_rest
 versions Engine::not_while_flowing
 web Engine::running_turn

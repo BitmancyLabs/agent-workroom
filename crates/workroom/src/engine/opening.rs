@@ -94,6 +94,7 @@ impl Engine {
             memory_watch: Arc::default(),
             keeping: Mutex::new(()),
             following: Mutex::new(HashMap::new()),
+            to_follow: Mutex::new(HashMap::new()),
             seeding: Mutex::new(()),
             ready: Mutex::new(()),
             making_ready: AtomicBool::new(false),

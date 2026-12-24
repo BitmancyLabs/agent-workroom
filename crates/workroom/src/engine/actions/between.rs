@@ -67,6 +67,39 @@ impl Engine {
     /// The step's list has the turn now, or nothing follows it: it starts again.
     pub(in crate::engine) fn turn_was_followed(&self, task_id: i64, turn_id: i64) {
         self.flow_put(task_id, |f| followed(f, turn_id));
+        self.turn_is_taken_up(turn_id);
+    }
+
+    /// The item's row, for what goes to its agent by itself (a waiting message, another agent's): refused while its
+    /// workflow acts on it, and while the end of its agent's turn is still to be followed, since either may leave it
+    /// waiting for the person. The end of that looks again at what waits (`let_go`, `follow_up`); after a turn that
+    /// its account's limit cut, the turn started again takes it.
+    ///
+    /// The row and whether the workflow holds the item are read as one moment ([`Engine::with_acted_on`]). A row read
+    /// first, with the question after it, may be from before the workflow asked the person, while the workflow is
+    /// done with the item by the time of the question.
+    pub(in crate::engine) fn row_at_rest(&self, task_id: i64) -> R<Value> {
+        self.row_at_rest_when(task_id, || ())
+    }
+
+    /// The same. `row_read` is called each time the row has been read: a test lets something happen there.
+    fn row_at_rest_when(&self, task_id: i64, mut row_read: impl FnMut()) -> R<Value> {
+        loop {
+            let ends = self.turn_to_follow(task_id);
+            let (task, acted_on) = self.with_acted_on(|| {
+                let task = self.row("tasks", task_id);
+                row_read();
+                task
+            })?;
+            // Other items' workflows began and ended at every read, which says nothing of this one.
+            if acted_on.unsteady {
+                continue;
+            }
+            if ends || acted_on.has(&task) {
+                return Err(no(409, self.busy_words(task_id)));
+            }
+            return Ok(task);
+        }
     }
 
     /// The item is let go: no list is at work on it. Written only where the row says that one is.
@@ -193,25 +226,97 @@ mod tests {
         ));
     }
 
+    /// An item at rest whose turn 4 has just ended.
+    fn turn_just_ended(e: &Engine) -> i64 {
+        e.db(|c| {
+            let project = project_folder::for_a_test(c, "p", "/tmp/no-such-project")?;
+            let task = db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                params![project],
+            )?;
+            Engine::turn_ended_in(c, task, 4)?;
+            Ok(task)
+        })
+        .ok()
+        .unwrap()
+    }
+
+    /// What goes to an item's agent by itself must not go between its turn's end and what the workflow does then.
+    #[test]
+    fn an_item_is_at_rest_once_what_follows_its_turn_is_done() {
+        let dir = testdir::TestDir::new("wr", "between-at-rest");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let task = turn_just_ended(&e);
+        let asked = |row: R<Value>| {
+            let row = row.ok().unwrap();
+            assert_eq!(Flow::of(&row).waiting_for_person(), "asked");
+            e.flow_put(task, |f| f["waiting"] = json!(""));
+        };
+        let ask = || {
+            let held = e.flow_claim(task).ok().unwrap();
+            e.flow_put(task, |f| f["waiting"] = json!("asked"));
+            drop(held);
+        };
+        // The turn's thread has not come to the workflow yet.
+        let turn = e.to_follow(task, 4);
+        assert!(e.row_at_rest(task).is_err());
+        e.turn_was_followed(task, 3);
+        assert!(e.row_at_rest(task).is_err(), "another turn was followed");
+        e.turn_was_followed(task, 4);
+        assert!(e.row_at_rest(task).is_ok());
+        drop(turn);
+        // The workflow acts on it.
+        let held = e.flow_claim(task).ok().unwrap();
+        assert!(e.row_at_rest(task).is_err());
+        drop(held);
+        // The workflow takes the item, asks the person and lets it go, all of it after the row was read: what is
+        // given is the row with the question.
+        let mut reads = 0;
+        asked(e.row_at_rest_when(task, || {
+            reads += 1;
+            if reads == 1 {
+                ask();
+            }
+        }));
+        // The same where the turn was still to be followed when the look began.
+        let turn = e.to_follow(task, 5);
+        let mut reads = 0;
+        let row = e.row_at_rest_when(task, || {
+            reads += 1;
+            if reads == STEADY_TRIES {
+                e.turn_was_followed(task, 5);
+            }
+            if reads < STEADY_TRIES {
+                ask();
+            }
+        });
+        assert!(row.is_err(), "refused by what was asked before the row");
+        asked(e.row_at_rest(task));
+        drop(turn);
+        // A turn's thread that ends by a fault holds nothing back.
+        let turn = e.to_follow(task, 6);
+        assert!(e.row_at_rest(task).is_err());
+        drop(turn);
+        assert!(e.row_at_rest(task).is_ok());
+        // Other items' workflows are never still for as long as one look takes: that holds nothing back either.
+        let mut reads = 0;
+        let row = e.row_at_rest_when(task, || {
+            reads += 1;
+            if reads < 2 * STEADY_TRIES {
+                drop(e.flow_claim(task + 1).ok().unwrap());
+            }
+        });
+        assert!(row.is_ok());
+    }
+
     /// An item taken off its workflow while its turn ran: nothing takes the turn's end up, and a later start must not
     /// take it for cut.
     #[test]
     fn a_turn_that_nothing_takes_up_leaves_no_mark() {
         let dir = testdir::TestDir::new("wr", "between-no-mark");
         let e = crate::engine::tests::engine_in(&dir, "");
-        let task = e
-            .db(|c| {
-                let project = project_folder::for_a_test(c, "p", "/tmp/no-such-project")?;
-                let task = db::insert(
-                    c,
-                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
-                    params![project],
-                )?;
-                Engine::turn_ended_in(c, task, 4)?;
-                Ok(task)
-            })
-            .ok()
-            .unwrap();
+        let task = turn_just_ended(&e);
         let mark = || Flow::of(&e.row("tasks", task).ok().unwrap()).0[ENDED].clone();
         // Another turn's end is not this one's.
         e.turn_was_followed(task, 3);

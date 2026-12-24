@@ -126,7 +126,11 @@ impl Engine {
         if self.is_making(task_id) {
             return;
         }
-        if self.not_while_flowing(task_id).is_err() {
+        // The turn's own thread comes here once what follows the turn is done.
+        if self.turn_to_follow(task_id) {
+            return;
+        }
+        if self.row_at_rest(task_id).is_err() {
             // Its workflow acts first, and may take long over it: the turn's work is checked meanwhile.
             self.check_after_turn(task_id);
             return;

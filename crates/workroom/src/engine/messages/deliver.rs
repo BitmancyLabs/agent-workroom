@@ -100,15 +100,20 @@ impl Engine {
                 "Workroom is about to restart, and starts no agent until it has".to_string(),
             );
         }
+        // The end of what follows its turn gives it its messages (`messages_after_turn`).
+        if self.turn_to_follow(task_id) {
+            return Err(format!("item {task_id}'s turn has not come to its end yet"));
+        }
+        // Read again, as it is at rest: its workflow may have asked the person since.
+        let Ok(task) = self.row_at_rest(task_id) else {
+            return Err(format!("item {task_id}'s workflow is acting on it"));
+        };
         if !actions::Flow::of(&task).waiting_for_person().is_empty() {
             return Err(format!("item {task_id} waits for the person"));
         }
         // Its messages are given once it has gone on.
         if task_facts::waits_for_room(&task) {
             return Err(format!("item {task_id} waits for room in its workflow"));
-        }
-        if self.not_while_flowing(task_id).is_err() {
-            return Err(format!("item {task_id}'s workflow is acting on it"));
         }
         if !self.receives(task_id) {
             return Err(format!("item {task_id}'s agent takes no messages now"));

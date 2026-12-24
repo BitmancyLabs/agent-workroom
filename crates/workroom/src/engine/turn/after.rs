@@ -16,10 +16,11 @@ impl Engine {
         let (live, ctx) = (live.clone(), ctx.clone());
         // The task is not at rest until what follows this turn has begun, also where the turn itself has ended.
         let follows = self.following(ctx.task_id);
+        let to_follow = self.to_follow(ctx.task_id, ctx.turn_id);
         std::thread::Builder::new()
             .name(format!("turn-{}", ctx.turn_id))
             .spawn(move || {
-                let _follows = follows;
+                let (_follows, _to_follow) = (follows, to_follow);
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     me.run_and_follow_up(&live, &ctx, &runs_as)
                 }));
@@ -83,6 +84,8 @@ impl Engine {
                 }
                 // The task that makes a quick check from the person's sentences: what it made is tried.
                 trial_tells = self.own_words_after_turn(ctx.task_id);
+                // The task reads as at rest here, and its workflow has not begun: a test holds it in this moment.
+                crate::test_hooks::wait(test_hook!("WORKROOM_TEST_FOLLOW_HOLD"));
                 // The task's workflow, when its step says what follows a turn.
                 self.flow_turn_end(ctx.task_id, ctx.turn_id, said, silence);
                 // A team chat's agent: its answer goes into the room, and the next one speaks.

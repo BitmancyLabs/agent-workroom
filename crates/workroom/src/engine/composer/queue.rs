@@ -201,13 +201,11 @@ impl Engine {
     }
 
     fn send_waiting(self: &Arc<Self>, task_id: i64, from_line: Option<(i64, &str)>) {
-        let Ok(task) = self.row("tasks", task_id) else {
+        // Not while its workflow acts on it, nor before that has taken up the end of its agent's turn.
+        let Ok(task) = self.row_at_rest(task_id) else {
             return;
         };
         if task["state"] != TaskState::Idle || !matches!(self.running_session(task_id), Ok(None)) {
-            return;
-        }
-        if self.not_while_flowing(task_id).is_err() {
             return;
         }
         // Its project is paused or archived: the message waits in the line, to send once it is written to again.
