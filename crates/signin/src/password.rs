@@ -107,6 +107,16 @@ pub fn acceptable(password: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Held while the password is taken out or put in place, so that a change on the page and one in the terminal, which is
+/// another program, go one after the other: a lock on the folder it is kept in. Let go when it is dropped. None where
+/// there is no such folder yet, or its disk knows no locks: then nothing holds them apart, as before there was this.
+#[must_use]
+pub fn alone(settings_file: Option<&Path>) -> Option<std::fs::File> {
+    let folder = std::fs::File::open(settings_file?.parent()?).ok()?;
+    folder.lock().ok()?;
+    Some(folder)
+}
+
 /// Check, hash and keep a new password for these settings, in place of any other. Returns the stored hash.
 pub fn choose(settings_file: Option<&Path>, password: &str) -> Result<String, String> {
     acceptable(password)?;
@@ -118,7 +128,7 @@ pub fn choose(settings_file: Option<&Path>, password: &str) -> Result<String, St
 }
 
 /// Write the hash in one step, readable by its owner alone.
-fn save(path: &Path, hash: &str) -> Result<(), String> {
+pub(crate) fn save(path: &Path, hash: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     }

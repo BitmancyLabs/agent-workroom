@@ -35,9 +35,8 @@ pub(super) fn carried_out(method: &str, mut answer: Value) -> Value {
     answer
 }
 
-/// Carries a request out. `gone` says whether the one who sent it has ended the connection, for the request that may
-/// take minutes and is of no use then.
-pub(super) fn route(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool) -> R<Value> {
+/// What a change's body says. One that names a person is refused: who a request is from is not theirs to say.
+pub(super) fn body_of(req: &Request) -> R<Value> {
     let body: Value = if req.method == "POST" && !req.body.is_empty() {
         serde_json::from_slice(&req.body)
             .map_err(|_| no(400, "the request body is not valid JSON"))?
@@ -50,6 +49,13 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool
             "person_id cannot be sent: Workroom says itself which person a request is from",
         ));
     }
+    Ok(body)
+}
+
+/// Carries a request out. `gone` says whether the one who sent it has ended the connection, for the request that may
+/// take minutes and is of no use then.
+pub(super) fn route(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool) -> R<Value> {
+    let body = body_of(req)?;
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     // The open organization, which an answer is about beside this computer's own things (`engine::placing`).
     let org = reading(|| place::check(engine, req, &parts, &body))?;

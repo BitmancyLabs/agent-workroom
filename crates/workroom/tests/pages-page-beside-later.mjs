@@ -24,10 +24,11 @@ b.listen((m) => {
   const it = !!what && new URL(request.url).pathname === what;
   if (it && how === "lose") lost++;
   if (it && how === "hold") held.push(requestId);
-  else void b.send(...(it && how === "lose" ? ["Fetch.failRequest", { requestId, errorReason: "ConnectionReset" }] : ["Fetch.continueRequest", { requestId }]));
+  else void answer(...(it && how === "lose" ? ["Fetch.failRequest", { requestId, errorReason: "ConnectionReset" }] : ["Fetch.continueRequest", { requestId }]));
 });
-// One that a page made before it was loaded again is gone with that page.
-const letGo = async () => { how = "come"; for (const requestId of held.splice(0)) await b.send("Fetch.continueRequest", { requestId }).catch((e) => { if (!/Invalid InterceptionId/.test(e.message)) throw e; }); };
+// One that a page made before it was loaded again is gone with that page: there is nothing left to answer.
+const answer = (method, params) => b.send(method, params).catch((e) => { if (!/Invalid InterceptionId/.test(e.message)) throw e; });
+const letGo = async () => { how = "come"; for (const requestId of held.splice(0)) await answer("Fetch.continueRequest", { requestId }); };
 
 try {
   const make = async (project_id, title) => {

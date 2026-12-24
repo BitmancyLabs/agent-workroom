@@ -2,7 +2,8 @@
 //! may also answer a browser elsewhere, once that browser has signed in.
 //!
 //! It is chosen either here, or in the browser: a start on another address with no password set prints a one-time
-//! setup link, and the browser that opens it chooses the password (`api::Gate`).
+//! setup link, and the browser that opens it chooses the password (`api::Gate`). The page changes it too, for who knows
+//! the one of now.
 //!
 //! What a password is and how it is stored is `crates/signin`'s (`signin::password`), read here and by the rest of the
 //! program as `crate::password`.
@@ -56,8 +57,10 @@ fn set(settings: &Settings) -> Result<String, String> {
     if std::io::stdin().is_terminal() && read_secret("Again: ")? != first {
         return Err("the two passwords differ; nothing was saved".into());
     }
+    let alone = alone(settings.path.as_deref());
     choose(settings.path.as_deref(), &first)?;
     forget_sessions(settings.path.as_deref());
+    drop(alone);
     let saved = format!(
         "page password saved in {}. Every browser that was signed in must sign in again.",
         path.display()
@@ -117,6 +120,7 @@ fn status(settings: &Settings) -> Result<String, String> {
 fn clear(settings: &Settings) -> Result<String, String> {
     let path = file_for(settings.path.as_deref())
         .ok_or("no place for the password: set HOME or WORKROOM_CONFIG")?;
+    let alone = alone(settings.path.as_deref());
     match std::fs::remove_file(&path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -125,6 +129,7 @@ fn clear(settings: &Settings) -> Result<String, String> {
         Err(e) => return Err(format!("cannot remove {}: {e}", path.display())),
     }
     forget_sessions(settings.path.as_deref());
+    drop(alone);
     let mut out = "page password removed. Every browser that was signed in is signed out, and the page answers only \
                    this machine's own user."
         .to_string();

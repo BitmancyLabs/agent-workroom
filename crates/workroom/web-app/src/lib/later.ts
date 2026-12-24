@@ -3,8 +3,10 @@
 // asked for again the next time it is needed; what the person sees meanwhile is components/app/fetched.tsx.
 import { useEffect, useSyncExternalStore, type ComponentType } from "react";
 import { getAppState } from "./appState";
+import { api } from "./call";
 import { loadedBuild } from "./pageBuild";
 import "./pageSource";
+import { signInEnded } from "./signin";
 
 export type Later<T> = {
   /** Fetch it now, unless it is here or on its way. Never throws: `now` says how it went. */
@@ -26,6 +28,10 @@ export function later<T extends { builtFrom: string }>(get: () => Promise<T>): L
   const fns = new Set<() => void>();
   const set = (to: typeof now) => { now = to; for (const fn of fns) fn(); };
   const come = async () => {
+    // Asked for in the moment a sign-in ends, it would be refused, and a browser does not ask for the same file twice: it
+    // waits until the person signed in again.
+    const said = await api("GET", "/api/signin").catch(() => null);
+    if (said && said.signed_in !== true) await signInEnded();
     // The file served now belongs to the page served now: with this tab's ui.js from before it would not work.
     const served = getAppState()?.page_build;
     if (served && loadedBuild() && served !== loadedBuild()) return null;

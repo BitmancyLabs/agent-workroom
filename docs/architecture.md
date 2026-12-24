@@ -959,7 +959,8 @@ in with the page password, or is refused when there is none. What holds the door
   together 300 an hour; past that a sign-in (or a setup code) is answered 429 unchecked. An IPv6 address is counted
   by its /64, so the many addresses of one network are one guesser. A right password is not counted. This user's
   own browser on this machine needs no password and is never stopped by any of it, so the person can always reach
-  the page there (or run `workroom password set`). What this does not hold: behind a reverse proxy on this machine
+  the page there (or run `workroom password set`). The password of now, which a change of it on the page asks for, is
+  checked in the same place with the same count, on this machine too. What this does not hold: behind a reverse proxy on this machine
   every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
   wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
   has no way to know which proxy to believe. Tests in `api/tests.rs` and `crates/signin/src/tests.rs` hold it.
@@ -971,6 +972,22 @@ in with the page password, or is refused when there is none. What holds the door
   it too, until the 90 days are over. Use is written to `page-sessions` at most once an hour for each sign-in. A
   sign-in may so end up to an hour early, or two after a restart, never late. Tests in `api/tests.rs` and
   `tests/pages-sign-in.mjs` hold it.
+- **A person sees and ends their own sign-ins, and only who knows the password changes it** (`crates/signin/src/sign_ins/own.rs`,
+  `own_sign_ins` in `api/gate.rs`; Settings, Signing in). `POST /api/sign-ins` lists them, `/api/sign-ins/end` and
+  `/api/sign-ins/end-others` end one or all others, `POST /api/password` changes the password. Each passes the checks of
+  every request, and looks at whether who asks is still signed in once more when its turn comes, so of two browsers that
+  end each other at once one stays. In the list a sign-in has a name made one way from what `page-sessions` keeps of it: it
+  signs nobody in, and what the file keeps is in no answer. A change asks for the password of now, also on this machine, so
+  a stolen sign-in is not enough for it. Then every sign-in ends, and the browser that asked gets a new one. Of two
+  changes at once one wins and the other is told, also when one is made in the terminal: both take a lock on the settings
+  folder and the page looks again at what is stored. The step is written to the record first. Not written: nothing
+  changes. Written, and then the password cannot be saved: the old one stays, and `page.password_not_saved` says so. No tool,
+  workflow or schedule asks for any of this. What this does not hold: a program that runs as this user outside
+  a sandbox, an agent whose sandbox the person turned off among them, is taken for the person on this machine. It can end
+  sign-ins here, and run `workroom password set`. A stolen sign-in can end the others, though not change the password: end it
+  from this machine, or change the password. Where a disk knows no locks on a folder, a change in the terminal at the very
+  moment of one on the page is not held apart. Tests in `crates/signin/src/tests.rs`, `api/tests.rs` and
+  `tests/pages-signing-in.mjs` hold it.
 - **A live stream ends with the sign-in that opened it.** `/api/events` asks whether it still holds before each event
   and at least every second. This user's own browser has no sign-in, and its stream is not asked. Tests in
   `api/tests.rs` and `tests/pages-sign-in.mjs` hold it.

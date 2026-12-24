@@ -22,7 +22,8 @@ An approval of an agent's note that a stop cut, and the next start finishes or g
 
 There is one person so far, the one who runs this computer, and the page's password is theirs. A step taken with a sign-in has
 the id of the person whose sign-in it is, and so has the sign-in itself (`page.sign_in`) and choosing the password
-(`page.password_chosen`), once it succeeded: before that a request is nobody's. Wrong passwords are not in the record. Nobody
+(`page.password_chosen`), once it succeeded: before that a request is nobody's. Wrong passwords are not in the record. A
+sign-in that the person ends (`page.sign_in_ended`) is named by the kind of device it was made on alone, `device`. Nobody
 can say who a person is in a request or in an agent's tool call: a `person_id` there is refused.
 
 ## Which task or project
@@ -87,6 +88,10 @@ prints it as it is. Another document that names an action names one of these.
 | `page.password_chosen` | chose the page password | Workroom |
 | `page.sign_in` | signed in to the page | Workroom |
 | `page.sign_out` | signed out of the page | Workroom |
+| `page.password_changed` | changed the page password | Workroom |
+| `page.password_not_saved` | could not save the new page password, so the old one stays | Workroom |
+| `page.sign_in_ended` | ended a sign-in to the page: {device} | Workroom |
+| `page.other_sign_ins_ended` | ended all other sign-ins to the page: {count} | Workroom |
 | `person.name` | changed what Workroom calls them | Workroom |
 | `consent.accept` | accepted Before you start | Workroom |
 | `consent.withdraw` | took back Before you start | Workroom |

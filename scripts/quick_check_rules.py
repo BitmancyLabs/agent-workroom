@@ -242,7 +242,7 @@ RULES = [
     ("crates/settings/src/*", "flow:project_controls page:settings-search page:network"),
     ("crates/settings/src/budget_table.rs", "flow:budgets"),
     ("crates/settings/src/web_search.rs", "flow:search_stalls page:web"),
-    ("crates/signin/src/*", "flow:walk page:sign-in"),
+    ("crates/signin/src/*", "flow:walk page:sign-in page:signing-in"),
     ("crates/testdir/*", "unit:testdir"),
     ("crates/worktree/src/*", "flow:walk flow:harder"),
     ("crates/worktree/src/history.rs", "flow:kept"),
