@@ -23,7 +23,8 @@ def whose_password(base, others):
         others.append(w)
         return w
 
-    def password(w, *words, typed=None):
+    def command_says(w, *words, typed=None):
+        """What `workroom password WORDS` answers: its exit code and what it printed."""
         r = subprocess.run([WORKROOM, "password", *words], env=w.env, input=typed, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout + r.stderr
 
@@ -55,7 +56,7 @@ def whose_password(base, others):
     check(had[1] == [(1, me, me)] and not whose.exists(), "a person has a task, and there is no page password yet", str(had))
 
     # The other one's first start with a password there is what writes the account.
-    check(password(mine, "set", typed=given + "\n")[0] == 0, "a page password is chosen")
+    check(command_says(mine, "set", typed=given + "\n")[0] == 0, "a page password is chosen")
     other = workroom("other").start()
     stopped(other)
     theirs = whose.read_bytes()
@@ -69,14 +70,14 @@ def whose_password(base, others):
     check(mine.call("GET", "/api/state")[0] == 200, "this computer's own browser goes on")
     check((rows(mine, people), rows(mine, tasks)) == had and whose.read_bytes() == theirs,
           "no person and no task changed, and neither did the file", str(rows(mine, people)))
-    code, said = password(mine, "status")
+    code, said = command_says(mine, "status")
     check(code != 0 and strange in said and "delete page-account" in said and str(mine.home) in said, "`password status` says it too", said)
-    code, said = password(mine, "set", typed=given + "\n")
+    code, said = command_says(mine, "set", typed=given + "\n")
     check(code == 0 and "saved" in said and strange in said and "delete page-account" in said,
           "and so does `password set`, which saves it all the same", said)
 
     whose.unlink()
-    check("is set" in password(mine, "status")[1], "with the file deleted, `password status` is content again")
+    check("is set" in command_says(mine, "status")[1], "with the file deleted, `password status` is content again")
     status, said, cookie = away(mine, "POST", "/api/signin", {"password": given})
     check(status == 200 and whose.read_text().split()[0] == me and away(mine, "GET", "/api/state", cookie=cookie)[0] == 200,
           "and the password is the person's here, with no start between", f"{status} {said}")
@@ -94,7 +95,7 @@ def whose_password(base, others):
     # A damaged file: the password is saved, and what is in the way is said.
     whole = whose.read_bytes()
     whose.write_text("damaged\n")
-    code, said = password(mine, "set", typed=given + "\n")
+    code, said = command_says(mine, "set", typed=given + "\n")
     check(code == 0 and "saved" in said and "page-account" in said and "damaged" in said and "delete it" in said,
           "`password set` says that nobody can sign in while page-account is damaged, and what to do", said)
     whose.write_bytes(whole)
