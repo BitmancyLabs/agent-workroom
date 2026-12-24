@@ -33,8 +33,8 @@ use crate::budgets::{self, Budget, BudgetText, Measure, Reported, Turn, BUDGET_K
 use crate::settings::{self, Settings};
 
 /// Why a turn of Claude Code on a model server of the person's own has no cost.
-pub(super) const SERVER_NO_COST: &str = "this account runs Claude Code on a model server of your own: the cost Claude Code \
-    reports is its own estimate from Anthropic's price list, which says nothing about your server, so none is kept";
+pub(super) const SERVER_NO_COST: &str =
+    "a model server of your own names no price, so none is kept";
 
 /// Why a turn of an agent has no value of a measure before it has run, when that is known: none when its program
 /// is expected to report one.

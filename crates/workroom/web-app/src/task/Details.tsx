@@ -159,7 +159,9 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           ["Model", task.model || "agent's default"],
           ["Goes ahead", goesAhead(task, rules, v.rules)],
           ["Runtime", <span id="d-runtime">{spentWords(spent)}</span>],
-          spend ? ["Cost", <span id="d-cost" className="wb-num" title={spend.includes(NOT_KNOWN) ? noCost : undefined}>{spend}</span>] : null]} />
+          spend ? ["Cost", <span id="d-cost" className="wb-num">{spend}</span>] : null]} />
+        {/* In sight, not behind a pointer: a phone has none, and what a cost means is asked at once. */}
+        {spend ? <p id="d-cost-why" className="dim small">{spend.includes(NOT_KNOWN) && noCost ? `Cost: ${noCost}.` : "The cost is an estimate by the agent's program, not a bill. With a plan, you pay the plan's price."}</p> : null}
       </section>
 
       {task.lead_of ? <section className="d-card"><h4 className="d-card-h">Its project's tasks</h4><LeadOverview st={st} projectId={Number(task.lead_of)} /></section> : null}

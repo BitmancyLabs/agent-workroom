@@ -570,6 +570,15 @@ try {
     assert.equal(time.resetWords("next week", now), "next week");
   });
   const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';" });
+  check("a title made of a long prompt ends with a whole word", () => {
+    assert.equal(words.titleFrom("  Fix it.\nMore.  "), "Fix it.");
+    const long = "Read the campaign brief and turn its three ideas for the first email into subject-lines that fit a phone";
+    assert.equal(words.titleFrom(long), "Read the campaign brief and turn its three ideas for the first email into…");
+    const one = `See ${"x".repeat(120)}`;
+    assert.equal(words.titleFrom(one), `${one.slice(0, 79)}…`);
+    const exact = "a".repeat(80);
+    assert.equal(words.titleFrom(exact), exact);
+  });
   check("an item merged or discarded by hand after its workflow flagged it, or asked, no longer waits on the person", () => {
     const flagged = JSON.stringify({ waiting: "flagged", why: "the step's agent did not start" });
     assert.equal(words.stageOf({ state: "idle", flow: flagged }), "yours", "open and flagged, it waits on the person");

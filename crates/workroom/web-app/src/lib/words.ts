@@ -8,6 +8,15 @@ export const capital = (x: unknown) => String(x ?? "").replace(/^./, (c) => c.to
 // A word in capitals at the start (MCP, URL) is kept as it is.
 export const lower1 = (s: unknown) => String(s ?? "").replace(/^.(?![A-Z])/, (c) => c.toLowerCase());
 export const quoted = (s: unknown) => `“${String(s ?? "").length > 60 ? `${String(s).slice(0, 60)}…` : (s ?? "")}”`;
+/** A title made of a prompt's first line: a long one ends with a whole word and "…", in at most 80 characters. */
+export function titleFrom(prompt: string): string {
+  const line = prompt.trim().split("\n")[0].trim();
+  if (line.length <= 80) return line;
+  const cut = line.slice(0, 79);
+  // One long word (an address) has no earlier end near: it is cut where the room ends.
+  const whole = /\s/.test(line[79]) ? cut : cut.replace(/\s+\S*$/, "");
+  return `${(whole.length > 40 ? whole : cut).replace(/[\s,;:.–—-]+$/, "")}…`;
+}
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const short = (sha?: string | null) => (sha ?? "").slice(0, 10);
 export const seconds = (ms?: number | null) => `${Math.round((ms ?? 0) / 100) / 10} s`;

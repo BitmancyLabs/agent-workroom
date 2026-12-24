@@ -285,6 +285,10 @@ export function QuestionCard({ p }: { p: any }) {
   const [chosen, setChosen] = useState<Record<string, string[]>>(() => Object.fromEntries(questions.map((q) => [q.question, []])));
   const [own, setOwn] = useState<Record<string, string>>({});
   const [busy, ans] = useAnswer(p.id);
+  // Sent with a question still open: each such question says so where it stands, until it has an answer.
+  const [tried, setTried] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
+  const answerOf = (q: any) => [...(chosen[q.question] ?? []), (own[q.question] ?? "").trim()].filter(Boolean).join(", ");
   const pick = (q: any, label: string) => {
     const list = chosen[q.question] ?? [];
     const next = q.multiSelect ? (list.includes(label) ? list.filter((x) => x !== label) : [...list, label]) : [label];
@@ -292,19 +296,21 @@ export function QuestionCard({ p }: { p: any }) {
     if (oneClick && !(own[q.question] ?? "").trim()) ans({ decision: "allow", answers: { [q.question]: label } });
   };
   const send = () => {
-    const answers: Record<string, string> = {};
-    for (const q of questions) {
-      const all = [...(chosen[q.question] ?? []), (own[q.question] ?? "").trim()].filter(Boolean);
-      if (!all.length) return toast("Pick an answer or write one first.", true);
-      answers[q.question] = all.join(", ");
+    const open = questions.findIndex((q) => !answerOf(q));
+    if (open >= 0) {
+      setTried(true);
+      card.current?.querySelectorAll<HTMLInputElement>(".q-own")[open]?.focus();
+      return;
     }
-    ans({ decision: "allow", answers });
+    ans({ decision: "allow", answers: Object.fromEntries(questions.map((q) => [q.question, answerOf(q)])) });
   };
   return (
-    <div className="ask-card perm question" data-perm={p.id}>
-      <div className="dim small">{oneClick ? "The agent asks you. Pick an answer, or write your own and send it." : "The agent asks you"}</div>
-      {questions.map((q) => (
-        <div key={q.question}>
+    <div ref={card} className="ask-card perm question" data-perm={p.id}>
+      <div className="dim small q-how">{oneClick ? "The agent asks you. Pick an answer and it is sent, or write your own and send it."
+        : questions.length > 1 ? `The agent asks you ${questions.length} things. Answer each, then send them together.` : "The agent asks you. Pick all that fit, then send."}</div>
+      {questions.map((q, i) => (
+        <div key={q.question} className={i ? "mt-3" : undefined}>
+          {questions.length > 1 ? <div className="dim small q-count">{`${i + 1} of ${questions.length}${q.multiSelect ? ": pick all that fit" : ""}`}</div> : null}
           <div className="q-text" role="heading" aria-level={4}><Markdown answered text={String(q.question ?? "")} /></div>
           <div className="row">
             {(q.options ?? []).map((o: any) => {
@@ -312,12 +318,13 @@ export function QuestionCard({ p }: { p: any }) {
               return <button key={o.label} className={`q-option${on ? " on" : ""}`} type="button" title={o.description ?? ""} data-label={o.label} aria-pressed={on} disabled={busy} onClick={() => pick(q, o.label)}>
                 {o.label}{o.description && o.description !== o.label ? <span className="q-help">{o.description}</span> : null}</button>;
             })}
-            <input type="text" className="q-own" aria-label="Your own answer" placeholder="Or answer in your own words" value={own[q.question] ?? ""} onChange={(e) => setOwn({ ...own, [q.question]: e.target.value })} />
+            <input type="text" className="q-own" aria-label="Your own answer" aria-invalid={tried && !answerOf(q) ? true : undefined} placeholder="Or answer in your own words" value={own[q.question] ?? ""} onChange={(e) => setOwn({ ...own, [q.question]: e.target.value })} />
           </div>
+          {tried && !answerOf(q) ? <p role="alert" className="q-open text-xs font-medium text-destructive">Pick an answer or write one.</p> : null}
         </div>
       ))}
       <div className="row spaced">
-        <button className="primary q-send" type="button" disabled={busy} onClick={send}>Send answer</button>
+        <button className="primary q-send" type="button" disabled={busy} onClick={send}>{questions.length > 1 ? "Send answers" : "Send answer"}</button>
         <button className="danger perm-deny" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: "The person did not answer the question." })}>Decline</button>
       </div>
     </div>

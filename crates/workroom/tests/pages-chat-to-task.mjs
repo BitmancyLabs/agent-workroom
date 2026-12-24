@@ -48,6 +48,9 @@ try {
     "with neither said, what to do and the project are asked for at once, and the keyboard is where the words go", await b.text("#task-form"));
   const box = await b.evaluate("(() => { const e = document.querySelector('#task-prompt'); return Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)); })()");
   ok(box >= 8, "the box shows enough lines to read what was asked and answered", `${box} lines`);
+  await b.type("#task-prompt", ""); await b.click("#task-start"); await b.settle();
+  ok(/the prompt is empty/.test(await b.text("#task-prompt-missing")) && /Choose the project/.test(await b.text("#task-project-missing")) && await tasks() === before,
+    "an emptied prompt is asked for too, beside the project", await b.text("#task-form"));
   await b.type("#task-prompt", `${text}blocks\nattached`);
   await b.click("#task-start"); await b.wait("#task-project-missing", 5000).catch(() => {});
   ok(await b.evaluate("document.querySelector('#task-project').dataset.value") === "" && /Choose one/.test(await b.text("#task-project"))
