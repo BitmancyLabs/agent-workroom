@@ -158,9 +158,16 @@ pub(super) fn about(
         | ("GET", ["record", "actions" | "verify"] | ["places"])
         | (
             "POST",
-            ["consent" | "settings" | "accounts" | "mcp" | "me" | "restart" | "used" | "signout"],
+            ["consent" | "settings" | "accounts" | "mcp" | "me" | "restart" | "used" | "signout"
+            | "sign-ins" | "password"],
         )
-        | ("POST", ["restart", "cancel"] | ["me", "later"] | ["model-servers", "find" | "try"])
+        | (
+            "POST",
+            ["restart", "cancel"]
+            | ["me", "later"]
+            | ["sign-ins", _]
+            | ["model-servers", "find" | "try"],
+        )
         | (_, ["accounts" | "mcp" | "program-runs", _, ..]) => Some(Computer),
         _ => None,
     }

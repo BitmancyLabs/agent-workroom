@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "12:21",
+  "kind": "new",
+  "title": "See where you are signed in",
+  "body": "Settings, Signing in shows every browser that is signed in to this page. Sign out any of them there, or everywhere else at once, and change your password without a terminal.",
+  "open": "settings",
+  "moved": []
+}

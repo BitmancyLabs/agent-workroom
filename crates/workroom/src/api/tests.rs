@@ -598,8 +598,11 @@ fn one_address_guessing_wrong_does_not_lock_out_another() {
     );
     // Many addresses together still get no more than so many guesses an hour.
     let gate = Gate::new(None);
+    // Of a setup code, which is counted with the passwords and checked in no time.
+    gate.open_setup().unwrap();
     for i in 0..TRIES_PER_HOUR_ALL {
-        gate.guessed_wrong(&format!("guesser-{i}"), t0);
+        let from = format!("guesser-{i}");
+        let _ = gate.set_up("guess", page_password(), &from, t0, || Ok(()));
     }
     assert_eq!(
         gate.sign_in(page_password(), &account, "192.0.2.7", t0 + 1)
@@ -1192,6 +1195,294 @@ fn signed_in_here(
     db.busy_timeout(Duration::from_secs(10)).unwrap();
     let cookie = format!("Cookie: {COOKIE}={token}\r\n");
     ((engine, gate), cookie, db)
+}
+
+/// What a JSON answer says.
+fn said(answer: &str) -> Value {
+    serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+/// The cookie line that a browser sends from this answer on, when it sets one.
+fn cookie_set(answer: &str) -> Option<String> {
+    let token = answer.split_once(&format!("{COOKIE}="))?.1;
+    let token = token.split_once(';')?.0;
+    Some(format!("Cookie: {COOKIE}={token}\r\n"))
+}
+
+/// The person's own sign-ins and their password, asked as the page asks: seen, one ended, all others ended, and changed.
+#[test]
+fn a_person_sees_and_ends_their_sign_ins_and_changes_the_password() {
+    let dir = testdir::TestDir::new("wr", "api-own-sign-ins");
+    let (on, mine, _db) = signed_in_here(&dir);
+    let engine = on.0.clone();
+    let own = engine.own_person.clone();
+    let sign_in = |given: &str| {
+        let head = "User-Agent: Mozilla/5.0 (X11; Linux) <mine> Firefox/140.0\r\n";
+        let body = json!({"password": given}).to_string(); // leak-gate: allow form field name, no secret
+        ask(&on, Peer::Away, "POST /api/signin", head, &body)
+    };
+    let away = |path: &str, cookie: &str, body: Value| {
+        let line = format!("POST {path}");
+        ask(&on, Peer::Away, &line, cookie, &body.to_string())
+    };
+    let phone = cookie_set(&sign_in(page_password())).unwrap();
+    let tablet = cookie_set(&sign_in(page_password())).unwrap();
+    let holds =
+        |cookie: &str| ask(&on, Peer::Away, "GET /api/state", cookie, "").contains(" 200 OK");
+    let list = |cookie: &str| said(&away("/api/sign-ins", cookie, json!({})));
+    let id_of = |cookie: &str| {
+        let all = list(cookie)["sign_ins"].as_array().unwrap().clone();
+        let this = all.iter().find(|s| s["this"] == true).unwrap();
+        this["id"].as_str().unwrap().to_string()
+    };
+    let code = |answer: &str| answer[9..12].parse::<u16>().unwrap();
+
+    // Refused without a sign-in, and to another site's page, as every request is.
+    let new = made_up();
+    let paths = [
+        ("/api/sign-ins", json!({})),
+        ("/api/sign-ins/end", json!({"id": id_of(&phone)})),
+        ("/api/sign-ins/end-others", json!({})),
+        ("/api/password", json!({"now": page_password(), "new": new})), // leak-gate: allow test password, no secret
+    ];
+    for (path, body) in &paths {
+        assert_eq!(code(&away(path, "", body.clone())), 401, "{path}");
+        let made = format!("Cookie: {COOKIE}={}\r\n", made_up());
+        assert_eq!(code(&away(path, &made, body.clone())), 401, "{path}");
+        for other in [
+            "Origin: https://evil.example\r\n",
+            "Sec-Fetch-Site: cross-site\r\n",
+        ] {
+            let head = format!("{mine}{other}");
+            assert_eq!(code(&away(path, &head, body.clone())), 403, "{path}");
+        }
+        // Only as a POST.
+        let get = ask(&on, Peer::Away, &format!("GET {path}"), &mine, "");
+        assert_eq!(code(&get), 404, "{path}: {get}");
+    }
+    assert!(holds(&mine) && holds(&phone) && holds(&tablet));
+
+    // One ended, by its name in the list; its page is told that it is signed out.
+    let all = list(&mine);
+    assert_eq!(all["password"], true);
+    assert_eq!(all["sign_ins"].as_array().unwrap().len(), 3);
+    assert_eq!(all["sign_ins"][0]["this"], true);
+    assert_eq!(all["sign_ins"][1]["device"], "Firefox on Linux");
+    let end = |id: &str| away("/api/sign-ins/end", &mine, json!({ "id": id }));
+    let phones = id_of(&phone);
+    assert_eq!(code(&end(&phones)), 200);
+    assert!(!holds(&phone) && holds(&tablet) && holds(&mine));
+    let gone = end(&phones);
+    assert!(code(&gone) == 404 && gone.contains("ended already"));
+    assert_eq!(code(&end(&id_of(&mine))), 409);
+
+    assert_eq!(
+        code(&away("/api/sign-ins/end-others", &mine, json!({}))),
+        200
+    );
+    assert!(!holds(&tablet) && holds(&mine));
+    assert_eq!(
+        code(&away("/api/sign-ins/end-others", &mine, json!({}))),
+        404
+    );
+
+    // The password: refused with a wrong one of now, with one that could not be sent at the sign-in, and with a bad body.
+    let change = |cookie: &str, now: &str, new: &str| {
+        away("/api/password", cookie, json!({"now": now, "new": new}))
+    };
+    let phone = cookie_set(&sign_in(page_password())).unwrap();
+    assert_eq!(code(&change(&mine, &made_up(), &new)), 401);
+    assert_eq!(code(&change(&mine, page_password(), &new[..14])), 400);
+    let long = new.repeat(1000);
+    let refused = change(&mine, page_password(), &long);
+    assert!(code(&refused) == 400 && refused.contains("too long"));
+    for bad in [
+        json!({}),
+        json!({"now": page_password()}),
+        json!({"person_id": own}),
+    ] {
+        assert_eq!(code(&away("/api/password", &mine, bad)), 400);
+    }
+    assert!(holds(&mine) && holds(&phone));
+    assert_eq!(who_did(&engine, "page.password_changed"), [""; 0]);
+
+    // Changed: this browser goes on with another sign-in, the old one and the phone's are over.
+    let answer = change(&mine, page_password(), &new);
+    assert!(code(&answer) == 200 && said(&answer)["signed_in"] == true);
+    assert!(answer.contains("HttpOnly; SameSite=Strict"));
+    let next = cookie_set(&answer).expect("a new cookie");
+    assert!(next != mine && holds(&next) && !holds(&mine) && !holds(&phone));
+    assert_eq!(code(&sign_in(page_password())), 401);
+    let phone = sign_in(&new);
+    assert_eq!(code(&phone), 200);
+
+    // On this computer: the same list with no browser of its own in it, and the password of now is asked too.
+    let here = |path: &str, body: Value| {
+        ask(
+            &on,
+            Peer::Me,
+            &format!("POST {path}"),
+            "",
+            &body.to_string(),
+        )
+    };
+    let all = said(&here("/api/sign-ins", json!({})))["sign_ins"].clone();
+    let all = all.as_array().unwrap();
+    assert!(all.len() == 2 && all.iter().all(|s| s["this"] == false));
+    let newer = made_up();
+    let wrong = json!({"now": page_password(), "new": newer});
+    assert_eq!(code(&here("/api/password", wrong)), 401);
+    let answer = here("/api/password", json!({"now": new, "new": newer}));
+    assert!(code(&answer) == 200 && said(&answer)["signed_in"] == false);
+    assert_eq!(cookie_set(&answer), None);
+    assert!(!holds(&next));
+
+    // The record says who, and what on, and holds nothing to sign in with: nor does any answer.
+    for (action, times) in [
+        ("page.password_changed", 2),
+        ("page.sign_in_ended", 1),
+        ("page.other_sign_ins_ended", 1),
+    ] {
+        assert_eq!(who_did(&engine, action), vec![own.clone(); times]);
+    }
+    let written = engine
+        .record_entries(None, None, usize::MAX)
+        .unwrap()
+        .to_string();
+    assert!(written.contains("Firefox on Linux"));
+    let token = |cookie: &str| cookie.trim_end().rsplit_once('=').unwrap().1.to_string();
+    let shown = all.iter().map(|s| s.to_string()).collect::<String>();
+    for cookie in [&mine, &next] {
+        let token = token(cookie);
+        let kept = ledger::hex::hex(&password::fingerprint(&token)); // leak-gate: allow password module call, no secret
+        for secret in [&token, &kept, &new, &newer, page_password()] {
+            assert!(!written.contains(secret) && !shown.contains(secret));
+        }
+    }
+}
+
+/// The password of now is one more place to guess at, with the tries of the sign-in. The right one is not looked at then.
+#[test]
+fn a_stolen_sign_in_guesses_the_password_no_more_often_than_a_stranger() {
+    let dir = testdir::TestDir::new("wr", "api-own-guess");
+    let (on, mine, _db) = signed_in_here(&dir);
+    let change = |now: &str| {
+        let body = json!({"now": now, "new": made_up()}).to_string();
+        let answer = ask(&on, Peer::Away, "POST /api/password", &mine, &body);
+        answer[9..12].to_string()
+    };
+    for _ in 0..TRIES_PER_MINUTE {
+        assert_eq!(change(&made_up()), "401");
+    }
+    assert_eq!(change(page_password()), "429");
+    let body = json!({"password": page_password()}).to_string(); // leak-gate: allow test password, no secret
+    let answer = ask(&on, Peer::Away, "POST /api/signin", "", &body);
+    assert!(answer.starts_with("HTTP/1.1 429"), "{answer}");
+}
+
+/// The page's password is Ben's, and Ada runs the computer: his sign-ins are not hers to see or end, nor his password hers
+/// to change, though she knew it.
+#[test]
+fn somebody_elses_sign_ins_are_neither_shown_nor_ended() {
+    let dir = testdir::TestDir::new("wr", "api-own-others");
+    let engine = crate::engine::tests::engine_in(&dir, "");
+    let db = rusqlite::Connection::open(crate::paths::db_file(&engine.home)).unwrap();
+    let ben = crate::people::make(&db, None, false).unwrap();
+    let settings_file = dir.join("page").join("config.toml");
+    password::choose(Some(&settings_file), page_password()).unwrap(); // leak-gate: allow password module call, no secret
+    let gate = Arc::new(Gate::new(Some(settings_file)));
+    gate.belongs_to(&ben);
+    let account = gate.account().unwrap().unwrap();
+    let token = gate
+        .sign_in(page_password(), &account, "192.0.2.1", now())
+        .unwrap();
+    let cookie = format!("Cookie: {COOKIE}={token}\r\n");
+    let on = (engine, gate.clone());
+    let bens = said(&ask(&on, Peer::Away, "POST /api/sign-ins", &cookie, "{}"));
+    let id = &bens["sign_ins"][0]["id"];
+    assert!(id.is_string(), "{bens}");
+
+    let hers = |path: &str, body: Value| {
+        // His cookie in her browser is nothing to go by: on this computer she is who runs it.
+        ask(
+            &on,
+            Peer::Me,
+            &format!("POST {path}"),
+            &cookie,
+            &body.to_string(),
+        )
+    };
+    let shown = said(&hers("/api/sign-ins", json!({})));
+    assert!(shown["sign_ins"] == json!([]) && shown["why"].is_string());
+    for (path, body) in [
+        ("/api/sign-ins/end", json!({"id": id})),
+        ("/api/sign-ins/end-others", json!({})),
+        (
+            "/api/password",
+            json!({"now": page_password(), "new": made_up()}),
+        ), // leak-gate: allow test password, no secret
+    ] {
+        let answer = hers(path, body);
+        assert!(answer.starts_with("HTTP/1.1 403"), "{path}: {answer}");
+    }
+    assert!(gate.holds(&token, &account, now()));
+}
+
+/// With no password there is nothing to sign in with, to end or to change.
+#[test]
+fn with_no_password_there_is_nothing_to_end_or_change() {
+    let dir = testdir::TestDir::new("wr", "api-own-none");
+    let engine = crate::engine::tests::engine_in(&dir, "");
+    let gate = Arc::new(Gate::new(Some(dir.join("page").join("config.toml"))));
+    gate.belongs_to(&engine.own_person);
+    let on = (engine, gate);
+    let here = |path: &str, body: Value| {
+        ask(
+            &on,
+            Peer::Me,
+            &format!("POST {path}"),
+            "",
+            &body.to_string(),
+        )
+    };
+    let shown = said(&here("/api/sign-ins", json!({})));
+    assert_eq!(shown, json!({"password": false, "sign_ins": []}));
+    let new = json!({"now": "", "new": made_up()});
+    assert!(here("/api/password", new).starts_with("HTTP/1.1 409"));
+    assert!(!dir.join("page").join("page-password").exists());
+}
+
+/// While the record cannot take the step, nothing ends and the password stays.
+#[test]
+fn what_cannot_be_written_to_the_record_ends_and_changes_nothing() {
+    let dir = testdir::TestDir::new("wr", "api-own-record");
+    let (on, mine, _db) = signed_in_here(&dir);
+    let account = on.1.account().unwrap().unwrap();
+    let other = on.1.sign_in(page_password(), &account, "192.0.2.1", now());
+    let other = other.unwrap();
+    // The record's file, for this moment, is one nobody can write to: a folder.
+    let file = on.0.home.join("record").join("ledger.ndjson");
+    let aside = file.with_extension("aside");
+    std::fs::rename(&file, &aside).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    for (path, body) in [
+        ("/api/sign-ins/end-others", json!({})),
+        (
+            "/api/password",
+            json!({"now": page_password(), "new": made_up()}),
+        ), // leak-gate: allow test password, no secret
+    ] {
+        let line = format!("POST {path}");
+        let answer = ask(&on, Peer::Away, &line, &mine, &body.to_string());
+        assert!(
+            answer.starts_with("HTTP/1.1 500") && answer.contains("nothing was changed"),
+            "{path}: {answer}"
+        );
+    }
+    assert_eq!(on.1.account().unwrap().unwrap().hash, account.hash);
+    assert!(on.1.holds(&other, &account, now()));
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(&aside, &file).unwrap();
 }
 
 /// A read that fails for a moment says nothing of the person: the request is told to try again, never that the sign-in

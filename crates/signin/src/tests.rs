@@ -400,6 +400,14 @@ fn one_sign_in_too_many_ends_the_one_not_used_for_the_longest_time() {
     assert!(s.holds(&first, &set, T0 + 1001) && s.holds(&last, &set, T0 + 1001));
 }
 
+/// A wrong guess, of a setup code: it is counted with the wrong passwords, and is checked in no time.
+fn guess_a_code(s: &SignIns, from: &str, at: i64) {
+    if !s.in_setup() {
+        s.open_setup().unwrap();
+    }
+    assert_eq!(status(s.set_up("guess", right(), from, at, || Ok(()))), 403);
+}
+
 #[test]
 fn one_address_has_so_many_tries_a_minute_and_an_hour_and_all_together_so_many() {
     let set = adas();
@@ -422,7 +430,7 @@ fn one_address_has_so_many_tries_a_minute_and_an_hour_and_all_together_so_many()
     // From everywhere together: also an address that never guessed wrong.
     let s = SignIns::new(None);
     for i in 0..TRIES_PER_HOUR_ALL {
-        s.guessed_wrong(&format!("guesser-{i}"), T0);
+        guess_a_code(&s, &format!("guesser-{i}"), T0);
     }
     assert_eq!(status(s.sign_in(right(), &set, HERE, T0 + 1)), 429);
 }
@@ -513,4 +521,418 @@ fn the_readme_and_the_crate_name_the_same_differences() {
     let here = part(include_str!("lib.rs"), "# Where it differs", "pub mod");
     assert_eq!(rules(&there), rules(&here));
     assert_eq!(rules(&here).len(), 7);
+}
+
+/// Ada's Workroom with a password, on the disk: the sign-ins, and her account.
+fn on_the_disk(name: &str) -> (TestDir, SignIns, Account) {
+    let (dir, settings) = settings(name);
+    crate::password::choose(Some(&settings), right()).unwrap();
+    let s = SignIns::new(Some(settings));
+    s.belongs_to(ADA);
+    let account = s.account().unwrap().unwrap();
+    (dir, s, account)
+}
+
+fn ada(token: &str) -> Asks<'_> {
+    Asks {
+        person: ADA,
+        token: Some(token),
+    }
+}
+
+/// Ada, at the computer that runs Workroom.
+const AT_HOME: Asks = Asks {
+    person: ADA,
+    token: None,
+};
+
+fn to<'a>(now: &'a str, new: &'a str) -> Change<'a> {
+    Change {
+        now,
+        new,
+        from: HERE,
+        device: chrome(),
+    }
+}
+
+fn ok_step(_: Step) -> Result<(), (u16, String)> {
+    Ok(())
+}
+
+fn full<T>(_: T) -> Result<(), (u16, String)> {
+    Err((500, "disk full".to_string()))
+}
+
+#[test]
+fn a_person_sees_where_they_are_signed_in_and_nothing_to_sign_in_with() {
+    let (dir, s, set) = on_the_disk("shown");
+    let at = now();
+    let phone = s.sign_in(right(), &set, HERE, at - 3 * DAY).unwrap();
+    let mine = s.sign_in(right(), &set, HERE, at - DAY).unwrap();
+    s.used(&phone, at);
+    // One from before the device was kept, one that is over, one under another password, and somebody else's.
+    let (old, under) = (made_up(), hex(&fingerprint(&set.hash)));
+    let file = dir.join("page-sessions");
+    let key = |token: &str| hex(&fingerprint(token));
+    let mut lines = std::fs::read_to_string(&file).unwrap();
+    let ends = at + DAY;
+    lines += &format!("{} {ends} {under} {}\n", key(&old), at - 2 * DAY);
+    lines += &format!("{} {} {under} {at}\n", key(&made_up()), at - 1);
+    lines += &format!("{} {ends} {} {at}\n", key(&made_up()), key("other"));
+    lines += &format!("{} {ends} {under} {at} ben {at}\n", key(&made_up()));
+    std::fs::write(&file, &lines).unwrap();
+    let s = SignIns::new(Some(dir.join("config.toml")));
+    s.belongs_to(ADA);
+
+    let shown = s.shown(ada(&mine), at).unwrap();
+    let words = |x: &Shown| x.device.map_or("none".to_string(), |d| d.to_string());
+    let seen: Vec<_> = shown.iter().map(|x| (words(x), x.made, x.this)).collect();
+    assert_eq!(
+        seen,
+        [
+            ("Chrome on Windows".to_string(), at - DAY, true),
+            ("Chrome on Windows".to_string(), at - 3 * DAY, false),
+            ("none".to_string(), at - 2 * DAY, false),
+        ]
+    );
+    assert_eq!(shown[1].used, at);
+    for x in &shown {
+        // Neither the file's word for it, nor a part of one, nor a token.
+        assert!(!lines.contains(&x.id) && !x.id.contains(&mine[..16]));
+        assert!(!s.holds(&x.id, &set, at));
+    }
+    // The same names after another start, and none is hers at home.
+    let at_home = s.shown(AT_HOME, at).unwrap();
+    assert!(at_home.len() == 3 && at_home.iter().all(|x| !x.this));
+    assert!(shown.iter().all(|x| at_home.iter().any(|y| x.id == y.id)));
+
+    // Nobody else sees them, nor does a browser that is not signed in.
+    let ben = Asks {
+        person: "ben",
+        token: None,
+    };
+    assert_eq!(status(s.shown(ben, at)), 403);
+    assert_eq!(status(s.shown(ada("made up"), at)), 401);
+    assert_eq!(status(s.shown(ada(""), at)), 401);
+}
+
+#[test]
+fn a_person_ends_one_sign_in_or_all_others_and_only_their_own() {
+    let (dir, s, set) = on_the_disk("ends");
+    let at = now();
+    let [mine, phone, tablet, lent] =
+        [0, 1, 2, 3].map(|n| s.sign_in(right(), &set, HERE, at - n).unwrap());
+    let holds = |token: &str| s.holds(token, &set, at);
+    let id_of = |token: &str| {
+        let all = s.shown(ada(token), at).unwrap();
+        all.into_iter().find(|x| x.this).unwrap().id
+    };
+    let (phones, own) = (id_of(&phone), id_of(&mine));
+    let end = |who: Asks, id: &str| {
+        s.end_one(who, id, at, |device| {
+            assert_eq!(device, Some(chrome()));
+            Ok(())
+        })
+    };
+
+    // Not written down: it goes on. Not by somebody else, by who is not signed in, or by what the file or a cookie holds.
+    assert_eq!(status(s.end_one(ada(&mine), &phones, at, full)), 500);
+    let ben = Asks {
+        person: "ben",
+        token: None,
+    };
+    assert_eq!(status(end(ben, &phones)), 403);
+    assert_eq!(status(s.end_others(ben, at, |_| Ok(()))), 403);
+    assert_eq!(status(end(ada("made up"), &phones)), 401);
+    for no in ["", "nothing", &phone, &hex(&fingerprint(&phone))] {
+        assert_eq!(status(end(ada(&mine), no)), 404);
+    }
+    assert_eq!(status(end(ada(&mine), &own)), 409, "that is Sign out");
+    assert!(holds(&phone) && holds(&mine));
+
+    assert_eq!(status(end(ada(&mine), &phones)), 200);
+    assert!(!holds(&phone) && holds(&mine) && holds(&tablet));
+    assert_eq!(status(end(ada(&mine), &phones)), 404, "it is over already");
+    let file = dir.join("page-sessions");
+    assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 3);
+
+    assert_eq!(status(s.end_others(ada(&mine), at, full)), 500);
+    assert!(holds(&tablet));
+    let others = |who: Asks, many: usize| {
+        s.end_others(who, at, |n| {
+            assert_eq!(n, many);
+            Ok(())
+        })
+    };
+    assert_eq!(status(others(ada(&mine), 2)), 200);
+    assert!(holds(&mine) && !holds(&tablet) && !holds(&lent));
+    assert_eq!(status(others(ada(&mine), 0)), 404);
+    // The one that is out ends nothing any more.
+    assert_eq!(status(others(ada(&tablet), 0)), 401);
+    assert!(holds(&mine));
+    // At the computer itself there is none to keep.
+    assert_eq!(status(others(AT_HOME, 1)), 200);
+    assert!(!holds(&mine) && s.shown(AT_HOME, at).unwrap().is_empty());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+}
+
+#[test]
+fn a_sign_in_that_ended_but_stands_in_the_file_is_said() {
+    let (dir, s, set) = on_the_disk("file-stays");
+    let at = now();
+    let mine = s.sign_in(right(), &set, HERE, at).unwrap();
+    let phone = s.sign_in(right(), &set, HERE, at).unwrap();
+    // A folder in its place cannot be written over.
+    let file = dir.join("page-sessions");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let (code, why) = s.end_others(ada(&mine), at, |_| Ok(())).unwrap_err();
+    assert!(code == 500 && why.contains("signed out, but"), "{why}");
+    assert!(!s.holds(&phone, &set, at) && s.holds(&mine, &set, at));
+}
+
+/// Of two browsers that end each other at the same moment one stays, whichever is first: never none, never both.
+#[test]
+fn two_browsers_that_end_each_other_at_once_leave_one() {
+    let (_dir, s, set) = on_the_disk("each-other");
+    let at = now();
+    for _ in 0..20 {
+        let two = [0, 1].map(|_| {
+            let right = Right {
+                person: ADA.into(),
+                under: fingerprint(&set.hash),
+            };
+            s.begin(right, chrome(), at).unwrap()
+        });
+        let start = std::sync::Barrier::new(2);
+        let done = std::thread::scope(|on| {
+            let each = two.each_ref().map(|token| {
+                let (s, start) = (&s, &start);
+                on.spawn(move || {
+                    start.wait();
+                    status(s.end_others(ada(token), at, |_| Ok(())))
+                })
+            });
+            each.map(|t| t.join().unwrap())
+        });
+        let hold = two.each_ref().map(|token| s.holds(token, &set, at));
+        assert!(done == [200, 401] || done == [401, 200], "{done:?}");
+        assert_eq!(hold, done.map(|code| code == 200));
+        s.sign_out(&two[0]);
+        s.sign_out(&two[1]);
+    }
+}
+
+#[test]
+fn a_changed_password_signs_out_everybody_but_who_changed_it() {
+    let (dir, s, set) = on_the_disk("change");
+    let at = now();
+    let mine = s.sign_in(right(), &set, HERE, at - DAY).unwrap();
+    let phone = s.sign_in(right(), &set, HERE, at).unwrap();
+    let new = made_up();
+    let steps = std::cell::RefCell::new(Vec::new());
+    let write = |step| {
+        steps.borrow_mut().push(step);
+        Ok(())
+    };
+    let next = s.change(ada(&mine), to(right(), &new), at, write).unwrap();
+    let next = next.expect("a new sign-in for this browser");
+    assert_eq!(*steps.borrow(), [Step::Changed]);
+    let changed = s.account().unwrap().unwrap();
+    assert_eq!(changed.person, ADA);
+    assert!(next != mine && s.holds(&next, &changed, at));
+    assert!(!s.holds(&mine, &changed, at) && !s.holds(&phone, &changed, at));
+    let file = std::fs::read_to_string(dir.join("page-sessions")).unwrap();
+    assert_eq!(file.lines().count(), 1, "nothing is left of the others");
+    assert_eq!(status(s.sign_in(right(), &changed, HERE, at)), 401);
+    assert_eq!(status(s.sign_in(&new, &changed, HERE, at)), 200);
+    // An older Workroom opens with it, and so does the next start.
+    assert_eq!(an_older_workroom_lets_in(&dir, &new, &next), (true, true));
+    let again = SignIns::new(Some(dir.join("config.toml")));
+    again.belongs_to(ADA);
+    assert!(again.holds(&next, &changed, at));
+
+    // At the computer itself no sign-in is made, and all end.
+    let newer = made_up();
+    let none = s.change(AT_HOME, to(&new, &newer), at, ok_step).unwrap();
+    assert!(none.is_none() && s.shown(AT_HOME, at).unwrap().is_empty());
+    assert!(!s.holds(&next, &s.account().unwrap().unwrap(), at));
+}
+
+#[test]
+fn a_change_that_is_refused_changes_nothing() {
+    let (dir, s, set) = on_the_disk("change-refused");
+    let at = now();
+    let mine = s.sign_in(right(), &set, HERE, at).unwrap();
+    let phone = s.sign_in(right(), &set, HERE, at).unwrap();
+    let new = made_up();
+    let file = dir.join("page-password");
+    let before = std::fs::read(&file).unwrap();
+    let as_it_was = || {
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert!(s.holds(&mine, &set, at) && s.holds(&phone, &set, at));
+    };
+    let never = |_| panic!("nothing to write down");
+    let ask = |who: Asks, now: &str, new: &str| status(s.change(who, to(now, new), at, never));
+    for bad in [&new[..14], "", &format!("{new}\n{new}")] {
+        assert_eq!(ask(ada(&mine), right(), bad), 400);
+    }
+    assert_eq!(ask(ada("made up"), right(), &new), 401);
+    let ben = Asks {
+        person: "ben",
+        token: None,
+    };
+    assert_eq!(ask(ben, right(), &new), 403);
+    assert_eq!(ask(ada(&mine), &made_up(), &new), 401);
+    assert_eq!(ask(AT_HOME, &made_up(), &new), 401);
+    as_it_was();
+    // The step cannot be written down.
+    let asked = to(right(), &new);
+    assert_eq!(status(s.change(ada(&mine), asked, at, full)), 500);
+    as_it_was();
+}
+
+#[test]
+fn a_new_password_that_cannot_be_saved_leaves_the_old_one() {
+    let (dir, s, set) = on_the_disk("not-saved");
+    let at = now();
+    let mine = s.sign_in(right(), &set, HERE, at).unwrap();
+    // The new file is written beside the old one first: a folder that is not empty is in its place.
+    let place = dir.join(format!(".page-password.{}.new", std::process::id()));
+    std::fs::create_dir_all(place.join("in the way")).unwrap();
+    let new = made_up();
+    let steps = std::cell::RefCell::new(Vec::new());
+    let write = |step| {
+        steps.borrow_mut().push(step);
+        Ok(())
+    };
+    let (code, why) = s
+        .change(ada(&mine), to(right(), &new), at, write)
+        .unwrap_err();
+    assert!(code == 500 && why.contains("as it was"), "{why}");
+    assert!(!why.contains(&new) && !why.contains(right()));
+    assert_eq!(*steps.borrow(), [Step::Changed, Step::NotSaved]);
+    assert_eq!(s.account().unwrap().unwrap().hash, set.hash);
+    assert!(s.holds(&mine, &set, at));
+}
+
+/// Whoever holds a sign-in guesses no more often here than at the sign-in, and the tries of both are one count.
+#[test]
+fn the_password_of_now_is_guessed_no_more_often_than_at_the_sign_in() {
+    let (_dir, s, set) = on_the_disk("change-guesses");
+    let at = now();
+    let mine = s.sign_in(right(), &set, HERE, at).unwrap();
+    let new = made_up();
+    let guess = |at: i64| s.change(ada(&mine), to(&made_up(), &new), at, ok_step);
+    for _ in 0..3 {
+        assert_eq!(status(guess(at)), 401);
+    }
+    assert_eq!(status(s.sign_in(&made_up(), &set, HERE, at)), 401);
+    assert_eq!(status(guess(at)), 401);
+    // Five: the right one is not even looked at, here or there.
+    let right_one = |at: i64| s.change(ada(&mine), to(right(), &new), at, ok_step);
+    assert_eq!(status(right_one(at + 1)), 429);
+    assert_eq!(status(s.sign_in(right(), &set, HERE, at + 1)), 429);
+    assert_eq!(status(right_one(at + 60)), 200);
+
+    // Many at once are no way around it.
+    let (_dir, s, set) = on_the_disk("change-at-once");
+    let mine = s.sign_in(right(), &set, HERE, at).unwrap();
+    let codes: Vec<u16> = std::thread::scope(|on| {
+        let all: Vec<_> = (0..12)
+            .map(|_| on.spawn(|| status(s.change(ada(&mine), to(&made_up(), &new), at, ok_step))))
+            .collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let checked = codes.iter().filter(|c| **c == 401).count();
+    assert_eq!(checked, TRIES_PER_MINUTE, "{codes:?}");
+    assert!(codes.iter().all(|c| [401, 429].contains(c)));
+}
+
+/// Two changes are both let through their check of the password of now, and only then does the first one go on.
+#[test]
+fn of_two_changes_at_once_one_wins_and_the_other_is_told() {
+    let (_dir, s, set) = on_the_disk("two-changes");
+    let at = now();
+    let tokens = [0, 1].map(|_| s.sign_in(right(), &set, HERE, at).unwrap());
+    let new = [made_up(), made_up()];
+    let written = std::sync::atomic::AtomicUsize::new(0);
+    // Held here, neither goes past its check: the test takes the turn that both wait for.
+    let turn = s.hold_changes();
+    let answers = std::thread::scope(|on| {
+        let each = [0, 1].map(|i| {
+            let (s, tokens, new, written) = (&s, &tokens, &new, &written);
+            on.spawn(move || {
+                s.change(ada(&tokens[i]), to(right(), &new[i]), at, |_| {
+                    written.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                })
+            })
+        });
+        s.until_checked(2);
+        drop(turn);
+        each.map(|t| t.join().unwrap())
+    });
+    let won = answers.iter().position(Result::is_ok).expect("one wins");
+    let (code, why) = answers[1 - won].as_ref().unwrap_err();
+    assert!(*code == 409 && why.contains("changed meanwhile"), "{why}");
+    assert_eq!(written.into_inner(), 1, "only one is written down");
+    let token = answers[won].as_ref().unwrap().as_ref().unwrap();
+    let set = s.account().unwrap().unwrap();
+    assert!(crate::password::verify(&new[won], &set.hash));
+    assert!(s.holds(token, &set, at));
+}
+
+/// The same with the terminal, which is another program: a change there goes before the page's, or after it, never between
+/// its last look and its end.
+#[test]
+fn a_change_in_the_terminal_meanwhile_is_not_written_over() {
+    let (dir, s, set) = on_the_disk("terminal");
+    let at = now();
+    let mine = s.sign_in(right(), &set, HERE, at).unwrap();
+    let settings = dir.join("config.toml");
+    let (new, theirs) = (made_up(), made_up());
+    let terminal = crate::password::alone(Some(&settings)).expect("a lock on the folder");
+    let answer = std::thread::scope(|on| {
+        let page = on.spawn(|| s.change(ada(&mine), to(right(), &new), at, ok_step));
+        s.until_checked(1);
+        crate::password::choose(Some(&settings), &theirs).unwrap();
+        drop(terminal);
+        page.join().unwrap()
+    });
+    assert_eq!(status(answer), 409);
+    let set = s.account().unwrap().unwrap();
+    assert!(crate::password::verify(&theirs, &set.hash));
+
+    // Cleared meanwhile: it stays cleared.
+    let mine = s.sign_in(&theirs, &set, HERE, at).unwrap();
+    let terminal = crate::password::alone(Some(&settings)).unwrap();
+    let answer = std::thread::scope(|on| {
+        let page = on.spawn(|| s.change(ada(&mine), to(&theirs, &new), at, ok_step));
+        s.until_checked(2);
+        std::fs::remove_file(dir.join("page-password")).unwrap();
+        drop(terminal);
+        page.join().unwrap()
+    });
+    assert_eq!(status(answer), 409);
+    assert!(s.account().unwrap().is_none());
+}
+
+/// A sign-in that is ended while its change of the password is being checked changes nothing any more.
+#[test]
+fn who_is_signed_out_meanwhile_does_not_change_the_password() {
+    let (_dir, s, set) = on_the_disk("out-meanwhile");
+    let at = now();
+    let thief = s.sign_in(right(), &set, HERE, at).unwrap();
+    let new = made_up();
+    let turn = s.hold_changes();
+    let answer = std::thread::scope(|on| {
+        let change = on.spawn(|| s.change(ada(&thief), to(right(), &new), at, ok_step));
+        s.until_checked(1);
+        s.sign_out(&thief);
+        drop(turn);
+        change.join().unwrap()
+    });
+    assert_eq!(status(answer), 401);
+    assert_eq!(s.account().unwrap().unwrap().hash, set.hash);
 }

@@ -103,6 +103,16 @@ pub const ACTIONS: &[Action] = &[
     a("page.password_chosen", "chose the page password"),
     a("page.sign_in", "signed in to the page"),
     a("page.sign_out", "signed out of the page"),
+    a("page.password_changed", "changed the page password"),
+    a(
+        "page.password_not_saved",
+        "could not save the new page password, so the old one stays",
+    ),
+    a("page.sign_in_ended", "ended a sign-in to the page: {device}"),
+    a(
+        "page.other_sign_ins_ended",
+        "ended all other sign-ins to the page: {count}",
+    ),
     // Never the name itself: it is in the person's row alone (`people.rs`).
     a("person.name", "changed what Workroom calls them"),
     a("consent.accept", "accepted Before you start"),

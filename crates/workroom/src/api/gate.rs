@@ -6,7 +6,7 @@
 use super::*;
 use crate::people::{Standing, STRANGE};
 pub(super) use signin::SESSION_SECS;
-use signin::{Account, Device, SignIns};
+use signin::{Account, Asks, Change, Device, SignIns, Step};
 #[cfg(test)]
 pub(super) use signin::{SESSION_KEEP_SECS, TRIES_PER_HOUR_ALL, TRIES_PER_MINUTE};
 
@@ -282,5 +282,121 @@ pub(super) fn setting_up(
             "text/plain; charset=utf-8",
             format!("{NO_PASSWORD_YET}\n").as_bytes(),
         ),
+    }
+}
+
+/// What a person's request about their own sign-ins is answered: the answer, and the token of the sign-in that this
+/// browser has from now on in place of its own.
+type Own = Result<(Value, Option<String>), (u16, String)>;
+
+/// A request of a person who was let in, about where they are signed in and the page password. None for any other
+/// request. `by_sign_in`: they came with a sign-in; else from this computer, where the browser has none.
+///
+/// - `POST /api/sign-ins`: where they are signed in.
+/// - `POST /api/sign-ins/end` with `{"id"}`: that one ends.
+/// - `POST /api/sign-ins/end-others`: all but this browser's end.
+/// - `POST /api/password` with `{"now", "new"}`: the password is changed, and every other sign-in ends.
+pub(super) fn own_sign_ins(
+    engine: &Engine,
+    gate: &Gate,
+    req: &Request,
+    from: &str,
+    by_sign_in: bool,
+) -> Option<Own> {
+    let person = crate::people::at_hand();
+    let who = Asks {
+        person: &person,
+        // A cookie that comes along on this computer let nobody in, and is nothing to go by.
+        token: by_sign_in.then(|| cookie_of(req).unwrap_or_default()),
+    };
+    let written = |step: Result<(), String>| {
+        step.map_err(|e| {
+            let why = "nothing was changed: it could not be written to the record";
+            (500, format!("{why}: {e}"))
+        })
+    };
+    Some(match req.path.as_str() {
+        "/api/sign-ins" => Ok((where_signed_in(engine, gate, who), None)),
+        "/api/sign-ins/end" => asked(req).and_then(|body| {
+            let id = body["id"].as_str().unwrap_or_default();
+            gate.end_one(who, id, now(), |device| {
+                let device = device.map_or("an earlier sign-in".to_string(), |d| d.to_string());
+                let detail = json!({"from": from, "device": device});
+                written(engine.rec("person", "page.sign_in_ended", "page", detail))
+            })?;
+            Ok((json!({"ok": true}), None))
+        }),
+        "/api/sign-ins/end-others" => gate
+            .end_others(who, now(), |count| {
+                let detail = json!({"from": from, "count": count});
+                written(engine.rec("person", "page.other_sign_ins_ended", "page", detail))
+            })
+            .map(|()| (json!({"ok": true}), None)),
+        "/api/password" => asked(req).and_then(|body| {
+            // A longer one could be saved here and never be sent at the sign-in, which takes no more.
+            if req.body.len() > MAX_BODY_SIGNED_OUT {
+                return Err((400, "that page password is too long".into()));
+            }
+            let (Some(old), Some(new)) = (body["now"].as_str(), body["new"].as_str()) else {
+                let how = "send {\"now\": \"...\", \"new\": \"...\"}";
+                return Err((400, how.into()));
+            };
+            let change = Change {
+                now: old,
+                new,
+                from,
+                device: device_of(req),
+            };
+            let token = gate.change(who, change, now(), |step| {
+                let detail = json!({"from": from});
+                written(match step {
+                    Step::Changed => engine.rec("person", "page.password_changed", "page", detail),
+                    Step::NotSaved => {
+                        engine.happened("person", "page.password_not_saved", "page", detail);
+                        Ok(())
+                    }
+                })
+            })?;
+            Ok((json!({"ok": true, "signed_in": by_sign_in}), token))
+        }),
+        _ => return None,
+    })
+}
+
+/// What a request's body says.
+fn asked(req: &Request) -> Result<Value, (u16, String)> {
+    body_of(req).map_err(|no| (no.status, no.text))
+}
+
+/// `password`: is one set? `why`: what keeps the list from being shown, in words for the person. `sign_ins`: where they
+/// are signed in, `device` null where it was not kept.
+fn where_signed_in(engine: &Engine, gate: &Gate, who: Asks) -> Value {
+    let shown = match account_here(engine, gate) {
+        Ok(None) => return json!({"password": false, "sign_ins": []}),
+        Ok(Some(_)) => gate.shown(who, now()).map_err(|(_, why)| why),
+        Err(why) => Err(why),
+    };
+    match shown {
+        Ok(all) => {
+            let line = |s: signin::Shown| {
+                json!({"id": s.id, "device": s.device.map(|d| d.to_string()), "made": s.made, "used": s.used,
+                    "this": s.this})
+            };
+            let all: Vec<Value> = all.into_iter().map(line).collect();
+            json!({"password": true, "sign_ins": all})
+        }
+        Err(why) => json!({"password": true, "why": why, "sign_ins": []}),
+    }
+}
+
+/// Send the answer of [`own_sign_ins`], with the cookie of a sign-in that is new.
+pub(super) fn answer_own(req: &Request, stream: &mut Conn, answer: Own) {
+    match answer {
+        Ok((said, token)) => {
+            let cookie = token.map(|t| session_cookie(req, &t)).unwrap_or_default();
+            let kind = "application/json; charset=utf-8";
+            respond_with(stream, 200, kind, said.to_string().as_bytes(), &cookie)
+        }
+        Err((status, why)) => respond_json(stream, status, &json!({"error": why})),
     }
 }

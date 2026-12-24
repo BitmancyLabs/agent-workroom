@@ -68,7 +68,7 @@ import { openSetup } from "../lib/openSetup";
 import ProjectPage from "../pages/Project";
 import { Fetched, WaitingDialog } from "@/components/app/fetched";
 import { LATER, laterPages, type Pages } from "../lib/later";
-import { forgetDrafts } from "../chat/drafts";
+import { signedIn, signOut } from "./signOut";
 import { useRooms } from "../lib/rooms";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -601,18 +601,6 @@ function TeamChats({ view, close }: { view: View; close: () => void }) {
       </SidebarMenu>
     </SidebarGroup>
   );
-}
-
-// A browser that signed in with the page password (the sign-in page marks it: the session cookie is out of the page's
-// reach, and this user's own browser on the machine never signs in) is offered Sign out. It ends the session on the
-// server (POST /api/signout); the page then loads again, which shows the sign-in page.
-const SIGNED_IN = "workroom.signed-in";
-const signedIn = () => { try { return localStorage.getItem(SIGNED_IN) === "1"; } catch { return false; } };
-async function signOut() {
-  try { await api("POST", "/api/signout"); } catch (e) { return toast((e as Error).message, true); }
-  try { localStorage.removeItem(SIGNED_IN); } catch { /* nothing kept */ }
-  forgetDrafts();
-  location.reload();
 }
 
 // The bottom-left corner: Settings, where it is easy to find, and a menu of the rest (the record, the sandbox, light

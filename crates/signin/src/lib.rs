@@ -1,6 +1,7 @@
 //! Signing in to the page: the password and how it is stored (`password.rs`), whose it is (`account.rs`), the kept
-//! sign-ins, the limit on wrong guesses and the first-time setup code (`sign_ins.rs`), and what kind of device a sign-in
-//! was made on (`device.rs`).
+//! sign-ins, the limit on wrong guesses and the first-time setup code (`sign_ins.rs`), what a person does with
+//! their own (sees them, ends them, changes the password: `sign_ins/own.rs`), and what kind of device a sign-in was made on
+//! (`device.rs`).
 //!
 //! It knows nothing of tasks, projects or the engine, nor of the web server's requests and answers. The server takes
 //! what a browser sent out of the request (the token in its cookie, the password, the address it comes from), asks
@@ -15,7 +16,12 @@
 //!   owner alone may read.
 //! - A changed or cleared password ends every sign-in at once. A sign-in also ends after a week without use, and 90
 //!   days after it was made, however much it is used.
-//! - No guess is checked past the limits, however many arrive together.
+//! - No guess is checked past the limits, however many arrive together. The password of now, asked for at a change of it,
+//!   is a guess like any other: the same limits, the same count.
+//! - The password is changed only by who knows the one of now. Of two changes at once one wins, also when the other is made in
+//!   the terminal. A new one that cannot be saved, or whose step cannot be written to the record, changes nothing.
+//! - A person sees and ends their own sign-ins alone. In what they are shown, one is named by something that signs nobody in
+//!   and is not what the file keeps.
 //! - A password or an account whose file is there but damaged or unreadable lets nobody in, and says why.
 //! - A sign-in is a person's: the account's ([`Account`]). There is one account, and no way to add another. An account
 //!   keeps the id it has. Of a person this crate knows the id alone, as plain text.
@@ -44,8 +50,8 @@ mod sign_ins;
 pub use account::Account;
 pub use device::Device;
 pub use sign_ins::{
-    address_key, Right, SignIns, SESSION_KEEP_SECS, SESSION_SECS, TRIES_PER_HOUR_ALL,
-    TRIES_PER_MINUTE,
+    address_key, Asks, Change, Right, Shown, SignIns, Step, SESSION_KEEP_SECS, SESSION_SECS,
+    TRIES_PER_HOUR_ALL, TRIES_PER_MINUTE,
 };
 
 #[cfg(test)]
