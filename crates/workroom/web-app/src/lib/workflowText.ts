@@ -80,6 +80,12 @@ export const has = (s: Step, a: { trigger: string; action: string }) => actionsO
 // The list is the one action or nothing, so a switch says all there is of it.
 export const plain = (s: Step, a: { trigger: string; action: string }) => actionsOn(s, a.trigger).every((x) => x === a.action);
 export const final = (s: Step) => s.category === "done" || s.category === "stopped";
+// The changes that keep `stop_rest_on` true after others: it names outcomes of its step, where two things run at once.
+export const wordsGone = (m: Model): Op[] => m.steps.flatMap((s) => {
+  const words = s.stop_rest_on ?? [], kept = s.beside?.length ? words.filter((w) => s.outcomes && w in s.outcomes) : [];
+  return kept.length === words.length ? [] : [{ op: "key", step: s.id, key: "stop_rest_on", value: kept.length ? kept : undefined } as Op];
+});
+
 /** An item waits in this step for the project's own check, alone or beside its agent, and goes on by what it says. */
 export const runsCheck = (s: Step): boolean => !!s.beside?.length || Object.values(s.on ?? {}).some((l) => Array.isArray(l) && l.includes("run_check"));
 /** One of the step's lists starts its agent. */

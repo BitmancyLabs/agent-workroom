@@ -455,7 +455,7 @@ function checkBlock(e: Ev, d: any, where?: Where): BlockOf<"check"> {
   // The server's why says how it ended ("it ended with 101; 1 test failed: ..."), and the tests it named.
   // Its line is the reason's first plain words; the whole reason, with what a program printed, is under Details.
   const reason = plainWhy(d.why);
-  const ended = passed ? "✓ The check passed" : failed ? "✕ The project's check failed" : unsure ? "? It is not known whether the project's check passed" : "✕ The check could not run";
+  const ended = passed ? "✓ The check passed" : failed ? "✕ The project's check failed" : unsure ? "? It is not known whether the project's check passed" : d.state === "stopped" ? "The check was stopped" : "✕ The check could not run";
   return { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed, unsure, ci: /^in the project's CI/.test(String(d.why ?? "")),
     words: `${ended}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}${d.no_sandbox ? " · no sandbox" : ""}`, why: reason.more ? String(d.why).trim() : "",
     // A check the person asked for is theirs to send; Workroom sends only its own.
@@ -660,6 +660,7 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d) => Array.isArray(d.cleared), show: showCleared },
   { is: (d) => d.put_back, show: showPutBack },
   { is: (d) => Array.isArray(d.disk_short), show: showDiskShort },
+  { is: (d) => d.ended_early, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.builds_cleared > 0, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.after_no || d.combine || d.made === "wrote", show: showStartedOrCombined },
 ];

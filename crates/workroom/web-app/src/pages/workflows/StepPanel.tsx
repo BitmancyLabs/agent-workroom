@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, CircleAlert, Flag, Plus, Trash2, X } from "lucide-react";
+import { ArrowRight, Check, CircleAlert, Flag, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -88,6 +88,11 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   const idle = idleSteps([step]).length > 0;
   // What its agent may do, and the check beside it, are asked where an agent is started.
   const works = !final(step) && startsAgent(step), reads = step.access === "read", beside = !!step.beside?.length;
+  const settles = step.stop_rest_on ?? [];
+  const settle = (word: string) => {
+    const next = settles.includes(word) ? settles.filter((w) => w !== word) : [...settles, word];
+    onKey("stop_rest_on", next.length ? next : undefined);
+  };
   const agentName = step.agent ? agents.find((a) => a.value === step.agent)?.label ?? step.agent : "";
   const own = readsItsOwn(steps, step).map((s) => `“${s.name || s.id}”`).join(" and ");
   const facts: [string, ReactNode][] = [];
@@ -180,8 +185,24 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
                 <Switch id="wf-beside" checked={beside} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("beside", c ? ["run_check"] : undefined)} />
               </div>
               <p className="text-xs text-muted-foreground">{beside
-                ? "The item goes on once both have ended. If the check failed, it goes where the outcome “failed” leads; if it passed, where the agent's outcome leads."
+                ? `The item goes on once both have ended${settles.length ? ", or at a word picked below" : ""}. If the check failed, it goes where the outcome “failed” leads; if it passed, where the agent's outcome leads.`
                 : "Off: only its agent works here."}</p>
+            </div>
+          )}
+          {beside && outcomes.length > 0 && (
+            <div className="grid gap-1.5" role="group" aria-labelledby="wf-settles-label" data-part="step-settles">
+              <span id="wf-settles-label" className="text-sm font-medium">Stop the other one after</span>
+              <div className="flex flex-wrap gap-1.5">
+                {outcomes.map(([word]) => (
+                  <Button key={word} size="sm" variant={settles.includes(word) ? "default" : "outline"} className="wb-press h-8 rounded-full font-mono text-xs"
+                    aria-pressed={settles.includes(word)} data-settles={word} disabled={readOnly} onClick={() => settle(word)}>
+                    {settles.includes(word) && <Check />}{word}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">{settles.length
+                ? "As soon as the check or the agent says one of these, the item goes on. The other one is stopped, and what it would have said is not known."
+                : "None picked: both always run to their end. Pick a word that decides alone, such as “failed”, to save the rest of the time and its cost."}</p>
             </div>
           )}
         </section>

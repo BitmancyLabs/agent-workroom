@@ -10,6 +10,10 @@
 //! - **Which answer counts is fixed, and written in the docs.** A check that failed goes before the agent's word, and so
 //!   does one that could not run: neither is hidden by an agent that approved. Where it passed, the agent's word leads.
 //!   Whoever works on the item next is told both.
+//! - **A word can settle it before that, where the step says which** (`stop_rest_on`). Whichever of the two says one of
+//!   these words, the other is stopped and not waited for: a check that failed ends the agent's turn (or keeps it from
+//!   starting), and an agent that wants changes ends the check. What was stopped says nothing of the work, and whoever
+//!   works on the item next is told so.
 //! - **Each side ends alone.** A Stop of the agent's turn leaves the check running, and [`Engine::stop_check`] ends the
 //!   check and leaves the agent at work.
 
@@ -43,6 +47,25 @@ pub(super) fn not_the_agents(step: &Value, word: &str) -> Option<String> {
     })
 }
 
+/// Does this word, from the check or from the agent, settle at once where the item goes from the step?
+fn settles(step: &Value, word: &str) -> bool {
+    step["stop_rest_on"]
+        .as_array()
+        .is_some_and(|words| words.iter().any(|w| w == word))
+}
+
+/// How the outcome of a turn begins that the check beside it ended (`ended_early.rs`).
+pub(in crate::engine) const ENDED_EARLY: &str = "ended early: ";
+
+/// What the check beside the agent says, as words that follow "the project's check".
+pub(in crate::engine) fn check_says_it(word: &str) -> &'static str {
+    if word == COMMAND_FAILED {
+        "had failed already"
+    } else {
+        "could not run"
+    }
+}
+
 /// What the agent is told of the check beside it.
 pub(super) const TOLD: &str = "The project's check looks at this same commit beside you. What it says goes to whoever takes the item next, together with what you say: do not wait for it, and do not judge what only the check can show.";
 
@@ -55,7 +78,8 @@ impl Engine {
         }
         let last = self.last_ended_check(at.task_id, "state != 'running'");
         // As for a step that only waits for the check (`act_run_check`).
-        json!({"from": if chain.cause.by == "again" { last } else { 0 }, "after": last})
+        json!({"from": if chain.cause.by == "again" { last } else { 0 }, "after": last, "moves": chain.moves,
+            "stop_rest_on": at.step["stop_rest_on"]})
     }
 
     /// The step's agent begins, or stands in line to: start the check beside it, unless one has looked at this commit
@@ -91,6 +115,123 @@ impl Engine {
             beside["after"] = json!(beside["after"].as_i64().unwrap_or(0).max(last));
             beside["started"] = Value::Null;
         });
+    }
+
+    /// The word by which the check beside the item's agent settles where the item goes, while that agent is at work.
+    pub(in crate::engine) fn settled_by_check(&self, task_id: i64) -> Option<&'static str> {
+        let task = self.row("tasks", task_id).ok()?;
+        let running = Flow::of(&task).0["running"].clone();
+        let beside = &running["beside"];
+        if running["action"] != "start_agent"
+            || running["step"] != task["step"]
+            || beside["stop_rest_on"].is_null()
+            || TaskState::is_closed(&task)
+            || !Self::on_own_workflow(&task)
+            || self.task_held(task_id).is_some()
+        {
+            return None;
+        }
+        match self.check_says(&task, beside) {
+            Look::Said(word, _, _) if settles(beside, word) => Some(word),
+            _ => None,
+        }
+    }
+
+    /// The step's agent says no word (`ran`: what was kept of its turn), as the check settled where the item goes: the
+    /// item follows the check once the caller lets it go.
+    pub(super) fn beside_cut(&self, task_id: i64, ran: &Value) {
+        let beside = &ran["beside"];
+        self.flow_put(task_id, |f| {
+            f["waiting"] = json!("");
+            f["why"] = json!("");
+            f["running"] = json!({"action": "run_check", "step": ran["step"], "trigger": "turn_end", "since": now(),
+                "from": beside["from"], "after": beside["after"], "started": beside["started"],
+                "moves": beside["moves"], "cut": true});
+        });
+        self.flow_state(task_id);
+    }
+
+    /// The same for an agent that waited in line and leaves it.
+    pub(in crate::engine) fn beside_never_began(&self, task_id: i64) {
+        if let Ok(task) = self.row("tasks", task_id) {
+            self.beside_cut(task_id, &Flow::of(&task).0["running"]);
+        }
+    }
+
+    /// Whether a check that has looked at this commit before the step's agent begins settles where the item goes: the
+    /// agent is not started then, and the end of this list of actions follows the check. Where a person wrote to the
+    /// item, the agent is to read that.
+    pub(super) fn beside_needs_no_agent(&self, at: &At, chain: &Chain, task: &Value) -> bool {
+        if at.step["stop_rest_on"].is_null()
+            || chain.comment.is_some()
+            || !matches!(self.running_session(at.task_id), Ok(None))
+        {
+            return false;
+        }
+        let beside = self.beside_begins(at, chain);
+        let word = match self.check_says(task, &beside) {
+            Look::Said(word, check, _) if check.is_object() && settles(&at.step, word) => word,
+            _ => return false,
+        };
+        self.beside_cut(at.task_id, &json!({"step": at.step_id(), "beside": beside}));
+        self.flow_log(
+            at,
+            chain,
+            "start_agent",
+            "not needed",
+            &format!(
+                "the project's check of this commit {}, so its agent is not started",
+                check_says_it(word)
+            ),
+            json!({"word": word}),
+        );
+        true
+    }
+
+    /// Whether the word the step's agent reported settles where the item goes though the check beside it has not ended:
+    /// that check is then stopped, and the next agent told that it says nothing. Where the check has ended, the two are
+    /// put together as ever.
+    pub(super) fn beside_word_settles(&self, at: &At, chain: &mut Chain, word: &str) -> bool {
+        if !settles(&at.step, word) {
+            return false;
+        }
+        let Ok(task) = self.row("tasks", at.task_id) else {
+            return false;
+        };
+        if matches!(self.check_says(&task, &chain.beside), Look::Said(..)) {
+            return false;
+        }
+        self.check_not_needed(&task, word);
+        chain.command = Some(format!(
+            "The project's check had not ended when the agent of the step {:?} reported `{word}`, and was not waited for: what it says of this commit is not known.",
+            at.step_name()
+        ));
+        chain.told_check = true;
+        true
+    }
+
+    /// Stop the check that runs on the item, and drop one that waits behind it. One the person asked for goes on, and so
+    /// does one in the project's CI.
+    fn check_not_needed(&self, task: &Value, word: &str) {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        if let Some(next) = lock(&self.checking).get_mut(&task_id) {
+            next.take_if(|next| next.actor != "person");
+        }
+        let last = self.last_check(task_id);
+        if last["state"] != "running" || last["by"] == "person" || !self.check_can_be_stopped(task)
+        {
+            return;
+        }
+        let Some(stop) = lock(&self.check_stops).get(&task_id).cloned() else {
+            return;
+        };
+        self.happened(
+            "workroom",
+            "check.stop",
+            &subject(task_id),
+            json!({"check": last["id"], "word": word}),
+        );
+        stop.not_needed();
     }
 
     /// The step's agent has said its word: the item waits for the check with it. Where the check has ended already, the
@@ -141,7 +282,7 @@ impl Engine {
         }
         self.rec("person", "check.stop", &subject(task_id), json!({}))
             .map_err(|e| no(500, e))?;
-        stop.store(true, Ordering::SeqCst);
+        stop.by_a_person();
         Ok(json!({"ok": true}))
     }
 }
@@ -159,6 +300,9 @@ mod tests {
         step["beside"] = json!(["run_check"]);
         assert_eq!(agents_words(&step), ["approve", "changes"]);
         assert_eq!(not_the_agents(&step, "approve"), None);
+        assert!(!settles(&step, "failed"));
+        step["stop_rest_on"] = json!(["failed"]);
+        assert!(settles(&step, "failed") && !settles(&step, "changes"));
         assert!(not_the_agents(&step, "failed")
             .is_some_and(|why| why.contains("(it has approve, changes)")));
     }

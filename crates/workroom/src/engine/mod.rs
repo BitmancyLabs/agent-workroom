@@ -84,6 +84,7 @@ mod composer;
 mod copilot_login;
 pub mod cuts;
 mod disk_room;
+mod ended_early;
 mod examples;
 mod find_said;
 mod finish_combine;
@@ -755,6 +756,9 @@ pub struct Live {
     open: Option<no_sandbox::Open>,
     /// Why Workroom ended the turn that runs, when it did for a reason of its own; cleared as the next one starts.
     ended_for: Mutex<Option<String>>,
+    /// The outcome of the turn that runs, where Workroom ended it early as its step had no need of it any more
+    /// (`ended_early.rs`); cleared by a person's stop, and as the next one starts.
+    ended_early: Mutex<Option<String>>,
     egress: Option<Proxy>,
     /// The agent program it was made for, for what is said when that is only a launcher (`launchers.rs`).
     started: launchers::Started,
@@ -1042,7 +1046,7 @@ pub struct Engine {
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
     /// The checks a person can end now, by their task: set, the check ends (`Engine::stop_check`).
-    check_stops: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    check_stops: Mutex<HashMap<i64, check::Stop>>,
     /// The trials that are made of quick checks from a person's sentences: the task, and whether how it goes on hangs on
     /// it (`own_words.rs`).
     own_words_trials: Mutex<Vec<(i64, bool)>>,

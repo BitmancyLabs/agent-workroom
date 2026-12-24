@@ -412,6 +412,11 @@ impl Engine {
             "check",
             &json!({"step": at.step_id(), "result": word, "why": why, "output": check["output"], "ts": now()}),
         );
+        // Its agent did not get to say a word (`beside.rs`).
+        let cut = waits["cut"] == json!(true);
+        if cut && word == COMMAND_OK {
+            return self.flow_flag(&at, &chain, "the work changed after the project's check had ended this step's agent: the check passes now, and the agent has not read it. Run the step again to go on");
+        }
         // What the step's agent said, where the check ran beside it: followed where the check passed (`beside.rs`).
         let agent = waits["said"]["word"].as_str();
         if let Some(why) = agent.and_then(|_| {
@@ -447,6 +452,12 @@ impl Engine {
                         &format!("{leads} leads to {}", at.name_of(&to)),
                         json!({"word": leads, "from": if leads == agent { "message" } else { "check" }, "to": to, "about": check["head"]}),
                     );
+                }
+                if cut {
+                    told.push_str(&format!(
+                        "\n\nThe agent of the step {:?} did not read this commit to its end: the check had settled first where the item goes.",
+                        at.step_name()
+                    ));
                 }
                 chain.command = Some(told);
                 chain.told_check = true;
@@ -487,7 +498,7 @@ impl Engine {
         } else if state == "running" || lock(&self.checking).contains_key(&task_id) {
             "The project's check of this item is running now, so its result is not known yet."
                 .to_string()
-        } else if check.is_null() {
+        } else if check.is_null() || (current && state == check::NOT_NEEDED) {
             "The project's check has not run on this item.".to_string()
         } else if current {
             told_of(&check)
@@ -496,6 +507,7 @@ impl Engine {
                 "passed" => "passed",
                 "failed" => "failed",
                 "unsure" => "ended without an error, not known to have passed",
+                check::NOT_NEEDED => "was stopped before its end",
                 _ => "could not run",
             };
             format!("The project's check has not run on the item's work as it is now. It last ran on an earlier commit, where it {how}.")

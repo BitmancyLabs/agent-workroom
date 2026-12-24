@@ -329,6 +329,15 @@ try {
     assert.deepEqual(own(step("build", "ann", "facts"), step("facts", "ann", "read", { access: "read" }), read("ann")), ["build"], "the same agent's reading in between");
     assert.deepEqual(own(step("build", "ann", "facts"), step("facts", "bob", "read", { access: "read" }), read("ann")), [], "another agent in between");
   });
+  check("a word that stops the rest goes with its outcome, and all of them with the check beside the agent", () => {
+    const model = (more) => ({ name: "", about: "", start: "read", steps: [{ id: "read", name: "Read", category: "active", outcomes: { failed: "a", changes: "a" }, beside: ["run_check"], ...more }] });
+    const value = (more) => wf.wordsGone(model(more)).map((o) => o.value);
+    assert.deepEqual(value({}), []);
+    assert.deepEqual(value({ stop_rest_on: ["failed", "changes"] }), []);
+    assert.deepEqual(value({ stop_rest_on: ["failed", "gone"] }), [["failed"]]);
+    assert.deepEqual(value({ stop_rest_on: ["gone"] }), [undefined]);
+    assert.deepEqual(value({ stop_rest_on: ["failed"], beside: undefined }), [undefined]);
+  });
   // Changes made to a workflow's steps, one after another: the lines of the steps, and what the changes leave of them.
   const edited = (steps, ...changes) => changes.reduce((t, o) => wf.edit(t, o), `start: a\nsteps:\n${steps.join("\n")}\n`).split("\n").slice(2, -1);
   const refused = (steps, o, words) => assert.throws(() => edited(steps, o), (e) => e instanceof wf.FlowForm && e.message === words);

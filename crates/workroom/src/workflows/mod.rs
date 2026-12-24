@@ -75,7 +75,7 @@ pub const SCHEDULE_KEYS: [&str; 9] = [
 pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
 pub const MAX_SCHEDULES: usize = 20;
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 19] = [
+pub const STEP_KEYS: [&str; 20] = [
     "id",
     "name",
     "about",
@@ -85,6 +85,7 @@ pub const STEP_KEYS: [&str; 19] = [
     "access",
     "show",
     "beside",
+    "stop_rest_on",
     "independent_of",
     "max_items",
     "max_visits",
@@ -293,6 +294,9 @@ pub struct Step {
     /// Words of `BESIDE`: what goes on at the same time as the step's agent, which only reads. The item goes on once
     /// both have ended (`engine/actions/beside.rs`). Empty: nothing.
     pub beside: Vec<String>,
+    /// Outcomes of the step that settle it at once: whichever of the two that run at the same time (`beside`) says one,
+    /// the other is stopped and not waited for. Empty: the item goes on once both have ended.
+    pub stop_rest_on: Vec<String>,
     /// Steps whose agent may not take a turn here: an agent that is started in this step must be another named
     /// agent than the one whose turn last ended in each of them, on another model where both models are known
     /// (`engine/actions/agents.rs`, `put_step_agent`). Empty: any agent may.
@@ -466,6 +470,9 @@ impl Workflow {
                         .collect();
                 if !s.beside.is_empty() {
                     v["beside"] = json!(s.beside);
+                }
+                if !s.stop_rest_on.is_empty() {
+                    v["stop_rest_on"] = json!(s.stop_rest_on);
                 }
                 if !s.independent_of.is_empty() {
                     v["independent_of"] = json!(s.independent_of);

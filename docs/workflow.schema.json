@@ -78,6 +78,10 @@
           "type": "array", "maxItems": 1, "uniqueItems": true, "items": { "enum": ["run_check"] },
           "description": "What goes on at the same time as the step's agent, on the same commit: the project's own check. Only with access: read, a start_agent, and use_outcome under turn_end. The item goes on once both have ended: by failed or not-run where the check did not pass, else by the agent's word."
         },
+        "stop_rest_on": {
+          "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/word" },
+          "description": "Outcomes of this step that settle at once where the item goes: when the project's check beside the agent or the agent itself says one of them, the other is stopped and not waited for. Only with beside. When not said, the item goes on once both have ended."
+        },
         "independent_of": {
           "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/word" },
           "description": "Steps of this workflow whose agent may not take a turn here: the agent started in this step must be another named agent than the one whose turn last ended in each, on another model where both models are known. Not the step itself."

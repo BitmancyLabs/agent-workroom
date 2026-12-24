@@ -1355,6 +1355,7 @@ impl Engine {
             fence: Mutex::new(fence),
             open,
             ended_for: Mutex::new(None),
+            ended_early: Mutex::new(None),
             egress,
             started: super::launchers::Started::of(&agent),
             turn: Mutex::new(None),

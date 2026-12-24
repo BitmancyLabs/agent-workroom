@@ -24,7 +24,7 @@ function settingValue(key: string, value: any) {
 const folderName = (dir: unknown) => String(dir ?? "").split("/").filter(Boolean).pop() ?? "a project";
 
 // How a check ended; any other end is one that could not run.
-const CHECK_ENDS: Record<string, string> = { passed: "passed", failed: "failed", unsure: "not known whether it passed" };
+const CHECK_ENDS: Record<string, string> = { passed: "passed", failed: "failed", unsure: "not known whether it passed", stopped: "stopped" };
 
 // The page's own sentences, for actions whose words depend on their detail more than the server's list can say
 // (whether a check passed, how a request was answered). Every other action is said with the server's words.
