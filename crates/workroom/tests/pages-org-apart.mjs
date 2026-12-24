@@ -285,6 +285,13 @@ try {
   await b.click("#task-kind button"); await b.wait(MENU_ITEM, 5000); await b.click(`${MENU_ITEM}:nth-of-type(2)`); await b.click("#task-create");
   await waitFor(async () => await chats() === before + 1, "the chat that was chosen for", 15000);
   ok(await b.evaluate("document.querySelector('#task-dialog')?.hidden !== false"), "and the first of the list runs once it is picked");
+  // The same for a task on a project here, which has no choice of its own (the form keeps what was picked last: read anew).
+  await b.reload(); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 10000); await b.type("#task-prompt", "say from the task form");
+  ok((await b.evaluate("document.querySelector('#task-kind')?.dataset.value")) === "" && /Choose who runs it/.test(await b.text("#task-kind")), "a new task there says that nobody is chosen", await b.text("#task-kind"));
+  await b.click("#task-kind button"); await b.wait(MENU_ITEM, 5000); await b.click(`${MENU_ITEM}:nth-of-type(2)`);
+  const tasksNow = async () => (await get("/api/state?org=default")).tasks.length, had = await tasksNow();
+  await b.click("#task-create"); await waitFor(async () => await tasksNow() === had + 1, "the task that was chosen for", 15000);
+  ok(true, "and is made once the first of the list is picked");
   // The one account a chat runs as becomes the other's: its page says so, with another to pick.
   const lent = `${w.base}/lent-agent.py`;
   fs.copyFileSync(path.join(import.meta.dirname, "fake_acp.py"), lent); fs.chmodSync(lent, 0o755);
