@@ -80,6 +80,7 @@ impl Engine {
     /// (`engine/kept.rs`); or `start_tracking`: then it is made a repository first (`git init` and a first commit of
     /// its files). Either is written to the record before the project is. `org` puts it in that organization, asked
     /// before anything is made; without it the project is where the settings file has its folder, or in the built-in one.
+    /// `workspace` puts it in that workspace of its organization, asked before too.
     pub fn add_project(self: &Arc<Self>, body: &Value) -> R<Value> {
         let real = project_folder(body)?;
         let dir = real.to_string_lossy();
@@ -89,6 +90,12 @@ impl Engine {
             .filter(|o| !o.is_empty() && self.agents().org_of(&dir) != *o);
         if let Some(org) = org {
             self.may_be_in(&dir, org)?;
+        }
+        // Said, with none in it or with one, it is where the project stands; left out, the settings file's word stays.
+        let workspace = body["workspace"].as_str().map(str::trim);
+        if let Some(workspace) = workspace.filter(|w| !w.is_empty()) {
+            let org = org.map_or_else(|| self.agents().org_of(&dir).to_string(), str::to_string);
+            super::workspaces::usable_in(&org, workspace)?;
         }
         // Before git is started in it: a first commit would take an account's sign-in with the rest.
         self.login_in(&real)
@@ -171,6 +178,16 @@ impl Engine {
                 ),
                 ..r
             })?;
+        }
+        if let Some(workspace) = workspace {
+            self.set_project_workspace(id, workspace)
+                .map_err(|r| Refusal {
+                    text: format!(
+                    "{name} is added as a project. Which workspace it is in could not be saved: {}",
+                    r.text
+                ),
+                    ..r
+                })?;
         }
         self.row("projects", id)
     }

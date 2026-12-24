@@ -5,6 +5,7 @@ import { ConsentNote } from "@/components/app/consent";
 import { WaitingDialog } from "@/components/app/fetched";
 import { api } from "../../lib/api";
 import { useAppState } from "../../lib/appState";
+import { useHere } from "../../lib/here";
 import { byId, hide } from "../../lib/overlay";
 import { CHOICE_WORDS, RULE_WORDS } from "../../lib/settingWords";
 import { valueWords, type LevelRow } from "../../lib/levels";
@@ -28,6 +29,7 @@ import { ProjectIntake } from "./ProjectIntake";
 import { ProjectOwnWords } from "./ProjectOwnWords";
 import { ownWordsOf } from "../../lib/ownWords";
 import { ProjectPackages } from "./ProjectPackages";
+import { ProjectWorkspace } from "./ProjectWorkspace";
 import { ProjectSameFiles } from "./ProjectSameFiles";
 
 // ------------------------------------------------------------------ a project's own settings
@@ -40,6 +42,7 @@ export function ProjectSettingsDialog() {
   const [v, setV] = useState<any>(projectQueued);
   const [typed, setTyped] = useState("");
   const { marks, save } = useSaver();
+  const here = useHere();
   // Python packages is a part only where the project lists some: the search counts it only then.
   const pk = useQuery({ queryKey: ["project-packages", v?.project], queryFn: () => api("GET", `/api/projects/${v.project}/packages`), enabled: !!v });
   useEffect(() => {
@@ -55,6 +58,7 @@ export function ProjectSettingsDialog() {
   const look = wordsOf(typed), finding = look.length > 0;
   const partFound = (id: string, ...more: string[]) => finds(look, ...(PROJECT_PARTS.find(([k]) => k === id)?.slice(1) ?? []), ...more);
   const parts: Record<string, boolean> = {
+    workspace: !!here?.workspaces.length && partFound("workspace", ...here.workspaces.map((w) => w.name ?? "")),
     instructions: !!project && partFound("instructions"), "new-tasks": !!project && partFound("new-tasks"), coordinator: !!project && partFound("coordinator"),
     setup: !!project && partFound("setup"), packages: !!project && !!pk.data?.lists?.length && partFound("packages"), check: !!project && partFound("check"),
     shares: partFound("shares"), after: !!project && partFound("after"), combine: !!project && partFound("combine"), intake: partFound("intake", "Schedules timers items hooks intake"),
@@ -83,6 +87,7 @@ export function ProjectSettingsDialog() {
             at?.scrollIntoView({ block: "center" }); at?.querySelector<HTMLElement>("button, input")?.focus();
           }
         }} /></div>
+        {here?.workspaces.length ? <div hidden={!parts.workspace}><ProjectWorkspace v={v} here={here} onSaved={(nv) => { setV(nv); afterSave(); }} /></div> : null}
         {project ? <div hidden={!parts.instructions}><ProjectInstructions key={project.id} p={project} /></div> : null}
         {project ? <div hidden={!parts["new-tasks"]}><ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /></div> : null}
         {project ? <div hidden={!parts.coordinator}><ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /></div> : null}

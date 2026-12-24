@@ -73,6 +73,7 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "project.check_carry": (d) => (d.carry ? `let the check carry in ${String(d.carry).split(",").join(", ")}` : "let the check carry nothing in"),
   "project.clone": (d) => `cloned ${d.url ?? "a repository"}`, "project.new_folder": (d) => `made a new folder ${folderName(d.path ?? d.folder)}`,
   "project.org": (d) => `put ${folderName(d.project)} in the organization ${d.org ?? ""}`,
+  "project.workspace": (d) => (d.workspace ? `put ${folderName(d.project)} in the workspace ${d.name ?? d.workspace}` : `took ${folderName(d.project)} out of its workspace`),
   "project.workflow": (d) => (d.workflow ? `set the workflow of new tasks in ${folderName(d.project)} to ${d.workflow}` : `set new tasks in ${folderName(d.project)} back to their organization's workflow`),
   "work.takeback": (d) => `brought back ${d.written ?? 0} file${d.written === 1 ? "" : "s"}${d.removed ? `, ${d.removed} removed` : ""}`,
   "work.left_out": (d) => `left out of the commit as build output: ${(d.build_output ?? []).join(", ")}`,

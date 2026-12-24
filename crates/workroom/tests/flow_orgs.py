@@ -246,6 +246,112 @@ def orgs(base, others):
         cfg.write_text(before)
         until(lambda: own()["org"] == "newsroom", "the project back in its organization", 10, 0.1)
 
+        # Workspaces made, changed and removed over the API, and a project put in one.
+        at, mark = "/api/orgs/newsroom/workspaces", len(h.entries())
+        setting = lambda value, project=pb: h.call("POST", f"/api/projects/{project}/settings", {"key": "workspace", "value": value})
+        made = h.ok("POST", at, {"name": "Marketing", "about": "Campaigns"})
+        file = folder / "workspaces" / "marketing" / "workspace.md"
+        check(made["workspace"] == {"id": "marketing", "name": "Marketing", "about": "Campaigns"}
+              and file.read_text() == "---\nschema_version: 1\nname: Marketing\nabout: Campaigns\n---\n", "a new workspace is a folder with a workspace.md, named after its name", str(made))
+        for path, body, status, why in ((at, {"name": "Marketing"}, 409, "already"), (at, {"id": "../x", "name": "x"}, 400, "folder name"), (at, {"name": ""}, 400, "name"),
+                                        (at, {"name": "a\nb"}, 400, "one line"), (f"{at}/nobody", {"name": "x"}, 404, "no workspace"), (f"{at}/nobody/remove", {}, 404, "no workspace"),
+                                        (f"{at}/..%2F..%2Fagents/remove", {}, 404, "no workspace"), (f"{at}/labs", {"name": "x"}, 409, "cannot be used"),
+                                        ("/api/orgs/nobody/workspaces", {"name": "x"}, 404, "no organization")):
+            got, said = h.call("POST", path, body)
+            check(got == status and why in said.get("error", ""), f"refused: {path} {body}", f"{got} {said}")
+        ids = [h.ok("POST", at, {"name": letters})["workspace"]["id"] for letters in ("茶", "紅茶")]
+        check(ids == ["workspace", "workspace-2"], "a name in other letters gets a free id, so a second one is not refused for it", str(ids))
+        for id in ("workspace", "workspace-2"): h.ok("POST", f"{at}/{id}/remove")
+        yes = h.ok("GET", "/api/consent")["hash"]
+        status, said = setting("marketing")
+        check(status == 200 and said["workspace"] == "marketing" and "Marketing" in said["said"] and own().get("workspace") == "marketing" and own()["own_settings"] == []
+              and h.ok("GET", "/api/consent")["hash"] == yes, "a project is put in it, and nothing is asked again", str(said)[:300])
+        h.ok("POST", "/api/orgs/default/workspaces", {"name": "Tea"})
+        answers = [setting("nobody"), setting("labs"), setting("tea")]
+        check([s for s, _ in answers] == [400, 400, 400] and answers[2][1] == {"error": 'there is no workspace "tea"'} and own().get("workspace") == "marketing",
+              "but not in one that is not there, that cannot be used, or that is another organization's, which is not told apart from none", str(answers))
+        status, said = h.call("POST", f"{at}/marketing/remove")
+        check(status == 409 and "repo-org-b" in said["error"] and file.exists(), "one with a project in it is not removed, and the refusal says which", str(said))
+        status, said = h.call("POST", f"{at}/marketing", {"name": "Stolen"}, {"workroom-org": "default"})
+        check(status == 404 and "arketing" not in said["error"] and "name: Marketing" in file.read_text(), "with another organization open it is not there", str(said))
+        h.ok("POST", f"{at}/marketing", {"name": "Marketing and shop"})
+        check(file.read_text() == "---\nschema_version: 1\nname: Marketing and shop\nabout: Campaigns\n---\n" and own().get("workspace") == "marketing",
+              "it is renamed in its file, keeps what is left out and keeps its projects", file.read_text())
+        # Over to another organization and back: the word goes in the same save, and does not come back by itself.
+        moves = len(h.entries("project.workspace"))
+        h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "default"})
+        away = "workspace" not in own() and "workspace =" not in cfg.read_text() and len(h.entries("project.workspace")) == moves
+        h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "newsroom"})
+        check(away and "workspace" not in own() and h.ok("GET", f"/api/projects/{pb}/settings")["workspace"] is None, "a project that moved to another organization and back is in none", str(own())[:300])
+        # Added into one: asked before the folder is anything.
+        more = new_repo(base / "repo-org-w")
+        before_n = len(h.ok("GET", "/api/state")["projects"])
+        status, said = h.call("POST", "/api/projects", {"path": str(more), "org": "newsroom", "workspace": "tea"})
+        check(status == 400 and len(h.ok("GET", "/api/state")["projects"]) == before_n, "a folder is not added into a workspace that its organization does not have", str(said))
+        pw = h.ok("POST", "/api/projects", {"path": str(more), "org": "newsroom", "workspace": "marketing"})["id"]
+        check(next(p for p in h.ok("GET", "/api/state")["projects"] if p["id"] == pw).get("workspace") == "marketing", "one that is added into its workspace is in it from the start")
+        # The command line does it for a project, with the same refusals.
+        run = lambda *a: subprocess.run([WORKROOM, "config", "project", str(more.resolve()), *a], env=h.env, capture_output=True, text=True)
+        wrong, none, gone, right, got = run("set", "workspace", "tea"), run("unset", "workspace"), run("get", "workspace"), run("set", "workspace", "marketing"), run("get", "workspace")
+        check(wrong.returncode == 1 and 'no workspace "tea"' in wrong.stderr and none.returncode == 0 and gone.returncode == 1 and right.returncode == 0 and got.stdout.strip() == "marketing",
+              "workroom config project DIR set, get and unset workspace", wrong.stderr + none.stdout + right.stdout + right.stderr + got.stdout)
+        until(lambda: next(p for p in h.ok("GET", "/api/state")["projects"] if p["id"] == pw).get("workspace") == "marketing", "the running Workroom to follow", 10, 0.1)
+        h.ok("POST", f"/api/projects/{pw}/settings", {"key": "workspace", "value": ""})
+        (file.parent / "plan.txt").write_text("mine\n")
+        gone = h.ok("POST", f"{at}/marketing/remove")
+        check(gone["left"] is True and not file.exists() and (file.parent / "plan.txt").exists(), "an empty one goes, and what else the person keeps in its folder stays", str(gone))
+        check(h.ok("POST", f"{at}/labs/remove")["left"] is False and not (folder / "workspaces" / "labs").exists(), "one whose file is wrong can be removed")
+        new = [e for e in h.entries()[mark:] if e["action"].startswith("workspace.") or e["action"] == "project.workspace"]
+        mine = [(e["action"], e["subject"]) for e in new if e["detail"]["org"] == "newsroom" and "marketing" in json.dumps(e["detail"])]
+        check(mine == [("workspace.add", "workspace/newsroom/marketing"), ("project.workspace", f"project/{pb}"), ("workspace.change", "workspace/newsroom/marketing"),
+                       ("project.workspace", f"project/{pw}"), ("project.workspace", f"project/{pw}"), ("workspace.remove", "workspace/newsroom/marketing")]
+              and all(e["actor"] == "person" for e in new) and "Marketing and shop" in new[-2]["detail"]["text"],
+              "each change is in the record, by the person, with the organization, and a removal keeps what the file said", str(mine))
+        seen = lambda org: [e["action"] for e in h.ok("GET", f"/api/record?limit=2000&org={org}")["entries"] if e["action"].startswith("workspace.") or e["action"] == "project.workspace"]
+        check(seen("default") == ["workspace.add"] and len(seen("newsroom")) == len(new) - 1, "and shows only there", f"{seen('default')} {seen('newsroom')}")
+        there = seen("newsroom")
+        h.ok("POST", f"/api/projects/{pw}/settings", {"key": "org", "value": "default"})
+        check(seen("default") == ["workspace.add"] and seen("newsroom") == there and "project.workspace" in there,
+              "also once the project is in another organization", f"{seen('default')} {seen('newsroom')}")
+        h.ok("POST", "/api/orgs/default/workspaces/tea/remove")
+        # What is left of a workspace that was removed is none.
+        status, said = h.call("POST", f"{at}/marketing/remove")
+        news = next(o for o in h.ok("GET", "/api/orgs")["orgs"] if o["id"] == "newsroom")
+        check(status == 404 and seen("newsroom") == there and "marketing" not in json.dumps([news["workspaces"], news["problems"]]) and (file.parent / "plan.txt").exists(),
+              "a folder without a workspace.md is not listed, and removing it is refused with nothing in the record", f"{status} {said} {news['workspaces']} {news['problems']}")
+
+        # A link to somewhere else, such as another organization's: nothing over there is changed.
+        h.ok("POST", "/api/orgs", {"name": "Lent"}); h.ok("POST", "/api/orgs/default/workspaces", {"name": "Garden"})
+        lent, garden = root / "orgs" / "lent", root / "workspaces" / "garden" / "workspace.md"
+        text, n = garden.read_text(), len(h.entries())
+        def untouched(what):
+            asked = [h.call("POST", f"/api/orgs/lent/workspaces{p}", body) for p, body in (("/garden", {"name": "x"}), ("/garden/remove", {}))]
+            check(all(s == 409 and "is a link to somewhere else" in a["error"] for s, a in asked) and garden.read_text() == text and len(h.entries()) == n, what, str(asked))
+        (lent / "workspaces").mkdir(); (lent / "workspaces" / "garden").symlink_to(garden.parent)
+        untouched("a workspace whose folder is a link is not changed or removed")
+        (lent / "workspaces" / "garden").unlink(); (lent / "workspaces").rmdir(); (lent / "workspaces").symlink_to(root / "workspaces")
+        untouched("nor is one in a folder of workspaces that is a link")
+        status, said = h.call("POST", "/api/orgs/lent/workspaces", {"name": "Fresh"})
+        check(status == 409 and "is a link to somewhere else" in said["error"] and not (root / "workspaces" / "fresh").exists() and len(h.entries()) == n, "and none is added there", f"{status} {said}")
+        h.ok("POST", "/api/orgs/lent/remove")
+        check(garden.read_text() == text and "Garden" not in json.dumps(h.entries("org.remove")[-1]["detail"]), "and an organization that is removed takes nothing along from behind a link")
+        (lent / "workspaces").unlink(); lent.rmdir()
+        h.ok("POST", "/api/orgs/default/workspaces/garden/remove")
+
+        # An organization that is removed takes its workspaces along, one whose file is wrong too.
+        h.ok("POST", "/api/orgs", {"name": "Passing"}); h.ok("POST", "/api/orgs/passing/workspaces", {"name": "Spring fair"})
+        passing = root / "orgs" / "passing"
+        (passing / "workspaces" / "odd").mkdir(); (passing / "workspaces" / "odd" / "workspace.md").write_text("odd words\n")
+        gone = h.ok("POST", "/api/orgs/passing/remove")
+        kept = {f["file"]: f["text"] for f in h.entries("org.remove")[-1]["detail"]["files"]}
+        check(gone["left"] is False and not passing.exists() and "name: Spring fair" in kept.get("orgs/passing/workspaces/spring-fair/workspace.md", "")
+              and kept.get("orgs/passing/workspaces/odd/workspace.md") == "odd words\n", "an organization that is removed takes its workspaces along, and the record keeps what each said", f"{gone} {kept}")
+        h.ok("POST", "/api/orgs", {"name": "Passing"})
+        check(next(o for o in h.ok("GET", "/api/orgs")["orgs"] if o["id"] == "passing")["workspaces"] == [], "one added later under the same name has none of them")
+        h.ok("POST", "/api/orgs/passing/workspaces", {"name": "Spring fair"}); (passing / "workspaces" / "spring-fair" / "plan.txt").write_text("mine\n")
+        gone = h.ok("POST", "/api/orgs/passing/remove")
+        check(gone["left"] is True and [str(p.relative_to(passing)) for p in passing.rglob("*") if p.is_file()] == ["workspaces/spring-fair/plan.txt"], "and other files the person keeps there stay", str(gone))
+
         # The command line reads the same files.
         r = subprocess.run([WORKROOM, "config", "orgs"], env=h.env, capture_output=True, text=True)
         check(r.returncode == 1 and "newsroom   Newsroom" in r.stdout and "research   NOT USED" in r.stdout and "agent by-hand   NOT USED" in r.stdout and "agent editor   Editor (claude)" in r.stdout,
@@ -270,7 +376,7 @@ def orgs(base, others):
         gone = h.ok("POST", "/api/orgs/newsroom/remove")
         check(gone["left"] is True and not (folder / "org.md").exists() and not (folder / "agents").exists() and (folder / "workflows" / "mine.md").exists(),
               "removing takes its org.md and its named agents, and leaves what else the person keeps in the folder", str(gone))
-        removed = h.entries("org.remove")[0]
+        removed = h.entries("org.remove")[-1]
         files = {f["file"]: f["text"] for f in removed["detail"]["files"]}
         check(removed["actor"] == "person" and removed["detail"]["org"] == "newsroom" and files.get("orgs/newsroom/org.md") == good
               and "editor-rule" in files.get("orgs/newsroom/agents/editor.md", ""),

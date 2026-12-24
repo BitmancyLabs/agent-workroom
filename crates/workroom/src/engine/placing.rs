@@ -122,11 +122,15 @@ impl Placing {
 
     /// Where an entry of the record is: at the task, project or team chat it is about, at the organization it was
     /// written with, or at the ones it names (an account that only some may use, a budget of one, a project's folder).
-    /// One about none is this computer's. One about a suggestion is where the agent is that it is about, as its card is,
-    /// also when the task it came from is elsewhere by now.
+    /// One about none is this computer's. A project put in a workspace stays with the organization it was in then: the
+    /// entry names that one's workspace, wherever the project is now. One about a suggestion is where the agent is that
+    /// it is about, as its card is, also when the task it came from is elsewhere by now.
     pub(super) fn of_entry(&self, entry: &Value, org: &str) -> Place {
         let subject = entry["subject"].as_str().unwrap_or("");
         let detail = &entry["detail"];
+        if entry["action"] == "project.workspace" {
+            return seen_from(org, detail["org"].as_str());
+        }
         let number = |kind: &str| {
             subject
                 .strip_prefix(kind)
@@ -589,6 +593,13 @@ mod tests {
         assert_eq!(
             at(json!({"subject": "task/99", "detail": {}})),
             (there, there)
+        );
+        // But the workspace a project was put in is the organization's it was in then, wherever the project is now.
+        assert_eq!(
+            at(
+                json!({"action": "project.workspace", "subject": "project/1", "detail": {"org": "press"}})
+            ),
+            (there, here)
         );
         // What an agent suggests, and what the person made of it, by the agent it is about; its notes the same.
         for (action, subject) in [

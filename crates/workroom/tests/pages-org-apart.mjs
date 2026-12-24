@@ -40,6 +40,9 @@ async function settle(org, word, project) {
   await post(`/api/mcp/${word}-papers/look`);
   await post(`/api/mcp/${word}-papers/choice`, { tool: "find", choice: "off" });
   await post(`/api/orgs/${org}/goals`, { name: `${W} launch` });
+  // Both have a workspace of one id, each with its own words.
+  await post(`/api/orgs/${org}/workspaces`, { id: "marketing", name: `${W} marketing`, about: `${word} campaigns` });
+  await post(`/api/projects/${project}/settings`, { key: "workspace", value: "marketing" });
   await post(`/api/projects/${project}/settings`, { key: "rules.edits", value: "ask" });
   await post("/api/budgets", { id: `${word}-month`, scope: `org:${org}`, measure: "turns", limit: 100, period: "month" });
 }
@@ -152,6 +155,8 @@ try {
     if (phone) await b.click("#tab-more"); else await b.click("#bell");
     await b.wait(phone ? "#projects .project" : "#notices [data-notice]", 10000); await b.settle();
     await clean(phone ? "More" : "the bell");
+    const heads = await b.evaluate(`[...document.querySelectorAll('#projects .workspace-name')].map((e) => e.innerText)`);
+    ok(heads.length === 1 && new RegExp(`^${word} marketing$`, "i").test(heads[0]), `${at}, the side column has the workspace of ${OF[org].name} and no other`, JSON.stringify(heads));
     if (!phone) ok(/\d+ unread in other organizations/.test(await b.text("#notices")), `${at}, which says only how many are unread elsewhere`, await b.text("#notices"));
     await b.key("Escape");
   };
@@ -238,6 +243,10 @@ try {
     await clean(`${v}, set back,`);
   }
 
+  // The Organizations page has both, each at its own.
+  await w.open("orgs"); await b.wait(`[data-org="${LAB}"] [data-workspace=marketing]`, 10000);
+  ok(/Garden marketing/.test(await b.text("[data-org=default] .org-workspaces")) && /Quokka marketing/.test(await b.text(`[data-org="${LAB}"] .org-workspaces`)), "the Organizations page shows each one's workspace on its own card");
+
   // Its project's settings open in it.
   await b.click("#settings-open"); await b.wait("#settings-projects-scope", 10000); await b.click("#settings-projects-scope");
   const theirs = OF[LAB].project; await b.wait(`#settings [data-open-project="${theirs}"]`, 5000); await b.click(`#settings [data-open-project="${theirs}"]`);
@@ -261,6 +270,10 @@ try {
   await post(`/api/projects/${theirs}/settings`, { key: "org", value: "default" }); await b.until("/Default/.test(document.querySelector('#org-switch')?.innerText)", "the page to follow", 10000).catch(() => {});
   await b.settle();
   ok(/Default/.test(await b.text("#org-switch")) && /quokka said/.test(await b.text("#task")), "an open task whose project moves takes the page along", `${await b.text("#org-switch")} ${await b.text("#toast")}`);
+  // The workspace it was in there is not named here.
+  await w.open("record"); await b.until("/Garden marketing/.test(document.querySelector('#record-all-body')?.innerText)", "the record", 10000); await b.settle();
+  const record = await b.text("#record-all-body");
+  ok(!/Quokka marketing/.test(record), "the record of the organization a project moved to does not name the workspace it left", record.match(/.*Quokka marketing.*/)?.[0]);
   await post(`/api/projects/${theirs}/settings`, { key: "org", value: LAB });
   await b.evaluate("localStorage.setItem('workroom.org', 'default')");
 

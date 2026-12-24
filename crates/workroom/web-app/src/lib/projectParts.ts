@@ -2,6 +2,7 @@
 // is for, and other words a person may look for it by. The project's Settings tab lists them (pages/ProjectSettingsTab),
 // and the search in the settings window finds a part by them (views/settings/ProjectSettingsDialog).
 export const PROJECT_PARTS: [id: string, name: string, what: string, more: string][] = [
+  ["workspace", "Workspace", "The part of the organization this project is listed under", "group sort move marketing research"],
   ["instructions", "Instructions", "Told to every agent of this project each turn, after its organization's notes: they add to them", "prompt rules memory guidance"],
   ["new-tasks", "New tasks", "Which agent and model new tasks start with", "account login default runs as"],
   ["coordinator", "Coordinator", "An agent that turns what you say into tasks", "lead manager wakes"],

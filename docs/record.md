@@ -135,6 +135,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.rule_removed` | took back an "always allow" of {tool} in a task | Workroom |
 | `project.rule_lapsed` | an "always allow" of {tool} in a project lapsed after {days} days | Workroom |
 | `project.org` | put a project in the organization {org} | Workroom |
+| `project.workspace` | set the workspace a project is in to {workspace} | Workroom |
 | `project.left_behind` | took back {grants_dropped} "always allow" answers and the shared folders of a project that is now in the organization {org} | Workroom |
 | `project.together` | chose which other projects a project's tasks may change too ({count}) | Workroom |
 | `project.workflow` | set the workflow of a project's new tasks to {workflow} | Workroom |
@@ -323,6 +324,9 @@ prints it as it is. Another document that names an action names one of these.
 | `org.accounts` | picked the accounts the new organization {org} may use: {accounts} | Workroom |
 | `org.change` | changed the organization {org} | Workroom |
 | `org.remove` | removed the organization {org} | Workroom |
+| `workspace.add` | added the workspace {name} | Workroom |
+| `workspace.change` | changed the workspace {name} | Workroom |
+| `workspace.remove` | removed the workspace {name} | Workroom |
 | `workflow.add` | added the workflow {id} | Workroom |
 | `workflow.change` | changed the workflow {id} | Workroom |
 | `workflow.layout` | moved the steps of the workflow {id} on its map | Workroom |

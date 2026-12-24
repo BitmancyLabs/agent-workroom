@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "10:20",
+  "kind": "new",
+  "title": "Sort your projects into workspaces",
+  "body": "An organization can now have workspaces, such as Marketing and Research. Press Add a workspace on the Organizations page and pick which projects go in it. The side column then lists them under its name.",
+  "open": "orgs",
+  "moved": []
+}
