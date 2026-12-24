@@ -774,9 +774,10 @@ fn a_change_that_is_refused_changes_nothing() {
     };
     let never = |_| panic!("nothing to write down");
     let ask = |who: Asks, now: &str, new: &str| status(s.change(who, to(now, new), at, never));
-    for bad in [&new[..14], "", &format!("{new}\n{new}")] {
-        assert_eq!(ask(ada(&mine), right(), bad), 400);
-    }
+    assert_eq!(ask(ada(&mine), right(), &new[..14]), 400);
+    assert_eq!(ask(ada(&mine), right(), &new[..0]), 400);
+    let two_lines = format!("{new}\n{new}");
+    assert_eq!(ask(ada(&mine), right(), &two_lines), 400);
     assert_eq!(ask(ada("made up"), right(), &new), 401);
     let ben = Asks {
         person: "ben",
