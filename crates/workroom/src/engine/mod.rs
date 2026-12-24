@@ -990,7 +990,7 @@ struct TurnEnd {
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock, and so is the lock in `reads`, taken instead of it.
 /// - `offers` may acquire `offered`, a leaf like those below, which is let go before anything is written.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
-/// - `seeding`, `ready`, `firing`, `flowing`, `checking`, `own_words_trials`, and `following` are independent operation gates.
+/// - `seeding`, `ready`, `firing`, `flowing`, `checking`, `own_words_trials`, `following`, and `to_follow` are independent operation gates.
 /// - A copy of a ready-made build (`ahead.rs`) has locks of its own. Its `work` is taken before `ready` and `db`, as it is
 ///   decided whether the copy is made, so nobody who holds one of those waits for a piece of it. `ahead` may be taken under
 ///   `ready`, and acquires only a copy's `stands` and `source`, which are leaf locks. A thread at the lowest priority
@@ -1067,6 +1067,9 @@ pub struct Engine {
     /// Tasks with a turn that runs, or has ended while what follows it (the check, the workflow, a waiting message)
     /// has not begun yet, each with how many such turns (`standing.rs`).
     following: Mutex<HashMap<i64, usize>>,
+    /// Turns that run or have ended and whose task's workflow has not taken up their end, each with its task
+    /// ([`Engine::turn_to_follow`]).
+    to_follow: Mutex<HashMap<i64, i64>>,
     /// Held while a new check copy is seeded from its project's seed, and while a merge puts a new seed in its place
     /// (`check.rs`): a copy is never seeded from two seeds at once.
     seeding: Mutex<()>,

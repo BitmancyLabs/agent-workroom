@@ -257,6 +257,7 @@ impl Engine {
 
     /// Whether a task waits for the items it made, they have all ended, and its step says what follows that.
     pub(super) fn children_due(&self, task_id: i64) -> bool {
+        let ends = self.turn_to_follow(task_id);
         let Ok(task) = self.row("tasks", task_id) else {
             return false;
         };
@@ -273,10 +274,10 @@ impl Engine {
         if !Flow::of(&task).waiting_for_person().is_empty() || task_facts::waits_for_room(&task) {
             return false;
         }
-        // Not while a turn runs in the task: the list's agent would not start over it, and its command would run
+        // Not while a turn runs in the task, or has ended and is still to be followed: the list's agent would not start over it, and its command would run
         // while the agent writes. The end of that turn looks again (`flow_turn_end`, through `flow_done`), and so
         // does one that ends without it: abandoned, or its second try refused (`children_soon`).
-        if !matches!(self.running_session(task_id), Ok(None)) {
+        if ends || !matches!(self.running_session(task_id), Ok(None)) {
             return false;
         }
         let listens = self.step_listens(&task, "children_done");

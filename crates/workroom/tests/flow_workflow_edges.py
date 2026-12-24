@@ -4,16 +4,18 @@ import json, pathlib, time
 from flowlib import check, idle, new_repo, rested, says, step_yaml, until, workflow_yaml, Workroom
 
 
-# seconds: 17
+# seconds: 27
 def workflow_edges(base, others):
     """Where a workflow's own run meets a turn, a person's hand or an item's end: what the items an item made set off
     waits for a turn that runs, and is not lost when the item comes into a step after they ended."""
+    # While this file is there no workflow takes up the end of a turn: it says `waits` once one would.
+    ended = base / "we-ended"
     try:
         cfg = base / "we-settings" / "config.toml"
         root = cfg.parent
         (root / "agents").mkdir(parents=True)
         (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\nmodel: opus\n---\nbuild-rule\n")
-        h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_FOLLOW_HOLD": str(ended)}).start(); others.append(h)
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-we"))})["id"]
         new = lambda title, workflow, prompt="say hi": h.new_task(pa, prompt, title=title, workflow=workflow)
         # A move by hand while the workflow still finishes what followed a turn is refused with "wait for it": the view
@@ -91,6 +93,51 @@ def workflow_edges(base, others):
         check(kept == (1, ["say late note"], True) and any("late note" in t for t in says(v)),
               "a message that waited is not sent by itself into an item whose step waits for the person: it stays in the line, and goes when the person sends it",
               str(kept))
+
+        # The same in the moment between the turn's end and what the workflow makes of it, held open here: the item
+        # looks at rest, nobody has been asked yet, and the clock looks for waiting messages every second.
+        add(workflow_yaml("both", "split",
+            step_yaml("split", "Splitting", "active", on={"enter": ["create_items: [{title: Small piece, workflow: piece}]", "start_agent"],
+                                                           "children_done": ["move_to: end"], "turn_end": ["wait_for_person"]}, outcomes={"ok": "end"}),
+            step_yaml("end", "End", "done")))
+        # The same step, but that it says nothing of what follows a turn.
+        add(workflow_yaml("one", "split",
+            step_yaml("split", "Splitting", "active", on={"enter": ["create_items: [{title: Small piece, workflow: piece}]", "start_agent"],
+                                                           "children_done": ["move_to: end"]}),
+            step_yaml("end", "End", "done")))
+        d, o = (new(f"Made one, {w}", w, "waitfor go\nsay split") for w in ("both", "one"))
+        made = [h.wait(t, lambda v: v["task"]["state"] == "working" and v["workflow"]["children"])["workflow"]["children"][0]["id"] for t in (d, o)]
+        m = new("Asks me in a moment", "ask", "waitfor go\nsay asking")
+        h.wait(m, lambda v: v["task"]["state"] == "working")
+        h.prompt(m, "say too early")
+        ended.write_text("")
+        over = lambda t: h.wait(t, lambda v: v["task"]["state"] == "idle" and v["turns"][-1]["state"] == "done", secs=20)
+        for t in (m, d, o):
+            h.go(t)
+            over(t)
+        until(lambda: ended.read_text() == "waits", "the turn's end to be held", secs=20, every=0.02)
+        time.sleep(2.5)  # the person's message must not go: give the clock the time for two looks
+        alone = h.task(m)
+        asker = h.new_task(pa, f'wr send_message {{"to": {m}, "needs_reply": true, "text": "say too early as well"}}', title="Asks at once", start=True)
+        told = " ".join(says(h.wait(asker, lambda v: v["turns"] and v["turns"][-1]["state"] == "done")))
+        for t in made:
+            h.ok("POST", f"/api/tasks/{t}/move", {"step": "closed"})
+        time.sleep(1)  # neither message must go, nor the other item move: give them the time
+        between, steps = h.task(m), [h.task(t)["task"]["step"] for t in (d, o)]
+        ended.unlink()
+        v = h.wait(m, lambda v: rested(v) and v["workflow"]["waiting"], secs=30)
+        time.sleep(1.5)  # nor now that the person is asked
+        v = h.task(m)
+        kept = [(len(x["turns"]), [q["text"] for q in x["queued"]]) for x in (alone, between, v)]
+        check(kept == [(1, ["say too early"])] * 3 and v["workflow"]["waiting"] and "has not come to its end yet; your message waits" in told,
+              "no waiting message, the person's or another agent's, goes between the end of a turn and what the workflow does then",
+              str([kept, told, v["workflow"]]))
+        v = h.wait(d, lambda v: rested(v) and (v["workflow"]["waiting"] or v["task"]["step"] == "end"), secs=30)
+        check((steps, v["task"]["step"], v["workflow"]["waiting"]) == (["split", "split"], "split", True),
+              "nor does the end of the items it made move it on in that moment: what follows the turn comes first",
+              str([steps, v["task"]["step"], v["workflow"]]))
+        v = h.wait(o, at("end"), secs=20)
+        check(len(v["turns"]) == 1, "and one whose step says nothing of a turn's end moves on once the turn is over, not never", str(v["workflow"]))
 
         # Another agent asks the item something while its workflow runs a command on it: the wake is refused then
         # ("its workflow is acting on it"), and the end of the run looks again, as the end of a turn does.

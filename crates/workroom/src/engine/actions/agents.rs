@@ -726,6 +726,7 @@ impl Engine {
                 between::acts(f, "turn_end");
             }
         });
+        self.turn_is_taken_up(turn_id);
         let turn = self.turn(turn_id).ok();
         let state = turn.as_ref().map_or("", |t| t.state.as_str());
         if let Some(turn) = turn.as_ref().filter(|t| t.state == "done" && steps_own) {

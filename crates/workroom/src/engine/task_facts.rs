@@ -45,6 +45,18 @@ pub(super) fn waits_for_room(task: &Value) -> bool {
 }
 
 impl Engine {
+    /// Does a turn of the task run, or has one ended that its workflow has not taken up yet? Between the two the task
+    /// reads as at rest, and nothing may start on it by itself then: what follows the turn comes first. Asked BEFORE the
+    /// task's row is read, so that what ends meanwhile is in the row.
+    pub(super) fn turn_to_follow(&self, task_id: i64) -> bool {
+        lock(&self.to_follow).values().any(|t| *t == task_id)
+    }
+
+    /// The workflow has the turn's end now, or there is nothing to follow it.
+    pub(super) fn turn_is_taken_up(&self, turn_id: i64) {
+        lock(&self.to_follow).remove(&turn_id);
+    }
+
     /// Does this task's agent speak in a team chat?
     pub(super) fn in_a_team(&self, task_id: i64) -> bool {
         self.task(task_id).is_ok_and(|t| !t.room.is_empty())

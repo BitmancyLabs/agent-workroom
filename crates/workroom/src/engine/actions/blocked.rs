@@ -167,6 +167,7 @@ impl Engine {
     /// Whether a task is blocked by others that have all ended, has not been answered for that set of blockers,
     /// can run a list now, and its step says what follows.
     pub(super) fn unblocked_due(&self, task_id: i64) -> bool {
+        let ends = self.turn_to_follow(task_id);
         let Ok(task) = self.row("tasks", task_id) else {
             return false;
         };
@@ -180,7 +181,7 @@ impl Engine {
         {
             return false;
         }
-        if !matches!(self.running_session(task_id), Ok(None)) {
+        if ends || !matches!(self.running_session(task_id), Ok(None)) {
             return false;
         }
         if !self.step_listens(&task, "unblocked") {

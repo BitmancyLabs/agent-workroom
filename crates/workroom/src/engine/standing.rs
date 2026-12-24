@@ -64,7 +64,29 @@ impl Drop for Following {
     }
 }
 
+/// Held by a turn's thread: gone with it, whatever became of the turn, so that nothing waits for a thread that is over.
+pub(super) struct ToFollow {
+    engine: Arc<Engine>,
+    turn_id: i64,
+}
+
+impl Drop for ToFollow {
+    fn drop(&mut self) {
+        self.engine.turn_is_taken_up(self.turn_id);
+    }
+}
+
 impl Engine {
+    /// A turn starts on the task: until its workflow has taken up its end, or the answer is dropped, nothing else
+    /// starts on the task by itself ([`Engine::turn_to_follow`]).
+    pub(super) fn to_follow(self: &Arc<Self>, task_id: i64, turn_id: i64) -> ToFollow {
+        lock(&self.to_follow).insert(turn_id, task_id);
+        ToFollow {
+            engine: self.clone(),
+            turn_id,
+        }
+    }
+
     /// A turn starts on the task: it is not at rest until the answer is dropped.
     pub(super) fn following(self: &Arc<Self>, task_id: i64) -> Following {
         *lock(&self.following).entry(task_id).or_default() += 1;

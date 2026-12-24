@@ -887,6 +887,11 @@ impl Engine {
             );
             return;
         }
+        // Its turn has ended and what follows it has not begun: nothing starts it now, and the news must not be marked as
+        // seen. The end of that looks again (`messages_after_turn`).
+        if self.turn_to_follow(lead) && matches!(self.running_session(lead), Ok(None)) {
+            return;
+        }
         let most = project["lead_wakes"].as_i64().unwrap_or(LEAD_WAKES);
         if self.lead_wakes_used(lead) >= most {
             let _ = self.db(|c| {
