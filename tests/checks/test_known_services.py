@@ -19,11 +19,11 @@ class TestKnownServices(unittest.TestCase):
     def test_every_entry_is_whole(self):
         for s in LIST:
             with self.subTest(s.get("id")):
-                self.assertEqual(set(s) - {"key"}, {"id", "name", "group", "can", "url", "needs", "page", "read"})
+                self.assertEqual(set(s) - {"how"}, {"id", "name", "group", "can", "url", "needs", "page", "read"})
                 self.assertRegex(s["id"], r"^[a-z0-9]+(-[a-z0-9]+)*$")
                 self.assertLessEqual(len(s["name"]), 60)
-                self.assertIn(s["needs"], ("nothing", "key"))
-                self.assertEqual("key" in s, s["needs"] == "key", "says where to get a key exactly when it needs one")
+                self.assertIn(s["needs"], ("nothing", "key", "sign-in"))
+                self.assertEqual("how" in s, s["needs"] != "nothing", "says where to get a key, or what to mind about signing in, exactly when it needs that")
                 # As the settings take a remote tool: https, and nothing but a host and a path.
                 self.assertRegex(s["url"], r"^https://[a-z0-9.-]+\.[a-z]+(/[A-Za-z0-9._/-]*)?$")
                 self.assertRegex(s["page"], r"^https://")
@@ -35,10 +35,10 @@ class TestKnownServices(unittest.TestCase):
                 # It ends a sentence of the form: "With it, your agents can ...".
                 self.assertRegex(s["can"], r"^[A-Z].*[^.]$")
                 self.assertLessEqual(len(s["can"]), 90)
-                if "key" in s:
-                    self.assertRegex(s["key"], r"\.$")
+                if "how" in s:
+                    self.assertRegex(s["how"], r"\.$")
                 # But for the words on the service's own button, in quotes, and an address.
-                ours = re.sub(r"“[^”]*”|\S+\.com\b", "", f"{s['can']} {s.get('key', '')}")
+                ours = re.sub(r"“[^”]*”|\S+\.com\b", "", f"{s['can']} {s.get('how', '')}")
                 self.assertNotRegex(ours, r"(?i)\b(mcp|oauth|bearer|endpoint|header)\b")
 
     def test_no_entry_is_put_before_another(self):

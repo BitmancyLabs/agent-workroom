@@ -2,8 +2,10 @@
 with a name of its own on one port. A debug build of Workroom is told by `WORKROOM_TEST_WEB_HOSTS` which address each
 name has and where a connection to it goes instead, as weblib.py does for searches and pages.
 
-For a page test: `servicelib.py FOLDER HOST...` starts one of each name and says its `env` as a line of JSON. Each line it
-is then given, {"host": ..., FIELD: VALUE}, sets those fields of one, and is answered with a line; it ends with its input."""
+For a page test: `servicelib.py FOLDER HOST...` starts one of each name and says its `env` as a line of JSON. A HOST written
+as NAME@DOOR is signed in to at DOOR, a `SignIn` of its own. Each line it is then given, {"host": ..., FIELD: VALUE}, sets
+those fields of one, and is answered with a line; {"host": DOOR, "approve": ADDRESS} is answered with where the
+person's browser is sent back to, and {"host": DOOR, "words": true} with every secret it gave, as JSON. It ends with its input."""
 import base64, hashlib, http.server, itertools, json, pathlib, ssl, sys, threading, time, urllib.parse
 from weblib import signed_for
 
@@ -22,7 +24,7 @@ class Service:
     with `hold` is answered once `let_go()` was called. `wants` is the header and the value it must have in every request,
     for one that wants a key: without it the answer is 401 and says what it got. A call of its tool `repeat` answers with
     all the headers of the request, as they came and in base64. `sign_in` is the `SignIn` where one signs in to it; `rights`
-    are then the ones it names, and `needs` those a call of its tool of that name has to have."""
+    are then the ones it names, and `needs` those a call of its tool of that name, or a request of that method, has to have."""
 
     def __init__(self, host, speaks="now", tools=None):
         self.host, self.speaks, self.status, self.leads_to, self.wants = host, speaks, None, None, None
@@ -56,7 +58,7 @@ class Service:
             has = self.sign_in.opens(word, self.resource or self.url)
             if has is None:
                 return 401, {"WWW-Authenticate": f'Bearer {where}, scope="{" ".join(self.rights)}"'}, refuse(401, -32001, f"not signed in: {word}")[2]
-            needs = self.needs.get(params.get("name"))
+            needs = self.needs.get(params.get("name") or method)
             if needs and needs not in has:
                 return 403, {"WWW-Authenticate": f'Bearer error="insufficient_scope", scope="{needs}", {where}'}, None
         if self.leads_to:
@@ -251,12 +253,23 @@ class Services:
 
 
 if __name__ == "__main__":
-    here = {host: Service(host) for host in sys.argv[2:]}
+    here = {}
+    for name in sys.argv[2:]:
+        host, _, door = name.partition("@")
+        here[host] = Service(host)
+        if door:
+            here[host].sign_in = here.setdefault(door, SignIn(door))
     running = Services(sys.argv[1], *here.values())
     print(json.dumps(running.env), flush=True)
     for line in sys.stdin:
         said = json.loads(line)
         one = here[said.pop("host")]
+        if "approve" in said:
+            print(json.dumps(one.approve(said["approve"], said.get("rights"))), flush=True)
+            continue
+        if "words" in said:
+            print(json.dumps(one.words()), flush=True)
+            continue
         for field, value in said.items():
             setattr(one, field, value)
         print("set", flush=True)

@@ -144,8 +144,10 @@ export type Tool = {
   /** Of a service that wants a key: the header it goes in, the organizations whose agents may use it, and what is told
    *  of the key itself. */
   key_header?: string; orgs?: string[]; key?: { set: boolean; usable: boolean; why?: string; set_at?: number; last4?: string };
+  /** Of a service the person signed in to: where and since when, the rights, those it wanted later, and whether it can be used. */
+  sign_in?: { usable: boolean; ended: boolean; why?: string; site?: string; since?: number; rights?: string[]; more?: string[] };
   /** Of a service: its tools as it said when Workroom last asked it, and how that went (null: never asked). */
-  offers?: { tools: ServiceTool[]; look: { ts: number; problem: string; details: string } | null } | null;
+  offers?: { tools: ServiceTool[]; look: { ts: number; problem: string; details: string; wants?: "sign_in" | "again" | "more" | null } | null } | null;
 };
 /** One tool of a service, in the service's own words. `was`: what it said when the person last had a say, when that differs. */
 export type ServiceTool = {

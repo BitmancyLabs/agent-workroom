@@ -104,7 +104,7 @@ RULES = [
     (ENGINE + "budgets.rs", "page:accounts"),
     (ENGINE + "abilities.rs", "page:tools"),
     (ENGINE + "mcp.rs", "flow:mcp_tools"),
-    (ENGINE + "services/*", "flow:services flow:tool_keys flow:service_sign_in flow:every_agents_tool page:services page:tool-key"),
+    (ENGINE + "services/*", "flow:services flow:tool_keys flow:service_sign_in flow:every_agents_tool page:services page:tool-key page:tool-sign-in"),
     (ENGINE + "mcp_server.rs", "flow:same_tools flow:messages flow:quick_check flow:memory"),
     (ENGINE + "per_turn.rs", "flow:memory flow:project_files"),
     # Organizations, workflows and what agents do together.
@@ -283,7 +283,7 @@ RULES = [
     (APP + "pages/account*", "page:accounts page:setup"),
     (APP + "pages/program-run.tsx", "page:accounts page:setup"),
     (APP + "pages/known-services*", "page:known-services checks:known_services"),
-    (APP + "pages/added-tools.tsx", "page:tools page:services page:tool-key"),
+    (APP + "pages/added-tools.tsx", "page:tools page:services page:tool-key page:tool-sign-in"),
     (APP + "pages/Usage.tsx", "page:accounts"),
     (APP + "pages/Tools.tsx", "page:accounts"),
     (APP + "pages/Agents.tsx", "page:orgs page:first-install"),

@@ -12,9 +12,9 @@ export type KnownService = {
   id: string; name: string; group: string;
   /** What agents can do there, in a few plain words. */
   can: string;
-  url: string; needs: "nothing" | "key";
-  /** Where the person gets the key, and what to mind about it. */
-  key?: string;
+  url: string; needs: "nothing" | "key" | "sign-in";
+  /** Where the person gets the key and what to mind about it, or about signing in. */
+  how?: string;
   /** The service's own page that names the address, and the day it was read. */
   page: string; read: string;
 };
@@ -56,7 +56,7 @@ function KnownRow({ s, added, onPick }: { s: KnownService; added: boolean; onPic
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold">{s.name}</span>
           <span className="block text-pretty text-xs text-muted-foreground">{s.can}</span>
-          <Pill tone={added ? "green" : "muted"} className="mt-1">{added ? "Added" : s.needs === "key" ? "Needs a key" : "Needs no key"}</Pill>
+          <Pill tone={added ? "green" : "muted"} className="mt-1">{added ? "Added" : s.needs === "key" ? "Needs a key" : s.needs === "sign-in" ? "You sign in" : "Needs no key"}</Pill>
         </span>
         <ChevronRight className="mt-3 size-4 shrink-0 text-muted-foreground" aria-hidden />
       </button>

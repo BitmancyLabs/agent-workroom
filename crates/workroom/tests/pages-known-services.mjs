@@ -1,8 +1,8 @@
 // seconds: 20
 // fits: crates/workroom/web-app/src/pages/known-services.tsx crates/workroom/web-app/src/pages/known-services.json crates/workroom/web-app/src/pages/added-tools.tsx
 // The short list of services on the Tools page, on a phone and at a desktop's width: it says what agents can do with each
-// and what it needs, asks no service by itself, and a pressed one opens the form filled in: one that needs nothing, and one
-// with a key. Both are stand-ins on this computer under the services' names.
+// and what it needs, asks no service by itself, and a pressed one opens the form filled in: one that needs nothing, one
+// with a key, and one the person signs in to, which comes next. All are stand-ins on this computer under the services' names.
 //   node pages-known-services.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
 import path from "node:path";
@@ -10,11 +10,11 @@ import { startWorkroom } from "./kitpage.mjs";
 import { startServices } from "./services.mjs";
 
 const LIST = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../web-app/src/pages/known-services.json"), "utf8"));
-const free = LIST.find((s) => s.id === "kiwi"), keyed = LIST.find((s) => s.id === "airtable");
+const free = LIST.find((s) => s.id === "kiwi"), keyed = LIST.find((s) => s.id === "airtable"), door = LIST.find((s) => s.id === "todoist");
 const host = (s) => new URL(s.url).host;
 // Made up for this test.
 const KEY = "made-up-key-of-the-tables-Wx9z";
-const away = await startServices(host(free), host(keyed));
+const away = await startServices(host(free), host(keyed), `${host(door)}@door.example`);
 await away.set(host(keyed), { wants: ["authorization", `Bearer ${KEY}`] });
 const w = await startWorkroom("pages-known-services", { env: { ...away.env, WORKROOM_TEST_FRESH_MS: "0" } });
 const { b, ok, get, post, fits, press, noDialog } = w;
@@ -61,7 +61,7 @@ async function walk(width, height, at) {
   // One that needs a key: where to get it stands beside the box.
   await b.click(`${row(keyed)} button`); await b.wait(`${FORM} input[name=tool-key]`);
   form = await b.text("[data-slot=dialog-content]");
-  ok(form.includes(keyed.key), `${at}: one that needs a key says where to get it`, form);
+  ok(form.includes(keyed.how), `${at}: one that needs a key says where to get it`, form);
   await b.type(`${FORM} input[name=tool-key]`, KEY);
   await b.wait("#tool-key-orgs", 10000);
   await b.click(`${FORM} [data-value=every]`);
@@ -71,6 +71,15 @@ async function walk(width, height, at) {
   const t = (await get("/api/mcp")).tools.find((x) => x.url === keyed.url);
   ok(t?.key?.usable && t.every && t.name === keyed.name, `${at}: it is added with its key`, JSON.stringify(t));
   await b.until(`document.querySelectorAll('#known-services li').length === ${LIST.length} && document.querySelector(${JSON.stringify(row(keyed))}).innerText.includes("Added")`, "the list to say that it is added too", 10000);
+  // One the person signs in to: no key is asked for, and once it is added the sign-in opens.
+  await b.click(`${row(door)} button`); await b.wait("#tool-sign-in-next");
+  form = await b.text("[data-slot=dialog-content]");
+  ok(form.includes(door.how) && /you sign in on the service’s own page/.test(form) && (await value("tool-key")) === null, `${at}: one that wants a sign-in says so, and asks for no key`, form);
+  await b.click(`${FORM} [data-value=every]`);
+  await b.click(`${FORM} button[type=submit]`);
+  await b.wait("#tool-sign-in-form", 10000);
+  ok((await b.text("#tool-sign-in-form")).includes(`Sign in to ${door.name}`) && (await get("/api/mcp")).tools.some((x) => x.url === door.url && !x.sign_in), `${at}: it is added, and the sign-in comes next`);
+  await press("Cancel"); await noDialog(); await accept();
   for (const x of (await get("/api/mcp")).tools) await post(`/api/mcp/${x.id}/remove`, {});
 }
 

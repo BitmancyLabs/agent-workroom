@@ -172,7 +172,7 @@ async function longForm(width, height, at) {
   ok(over > 40 && (await buttons()) === "Cancel seen, Add tool seen", `${at}: a form longer than the window opens with Cancel and Add tool in view`, `${over}px more; ${await buttons()}`);
   await w.shot(`tools-add-long-${width}.png`);
   const words = await dialog();
-  ok(/lets agents use something outside Workroom/.test(words) && words.indexOf("lets agents use") < words.indexOf("sign in on its own page does not work yet"), `${at}: it says what a tool is before it says that one with a sign-in does not work yet`, words);
+  ok(/lets agents use something outside Workroom/.test(words) && words.indexOf("lets agents use") < words.indexOf("sign in on its own page instead"), `${at}: it says what a tool is before it says what to do for one with a sign-in`, words);
   const list = await b.evaluate(`(() => {
     const ul = document.querySelector("#tool-form li[data-agent]").parentElement, end = ul.getBoundingClientRect().bottom;
     const cut = [...ul.children].some((li) => { const r = li.getBoundingClientRect(); return r.top < end - 8 && r.bottom > end + 8; });
