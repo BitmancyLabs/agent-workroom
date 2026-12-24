@@ -280,6 +280,7 @@ RULES = [
     (APP + "lib/download.ts", "page:versions page:project"),
     (APP + "pages/account*", "page:accounts page:setup"),
     (APP + "pages/program-run.tsx", "page:accounts page:setup"),
+    (APP + "pages/known-services*", "page:known-services checks:known_services"),
     (APP + "pages/added-tools.tsx", "page:tools page:services page:tool-key"),
     (APP + "pages/Usage.tsx", "page:accounts"),
     (APP + "pages/Tools.tsx", "page:accounts"),
@@ -388,6 +389,7 @@ RULES = [
     ("scripts/merge_main.sh", "none"),
     ("scripts/vendored.sha256", "checks:vendored"),
     # Run by crates/workroom/tests/sign_in_rules.rs.
+    ("scripts/known_services.py", "checks:known_services"),
     ("scripts/sign_in_check.py", "unit:workroom"),
     ("tests/install/test_*", "install"),
     ("docs/changes/*", "checks:changelog"),
