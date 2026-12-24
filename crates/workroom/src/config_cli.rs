@@ -4,10 +4,11 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use crate::keys::Owner;
 use crate::settings::{
     accounts_of, check_all, env_of_key, home_folder, kept_places, mcp_of, setting, Setting,
     Settings, Source, ACCOUNTS, ACCOUNT_KEYS, CONTEXT_TOKENS, HOOK_KEYS, NOT_IN_THE_FILE,
-    PROJECT_INTAKE, PROJECT_KEYS, PROJECT_ORG, PROJECT_WORKFLOW, SETTINGS,
+    PROJECT_INTAKE, PROJECT_KEYS, PROJECT_ORG, PROJECT_WORKFLOW, PROJECT_WORKSPACE, SETTINGS,
 };
 
 fn usage() -> ExitCode {
@@ -30,6 +31,7 @@ fn usage() -> ExitCode {
     );
     eprintln!("       workroom config account ID list | get KEY | set KEY VALUE | unset KEY");
     eprintln!("       workroom config account ID key | key remove | key status   [--home DIR]");
+    eprintln!("       workroom config mcp ID key | key remove | key status   [--home DIR]");
     eprintln!(
         "accounts are tables of the file, [accounts.ID] with {}: change one that is there with \
          `workroom config account ID set KEY VALUE`; make a new one from the page or in a text editor",
@@ -40,7 +42,7 @@ fn usage() -> ExitCode {
         HOOK_KEYS.join(", ")
     );
     eprintln!(
-        "a key account's key is never in the file: `workroom config account ID key` reads it from standard input"
+        "the key of an account or a tool is never in the file: `workroom config account ID key` and `workroom config mcp ID key` read it from standard input"
     );
     eprintln!(
         "organizations are folders of files beside the settings file (orgs/ID/org.md, orgs/ID/agents/): `workroom config orgs` reads and checks them"
@@ -103,11 +105,14 @@ pub fn main(args: &[String]) -> ExitCode {
         ["project", dir, rest @ ..] => project_main(&mut settings, dir, rest),
         ["account", id, rest @ ..] => match account_field(&mut settings, id, rest) {
             Some(code) => code,
-            None => match crate::keys_cli::main(&settings, id, rest) {
+            None => match crate::keys_cli::main(&settings, Owner::Login(id), rest) {
                 Some(code) => code,
                 None => usage(),
             },
         },
+        ["mcp", id, rest @ ..] => {
+            crate::keys_cli::main(&settings, Owner::Tool(id), rest).unwrap_or_else(usage)
+        }
         ["set", key, v] if known(key) => change(&mut settings, key, Some(v)),
         ["unset", key] if known(key) => change(&mut settings, key, None),
         [_, key, ..] if !known(key) => {
@@ -169,6 +174,9 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
         ["unset", PROJECT_INTAKE] => change_project_intake(settings, &dir, None),
         ["list"] => {
             println!("{PROJECT_ORG} = {}", settings.project_org(&dir));
+            if let Some(id) = settings.project_workspaces().get(&dir) {
+                println!("{PROJECT_WORKSPACE} = {id}");
+            }
             match settings.project_intakes().get(&dir) {
                 Some(word) => println!("{PROJECT_INTAKE} = {word}"),
                 None => println!("{PROJECT_INTAKE}   (not set: no schedule names this project)"),
@@ -244,7 +252,7 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
                 settings.project_org(dir),
                 path.display()
             );
-            println!("A running Workroom uses it for the next task made on the project. Tasks made before keep the organization they were made in.");
+            println!("A running Workroom uses it for the next task made on the project. Tasks made before keep the organization they were made in. What you always allowed in the project is asked again, and folders are no longer shared between it and projects of another organization.");
             ExitCode::SUCCESS
         }
         Err(why) => {
@@ -552,6 +560,10 @@ fn orgs_main(settings: &Settings) -> ExitCode {
                 println!("{}   NOT USED: {why}   {}", l.id, l.folder.display());
             }
         }
+        // `orgs/default` is not the built-in organization, and has no workspaces of its own.
+        if l.id != crate::orgs::DEFAULT || l.folder == root {
+            wrong += workspaces_of(settings, &root, &l.id);
+        }
         for a in &l.agents {
             let read = a
                 .agent
@@ -572,6 +584,30 @@ fn orgs_main(settings: &Settings) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// The lines of an organization's workspaces, and of the projects that name one it does not have; how many are wrong.
+fn workspaces_of(settings: &Settings, root: &Path, org: &str) -> usize {
+    let all = crate::workspaces::list(root, org);
+    let mut wrong = 0;
+    for w in &all {
+        match &w.workspace {
+            Ok(it) => println!("  workspace {}   {}", it.id, it.name),
+            Err(why) => {
+                wrong += 1;
+                println!("  workspace {}   NOT USED: {why}", w.id);
+            }
+        }
+    }
+    for (dir, word) in settings.project_workspaces() {
+        if settings.project_org(&dir) == org {
+            if let Some(why) = crate::workspaces::missing(&all, &word) {
+                wrong += 1;
+                println!("  project {dir}   {why}");
+            }
+        }
+    }
+    wrong
 }
 
 fn change_project(settings: &mut Settings, dir: &str, key: &str, new: Option<&str>) -> ExitCode {

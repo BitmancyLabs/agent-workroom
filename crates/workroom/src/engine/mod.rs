@@ -39,6 +39,7 @@ use crate::record_entry::to_ledger;
 use crate::recorder::{Entry, Recorder, Waits};
 use crate::rows;
 use crate::task_state::TaskState;
+use crate::uid;
 pub use crate::words::{clip, clip_ends};
 use agent::entry::{self, AgentEntry, ToldNetwork};
 use agent::guards::{has_token, names_sign_in, redact, say_where, tokens_in_file};
@@ -52,6 +53,7 @@ mod account_runs;
 mod account_users;
 mod accounts;
 mod acp;
+mod acp_used;
 mod acting;
 mod actions;
 mod adding;
@@ -61,6 +63,7 @@ mod allowed;
 mod archive;
 mod asking;
 mod at_once;
+mod attached;
 mod backups;
 mod base_remote;
 mod before_start;
@@ -113,10 +116,12 @@ mod moved;
 mod named_files;
 mod new_task;
 mod news;
+mod no_sandbox;
 mod notices;
 mod offers;
 mod office;
 mod office_files;
+mod office_read;
 mod opening;
 mod org_examples;
 mod org_files;
@@ -126,6 +131,8 @@ mod own_words;
 mod packages;
 mod parts;
 mod per_turn;
+mod placing;
+pub(crate) use placing::{of_scope, Placing, Thing};
 mod plan_usage;
 mod probe;
 mod program_runs;
@@ -139,6 +146,7 @@ mod quick_check;
 mod reach;
 mod reading;
 mod ready;
+mod record_look;
 mod recover;
 mod referred;
 mod repeats;
@@ -151,6 +159,7 @@ mod runs_as;
 mod said;
 mod same_files;
 mod scratch;
+mod services;
 mod serving;
 mod session;
 mod session_reading;
@@ -165,6 +174,7 @@ mod starts_after;
 mod stopping;
 mod task_agent;
 mod task_facts;
+use no_sandbox::{reads_only, where_it_runs};
 use task_agent::*;
 mod tasks;
 mod tidy;
@@ -185,6 +195,7 @@ pub mod whose_move;
 mod work_file;
 mod workflows;
 mod writer;
+pub use accounts::Afresh;
 use proxy::Proxy;
 
 /// The longest line taken from the agent. A longer one ends the turn.
@@ -531,6 +542,23 @@ pub(super) fn end_program(child: &Mutex<Child>) {
     let _ = child.kill();
 }
 
+impl Live {
+    /// End the turn's program ([`end_program`]). With no sandbox nothing ends with it what left its group, as a command
+    /// of Claude Code's does, so every process below it is ended first.
+    fn end_program(&self, child: &Mutex<Child>) {
+        if self.open.is_some() {
+            let mut child = lock(child);
+            if let Ok(None) = child.try_wait() {
+                fence::pause::end_tree(child.id(), OPEN_TREE_WAIT);
+            }
+        }
+        end_program(child);
+    }
+}
+
+/// How long the processes of a program with no sandbox are given to hold still before they are ended as they are.
+const OPEN_TREE_WAIT: Duration = Duration::from_millis(500);
+
 /// End the process group that `child` leads (it was started with `process_group(0)`), so that what it started ends
 /// with it. Only for a program that has not been waited for yet: until then its number, and so its group's, cannot
 /// be given to another process.
@@ -572,13 +600,16 @@ fn forget_unit(unit: &str) {
         .status();
 }
 
+/// How the words begin that say that the agent's program takes nothing any more.
+const NOT_WRITTEN: &str = "could not write to the agent";
+
 /// Write one line to the program's input. Only the input's own lock is held while the write may block.
 fn write_line(stdin: &Mutex<Option<ChildStdin>>, line: &str) -> Result<(), String> {
     let mut guard = lock(stdin);
     let pipe = guard.as_mut().ok_or("the agent's input is closed")?;
     pipe.write_all(format!("{line}\n").as_bytes())
         .and_then(|_| pipe.flush())
-        .map_err(|e| format!("could not write to the agent: {e}"))
+        .map_err(|e| format!("{NOT_WRITTEN}: {e}"))
 }
 
 /// The first line of a text as a short subject (a commit's, a chat's name), with nothing added but the cut mark.
@@ -703,7 +734,14 @@ enum Pending {
 /// A session's fence and what runs in it now. It lives as long as this Workroom process: after a restart the next
 /// turn makes a new fence over the same folders.
 pub struct Live {
+    /// Which session it is, and of which task.
+    sid: i64,
+    task_id: i64,
     fence: Mutex<Session>,
+    /// It has no sandbox, by the person's choice (`no_sandbox.rs`).
+    open: Option<no_sandbox::Open>,
+    /// Why Workroom ended the turn that runs, when it did for a reason of its own; cleared as the next one starts.
+    ended_for: Mutex<Option<String>>,
     egress: Option<Proxy>,
     /// The agent program it was made for, for what is said when that is only a launcher (`launchers.rs`).
     started: launchers::Started,
@@ -728,13 +766,11 @@ pub struct Live {
     /// The person's folders the sandbox shows (`shares.rs`), as they were when it was made: what the agent is told of
     /// them is said from these, so it is never told of one that came or went while the work was copied in.
     shares: Vec<Value>,
-    /// The places of the task's remote tools that the sandbox was made to hold back (`AgentEntry::held_places`),
-    /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
-    /// settings may name others by then; those are never opened in this sandbox.
-    held: Vec<(String, u16)>,
-    /// The tools (MCP servers) the sandbox was made with, by their ids: what the turns in it have, whoever they are
-    /// given to in the settings by then ([`Engine::agent_in_turn`]).
-    given: Vec<String>,
+    /// The tools (MCP servers) the sandbox was made with, as they were then: what the turns in it have, whoever they
+    /// are given to in the settings by then ([`Engine::agent_in_turn`]).
+    given: Vec<agent::mcp::McpServer>,
+    /// What this session has open at the services among them (`services.rs`).
+    services: services::OfSession,
     /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
     /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
@@ -795,6 +831,8 @@ struct TurnCtx {
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,
+    /// The turn runs with no sandbox (`Live::open`).
+    open: Option<no_sandbox::Open>,
     /// The person's folders the turn's sandbox shows (`Live::shares`).
     shares: Vec<Value>,
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
@@ -835,6 +873,7 @@ impl TurnCtx {
             head: String::new(),
             worktree: PathBuf::new(),
             extra: composer::Extra::default(),
+            open: None,
             shares: Vec::new(),
             allowed: Vec::new(),
             switch_told: String::new(),
@@ -898,6 +937,8 @@ struct TurnEnd {
     answer_cost: f64,
     model: String,
     acp_cost: Option<(f64, String)>,
+    /// How far Copilot CLI's own lines on what it used were read (`acp_used.rs`).
+    records: acp_used::Records,
     /// Where an ACP agent's turn stands.
     acp: acp::AcpTurn,
     /// The program said its account's usage limit refused it (`rest.rs`).
@@ -923,7 +964,7 @@ struct TurnEnd {
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock, and so is the lock in `reads`, taken instead of it.
 /// - `offers` may acquire `offered`, a leaf like those below, which is let go before anything is written.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
-/// - `seeding`, `ready`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
+/// - `seeding`, `ready`, `firing`, `flowing`, `checking`, `own_words_trials`, and `following` are independent operation gates.
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
@@ -955,6 +996,8 @@ pub struct Engine {
     /// The tasks whose turn the last stop cut and whose work is still being brought back (`recover.rs`).
     bringing: Mutex<HashMap<i64, recover::Bringing>>,
     starting: starting::Gate,
+    /// The sign-ins to services that wait for the person to come back from their browser.
+    connecting: services::Connecting,
     /// The places turns take on their account and on the machine while they start (`turn_line.rs`).
     room: Mutex<turn_line::Room>,
     /// The order in which finished work goes into its project (`finish_line.rs`).
@@ -977,6 +1020,11 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
+    /// The checks a person can end now, by their task: set, the check ends (`Engine::stop_check`).
+    check_stops: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    /// The trials that are made of quick checks from a person's sentences: the task, and whether how it goes on hangs on
+    /// it (`own_words.rs`).
+    own_words_trials: Mutex<Vec<(i64, bool)>>,
     /// The agents' own runs of a check (`run_check`), a line for each task.
     check_line: check_line::Lines,
     /// The sandboxes whose commands may be paused while memory is short (`memory_watch.rs`).
@@ -1007,6 +1055,8 @@ pub struct Engine {
     /// How often a task was put into `flowing` or taken out of it, counted while `flowing` is held: a read that
     /// finds it unchanged afterwards knows that `flowing` stood still meanwhile ([`Engine::with_acted_on`]).
     flow_changes: AtomicUsize,
+    /// Held while it is decided whether a workflow has room for an item, until the item is there (`actions/room.rs`).
+    step_room: Mutex<()>,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// Tasks whose made files are written again now, at an update or a finish (`made.rs`): each is in `flowing` and in
@@ -1032,6 +1082,8 @@ pub struct Engine {
     /// What the clock thread has done lately (`clock.rs`): when it last got on, whether a look is under way, and
     /// how many looks in a row failed. `health` reads it.
     clock_seen: health::ClockSeen,
+    /// Which of the parts that are held for a moment only could not be had at the last looks of the thread that watches them (`health.rs`).
+    held_seen: health::HeldSeen,
     /// When this engine started.
     started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
@@ -1337,6 +1389,10 @@ impl Engine {
             if let Some(org) = page_reads::reading(|| self.org_of_subject(subject, &detail)) {
                 detail.insert("org".into(), LValue::Str(org));
             }
+        }
+        // Its number means this task here alone; this id, everywhere.
+        if let Some(id) = page_reads::reading(|| self.uid_of_subject(subject)) {
+            detail.insert(uid::FIELD.into(), LValue::Str(id));
         }
         // And which person did it, or whose task it is about. Never a caller's word: it is said here alone.
         debug_assert!(

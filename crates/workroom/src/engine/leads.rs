@@ -569,17 +569,22 @@ impl Engine {
             ));
         }
         let started = acting::with_principal(&principal, || self.start_task_as(id, &actor));
-        self.emit(
-            lead,
-            0,
-            "note",
-            json!({"text": format!("Started the task “{title}” in {}.", project["name"].as_str().unwrap_or("")), "task": id}),
-        );
+        // Its workflow has no room for it yet, or begins nothing new (`actions/room.rs`).
+        let held = self
+            .row("tasks", id)
+            .is_ok_and(|t| task_facts::waits_for_room(&t));
+        let project = project["name"].as_str().unwrap_or("");
+        let said = if held {
+            format!("Made the task “{title}” in {project}. It starts by itself when its workflow has room.")
+        } else {
+            format!("Started the task “{title}” in {project}.")
+        };
+        self.emit(lead, 0, "note", json!({"text": said, "task": id}));
         Ok(match started {
             Ok(view) if view["task"]["line"].is_object() => format!(
                 "Made task {id} \u{201c}{title}\u{201d}. {}: {}. That is no error: it starts by itself when there is room, so do not start it again. You hear when its turn ends.",
                 view["task"]["line"]["words"].as_str().unwrap_or(""),
-                view["task"]["line"]["why"].as_str().unwrap_or("")
+                view["task"]["line"]["why"].as_str().unwrap_or("").trim_end_matches('.')
             ),
             Ok(view) if view["task"]["starts_after_restart"] == true => format!(
                 "Made task {id} \u{201c}{title}\u{201d}. Workroom waits to restart: the task starts by itself once it has, so do not start it again. You hear when its turn ends."

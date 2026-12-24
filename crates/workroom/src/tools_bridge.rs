@@ -36,11 +36,26 @@ pub fn called_so(argv0: Option<&str>) -> bool {
     argv0.is_some_and(|a| name(a) == name(agent::mcp::WORKROOM_BRIDGE))
 }
 
-pub fn main(_args: &[String]) -> ExitCode {
+/// With one word, the id of a service: that service's tools, which Workroom answers for beside its own.
+pub fn main(args: &[String]) -> ExitCode {
+    main_at(Path::new(fence::bwrap::SANDBOX_EGRESS_SOCK), args)
+}
+
+/// The same through the socket at `sock`: for an agent with no sandbox, which finds it where it is on this machine.
+pub fn main_at(sock: &Path, args: &[String]) -> ExitCode {
+    let path = match args {
+        [] => "mcp".to_string(),
+        [id] if agent::mcp::id_ok(id).is_ok() => format!("mcp/{id}"),
+        _ => {
+            eprintln!("workroom-tools: give nothing, or the id of one tool");
+            return ExitCode::from(2);
+        }
+    };
     serve(
+        &path,
         std::io::stdin().lock(),
         &Arc::new(Mutex::new(std::io::stdout())),
-        Path::new(fence::bwrap::SANDBOX_EGRESS_SOCK),
+        sock,
     );
     ExitCode::SUCCESS
 }
@@ -53,8 +68,13 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Answer the requests of `input`, each through the socket at `sock`, on `out`, until the input ends.
-fn serve<W: Write + Send + 'static>(input: impl BufRead, out: &Arc<Mutex<W>>, sock: &Path) {
+/// Answer the requests of `input`, each at `path` through the socket at `sock`, on `out`, until the input ends.
+fn serve<W: Write + Send + 'static>(
+    path: &str,
+    input: impl BufRead,
+    out: &Arc<Mutex<W>>,
+    sock: &Path,
+) {
     let open: Open = Open::default();
     for line in input.lines() {
         let Ok(line) = line else { break };
@@ -74,11 +94,11 @@ fn serve<W: Write + Send + 'static>(input: impl BufRead, out: &Arc<Mutex<W>>, so
                 let conn = UnixStream::connect(sock);
                 let kept = conn.as_ref().ok().and_then(|c| c.try_clone().ok());
                 lock(&open).insert(key.clone(), kept);
-                let (open, out) = (open.clone(), out.clone());
+                let (open, out, path) = (open.clone(), out.clone(), path.to_string());
                 std::thread::spawn(move || {
                     let answer = conn
                         .map_err(|e| e.to_string())
-                        .and_then(|conn| post(conn, &line))
+                        .and_then(|conn| post(conn, &path, &line))
                         .unwrap_or_else(|why| {
                             json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603,
                                 "message": format!("Workroom could not be asked: {why}")}})
@@ -99,13 +119,14 @@ fn serve<W: Write + Send + 'static>(input: impl BufRead, out: &Arc<Mutex<W>>, so
     }
 }
 
-/// One POST of `body` to Workroom's own server on a connection to the sandbox's relay socket, and the JSON it answered.
-pub fn post(mut conn: UnixStream, body: &str) -> Result<Value, String> {
+/// One POST of `body` to Workroom's own server (`mcp`), or to what it answers for a service (`mcp/ID`), on a connection
+/// to the sandbox's relay socket, and the JSON it answered.
+pub fn post(mut conn: UnixStream, path: &str, body: &str) -> Result<Value, String> {
     let authority = proxy::LOCAL_AUTHORITY;
     conn.set_read_timeout(Some(WAIT))
         .map_err(|e| e.to_string())?;
     let head = format!(
-        "POST {}mcp HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nAccept: application/json\r\n\
+        "POST {}{path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nAccept: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n",
         proxy::LOCAL_PATH,
         body.len()
@@ -187,6 +208,7 @@ mod tests {
         let sock = sock.to_path_buf();
         std::thread::spawn(move || {
             serve(
+                "mcp/far",
                 std::io::BufReader::new(input),
                 &Arc::new(Mutex::new(out)),
                 &sock,
@@ -218,7 +240,7 @@ mod tests {
         writeln!(to, r#"{{"jsonrpc":"2.0","id":2,"method":"now"}}"#).unwrap();
         let answer = next(&mut from);
         assert_eq!(answer["id"], 2);
-        assert_eq!(answer["result"]["line"], "POST /.workroom/mcp HTTP/1.1");
+        assert_eq!(answer["result"]["line"], "POST /.workroom/mcp/far HTTP/1.1");
         writeln!(
             to,
             r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":"a"}}}}"#

@@ -8,11 +8,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { CATEGORY_DOT, CATEGORY_WORDS, nextMoveWords, saidLine, type Said } from "../../lib/workflows";
-import { CATEGORIES, FOLLOWS, final, has, idleSteps, plain, STARTS, type Step } from "../../lib/workflowText";
+import { CATEGORIES, FOLLOWS, final, has, idleSteps, plain, STARTS, startsAgent, type Step } from "../../lib/workflowText";
 import { StepPrompt } from "./PromptDialog";
 
 // What the person edits of one step, and what the step does, said in words. Keys the panel has no field for
-// (access, show, actions) are shown here and changed in the text. The prompt is picked here, and its file written.
+// (show, actions) are shown here and changed in the text. The prompt is picked here, and its file written.
 // The two actions that make a step's agent work (start it when an item comes in; follow the word it reports) are
 // switches here while each is all its list holds: nothing else starts an agent (docs/workflows.md).
 
@@ -51,13 +51,24 @@ function Field({ label, htmlFor, children, hint }: { label: string; htmlFor?: st
 }
 
 // A text field that changes the text when the person leaves it or presses Enter, not with each letter.
-function Commit({ id, value, onCommit, label, mono, disabled }: { id: string; value: string; onCommit: (v: string) => void; label: string; mono?: boolean; disabled?: boolean }) {
+function Commit({ id, value, onCommit, label, mono, numeric, placeholder, disabled }: { id: string; value: string; onCommit: (v: string) => void; label: string; mono?: boolean; numeric?: boolean; placeholder?: string; disabled?: boolean }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   const done = () => { if (v.trim() !== value) onCommit(v.trim()); };
   return (
-    <Input id={id} aria-label={label} value={v} disabled={disabled} className={cn("h-9", mono && "font-mono text-xs")}
+    <Input id={id} aria-label={label} value={v} disabled={disabled} placeholder={placeholder} inputMode={numeric ? "numeric" : undefined} className={cn("h-9", mono && "font-mono text-xs")}
       onChange={(e) => setV(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); done(); } }} />
+  );
+}
+
+// A limit: a whole number, or empty for none. What is no such number goes into the text as it is, and the program says
+// what is wrong with it.
+function Limit({ id, label, hint, value, onCommit, disabled }: { id: string; label: string; hint: string; value: number | undefined; onCommit: (v: string | number) => void; disabled?: boolean }) {
+  return (
+    <Field label={label} htmlFor={id} hint={hint}>
+      <Commit id={id} label={label} value={value === undefined ? "" : String(value)} placeholder="No limit" numeric disabled={disabled}
+        onCommit={(v) => onCommit(/^\d{1,9}$/.test(v) ? Number(v) : v)} />
+    </Field>
   );
 }
 
@@ -75,9 +86,11 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   const switches = final(step) ? [] : [STARTS, FOLLOWS].filter((a) => plain(step, a));
   const on = Object.entries(step.on ?? {}).filter(([t]) => !switches.some((a) => a.trigger === t));
   const idle = idleSteps([step]).length > 0;
+  // What its agent may do, and the check beside it, are asked where an agent is started.
+  const works = !final(step) && startsAgent(step), reads = step.access === "read", beside = !!step.beside?.length;
   const agentName = step.agent ? agents.find((a) => a.value === step.agent)?.label ?? step.agent : "";
   const facts: [string, ReactNode][] = [];
-  if (step.access) facts.push(["The agent may", step.access === "read" ? "only read the work" : "change the work"]);
+  if (step.access && !works) facts.push(["The agent may", step.access === "read" ? "only read the work" : "change the work"]);
   if (step.show?.length) facts.push(["Its agent is also shown", step.show.map((s) => ({ diff: "the change", last_message: "the last agent's message", command_output: "the last command's output", check: "how the project's check stands", notes: "each earlier step's note" } as Record<string, string>)[s] ?? s).join(", ")]);
   if (step.independent_of?.length) facts.push(["Done by another agent and model than", step.independent_of.map(nameOf).join(", ")]);
   if (step.max_visits !== undefined) facts.push(["At most", <span className="wb-num">{step.max_visits} {step.max_visits === 1 ? "try" : "tries"}, counted from your last decision</span>]);
@@ -146,11 +159,38 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
           )}
         </section>
       )}
+      {works && (
+        <section className="grid grid-cols-1 gap-3" aria-label="What its agent may do" data-part="step-reads">
+          <div className="grid gap-1">
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="wf-reads" className="text-sm">Its agent only reads the work</Label>
+              <Switch id="wf-reads" checked={reads} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("access", c ? "read" : undefined)} />
+            </div>
+            <p className="text-xs text-muted-foreground">{reads ? "It says what it found, and changes nothing. For a review, say." : "Off: it may change the work."}</p>
+          </div>
+          {(beside || (reads && has(step, FOLLOWS))) && (
+            <div className="grid gap-1">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="wf-beside" className="text-sm">Run the project's check at the same time</Label>
+                <Switch id="wf-beside" checked={beside} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("beside", c ? ["run_check"] : undefined)} />
+              </div>
+              <p className="text-xs text-muted-foreground">{beside
+                ? "The item goes on once both have ended. If the check failed, it goes where the outcome “failed” leads; if it passed, where the agent's outcome leads."
+                : "Off: only its agent works here."}</p>
+            </div>
+          )}
+        </section>
+      )}
       <div className="flex items-center justify-between gap-3">
         <Label htmlFor="wf-manual" className="text-sm">People may move items here by hand</Label>
         <Switch id="wf-manual" checked={step.manual !== false} disabled={readOnly}
           onCheckedChange={(c: boolean) => onKey("manual", c ? undefined : false)} />
       </div>
+      {/* What has ended stays in a final step, so it has no limit; one a file gives it can be emptied here. */}
+      {(!final(step) || step.max_items !== undefined) && (
+        <Limit id="wf-max-items" label="Most items here at once" value={step.max_items} disabled={readOnly} onCommit={(v) => onKey("max_items", v)}
+          hint="With so many here, the workflow keeps the next ones where they are until there is room. What you move goes through. Empty: no limit." />
+      )}
       {step.next_move && (
         <p id="wf-next-move" data-next-move={step.next_move} className="text-sm">
           <span className="text-muted-foreground">Next move: </span>{nextMoveWords(step.next_move, agentName)}
@@ -217,9 +257,9 @@ function StepAbout({ value, readOnly, onCommit }: { value: string; readOnly: boo
   );
 }
 
-export function WorkflowPanel({ name, about, start, steps, readOnly, problems, warnings, onTop }: {
-  name: string; about: string; start: string; steps: Step[]; readOnly: boolean; problems: Said[]; warnings: Said[];
-  onTop: (key: string, v: string) => void;
+export function WorkflowPanel({ name, about, start, stopNew, steps, readOnly, problems, warnings, onTop }: {
+  name: string; about: string; start: string; stopNew?: number; steps: Step[]; readOnly: boolean; problems: Said[]; warnings: Said[];
+  onTop: (key: string, v: string | number) => void;
 }) {
   const [a, setA] = useState(about);
   useEffect(() => setA(about), [about]);
@@ -250,6 +290,8 @@ export function WorkflowPanel({ name, about, start, steps, readOnly, problems, w
           options={steps.map((s) => ({ value: s.id, label: s.name || s.id, description: s.id }))}
           onChange={(v) => !readOnly && onTop("start", v)} />
       </Field>
+      <Limit id="wf-stop-new" label="Start nothing new while this many wait for you" value={stopNew} disabled={readOnly} onCommit={(v) => onTop("stop_new_when_waiting", v)}
+        hint="Counted in each project. What has begun goes on, and what you start yourself starts. Empty: no limit." />
     </div>
   );
 }

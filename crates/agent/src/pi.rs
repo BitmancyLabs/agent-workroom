@@ -40,7 +40,9 @@ const EXTENSION: &str = include_str!("pi_tools.mjs");
 /// by, so what comes between two messages is known to be the program's only by these.
 pub const MESSAGE_BEGINS: &str = "workroom: the model writes";
 pub const MESSAGE_ENDS: &str = "workroom: the model has written";
-/// Set by [`LAUNCH_FILE`] where the adapter marks what an extension says, so the two lines above can be told from
+/// How the extension's line begins that says what one request to the model used; the numbers follow, as JSON.
+pub const MODEL_USED: &str = "workroom: the model used";
+/// Set by [`LAUNCH_FILE`] where the adapter marks what an extension says, so the lines above can be told from
 /// words. An older adapter would show them.
 const MARKS: &str = "WORKROOM_MARKS_MESSAGES";
 /// The first pi-acp that marks it (`_meta.piAcp.notify`).
@@ -129,15 +131,21 @@ impl Install {
         })
     }
 
-    /// The files that give Pi the tools of `servers`, for the folder shown at [`FENCED_TOOLS_DIR`]: each one's name,
-    /// what it holds, and whether it is a program. `servers` are the ones that are programs, as
+    /// The files that give Pi the tools of `servers`, for the folder it finds at `dir` ([`FENCED_TOOLS_DIR`] in a
+    /// sandbox): each one's name, what it holds, and whether it is a program. `servers` are the ones that are programs, as
     /// [`crate::mcp::acp_servers`] gives them.
     ///
     /// The launcher is the account's with one more extension, named on its command line (`-e`), which Pi loads even
     /// where a launcher turns off the extensions Pi finds by itself. Only a conversation is given it (`--mode`): the
     /// adapter also starts the launcher to ask its version.
-    pub fn tools_files(&self, servers: &[serde_json::Value]) -> [(&'static str, String, bool); 3] {
-        let launcher = self.launcher.to_string_lossy().replace('\'', "'\\''");
+    pub fn tools_files(
+        &self,
+        servers: &[serde_json::Value],
+        dir: &str,
+    ) -> [(&'static str, String, bool); 3] {
+        let quoted = |word: &str| word.replace('\'', "'\\''");
+        let launcher = quoted(&self.launcher.to_string_lossy());
+        let extension = quoted(&format!("{dir}/{EXTENSION_FILE}"));
         let marks = if self.marks_notices() {
             format!("export {MARKS}=1\n")
         } else {
@@ -147,7 +155,7 @@ impl Install {
             "#!/bin/sh\n\
              {marks}\
              case \" $* \" in\n\
-             *\" --mode \"*) exec '{launcher}' \"$@\" -e {FENCED_TOOLS_DIR}/{EXTENSION_FILE} ;;\n\
+             *\" --mode \"*) exec '{launcher}' \"$@\" -e '{extension}' ;;\n\
              *) exec '{launcher}' \"$@\" ;;\n\
              esac\n"
         );
@@ -754,16 +762,18 @@ mod tests {
         assert!(found
             .env(true)
             .contains(&("PI_ACP_PI_COMMAND", launch.clone())));
-        let [(name, script, program), (_, extension, _), (_, servers, _)] =
-            found.tools_files(&[serde_json::json!({"name": "echo", "command": "/bin/echo"})]);
+        let [(name, script, program), (_, extension, _), (_, servers, _)] = found.tools_files(
+            &[serde_json::json!({"name": "echo", "command": "/bin/echo"})],
+            FENCED_TOOLS_DIR,
+        );
         assert!(program && launch.ends_with(name));
         assert!(script.contains(&format!(
-            "exec '{}' \"$@\" -e {FENCED_TOOLS_DIR}/workroom-tools.mjs",
+            "exec '{}' \"$@\" -e '{FENCED_TOOLS_DIR}/workroom-tools.mjs'",
             launcher.display()
         )));
         assert!(extension.contains("registerTool"));
         assert_eq!(servers, r#"[{"command":"/bin/echo","name":"echo"}]"#);
-        assert!([MESSAGE_BEGINS, MESSAGE_ENDS, MARKS]
+        assert!([MESSAGE_BEGINS, MESSAGE_ENDS, MODEL_USED, MARKS]
             .iter()
             .all(|word| extension.contains(&format!("\"{word}\""))
                 || extension.contains(&format!("env.{word}"))));
@@ -811,13 +821,19 @@ mod tests {
             (r#"{"name": "another", "version": "9.0.0"}"#, false),
         ] {
             write(&package, json);
-            let [(_, script, _), ..] = found.tools_files(&[]);
+            let [(_, script, _), ..] = found.tools_files(&[], FENCED_TOOLS_DIR);
             assert_eq!(
                 script.contains(&format!("export {MARKS}=1\n")),
                 marks,
                 "{json}"
             );
         }
+    }
+
+    #[test]
+    fn the_tools_know_workrooms_program_by_its_path() {
+        let line = format!("const AT_WORKROOM = \"{}\";", crate::mcp::WORKROOM_BRIDGE);
+        assert!(EXTENSION.contains(&line));
     }
 
     #[test]

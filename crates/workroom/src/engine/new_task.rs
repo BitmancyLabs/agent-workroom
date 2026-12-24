@@ -212,7 +212,10 @@ impl Engine {
             Self::new_task_defaults(&project, asked.body, named.is_some());
         let choices = choices_of(asked, named.as_ref(), project_model, project_effort)?;
         let dir = project.folder();
-        let (kind, agent) = self.who_runs(asked, dir, &project_kind, named.as_ref())?;
+        let (kind, agent) = self.who_runs(asked, dir, &org.id, &project_kind, named.as_ref())?;
+        if chat {
+            self.login_in_org(&agent.id, &org.id)?;
+        }
         if choices.mode == "accept-edits" && agent.rules.edits == agent::rules::Answer::Deny {
             return Err(no(
                 400,
@@ -320,6 +323,7 @@ impl Engine {
         &self,
         asked: &Asked,
         dir: &str,
+        org: &str,
         project_kind: &str,
         named: Option<&NamedAgent>,
     ) -> R<(String, AgentEntry)> {
@@ -329,12 +333,13 @@ impl Engine {
             None => asked.kind.unwrap_or("").to_string(),
         };
         if kind.is_empty() {
-            kind = self.kind_nobody_chose(dir, project_kind)?;
+            kind = self.kind_nobody_chose(dir, org, project_kind)?;
         }
         let Some(agent) = self.agent_of_kind(dir, &kind) else {
             let offered: Vec<String> = self
                 .agents_offered(dir)
                 .iter()
+                .filter(|a| self.agents().may_use(&a.id, org))
                 .map(|a| a.id.clone())
                 .collect();
             return Err(no(
@@ -384,9 +389,12 @@ impl Engine {
     /// say), never a sign-in they did not pick. A webhook's, a schedule's and another item's new items too.
     /// Where it is not offered now, the work is refused, and says why: it does not run as the project's own login.
     /// The project's own choice comes first, and is refused the same way when it is not offered now.
-    fn kind_nobody_chose(&self, dir: &str, project_kind: &str) -> R<String> {
+    fn kind_nobody_chose(&self, dir: &str, org: &str, project_kind: &str) -> R<String> {
         if project_kind.is_empty() {
-            return self.agents().default_for(dir).map_err(|why| no(409, why));
+            return self
+                .agents()
+                .default_in(dir, org)
+                .map_err(|why| no(409, why));
         }
         if self.agent_of_kind(dir, project_kind).is_none() {
             return Err(no(

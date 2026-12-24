@@ -1,7 +1,9 @@
 """The engine's areas are used from the top down: no new call from a lower area up to a higher one.
 
 The engine (`crates/workroom/src/engine`) is one module of the program, so test_module_loops.py does not look inside
-it. `AREAS` gives each of its files a place, from the bottom up: a file may use its own area and the ones below it.
+it. Each of its files has an area, and the areas stand one above another: a file may use its own and the ones below it.
+A new file says its area itself, in the comment at its top (`//! Area: Finish.`), and nothing is added here: one list
+of all files is a place where tasks that run side by side clash. `AREAS` has the order, and the files from before that.
 `KNOWN` holds the calls that go up still, a line for each function called from a file. The list only gets shorter: a
 new call up is not added to it, and whoever takes one out deletes its line. No total is written down anywhere: tasks
 that run side by side would all change that one number, and clash.
@@ -25,24 +27,25 @@ from test_module_loops import NOT_CODE
 
 ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "engine"
 
-# From the bottom up. `NAME/` is a folder with every file in it.
+# From the bottom up. `NAME/` is a folder with every file in it. A new file is not added: it says its area itself.
 AREAS = [
-    ("Base", """acting glance maker mod named_files office org_files per_turn push_refused repeats said shell starting task_facts
+    ("Base", """acting glance mod named_files office org_files per_turn push_refused record_look repeats said shell starting task_facts
         work_file parts/"""),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page before_start budgets
-        copilot_login launchers model_server offers probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
+        copilot_login launchers model_server model_server/ offers placing probe program_runs rest runs_as serving
+        task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding allowed examples goals guidance instructions kept lead_choices levels links memory
-        office_files org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
+        office_files office_read org_examples orgs packages project_controls project_files prompts services/table settings_page shares web"""),
     ("Checks", "cargos check check_ci check_fix check_line command_memory memory_watch own_words quick_check ready setup verdict"),
-    ("Views", "abilities at_once health news notices reading"),
-    ("Finish", """after_finish base_remote big_copy clashing_files disk_room done finish_combine finish_command finish_line
+    ("Views", "abilities health news notices reading"),
+    ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
         made moved publish tasks tidy unkeep update_waits versions"""),
-    ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
-        find_said session_reading wait_for messages/"""),
-    ("Workflow", "chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
-    ("Turns", """acp asking cuts gate lapses own_lists recover restart session standing stopping turn_line warm waits
-        whose_move turn/ composer/"""),
+    ("Team", """chats leads mcp mcp_server new_task own_words/ask own_words/first proposals reach
+        referred requests same_files find_said services/ session_reading wait_for messages/"""),
+    ("Workflow", "attached chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
+    ("Turns", """acp acp_used asking cuts gate lapses no_sandbox own_lists own_words/mend recover restart session standing stopping
+        turn_line warm waits turn/ composer/"""),
     ("Upkeep", "archive backups clock opening space"),
 ]
 
@@ -56,10 +59,8 @@ accounts Engine::change_setting_from
 accounts Engine::save_settings
 accounts Engine::settings_view
 actions/agents Engine::begin_turn_with
-actions/agents composer::Extra::add
 actions/mod Engine::begin_turn_with
 actions/mod Engine::send_queued
-actions/outcomes composer::Extra::shown
 actions/project_check Engine::bringing_back
 actions/status Engine::bringing_back
 actions/status Engine::send_queued
@@ -71,7 +72,6 @@ budgets Engine::notice
 budgets Engine::save_settings
 check Engine::flow_check_look
 check Engine::task_view
-check Engine::waits_for_check
 check actions::command_copy
 check_ci publish::plain
 check_fix Engine::begin_turn
@@ -79,15 +79,12 @@ check_fix Engine::big_words
 check_fix Engine::lead_news
 check_fix Engine::prompt_for
 check_fix Engine::queued
-check_fix Engine::waits_for_check
 check_line turn_line::memory
-check_line turn_line::place_words
 disk_room Engine::bringing_back
 examples Engine::add_workflow
 finish_line Engine::after_making
 finish_line Engine::bringing_back
 finish_line Engine::not_while_flowing
-finish_line turn_line::place_words
 guidance Engine::reading_for
 health Engine::bringing_back_count
 lead_choices Engine::after_of_new_task
@@ -137,7 +134,6 @@ new_task composer::Extra::stored
 new_task composer::attachments::attachments_of
 new_task composer::valid_choice
 notices Engine::lead_news
-notices Engine::waits_for_check
 notices actions::Flow::of
 notices actions::Flow::why
 probe Engine::acp_first
@@ -174,12 +170,7 @@ rest composer::Extra::whole_in
 rest restart::told_cut_on_purpose
 rooms Engine::begin_turn_with
 rooms Engine::cut_why
-rooms composer::Extra::add
 rooms composer::Extra::attached
-rooms composer::Extra::from_stored
-rooms composer::Extra::keep_newest
-rooms composer::Extra::shown
-rooms composer::Extra::stored
 rooms composer::attachments::attachments_of
 runs_as Engine::begin_turn_with
 runs_as Engine::flow_keep
@@ -197,7 +188,6 @@ starts_after Engine::line_view
 task_agent Engine::org_limits
 task_agent Engine::org_of_task
 task_agent Engine::packages_bind
-task_agent Engine::record_lines
 task_agent Engine::shared_binds
 task_agent Engine::tools_changed_by_hand
 task_agent Engine::versions_bind
@@ -227,10 +217,11 @@ web Engine::running_turn
 who_runs Engine::forget_writers_conversation
 who_runs Engine::line_moved
 writer Engine::begin_turn_with
-writer composer::Extra::from_stored
-writer composer::Extra::stored_in
 """
 
+# How a file says its area: a line of the comment at its top. In a folder's `mod.rs` it holds for the whole folder.
+SAID = re.compile(r"\A(?://!.*\n)*?//! Area: ([^\n]*?)\.?\n")
+NEARLY = re.compile(r"^//!? *area:", re.IGNORECASE | re.MULTILINE)
 TOKEN = re.compile(r"\w+|::|->|=>|\.\.|[^\s\w]")
 WORD = re.compile(r"[A-Za-z_]\w*")
 OPEN, CLOSE = {"(", "[", "{"}, {")", "]", "}"}
@@ -854,24 +845,46 @@ def sources_in(folder: Path) -> dict[str, str]:
             if "tests" not in n.parts and not n.name.endswith("_tests")}
 
 
-def places_of(files, areas=AREAS) -> tuple[dict[str, int], list[str]]:
-    """Each file's area, as its number from the bottom, and what is wrong with the list of areas."""
+def name_of(file: str, named) -> str:
+    """The name in `named` that holds for a file: its own, else the nearest folder's, else its first folder."""
+    folders = file.split("/")[:-1]
+    names = [file, *("/".join(folders[:n]) + "/" for n in range(len(folders), 0, -1))]
+    return next((name for name in names if name in named), names[-1])
+
+
+def places_of(sources: dict[str, str], areas=AREAS) -> tuple[dict[str, int], list[str]]:
+    """Each file's area, as its number from the bottom, and what is wrong with where the files say they belong."""
     named: dict[str, int] = {}
     wrong = []
+    order = [area for area, _ in areas]
     for number, (_, names) in enumerate(areas):
         for name in names.split():
             if name in named:
-                wrong.append(f"{name} is in two areas: {areas[named[name]][0]} and {areas[number][0]}")
+                wrong.append(f"{name} is in two areas: {order[named[name]]} and {order[number]}")
             named[name] = number
+    listed = set(named)
+    for file, text in sorted(sources.items()):
+        said = SAID.match(text)
+        name = file.removesuffix("mod") if file.endswith("/mod") else file
+        if said and said[1] not in order:
+            wrong.append(f"{file}.rs says that its area is {said[1]}, and there is none of that name: "
+                         f"{', '.join(order)}")
+        elif said and name in listed:
+            wrong.append(f"{file}.rs says its area itself, so take {name} out of AREAS")
+        elif said:
+            named[name] = order.index(said[1])
+        elif NEARLY.search(text):
+            wrong.append(f"{file}.rs seems to say its area, but not as `//! Area: {order[-1]}.` in the comment at its top")
     places = {}
-    for file in sorted(files):
-        name = file if file in named else file.split("/")[0] + "/"
+    for file in sorted(sources):
+        name = name_of(file, named)
         if name in named:
             places[file] = named[name]
-        else:
-            wrong.append(f"{file}.rs has no area: add it to the one in AREAS whose work it does")
-    here = {f if f in named else f.split("/")[0] + "/" for f in files}
-    wrong += [f"{name} is in AREAS and not in the engine's folder: take it out" for name in sorted(named.keys() - here)]
+        elif not SAID.match(sources[file]):
+            wrong.append(f"{file}.rs has no area: say the one whose work it does in the comment at its top, as in "
+                         f"`//! Area: {order[-1]}.` ({', '.join(order)}, from the bottom up)")
+    here = {name_of(f, named) for f in sources}
+    wrong += [f"{name} is in AREAS and not in the engine's folder: take it out" for name in sorted(listed - here)]
     return places, wrong
 
 
@@ -885,7 +898,7 @@ def wrong_in(sources: dict[str, str], known: list[str], areas=AREAS) -> str:
     """What is to be put right, in words for whoever made the change; empty when nothing is."""
     places, wrong = places_of(sources, areas)
     if wrong:
-        return "the engine's areas (AREAS in this test) do not fit its files:\n  " + "\n  ".join(wrong)
+        return "the engine's areas do not fit its files:\n  " + "\n  ".join(wrong)
     area = lambda file: areas[places[file]][0]
     up = calls_up(sources, places)
     said = []
@@ -987,12 +1000,29 @@ class EngineAreas(unittest.TestCase):
             self.assertIn("Delete their lines", said)
 
     def test_a_file_without_an_area_is_named_and_so_is_an_area_without_its_file(self):
-        self.assertIn("brand_new.rs has no area", wrong_in({**FILES, "brand_new": ""}, [], SMALL))
+        said = wrong_in({**FILES, "brand_new": "//! What it does.\n\nfn a() {}\n//! Area: Checks.\n"}, [], SMALL)
+        self.assertIn("brand_new.rs has no area: say the one", said)
         self.assertIn("turn/more", places_of({**FILES, "turn/more": ""}, SMALL)[0])
         self.assertIn("words is in AREAS and not in the engine's folder",
                       wrong_in({f: t for f, t in FILES.items() if f != "words"}, [], SMALL))
         twice = [*SMALL[:2], ("Turns", "queue turn/ check")]
         self.assertIn("check is in two areas: Checks and Turns", wrong_in(FILES, [], twice))
+
+    def test_a_file_says_its_area_itself(self):
+        new = {"brand_new": "//! What it does.\n//!\n//! Area: Checks.\n\nuse super::*;\nfn a() {}\n",
+               "more/mod": "//! Area: Turns\n", "more/one": "//! One of them.\n"}
+        places, wrong = places_of({**FILES, **new}, SMALL)
+        self.assertEqual((places["brand_new"], places["more/mod"], places["more/one"], wrong), (1, 2, 2, []))
+        up = wrong_in({**FILES, **new, "brand_new": new["brand_new"] + "fn f() { turn::cut(\"\"); }"}, [], SMALL)
+        self.assertIn("brand_new.rs (Checks) calls turn::cut, which is in turn/mod.rs (Turns)", up)
+        self.assertIn("there is none of that name: Base, Checks, Turns",
+                      wrong_in({**FILES, "brand_new": "//! Area: Cheques.\n"}, [], SMALL))
+        self.assertIn("seems to say its area", wrong_in({**FILES, "turn/new": "//! area: Base.\n"}, [], SMALL))
+        deep = {"turn/sub/mod": "//! Area: Base.\n", "turn/sub/one": "", "turn/other/one": ""}
+        places, wrong = places_of({**FILES, **deep}, SMALL)
+        self.assertEqual(([places[f] for f in deep], wrong), ([0, 0, 2], []))
+        self.assertIn("take check out of AREAS",
+                      wrong_in({**FILES, "check": "//! Area: Checks.\n" + FILES["check"]}, [], SMALL))
 
     def test_each_way_to_call_is_seen(self):
         for code in ("fn f() { turn::cut(\"\"); }", "fn f() { super::turn::cut(\"\"); }",

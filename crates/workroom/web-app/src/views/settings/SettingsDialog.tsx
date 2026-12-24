@@ -8,9 +8,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState } from "react";
 import { ConsentNote } from "@/components/app/consent";
+import { WaitingDialog } from "@/components/app/fetched";
 import { api } from "../../lib/api";
 import { loadState, useAppState } from "../../lib/appState";
-import { useHere } from "../../lib/here";
+import { openOrgOf, useHere } from "../../lib/here";
+import { ScopeLine, useScope } from "@/components/app/scope";
 import { hide } from "../../lib/overlay";
 import { go } from "../../lib/route";
 import { GONE_WORDS, restartWorkroom } from "../../lib/restart";
@@ -59,22 +61,26 @@ function RestartBar({ id, waiting }: { id: string; waiting: number }) {
 // The projects, each with its folder and what it sets of its own, and a way to its settings. Settings that are not
 // a project's own are every project's.
 function ProjectsOwn({ onOpen, labelOf }: { onOpen: (id: number) => void; labelOf: (key: string) => string }) {
-  const st = useAppState();
-  const projects: any[] = st?.projects ?? [];
+  const count = useAppState()?.projects?.length ?? 0;
   const here = useHere();
-  if (!projects.length) return <p className="dim small">No projects yet.</p>;
+  const scope = useScope();
+  const projects: any[] = scope.st?.projects ?? [];
+  if (!count) return <p className="dim small">No projects yet.</p>;
   return (
+    <>
+    <div className="kit"><ScopeLine id="settings-projects-scope" scope={scope} more={count - (here?.projects.length ?? 0)} /></div>
     <ul className="plain own-list">{projects.map((p) => {
       const own: string[] = p.own_settings ?? [];
       return (
         <li key={p.id} data-project={p.id}>
-          <div className="row"><b className="grow">{here?.nameOf(p.id) || p.path}</b>
+          <div className="row"><b className="grow">{p.name || p.path}</b>
             <button type="button" className="link" data-open-project={p.id} onClick={() => onOpen(p.id)}>Settings of this project</button></div>
           <div className="mono small dim">{p.path}</div>
           <div className="small">{own.length ? `Its own: ${own.map(labelOf).join(", ")}. The rest as every project.` : "Nothing of its own: as every project."}</div>
         </li>
       );
     })}</ul>
+    </>
   );
 }
 
@@ -139,7 +145,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
     settingsFns.add(fn);
     return () => { settingsFns.delete(fn); };
   }, []);
-  if (!v) return null;
+  if (!v) return <WaitingDialog id="settings" />;
   // New work runs as another account than the default login (agent.default): the default login's row says so, so the
   // two rows do not read as two answers to one question.
   const newWork = (st?.kinds ?? []).find((k: any) => k.default && !k.own);
@@ -213,7 +219,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
                 <div className="mono small">{v.file ?? "None: set HOME or WORKROOM_CONFIG."}</div>
                 <div className="setting-label spaced">Projects</div>
                 <div className="setting-help">Each project stays in its own folder. Workroom keeps its tasks' working copies in the data folder above, under worktrees, never in the project's folder.</div>
-                <ProjectsOwn onOpen={(id) => { hide("settings"); void openProjectSettings(id); }} labelOf={(k) => v.settings.find((r: any) => r.key === k)?.label ?? k} />
+                <ProjectsOwn onOpen={(id) => { hide("settings"); void openOrgOf(id).then((open) => { if (open) void openProjectSettings(id); }); }} labelOf={(k) => v.settings.find((r: any) => r.key === k)?.label ?? k} />
                 <DatabaseCopies made={v.database_copies} />
                 <div className="setting-label spaced">Decided by the environment</div>              </div> : null}
             </section>

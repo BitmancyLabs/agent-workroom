@@ -6,7 +6,7 @@ import { loadState } from "../../lib/appState";
 import { openTask } from "../../lib/openTask";
 import { hide } from "../../lib/overlay";
 import { ownWordsOf, ownWordsUsed, READS } from "../../lib/ownWords";
-import { isClosed } from "../../lib/words";
+import { isClosed, isResting, restWhy } from "../../lib/words";
 import { CardFoot } from "./cards";
 
 // A quick check for somebody who writes no command: what must always be true of the work, one sentence a line. Asked for
@@ -34,10 +34,13 @@ export function ProjectOwnWords({ p, st }: { p: any; st: any }) {
   };
   const shown = own?.shown?.state, changed = !!own?.shown?.changed && !used;
   const stands = open
-    ? shown === "ready" && !own?.yes ? own?.shown?.changed ? "A task changed its rules since you said yes: see what the new ones catch, then say yes or no." : "It is made, and waits for you: see what it catches, then say yes or no."
+    ? task.pending ? "It waits for you: the agent asks something in the task."
+      : shown === "ready" && !own?.yes ? own?.shown?.changed ? "A task changed its rules since you said yes: see what the new ones catch, then say yes or no." : "It is made, and waits for you: see what it catches, then say yes or no."
       : own?.yes ? "You said yes. It is used once the task that made it is finished."
       : shown === "none" ? "None of these sentences can be checked by a program. The task says why."
       : shown === "not_ready" && task.state !== "working" ? own?.shown?.tree ? "It is not ready: Workroom tried it and it did not work. The task says why." : "The agent stopped and has not written it yet. See what it says in the task."
+      : isResting(task) ? restWhy(task)
+      : !shown && task.state === "idle" && !task.own_words_tries && !task.line ? "The agent has stopped, and the check is not made yet. See what it says in the task."
       : "An agent is making it. You see it work before it is used."
     : used ? "In use: agents of this project look at their work with it."
     : over && changed ? "Not in use: the rules changed since you said yes. See what the new ones catch, then say yes or no."

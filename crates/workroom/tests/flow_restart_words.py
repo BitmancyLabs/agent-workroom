@@ -1,6 +1,6 @@
 """The flow check's `restart_words` part, in a Workroom of its own: `flow.py WORKROOM --only restart_words` runs it alone.
 What the parts share is in flowlib.py."""
-import http.client, pathlib, signal, sqlite3, subprocess
+import http.client, pathlib, signal, sqlite3, subprocess, time
 from flowlib import check, idle, new_repo, says, until, Workroom, WORKROOM
 
 # fits: crates/workroom/src/engine/waits.rs crates/workroom/src/engine/waits/* crates/workroom/src/task_cli/said.rs
@@ -68,6 +68,10 @@ def restart_words(base, others):
         in_db("DROP TRIGGER put_off")
         in_db("UPDATE resume_after_limit SET at = 0")
         v = h.wait(slow, lambda v: idle(v) and len(v["turns"]) == 2)
-        check("went on" in says(v) and "its answer is ready to read" in run("show", slow)[1], "then it goes on by itself", str(says(v)))
+        # The turn's end is there a moment before the task counts as ready.
+        end = time.time() + 20
+        while "its answer is ready to read" not in (shown := run("show", slow)[1]) and time.time() < end:
+            time.sleep(0.2)
+        check("went on" in says(v) and "its answer is ready to read" in shown, "then it goes on by itself", f"{says(v)} {shown[:400]}")
     except Exception as e:
         check(False, "the restart_words part ran to its end", repr(e)[:600])

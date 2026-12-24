@@ -4,6 +4,7 @@ mod accounts;
 mod agents;
 mod entries;
 mod named;
+mod sandbox_off;
 mod table;
 
 fn from(text: &str) -> Result<Settings, String> {
@@ -303,6 +304,26 @@ fn a_project_is_in_one_organization_which_is_no_setting_of_its_own() {
     s.put_project("/srv/letter", "rules.commands", Some("ask"));
     s.put_project_org("/srv/letter", None);
     assert_eq!(s.project_org("/srv/letter"), basics::names::DEFAULT_ORG);
+    // The workspace is another: it changes nothing an agent runs with, and a move to another organization takes it out.
+    let mut w =
+        from("[projects.\"/srv/letter\"]\norg = \"newsroom\"\nworkspace = \"weekly\"\n").unwrap();
+    assert!(w.project_dirs().is_empty() && w.project_values("/srv/letter").is_empty());
+    assert_eq!(
+        w.project_workspaces().into_iter().collect::<Vec<_>>(),
+        [("/srv/letter".to_string(), "weekly".to_string())]
+    );
+    w.put_project_org("/srv/letter", Some("newsroom"));
+    assert_eq!(w.project_workspaces().len(), 1, "it did not move");
+    w.put_project_org("/srv/letter", Some("studio"));
+    assert!(w.project_workspaces().is_empty());
+    for bad in [
+        "workspace = \"Weekly letter\"",
+        "workspace = \"../x\"",
+        "workspace = 3",
+    ] {
+        let said = from(&format!("[projects.\"/srv/letter\"]\n{bad}\n")).unwrap_err();
+        assert!(said.contains("a workspace's id"), "{bad}: {said}");
+    }
     // The workflow a project names is a second such word, beside its organization.
     assert_eq!(s.project_workflow("/srv/notes"), None);
     s.put_project_workflow("/srv/notes", Some("draft-and-check"));

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "01:33",
+  "kind": "new",
+  "title": "Services to add with one press",
+  "body": "The Tools page lists well-known services your agents can use, such as Airtable, Stripe or a flight search. Each says what agents can do there and whether it needs a key. Press one, and its address is filled in for you.",
+  "open": "tools",
+  "moved": []
+}

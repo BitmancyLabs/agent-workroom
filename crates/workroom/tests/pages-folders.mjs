@@ -117,14 +117,14 @@ try {
 
   // A Word document and an Excel workbook the agent changed: Review & finish shows the paragraphs and the cells that
   // changed, not a diff of zipped files, so a person who never opens a diff reads what they would keep.
-  fs.writeFileSync(`${notes}/letter.docx`, docx(["Dear neighbour,", "The fence is ours.", "Thanks, Sam"]));
-  fs.writeFileSync(`${notes}/budget.xlsx`, xlsx([["Item", "Cost"], ["Rent", 1200], ["Food", 300]]));
+  fs.writeFileSync(`${notes}/letter.docx`, docx([{ h: 1, text: "Our fence" }, "Dear neighbour,", "The fence is ours.", { row: ["Paint", "Who"] }, { row: ["Green", "Sam"] }, "Thanks, Sam"]));
+  fs.writeFileSync(`${notes}/budget.xlsx`, xlsx([["Item", "Cost", "Due"], ["Rent", 1200, { day: 46392 }], ["Food", 300]]));
   const id3 = (await post("/api/tasks", { project_id: pid, title: "Letter and budget", prompt: "say I will read them." })).id;
   await post(`/api/tasks/${id3}/start`);
   await waitFor(async () => (await get(`/api/tasks/${id3}`)).task.state === "idle", "the third task's first turn to end");
   const copyOf = (await get(`/api/tasks/${id3}`)).task.worktree;
-  fs.writeFileSync(`${copyOf}/letter.docx`, docx(["Dear neighbour,", "The fence is ours.", "Shall we paint it together?", "Thanks, Sam"]));
-  fs.writeFileSync(`${copyOf}/budget.xlsx`, xlsx([["Item", "Cost"], ["Rent", 1250], ["Power", 90], ["Food", 300]]));
+  fs.writeFileSync(`${copyOf}/letter.docx`, docx([{ h: 1, text: "Our fence" }, "Dear neighbour,", "The fence is ours.", "Shall we paint it together?", { row: ["Paint", "Who"] }, { row: ["Green", "Sam"] }, { row: ["Brush", "You"] }, "Thanks, Sam"]));
+  fs.writeFileSync(`${copyOf}/budget.xlsx`, xlsx([["Item", "Cost", "Due"], ["Rent", 1250, { day: 46392 }], ["Power", 90], ["Food", 300]]));
   await post(`/api/tasks/${id3}/prompt`, { text: "say Done." });
   await waitFor(async () => (await get(`/api/tasks/${id3}/diff`)).files?.length === 2, "the changed document and workbook to be in the work");
   await b.goto(`${w.url}#task-${id3}`);
@@ -134,9 +134,12 @@ try {
   await b.click("#rv-files [data-file='letter.docx']");
   await b.wait("#preview[data-preview=document] .preview-doc", 10000);
   const letter = await b.text("#preview");
-  ok(/1 paragraph added, 0 taken out/.test(letter) && await b.text("#preview .preview-doc p.add") === "Shall we paint it together?"
+  ok(/2 paragraphs added, 0 taken out/.test(letter) && await b.text("#preview .preview-doc p.add") === "Shall we paint it together?"
     && !/word\/document\.xml|Binary/i.test(letter) && await b.text("#rv-files [data-file='letter.docx']") === "letter.docx",
     "a changed Word document shows its paragraphs, the one the agent added marked, and the file list counts no lines for it", letter);
+  const rows = await b.evaluate(`[...document.querySelectorAll("#preview .preview-doc table tr")].map((r) => (r.className || "same") + ":" + [...r.cells].map((c) => c.textContent).join("|"))`);
+  ok(await b.text("#preview .preview-doc [role=heading]") === "Our fence" && rows.join() === "same:Paint|Who,same:Green|Sam,add:Brush|You",
+    "its heading stands out, and its table is a table with the added row marked", rows);
   await w.shot("kept-folder-document.png");
   await b.click("#rv-files [data-file='budget.xlsx']");
   await b.wait("#preview[data-preview=sheets] [data-sheet=Budget] table", 10000);
@@ -146,6 +149,7 @@ try {
     && await b.evaluate("document.querySelector('#preview tr.add').textContent") === "3Power90"
     && await b.evaluate("document.querySelectorAll('#preview tr.changed, #preview tr.add, #preview tr.del').length") === 2,
     "a changed spreadsheet shows its cells, the changed one saying what it was and the added row marked, the rows below it not", sheet);
+  ok(/2027-01-05/.test(sheet) && !/46392/.test(sheet), "a cell that holds a day shows the day, not Excel's number for it", sheet);
   await w.shot("kept-folder-sheet.png");
 } catch (e) { await w.done(e); }
 await w.done();

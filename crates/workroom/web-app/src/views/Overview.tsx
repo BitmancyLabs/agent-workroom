@@ -2,7 +2,7 @@
 // that waits, oldest first) and Tasks (every task, and the projects' table under it, views/Projects.tsx).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { placeName } from "../lib/chats";
-import { useHere, type Here } from "../lib/here";
+import { needsCount, taskTitle, useHere, type Here } from "../lib/here";
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
@@ -13,7 +13,7 @@ import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
 import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
-import { moveOf, needsCount, othersOf, yoursOf } from "../lib/move";
+import { moveOf, othersOf, yoursOf } from "../lib/move";
 import { MoveLine } from "../task/MoveLine";
 import { AnswerCard, OtherMoves } from "./OtherMoves";
 import { ago, clockTime } from "../lib/time";
@@ -21,6 +21,7 @@ import { plainWhy } from "../lib/plain";
 import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
 import { AskNew, askTitle, AskWrites, commandOf, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
+import { sentWords, ServiceAsk } from "../task/ServiceAsk";
 import { CardButton, CardGrid, Exactly, Fold, MD_IN_CARD, WaitCard, widest } from "../task/WaitCard";
 import { Markdown } from "../lib/Markdown";
 import { Page } from "../pages/Page";
@@ -40,9 +41,9 @@ import { HeldCard } from "../task/Messages";
 import { ProposalCards, proposalsOf } from "../task/Proposals";
 import { ShareAskCards, shareAsksOf } from "../task/Shares";
 import { CHAT, newTask } from "../lib/newTask";
-import { OtherTasks } from "../pages/OtherOrgs";
+import { OtherOrgs, OtherTasks } from "../pages/OtherOrgs";
 import { addedHere, noProjectYet, ProjectTable } from "./Projects";
-import { openSetup } from "./Setup";
+import { openSetup } from "../lib/openSetup";
 import { GettingStarted } from "./GettingStarted";
 
 type Task = any;
@@ -102,6 +103,8 @@ function askWhat(p: any): [Icon, string, ReactNode] {
   if (i.file_path) return [p.tool === "Read" ? FileText : FilePen, kind, <Exactly text={local(i.file_path)} />];
   const web = webAsk(p);
   if (web) return [Globe, kind, <><Exactly text={web.text} />{web.note ? <What>{web.note}</What> : null}</>];
+  const sent = sentWords(p);
+  if (sent) return [Globe, kind, <><Exactly text={sent} /><ServiceAsk s={p.service} /></>];
   return [Wrench, kind, <Exactly text={local(JSON.stringify(i, null, 2))} />];
 }
 // A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
@@ -216,28 +219,21 @@ function AskCard({ t, p, at, open }: { t: Task; p: any; at: At; open: Open }) {
 const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}</div>;
 // Messages between agents held for the person (docs/messages.md), oldest first, each waiting for Release or Drop, and
 // the tasks agents proposed, each waiting for Start or Dismiss, and the folders agents asked to read.
-const heldOf = (st: any): any[] => [...(st?.held_messages ?? []), ...proposalsOf(st), ...shareAsksOf(st)];
 function HeldMessages({ st, confirm }: { st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
   return <>{(st?.held_messages ?? []).map((m: any) => <HeldCard key={`m${m.id}`} m={m} st={st} confirm={confirm} onOpen={() => openTask(m.to_task, "messages")} />)}</>;
 }
 const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
 
-// The last few entries of the record that are the open organization's or no organization's, in words, read again at most
-// once every few seconds while the state changes. With several organizations more are read, to have a few of this one.
+// The last few entries of the record that are the open organization's or this computer's own, in words, read again at
+// most once every few seconds while the state changes. The server leaves the other organizations' out.
 const HAPPENED = 8;
 function useHappened(st: any, here: Here | null) {
-  const limit = here?.many ? HAPPENED * 12 : HAPPENED;
-  const q = useQuery({ queryKey: ["happened", limit], enabled: !!here, queryFn: () => api("GET", `/api/record?limit=${limit}`) });
+  const org = here?.id;
+  const q = useQuery({ queryKey: ["happened", org], enabled: org !== undefined, queryFn: () => api("GET", `/api/record?limit=${HAPPENED}&org=${encodeURIComponent(org!)}`) });
   const [again] = useState(() => later(reread([["happened"]]), { ms: 3000, min: 300, mode: "throttle" }));
   useEffect(() => { if (st) again.soon(); }, [st, again]);
   useEffect(() => again.cancel, [again]);
-  const elsewhere = (e: any) => {
-    const task = taskSubject(e);
-    if (task && st?.tasks?.some((t: any) => t.id === task)) return !!here?.otherOfTask(task);
-    const project = Number(/^project\/(\d+)$/.exec(e.subject ?? "")?.[1] ?? 0);
-    return !!here?.otherOf(project) || (!project && !!here?.others.some((o) => o.org.id === e.detail?.org));
-  };
-  return (q.data?.entries as any[] | undefined)?.filter((e) => !elsewhere(e)).slice(-HAPPENED);
+  return q.data?.entries as any[] | undefined;
 }
 const taskSubject = (e: any) => Number(/^task\/(\d+)$/.exec(e.subject ?? "")?.[1] ?? 0);
 function Happened({ st, here }: { st: any; here: Here | null }) {
@@ -298,9 +294,10 @@ export function waitsOn(st: any): Map<number, number[]> {
   return out;
 }
 function Waiting({ st, here }: { st: any; here: Here | null }) {
-  const waits = new Map([...waitsOn(st)].filter(([id]) => !here?.otherOfTask(id)));
+  const waits = new Map([...waitsOn(st)].filter(([id]) => !here || here.holdsTask(id)));
   if (!waits.size) return null;
-  const title = (id: number) => taskTitleOf(st, id) || `task ${id}`;
+  const title = (id: number) => taskTitle(here, st, id) || `task ${id}`;
+  const away = (id: number) => !!here && !here.holdsTask(id);
   const projectOf = (id: number) => st?.tasks?.find((t: any) => t.id === id)?.project_id;
   const nameOf = (id: number) => here?.nameOf(projectOf(id)) ?? projectNameOf(st, projectOf(id));
   return (
@@ -310,7 +307,7 @@ function Waiting({ st, here }: { st: any; here: Here | null }) {
         <button key={id} type="button" className="mini" data-task={id} onClick={() => go(`task-${id}`)}>
           <span className="dot warn"></span>
           <span className="t">{title(id)}<span className="dim">{` · ${nameOf(id)}`}</span></span>
-          <span className="dim waits-on">{`waits on ${on.map((b) => `“${title(b)}”${projectOf(b) !== projectOf(id) ? ` (${nameOf(b)})` : ""}`).join(", ")}`}</span>
+          <span className="dim waits-on">{`waits on ${on.map((b) => away(b) ? title(b) : `“${title(b)}”${projectOf(b) !== projectOf(id) ? ` (${nameOf(b)})` : ""}`).join(", ")}`}</span>
         </button>
       ))}</div>
     </div>
@@ -322,7 +319,7 @@ function Waiting({ st, here }: { st: any; here: Here | null }) {
 const REQ_DOT: Record<string, string> = { open: "", working: "info", needs_input: "warn", done: "ok", declined: "bad" };
 const REQ_WORD: Record<string, string> = { open: "not started", working: "working", needs_input: "waits on you", done: "answered", declined: "declined" };
 function Requests({ st, here }: { st: any; here: Here | null }) {
-  const list: any[] = (st?.requests ?? []).filter((r: any) => !here?.otherOf(r.to_project ?? r.from_project));
+  const list: any[] = here?.st.requests ?? [];
   if (!list.length) return null;
   return (
     <div id="overview-requests" className="box mt-[22px]">
@@ -343,14 +340,15 @@ export function Overview({ el }: { el: HTMLElement }) {
   const st = useAppState();
   const [mode, setMode] = useState<"summary" | "board">("summary");
   useEffect(() => { el.classList.toggle("board-only", mode === "board"); }, [el, mode]);
-  // The open organization's own work; what waits on the person is every organization's, as on Needs you.
+  // The open organization's own work, and what waits on the person in it.
   const here = useHere();
   const tasks: Task[] = here?.tasks ?? [];
-  const needs = useMemo(() => needsOf(st), [st]);
-  const asks = useAsks(st, needs);
+  const own = here?.st;
+  const needs = useMemo(() => needsOf(own), [own]);
+  const asks = useAsks(own, needs);
   const [confirmDialog, confirm] = useConfirm();
-  const all = needsCount(st);
-  const waitingElsewhere = (here?.others ?? []).reduce((n, o) => n + o.waiting, 0);
+  const waiting = needsCount(here);
+  const waitingElsewhere = here?.waitingElsewhere ?? 0;
   const running = tasks.filter(goesOn);
   // Every project of it, with tasks or not: one just added counts.
   const projects = here?.projects.length ?? 0;
@@ -359,7 +357,7 @@ export function Overview({ el }: { el: HTMLElement }) {
   const col: Record<string, Task[]> = {
     // One that waits in line for room, or whose first turn waits for something else, has not started its turn either,
     // and its card says so.
-    new: tasks.filter((t) => notStarted(t) || stageOf(t) === "line"), needs: needs.filter((t) => !here?.otherOfTask(t.id)),
+    new: tasks.filter((t) => notStarted(t) || stageOf(t) === "line"), needs,
     // Finished, with its work on its way into the project by itself: it is under way too, and its card says so.
     running: tasks.filter((t) => ["running", "finishing"].includes(stageOf(t))),
     finished: tasks.filter((t) => isClosed(t) && (t.state_ts ?? 0) >= today),
@@ -371,7 +369,7 @@ export function Overview({ el }: { el: HTMLElement }) {
   return (
     <>
       <div className="view-head">
-        <div><h1 className="text-balance">Overview</h1><p id="overview-sum" className="dim">{here ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${all} need${all === 1 ? "s" : ""} you${waitingElsewhere ? `, ${waitingElsewhere === all ? (all === 1 ? "in another organization" : "all in other organizations") : `${waitingElsewhere} of them in other organizations`}` : ""}` : ""}</p></div>
+        <div><h1 className="text-balance">Overview</h1><p id="overview-sum" className="dim">{here ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${projects} project${projects === 1 ? "" : "s"} · ${running.length} running · ${waiting} need${waiting === 1 ? "s" : ""} you${waitingElsewhere ? ` · ${waitingElsewhere} more in other organizations` : ""}` : ""}</p></div>
         <div className="seg" id="overview-mode" role="tablist">
           <button data-mode="summary" className={mode === "summary" ? "on" : ""} type="button" onClick={() => setMode("summary")}>Summary</button>
           <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" onClick={() => setMode("board")}>Board</button>
@@ -398,10 +396,10 @@ export function Overview({ el }: { el: HTMLElement }) {
       <div id="overview-summary" hidden={!!st && !hasProjects}>
         <div id="needs-section">
           {confirmDialog}
-          <h4 className="sec warn">Needs you · <span id="needs-n">{String(all)}</span></h4>
-          <CardGrid id="needs-cards" n={all}>{all ? <><ShareAskCards st={st} /><ProposalCards st={st} /><HeldMessages st={st} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</CardGrid>
+          <h4 className="sec warn">Needs you · <span id="needs-n">{String(waiting)}</span></h4>
+          <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><HeldMessages st={own} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</CardGrid>
         </div>
-        <OtherMoves st={st} id="overview-others" className="mt-[22px]" />
+        <OtherMoves st={own} id="overview-others" className="mt-[22px]" />
         <GoalRows st={st} here={here} />
         <Waiting st={st} here={here} />
         <Requests st={st} here={here} />
@@ -434,7 +432,7 @@ export function Overview({ el }: { el: HTMLElement }) {
             )) : <div className="col-empty">Nothing here</div>}
           </div>
         ))}</div>
-        {mode === "board" ? <OtherMoves st={st} id="board-others" among={tasks} className="mt-[22px]" /> : null}
+        {mode === "board" ? <OtherMoves st={own} id="board-others" className="mt-[22px]" /> : null}
       </div>
     </>
   );
@@ -460,11 +458,13 @@ function NeedGroup({ name, title, hint, n, children }: { name: string; title: st
 export function NeedsView() {
   const st = useAppState();
   const here = useHere();
-  const needs = useMemo(() => needsOf(st), [st]);
-  const asks = useAsks(st, needs);
+  // The open organization's alone; of what waits in the others the page says how many, and no more.
+  const own = here?.st;
+  const needs = useMemo(() => needsOf(own), [own]);
+  const asks = useAsks(own, needs);
   const [confirmDialog, confirm] = useConfirm();
-  const all = needsCount(st);
-  const running: Task[] = (st?.tasks ?? []).filter(goesOn);
+  const all = needsCount(here);
+  const running: Task[] = (own?.tasks ?? []).filter(goesOn);
   // The server says how much waits on each: work that stops without an answer, a next move, an answer to read.
   const answers = needs.filter((t) => moveOf(t).level === "stops"), reads = needs.filter((t) => moveOf(t).level === "read");
   const turns = needs.filter((t) => !answers.includes(t) && !reads.includes(t));
@@ -473,18 +473,20 @@ export function NeedsView() {
     <Page wide title={<>Needs you <span id="needs-h-n" className="count warn wb-num ml-1 align-middle text-sm" hidden={!all}>{String(all)}</span></>}
       purpose="Answer an agent, pick up where one stopped, or start a task one suggested.">
       {confirmDialog}
+      {here ? <OtherOrgs id="needs-elsewhere" org={here.id} orgs={here.orgs} count={(o) => here.others.find((x) => x.org.id === o.id)?.waiting} more={(n) => (n === 1 ? "waits" : "wait")} /> : null}
       <div className="grid min-w-0 items-start gap-6 @min-[75rem]/main:grid-cols-[minmax(0,1fr)_20rem]">
         <div id="needs-list" className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-8">
-          <NeedGroup name="answer" title="Waiting for your answer" hint="this work stands still until you reply" n={shareAsksOf(st).length + (st?.held_messages?.length ?? 0) + answers.length}>
-            <ShareAskCards st={st} /><HeldMessages st={st} confirm={confirm} />{cards(answers)}
+          <NeedGroup name="answer" title="Waiting for your answer" hint="this work stands still until you reply" n={shareAsksOf(own).length + (own?.held_messages?.length ?? 0) + answers.length}>
+            <ShareAskCards st={own} /><HeldMessages st={own} confirm={confirm} />{cards(answers)}
           </NeedGroup>
-          <NeedGroup name="turn" title="Your turn" hint="you say what comes next" n={turns.length}>{cards(turns)}</NeedGroup>          <NeedGroup name="suggested" title="Suggested tasks" hint="nothing starts until you say so" n={proposalsOf(st).length}><ProposalCards st={st} /></NeedGroup>
+          <NeedGroup name="turn" title="Your turn" hint="you say what comes next" n={turns.length}>{cards(turns)}</NeedGroup>
+          <NeedGroup name="suggested" title="Suggested tasks" hint="nothing starts until you say so" n={proposalsOf(own).length}><ProposalCards st={own} /></NeedGroup>
           {/* On a line of its own at every width: below what stops work, never beside it. */}
           {reads.length ? <div className="flex w-full min-w-0"><NeedGroup name="read" title="Answers to read" hint="no file changed; nothing stops while they wait" n={reads.length}>{cards(reads)}</NeedGroup></div> : null}
           {all ? null : <div id="needs-none" className="w-full rounded-2xl border border-border bg-card">
             <EmptyState icon={<CheckCheck className="size-5" />} title="Nothing waits on you" body="When an agent asks you something, ends its turn or suggests a task, it shows here." />
           </div>}
-          <OtherMoves st={st} id="needs-others" className="w-full" />
+          <OtherMoves st={own} id="needs-others" className="w-full" />
         </div>
         <aside aria-label="Running now" className="wb-lift min-w-0 rounded-2xl border border-border bg-card p-4">
           <h2 className="flex items-center gap-2 px-2 font-display text-base font-semibold tracking-tight">Running now
@@ -505,9 +507,9 @@ export function NeedsView() {
 }
 
 // The list in the parts `workroom task list` has too: the person's, somebody else's, and those that wait for nobody.
-// `tasks` are the open organization's: what waits in another one is not in this list.
-function taskParts(st: any, tasks: Task[]): [string, string, Task[]][] {
-  const mine = needsOf(st).filter((t) => tasks.includes(t)), others = othersOf(st).filter((t) => tasks.includes(t));
+// `own` is the open organization's part of the state: what waits in another one is not in this list.
+function taskParts(own: any): [string, string, Task[]][] {
+  const tasks: Task[] = own?.tasks ?? [], mine = needsOf(own), others = othersOf(own);
   const rest = tasks.filter((t) => !mine.includes(t) && !others.includes(t));
   const parts: [string, string, Task[]][] = [["you", "Waiting for you", mine], ["others", "Waiting for someone else", others], ["nobody", "Waiting for nobody", rest]];
   return parts.filter(([, , part]) => part.length);
@@ -524,12 +526,12 @@ export function TasksView() {
         : <NothingYet icon={FolderGit2} title="No tasks yet" body={`A task needs a project first: the folder its agent works in.${addedHere(here)}`} label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
           <thead><tr>{["task", "project", "state", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
-          {taskParts(st, tasks).map(([key, title, part]) => <tbody key={key} data-part={key}>
+          {taskParts(here.st).map(([key, title, part]) => <tbody key={key} data-part={key}>
             <tr className="t-part"><th colSpan={6} scope="rowgroup" className="text-left text-sm font-semibold">{`${title} · ${part.length}`}</th></tr>
             {part.map((t) => (
             <tr key={t.id} className="click" data-task={t.id} {...opens(t.id)}>
               <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state">{stageOf(t) === "maker" && !turnFailed(t) ? null : <TaskStatePill task={t} base={baseOf(st, t.project_id)} />}<MoveLine task={t} /></td>
-              <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check"><CheckPill c={t.check} waits={checkWaits(t)} title={t.check?.current ? "on the commit the task is at" : "on an earlier commit"} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
+              <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check"><CheckPill c={t.check} finished={t.state === "merged"} waits={checkWaits(t)} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>
           ))}</tbody>)}
         </table>}</div>

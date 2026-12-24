@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "20:20",
+  "kind": "new",
+  "title": "Agents open Word and Excel files themselves",
+  "body": "Every agent now reads a Word document or an Excel workbook directly, in its own work and in folders you share with it. It no longer writes a small program for that, so there is no command to allow when it only looks at a file.",
+  "open": "",
+  "moved": []
+}

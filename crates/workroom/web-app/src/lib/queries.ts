@@ -3,7 +3,8 @@
 // the key and the address stay the same everywhere.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { api } from "./api";
+import { api, at, EVERY } from "./api";
+import { openNow } from "./call";
 import { queryClient } from "./query";
 import type { Accounts, KindFacts } from "./accounts";
 
@@ -106,19 +107,26 @@ export function againAgents(org?: string) {
 
 // ------------------------------------------------------------------ this machine's settings
 
+// `every`: every organization's, for a page's "Show all"; else the open one's and those all of them may use.
+const part = (every: boolean, key: string, path: string) => ({ queryKey: every ? [key, EVERY] : [key], queryFn: () => api("GET", every ? at(EVERY, path) : path) });
 /** Read again soon while a program is asked how much of its plan is used: what is shown meanwhile is its last answer. */
-export const useAccounts = (eager: Eager = {}) =>
-  useQuery<Accounts>({ queryKey: ["accounts"], queryFn: () => api("GET", "/api/accounts"),
+export const useAccounts = (eager: Eager = {}, every = false) =>
+  useQuery<Accounts>({ ...part(every, "accounts", "/api/accounts"),
     refetchInterval: (q) => (q.state.data?.accounts.some((a) => a.usage.asking) ? 3000 : false), ...eager });
 
 /** "Check again": Workroom shows what each program said a short while ago and asks again in the background; this asks
- *  every program now (`?fresh=1`) and waits for the answers. Accounts and Agents read the same answers. */
-export async function checkAgain() {
+ *  every program and model server now (`?fresh=1`) and waits for the answers. Accounts and Agents read the same answers.
+ *  They are the organization's that was open: with another one open when they come, they are dropped. With "programs",
+ *  as when a program's sign-in has ended and nobody pressed it, no model server is asked for it. */
+export async function checkAgain(what: "everything" | "programs" = "everything") {
+  const org = openNow();
   const [accounts, programs] = await Promise.allSettled([
-    api<Accounts>("GET", "/api/accounts?fresh=1"),
+    api<Accounts>("GET", `/api/accounts?fresh=${what === "programs" ? "programs" : "1"}`),
     api<{ agents: Program[]; kinds: KindFacts[] }>("GET", "/api/agent-programs?fresh=1"),
   ]);
+  if (org !== openNow()) return;
   if (accounts.status === "fulfilled") queryClient.setQueryData(["accounts"], accounts.value);
+  void queryClient.invalidateQueries({ queryKey: ["accounts", EVERY] });
   if (programs.status === "fulfilled") queryClient.setQueryData(["agent-programs"], programs.value);
 }
 
@@ -132,10 +140,23 @@ export type Tool = {
   in_sandbox?: string; ok: boolean; problem?: string; name: string | null;
   /** Who may use it: every agent, or the named agents whose files name it (kept beside `every`, for when it is taken back). */
   every: boolean; agents: { org: string; id: string; name: string }[];
+  /** How many agents of other organizations have it too, where only the open one's are listed. */
+  elsewhere?: number;
+  /** Of a service that wants a key: the header it goes in, the organizations whose agents may use it, and what is told
+   *  of the key itself. */
+  key_header?: string; orgs?: string[]; key?: { set: boolean; usable: boolean; why?: string; set_at?: number; last4?: string };
+  /** Of a service the person signed in to: where and since when, the rights, those it wanted later, and whether it can be used. */
+  sign_in?: { usable: boolean; ended: boolean; why?: string; site?: string; since?: number; rights?: string[]; more?: string[] };
+  /** Of a service: its tools as it said when Workroom last asked it, and how that went (null: never asked). */
+  offers?: { tools: ServiceTool[]; look: { ts: number; problem: string; details: string; wants?: "sign_in" | "again" | "more" | null } | null } | null;
 };
-/** `programs_only`: the agent programs offered here that take no tool on the internet. */
-export type Tools = { tools: Tool[]; programs_only: string[]; problems: { file: string; org: string; agent: string; problem: string }[]; problem: string | null; consent_needed: boolean };
-export const useTools = (eager: Eager = {}) => useQuery<Tools>({ queryKey: ["mcp"], queryFn: () => api("GET", "/api/mcp"), ...eager });
+/** One tool of a service, in the service's own words. `was`: what it said when the person last had a say, when that differs. */
+export type ServiceTool = {
+  name: string; description: string; takes: string[]; reads_only: boolean; print: string; gone: boolean;
+  choice: "ask" | "allow" | "off"; was?: { description: string; takes: string[]; reads_only: boolean };
+};
+export type Tools = { tools: Tool[]; problems: { file: string; org: string; agent: string; problem: string }[]; elsewhere?: number; problems_elsewhere?: number; problem: string | null; consent_needed: boolean };
+export const useTools = (eager: Eager = {}, every = false) => useQuery<Tools>({ ...part(every, "mcp", "/api/mcp"), ...eager });
 
 /** What every agent can already do with Workroom's own tools, as the settings are now: the words are the server's. */
 export type LedTo = { key: string; label: string; section: string };
@@ -160,5 +181,7 @@ export type Budget = Partial<BudgetStatus> & {
 // `cannot`: for each account offered for tasks, why a measure cannot count its turns (null: it can), and whether a
 // budget in that measure is refused outright (`usd_refused`: certain before any turn).
 export type Cannot = { usd: string | null; tokens: string | null; usd_refused: boolean; tokens_refused: boolean };
-export type Budgets = { budgets: Budget[]; problem: string | null; keys: string[]; cannot?: Record<string, Cannot> };
-export const useBudgets = (eager: Eager = {}) => useQuery<Budgets>({ queryKey: ["budgets"], queryFn: () => api("GET", "/api/budgets"), ...eager });
+export type Budgets = { budgets: Budget[]; problem: string | null; keys: string[]; cannot?: Record<string, Cannot>; elsewhere?: number };
+/** The budgets; with `org` ("&org=ID", components/app/scope.tsx) those of one organization and of this computer. */
+export const useBudgets = (eager: Eager = {}, org = "") =>
+  useQuery<Budgets>({ queryKey: ["budgets", org], queryFn: () => api("GET", `/api/budgets${org && `?${org.slice(1)}`}`), ...eager });

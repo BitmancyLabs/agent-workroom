@@ -3,35 +3,7 @@
 
 use super::*;
 
-pub(super) fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => match (hex(bytes[i + 1]), hex(bytes[i + 2])) {
-                (Some(a), Some(b)) => {
-                    out.push(a * 16 + b);
-                    i += 3;
-                }
-                _ => {
-                    out.push(b'%');
-                    i += 1;
-                }
-            },
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
+pub(super) use crate::query::percent_decode;
 
 /// The id of the hook a path names, when it names one: `/hooks/ID`.
 pub(super) fn hook_of(path: &str) -> Option<&str> {
@@ -388,6 +360,7 @@ pub(super) fn page_build() -> &'static str {
         for (name, built) in [
             ("index.html", INDEX_HTML),
             ("ui.js", UI_JS),
+            ("ui-pages.js", UI_PAGES_JS),
             ("ui-graph.js", UI_GRAPH_JS),
             ("ui.css", UI_CSS),
         ] {

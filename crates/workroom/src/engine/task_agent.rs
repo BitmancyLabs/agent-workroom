@@ -8,6 +8,40 @@ fn orgs_default() -> String {
 }
 
 impl Engine {
+    /// A quick chat is in no project, so what its project is offered does not say whose organization's logins it may
+    /// use: an account that only other organizations may use is refused by the organization of the chat.
+    pub(super) fn login_in_org(&self, account: &str, org: &str) -> R<()> {
+        let org = if org.is_empty() {
+            crate::orgs::DEFAULT
+        } else {
+            org
+        };
+        if self.agents().may_use(account, org) {
+            return Ok(());
+        }
+        Err(no(
+            409,
+            format!(
+                "{} is an account that only other organizations may use: choose another, or change which organizations may use it on the Accounts page",
+                self.account_name(account)
+            ),
+        ))
+    }
+
+    /// [`Engine::login_in_org`] for a quick chat; any other task goes by what its project is offered. The chats' folder
+    /// is offered every account there is, so nothing runs in a chat, or moves to another account, without this. A
+    /// project's coordinator speaks in a chat too, which is the project's, wherever that is now.
+    pub(super) fn chat_may_use(&self, task: &rows::Task, account: &str) -> R<()> {
+        if !self.is_chats_project(task.project_id) {
+            return Ok(());
+        }
+        if task.lead_of == 0 {
+            return self.login_in_org(account, &task.org);
+        }
+        let project = self.row("projects", task.lead_of)?;
+        self.login_in_org(account, &self.org_of_project(&project))
+    }
+
     /// Every agent as the settings file says now. The file is read again when it has changed since the last read,
     /// whoever changed it (this page, `workroom config`, a text editor), so a change needs no restart: a turn that
     /// starts after it runs with it. A file that cannot be used leaves the agents as they were, and says why
@@ -55,6 +89,7 @@ impl Engine {
         now.0 = seen;
         let read_anew = read.is_ok();
         let mut changed_tools = Vec::new();
+        let mut moved = Vec::new();
         match read {
             Ok((agents, words)) => {
                 // A tool changed or gone: what was answered "always allow" for it goes (`tools_changed_by_hand`).
@@ -72,6 +107,11 @@ impl Engine {
                     changed_tools.retain(|(changed, _)| changed != id);
                     changed_tools.push((id.clone(), true));
                 }
+                moved = projects
+                    .iter()
+                    .map(|dir| dir.to_string_lossy().into_owned())
+                    .filter(|dir| now.1.org_of(dir) != agents.org_of(dir))
+                    .collect();
                 now.1 = Arc::new(agents);
                 // A word that is none of its setting's is used as its narrowest, and said.
                 now.2 = words;
@@ -86,7 +126,10 @@ impl Engine {
         // After the agents' lock: the database has a lock of its own.
         drop(now);
         // Done before anyone runs with the changed tool; it takes the database's and the record's lock, no other.
-        page_reads::writing(|| self.tools_changed_by_hand(&changed_tools));
+        page_reads::writing(|| {
+            self.tools_changed_by_hand(&changed_tools);
+            self.projects_moved(&moved);
+        });
         if read_anew {
             self.settle_soon();
         }
@@ -161,6 +204,7 @@ impl Engine {
         let mut agent = self
             .agent_of_kind(project.folder(), kind)
             .ok_or_else(|| no(409, self.turned_off_words(kind)))?;
+        self.chat_may_use(&task, &agent.id)?;
         // The task's organization may hold its rules stricter than the settings, never looser.
         let org = if task.org.is_empty() {
             orgs_default()
@@ -173,14 +217,18 @@ impl Engine {
 
     /// What a task's page shows when the settings no longer offer what it runs as, so it cannot take a turn: what it
     /// runs as, and who took it out of the agents a person may choose and when, as the record has it
-    /// ([`Engine::agent_turned_off`]). None while the task can run.
+    /// ([`Engine::agent_turned_off`]). For a quick chat on an account that only other organizations may use now, that
+    /// (`elsewhere`). None while the task can run.
     pub(crate) fn agent_off(&self, task_id: i64) -> Option<Value> {
         let task = self.task(task_id).ok()?;
         let project = self.project(task.project_id).ok()?;
-        if self.agent_of_kind(project.folder(), &task.kind).is_some() {
-            return None;
-        }
-        let mut off = self.agent_turned_off(&task.kind);
+        let mut off = match self.agent_of_kind(project.folder(), &task.kind) {
+            Some(agent) if self.chat_may_use(&task, &agent.id).is_ok() => return None,
+            Some(agent) => {
+                json!({"kind": agent.id, "name": self.account_name(&agent.id), "elsewhere": true})
+            }
+            None => self.agent_turned_off(&task.kind),
+        };
         // The person can move it to another agent in place (`set_runs_as`), unless a step of its workflow put a named
         // agent of its own on it: that agent's file says what it runs as.
         let row = self.row("tasks", task_id).ok()?;
@@ -200,7 +248,9 @@ impl Engine {
     pub(crate) fn agent_turned_off(&self, kind: &str) -> Value {
         let mut off: Option<Value> = None;
         let mut had: Option<bool> = None;
-        for e in self.record_lines().unwrap_or_default() {
+        // Read a line at a time. A record that cannot be read says no more than one without such a change, also
+        // when the reading ended part of the way through.
+        let read = self.record_each(&mut |e| {
             let d = &e["detail"];
             let names = match e["action"].as_str().unwrap_or("") {
                 "settings.set" if d["key"] == "agent.kinds" => d["value"]
@@ -210,7 +260,7 @@ impl Engine {
                 "settings.account.remove" if d["id"] == kind => {
                     off = Some(e.clone());
                     had = Some(false);
-                    continue;
+                    return;
                 }
                 _ => None,
             };
@@ -224,6 +274,9 @@ impl Engine {
             if names.is_some() {
                 had = names;
             }
+        });
+        if read.is_err() {
+            off = None;
         }
         let mut said = json!({
             "kind": kind,
@@ -277,7 +330,8 @@ impl Engine {
     /// The agent of a turn that runs: with the tools its sandbox was made with (`given`), whatever the settings give
     /// to whom by now. One of them that is gone from the settings refuses it.
     pub(super) fn agent_in_turn(&self, task_id: i64, live: &Live) -> R<AgentEntry> {
-        self.task_agent_with(task_id, &live.given)
+        let given: Vec<String> = live.given.iter().map(|m| m.id.clone()).collect();
+        self.task_agent_with(task_id, &given)
     }
 
     /// The tools (MCP servers) a task is given when a turn of it starts now, by their ids: its named agent's, as the
@@ -285,7 +339,7 @@ impl Engine {
     ///
     /// One the person took back from the named agent since (its file is there and no longer names the tool) is not
     /// among them. A turn that only reads the work is not given a tool for every agent: nobody chose it for that
-    /// step, and what the tool changes is not in Workroom's hands.
+    /// step, and what the tool changes is not in Workroom's hands. Nor is one whose key is for other organizations.
     fn tools_of_task(&self, task_id: i64, read_only: bool) -> R<Vec<String>> {
         let task = self.task(task_id)?;
         let mut tools: Vec<String> = task
@@ -303,7 +357,9 @@ impl Engine {
             }
         }
         if !read_only {
-            for id in &self.agents().mcp_every {
+            let every = &self.agents().mcp_every;
+            let away = self.tools_of_others(task_id, every)?;
+            for id in every.iter().filter(|id| !away.contains(id)) {
                 if !tools.contains(id) {
                     tools.push(id.clone());
                 }
@@ -315,6 +371,8 @@ impl Engine {
     fn task_agent_with(&self, task_id: i64, tools: &[String]) -> R<AgentEntry> {
         let agent = self.agent_of_task(task_id)?;
         let task = self.task(task_id)?;
+        // At a start and before each call: a task may have moved to another organization, or a key been taken from it.
+        self.may_have_tools(task_id, tools)?;
         let mut agent = self.with_tools(agent, tools)?;
         // The folders the person shared with the task or its project, read-only, as `agent.extra_ro` binds are.
         let shared = self.shared_binds(task_id, &agent);
@@ -327,8 +385,7 @@ impl Engine {
     }
 
     /// An agent as a task with these tools (MCP servers, by their ids) runs it: each tool as the settings file
-    /// has it now, its program where the sandbox shows it, a remote one's place added to the network list of
-    /// this agent alone (`AgentEntry::with_mcp`). A tool that is gone from the settings, or whose program is not
+    /// has it now, its program where the sandbox shows it (`AgentEntry::with_mcp`). A tool that is gone from the settings, or whose program is not
     /// there, refuses the agent: a task is not run with fewer tools than its agent names, as it is not run with
     /// another login. With no tools the agent is as the settings give it, with no MCP server at all.
     pub(crate) fn with_tools(&self, agent: AgentEntry, tools: &[String]) -> R<AgentEntry> {
@@ -390,6 +447,12 @@ impl Engine {
                 "INSERT INTO mcp_changes (id, ts, who) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET \
                  ts = excluded.ts, who = CASE WHEN who = 'every' THEN who ELSE excluded.who END",
                 params![id, now(), if every { "every" } else { "" }],
+            )?;
+            // What the person let go ahead under Tools was for what the tool was, too.
+            db::exec(
+                c,
+                "UPDATE service_tools SET choice = 'ask' WHERE server = ?1 AND choice = 'allow'",
+                params![id],
             )?;
             let tasks = db::exec(
                 c,
@@ -505,6 +568,8 @@ impl Engine {
 
     /// The "always allow" answers that hold in a task: those given in it, and those given for its project.
     pub(crate) fn grants(&self, task_id: i64) -> Vec<rules::Grant> {
+        // A change of the settings file that takes some back is taken up first ([`Engine::projects_moved`]).
+        self.agents();
         self.db(|c| {
             db::rows(
                 c,
@@ -602,7 +667,8 @@ impl Engine {
 /// What a task on the project in `dir` can run, for a form: what it runs when nobody chooses first (`default`,
 /// `agent.default` where it is offered there, else the project's own), then the others. `word` is what a task names
 /// (a kind's word or an account's id); `own` marks the project's own agent and `server` an account on a model server
-/// of the person's own, which has no sign-in.
+/// of the person's own, which has no sign-in. For the quick chats' folder the accounts only some organizations may use
+/// are there too, each with those (`orgs`): an answer for one of the others leaves them out.
 pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<Value> {
     let default = agents.default_word(dir);
     let own_id = agents.for_dir(dir).id.clone();
@@ -621,7 +687,7 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
             // Where its tasks reach, and the one model of an account that fixes it (a model server, or a key with
             // a model named): a menu of other models would change nothing.
             json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": o.id == own_id,
-                "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": offers::fixed_model(o)})
+                "orgs": agents.account_orgs.get(&o.id), "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": offers::fixed_model(o)})
         })
         .collect();
     all.sort_by_key(|k| k["default"] != json!(true));

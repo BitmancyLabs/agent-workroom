@@ -595,6 +595,7 @@ function showWarning(c: Building, e: Ev, d: any) {
 // and each file, are in its row.
 function plainNote(text: string): string {
   if (/^Sandbox ready/.test(text)) return "Workroom set up the sandbox";
+  if (/^No sandbox,/.test(text)) return "The agent runs with no sandbox";
   const out = /^Out of the sandbox: (\d+) files written, (\d+) removed, (\d+) left out\./.exec(text);
   if (!out) return text;
   const [saved, removed, left] = out.slice(1).map(Number);
@@ -603,7 +604,7 @@ function plainNote(text: string): string {
 }
 
 function showSetupNote(c: Building, e: Ev, d: any) {
-  const ready = /^Sandbox ready/.test(d.text ?? "");
+  const ready = /^(Sandbox ready|No sandbox)/.test(d.text ?? "");
   // A sandbox was made: the copy fits, however it came to.
   if (ready) c.over("tooBig");
   const b = c.setup(e);

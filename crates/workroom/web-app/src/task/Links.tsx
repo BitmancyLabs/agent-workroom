@@ -1,4 +1,4 @@
-// The task's links to other tasks, in any project (docs/links.md): what it blocks, what blocks it, what it relates to
+// The task's links to other tasks, in any project of its organization (docs/links.md): what it blocks, what blocks it, what it relates to
 // or uses. Each other task opens from its line; a link is taken away with its ×; a new one is made with two menus.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
@@ -7,11 +7,11 @@ import { Link2, ListChecks } from "lucide-react";
 import { act, api } from "../lib/api";
 import { Choose, type Option } from "../lib/Choose";
 import { isChatProject, placeName } from "../lib/chats";
-import { useHere } from "../lib/here";
+import { ELSEWHERE, useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
-import { lineOf } from "../lib/words";
+import { isClosed, lineOf } from "../lib/words";
 
 // From this task's side, in the words the page shows.
 export const LINK_WORDS: Record<string, [string, string]> = {
@@ -46,10 +46,13 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
   const here = (st?.tasks ?? []).find((t: any) => t.id === taskId);
   const mayWait = here?.state === "new" && (!lineOf(here) || lineOf(here)?.for === "after");
   const asNow = as === "after" && !mayWait ? "blocked_by" : as;
-  const nameOf = useHere()?.nameOf ?? ((id: number) => placeName(st, id));
-  const candidates: Option[] = (st?.tasks ?? [])
+  const org = useHere();
+  const nameOf = org?.nameOf ?? ((id: number) => placeName(st, id));
+  // A link made before the two were in different organizations: that it is there, not what it leads to.
+  const away = (id: number) => !!org && !org.holdsTask(id);
+  const candidates: Option[] = (org?.tasks ?? [])
     .filter((t: any) => t.id !== taskId && t.state !== "discarded" && !isChatProject(st, t.project_id)
-      && (asNow !== "after" || (t.project_id === here?.project_id && t.state !== "merged")))
+      && (asNow !== "after" || (t.project_id === here?.project_id && !isClosed(t))))
     .sort((a: any, b: any) => (b.state_ts ?? 0) - (a.state_ts ?? 0))
     .map((t: any): Option => [String(t.id), t.title, nameOf(t.project_id)]);
   const otherNow = candidates.some(([v]) => v === other) ? other : "";
@@ -70,10 +73,10 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
         {links.length ? links.map((l) => (
           <div key={l.id} className="flex min-w-0 items-center gap-2" data-link={l.id} data-as={l.as}>
             <span className={`flex-none ${l.as === "blocked_by" && !l.task.ended ? "text-wb-s-amber" : "text-muted-foreground"}`}>{wordOf(l)}</span>
-            <button type="button" className="link min-w-0 flex-1 truncate text-left" data-task={l.task.id} title={`${l.task.title} · ${l.task.project ?? ""}`}
-              onClick={() => go(`task-${l.task.id}`)}>{l.task.title}</button>
+            <button type="button" className="link min-w-0 flex-1 truncate text-left" data-task={l.task.id} title={away(l.task.id) ? undefined : `${l.task.title} · ${l.task.project ?? ""}`}
+              onClick={() => go(`task-${l.task.id}`)}>{away(l.task.id) ? `A task in ${ELSEWHERE}` : l.task.title}</button>
             {l.task.ended ? <span className="flex-none text-xs text-muted-foreground">ended</span> : null}
-            <button type="button" className="link-remove flex-none rounded px-1 text-muted-foreground hover:text-destructive" aria-label={`Take away the link to ${l.task.title}`}
+            <button type="button" className="link-remove flex-none rounded px-1 text-muted-foreground hover:text-destructive" aria-label={`Take away the link to ${away(l.task.id) ? `a task in ${ELSEWHERE}` : l.task.title}`}
               title="Take this link away" onClick={() => void remove(l.id)}>×</button>
           </div>
         )) : <div className="dim small" title="Link a task in any project that this one waits on, blocks or uses.">{q.isPending ? "…" : "No links yet."}</div>}
@@ -81,7 +84,7 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
           <div id="link-new" className="mt-1 flex flex-wrap items-center gap-2">
             <Choose id="link-as" name="link-as" label="This task" icon={Link2} value={asNow} onChange={setAs} options={AS_OPTIONS.filter(([v]) => v !== "after" || mayWait)} />
             <Choose id="link-task" name="link-task" label="Task" icon={ListChecks} value={otherNow} onChange={setOther} search
-              options={[["", "Pick a task", asNow === "after" ? "A task of this project" : "Any task in any project"], ...candidates.filter(([v]) => !linked.has(`${asNow}:${v}`))]} />
+              options={[["", "Pick a task", asNow === "after" ? "A task of this project" : org?.many ? `Any task of ${org.name}` : "Any task in any project"], ...candidates.filter(([v]) => !linked.has(`${asNow}:${v}`))]} />
             <button id="link-add" type="button" disabled={!otherNow || busy} onClick={() => void add()}>Link</button>
           </div>
         ) : null}

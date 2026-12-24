@@ -60,6 +60,6 @@ open in a tab you are not looking at.
 | Call | What it does |
 |---|---|
 | `GET /api/notices` | The notifications not cleared, newest first (at most 100): `kind`, `title`, `body`, `ts`, `read`, `open` (the page address it opens), `waiting` (for an ask or a held message: whether it still waits; otherwise null), `now` (for a ready item: `merged`, `done` (closed with nothing to bring in), `discarded`, or `finish` with `into`, the base branch, when its workflow ended with Finish left; otherwise null); and `unread`, the count |
-| `POST /api/notices/read` | Mark read: `{"ids": [N, ...]}` or `{"all": true}` |
+| `POST /api/notices/read` | Mark read: `{"ids": [N, ...]}` or `{"all": true}`. With `?org=ID`, as the page asks, `all` is that [organization](agents.md#organizations-on-the-page)'s and this computer's own, as is the list of `GET`, which then says how many are unread in the others (`elsewhere`) |
 | `POST /api/notices/clear` | Clear: the same body |
 | `GET /api/news` | What's new: `entries`, newest first, each with `id`, `date`, `time` (UTC), `title`, `body`, `open` (a page address, or empty), `moved` (`was`, `now`), `kind` (`new`, `improved` or `fixed`), `highlight` (whether it is one of the few big ones), `version` (empty when it is in none yet) and `unseen` (whether a What's new notification that you have neither read nor cleared tells of it); and `versions`, newest first by number, each with `version`, `date` and `time` (UTC) |

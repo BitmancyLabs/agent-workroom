@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  Archive, ArchiveRestore, Bot, Building2, Check, ChevronsUpDown, Settings2, FolderGit2, Inbox, LayoutDashboard,
+  Archive, ArchiveRestore, Bot, Building2, Check, ChevronsUpDown, FolderGit2, Inbox, LayoutDashboard,
   ListChecks, Menu, MessageSquare, LogOut, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Megaphone,
   Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Users, Wand2,
 } from "lucide-react";
@@ -14,26 +14,26 @@ import {
   SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, useSidebar,
 } from "@/components/ui/sidebar";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { logAction } from "@/components/workbench/log";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
-import { orgName, switchOrg, useHere, useNewOrgs, useOrgOfPlace, type Here } from "../lib/here";
+import { needsCount, orgName, useHere, useNewOrgs, useOrgOfPlace, type Here } from "../lib/here";
 import { useOrg } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place, useRoute, type View } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
 import { isClosed, plural, stageOf } from "../lib/words";
-import { needsCount } from "../lib/move";
 import { clockTime } from "../lib/time";
 import { SIDE_KEY, SIDE_KEYS_WORDS, useKeptOpen } from "../lib/panels";
 import { live, type LiveStatus } from "../live";
 import { TaskView } from "../task/TaskView";
 import { BellPhone, BellRow } from "./Bell";
 import { Jump, PhoneFind } from "./Jump";
+import { OrgMenu, WAITS } from "./OrgMenu";
 import { NotWritten } from "./NotWritten";
 import { pages, type Icon } from "./places";
 import { STAGE_DOT } from "./stageDot";
@@ -45,7 +45,7 @@ import { checkRecord, recordSoon, useVerified } from "../lib/record";
 import { Toast } from "./toast";
 import { toast } from "../lib/toast";
 import { dropWant, want } from "../lib/openTask";
-import { byId } from "../lib/overlay";
+import { byId, useOpen } from "../lib/overlay";
 import { api } from "../lib/api";
 import { isArchived, setArchived } from "../lib/archive";
 import { Overview, NeedsView, TasksView } from "../views/Overview";
@@ -57,12 +57,12 @@ import { NewTask } from "../views/NewTask";
 import { noProjectYet } from "../views/Projects";
 import { placeName } from "../lib/chats";
 import { openSettings } from "../lib/openSettings";
-import { ProjectSettingsDialog } from "../views/settings/ProjectSettingsDialog";
-import { SettingsDialog } from "../views/settings/SettingsDialog";
-import { openSetup, Setup } from "../views/Setup";
-import { KIT_PAGES } from "../pages/registry";
+import { openSetup } from "../lib/openSetup";
+import ProjectPage from "../pages/Project";
+import { Fetched, WaitingDialog } from "@/components/app/fetched";
+import { LATER, laterPages, type Pages } from "../lib/later";
 import { forgetDrafts } from "../chat/drafts";
-import { useRooms } from "../pages/Team";
+import { useRooms } from "../lib/rooms";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -83,6 +83,16 @@ function usePlace(): [HTMLElement | null, (el: HTMLElement | null) => void] {
   return [el, setEl];
 }
 
+// A dialog of the file that comes later, drawn from the first time it is opened. In place of one that did not load, a panel that says so.
+function LaterDialog({ el, children }: { el: HTMLElement | null; children: (pages: Pages) => ReactNode }) {
+  const open = useOpen(el);
+  const now = useSyncExternalStore(laterPages.listen, laterPages.now);
+  const [seen, setSeen] = useState(false);
+  if (open && !seen) setSeen(true);
+  if (!el || !seen) return null;
+  return createPortal(typeof now === "object" ? children(now) : <WaitingDialog id={el.id}><Fetched part={laterPages}>{() => null}</Fetched></WaitingDialog>, el);
+}
+
 export function Shell() {
   const st = useAppState();
   const route = useRoute();
@@ -96,9 +106,9 @@ export function Shell() {
   const here = useHere();
   const projectName = here?.nameOf ?? ((id: number) => placeName(st, id));
   useNewOrgs();
-  useOrgOfPlace();
+  const placed = useOrgOfPlace();
   const openId = route.view === "task" ? route.task : null;
-  useNoticeWaiting(st, openId);
+  useNoticeWaiting(st, here, openId);
 
   // The record is checked again a few seconds after a step that writes to it.
   useEffect(() => live.listen({ event: (e) => {
@@ -136,6 +146,7 @@ export function Shell() {
   // own, with its reply box docked under it and above the tab bar.
   const phone = useIsMobile();
   // One view at a time: the address says which. Until the state is read the first time, the Overview's place shows.
+  const isOpen = isReady && placed;
   const shows = (v: View) => (isReady ? route.view === v : v === "overview");
   const taskWant = want && route.view === "task" && route.task === want.id ? want : undefined;
   // An open team chat fills the frame, so its box stays docked under what was said (pages/Team.tsx): on a phone as a task
@@ -169,24 +180,25 @@ export function Shell() {
           <section id="view-record" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("record")}>{isReady && route.view === "record" && <RecordView key={route.n} />}</section>
           <section id="view-sandbox" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
           {/* The pages built from the kit: styled by its classes, not page.css. */}
-          {Object.entries(KIT_PAGES).map(([v, P]) => (
-            <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v as View)}>{isReady && route.view === v && <P key={route.n} />}</section>
+          <section id="view-project" className="view kit wb-enter fill-mode-backwards" hidden={!shows("project")}>{isOpen && route.view === "project" && <ProjectPage key={route.n} />}</section>
+          {LATER.map((v) => (
+            <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v)}>{isOpen && route.view === v && <Fetched part={laterPages}>{({ KIT_PAGES }) => { const P = KIT_PAGES[v]; return <P key={route.n} />; }}</Fetched>}</section>
           ))}
           <div id="task" ref={taskRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("task")}>
-            {task && isReady && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
+            {task && isOpen && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
           </div>
         </main>
         <div id="toast" ref={toastRef} className="legacy" hidden>{toast && <Toast el={toast} />}</div>
-        <TabBar st={st} view={route.view} />
+        <TabBar here={here} view={route.view} />
       </div>
       {banner && createPortal(<ConsentBanner el={banner} />, banner)}
       {els.taskDialog && createPortal(<NewTask el={els.taskDialog} />, els.taskDialog)}
       {els.projectDialog && createPortal(<AddProjectDialog />, els.projectDialog)}
       {els.projectCheck && createPortal(<ProjectCheckDialog />, els.projectCheck)}
-      {els.settings && createPortal(<SettingsDialog openSetup={() => openSetup()} />, els.settings)}
-      {els.projectSettings && createPortal(<ProjectSettingsDialog />, els.projectSettings)}
+      <LaterDialog el={els.settings}>{({ SettingsDialog }) => <SettingsDialog openSetup={() => openSetup()} />}</LaterDialog>
+      <LaterDialog el={els.projectSettings}>{({ ProjectSettingsDialog }) => <ProjectSettingsDialog />}</LaterDialog>
       {els.consent && createPortal(<ConsentDialog />, els.consent)}
-      {els.setup && createPortal(<Setup />, els.setup)}
+      <LaterDialog el={els.setup}>{({ Setup }) => <Setup />}</LaterDialog>
       <WhatsNew />
     </SidebarProvider>
   );
@@ -405,16 +417,12 @@ function LeadLink({ t, openId }: { t: Task; openId: number | null }) {
   );
 }
 
-// How many wait on the person in another organization.
-const WAITS = "flex-none rounded-full bg-wb-s-amber-bg px-1.5 font-mono text-[11px] text-wb-s-amber wb-num";
 // The organization this browser looks at, and the others to switch to, with a mark where something waits on the person
 // in one of them. With only one there is nothing to switch, and it is not there (Settings says how to add another).
 function OrgSwitcher({ here }: { here: Here | null }) {
   const { org, orgs } = useOrg();
-  const { setOpenMobile } = useSidebar();
   if (orgs.length < 2) return null;
-  const waitingIn = (id: string) => here?.others.find((o) => o.org.id === id)?.waiting ?? 0;
-  const waiting = orgs.reduce((n, o) => n + waitingIn(o.id), 0);
+  const waiting = here?.waitingElsewhere ?? 0;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger id="org-switch" className="wb-press mt-3 flex w-full items-center gap-2 rounded-xl border bg-background/60 px-2.5 py-2 text-left text-sm transition-colors duration-(--wb-dur-micro) hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -426,20 +434,7 @@ function OrgSwitcher({ here }: { here: Here | null }) {
         {waiting ? <span id="org-waiting" className={WAITS} title={`${waiting} in other organizations ${waiting === 1 ? "waits" : "wait"} on you`}><span className="sr-only">Waiting in other organizations: </span>{waiting}</span> : null}
         <ChevronsUpDown className="size-4 text-muted-foreground" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="w-60">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Organizations</DropdownMenuLabel>
-          {orgs.map((o) => (
-            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); switchOrg(o.id); }}>
-              <Building2 className="size-4" /><span className="flex-1 truncate">{orgName(o)}</span>{waitingIn(o.id) ? <span className={WAITS} data-waiting={waitingIn(o.id)} title="Waiting on you">{waitingIn(o.id)}</span> : null}{o.id === org?.id ? <Check className="size-4 text-primary" /> : null}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem id="orgs-open" onClick={() => { logAction("nav.open", { id: "orgs" }); setOpenMobile(false); go("orgs"); }}>
-          <Settings2 className="size-4" />Manage organizations
-        </DropdownMenuItem>
-      </DropdownMenuContent>
+      <OrgMenu manage="orgs-open" />
     </DropdownMenu>
   );
 }
@@ -448,7 +443,7 @@ function OrgSwitcher({ here }: { here: Here | null }) {
 // project, with a dot for where each stands; Settings and the rest at the bottom left. On a phone it is a sheet.
 function Side({ st, here, view, openId }: { st: any; here: Here | null; view: View; openId: number | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const { setOpenMobile, isMobile } = useSidebar();
-  const needs = needsCount(st);
+  const needs = needsCount(here);
   // The open organization's. An archived project leaves the column with its tasks; the search and the Tasks list still
   // find it.
   const projects: any[] = (here?.projects ?? []).filter((p: any) => !(p.archived_ts > 0)); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -472,7 +467,7 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
             </div>
           </div>
           <OrgSwitcher here={here} />
-          {isMobile && <PhoneFind st={st} here={here} />}
+          {isMobile && <PhoneFind here={here} />}
           <div className="flex gap-2 pt-3">
             <Button id="task-new" className="wb-glow wb-press h-9 flex-1 rounded-full" onClick={() => { close(); newTask(); }}><Plus />New task</Button>
             <Button id="chat-new" variant="outline" className="wb-press h-9 rounded-full" title="New quick chat, with no project" aria-label="New quick chat" onClick={() => { close(); newTask(CHAT); }}><MessageSquare />Chat</Button>
@@ -542,8 +537,9 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
 
 // The team chats, newest first, with a dot on one where an agent is answering; + makes a new one.
 function TeamChats({ view, close }: { view: View; close: () => void }) {
-  const rooms = useRooms().data?.rooms ?? [];
   const here = useHere();
+  const list = useRooms().data?.rooms ?? [];
+  const rooms = here ? list.filter((r) => here.holdsOrg(r.org)) : [];
   const route = useRoute();
   const open = view === "team" ? Number(route.path[0] ?? 0) : 0;
   return (
@@ -554,7 +550,7 @@ function TeamChats({ view, close }: { view: View; close: () => void }) {
         {rooms.length ? rooms.slice(0, 6).map((r) => (
           <SidebarMenuItem key={r.id}>
             <SidebarMenuButton isActive={r.id === open} data-room={r.id} onClick={() => { close(); go(place("team", [String(r.id)])); }}>
-              <Users className="size-4" /><span className="truncate">{[r.name, here?.otherOrg(r.org)].filter(Boolean).join(" · ")}</span>
+              <Users className="size-4" /><span className="truncate">{r.name}</span>
               {r.busy ? <span className="wb-live ml-auto size-2 flex-none rounded-full bg-primary" aria-label="An agent is answering" /> : null}
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -628,9 +624,9 @@ function Logo() {
 }
 
 // A phone's tab bar: what needs you, the Overview, a new task, the tasks, and More, which opens the side column.
-function TabBar({ st, view }: { st: any; view: View }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function TabBar({ here, view }: { here: Here | null; view: View }) {
   const { setOpenMobile, openMobile } = useSidebar();
-  const needs = needsCount(st);
+  const needs = needsCount(here);
   const tab = (v: View, Ic: Icon, words: string, extra?: ReactNode) =>
     <button className={v === view ? "on" : ""} data-view={v} type="button" onClick={() => { logAction("tab.open", { id: v }); go(v); }}><Ic className="size-5" />{words}{extra}</button>;
   return (

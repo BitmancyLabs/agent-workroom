@@ -11,7 +11,7 @@ import { Pill, type Tone } from "@/components/app/pill";
 import { Field, FormDialog, Segmented, TextInput } from "@/components/app/form";
 import { act, api } from "../lib/api";
 import { Choose, type Option } from "../lib/Choose";
-import { projectsIn } from "../lib/here";
+import { projectsIn, taskTitle, useHere, type Here } from "../lib/here";
 import { useAllGoals } from "../lib/goals";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
@@ -34,14 +34,14 @@ const again = (id: number) => {
   void queryClient.invalidateQueries({ queryKey: ["task-links"] });
 };
 
-const titleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title ?? `task ${id}`;
-const goalNameOf = (st: any, id: number, fallback: string) => st?.tasks?.find((t: any) => t.id === id)?.goal_name || fallback;
+const goalNameOf = (here: Here | null, st: any, id: number, fallback: string) => (!here || here.holdsTask(id) ? st?.tasks?.find((t: any) => t.id === id)?.goal_name || fallback : "");
 
 export function Requests({ task, st }: { task: any; st: any }) {
   const q = useQuery<{ requests: any[] }>({ queryKey: key(task.id), queryFn: () => api("GET", `/api/tasks/${task.id}/requests`) });
   useLiveReread([key(task.id)], (e) => e.kind === "state", { ms: 400, mode: "throttle" });
   const [asking, setAsking] = useState(false);
   const list = q.data?.requests ?? [];
+  const here = useHere();
   const ended = isClosed(task);
   return (
     <>
@@ -54,9 +54,9 @@ export function Requests({ task, st }: { task: any; st: any }) {
           return (
             <div key={r.id} className="flex min-w-0 flex-col gap-1" data-request={r.id} data-status={r.status} data-side={mine ? "asked" : "asked-of"}>
               <div className="flex min-w-0 items-center gap-2">
-                <span className="flex-none text-muted-foreground">{mine ? `Asked ${goalNameOf(st, r.to_task, r.to_goal)}` : "Asked by"}</span>
+                <span className="flex-none text-muted-foreground">{mine ? `Asked ${goalNameOf(here, st, r.to_task, r.to_goal)}` : "Asked by"}</span>
                 <button type="button" className="link min-w-0 flex-1 truncate text-left" data-task={other} onClick={() => go(`task-${other}`)}>
-                  {titleOf(st, other)}
+                  {taskTitle(here, st, other) || `task ${other}`}
                 </button>
                 <Pill tone={tone} className="request-status flex-none">{word}</Pill>
               </div>

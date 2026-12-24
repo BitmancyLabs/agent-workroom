@@ -78,6 +78,14 @@ pub(super) fn board_steps(parsed: &Value) -> Vec<Value> {
     steps
 }
 
+/// The limits a workflow's text sets on how much is under way: its own, and each step's that has one.
+fn limits_of(text: &str, id: &str) -> Option<(i64, Vec<(String, i64)>)> {
+    let w = workflows::parse(id, text).ok()?.workflow;
+    let steps = w.steps.iter().filter(|s| s.max_items > 0);
+    let steps = steps.map(|s| (s.id.clone(), s.max_items)).collect();
+    Some((w.stop_new_when_waiting, steps))
+}
+
 /// A task's count of visits to each step, from its row.
 pub(super) fn visits_of(task: &Value) -> Value {
     task["visits"]
@@ -588,10 +596,18 @@ impl Engine {
         )?;
         self.file_kept(org, id, Some(&sha));
         self.emit(0, 0, "state", json!({"workflow": id, "org": org}));
+        // Its limits count from now on for the items it has already, too (`actions/room.rs`).
+        self.room_soon();
+        // A text that could not be read had none that counted.
+        let was = limits_of(&before, id).unwrap_or_default();
+        let said = if limits_of(text, id).unwrap_or_default() != was {
+            "Its limits count from now on, for every task on it. All else is for new tasks: those made before keep the version they were made with."
+        } else {
+            "New tasks get this version. Tasks made before keep the one they were made with."
+        };
         Ok(
             json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.json(), "edges": parsed.workflow.edges_json(),
-                "warnings": said_json(&parsed.warnings),
-                "said": "New tasks get this version. Tasks made before keep the one they were made with."}),
+                "warnings": said_json(&parsed.warnings), "said": said}),
         )
     }
 
@@ -773,6 +789,7 @@ impl Engine {
     /// which a message to the item does not set off.
     pub fn move_task(&self, task_id: i64, body: &Value) -> R<Value> {
         let claim = self.flow_claim(task_id)?;
+        let waited = self.room_message(&self.row("tasks", task_id)?);
         let moved = self.move_task_claimed(task_id, body);
         match &moved {
             // The task has come into a step: what that step says happens then, happens.
@@ -782,7 +799,7 @@ impl Engine {
                 } else {
                     "move"
                 };
-                self.flow_arrived(claim, actions::Cause::person(how))
+                self.flow_put_by_hand(claim, how, &v["step"], waited)
             }
             _ => drop(claim),
         }
@@ -1200,6 +1217,19 @@ impl Engine {
                     "stall_after": s["stall_after"], "on_stall": s["on_stall"], "tasks": []})
             })
             .collect();
+        // A step with a limit says how many are in it, as the limit counts them (`actions/room.rs`).
+        let limit = |c: &Value| {
+            step_of(&parsed, c["id"].as_str().unwrap_or("")).map(|s| s["max_items"].clone())
+        };
+        if columns.iter().any(|c| limit(c).is_some_and(|m| m.is_i64())) {
+            let inside = self.in_steps(project_id, &org, &id);
+            for c in &mut columns {
+                if let Some(max) = limit(c).filter(Value::is_i64) {
+                    let n = inside.get(c["id"].as_str().unwrap_or("")).copied();
+                    (c["max_items"], c["in_step"]) = (max, json!(n.unwrap_or(0)));
+                }
+            }
+        }
         let mut strays = Vec::new();
         let mut elsewhere: BTreeMap<(String, String), i64> = BTreeMap::new();
         for t in &tasks {

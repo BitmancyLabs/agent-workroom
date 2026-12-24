@@ -394,6 +394,75 @@ pub const INTRO: &str =
                          of your project. Here is what that means on this machine. Workroom asks you again only if \
                          agents could do more than you accepted, or if this text changes.";
 
+/// The same line where something may run with no sandbox: what follows it is of the others.
+pub const INTRO_NO_SANDBOX: &str =
+    "Workroom runs AI agents for you. You turned the sandbox off for some of them, so read about those first. Every \
+                         other agent works shut in a sandbox, a closed-off space on this computer, on a copy of your \
+                         project. Here is what that means on this machine. Workroom asks you again only if agents \
+                         could do more than you accepted, or if this text changes.";
+
+fn intro(f: &Facts) -> &'static str {
+    match f.no_sandbox {
+        Some(_) => INTRO_NO_SANDBOX,
+        None => INTRO,
+    }
+}
+
+/// What it is to run with no sandbox: which work does, and what is given up with it. It says only what is so: nothing of
+/// Workroom's is a wall for a program that runs as the person.
+fn no_sandbox_lines(open: &Open) -> Vec<String> {
+    let names = |dirs: &[String]| {
+        let dirs: Vec<String> = dirs.iter().map(|dir| folder_name(dir)).collect();
+        and_list(&dirs)
+    };
+    let of = |dirs: &[String]| {
+        if dirs.len() == 1 {
+            "project"
+        } else {
+            "projects"
+        }
+    };
+    let places = match &open.projects {
+        Projects::Only(some) => format!("in the {} {}", of(some), names(some)),
+        Projects::AllBut(kept) if kept.is_empty() => {
+            "in every project, those you add later too".to_string()
+        }
+        Projects::AllBut(kept) => format!(
+            "in every project but {}, those you add later too",
+            names(kept)
+        ),
+    };
+    let begun = match open.when {
+        When::Always => {
+            "That is so for all work there, also what a schedule, a webhook or another agent starts with nobody at the \
+             page."
+        }
+        _ => {
+            "That is so for work you start yourself. What a schedule, a webhook or another agent starts there still \
+             runs in the sandbox."
+        }
+    };
+    vec![
+        format!(
+            "You turned the sandbox off {places}. The agents there, and the checks and commands of their tasks, run as \
+             you, like any program you start yourself. {begun}"
+        ),
+        "They can read, change and delete whatever you can on this computer: your home folder, your sign-ins and keys, \
+         those you stored in Workroom too, your other projects, and the files of every organization in Workroom."
+            .to_string(),
+        "They can connect anywhere and send there what they read. The network list does not hold them back."
+            .to_string(),
+        "Your approvals and rules are no wall for them. An agent program still asks, but nothing keeps it to the \
+         answer: a program that runs as you can use the Workroom page, so it could answer for you, change your \
+         settings, start other work, or change Workroom's record of what was done."
+            .to_string(),
+        "An organization that requires the sandbox keeps it on for the whole computer. That too holds only until \
+         something has run without one."
+            .to_string(),
+        "What follows is about agents in the sandbox, not about these.".to_string(),
+    ]
+}
+
 /// What one of the person's rules says, as the screen shows it: what an agent wants to do, the answer, and the
 /// answer's tone (`ok`, `ask` or `no`).
 fn rule_row(label: &str, value: &str, tone: &str) -> Value {
@@ -848,11 +917,14 @@ fn say_added_folders(s: &Setup, say: &mut Abilities) {
 /// Only when the settings name tools (MCP servers).
 fn say_tools(s: &Setup, say: &mut Abilities) {
     const FIRST: &str = "Each call of a tool comes to your rules for other tools first";
+    const FOR_YOU: &str =
+        "The service takes your key or sign-in for you yourself, so what they do there is done in your name. \
+                           They are never shown the key or the sign-in";
     let every: Vec<String> = s
         .facts
         .mcp_users
         .iter()
-        .filter(|(_, may)| may.every)
+        .filter(|(_, may)| may.every && may.key_for.is_none())
         .map(|(id, may)| called(id, may))
         .collect();
     if !every.is_empty() {
@@ -863,6 +935,28 @@ fn say_tools(s: &Setup, say: &mut Abilities) {
         ));
     }
     for (id, may) in &s.facts.mcp_users {
+        // One with a key is said by itself, with where it works; with no organization it is nobody's.
+        if let Some(orgs) = &may.key_for {
+            let whose = match (may.every, may.agents.is_empty()) {
+                _ if orgs.is_empty() => continue,
+                (true, _) => {
+                    ", which you added for every agent and gave a key or signed in to, in any task and any quick chat, \
+                     but not in a step that only reads the work"
+                        .to_string()
+                }
+                (false, false) => format!(
+                    ", which you added and gave a key or signed in to, in the tasks of {}",
+                    and_list(&agents_of(may))
+                ),
+                (false, true) => continue,
+            };
+            say.can.push(format!(
+                "Use {}{whose}, and only in {}. {FOR_YOU}. {FIRST}",
+                called(id, may),
+                in_orgs(orgs)
+            ));
+            continue;
+        }
         if !may.every && !may.agents.is_empty() {
             say.can.push(format!(
                 "Use {}, which you added, in the tasks of {}. {FIRST}",
@@ -871,6 +965,13 @@ fn say_tools(s: &Setup, say: &mut Abilities) {
             ));
         }
     }
+}
+
+/// The organizations a key is for, by their names.
+fn in_orgs(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("{name:?}")).collect();
+    let word = if names.len() == 1 { "" } else { "s" };
+    format!("the organization{word} {}", and_list(&quoted))
 }
 
 /// A tool by the name the person gave it, with its id; by its id alone when it has no name.
@@ -1005,12 +1106,17 @@ fn good_to_know(s: &Setup) -> Vec<String> {
         .iter()
         .any(|line| line.contains(": the remote server "))
     {
-        good.push(
-            "A remote tool is sent whatever the agent passes to it, and its address joins the network list of a \
-             task that uses it: only the agent program itself can reach that address, not its commands or the tools \
-             that are programs, unless you list it for them. Workroom adds no key or header for it."
-                .to_string(),
-        );
+        let with_key = f.mcp_users.values().any(|may| may.key_for.is_some());
+        let key = if with_key {
+            "It adds a key only for a tool you gave one or signed in to, sends it to that tool's address alone, and"
+        } else {
+            "Workroom adds no key for it, and"
+        };
+        good.push(format!(
+            "A tool on the internet is sent whatever the agent passes to it. Workroom sends it, outside the sandbox, \
+             when your rules or you allow the call; the sandbox itself does not reach the tool's address. {key} \
+             cannot check what the service does with what it is sent."
+        ));
     }
     // The same on every computer: what the check of who connects does not hold (`proxy`, `opener.rs`).
     good.push(
@@ -1073,6 +1179,24 @@ fn details(s: &Setup) -> Vec<Value> {
     rows.extend(f.choices.iter().map(|line| account_detail(f, line)));
     rows.extend(f.mcp.iter().map(|line| tool_detail(f, line)));
     rows.extend(f.projects.iter().map(|line| project_detail(line)));
+    if let Some(open) = &f.no_sandbox {
+        let (label, dirs) = match &open.projects {
+            Projects::Only(dirs) => ("No sandbox in these projects (agent.sandbox)", dirs.clone()),
+            Projects::AllBut(dirs) if dirs.is_empty() => {
+                ("No sandbox (agent.sandbox)", vec!["every project".into()])
+            }
+            Projects::AllBut(dirs) => (
+                "No sandbox in any project (agent.sandbox) but these",
+                dirs.clone(),
+            ),
+        };
+        rows.push(detail(label, dirs, true));
+        rows.push(detail(
+            "When it may be off (sandbox.off)",
+            vec![open.when.word().into()],
+            true,
+        ));
+    }
     if !f.intake.is_empty() {
         rows.push(detail("Starts by itself", f.intake.clone(), true));
     }
@@ -1184,6 +1308,10 @@ fn tool_detail(f: &Facts, line: &str) -> Value {
                 "for no agent yet".to_string()
             } else {
                 format!("for {}", and_list(&agents_of(may)))
+            } + &match &may.key_for {
+                Some(orgs) if orgs.is_empty() => ", in no organization".to_string(),
+                Some(orgs) => format!(", only in {}", in_orgs(orgs)),
+                None => String::new(),
             },
         ),
         None => (String::new(), "for no agent yet".to_string()),
@@ -1223,8 +1351,8 @@ pub fn text(f: &Facts) -> Value {
     let s = Setup::of(f);
     let Abilities { can, cannot } = abilities(&s);
     let (rules, rules_note) = rules_rows(&f.rules);
-    json!({
-        "intro": INTRO,
+    let mut text = json!({
+        "intro": intro(f),
         // What the page draws above the text: where new work's agents connect, and where the other accounts' do.
         "picture": picture(f, s.new_work.as_ref()),
         "can": can,
@@ -1234,7 +1362,12 @@ pub fn text(f: &Facts) -> Value {
         "projects": projects_sentence(f),
         "good_to_know": good_to_know(&s),
         "details": details(&s),
-    })
+    });
+    // Only where there is some: everybody else's text is, to the letter, the one they accepted.
+    if let Some(open) = &f.no_sandbox {
+        text["no_sandbox"] = json!(no_sandbox_lines(open));
+    }
+    text
 }
 
 /// The hash of the text as shown: its version and all of it, the details too. The picture is drawn from what the
@@ -1262,13 +1395,17 @@ pub fn render(f: &Facts) -> String {
             .unwrap_or_default()
     };
     let mut out = format!("Before you start (version {VERSION})\n\n");
-    out.push_str(&wrap(INTRO, 100));
+    out.push_str(&wrap(intro(f), 100));
     let block = |out: &mut String, title: &str, lines: &[String], mark: &str| {
         out.push_str(&format!("\n{title}\n"));
         for l in lines {
             out.push_str(&wrap_marked(mark, l, 100));
         }
     };
+    let open = strs(&t["no_sandbox"]);
+    if !open.is_empty() {
+        block(&mut out, "With no sandbox", &open, "!");
+    }
     block(&mut out, "Agents can", &strs(&t["can"]), "+");
     block(&mut out, "Agents can't", &strs(&t["cannot"]), "-");
     let rules: Vec<String> = t["rules"]

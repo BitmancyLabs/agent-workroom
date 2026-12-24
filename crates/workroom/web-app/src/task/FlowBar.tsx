@@ -4,7 +4,7 @@
 // the API (docs/workflows.md); Workroom adds no step of its own.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
-import { ArrowRight, CircleAlert, GitMerge, Hand, Play, RotateCw, Workflow as WorkflowIcon } from "lucide-react";
+import { ArrowRight, CircleAlert, CircleStop, GitMerge, Hand, Play, RotateCw, Workflow as WorkflowIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -22,6 +22,16 @@ const RUNNING_WORDS: Record<string, string> = {
   start_agent: "its agent is working", run_command: "it runs a command", actions: "it carries out the step's actions",
   run_check: "it waits for the project's check, and goes on by what that says",
 };
+
+// What the workflow does on an item now. The project's check can run beside the step's agent: the item goes on once both have ended.
+function runningWords(flow: any): string {
+  const { action, beside, said } = flow.running ?? {};
+  if (action === "start_agent" && beside) {
+    return flow.can_stop_check ? "its agent is working, and the project's check runs at the same time" : "its agent is working; the item goes on once it and the project's check have ended";
+  }
+  if (action === "run_check" && said) return `its agent has reported ${said.word}, and it waits for the project's check`;
+  return RUNNING_WORDS[action] ?? "the workflow is acting";
+}
 
 // The words a step offers the person, as buttons: choosing one asks for an optional reason (the next agent is told
 // it), then sends `POST /api/tasks/N/outcome`. The item's page and a board card's panel both offer them so.
@@ -100,11 +110,12 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   const again = () => run(() => api("POST", `/api/tasks/${id}/move`, { step: flow.step.id, again: true }), `${flow.step.name || flow.step.id} runs again.`);
   const move = (to: string) => run(() => api("POST", `/api/tasks/${id}/move`, { step: to }), `Moved to ${name(to)}.`);
   const stopWait = () => run(() => api("POST", `/api/tasks/${id}/stop`), "It waits for the check no longer.");
+  const stopCheck = () => run(() => api("POST", `/api/tasks/${id}/check/stop`), "The check is stopped.");
   const release = () => run(() => api("POST", `/api/tasks/${id}/release`), "Let in: its first step runs.");
 
   let status: { tone: "live" | "warn" | "bad" | "quiet"; text: string } | null = null;
   if (flow.busy && commandWaits(task)) status = { tone: "quiet", text: "In this step a command waits for room on this machine." };
-  else if (flow.busy) status = { tone: "live", text: `In this step ${RUNNING_WORDS[flow.running?.action] ?? "the workflow is acting"}.` };
+  else if (flow.busy) status = { tone: "live", text: `In this step ${runningWords(flow)}.` };
   else if (flow.held) status = { tone: "warn", text: flow.why || "It came from outside and waits for you to let it in." };
   else if (flow.needs_person) status = { tone: "bad", text: flow.why || "The workflow could not go on by itself." };
   else if (asked) status = { tone: "warn", text: flow.why || "The step waits for you: choose an outcome or move it." };
@@ -132,7 +143,7 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
           <Said className="min-w-0 break-words" text={status.text} max={flow.limit ? 1500 : undefined} />
         </div>
       )}
-      {open && (flow.held || offered.length > 0 || flow.can_run_again || (idle && moveTo.length > 0) || finish) && (
+      {open && (flow.held || offered.length > 0 || flow.can_run_again || (idle && moveTo.length > 0) || flow.can_stop_check || finish) && (
         <div className="flex flex-wrap items-center gap-2">
           {first && (
             <Button id="t-flow-start" size="sm" className="wb-press h-8 rounded-full" disabled={busyHere}
@@ -159,6 +170,12 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
             <Button id="t-flow-stop-wait" size="sm" variant="outline" className="wb-press h-8 rounded-full" disabled={busyHere}
               title="The item stays in this step and waits for you; what the check says moves nothing then" onClick={() => void stopWait()}>
               <Hand />Stop waiting
+            </Button>
+          )}
+          {flow.can_stop_check && (
+            <Button id="t-flow-stop-check" size="sm" variant="outline" className="wb-press h-8 rounded-full" disabled={busyHere}
+              title="Ends the project's check alone: an agent at work goes on, and the item then waits for you" onClick={() => void stopCheck()}>
+              <CircleStop />Stop the check
             </Button>
           )}
           {!flow.held && idle && moveTo.length > 0 && (

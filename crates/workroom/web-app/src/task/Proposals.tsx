@@ -30,8 +30,9 @@ function chosenWords(c: any): string {
 }
 
 export function ProposalCard({ p, st }: { p: any; st: any }) {
-  const projects: any[] = (st?.projects ?? []).filter((x: any) => !isChatProject(st, x.id));
-  const nameOf = useHere()?.nameOf ?? ((id: number) => placeName(st, id));
+  const here = useHere();
+  const projects: any[] = here?.projects ?? [];
+  const nameOf = here?.nameOf ?? ((id: number) => placeName(st, id));
   const [project, setProject] = useState<string>(p.project_id ? String(p.project_id) : "");
   const [busy, setBusy] = useState(false);
   // The project it came from: the menu says where it would start.

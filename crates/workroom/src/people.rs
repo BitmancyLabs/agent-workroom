@@ -1,6 +1,6 @@
 //! The people of this Workroom, and who of them does what happens now.
 //!
-//! A person is a row of `people`: an id no other Workroom ever gives, and a name that may be empty. What is kept of a step
+//! A person is a row of `people`: an id no other Workroom ever gives (`uid.rs`), and a name that may be empty. What is kept of a step
 //! holds the id beside the word "person", never the name: a name changes, the record cannot. A row is never deleted, so an
 //! old step still says who. What was kept before there were people has no id, and none is filled in: nobody knows it.
 //!
@@ -14,6 +14,8 @@
 use std::cell::RefCell;
 
 use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::uid;
 
 thread_local! {
     static AT_HAND: RefCell<String> = const { RefCell::new(String::new()) };
@@ -96,7 +98,7 @@ pub fn of(row: &serde_json::Value) -> &str {
 pub fn make(conn: &Connection, id: Option<&str>, computer: bool) -> Result<String, String> {
     let id = match id {
         Some(id) => id.to_string(),
-        None => new_id()?,
+        None => uid::new(conn)?,
     };
     conn.execute(
         "INSERT OR IGNORE INTO people (id, computer, created_ts) VALUES (?1, ?2, ?3)",
@@ -112,26 +114,6 @@ pub fn make(conn: &Connection, id: Option<&str>, computer: bool) -> Result<Strin
         .ok_or_else(|| "database: somebody else already runs this computer".to_string())
 }
 
-/// A UUID of version 7 (RFC 9562): the time in milliseconds, then 74 random bits.
-fn new_id() -> Result<String, String> {
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
-    let mut b = crate::password::random::<16>()?;
-    b[..6].copy_from_slice(&ms.to_be_bytes()[2..]);
-    b[6] = 0x70 | (b[6] & 0x0f);
-    b[8] = 0x80 | (b[8] & 0x3f);
-    let h = ledger::hex::hex(&b);
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        &h[..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..]
-    ))
-}
-
 fn err(e: rusqlite::Error) -> String {
     format!("database: {e}")
 }
@@ -144,29 +126,6 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLE).unwrap();
         conn
-    }
-
-    #[test]
-    fn an_id_is_a_uuid_of_version_7_and_a_later_one_sorts_after() {
-        let ids: Vec<String> = (0..3)
-            .map(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-                new_id().unwrap()
-            })
-            .collect();
-        for id in &ids {
-            let parts: Vec<&str> = id.split('-').collect();
-            assert_eq!(
-                parts.iter().map(|p| p.len()).collect::<Vec<_>>(),
-                [8, 4, 4, 4, 12]
-            );
-            assert!(id.chars().all(|c| c == '-' || c.is_ascii_hexdigit()));
-            assert!(parts[2].starts_with('7'), "the version: {id}");
-            assert!("89ab".contains(&parts[3][..1]), "the variant: {id}");
-        }
-        assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
-        let ms = u64::from_str_radix(&ids[0].replace('-', "")[..12], 16).unwrap();
-        assert!(ledger::record::now_ts().abs_diff(ms / 1000) < 60);
     }
 
     #[test]

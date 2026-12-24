@@ -91,7 +91,7 @@ on itself through others. **Starts after** is also refused on a task that has st
 | Call | What it does |
 |---|---|
 | `GET /api/tasks/N/links` | The task's links, each from its side (`as`: `blocks`, `blocked_by`, `relates`, `uses`, `used_by`) with the other task (`task`: `id`, `title`, `state`, `step`, `project_id`, `project`, `ended`), and whether it also starts the task it blocks (`starts`); `blocked` is whether a task that blocks it has not ended |
-| `POST /api/tasks/N/links` | Make one: `{"task": M, "as": "blocked_by"}`, from task N's side; `after` is `blocked_by` that also starts task N |
+| `POST /api/tasks/N/links` | Make one: `{"task": M, "as": "blocked_by"}`, from task N's side; `after` is `blocked_by` that also starts task N. Refused (409) where the two are in different organizations |
 | `POST /api/tasks` | With `"after": [M, ...]`, the new task starts by itself once those are finished. A `start` of it starts it at once. With `"start": false` they only block it. `"changes": ["prices.txt", "plans/"]` says which files or folders it is to change |
 | `GET /api/tasks/N` | Its `task` has `same_files`, the open tasks that changed the same files (`task`, `title`, `files`, `count`), and `changes`, what it is to change |
 | `POST /api/projects/N/same-files` | `{"on": false}`: nothing is said of tasks that change the same file |

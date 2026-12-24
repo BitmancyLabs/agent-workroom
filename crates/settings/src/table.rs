@@ -688,13 +688,13 @@ pub const SETTINGS: [Setting; 44] = [
             unit: "commands",
             zero: "no limit",
         },
-        "how many heavy commands may go at once on this machine: a project's check, its setup and the command that writes files again, a check an agent runs with run_check, and a workflow's command; more wait in line, oldest first (default 0: no limit)",
+        "how many big commands may go at once on this machine: a project's check, its setup and the command that writes files again, a check an agent runs with run_check, and a workflow's command; more wait in line, oldest first. A setup that took little the last times is not counted: as many of those go beside them (default 0: no limit)",
     )
     .default("0")
     .page(
         "agent",
-        "Heavy commands at once",
-        "How many heavy commands may go at once on this machine: a project's check, its setup and the command that writes files again, a check an agent asks for, and a workflow's command. More wait in line and start by themselves, oldest first; their agents can go on meanwhile. 0: no limit.",
+        "Big commands at once",
+        "How many big commands may go at once on this machine: a project's check, its setup and the command that writes files again, a check an agent asks for, and a workflow's command. More wait in line and start by themselves, oldest first; their agents can go on meanwhile. A setup that took little the last times is not counted: as many of those may go beside them. 0: no limit.",
     )
     .empty_is_default(),
     Setting::new(

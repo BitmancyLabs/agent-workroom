@@ -1,5 +1,6 @@
 //! One request to the web that Workroom makes itself, outside every sandbox, for an agent's `web_search` and
-//! `read_web_page` (`workroom/src/engine/web.rs`). An agent chose the address, and this program can reach what the agent
+//! `read_web_page` (`workroom/src/engine/web.rs`), and for the tools of a service the person added
+//! (`workroom/src/engine/services.rs`). An agent chose the address, and this program can reach what the agent
 //! cannot: this machine's own services and the network it is on. So what is reached is held here, by the check the
 //! session's proxy has for a listed name ([`is_inner`], [`is_this_machine`]) and more ([`is_public`]):
 //!
@@ -15,8 +16,9 @@
 //! - A request says nothing of the person or the machine: no cookie, no address it came from, no key.
 //! - TLS is checked as for a place with a key ([`tls_config`]).
 //!
-//! The one address that need not be public is one the person typed in the settings (their own SearXNG server):
-//! [`WebAsk::own`]. No redirect of it is followed, so it cannot send Workroom to another inner place.
+//! The addresses that need not be public are those the person typed in the settings: their own SearXNG server
+//! ([`Reach::Own`]), and a service whose tools agents use ([`Reach::Listed`]). No redirect of one is followed, so it
+//! cannot send Workroom to another inner place.
 
 use super::*;
 use crate::keyed::chunk_size;
@@ -130,6 +132,10 @@ impl WebAddress {
         } else {
             format!("{host}:{}", self.port)
         }
+    }
+
+    pub fn is_https(&self) -> bool {
+        self.https
     }
 
     pub fn host(&self) -> &str {
@@ -336,15 +342,26 @@ pub(super) fn may_reach(at: IpAddr, mine: bool, from: Option<IpAddr>) -> bool {
     is_public(at) && !mine && !near
 }
 
+/// Which addresses a request may go to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// The public internet, at the usual ports: an agent chose the address.
+    Public,
+    /// Wherever it leads, at any port: the person typed it as a server of their own.
+    Own,
+    /// As a place on a sandbox's network list: the person typed it, so it may be on their network and at any port,
+    /// but a name that leads to this machine or a link-local address is refused; the address itself has to be typed.
+    Listed,
+}
+
 /// A request, as [`Web::ask`] makes it.
 pub struct WebAsk<'a> {
     pub address: &'a WebAddress,
-    /// A body of JSON to POST; none is a GET.
+    /// A body to POST, of JSON unless a header of `headers` says another `Content-Type`; none is a GET.
     pub post: Option<&'a [u8]>,
     /// Headers besides the few every request has: `Accept`, a protocol's own.
     pub headers: &'a [(&'a str, &'a str)],
-    /// The person typed this address in the settings: it may be on this machine or their network, at any port.
-    pub own: bool,
+    pub reach: Reach,
     /// How many redirects are followed, within the site of `address`. With none, a redirect is an answer like another.
     pub redirects: usize,
     /// How long it may take in all: the look-up, each redirect, and reading the answer.
@@ -352,6 +369,9 @@ pub struct WebAsk<'a> {
     /// Told what was read of the body, first when that is nothing yet: true when no more is needed (a stream that is
     /// left open after its answer, or an answer whose status is all there is to know).
     pub enough: &'a dyn Fn(&[u8]) -> bool,
+    /// Asked about once a second while there is nothing to read: false when nobody wants the answer any more. The
+    /// connection is then closed, which tells the far side so.
+    pub wanted: &'a dyn Fn() -> bool,
 }
 
 /// An answer, read whole or up to [`MAX_ANSWER`].
@@ -427,13 +447,17 @@ pub struct Web {
     stand_ins: Option<StandIns>,
 }
 
-/// A connection whose every read and write ends at `until`.
-struct Timed {
+/// How often a connection that waits looks whether its answer is still wanted.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// A connection whose every read and write ends at `until`, or when its answer is no longer `wanted`.
+struct Timed<'a> {
     tcp: TcpStream,
     until: Instant,
+    wanted: &'a dyn Fn() -> bool,
 }
 
-impl Timed {
+impl Timed<'_> {
     fn left(&self) -> std::io::Result<Duration> {
         let left = self.until.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -443,14 +467,29 @@ impl Timed {
     }
 }
 
-impl Read for Timed {
+impl Read for Timed<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.tcp.set_read_timeout(Some(self.left()?))?;
-        self.tcp.read(buf)
+        loop {
+            self.tcp.set_read_timeout(Some(self.left()?.min(LOOK)))?;
+            match self.tcp.read(buf) {
+                // Nothing came for a while: on, while there is time left and somebody waits.
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    if !(self.wanted)() {
+                        return Err(std::io::Error::other("nobody waits for it any more"));
+                    }
+                }
+                read => return read,
+            }
+        }
     }
 }
 
-impl Write for Timed {
+impl Write for Timed<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.tcp.set_write_timeout(Some(self.left()?))?;
         self.tcp.write(buf)
@@ -486,8 +525,8 @@ impl Web {
     /// Make a request and follow its redirects within its site, each address held to the rules at the top. Err says why in words for
     /// the agent and the person; one that begins with "refused" was not sent.
     pub fn ask(&self, ask: &WebAsk) -> Result<WebAnswer, String> {
-        if ask.own && ask.redirects > 0 {
-            return Err("no redirect of the person's own address is followed".into());
+        if ask.reach != Reach::Public && ask.redirects > 0 {
+            return Err("no redirect of an address the person typed is followed".into());
         }
         let until = Instant::now() + ask.time;
         let mut at = ask.address.clone();
@@ -550,13 +589,15 @@ impl Web {
     /// A connection to `at`: its name looked up once, every address it has looked at, and one of those very
     /// addresses connected to.
     fn connect(&self, at: &WebAddress, ask: &WebAsk, until: Instant) -> Result<TcpStream, String> {
-        if !ask.own {
+        if ask.reach == Reach::Public {
             at.refused()?;
         }
-        let found = self.look_up(at, until)?;
+        let mut found = self.look_up(at, until)?;
         let held = |a: &SocketAddr| !may_reach(a.ip(), is_this_machine(a.ip()), reached_from(*a));
-        if !ask.own && found.iter().any(held) {
-            return Err(not_public(&at.host));
+        match ask.reach {
+            Reach::Public if found.iter().any(held) => return Err(not_public(&at.host)),
+            Reach::Listed => found = usable(&at.host, at.port, &found)?,
+            Reach::Public | Reach::Own => {}
         }
         let many = found.len();
         for (i, a) in found.into_iter().enumerate() {
@@ -591,8 +632,12 @@ impl Web {
             _ => format!("{place} gave no answer that can be read: {e}"),
         };
         let tcp = self.connect(at, ask, until)?;
-        let timed = Timed { tcp, until };
-        let mut conn: Box<dyn Conn> = if at.https {
+        let timed = Timed {
+            tcp,
+            until,
+            wanted: ask.wanted,
+        };
+        let mut conn: Box<dyn Conn + '_> = if at.https {
             let name = rustls::pki_types::ServerName::try_from(at.host.clone())
                 .map_err(|e| format!("no TLS connection to {place}: {e}"))?;
             let tls = rustls::ClientConnection::new(self.tls.clone()?, name)
@@ -614,10 +659,11 @@ impl Web {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
         if let Some(body) = ask.post {
-            head.push_str(&format!(
-                "Content-Type: application/json\r\nContent-Length: {}\r\n",
-                body.len()
-            ));
+            let said = |(name, _): &(&str, &str)| name.eq_ignore_ascii_case("content-type");
+            if !ask.headers.iter().any(said) {
+                head.push_str("Content-Type: application/json\r\n");
+            }
+            head.push_str(&format!("Content-Length: {}\r\n", body.len()));
         }
         head.push_str("\r\n");
         let mut bytes = head.into_bytes();

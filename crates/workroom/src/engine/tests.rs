@@ -539,6 +539,53 @@ fn what_waits_behind_a_quick_check_does_not_begin_when_a_stop_ends_it() {
     assert!(!eng.check_line.busy(7));
 }
 
+/// A quick check that went past what it is held to waits for its place again. The end of the turn ends it there, whether
+/// it finds it waiting or comes just before it does.
+#[test]
+fn a_quick_check_that_waits_to_begin_again_ends_with_the_turn() {
+    use check_line::Seen;
+    let dir = testdir::TestDir::new("wr", "begin-again");
+    let eng = engine_in(&dir, "[machine]\ncommands = \"1\"\n");
+    let never = || false;
+    let long = eng.heavy_place(1, "Long", &never, &|| {});
+    assert!(long.is_some());
+    let clock = std::time::Instant::now();
+    for waits_first in [true, false] {
+        let n = eng.join_run(7, "look", true).ok().unwrap();
+        assert!(eng.check_line.room(7, n, false));
+        let whose = (7, if waits_first { "one" } else { "other" });
+        let place = eng.heavy_place_within(7, whose, ("look", 1 << 20), &never, &|| {});
+        let gone = || {
+            assert!(clock.elapsed() < Duration::from_secs(30), "it waits on");
+            matches!(eng.check_line.seen(7, n), Seen::Ended(_))
+                || eng.check_line.stop_of(7, n).load(Ordering::SeqCst)
+        };
+        let waits = || {
+            if waits_first {
+                assert!(eng.check_line.room(7, n, true));
+                assert_eq!(eng.check_line.seen(7, n), Seen::Room);
+                eng.end_runs(7);
+            } else {
+                // The turn's end looked for what waits, then it came to wait, then what goes was told to stop.
+                assert!(eng.check_line.drop_waiting(7).is_empty());
+                assert!(eng.check_line.room(7, n, true));
+                eng.check_line.stop_quick(7);
+            }
+        };
+        let mut runs = 0;
+        let came = eng.run_in_place(7, place.unwrap(), &gone, &waits, |ceiling| {
+            runs += 1;
+            ceiling.unwrap().went_past();
+        });
+        assert_eq!((came, runs), (None, 1), "{waits_first}");
+        let end = check_line::End {
+            text: String::new(),
+            state: "error",
+        };
+        eng.check_line.end(7, n, end);
+    }
+}
+
 /// An engine of its own in `dir`, with two projects, by their ids.
 fn engine_with_two_projects(dir: &std::path::Path) -> (Arc<Engine>, i64, i64) {
     let eng = engine_in(dir, "");
@@ -687,6 +734,51 @@ fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
 }
 
 #[test]
+fn a_check_that_ends_before_its_item_waits_for_it_is_followed_all_the_same() {
+    let dir = testdir::TestDir::new("wr", "check-before-its-wait");
+    let (eng, one, _two) = engine_with_two_projects(&dir);
+    let (_lead, task) = lead_and_its_task(&eng, one);
+    let at_once = |why: &str| {
+        let begun = std::time::Instant::now();
+        assert!(!eng.check_is_followed(task), "{why}");
+        assert!(begun.elapsed().as_secs() < 2, "said without a wait: {why}");
+    };
+    super::lock(&eng.flowing).insert(task);
+    at_once("it is on no workflow of the person's own");
+    super::lock(&eng.flowing).remove(&task);
+    eng.db(|c| {
+        db::exec(
+            c,
+            "UPDATE tasks SET workflow = 'own' WHERE id = ?1",
+            params![task],
+        )
+    })
+    .unwrap();
+    at_once("no workflow acts on it");
+    // Its turn has just ended, then the workflow acts on it, and brings it into the step that waits only then.
+    let follows = eng.following(task);
+    let eng = &eng;
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            super::lock(&eng.flowing).insert(task);
+            drop(follows);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            eng.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE tasks SET flow = ?1 WHERE id = ?2",
+                    params![r#"{"running": {"action": "run_check"}}"#, task],
+                )
+            })
+            .unwrap();
+            super::lock(&eng.flowing).remove(&task);
+        });
+        assert!(eng.check_is_followed(task), "it gets there");
+    });
+}
+
+#[test]
 fn a_notice_told_twice_rings_and_reaches_the_coordinator_once() {
     let dir = testdir::TestDir::new("wr", "notice-told-once");
     let (eng, one, _two) = engine_with_two_projects(&dir);
@@ -713,7 +805,7 @@ fn a_notice_told_twice_rings_and_reaches_the_coordinator_once() {
                     .count()
             })
             .sum::<usize>();
-        let rung = eng.notices_view().unwrap()["notices"]
+        let rung = eng.notices_view(None).unwrap()["notices"]
             .as_array()
             .unwrap()
             .len();
@@ -818,4 +910,272 @@ fn rows_are_read_with_the_tasks_a_workflow_acts_on_as_one_moment() {
         .unwrap();
     assert_eq!(reads, 1);
     assert!(acted.has(&task(3)));
+}
+
+/// A reading of the record goes a line at a time and keeps only what was asked for. It gives what the reading it
+/// replaces gave, which held every entry of the record at once: that one is written out here to compare with.
+#[test]
+fn a_reading_of_the_record_line_by_line_gives_what_reading_it_whole_gave() {
+    let dir = testdir::TestDir::new("wr", "record-readings");
+    let eng = engine_in(&dir, "");
+    for n in 0..60 {
+        let (action, about) = match n % 5 {
+            0 => ("task.merge", subject(1)),
+            1 => ("settings.set", "settings".to_string()),
+            2 => ("task.update", subject(2)),
+            3 => ("decision", "area/record".to_string()),
+            _ => ("org.change", "org/other".to_string()),
+        };
+        let org = if n % 3 == 0 { "other" } else { "default" };
+        eng.rec(
+            "person",
+            action,
+            &about,
+            json!({"n": n, "task": n % 3, "org": org}),
+        )
+        .unwrap();
+    }
+    // A line that is no entry, as one cut short is, and one that ends without a line end.
+    let file = crate::paths::record_file(&eng.home);
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str("{\"action\":\"task.merge\",\"subject\":\"task/1\"\n{\"action\":\"task.merge\",\"subject\":\"task/1\",\"detail\":{\"n\":99}}");
+    std::fs::write(&file, &text).unwrap();
+    let whole: Vec<Value> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    assert!(whole.len() >= 61, "{}", whole.len());
+
+    let was = |task: Option<i64>, actions: Option<&str>, limit: usize| {
+        let want = task.map(subject);
+        let mut entries: Vec<Value> = whole
+            .iter()
+            .filter(|e| {
+                want.as_deref().is_none_or(|s| {
+                    e["subject"] == s
+                        || (e["action"] == "decision" && e["detail"]["task"].as_i64() == task)
+                })
+            })
+            .filter(|e| {
+                actions.is_none_or(|a| e["action"].as_str().is_some_and(|n| n.starts_with(a)))
+            })
+            .cloned()
+            .collect();
+        let total = entries.len();
+        if entries.len() > limit {
+            entries.drain(..entries.len() - limit);
+        }
+        json!({"total": total, "entries": entries})
+    };
+    let placing = eng.placing("default").unwrap();
+    let was_in = |actions: Option<&str>, limit: usize| {
+        let mut answer = was(None, actions, usize::MAX);
+        let all = answer["total"].as_u64().unwrap() as usize;
+        let entries = answer["entries"].as_array_mut().unwrap();
+        entries.retain(|e| placing.of_entry(e, "default") != placing::Place::Elsewhere);
+        let kept = entries.len();
+        entries.drain(..kept.saturating_sub(limit));
+        answer["total"] = json!(kept);
+        answer["elsewhere"] = json!(all - kept);
+        answer
+    };
+    let mut some_elsewhere = false;
+    for actions in [
+        None,
+        Some("task."),
+        Some("settings."),
+        Some("decision"),
+        Some("no such"),
+    ] {
+        for limit in [0, 1, 6, 1000, usize::MAX] {
+            for task in [None, Some(1), Some(2), Some(9)] {
+                assert_eq!(
+                    eng.record_entries(task, actions, limit).unwrap(),
+                    was(task, actions, limit),
+                    "{task:?} {actions:?} {limit}"
+                );
+            }
+            let now = eng.record_entries_in("default", actions, limit).unwrap();
+            assert_eq!(now, was_in(actions, limit), "{actions:?} {limit}");
+            some_elsewhere |=
+                now["elsewhere"].as_u64() > Some(0) && now["total"].as_u64() > Some(0);
+        }
+    }
+    assert!(
+        some_elsewhere,
+        "the test tells an organization's entries from another's"
+    );
+    assert_eq!(was(Some(1), None, 6)["entries"][5]["detail"]["n"], 99);
+}
+
+/// A record with bytes in it that are not text was not read at all, and still is not: no reading goes by the lines
+/// around the damaged one.
+#[test]
+fn a_record_with_bytes_that_are_not_text_gives_no_entries_but_an_error() {
+    let dir = testdir::TestDir::new("wr", "record-not-text");
+    let eng = engine_in(&dir, "");
+    let kinds = |v: &str| json!({"key": "agent.kinds", "value": v, "via": "page"});
+    eng.rec("person", "settings.set", "settings", kinds("claude,pi"))
+        .unwrap();
+    eng.rec("person", "settings.set", "settings", kinds("claude"))
+        .unwrap();
+    eng.rec("person", "task.merge", &subject(1), json!({}))
+        .unwrap();
+    assert_eq!(eng.record_entries(Some(1), None, 6).unwrap()["total"], 1);
+    assert!(eng.record_entries_in("default", None, 6).is_ok());
+    let off = eng.agent_turned_off("pi");
+    assert_eq!(
+        (&off["action"], &off["via"]),
+        (&json!("settings.set"), &json!("page"))
+    );
+
+    let file = crate::paths::record_file(&eng.home);
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes.extend_from_slice(
+        b"{\"action\":\"task.merge\",\"subject\":\"task/1\",\"detail\":{\"by\":\"\xff\"}}\n",
+    );
+    std::fs::write(&file, &bytes).unwrap();
+    assert!(std::fs::read_to_string(&file).is_err());
+    for limit in [0, 6, usize::MAX] {
+        let asked = eng.record_entries(Some(1), None, limit).unwrap_err();
+        assert_eq!(asked.status, 500, "{limit}");
+        assert!(
+            asked.text.contains("the record cannot be read"),
+            "{}",
+            asked.text
+        );
+        assert!(
+            eng.record_entries_in("default", None, limit).is_err(),
+            "{limit}"
+        );
+    }
+    // What it read before the damaged line is not gone by either.
+    let off = eng.agent_turned_off("pi");
+    assert_eq!(
+        (&off["at"], &off["action"]),
+        (&Value::Null, &Value::Null),
+        "{off}"
+    );
+}
+
+/// When an agent kind left the settings is read from the record a line at a time: the change that took the word
+/// out, not one after it that did not name it either, and nothing once a later change names it again.
+#[test]
+fn when_an_agent_was_turned_off_is_the_change_that_took_its_word_out() {
+    let dir = testdir::TestDir::new("wr", "record-turned-off");
+    let eng = engine_in(&dir, "");
+    let kinds = |v: &str, via: &str| json!({"key": "agent.kinds", "value": v, "via": via});
+    let set = |v: &str, via: &str| {
+        eng.rec("person", "settings.set", "settings", kinds(v, via))
+            .unwrap()
+    };
+    assert_eq!(
+        eng.agent_turned_off("pi")["at"],
+        Value::Null,
+        "nothing in the record"
+    );
+    set("claude, pi", "page");
+    assert_eq!(eng.agent_turned_off("pi")["at"], Value::Null, "it is named");
+    set("claude", "page");
+    eng.rec("person", "task.merge", &subject(1), json!({}))
+        .unwrap();
+    set("claude,codex", "terminal");
+    let off = eng.agent_turned_off("pi");
+    assert_eq!(
+        off["via"], "page",
+        "the change that took it out, not the one after: {off}"
+    );
+    assert_eq!(off["action"], "settings.set");
+    assert!(off["at"].as_i64().is_some(), "{off}");
+    set("claude,pi", "terminal");
+    assert_eq!(eng.agent_turned_off("pi")["at"], Value::Null, "named again");
+    eng.rec(
+        "person",
+        "settings.unset",
+        "settings",
+        json!({"key": "agent.kinds", "via": "terminal"}),
+    )
+    .unwrap();
+    let off = eng.agent_turned_off("pi");
+    assert_eq!(
+        (&off["action"], &off["via"]),
+        (&json!("settings.unset"), &json!("terminal"))
+    );
+    eng.rec(
+        "person",
+        "settings.account.remove",
+        "settings",
+        json!({"id": "pi", "via": "page"}),
+    )
+    .unwrap();
+    assert_eq!(
+        eng.agent_turned_off("pi")["action"],
+        "settings.account.remove"
+    );
+    assert_eq!(eng.agent_turned_off("claude")["action"], "settings.unset");
+}
+
+/// The hang of two looks at one waiting task: a thread held the mark of the tasks being looked at and asked for it
+/// again. Every new task waited behind it for ever, and the health answer passed. A thread of its own now looks at
+/// such parts without waiting for them, and the health answer fails with what to do.
+#[test]
+fn a_part_of_the_engine_that_is_never_given_back_fails_the_health_answer() {
+    let dir = testdir::TestDir::new("wr", "health-stuck");
+    let eng = engine_in(&dir, "");
+    let starting = |eng: &Engine| eng.health()["checks"]["work:starting"][0].clone();
+    assert_eq!(starting(&eng)["status"], "pass", "{}", starting(&eng));
+
+    let (held, hold) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+    let keeper = {
+        let eng = eng.clone();
+        std::thread::spawn(move || {
+            let _mark = lock(&eng.after_looking);
+            held.0.send(()).unwrap();
+            let _ = hold.1.recv();
+        })
+    };
+    held.1.recv().unwrap();
+    // The engine started its own watch, which looks every few seconds: its first look at the held part comes.
+    let by = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while eng.held_seen.looks("after_looking") == 0 {
+        assert!(
+            std::time::Instant::now() < by,
+            "the engine's own watch never looked"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(starting(&eng)["status"], "pass", "one look is not stuck");
+    // The rest of the minute with a watch that looks often, so the test waits for the thing and not for the time.
+    eng.start_held_watch(std::time::Duration::from_millis(5));
+    // A look does not wait for the part.
+    let began = std::time::Instant::now();
+    eng.held_look(now());
+    assert!(began.elapsed() < std::time::Duration::from_secs(2));
+    let until = |want: &str| {
+        let by = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while starting(&eng)["status"] != want {
+            assert!(
+                std::time::Instant::now() < by,
+                "never {want}: {}",
+                starting(&eng)
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        starting(&eng)
+    };
+    let said = until("fail");
+    let (output, fix) = (
+        said["output"].as_str().unwrap(),
+        said["fix"][0].as_str().unwrap(),
+    );
+    assert!(
+        output.ends_with("(for a report of this fault: after_looking)"),
+        "{said}"
+    );
+    assert!(fix.contains("workroom service restart --now"), "{said}");
+    assert_eq!(eng.health()["status"], "fail");
+
+    drop(hold.0);
+    keeper.join().unwrap();
+    until("pass");
 }

@@ -18,10 +18,11 @@
 //! (`read_settled_notices`). The newest MAX_KEPT are kept.
 
 use super::maker::{maker_of, Maker, ANSWER};
+use super::placing::Place;
 use super::*;
 
 const MAX_KEPT: i64 = 500;
-const MAX_SHOWN: i64 = 100;
+const MAX_SHOWN: usize = 100;
 pub(crate) const MAX_BODY: usize = 300;
 
 /// One notice, as it is written.
@@ -243,7 +244,7 @@ impl Engine {
     }
 
     /// The item is at rest and waits for the person, who is told once for each `key`.
-    fn notice_ready(&self, task: &Value, key: String, said: &str) {
+    pub(super) fn notice_ready(&self, task: &Value, key: String, said: &str) {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let title = task["title"].as_str().unwrap_or("An item");
         let chat = self.is_chat(task_id);
@@ -274,27 +275,31 @@ impl Engine {
         })
     }
 
-    /// Its next turn runs, waits in line for room, or is kept until Workroom has restarted, or its workflow waits for
-    /// the project's check: it does not wait for the person.
+    /// Its next turn runs, waits in line for room, or is kept until Workroom has restarted, its workflow waits for
+    /// the project's check or for room, or Workroom tries the quick check it made: it does not wait for the person.
     fn goes_on_by_itself(&self, task_id: i64) -> bool {
         matches!(self.running_session(task_id), Ok(Some(_)))
             || self.in_line(task_id)
             || self.turn_held(task_id)
             || self.waits_for_check(task_id)
+            || self.own_words_trying(task_id)
+            || self
+                .row("tasks", task_id)
+                .is_ok_and(|t| task_facts::waits_for_room(&t))
             // The line of finished work looks at what its agent combined, and says how that went.
             || self.finish_combining(task_id)
     }
 
-    /// The project's check, which the item's workflow waited for, was followed: when that brought the item to the person,
-    /// they are told now, as the end of its last turn told them nothing.
-    pub(super) fn notice_after_check(&self, task_id: i64, key: String) {
+    /// What the item's workflow waited for (the project's check, or room) is over and was followed: when that brought the
+    /// item to the person, they are told now (`said`), as the end of its last turn told them nothing.
+    pub(super) fn notice_after_wait(&self, task_id: i64, key: String, said: &str) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
         if TaskState::is_closed(&task) || self.goes_on_by_itself(task_id) {
             return;
         }
-        self.notice_ready(&task, key, "Its check has ended.");
+        self.notice_ready(&task, key, said);
     }
 
     /// A turn was running when Workroom last ended, was cut there, and does not go on by itself: the item needs the
@@ -352,25 +357,24 @@ impl Engine {
     }
 
     /// GET /api/notices: the notices not cleared, newest first, each with where it opens and whether what it tells
-    /// of still waits; and how many are unread.
-    pub fn notices_view(&self) -> R<Value> {
-        let rows = self.db(|c| {
+    /// of still waits; and how many are unread. Asked for one organization (`?org=ID`), only those in it and this
+    /// computer's own, with `elsewhere`: how many unread ones the others have.
+    pub fn notices_view(&self, org: Option<&str>) -> R<Value> {
+        let placing = org.map(|org| self.placing(org)).transpose()?;
+        let mut rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT * FROM notices WHERE cleared_ts = 0 ORDER BY id DESC LIMIT ?1",
-                params![MAX_SHOWN],
+                "SELECT * FROM notices WHERE cleared_ts = 0 ORDER BY id DESC",
+                [],
             )
         })?;
-        let unread = self
-            .db(|c| {
-                db::one(
-                    c,
-                    "SELECT COUNT(*) AS n FROM notices WHERE cleared_ts = 0 AND read_ts = 0",
-                    [],
-                )
-            })?
-            .and_then(|r| r["n"].as_i64())
-            .unwrap_or(0);
+        let new = |rows: &[Value]| rows.iter().filter(|n| n["read_ts"] == json!(0)).count();
+        let of_all = new(&rows);
+        if let (Some(org), Some(placing)) = (org, &placing) {
+            rows.retain(|n| placing.of_notice(n, org) != Place::Elsewhere);
+        }
+        let unread = new(&rows);
+        rows.truncate(MAX_SHOWN);
         let notices: Vec<Value> = rows
             .into_iter()
             .map(|mut n| {
@@ -424,26 +428,31 @@ impl Engine {
                 n
             })
             .collect();
-        Ok(json!({"notices": notices, "unread": unread}))
+        Ok(json!({"notices": notices, "unread": unread, "elsewhere": of_all - unread}))
     }
 
-    /// POST /api/notices/read and /clear: `{"ids": [N, ...]}` or `{"all": true}`.
-    pub fn notices_mark(&self, body: &Value, what: &str) -> R<Value> {
+    /// POST /api/notices/read and /clear: `{"ids": [N, ...]}` or `{"all": true}`, which is every one the asked
+    /// organization's list holds: what waits in another is not marked by who does not see it.
+    pub fn notices_mark(&self, org: Option<&str>, body: &Value, what: &str) -> R<Value> {
         let column = match what {
             "read" => "read_ts",
             "clear" => "cleared_ts",
             _ => return Err(no(404, "a notice is read or cleared")),
         };
         let at = now();
-        if body["all"] == json!(true) {
+        let ids: Vec<i64> = if body["all"] == json!(true) {
+            let placing = org.map(|org| self.placing(org)).transpose()?;
             // Not those put aside (`ts = 0`): the person has not seen them, and may yet be told.
-            self.db(|c| {
-                db::exec(
-                    c,
-                    &format!("UPDATE notices SET {column} = ?1 WHERE {column} = 0 AND ts > 0"),
-                    params![at],
-                )
-            })?;
+            let open =
+                format!("SELECT id, task_id, room_id FROM notices WHERE {column} = 0 AND ts > 0");
+            self.db(|c| db::rows(c, &open, []))?
+                .iter()
+                .filter(|n| match (org, &placing) {
+                    (Some(org), Some(placing)) => placing.of_notice(n, org) != Place::Elsewhere,
+                    _ => true,
+                })
+                .filter_map(|n| n["id"].as_i64())
+                .collect()
         } else {
             let ids = body["ids"].as_array().ok_or_else(|| {
                 no(
@@ -451,21 +460,24 @@ impl Engine {
                     "say which notices: {\"ids\": [N, ...]} or {\"all\": true}",
                 )
             })?;
-            for id in ids {
-                let id = id
-                    .as_i64()
-                    .ok_or_else(|| no(400, "a notice is named by its number"))?;
-                self.db(|c| {
-                    db::exec(
-                        c,
-                        &format!("UPDATE notices SET {column} = ?1 WHERE id = ?2 AND {column} = 0"),
-                        params![at, id],
-                    )
-                })?;
+            let number = |id: &Value| {
+                id.as_i64()
+                    .ok_or_else(|| no(400, "a notice is named by its number"))
+            };
+            ids.iter().map(number).collect::<R<_>>()?
+        };
+        self.db(|c| {
+            for id in &ids {
+                db::exec(
+                    c,
+                    &format!("UPDATE notices SET {column} = ?1 WHERE id = ?2 AND {column} = 0"),
+                    params![at, id],
+                )?;
             }
-        }
+            Ok(())
+        })?;
         self.emit(0, 0, "notice", json!({"marked": what}));
-        self.notices_view()
+        self.notices_view(org)
     }
 }
 

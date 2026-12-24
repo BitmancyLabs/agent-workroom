@@ -100,7 +100,7 @@ impl StateRows {
         )?;
         let held = db::rows(
             c,
-            "SELECT m.id, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
+            "SELECT m.id, m.uid, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
              t.title AS to_title, f.title AS from_title FROM messages m JOIN tasks t ON t.id = m.to_task \
              LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
             [],
@@ -252,6 +252,20 @@ fn rules_words(rules: &rules::Rules) -> Value {
     })
 }
 
+/// Whether an entry is one a reading of the record asked for: a task's, or one whose action starts with `actions`, or
+/// any.
+fn asked<'a>(task_id: Option<i64>, actions: Option<&'a str>) -> impl FnMut(&Value) -> bool + 'a {
+    let want = task_id.map(subject);
+    move |e| {
+        // A task's entries: those about it, and the decisions an earlier version kept for it, which are about their
+        // area and name the task.
+        want.as_deref().is_none_or(|s| {
+            e["subject"] == s
+                || (e["action"] == "decision" && e["detail"]["task"].as_i64() == task_id)
+        }) && actions.is_none_or(|a| e["action"].as_str().is_some_and(|n| n.starts_with(a)))
+    }
+}
+
 impl Engine {
     // ------------------------------------------------------------------ reading
 
@@ -298,6 +312,9 @@ impl Engine {
             .unwrap_or_default();
         project["own_settings"] = json!(own);
         project["org"] = json!(agents.org_of(&dir));
+        if let Some(workspace) = agents.workspaces.get(&dir) {
+            project["workspace"] = json!(workspace);
+        }
         project["allowed"] = allowed_rows(
             granted
                 .iter()
@@ -342,9 +359,10 @@ impl Engine {
             task["ended_in"] = self.ended_in_flow(task, &mut every.versions.borrow_mut());
             let tid = task["id"].as_i64().unwrap_or(0);
             let line = in_line.remove(&tid).unwrap_or(Value::Null);
-            task["line"] = self.say_line(tid, line, &all);
             task["waits"] = self.waits_for(task, every.to_start.get(&tid), &all);
+            task["line"] = self.say_line(tid, line, &task["waits"], &all);
             task["command_waits"] = heavy.remove(&tid).unwrap_or(Value::Null);
+            task["own_words_tries"] = json!(self.own_words_tries(tid));
             task["finish_line"] = finished.remove(&tid).unwrap_or(Value::Null);
             actions::show_own_agent(task);
             task["chat"] = json!(chats_id == Some(&task["project_id"]));
@@ -528,8 +546,9 @@ impl Engine {
         say_resumes(&mut task, to_start.first());
         task["waits"] = self.waits_for(&task, to_start.first(), &all);
         let line = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
-        task["line"] = self.say_line(task_id, line, &all);
+        task["line"] = self.say_line(task_id, line, &task["waits"], &all);
         task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
+        task["own_words_tries"] = json!(self.own_words_tries(task_id));
         task["finish_line"] = self.finish_view().remove(&task_id).unwrap_or(Value::Null);
         task["changes"] = json!(named_files::expected_of(&task));
         task["same_files"] = self.same_files_view(task_id);
@@ -559,6 +578,7 @@ impl Engine {
             let tool = p["tool"].as_str().unwrap_or("").to_string();
             say_offer(p, &tool, &input, &allowed);
             p["input"] = input;
+            p["service"] = self.service_asked(p["tool"].as_str().unwrap_or(""));
             // How many days "always allow" for the project holds (`rules.project_allow_days`), 0 for until taken back.
             p["allow_days"] = json!(days);
         }
@@ -722,21 +742,6 @@ impl Engine {
         Ok(work_file::shown(&dir, &commit, path, side))
     }
 
-    /// Every entry of the record, oldest first, as its lines read now.
-    pub(crate) fn record_lines(&self) -> R<Vec<Value>> {
-        let path = crate::paths::record_file(&self.home);
-        let _lock = ledger::record::read_lock(&path);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(no(500, format!("the record cannot be read: {e}"))),
-        };
-        Ok(text
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .collect())
-    }
-
     /// The record's last `limit` entries: a task's (`task_id`), or those whose action starts with `actions` (such as
     /// `settings.`, the changes of the settings), or all.
     pub fn record_entries(
@@ -745,27 +750,24 @@ impl Engine {
         actions: Option<&str>,
         limit: usize,
     ) -> R<Value> {
-        let want = task_id.map(subject);
-        let mut entries: Vec<Value> = self
-            .record_lines()?
-            .into_iter()
-            // A task's entries: those about it, and the decisions an earlier version kept for it, which are about
-            // their area and name the task.
-            .filter(|e| {
-                want.as_deref().is_none_or(|s| {
-                    e["subject"] == s
-                        || (e["action"] == "decision" && e["detail"]["task"].as_i64() == task_id)
-                })
-            })
-            .filter(|e| {
-                actions.is_none_or(|a| e["action"].as_str().is_some_and(|n| n.starts_with(a)))
-            })
-            .collect();
-        let total = entries.len();
-        if entries.len() > limit {
-            entries.drain(..entries.len() - limit);
-        }
+        let (total, entries) = self.record_last(limit, &mut asked(task_id, actions))?;
         Ok(json!({"total": total, "entries": entries}))
+    }
+
+    /// The record's last `limit` entries that are an organization's or this computer's own, newest last, as
+    /// [`Engine::record_entries`] gives them; `elsewhere` is how many of those asked for are other organizations'.
+    pub fn record_entries_in(&self, org: &str, actions: Option<&str>, limit: usize) -> R<Value> {
+        let placing = self.placing(org)?;
+        let mut asked = asked(None, actions);
+        let mut all = 0;
+        let (kept, entries) = self.record_last(limit, &mut |e| {
+            if !asked(e) {
+                return false;
+            }
+            all += 1;
+            placing.of_entry(e, org) != placing::Place::Elsewhere
+        })?;
+        Ok(json!({"total": kept, "entries": entries, "elsewhere": all - kept}))
     }
 
     /// The same check as `workroom record verify`: the chain against itself and against the anchor copy. The page
@@ -788,9 +790,8 @@ impl Engine {
                 return Ok(answer.clone());
             }
         }
-        let anchors = Store::open_read_only(&db)
-            .and_then(|s| s.anchors())
-            .map_err(|e| no(500, e))?;
+        // Handed over row by row: a check that goes on from the last one holds only what was added since.
+        let anchors = Store::open_read_only(&db).map_err(|e| no(500, e))?;
         let since = if fresh {
             None
         } else {

@@ -58,6 +58,78 @@ fn a_step_that_waits_for_the_check_says_which_result_it_has_no_way_for() {
 }
 
 #[test]
+fn the_check_runs_beside_an_agent_that_only_reads_and_whose_word_is_followed() {
+    let with = |lines: &str, enter: &str, outcomes: &str| {
+        let text = PLAIN.replace(
+            "    category: active\n",
+            &format!("    category: active\n{lines}    beside: [run_check]\n    on:\n      enter: [{enter}]\n      turn_end: [use_outcome]\n    outcomes:\n{outcomes}"),
+        );
+        parse("plain", &text).map_err(|said| super::super::first(&said))
+    };
+    let reads = "    access: read\n";
+    let fine = with(
+        reads,
+        "start_agent",
+        "      approve: done\n      failed: todo\n",
+    )
+    .unwrap();
+    assert!(fine.warnings.is_empty(), "{:?}", fine.warnings);
+    assert!(fine.workflow.step("doing").unwrap().runs_check());
+    assert_eq!(
+        fine.workflow.json()["steps"][1]["beside"],
+        json!(["run_check"])
+    );
+    assert!(fine.workflow.json()["steps"][0]["beside"].is_null());
+    let silent = with(reads, "start_agent", "      approve: done\n").unwrap();
+    assert!(
+        silent
+            .warnings
+            .iter()
+            .any(|w| w.step == "doing" && w.text.contains("where failed leads")),
+        "{:?}",
+        silent.warnings
+    );
+    for (lines, enter, outcomes, said) in [
+        ("", "start_agent", "      approve: done\n", "only reads"),
+        (
+            reads,
+            "wait_for_person",
+            "      approve: done\n",
+            "starts its agent",
+        ),
+        (
+            reads,
+            "start_agent, run_check",
+            "      approve: done\n",
+            "keep one of the two",
+        ),
+        (
+            reads,
+            "start_agent",
+            "      approve: done\n      ok: done\n",
+            "leave out the outcome ok",
+        ),
+        (
+            reads,
+            "start_agent",
+            "      failed: todo\n",
+            "no outcome the agent can report",
+        ),
+    ] {
+        let why = with(lines, enter, outcomes).unwrap_err();
+        assert!(why.contains(said), "{why}");
+    }
+    // A command after the turn would put its own word in the place of the agent's.
+    let after = "start_agent]\n      turn_end: [{run_command: {run: [make]}}, use_outcome]\n      comment: [start_agent";
+    let text = PLAIN.replace(
+        "    category: active\n",
+        &format!("    category: active\n{reads}    beside: [run_check]\n    on:\n      enter: [{after}]\n    outcomes:\n      approve: done\n"),
+    );
+    let why = super::super::first(&parse("plain", &text).unwrap_err());
+    assert!(why.contains("speak in the agent's place"), "{why}");
+}
+
+#[test]
 fn a_schedule_may_name_the_step_its_items_are_made_in() {
     let head = "schema: 1\nid: daily\nname: Daily\nstart: todo\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n  \
                 - id: work\n    name: Working\n    category: active\n  - id: check\n    name: Checking\n    category: active\n    \
@@ -831,6 +903,11 @@ fn a_refusal_is_said_word_for_word_on_its_line_and_for_its_step() {
             with("name: To do", "name: \"\"").replace("name: Doing", "name: 7"),
             "line 6, step todo: a step's name is empty | line 10, step doing: name must be text, not a number: put it in quotes",
         ),
+        // What goes on beside the step's agent.
+        (
+            doing("    beside: [start_agent, run_check, run_check]\n"),
+            "line 9, step doing: beside needs a step whose agent only reads the work (access: read): one that changes it would change what is being checked | line 9, step doing: beside needs a step that starts its agent (start_agent) and follows the word it reports (turn_end: [use_outcome]) | line 9, step doing: the project's check runs beside the agent here, and the step has no outcome the agent can report (failed and not-run are the check's own) | line 12, step doing: beside \"start_agent\" is not one of run_check | line 12, step doing: beside has \"run_check\" twice",
+        ),
         // The steps whose agent may not take a turn here.
         (
             doing("    independent_of: todo\n"),
@@ -956,13 +1033,13 @@ fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
         said,
         [
             // The file's own keys, in a fixed order whatever the file's is.
-            ("", "\"more\" is not a key a workflow has (schema, id, name, about, start, steps, schedules)"),
+            ("", "\"more\" is not a key a workflow has (schema, id, name, about, start, stop_new_when_waiting, steps, schedules)"),
             ("", "schema must be 1: this Workroom reads no other"),
             ("", "id is \"other\" and the file is plain.yaml: they must be the same"),
             ("", "name must be text, not a number: put it in quotes"),
             ("", "about must be text, not a number: put it in quotes"),
             // Each step: its keys in the file's order, then the keys it lacks.
-            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, independent_of, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
+            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, beside, independent_of, max_items, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
             ("a", "the outcome word \"No\" must be a lower-case letter, then lower-case letters, digits and dashes"),
             ("a", "\"push\" is not a trigger (enter, turn_end, comment, children_done, unblocked)"),
             ("a", "\"merge\" is not an action (start_agent, use_outcome, wait_for_person, run_check, move_to, run_command, create_items)"),
@@ -1203,6 +1280,10 @@ fn the_published_schema_names_the_same_words_as_the_reader() {
     assert_eq!(words(&step["properties"]["show"]["items"]["enum"]), SHOWS);
     assert_eq!(step["properties"]["show"]["uniqueItems"], true);
     assert_eq!(
+        words(&step["properties"]["beside"]["items"]["enum"]),
+        BESIDE
+    );
+    assert_eq!(
         keys(&step["properties"]["on"]["properties"]),
         sorted(&TRIGGERS)
     );
@@ -1211,6 +1292,15 @@ fn the_published_schema_names_the_same_words_as_the_reader() {
         step["properties"]["max_visits"]["default"],
         DEFAULT_MAX_VISITS
     );
+    for limit in [
+        &step["properties"]["max_items"],
+        &schema["properties"]["stop_new_when_waiting"],
+    ] {
+        assert_eq!(limit["type"], "integer");
+        assert_eq!(limit["minimum"], 1);
+        assert_eq!(limit["maximum"], MAX_ITEMS_LIMIT);
+        assert!(limit.get("default").is_none(), "no limit when not said");
+    }
     let schedule = &schema["$defs"]["schedule"];
     assert_eq!(keys(&schedule["properties"]), sorted(&SCHEDULE_KEYS));
     assert_eq!(schedule["additionalProperties"], false);
@@ -1242,6 +1332,71 @@ fn the_published_schema_names_the_same_words_as_the_reader() {
     assert!(
         doc.contains(BUILTIN_TEXT.trim_end()),
         "docs/workflows.md prints the built-in workflow as it is"
+    );
+}
+
+#[test]
+fn a_step_and_a_workflow_may_have_a_limit_on_their_items() {
+    // PLAIN with `top` before its steps (they begin on line 5, or one later), and `step` in the step doing.
+    let with = |top: &str, step: &str| {
+        PLAIN
+            .replacen("steps:\n", &format!("{top}steps:\n"), 1)
+            .replacen(
+                "    category: active\n",
+                &format!("    category: active\n{step}"),
+                1,
+            )
+    };
+    let (top, step) = ("stop_new_when_waiting: 5\n", "    max_items: 3\n");
+    for (top, step, waiting, items) in [
+        ("", "", 0, 0),
+        (top, "", 5, 0),
+        ("", step, 0, 3),
+        (top, step, 5, 3),
+    ] {
+        let p = parse("plain", &with(top, step)).unwrap();
+        assert_eq!(p.warnings, []);
+        assert_eq!(p.workflow.stop_new_when_waiting, waiting);
+        assert_eq!(p.workflow.step("doing").unwrap().max_items, items);
+        // A workflow without one says nothing of it, so an item keeps the version it always had.
+        let said = |n: i64| (n > 0).then(|| json!(n));
+        let v = p.workflow.json();
+        assert_eq!(v.get("stop_new_when_waiting").cloned(), said(waiting));
+        assert_eq!(v["steps"][1].get("max_items").cloned(), said(items));
+        assert_eq!(v["steps"][0].get("max_items"), None);
+    }
+    for n in ["1", "100"] {
+        let (top, step) = (
+            format!("stop_new_when_waiting: {n}\n"),
+            format!("    max_items: {n}\n"),
+        );
+        assert!(parse("plain", &with(&top, &step)).is_ok(), "{n}");
+    }
+    for n in ["0", "101", "-1", "2.5", "three", "\"3\""] {
+        let wrong = parse("plain", &with("", &format!("    max_items: {n}\n"))).unwrap_err();
+        assert_eq!(
+            super::first(&wrong),
+            "line 12, step doing: max_items must be a whole number from 1 to 100",
+            "{n}"
+        );
+        let wrong =
+            parse("plain", &with(&format!("stop_new_when_waiting: {n}\n"), "")).unwrap_err();
+        assert_eq!(
+            super::first(&wrong),
+            "line 5: stop_new_when_waiting must be a whole number from 1 to 100",
+            "{n}"
+        );
+    }
+    let last = PLAIN.replacen(
+        "    category: done\n",
+        "    category: done\n    max_items: 3\n",
+        1,
+    );
+    let wrong = parse("plain", &last).unwrap_err();
+    assert!(
+        super::first(&wrong)
+            .starts_with("line 12, step done: a final step has no limit on its items"),
+        "{wrong:?}"
     );
 }
 

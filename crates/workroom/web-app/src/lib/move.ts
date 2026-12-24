@@ -1,6 +1,7 @@
 // Whose move a task waits for, as the server says it (engine/whose_move.rs): on each task (`move`), and once for all of
 // them (`needs_you`). The page's title, the side column, the phone's tab bar, Needs you, the Overview, a project's page
-// and the goals read it here; none of them works it out or counts for itself (tests/pages-whose-move.mjs).
+// and the goals read it here; none of them works it out for itself (tests/pages-whose-move.mjs). The title counts every
+// organization's; all else shows the open one's, of the tasks named here (`needsCount` in here.ts).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { ago, dateTime } from "./time";
 
@@ -28,13 +29,14 @@ export const hasAnswer = (t: any) => t?.state === "idle" && moveOf(t).why === "a
 type NeedsYou = { count: number; tasks: number[]; others: number[] };
 const NONE: NeedsYou = { count: 0, tasks: [], others: [] };
 const said = (st: any): NeedsYou => st?.needs_you ?? NONE;
-/** How much waits for the person: every number that says so is this one. */
-export const needsCount = (st: any): number => said(st).count;
+/** How much waits for the person in all organizations together: the number in the tab's title. */
+export const needsEverywhere =(st: any): number => said(st).count;
 const among = (st: any, ids: number[]): any[] => {
   const by = new Map<number, any>((st?.tasks ?? []).map((t: any) => [t.id, t]));
   return ids.map((id) => by.get(id)).filter(Boolean);
 };
-/** The tasks that wait for the person, and those that wait for somebody else. */
+/** The tasks that wait for the person, and those that wait for somebody else, of the tasks this state holds: of the open
+ *  organization's part (`here.st`), its own. */
 export const yoursOf = (st: any): any[] => among(st, said(st).tasks);
 export const othersOf = (st: any): any[] => among(st, said(st).others);
 

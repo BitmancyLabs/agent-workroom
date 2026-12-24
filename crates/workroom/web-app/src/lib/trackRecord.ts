@@ -24,6 +24,8 @@ type Change = { what: string; from?: string; to?: string };
 export type TaskRow = {
   id: number; title: string; project: string; outcome: "finished" | "dropped" | "open"; last_ts: number; turns: number;
   sent_back: number; follow_ups: number; cost_usd: number | null; turns_without_cost: number; cost_whole: boolean;
+  /** In another organization by now, with its project: only its number is said here. */
+  elsewhere?: true;
 };
 export type TrackRecord = {
   who: { name?: string; agent?: string; life?: number; current?: boolean; ended_ts?: number | null; login?: string; unknown?: boolean };

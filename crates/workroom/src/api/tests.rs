@@ -467,7 +467,7 @@ fn a_stream(
     let (put, live) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let still = still.as_ref().map(|f| f.as_ref() as &dyn Fn() -> bool);
-        follow(&live, &mut Conn::plain(server_side), 0, still);
+        follow(&live, &mut Conn::plain(server_side), 0, still, &Some);
     });
     (put, browser)
 }
@@ -1188,7 +1188,7 @@ fn a_built_page_that_is_missing_or_older_than_its_source_is_told_from_a_fresh_on
 }
 
 #[test]
-fn the_workflow_graph_is_a_file_of_its_own_that_ui_js_fetches_by_its_name() {
+fn the_pages_and_the_graph_a_visit_does_not_start_with_are_files_of_their_own_fetched_by_name() {
     if !page_is_built() {
         return;
     }
@@ -1196,8 +1196,15 @@ fn the_workflow_graph_is_a_file_of_its_own_that_ui_js_fetches_by_its_name() {
         asset("/ui-graph.js"),
         Some(("text/javascript; charset=utf-8", UI_GRAPH_JS))
     );
-    // ui.js asks for it beside itself, and it takes what it shares from ui.js.
-    assert!(UI_JS.contains("import(`./ui-graph.js`)"));
+    assert_eq!(
+        asset("/ui-pages.js"),
+        Some(("text/javascript; charset=utf-8", UI_PAGES_JS))
+    );
+    // Each is asked for beside the file that shows it, and takes what it shares from ui.js.
+    assert!(UI_JS.contains("import(`./ui-pages.js`)"));
+    assert!(UI_PAGES_JS.contains("import(`./ui-graph.js`)"));
+    assert!(UI_PAGES_JS.contains("from\"./ui.js\""));
+    assert!(UI_PAGES_JS.contains("Add account") && !UI_JS.contains("Add account"));
     assert!(UI_GRAPH_JS.contains("from\"./ui.js\""));
     assert!(UI_GRAPH_JS.contains("ReactFlow") || UI_GRAPH_JS.contains("react-flow"));
     assert!(!UI_JS.contains("react-flow__renderer"));
@@ -1245,9 +1252,246 @@ fn the_pages_files_are_kept_and_sent_gzipped_to_a_browser_that_takes_it() {
     assert!(!more.contains("Content-Encoding"));
 }
 
+/// Waits until the browser of `s` is seen to have gone. That takes no time; a minute is the end only of a wait that
+/// would never have one.
+fn wait_until_gone(s: &Conn) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !s.gone() {
+        assert!(
+            Instant::now() < end,
+            "the browser closed a minute ago, and the connection does not say so"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// What a request that may take minutes asks while it goes on: is its browser still there?
+#[test]
+fn a_connection_says_when_its_browser_has_gone() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let s = Conn::plain(listener.accept().unwrap().0);
+    assert!(!s.gone(), "it waits for its answer");
+    drop(client);
+    wait_until_gone(&s);
+}
+
+/// The same over TLS, where the browser says that it closes in a record of TLS.
+#[test]
+#[allow(deprecated)]
+fn a_connection_over_tls_says_when_its_browser_has_gone() {
+    let dir = testdir::TestDir::new("wr-api", "gone-tls");
+    let file = dir.join("settings.toml");
+    std::fs::write(&file, "[https]\nserve = \"on\"\n").unwrap();
+    let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
+    let served = crate::https::load(&settings, Ipv4Addr::LOCALHOST.into())
+        .unwrap()
+        .unwrap();
+    let crate::https::Source::Local { authority, .. } = &served.source else {
+        panic!("expected the local authority");
+    };
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(authority.clone().into()).unwrap();
+    let client = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let (close, closes) = std::sync::mpsc::channel::<()>();
+    // Connected here, so that taking the connection below never waits for a browser that failed before it.
+    let mut tcp = TcpStream::connect(at).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let browser = std::thread::spawn(move || {
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let mut tls = rustls::ClientConnection::new(Arc::new(client), name).unwrap();
+        let mut stream = rustls::Stream::new(&mut tls, &mut tcp);
+        stream.write_all(b"asked").unwrap();
+        closes.recv().unwrap();
+        stream.conn.send_close_notify();
+        stream.conn.write_tls(stream.sock).unwrap();
+        // The connection itself stays open until the server has seen the word.
+        closes.recv().unwrap();
+    });
+    let mut s = Conn::open(
+        listener.accept().unwrap().0,
+        Some(&served.config),
+        Duration::from_secs(60),
+    );
+    assert!(s.secure());
+    s.read_exact(&mut [0u8; 5]).unwrap();
+    assert!(!s.gone(), "it waits for its answer");
+    close.send(()).unwrap();
+    wait_until_gone(&s);
+    close.send(()).unwrap();
+    browser.join().unwrap();
+}
+
 #[test]
 fn a_query_value_is_decoded() {
     assert_eq!(percent_decode("a%20b+c%2F"), "a b c/");
     assert_eq!(percent_decode("100%"), "100%");
     assert_eq!(percent_decode("%zz"), "%zz");
+}
+
+/// Every request of the API, as `routes.rs` lists them: its method, and its path with a number for each part that varies.
+fn every_request() -> Vec<(String, Vec<String>)> {
+    let text = include_str!("routes.rs");
+    let shape = |line: &str| {
+        let (method, rest) = line.trim().strip_prefix("(\"")?.split_once("\", [")?;
+        let (parts, _) = rest.split_once("])")?;
+        let parts = parts
+            .split(", ")
+            .map(|p| p.strip_prefix('"').map_or("7", |p| p.trim_end_matches('"')));
+        Some((method.to_string(), parts.map(str::to_string).collect()))
+    };
+    let found: Vec<_> = text.lines().filter_map(shape).collect();
+    // One written over several lines would be missed.
+    assert_eq!(found.len(), text.matches("[\"api\"").count());
+    found
+}
+
+/// A request that nobody said the place of could answer with another organization's things, and nothing would tell.
+#[test]
+fn every_request_says_what_it_is_about() {
+    let all = every_request();
+    assert!(all.len() > 150, "only {} requests were found", all.len());
+    let none = HashMap::new();
+    let silent: Vec<String> = all
+        .iter()
+        .filter(|(method, parts)| {
+            let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+            place::about(method, &parts, &none, &json!({})).is_none()
+        })
+        .map(|(method, parts)| format!("{method} /{}", parts.join("/")))
+        .collect();
+    assert!(
+        silent.is_empty(),
+        "say in api/place.rs what these are about: {silent:?}"
+    );
+}
+
+#[test]
+fn a_request_is_about_what_its_path_its_query_and_its_body_name() {
+    use crate::engine::Thing::{Budget, Folder, Notice, Org, Project, Room, Task};
+    use place::About::{Computer, List, Things};
+    let about = |method: &str, path: &str, query: &[(&str, &str)], body: Value| {
+        let query = query
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let parts: Vec<&str> = path.split('/').collect();
+        place::about(method, &parts, &query, &body)
+    };
+    let none = || json!({});
+    assert_eq!(
+        about("GET", "api/tasks/4/diff", &[], none()),
+        Some(Things(vec![Task(4)]))
+    );
+    // A link has two ends, and a task made from a chat has two places: each is asked for.
+    assert_eq!(
+        about(
+            "POST",
+            "api/tasks/4/links",
+            &[],
+            json!({"task": 5, "as": "blocks"})
+        ),
+        Some(Things(vec![Task(4), Task(5)]))
+    );
+    assert_eq!(
+        about(
+            "POST",
+            "api/tasks",
+            &[],
+            json!({"project_id": 2, "from_chat": 9})
+        ),
+        Some(Things(vec![Project(2), Task(9)]))
+    );
+    assert_eq!(
+        about(
+            "POST",
+            "api/projects/2/folder-files",
+            &[],
+            json!({"room": 3})
+        ),
+        Some(Things(vec![Project(2), Room(3)]))
+    );
+    assert_eq!(about("GET", "api/tasks", &[], none()), Some(List));
+    assert_eq!(
+        about("GET", "api/tasks", &[("project", "2")], none()),
+        Some(Things(vec![Project(2)]))
+    );
+    assert_eq!(
+        about("GET", "api/record", &[("task", "4")], none()),
+        Some(Things(vec![Task(4)]))
+    );
+    assert_eq!(
+        about(
+            "POST",
+            "api/tasks/4/prompt",
+            &[],
+            json!({"text": "Go on", "attachments": [{"name": "a.md", "text": "a"}, {"task": 5}]})
+        ),
+        Some(Things(vec![Task(4), Task(5)]))
+    );
+    // What is made without a word of where goes to the built-in one.
+    assert_eq!(
+        about("POST", "api/chats", &[], none()),
+        Some(Things(vec![Org("default".into())]))
+    );
+    assert_eq!(
+        about("POST", "api/chats", &[], json!({"org": "press"})),
+        Some(Things(vec![Org("press".into())]))
+    );
+    // An organization is the computer's to change and to remove; what is in it is its own.
+    assert_eq!(
+        about("POST", "api/orgs/press/remove", &[], none()),
+        Some(Computer)
+    );
+    assert_eq!(
+        about("GET", "api/orgs/press/agents", &[], none()),
+        Some(Things(vec![Org("press".into())]))
+    );
+    // What a request does beside the thing in its path: the notices it marks, the folder it shares, whom a budget counts.
+    assert_eq!(
+        about("POST", "api/notices/read", &[], json!({"ids": [7, 8]})),
+        Some(Things(vec![Notice(7), Notice(8)]))
+    );
+    assert_eq!(
+        about("POST", "api/notices/read", &[], json!({"all": true})),
+        Some(List)
+    );
+    assert_eq!(
+        about(
+            "POST",
+            "api/shares/6/allow",
+            &[],
+            json!({"folder": "/srv/press"})
+        ),
+        Some(Things(vec![
+            crate::engine::Thing::Share(6),
+            Folder("/srv/press".into())
+        ]))
+    );
+    assert_eq!(
+        about(
+            "POST",
+            "api/budgets",
+            &[],
+            json!({"scope": "workflow:press/letters"})
+        ),
+        Some(Things(vec![Org("press".into())]))
+    );
+    assert_eq!(
+        about("POST", "api/budgets", &[], json!({"scope": "item"})),
+        Some(Computer)
+    );
+    assert_eq!(
+        about("POST", "api/budgets/month/remove", &[], none()),
+        Some(Things(vec![Budget("month".into())]))
+    );
+    assert_eq!(about("GET", "api/nothing-like-it", &[], none()), None);
 }

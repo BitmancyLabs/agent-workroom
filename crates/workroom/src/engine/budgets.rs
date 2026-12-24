@@ -43,10 +43,12 @@ fn expected_missing(agent: &AgentEntry, measure: Measure) -> Option<String> {
     match (measure, agent.kind.protocol()) {
         (Measure::Turns, _) => None,
         (Measure::Usd, Protocol::Acp) => Some(format!(
-            "{name} has reported no cost in US dollars: over the Agent Client Protocol a cost is optional, and \
+            "{name} has reported no cost in US dollars: not every program says what a turn costs, and \
              Workroom works out no price of its own"
         )),
-        (Measure::Tokens, Protocol::Acp) => Some(no_acp_tokens(name)),
+        (Measure::Tokens, Protocol::Acp) => {
+            (!budgets::says_tokens(agent.kind)).then(|| no_acp_tokens(agent.kind))
+        }
         (Measure::Usd, _) => agent.server.as_ref().map(|_| SERVER_NO_COST.to_string()),
         (Measure::Tokens, _) => None,
     }
@@ -76,11 +78,22 @@ pub(super) fn agent_of_account<'a>(
         .find(|a| a.id == id)
 }
 
-fn no_acp_tokens(name: &str) -> String {
-    format!(
-        "{name} reports no tokens for a turn: the Agent Client Protocol's settled part says how full the \
-         conversation is, not what a turn used"
-    )
+/// Why an ACP agent's turn that came to its answer has no tokens.
+fn no_acp_tokens(kind: AgentKind) -> String {
+    let name = kind.name();
+    match kind {
+        AgentKind::Model => {
+            format!("{name}: its model server did not say how many tokens the turn used")
+        }
+        AgentKind::Pi => format!(
+            "{name} did not say how many tokens the turn used: its model server counts none, or its adapter \
+             (pi-acp) is older than 0.0.32"
+        ),
+        AgentKind::Acp => "the agent's program did not say how many tokens the turn used, and not every \
+                           program does"
+            .to_string(),
+        _ => format!("{name} did not say how many tokens the turn used"),
+    }
 }
 
 /// What [`Engine::budget_gate`] let through, for the turn it was asked about: the budgets the turn goes past on a
@@ -183,7 +196,7 @@ fn reported(kind: AgentKind, own_server: bool, chosen: &str, end: &TurnEnd) -> R
         ),
         (None, false) => (
             None,
-            format!("{name}'s result message named no cost (total_cost_usd)"),
+            format!("{name} did not say what the turn cost"),
         ),
         (None, true) => (
             None,
@@ -193,7 +206,7 @@ fn reported(kind: AgentKind, own_server: bool, chosen: &str, end: &TurnEnd) -> R
                     currency(unit)
                 ),
                 None => format!(
-                    "{name} reported no cost: over the Agent Client Protocol a cost is optional, and Workroom \
+                    "{name} reported no cost: not every program says what a turn costs, and Workroom \
                      works out no price of its own"
                 ),
             },
@@ -201,11 +214,14 @@ fn reported(kind: AgentKind, own_server: bool, chosen: &str, end: &TurnEnd) -> R
     };
     let no_tokens = match (tokens, acp) {
         (Some(_), _) => String::new(),
-        (None, true) => no_acp_tokens(name),
-        (None, false) if end.result.is_none() => {
+        (None, _) if end.result.is_none() => {
             format!("{name} ended before it had said how many tokens the turn used")
         }
-        (None, false) => format!("{name}'s result message had no usage"),
+        (None, true) => no_acp_tokens(kind),
+        (None, false) if own_server => {
+            format!("{name}: its model server did not say how many tokens the turn used")
+        }
+        (None, false) => format!("{name} did not say how many tokens the turn used"),
     };
     Reported {
         model,
@@ -548,12 +564,20 @@ impl Engine {
 
     // ------------------------------------------------------------------ the API
 
-    /// `GET /api/budgets`: each budget with how much of it is used in its period now.
-    pub fn budgets_view(&self) -> R<Value> {
+    /// `GET /api/budgets`: each budget with how much of it is used in its period now. Asked for one organization, not
+    /// those that count another or an account only others may use, which are `elsewhere`, a number.
+    pub fn budgets_view(&self, org: Option<&str>) -> R<Value> {
         let agents = self.agents();
         let now = now();
         let mut out = Vec::new();
-        for b in &agents.budgets {
+        let placing = org.map(|org| self.placing(org)).transpose()?;
+        let counts_here = |b: &Budget| match (org, &b.scope) {
+            (None, _) | (_, budgets::Scope::Item) => true,
+            (Some(org), budgets::Scope::Org(id)) => id == org,
+            (Some(org), budgets::Scope::Workflow { org: of, .. }) => of == org,
+            (Some(org), budgets::Scope::Account(id)) => agents.may_use(id, org),
+        };
+        for b in agents.budgets.iter().filter(|b| counts_here(b)) {
             let mut v = self.db(|c| budgets::view(c, b, now))?;
             // An account's budget whose program is not expected to report its measure says so before any turn.
             if let budgets::Scope::Account(id) = &b.scope {
@@ -587,6 +611,7 @@ impl Engine {
         for a in std::iter::once(&agents.every)
             .chain(agents.projects.values())
             .chain(agents.choices.values())
+            .filter(|a| org.is_none_or(|org| agents.may_use(&a.id, org)))
         {
             let why = |m: Measure| expected_missing(a, m).map_or(Value::Null, |w| json!(w));
             let refused = |m: Measure| json!(refused_measure(a, m).is_some());
@@ -596,7 +621,13 @@ impl Engine {
                     "usd_refused": refused(Measure::Usd), "tokens_refused": refused(Measure::Tokens)}),
             );
         }
+        if let Some(placing) = &placing {
+            for items in out.iter_mut().filter_map(|v| v["items"].as_array_mut()) {
+                items.retain(|i| i["item"].as_i64().and_then(|t| placing.of_task(t)) == org);
+            }
+        }
         Ok(json!({
+            "elsewhere": agents.budgets.len() - out.len(),
             "budgets": out,
             "cannot": cannot,
             "file": settings::file_path().map(|p| p.display().to_string()),
@@ -610,8 +641,17 @@ impl Engine {
     /// `tz` is the zone whose calendar `since` (a day) and the days of `by=day` are in: the page sends the browser's,
     /// so its days are the person's own. Without it, the machine's; and the machine's too for a name this machine's
     /// time zone database does not have (an older one, or none), so the page still shows the usage: the answer's
-    /// `tz` says which zone was counted in, and `tz_unknown` the name that was not.
-    pub fn usage_view(&self, by: Option<&str>, since: Option<&str>, tz: Option<&str>) -> R<Value> {
+    /// `tz` says which zone was counted in, and `tz_unknown` the name that was not. `not_known` says why some turns
+    /// have no tokens or no cost, by account.
+    /// `org` counts one organization's turns alone, as its budget does: those of tasks made in it.
+    pub fn usage_view(
+        &self,
+        by: Option<&str>,
+        since: Option<&str>,
+        tz: Option<&str>,
+        org: Option<&str>,
+    ) -> R<Value> {
+        let placing = org.map(|org| self.placing(org)).transpose()?;
         let asked = tz.map(str::trim).filter(|t| !t.is_empty());
         let (tz, unknown) = match asked.map(|name| (name, budgets::zone(Some(name)))) {
             Some((_, Ok(zone))) => (zone, None),
@@ -627,12 +667,23 @@ impl Engine {
                     .0
             }
         };
-        let rows = {
+        let (mut rows, not_known) = {
             let conn = lock(&self.db);
-            budgets::usage(&conn, by, since, &tz).map_err(|e| no(400, e))?
+            (
+                budgets::usage(&conn, by, since, &tz, org).map_err(|e| no(400, e))?,
+                budgets::not_known(&conn, since, org).map_err(|e| no(500, e))?,
+            )
         };
+        // What an item used stays with the organization that paid for it. Its title goes where its project went.
+        if let Some(placing) = placing.as_ref().filter(|_| by == "item") {
+            for row in rows.iter_mut() {
+                if row["item"].as_i64().and_then(|t| placing.of_task(t)) != org {
+                    row["title"] = json!("");
+                }
+            }
+        }
         let zone = tz.iana_name();
-        let mut answer = json!({"by": by, "since": since, "tz": zone, "usage": rows,
+        let mut answer = json!({"by": by, "since": since, "tz": zone, "usage": rows, "not_known": not_known,
             "note": "Sums are of what the agent programs said they used, counted while they work, so a turn that was cut off is in them. A turn that did not say is counted beside them as not known: more was used than the sum shows."});
         if let Some(name) = unknown {
             answer["tz_unknown"] = json!(name);
@@ -942,7 +993,7 @@ mod tests {
         );
         let r = reported(AgentKind::Claude, false, "", &with_result(None));
         assert!(
-            r.cost_usd.is_none() && r.no_cost.contains("named no cost"),
+            r.cost_usd.is_none() && r.no_cost.contains("did not say what the turn cost"),
             "{r:?}"
         );
         // On a model server of the person's own, Claude Code's estimate is not kept; its tokens are.
@@ -961,7 +1012,7 @@ mod tests {
         );
         // No result, and it said its total as its calls went by: that is what the turn used.
         let mut cut = TurnEnd::default();
-        cut.count.stands_at(crate::budgets::Total {
+        cut.count.stands_at_about(crate::budgets::Total {
             cost: Some(0.5),
             tokens: Some(tokens),
         });
@@ -970,13 +1021,30 @@ mod tests {
             (r.cost_usd, r.tokens, r.no_cost.as_str()),
             (Some(0.5), Some(tokens), "")
         );
-        // An ACP agent: no cost, a cost in another unit, a cost in dollars; never tokens.
+        // An ACP agent: no cost, a cost in another unit, a cost in dollars; tokens where it said some.
         let r = reported(AgentKind::Copilot, false, "", &TurnEnd::default());
         assert!(
             r.cost_usd.is_none()
                 && r.no_cost.contains("Copilot CLI reported no cost")
-                && r.no_tokens.contains("reports no tokens")
+                && r.no_tokens.contains("ended before it had said")
         );
+        let answered = || TurnEnd {
+            result: Some(json!({"subtype": "end_turn"})),
+            ..TurnEnd::default()
+        };
+        for (kind, said) in [
+            (AgentKind::Copilot, "Copilot CLI did not say how many"),
+            (AgentKind::Pi, "its model server counts none"),
+            (AgentKind::Model, "its model server did not say"),
+            (AgentKind::Acp, "not every program does"),
+        ] {
+            let r = reported(kind, false, "", &answered());
+            assert!(r.no_tokens.contains(said), "{r:?}");
+        }
+        let mut told = answered();
+        told.count.turn_stands_at(tokens);
+        let r = reported(AgentKind::Antigravity, false, "", &told);
+        assert_eq!((r.tokens, r.no_tokens.as_str()), (Some(tokens), ""));
         let credits = TurnEnd {
             acp_cost: Some((3.0, "credits".into())),
             ..TurnEnd::default()
@@ -997,7 +1065,5 @@ mod tests {
         dollars.count.answered(&json!({"total_cost_usd": 0.02}));
         let r = reported(AgentKind::Acp, false, "", &dollars);
         assert_eq!((r.cost_usd, r.no_cost.as_str()), (Some(0.02), ""));
-        // Before a turn: what is expected of each program.
-        assert!(no_acp_tokens("X").starts_with("X reports no tokens"));
     }
 }

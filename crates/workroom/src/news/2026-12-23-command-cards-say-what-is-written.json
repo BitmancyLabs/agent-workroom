@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "19:40",
+  "kind": "fixed",
+  "title": "A command that only reads no longer says it changes a file",
+  "body": "When an agent asks to run a command, the card names the files the command writes, and only when the command shows it. Before, a command that only looked into a document could be called one that changes it.",
+  "open": "",
+  "moved": []
+}

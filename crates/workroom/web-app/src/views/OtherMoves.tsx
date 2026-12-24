@@ -13,10 +13,10 @@ import { CLOSE_TITLE, closeTask } from "../task/done";
 import { MoveLine } from "../task/MoveLine";
 import { CardButton, WaitCard } from "../task/WaitCard";
 
-/** `among`: only those of these tasks, for a place that shows one organization's. */
-export function OtherMoves({ st, id, among, className }: { st: any; id: string; among?: any[]; className?: string }) {
+/** `st`: the open organization's part of the state (`here.st`). */
+export function OtherMoves({ st, id, className }: { st: any; id: string; className?: string }) {
   const here = useHere();
-  const others = othersOf(st).filter((t) => !among || among.includes(t));
+  const others = othersOf(st);
   if (!others.length) return null;
   return (
     <section id={id} aria-labelledby={`${id}-h`} className={cn("flex min-w-0 flex-col gap-2", className)}>

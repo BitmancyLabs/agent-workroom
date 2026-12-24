@@ -1,6 +1,8 @@
 //! Who made a task or drives it now, and whether it changed anything: what a task's own row and its commits say, with
 //! nothing asked of its turns, its workflow or its check. Whose move a task waits for is made of this and of where it
 //! stands, in `whose_move.rs`; that file says what a maker is.
+//!
+//! Area: Base.
 
 use super::*;
 
@@ -43,23 +45,70 @@ impl Driver {
     }
 }
 
-/// What Workroom calls the person and its own kinds of maker: a driver of such a name would be read as one of them.
-const OWN_WORDS: &[&str] = &["you", "person", "script", "coordinator", "workroom"];
+/// What Workroom calls the person and its own kinds of maker (`maker_said` in `whose_move.rs`), without an article
+/// before it: a driver of such a name would be read as one of them.
+const OWN_WORDS: &[&str] = &[
+    "you",
+    "person",
+    "script",
+    "coordinator",
+    "project's coordinator",
+    "workroom",
+];
+/// How it names the task that made another, before that one's title.
+const MADE_IT: &str = "task that made it";
 
-/// A driver by its name: one short line, that is none of Workroom's own words.
+/// Whether a name reads as one of Workroom's own words for who has the move, however it is written: in capitals, with
+/// an article, with more than one space, with a printer's apostrophe.
+fn is_own_word(name: &str) -> bool {
+    let name = name.to_lowercase().replace('\u{2019}', "'");
+    let mut words: Vec<&str> = name.split_whitespace().collect();
+    if words.len() > 1 && ["a", "an", "the"].contains(&words[0]) {
+        words.remove(0);
+    }
+    let plain = words.join(" ");
+    OWN_WORDS.contains(&plain.as_str()) || plain.starts_with(MADE_IT)
+}
+
+/// A driver by its name: one short line of characters that can be seen, that is none of Workroom's own words.
 pub fn named(name: &str) -> Result<Driver, String> {
     let name = name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME || !one_line(name) {
+    if name.is_empty()
+        || name.chars().count() > MAX_NAME
+        || !one_line(name)
+        || name.chars().any(unseen)
+    {
         return Err(format!(
-            "a driver's name is one line of 1 to {MAX_NAME} characters, without any that change how a line reads"
+            "a driver's name is one line of 1 to {MAX_NAME} characters, without any that cannot be seen or that change how a line reads"
         ));
     }
-    if OWN_WORDS.contains(&name.to_lowercase().as_str()) {
+    if is_own_word(name) {
         return Err(format!(
             "a driver cannot be called {name:?}: that is Workroom's own word for somebody else"
         ));
     }
     Ok(Driver::Named(name.to_string()))
+}
+
+/// Whether a character is there without being seen: all of Unicode's format kind (Cf; its control kind is
+/// [`one_line`]'s to refuse), and those of other kinds that are drawn as nothing. A name with one would look blank, or
+/// the same as another. Not asked of a text: some scripts and small pictures are written with them.
+fn unseen(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' // soft hyphen
+        | '\u{34f}' // joins two letters
+        | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{890}'..='\u{891}' | '\u{8e2}'
+        | '\u{115f}'..='\u{1160}' | '\u{3164}' | '\u{ffa0}' // Hangul fillers
+        | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}' // Mongolian variation selectors
+        | '\u{200b}'..='\u{200f}' // no width, joiner and non-joiner, direction
+        | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+        | '\u{2800}' // a Braille cell without a dot
+        | '\u{fe00}'..='\u{fe0f}' // variation selectors
+        | '\u{feff}' | '\u{fff0}'..='\u{fffb}'
+        | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}'
+        | '\u{e0000}'..='\u{e0fff}') // tag characters, and more variation selectors
 }
 
 /// Whether a text reads as the one line it is written as: nothing in it ends a line, turns the direction letters are

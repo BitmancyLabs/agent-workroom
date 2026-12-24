@@ -19,6 +19,7 @@ use agent::kinds::AgentKind;
 use agent::rules::{Kind, Rules};
 use serde_json::{json, Value};
 
+use crate::settings::sandbox_off::{Open, Projects, When};
 use crate::settings::{self, Settings};
 
 // The parts of the module, whose items are named as the module's own.
@@ -32,6 +33,9 @@ pub use text::*;
 /// that a command may still get the agent program to. Agents can only do less than who accepted it before read, and
 /// the one thing that gives some of it back, `agent.commands_egress`, is a fact that an older acceptance counts as
 /// empty ([`reach_within`]): filling it in asks again. Asking everybody again would have been for nothing they lose.
+///
+/// It stays too with what may run with no sandbox ([`Facts::no_sandbox`]): an older acceptance knows of none, so who
+/// allows some is asked again, and nobody else reads another word than before.
 pub const VERSION: u64 = 12;
 const SUBJECT: &str = "consent";
 
@@ -81,6 +85,9 @@ pub struct Facts {
     /// Where the web searches go that Workroom makes for an agent (`web.search`): the service and its place, in words.
     /// None when they are off. Another service is another place that gets their words, so it asks again.
     pub searches: Option<String>,
+    /// What may run with no sandbox, as the settings and this computer's organizations have it; none when nothing may,
+    /// and then the text says nothing of it and an acceptance does not hold it.
+    pub no_sandbox: Option<Open>,
     /// What the person calls each account, by its id, for the sentences that name one ("Run Qwen 4 on this machine
     /// instead"). Not a fact of what agents can do: a new name asks nothing again, and it is not kept with an
     /// acceptance.
@@ -137,7 +144,7 @@ pub fn sessions_line(reach: &str) -> Option<&'static str> {
 }
 
 /// The facts that are no part of what one agent reaches ([`Facts::reach`]): each is weighed on its own in `covers`.
-const WEIGHED_APART: [&str; 9] = [
+const WEIGHED_APART: [&str; 10] = [
     "data",
     "projects",
     "each_project",
@@ -147,6 +154,7 @@ const WEIGHED_APART: [&str; 9] = [
     "searches",
     "mcp",
     "mcp_users",
+    "no_sandbox",
 ];
 
 /// Who may use a tool (MCP server) the person added.
@@ -158,6 +166,16 @@ pub struct MayUse {
     pub every: bool,
     /// The named agents whose files name it: each one's organization and id, as `ORG/ID`, with its name.
     pub agents: Vec<(String, String)>,
+    /// For a service with a key of the person's: the organizations it works for, each by its name. None for any other
+    /// tool. The ids are in the tool's own line, which is what an acceptance is weighed by.
+    pub key_for: Option<Vec<String>>,
+}
+
+/// An organization by its name, as the text says it; by its id where its file cannot be read.
+fn org_said(id: &str) -> String {
+    crate::orgs::root()
+        .and_then(|root| crate::orgs::read(&root, id).ok()?)
+        .map_or_else(|| id.to_string(), |org| org.name)
 }
 
 /// What the text says when an item a webhook made runs by itself.
@@ -177,6 +195,7 @@ impl Facts {
             .with_searches(agents.searches.as_ref())
             .with_mcp(&agents.mcp)
             .with_mcp_users(agents)
+            .with_no_sandbox(agents)
             .with_names(&agents.accounts)
     }
 
@@ -224,6 +243,7 @@ impl Facts {
             each_project: BTreeMap::new(),
             intake: vec![],
             searches: None,
+            no_sandbox: None,
             names: BTreeMap::new(),
         }
     }
@@ -308,10 +328,24 @@ impl Facts {
                     agents: named
                         .map(|u| (format!("{}/{}", u.org, u.agent), u.name.clone()))
                         .collect(),
+                    key_for: tool
+                        .key()
+                        .map(|k| k.orgs.iter().map(|o| org_said(o)).collect()),
                 };
                 (tool.id.clone(), may)
             })
             .collect();
+        self
+    }
+
+    /// With what may run with no sandbox. The organizations' files are read only when the settings allow some.
+    pub fn with_no_sandbox(mut self, agents: &crate::settings::Agents) -> Facts {
+        let off = agents.sandbox_off.clone();
+        self.no_sandbox = match crate::orgs::root() {
+            Some(root) if off.switched_on() => off.held_to(crate::orgs::sandbox_off_cap(&root)),
+            _ => off,
+        }
+        .open();
         self
     }
 
@@ -385,8 +419,47 @@ impl Facts {
                 .collect::<serde_json::Map<String, Value>>()
                 .into();
         }
+        if let Some(open) = &self.no_sandbox {
+            v["no_sandbox"] = open_json(open);
+        }
         v
     }
+}
+
+/// What may run with no sandbox, as an acceptance keeps it: when, and the projects, or the ones that are left out where
+/// it is every project.
+fn open_json(open: &Open) -> Value {
+    let (key, dirs) = match &open.projects {
+        Projects::Only(dirs) => ("projects", dirs),
+        Projects::AllBut(dirs) => ("every_project_but", dirs),
+    };
+    json!({"when": open.when.word(), key: dirs})
+}
+
+/// What an acceptance says of it, read back; none for anything that is not as [`open_json`] writes it.
+fn open_of(then: &Value) -> Option<Open> {
+    let dirs = |key: &str| -> Option<Vec<String>> {
+        then.get(key)?
+            .as_array()?
+            .iter()
+            .map(|dir| dir.as_str().map(str::to_string))
+            .collect()
+    };
+    let projects = match (dirs("projects"), dirs("every_project_but")) {
+        (Some(only), None) => Projects::Only(only),
+        (None, Some(kept)) => Projects::AllBut(kept),
+        _ => return None,
+    };
+    let when = When::of(then["when"].as_str());
+    Some(Open { when, projects })
+}
+
+/// Nothing may run with no sandbox now that could not `then` (`no_sandbox` of an acceptance). One from before there was
+/// such a choice, or from while nothing could, covers none.
+fn no_sandbox_within(then: Option<&Value>, now: &Facts) -> bool {
+    now.no_sandbox
+        .as_ref()
+        .is_none_or(|now| then.and_then(open_of).is_some_and(|then| now.within(&then)))
 }
 
 /// How much a rule's word lets through, from a refusal to a "go ahead".
@@ -488,6 +561,9 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
     if then.get("data") != Some(&now_json["data"]) || !reach_within(then, &now.reach()) {
         return false;
     }
+    if !no_sandbox_within(then.get("no_sandbox"), now) {
+        return false;
+    }
     // Each agent a task may choose now (`agent.kinds`), with what it reaches, was offered as it is when accepted: a new
     // one, or one that reaches more, asks again. One taken away needs nothing.
     let chosen_then: Vec<&Value> = then
@@ -519,11 +595,11 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    if !now
-        .mcp
-        .iter()
-        .all(|line| tools_then.contains(&line.as_str()))
-        || !tool_users_within(then.get("mcp_users"), now)
+    if !now.mcp.iter().all(|line| {
+        tools_then
+            .iter()
+            .any(|then| agent::mcp::line_covers(then, line))
+    }) || !tool_users_within(then.get("mcp_users"), now)
     {
         return false;
     }
@@ -564,30 +640,28 @@ pub struct Last {
     pub facts: Value,
 }
 
-/// Read the record for the last acceptance or withdrawal. Lines that cannot be about consent are not parsed.
+/// Read the record for the last acceptance or withdrawal, a line at a time. Lines that cannot be about consent are
+/// not parsed. A record with bytes that are not text is an error, so no agent starts on it: the damaged line could
+/// be the withdrawal.
 pub fn last_word(record_file: &Path) -> Result<Option<Last>, String> {
     let _lock = ledger::record::read_lock(record_file);
-    let text = match std::fs::read_to_string(record_file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("the record cannot be read: {e}")),
-    };
-    Ok(text
-        .lines()
-        .rev()
-        .filter(|l| l.contains("\"consent."))
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find(|e| {
-            e["subject"] == SUBJECT
-                && (e["action"] == "consent.accept" || e["action"] == "consent.withdraw")
-        })
-        .map(|e| Last {
-            action: e["action"].as_str().unwrap_or("").to_string(),
-            ts: e["ts"].as_i64().unwrap_or(0),
-            hash: e["detail"]["hash"].as_str().unwrap_or("").to_string(),
-            version: e["detail"]["version"].as_u64().unwrap_or(0),
-            facts: e["detail"]["facts"].clone(),
-        }))
+    let last = ledger::record::last_matching(record_file, 1, &mut |line| {
+        Some(line)
+            .filter(|l| l.contains("\"consent."))
+            .and_then(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|e| {
+                e["subject"] == SUBJECT
+                    && (e["action"] == "consent.accept" || e["action"] == "consent.withdraw")
+            })
+    })
+    .map_err(|e| format!("the record cannot be read: {e}"))?;
+    Ok(last.1.into_iter().next().map(|e| Last {
+        action: e["action"].as_str().unwrap_or("").to_string(),
+        ts: e["ts"].as_i64().unwrap_or(0),
+        hash: e["detail"]["hash"].as_str().unwrap_or("").to_string(),
+        version: e["detail"]["version"].as_u64().unwrap_or(0),
+        facts: e["detail"]["facts"].clone(),
+    }))
 }
 
 /// Where this person stands: accepted the text as it is now, or not, and if they had accepted an earlier one, what
@@ -619,6 +693,9 @@ pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
         }
         if !tool_users_within(l.facts.get("mcp_users"), f) {
             changed.push("who may use a tool you added".to_string());
+        }
+        if !no_sandbox_within(l.facts.get("no_sandbox"), f) {
+            changed.push("what runs with no sandbox".to_string());
         }
         if changed.is_empty() {
             changed.push("the text itself".to_string());

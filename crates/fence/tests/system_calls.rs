@@ -17,7 +17,7 @@ use fence::Backend;
 
 #[path = "cases/session_cases.rs"]
 mod cases;
-use cases::{Place, FENCE, NOW};
+use cases::{Place, FENCE};
 
 const PYTHON: &str = "/usr/bin/python3";
 
@@ -128,7 +128,7 @@ fn start(place: &Place) -> Start {
 /// Run a program in a sandbox: how it ended, and its two streams.
 fn run(session: &mut Session, argv: &[&str]) -> (Option<i32>, String, String) {
     let argv: Vec<OsString> = argv.iter().map(OsString::from).collect();
-    let mut run = session.command(&argv, NOW).expect("a command");
+    let mut run = session.command(&argv).expect("a command");
     let out = run.command.output().expect("it runs");
     (
         out.status.code(),
@@ -326,7 +326,7 @@ fn nothing_starts_without_the_list() {
         let ended = Session::start(start)
             .and_then(|mut session| {
                 let argv = ["/bin/sh", "-c", "echo ran > ran"].map(OsString::from);
-                session.command(&argv, NOW)
+                session.command(&argv)
             })
             .map(|mut run| run.command.output().expect("it runs"));
         (ended, marker(&place).exists())

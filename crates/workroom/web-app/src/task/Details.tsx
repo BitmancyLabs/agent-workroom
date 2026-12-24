@@ -89,7 +89,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   // person's own reaches that server, not what the program's own login does. None when the settings no longer offer
   // what the task runs as: its next turn is refused, and nothing is reached.
   const network: string[] | null = v.network === undefined ? a.network ?? [] : v.network;
-  const fence: string[] = [...v.events].reverse().find((e: any) => e.kind === "note" && /^Sandbox ready/.test(e.data?.text ?? ""))?.data?.lines ?? [];
+  const fence: string[] = [...v.events].reverse().find((e: any) => e.kind === "note" && /^(Sandbox ready|No sandbox)/.test(e.data?.text ?? ""))?.data?.lines ?? [];
   const sees = fence.find((l) => /sees/.test(l));
   const chat = !!v.chat;
   // A plain folder Workroom keeps the history of: no branch or base is shown, and the copy is said in plain words.
@@ -97,12 +97,12 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const c = v.check;
   // Where it stands, in a sentence a first-time person reads at a glance; the pill in the task's head says it short.
   const standing: Record<string, string> = { asks: "Waiting for your answer", held: "Waiting to be let in", failed: "The last turn failed",
-    resting: task.waits?.for === "limit" ? `Its account is ${restWords(task)}` : task.waits?.why, line: ["consent", "restart"].includes(task.line?.for) ? task.line.why : task.line?.for === "after" ? "Waiting for other tasks" : "Waiting in line to start", finishing: finishPlace(task)?.words ?? "In line to finish", running: "Working on it", checking: "Waiting for its check", yours: chat ? "Answered, your turn" : finishCombined(task) ? "Combined with newer work: look at it, then finish it" : finishBack(task) ? "Left the line without going in" : finishPlace(task)?.still ? "In line to finish, and the line stands still" : "Waiting for you to look it over",
+    resting: task.waits?.for === "limit" ? `Its account is ${restWords(task)}` : task.waits?.why, line: ["consent", "restart"].includes(task.line?.for) ? task.line.why : task.line?.for === "after" ? "Waiting for other tasks" : ["step", "start"].includes(task.line?.for) ? task.line.words : "Waiting in line to start", finishing: finishPlace(task)?.words ?? "In line to finish", running: "Working on it", checking: "Waiting for its check", yours: chat ? "Answered, your turn" : finishCombined(task) ? "Combined with newer work: look at it, then finish it" : finishBack(task) ? "Left the line without going in" : finishPlace(task)?.still ? "In line to finish, and the line stands still" : "Waiting for you to look it over",
     finish: "Done in its workflow", ended: "Done in its workflow", finished: "Its work is in the project", closed: "Closed: it changed no file, so there was nothing to bring in",
     answer: "Its answer is ready to read; it changed no file", maker: "Waiting for whoever started it", busy: "Finishing up", rest: capital(atRestWords(task)), chat: "Answered", new: "Not started yet", other: task.state };
   const checkWords = !project.check_command ? "none set (the project's settings)" : !c ? "not run yet"
-    : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier work)"}`;
-  const checkTone = !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" || c.state === "unsure" ? "warn" : "bad";
+    : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : task.state === "merged" ? " (before Finish)" : " (earlier work)"}`;
+  const checkTone = !c ? "" : c.state === "passed" && (c.current || task.state === "merged") ? "ok" : c.state === "running" ? "" : c.state === "passed" || c.state === "unsure" ? "warn" : "bad";
   const showWork = !chat && task.worktree && !isClosed(task);
   return (
     <aside id="details" className={`details${tabs ? " d-tabbed" : ""}${pane ? " d-pane" : ""}`} aria-label="Details of this task">

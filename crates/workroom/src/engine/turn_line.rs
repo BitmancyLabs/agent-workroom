@@ -274,14 +274,6 @@ struct Look {
     limits: Limits,
 }
 
-/// "2 ahead of it", as the page says it too.
-pub(super) fn place_words(ahead: usize) -> String {
-    match ahead {
-        0 => "it is next".to_string(),
-        n => format!("{n} ahead of it"),
-    }
-}
-
 fn turns_words(n: u64) -> String {
     format!("{n} turn{}", if n == 1 { "" } else { "s" })
 }
@@ -426,12 +418,15 @@ impl Engine {
         if e.text("how") != "turn" && self.not_while_flowing(e.task_id).is_err() {
             return Some("its workflow is acting on it".into());
         }
-        // Another agent's message starts nothing while the item waits for the person.
-        let waits_for_you = e.text("how") == "wake"
-            && self
-                .row("tasks", e.task_id)
-                .is_ok_and(|t| !actions::Flow::of(&t).waiting_for_person().is_empty());
-        waits_for_you.then(|| "its workflow waits for you first".into())
+        // Another agent's message starts nothing while the item waits for the person, or for room in its workflow.
+        let task = self
+            .row("tasks", e.task_id)
+            .ok()
+            .filter(|_| e.text("how") == "wake")?;
+        if !actions::Flow::of(&task).waiting_for_person().is_empty() {
+            return Some("its workflow waits for you first".into());
+        }
+        task_facts::waits_for_room(&task).then(|| "its workflow waits for room first".into())
     }
 
     /// The line, walked. A `coming` turn is walked with it, behind it or in front of it, and its verdict is given
@@ -897,8 +892,12 @@ impl Engine {
             .ok_or_else(|| conflict("this task does not wait in line any more"))
     }
 
-    /// The person lets one go first: it is the next to get what it waits for.
+    /// The person lets one go first: it is the next to get what it waits for, in this line or in its workflow
+    /// (`actions/room.rs`).
     pub fn line_first(&self, task_id: i64) -> R<Value> {
+        if !self.in_line(task_id) && self.room_first(task_id)? {
+            return self.task_view(task_id);
+        }
         self.waits_or_not_found(task_id)?;
         self.db(|c| {
             db::exec(
@@ -1012,7 +1011,7 @@ impl Engine {
                 };
                 let words = match v {
                     Verdict::Held => "Waiting in line".to_string(),
-                    _ => format!("Waiting for room: {}", place_words(ahead)),
+                    _ => format!("Waiting for room: {}", task_facts::place_words(ahead)),
                 };
                 let view = json!({"for": what, "ahead": ahead, "words": words, "why": why, "since": e.row["since"]});
                 (e.task_id, view)

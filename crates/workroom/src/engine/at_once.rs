@@ -8,6 +8,8 @@
 //! All of it is of one moment: the rows in one call of `Engine::db`, whether a workflow is acting on a task together with
 //! them ([`Engine::with_acted_on`]), and what goes on in memory just before them, for what ends meanwhile leaves its
 //! mark in the rows.
+//!
+//! Area: Views.
 
 use std::cell::RefCell;
 

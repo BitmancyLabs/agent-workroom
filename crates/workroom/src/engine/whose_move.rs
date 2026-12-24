@@ -22,6 +22,8 @@
 //! for longer than the setting `tasks.maker_quiet_hours` allows (0: it never moves). Any `workroom task` command under
 //! its name is a sign of life; without a name, one that names the task. Past that time the task is the person's, and
 //! says that its maker has not looked, and since when.
+//!
+//! Area: Turns.
 
 use std::collections::BTreeSet;
 

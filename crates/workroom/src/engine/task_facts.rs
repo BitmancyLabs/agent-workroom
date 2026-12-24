@@ -12,6 +12,38 @@ pub(super) fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
     parsed["steps"].as_array()?.iter().find(|s| s["id"] == id)
 }
 
+/// "2 ahead of it", as every line says it, and the page too.
+pub(super) fn place_words(ahead: usize) -> String {
+    match ahead {
+        0 => "it is next".to_string(),
+        n => format!("{n} ahead of it"),
+    }
+}
+
+/// What a task's row keeps of its wait for room in its workflow (`actions/room.rs`), or null when it has none. One that
+/// was to begin its workflow waits no more once a turn of it has begun.
+pub(super) fn room_wait(task: &Value) -> Value {
+    let wait = task["flow"]
+        .as_str()
+        .filter(|f| f.contains("\"room\""))
+        .and_then(|f| serde_json::from_str::<Value>(f).ok())
+        .map_or(Value::Null, |mut f| f["room"].take());
+    let waits = wait.is_object()
+        && Engine::on_own_workflow(task)
+        && !TaskState::is_closed(task)
+        && (wait["begins"] != json!(true) || task["state"] == TaskState::New);
+    if waits {
+        wait
+    } else {
+        Value::Null
+    }
+}
+
+/// Does the task's workflow wait for room, in a step or to begin? It goes on by itself, and not before.
+pub(super) fn waits_for_room(task: &Value) -> bool {
+    room_wait(task).is_object()
+}
+
 impl Engine {
     /// Does this task's agent speak in a team chat?
     pub(super) fn in_a_team(&self, task_id: i64) -> bool {
@@ -117,6 +149,24 @@ impl Engine {
             )
         })
         .is_ok_and(|r| r.is_some())
+    }
+
+    /// Whether an item waits in a step of its workflow for the project's check (`run_check`, `actions/project_check.rs`).
+    pub(super) fn waits_for_check(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id).is_ok_and(|t| {
+            let flow = t["flow"].as_str().unwrap_or("");
+            let flow: Value = serde_json::from_str(flow).unwrap_or_default();
+            flow["running"]["action"] == "run_check" && !TaskState::is_closed(&t)
+        })
+    }
+
+    /// Whether a turn of the step's agent is under way with the project's check beside it (`actions/beside.rs`).
+    pub(super) fn check_is_beside(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id).is_ok_and(|t| {
+            let flow = t["flow"].as_str().unwrap_or("");
+            let flow: Value = serde_json::from_str(flow).unwrap_or_default();
+            flow["running"]["beside"].is_object() && !TaskState::is_closed(&t)
+        })
     }
 
     /// Whether something of the task waits for the person's answer: a permission or a question, a folder it asked for,

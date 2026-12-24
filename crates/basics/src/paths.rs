@@ -25,6 +25,31 @@ pub fn db_file(home: &Path) -> PathBuf {
     home.join("workroom.db")
 }
 
+/// A folder as the person typed or picked it, as a real absolute path: `~` is their home folder, and links are
+/// followed to where they lead, so a link changed later does not change what was allowed.
+pub fn real_folder(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("choose the folder to share".into());
+    }
+    let path = match text.strip_prefix("~/").or((text == "~").then_some("")) {
+        Some(rest) => user_home()
+            .ok_or("your home folder is not known here, so ~ cannot be used: give the whole path")?
+            .join(rest),
+        None => PathBuf::from(text),
+    };
+    if !path.is_absolute() {
+        return Err(format!("{text} is not a whole path: start it with / or ~/"));
+    }
+    let real = std::fs::canonicalize(&path).map_err(|e| format!("{text} cannot be opened: {e}"))?;
+    if !real.is_dir() {
+        return Err(format!("{text} is not a folder"));
+    }
+    real.to_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("{text}: a folder's path must be text"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

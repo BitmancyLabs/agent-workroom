@@ -12,9 +12,10 @@
 //! The caller names the backend. Behind [`Backend::Bwrap`] every command is started by running
 //! the `workroom-fence` program (`workroom-fence run ...`), never by building a fence inside the caller's own process:
 //! the descriptors a fence needs are then made in a process with one thread, and nothing the caller has open
-//! reaches the fenced program. Behind [`Backend::None`] the command is started as it is, and
-//! only if a dated allowance for the agent is handed in (`none::may_start`); the session says
-//! "not fenced" wherever it is described.
+//! reaches the fenced program. Behind [`Backend::None`] the command is started as this user's own, and only if the
+//! person's choice is handed in (`none::Chosen`); the session says "not fenced" wherever it is described. Such a session
+//! is asked for as any other: of what a fence shows, its program is told the host's own places (`none::Places`), a
+//! scope holds its memory and ends it, and what only a fence can hold is said in its description as not held.
 //!
 //! The session's folder (`dir`) is made by the caller: empty, this user's alone. In it: `work/` (the work copy),
 //! `status/N` (one record file for each command started behind a fence), `scratch/` (each command's `/tmp` and
@@ -31,7 +32,7 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use crate::bwrap::{self, Caps, Relay, Scope, Spec};
 use crate::scratch::{self, Scratch};
-use crate::{copy, env, none, remove, sys, Backend};
+use crate::{copy, env, none, pause, remove, sys, Backend};
 
 /// The program that stops a scope, by absolute path (never looked up).
 pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
@@ -121,9 +122,8 @@ pub struct Start {
     pub hold_inspector: Option<String>,
     /// How much one copy in or out may carry.
     pub limits: copy::Limits,
-    /// For [`Backend::None`] only: the allowance read from the event record, and the time now.
-    pub allowance: Option<none::Allowance>,
-    pub now: i64,
+    /// For [`Backend::None`] only: the person's choice that allows it.
+    pub chosen: Option<none::Chosen>,
 }
 
 impl Start {
@@ -153,8 +153,7 @@ impl Start {
             memory_dirs: Vec::new(),
             hold_inspector: None,
             limits: copy::Limits::default(),
-            allowance: None,
-            now: 0,
+            chosen: None,
         }
     }
 }
@@ -167,14 +166,14 @@ pub struct Run {
     /// The record file of this command (behind a fence), for [`Session::outcome`]. Read by the session only: a
     /// caller asks the session how the command ended, whatever the backend.
     status_file: Option<PathBuf>,
-    /// The systemd scope this one command runs in, when a bubblewrap session asked for one.
+    /// The systemd scope this one command runs in, when the session asked for one.
     unit: Option<String>,
     /// This command's `/tmp` and `/var/tmp` (behind a fence), removed when this is dropped.
     scratch: Option<Scratch>,
 }
 
 impl Run {
-    /// The systemd scope this one command runs in: behind bubblewrap with a scope asked for, and nowhere else.
+    /// The systemd scope this one command runs in, where one was asked for.
     pub fn unit(&self) -> Option<&str> {
         self.unit.as_deref()
     }
@@ -255,7 +254,7 @@ pub struct Session {
     scratch: PathBuf,
     limits: copy::Limits,
     caps: Option<Caps>,
-    allowance: Option<none::Allowance>,
+    chosen: Option<none::Chosen>,
     id: String,
     host: Option<PathBuf>,
     runs: u32,
@@ -264,7 +263,7 @@ pub struct Session {
 
 impl Session {
     /// Job 1. Nothing is started yet behind bubblewrap (a fence there lives as long as each command). Checked
-    /// now: the allowance where there is no fence; that the fence program is there and the bubblewrap can be
+    /// now: the choice where there is no fence; that the fence program is there and the bubblewrap can be
     /// asked what it offers; that the session's folder is private and empty; that the session's folder and the
     /// login folder are named so that the name reads the same from everywhere. The login folder itself, the
     /// binds and the relay's socket are checked by the fence each time a command starts, and a refusal there
@@ -286,15 +285,22 @@ impl Session {
         }
         let caps = match start.backend {
             Backend::None => {
-                none::may_start(start.allowance.as_ref(), &start.agent, start.now)
-                    .map_err(Error::Refused)?;
-                if start.relay
-                    || start.login_dir.is_some()
+                if start.chosen.is_none() {
+                    return refused(format!(
+                        "starting {:?} outside a fence needs the person's choice of that, and none was given",
+                        start.agent
+                    ));
+                }
+                // Each of these is there only inside a fence, and the caller would count on it.
+                if start.socat_bridge
+                    || start.workroom_port
+                    || start.say_bridge
+                    || start.nested
+                    || start.claude_commands
                     || start.work_same_place
-                    || start.scope.is_some()
-                    || !start.ro_binds.is_empty()
+                    || start.hold_inspector.is_some()
                 {
-                    return refused("a relay, a login folder, binds and a scope are parts of a fence; a session that is not fenced has none");
+                    return refused("the bridge, a held port, the one place of the work copy and sandboxes inside are parts of a fence; a session that is not fenced has none");
                 }
                 None
             }
@@ -419,7 +425,7 @@ impl Session {
             spec,
             limits: start.limits,
             caps,
-            allowance: start.allowance,
+            chosen: start.chosen,
             id,
             host: None,
             runs: 0,
@@ -434,6 +440,17 @@ impl Session {
     /// The work copy: the one folder of the host's that the session's programs can write.
     pub fn work_copy(&self) -> &Path {
         &self.work
+    }
+
+    /// The folders the sandbox was made with that lie right below `place` in it, read-only: each one's name there, and
+    /// the folder of this machine that it shows.
+    pub fn shown_below(&self, place: &str) -> Vec<(String, PathBuf)> {
+        let binds = self.spec.extra_ro_binds.iter();
+        let below = |(source, at): &(String, String)| {
+            let name = at.strip_prefix(place)?.strip_prefix('/')?;
+            (!name.is_empty() && !name.contains('/')).then(|| (name.into(), source.into()))
+        };
+        binds.filter_map(below).collect()
     }
 
     /// Where the relay's socket folder is, when the session has one. The caller starts the relay there.
@@ -471,33 +488,48 @@ impl Session {
     }
 
     /// Job 2: a command that starts `argv` behind this session's fence. The caller sets its three streams,
-    /// starts it, owns the child, and asks [`Session::outcome`] when it has ended. `now` is the caller's clock
-    /// (seconds since 1970): where there is no fence, the dated allowance is read against it each time a
-    /// command is made, not only at the session's start, so a session that outlives its allowance makes no
-    /// further command. What this does not hold: the command handed back is the caller's to start, and one
-    /// that is kept and started after the allowance has ended still starts. This is a
-    /// requirement on the caller that nothing here checks: start each command at once and keep none.
-    pub fn command(&mut self, argv: &[OsString], now: i64) -> Result<Run, Error> {
+    /// starts it, owns the child, and asks [`Session::outcome`] when it has ended. Where there is no fence, whether the
+    /// person's choice still stands is the caller's to look at before each command: it was handed in once.
+    pub fn command(&mut self, argv: &[OsString]) -> Result<Run, Error> {
         if argv.is_empty() || argv[0].is_empty() {
             return refused("no command was given");
-        }
-        if self.backend == Backend::None {
-            none::may_start(self.allowance.as_ref(), &self.agent, now).map_err(Error::Refused)?;
         }
         self.runs += 1;
         let n = self.runs;
         match self.backend {
             Backend::None => {
+                let places = none::Places::new(&self.spec.extra_ro_binds);
+                let here = |word: &OsString| match word.to_str() {
+                    Some(word) => places.here(word).into(),
+                    None => word.clone(),
+                };
+                let mut env: BTreeMap<String, String> = self
+                    .spec
+                    .env
+                    .iter()
+                    .map(|(name, value)| (name.clone(), places.here(value)))
+                    .collect();
+                env.insert(MARK.to_string(), self.id.clone());
+                let (scope, unit) = self.scope_of(n);
+                let argv: Vec<OsString> = scope
+                    .as_ref()
+                    .map(Scope::argv)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(argv.iter().map(here))
+                    .collect();
+                // The program is this user's own, so it may have the two names that find the user's manager.
                 let mut command = Command::new(&argv[0]);
                 command
                     .args(&argv[1..])
                     .current_dir(&self.work)
                     .env_clear()
-                    .envs(self.outer_env(&[], &self.spec.env)?);
+                    .envs(self.outer_env(&MANAGER_ENV, &env)?);
+                self.units.extend(unit.clone());
                 Ok(Run {
                     command,
                     status_file: None,
-                    unit: None,
+                    unit,
                     scratch: None,
                 })
             }
@@ -513,18 +545,11 @@ impl Session {
                 let mut spec = self.spec.clone();
                 spec.status_file = Some(status.clone());
                 spec.scratch = Some(scratch.dir());
-                let unit = spec.scope.as_mut().map(|scope| {
-                    let unit = format!("workroom-s-{}-{n}.scope", self.id);
-                    scope.unit = Some(unit.clone());
-                    unit
-                });
+                let unit;
+                (spec.scope, unit) = self.scope_of(n);
                 // systemd-run finds this user's manager through these two; nothing else of the caller's
                 // environment beyond the fixed list reaches the launcher, and none of it reaches the program.
-                let keep: &[&str] = if unit.is_some() {
-                    &["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
-                } else {
-                    &[]
-                };
+                let keep: &[&str] = if unit.is_some() { &MANAGER_ENV } else { &[] };
                 let mut command = Command::new(&self.fence_bin);
                 command
                     .arg("run")
@@ -545,6 +570,26 @@ impl Session {
                 })
             }
         }
+    }
+
+    /// Where a place that a fence would show is for this session's program: the host's own path where there is no fence
+    /// ([`none::Places::here`]), and the same word behind one.
+    pub fn here(&self, word: &str) -> String {
+        match self.backend {
+            Backend::Bwrap => word.to_string(),
+            Backend::None => none::Places::new(&self.spec.extra_ro_binds).here(word),
+        }
+    }
+
+    /// The scope that command `n` runs in, with its name.
+    fn scope_of(&self, n: u32) -> (Option<Scope>, Option<String>) {
+        let unit = format!("workroom-s-{}-{n}.scope", self.id);
+        let scope = self.spec.scope.clone().map(|scope| Scope {
+            unit: Some(unit.clone()),
+            ..scope
+        });
+        let named = scope.is_some().then_some(unit);
+        (scope, named)
     }
 
     /// The empty record file of command `n`.
@@ -626,7 +671,16 @@ impl Session {
                 stopped.push(unit);
             }
         }
+        // After the scopes: a scope whose programs are ended first is gone by itself, and is not named as stopped.
+        self.end_left();
         stopped
+    }
+
+    /// Where there is no fence: end what the session's programs left running. A fence ends that with its program.
+    pub fn end_left(&self) {
+        if self.backend == Backend::None {
+            pause::end_marked(&format!("{MARK}={}", self.id));
+        }
     }
 
     /// Remove everything in the session's folder: the work copy, the records, the list. Call it after
@@ -704,18 +758,28 @@ impl Session {
             }
             Backend::None => {
                 let mut lines = vec![format!(
-                    "{:?} runs as this user, with this user's reach on this machine; only its starting folder and its environment are set",
+                    "no sandbox: {:?} runs as you, with your reach on this computer: its files, its network and its other programs. Only its starting folder and its environment are set",
                     self.agent
                 )];
-                if let Some(a) = &self.allowance {
-                    lines.push(format!(
-                        "allowed until {} (recorded {}, record {}): {}",
-                        none::day(a.ends_at),
-                        none::day(a.recorded_at),
-                        a.record,
-                        a.reason
-                    ));
+                lines.extend(self.chosen.iter().map(|c| format!("chosen: {}", c.words())));
+                lines.push(
+                    "work copy: it starts in a copy of the project, and nothing keeps it there"
+                        .to_string(),
+                );
+                if self.spec.work_read_only {
+                    lines.push(
+                        "work copy: what it changes there is not kept, but nothing stops it from changing files elsewhere"
+                            .to_string(),
+                    );
                 }
+                lines.push(match &self.spec.scope {
+                    Some(scope) => format!(
+                        "limits: {} of memory and {} processes for each command; what it leaves running ends with the session",
+                        scope.memory_max, scope.tasks_max
+                    ),
+                    None => "limits: none; what it leaves running is ended after it, unless it was started so as not to be found"
+                        .to_string(),
+                });
                 lines
             }
         };
@@ -745,6 +809,9 @@ fn outer_env(
         ))
     })
 }
+
+/// In the environment of every program of a session with no fence: which session it is of ([`Session::end_left`]).
+const MARK: &str = "WORKROOM_SESSION";
 
 /// systemd-run and systemctl find this user's manager through these two.
 const MANAGER_ENV: [&str; 2] = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];

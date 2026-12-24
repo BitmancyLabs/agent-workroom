@@ -11,6 +11,7 @@
     "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Free text, one line." },
     "about": { "type": "string", "maxLength": 300, "description": "One line about it." },
     "start": { "$ref": "#/$defs/word", "description": "The id of the step a new item is in." },
+    "stop_new_when_waiting": { "type": "integer", "minimum": 1, "maximum": 100, "description": "With this many items or more waiting for a person, the workflow starts nothing new. Counted for each project apart. No limit when not said." },
     "steps": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/step" } },
     "schedules": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/schedule" }, "description": "Times at which the workflow gets a new item by itself. They fire only where the machine's setting intake.schedules is on." }
   },
@@ -73,6 +74,10 @@
           "items": { "enum": ["diff", "last_message", "command_output", "check", "notes"] },
           "description": "What is added to what the step's agent is told when the step starts it: the change on the item's branch against its base, the last message of the agent that worked on the item before, the end of the last command's output, how the project's check stands for the work as it is now, the last note kept in each step the item has been in."
         },
+        "beside": {
+          "type": "array", "maxItems": 1, "uniqueItems": true, "items": { "enum": ["run_check"] },
+          "description": "What goes on at the same time as the step's agent, on the same commit: the project's own check. Only with access: read, a start_agent, and use_outcome under turn_end. The item goes on once both have ended: by failed or not-run where the check did not pass, else by the agent's word."
+        },
         "independent_of": {
           "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/word" },
           "description": "Steps of this workflow whose agent may not take a turn here: the agent started in this step must be another named agent than the one whose turn last ended in each, on another model where both models are known. Not the step itself."
@@ -82,6 +87,12 @@
           "description": "The longest an item may stay in this step with nothing running, from 1m to 30d (45m, 2h, 3d): counted from when it came into the step or its last turn ended, whichever is later. Then the workflow moves it to on_stall. A running turn is never cut. Not on a final step; goes with on_stall."
         },
         "on_stall": { "$ref": "#/$defs/word", "description": "The step an item goes to when it has stayed here longer than stall_after. Not the step itself; goes with stall_after." },
+        "max_items": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "How many items of one project the workflow itself puts into this step at once; the next one waits where it is. No limit when not said. Not on a final step."
+        },
         "max_visits": {
           "type": "integer",
           "minimum": 1,

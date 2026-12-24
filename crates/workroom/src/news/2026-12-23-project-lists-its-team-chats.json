@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "22:20",
+  "kind": "new",
+  "title": "A project's page lists its team chats",
+  "body": "A project's page now shows the team chats that are about it, and New there starts another with the project already chosen. Before, they were only in the list of all team chats, and a new one began with no project.",
+  "open": "",
+  "moved": []
+}

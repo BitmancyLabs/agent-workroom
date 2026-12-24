@@ -3,8 +3,8 @@
 //!
 //! Each is started once for the conversation, inside the sandbox this program runs in, and its tools are offered to
 //! the model beside the built-in ones, under the names other agents know them by (`mcp__SERVER__TOOL`). A call of a
-//! tool the person added is asked about first, as the other agents ask; Workroom's own ask for themselves where they
-//! need to. A server that does not start, or is slow to, is left out, and the answer's thinking says so.
+//! program the person added is asked about first, as the other agents ask; Workroom's own tools, and those of a
+//! service it reaches, ask for themselves where they need to. A server that does not start, or is slow to, is left out, and the answer's thinking says so.
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -24,6 +24,8 @@ const MOST_NAME: usize = 64;
 /// One server that is running.
 struct Server {
     name: String,
+    /// The person is asked here before a call: not for what Workroom answers, where it asks itself.
+    asks: bool,
     child: Child,
     to: Option<ChildStdin>,
     from: mpsc::Receiver<Value>,
@@ -42,6 +44,12 @@ pub(super) struct Servers {
     pub about: String,
     /// What could not be started, in words, until it is said.
     pub problems: Vec<String>,
+}
+
+/// Is the person asked here before a call of this server's tools? Not where Workroom answers: its own server, and the
+/// services it reaches.
+fn asked_here(entry: &Value) -> bool {
+    !agent::mcp::answered_by_workroom(entry)
 }
 
 impl Server {
@@ -83,8 +91,10 @@ impl Server {
                 }
             }
         });
+        let name = entry["name"].as_str().unwrap_or("tool").to_string();
         Ok(Server {
-            name: entry["name"].as_str().unwrap_or("tool").to_string(),
+            asks: asked_here(entry),
+            name,
             child,
             to,
             from,
@@ -235,7 +245,7 @@ impl Servers {
             title: name.to_string(),
             raw: args.clone(),
             path: None,
-            ask: self.running[*at].name != agent::mcp::WORKROOM,
+            ask: self.running[*at].asks,
         })
     }
 
@@ -356,6 +366,9 @@ read a; {call}"#
                 .expect("the tool is there")
                 .ask
         );
+        let bridge = agent::mcp::WORKROOM_BRIDGE;
+        assert!(!asked_here(&json!({"name": "far", "command": bridge})));
+        assert!(asked_here(&json!({"name": "far", "command": "/opt/far"})));
     }
 
     #[test]

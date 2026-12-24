@@ -35,6 +35,14 @@ pub fn called_so(argv0: Option<&str>) -> bool {
 }
 
 pub fn main(args: &[String]) -> ExitCode {
+    main_at(
+        std::path::Path::new(fence::bwrap::SANDBOX_EGRESS_SOCK),
+        args,
+    )
+}
+
+/// The same through the socket at `sock`: for an agent with no sandbox, which finds it where it is on this machine.
+pub fn main_at(sock: &std::path::Path, args: &[String]) -> ExitCode {
     if args.first().is_some_and(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
@@ -42,10 +50,7 @@ pub fn main(args: &[String]) -> ExitCode {
     let (text, code) = outcome(to_the_end(arguments_of(args), |tool, arguments| {
         let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": tool, "arguments": arguments}});
-        ask(
-            std::path::Path::new(fence::bwrap::SANDBOX_EGRESS_SOCK),
-            &call.to_string(),
-        )
+        ask(sock, &call.to_string())
     }));
     // How the run ended, passed or failed, is the command's output; that it could not be asked is an error.
     if code != 2 {
@@ -161,7 +166,7 @@ fn outcome(answer: Result<Value, String>) -> (String, u8) {
 /// The answer to `body`, asked through the relay socket at `sock`.
 fn ask(sock: &std::path::Path, body: &str) -> Result<Value, String> {
     let conn = UnixStream::connect(sock).map_err(|e| format!("{}: {e}", sock.display()))?;
-    crate::tools_bridge::post(conn, body)
+    crate::tools_bridge::post(conn, "mcp", body)
 }
 
 #[cfg(test)]

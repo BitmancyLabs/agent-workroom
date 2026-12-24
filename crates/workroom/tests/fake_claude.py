@@ -61,6 +61,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   ticker PATH              start a process of its own, in a session of its own, that adds a line to PATH every tenth of a
                            second until it is ended, as a dev server an agent leaves running would
   heard                    say the first line of the message it was sent (where Workroom puts a note of its own)
+  holds TEXT               say whether a line of the message it was sent holds TEXT
   told                     say all of what Workroom put before the message, or the message itself where it put nothing
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
   limit SECONDS [TEXT]     the first time in a conversation: end as the real program does when its account's usage
@@ -102,13 +103,16 @@ What it does is written in the prompt, one command a line; other lines are ignor
   call USD                 make a call to the model that costs so much, beside what the turn's answer costs: 100 tokens in,
                            500 out, 10000 read from the cache and 1000 written to it. Its message comes before the program
                            has added it up, with 1 token out, as the real program sends one
+  after                    once it has said how full the conversation is, give another answer nobody asked for, as when
+                           something it left running ends just then
   mcp                      say which MCP servers this run loads: those of the file given with `--mcp-config`, and,
                            unless `--strict-mcp-config` is given, those of a `.mcp.json` in the working folder, which
                            the real program's documentation says it loads without asking when it runs with `-p`
                            (2.1.347 did not, in a folder nobody had trusted: the stand-in takes the wider case)
-  mcpcall SERVER TOOL TEXT ask to use the tool `mcp__SERVER__TOOL` of a loaded server that is a program, as the real
-                           program names and asks about an MCP tool; if allowed, start the server, call the tool
-                           with {"text": TEXT} and say what it answered
+  mcpcall SERVER TOOL TEXT ask to use the tool `mcp__SERVER__TOOL` of a loaded server, as the real program names and asks
+                           about an MCP tool; if allowed, start the server, or reach it when it is no program, call the
+                           tool with {"text": TEXT} and say what it answered
+  mcplist SERVER           say the tools a loaded server that is no program lists
   wr TOOL JSON             ask to use Workroom's own tool `mcp__workroom__TOOL` with the input JSON, as the real program
                            names and asks about an MCP tool; if allowed, call it on the `workroom` server of the list
                            (streamable HTTP: initialize, the initialized notice, then tools/call) and say what it said;
@@ -254,7 +258,11 @@ def mcp_servers():
     return found
 
 def mcp_call(server, name, text):
-    """One tool call of a server that is a program: start it, initialize, call, and end it."""
+    """One tool call of a server that is a program; what it said."""
+    return program_call(server, name, {"text": text})[1]
+
+def program_call(server, name, arguments):
+    """The same with the arguments as they are given; whether it is an error, and what it said."""
     p = subprocess.Popen([server["command"], *server.get("args", [])], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                          env={**os.environ, **server.get("env", {})})
     def rpc(mid, method, params):
@@ -269,8 +277,10 @@ def mcp_call(server, name, text):
     try:
         rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "0"}})
         p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); p.stdin.flush()
-        said = rpc(2, "tools/call", {"name": name, "arguments": {"text": text}})
-        return "".join(part.get("text", "") for part in said.get("content", []))
+        if name == "list":
+            return False, "tools: " + ", ".join(t["name"] for t in rpc(2, "tools/list", {})["tools"])
+        said = rpc(2, "tools/call", {"name": name, "arguments": arguments})
+        return bool(said.get("isError")), "".join(part.get("text", "") for part in said.get("content", []))
     finally:
         p.stdin.close(); p.wait(timeout=5)
 
@@ -316,15 +326,17 @@ def workroom_call(url, name, arguments):
 def wr(name, arguments):
     """Ask about Workroom's tool by its MCP name, then call it; what to say."""
     server = mcp_servers().get("workroom")
-    if server is None or server.get("type") != "http":
+    if server is None or not ("command" in server or server.get("type") == "http"):
         return "no workroom server is loaded"
+    # With no sandbox its server is a program, as another service's is.
+    call = (lambda given: program_call(server, name, given)) if "command" in server else lambda given: workroom_call(server["url"], name, given)
     if name == "list":
-        return "workroom " + workroom_call(server["url"], name, arguments)[1]
+        return "workroom " + call(arguments)[1]
     tid, ok, got = tool(f"mcp__workroom__{name}", arguments, ask=True)
     if not ok:
         result_of(tid, got, True); return f"not allowed to use the tool: {got}"
     try:
-        error, text = workroom_call(server["url"], name, got)
+        error, text = call(got)
     except (OSError, ValueError) as e:
         error, text = True, f"not reached: {e}"
     result_of(tid, text, error)
@@ -580,6 +592,10 @@ while True:
         prompt += "".join("\n" + line for line in state.get("oncombine", []))
     if any(w in prompt for w in ("which cannot be marked: ", "One side took these files apart", "One side removed these files, and")):
         prompt += "".join("\n" + line for line in state.get("onversions", []))
+    # Asked for a quick check made of a person's sentences, or to mend one, in a prompt that is Workroom's own: what it does
+    # in each of its turns is in a file of the project (own_words_samples.py).
+    if "quick-check/rules.py" in prompt and os.path.exists(".stand-in-turns.json"):
+        prompt += "".join("\n" + line for line in dict(enumerate(json.load(open(".stand-in-turns.json")), 1)).get(state["turns"], []))
     for raw in prompt.split("\n"):
         line = raw.strip()
         verb, _, rest = line.partition(" ")
@@ -859,6 +875,8 @@ while True:
             last = f"{rest}={os.environ[rest]}" if rest in os.environ else f"{rest} is not set"; say(last)
         elif verb == "pid":
             last = f"process {RUN}, prompt {prompts} of this run"; say(last)
+        elif verb == "after":
+            context["after"] = True
         elif verb == "ticker":
             # A process of its own, in a session of its own, that writes a line to PATH (in the working folder) every
             # tenth of a second until it is ended: as a dev server or a watcher an agent leaves running would.
@@ -866,6 +884,8 @@ while True:
             subprocess.Popen(["/bin/sh", "-c", f"while :; do date +%s%N >> '{path}'; sleep 0.1; done"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             last = f"ticking into {rest}"; say(last)
+        elif verb == "holds":
+            last = f"the message holds {rest}: " + ("yes" if any(rest in one for one in prompt.split("\n") if not one.strip().startswith("holds ")) else "no"); say(last)
         elif verb == "heard":
             last = "heard: " + prompt.split("\n", 1)[0]; say(last)
         elif verb == "tail":
@@ -918,19 +938,21 @@ while True:
             server_name, _, more = rest.partition(" ")
             tool_name, _, text = more.partition(" ")
             server = mcp_servers().get(server_name)
-            if server is None or "command" not in server:
-                last = f"no MCP server {server_name} that is a program is loaded"
+            if server is None:
+                last = f"no MCP server {server_name} is loaded"
             else:
                 tid, ok, got = tool(f"mcp__{server_name}__{tool_name}", {"text": text}, ask=True)
                 if ok:
                     try:
-                        answer = mcp_call(server, tool_name, got.get("text", ""))
-                        result_of(tid, answer); last = f"tool said: {answer}"
+                        error, answer = (False, mcp_call(server, tool_name, got.get("text", ""))) if "command" in server else workroom_call(server["url"], tool_name, got)
+                        result_of(tid, answer, error); last = ("tool refused: " if error else "tool said: ") + answer
                     except (OSError, ValueError) as e:
                         result_of(tid, f"the server failed: {e}", True); last = f"the MCP server {server_name} failed: {e}"
                 else:
                     result_of(tid, got, True); last = f"not allowed to use the tool: {got}"
             say(last)
+        elif verb == "mcplist":
+            last = f"{rest} " + workroom_call(mcp_servers()[rest]["url"], "list", {})[1]; say(last)
         elif verb == "wr":
             name, _, given = rest.partition(" ")
             try:
@@ -1076,5 +1098,11 @@ while True:
                 "categories": [], "totalTokens": fills, "maxTokens": COMPACT_WINDOW, "rawMaxTokens": COMPACT_WINDOW,
                 "percentage": round(100 * fills / COMPACT_WINDOW), "model": MODEL_ID, "isAutoCompactEnabled": True,
                 "autoCompactThreshold": COMPACT_WINDOW - 33_000, "memoryFiles": [], "mcpTools": [], "agents": []}}})
+            if context.pop("after", None):
+                say("said late")
+                count(1.0, 12, 300, 2188, 500)
+                save_state(state)
+                out({"type": "result", "subtype": "success", "is_error": False, "result": "said late", "session_id": sid,
+                     "total_cost_usd": total["costUSD"], "usage": usage(), "num_turns": 1, "duration_ms": 1})
     if first is None:
         bye()

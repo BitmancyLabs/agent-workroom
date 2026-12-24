@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { asked, askFns, CHAT, type Carry } from "../lib/newTask";
-import { loadState, useAppState } from "../lib/appState";
+import { loadState } from "../lib/appState";
 import { byId, hide, useOpen } from "../lib/overlay";
 import { Bot, Camera, Cpu, FolderGit2, MessageSquare, Paperclip, ShieldCheck, Target, Users } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
@@ -44,7 +44,7 @@ function kindsOf(st: any, projectId: string): { word: string; name: string; defa
 // the person's own has no sign-in to speak of, nor has an API key.
 const WAY_WORDS: Record<string, string> = { server: ", on your model server, with no sign-in", key: ", with an API key you stored", signin: ", with its own sign-in and network list" };
 export const kindOptionsFor = (st: any, projectId: string): Option[] => kindsOf(st, projectId).map((k, i): Option =>
-  [k.word, k.name || k.word, i === 0 ? (k.project ? "This project's new tasks run this (its New tasks card)" : k.own === false ? "New work runs this unless you choose another" : "What this project runs")
+  [k.word, k.name || k.word, i === 0 && k.default !== false ? (k.project ? "This project's new tasks run this (its New tasks card)" : k.own === false ? "New work runs this unless you choose another" : "What this project runs")
     : `Instead, for this task only${WAY_WORDS[k.way ?? (k.server ? "server" : "signin")] ?? WAY_WORDS.signin}`]);
 // The models a new task can name: those its agent reported last, or Claude Code's usual ones before it has. The first
 // choice is the agent's default, named by the model it stands for when the agent said so ("Default (Opus 5.5)"). An
@@ -82,7 +82,9 @@ export function baseModelOptions(st: any, projectId: string, kind = ""): Option[
 // The agent and model chips of a task form. The agent menu is there even with one agent, to say which one runs; with
 // one it cannot be opened, and its title says where more come from.
 export function AgentModel({ idPrefix, st, projectId, kind, model, onKind, onModel }: { idPrefix: string; st: any; projectId: string; kind: string; model: string; onKind: (k: string) => void; onModel: (m: string) => void }) {
-  const kinds = kindOptionsFor(st, projectId);
+  // Where what new work runs as is not offered, nobody is chosen until the person picks, also when there is one to pick.
+  const unsaid = kindsOf(st, projectId)[0]?.default === false;
+  const kinds: Option[] = [...(unsaid ? [["", "Choose who runs it", "What new work runs as can't be used here"] as Option] : []), ...kindOptionsFor(st, projectId)];
   const kindNow = kinds.some(([v]) => v === kind) ? kind : kinds[0]?.[0] ?? "";
   const models = modelOptionsFor(st, projectId, kindNow);
   const modelNow = models.some(([v]) => v === model) ? model : "";
@@ -106,12 +108,13 @@ export const newTaskAgentOptions = (st: any, projectId: string): Option[] => [["
   ...kindsOf(st, projectId).map((k): Option => [k.word, k.name || k.word, WAY_WORDS[k.way ?? (k.server ? "server" : "signin")]?.replace(/^, /, "") ?? ""])];
 // The agent a project's tasks run when nobody chooses and the project names none: its own, as Settings has it.
 export const ownKindOf = (st: any, projectId: string) => (kindsOf(st, projectId).find((k) => k.own) ?? kindsOf(st, projectId)[0])?.word ?? "";
-// What a task form sends for its agent and model: the empty kind is the project's own.
+// What a task form sends for its agent and model: the empty kind is what new work runs as. Where that is not
+// offered, the first of the list is sent by its name once the person picked it, and nothing is run unasked.
 export function agentModelBody(st: any, projectId: string, kind: string, model: string) {
   const kinds = kindsOf(st, projectId);
   const k = kinds.some((x) => x.word === kind) ? kind : kinds[0]?.word ?? "";
   const models = modelOptionsFor(st, projectId, k);
-  return { kind: k === kinds[0]?.word ? "" : k, model: models.some(([v]) => v === model) ? model : "" };
+  return { kind: k === kinds[0]?.word && (kind !== k || kinds[0].default !== false) ? "" : k, model: models.some(([v]) => v === model) ? model : "" };
 }
 
 // The project menu's choices: each project by its name, with its folder.
@@ -164,7 +167,9 @@ export function promptMissing(prompt: string, carried?: string): string | null {
 }
 
 export function NewTask({ el }: { el: HTMLElement }) {
-  const st = useAppState();
+  // The open organization's part: its projects, and what its quick chats can run as.
+  const here = useHere();
+  const st = here?.st;
   const open = useOpen(el);
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
@@ -177,11 +182,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [carry, setCarry] = useState<Carry | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const here = useHere();
-  // The open organization's projects, and the one this was opened for, should it be in another. A paused or archived
-  // project takes no new task: it is not offered (pages/ProjectControls.tsx).
-  const [askedFor, setAskedFor] = useState("");
-  const projects: any[] = [...(here?.projects ?? []), ...(st?.projects ?? []).filter((p: any) => String(p.id) === askedFor && here?.otherOf(p.id))]
+  // A paused or archived project takes no new task: it is not offered (pages/ProjectControls.tsx).
+  const projects: any[] = (here?.projects ?? [])
     .filter((p: any) => !(p.paused_ts > 0) && !(p.archived_ts > 0));
   const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(projects, here?.nameOf)];
   const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
@@ -224,7 +226,6 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const take = () => {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
-        setAskedFor(asked.project ?? "");
         seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); held.clear();
         putBack();
         if (asked.carry && !asked.carry.from) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, was: now.current };
@@ -252,7 +253,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
       box?.focus(); box?.setSelectionRange(box.value.length, box.value.length);
       return;
     }
-    const body = chat ? { title: title.trim(), prompt, ...agentModelBody(st, chosen, kind, model), mode: modeNow }
+    // A quick chat is no project's, so it says which organization it is begun in: its notes, limits and list are that one's.
+    const body = chat ? { title: title.trim(), prompt, ...(here ? { org: here.id } : {}), ...agentModelBody(st, chosen, kind, model), mode: modeNow }
       : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}) };
     const attachments = held.files.length ? { attachments: held.wire() } : {};
     const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", { ...body, ...attachments }), null);

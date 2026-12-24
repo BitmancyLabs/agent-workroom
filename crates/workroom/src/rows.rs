@@ -46,6 +46,7 @@ row_struct! {
     #[allow(dead_code)]
     Task {
         id: i64,
+        uid: String,
         project_id: i64,
         title: String,
         prompt: String,
@@ -106,6 +107,7 @@ row_struct! {
     #[allow(dead_code)]
     Project {
         id: i64,
+        uid: String,
         name: String,
         created_ts: i64,
         check_command: String,
@@ -123,6 +125,7 @@ row_struct! {
         after_finish_waits: String,
         after_group: String,
         after_group_wait: String,
+        after_group_waits: String,
         after_combine: String,
         task_setup: String,
         made_files: String,
@@ -154,10 +157,24 @@ row_struct! {
 /// The `kind` of the project that holds the quick chats.
 pub const CHATS: &str = "chats";
 
+/// What a project's `after_finish_waits` and `after_group_waits` say where nothing waits for that command's end; empty
+/// where it is waited for, as it is unless the person says otherwise.
+pub const NOT_WAITED_FOR: &str = "no";
+
 impl Project {
     /// The one project Workroom keeps for quick chats, not a project of the person's.
     pub fn is_chats(&self) -> bool {
         self.kind == CHATS
+    }
+
+    /// Whether the next finished task waits for the end of the command after Finish of the one before it.
+    pub fn waits_for_each(&self) -> bool {
+        self.after_finish_waits != NOT_WAITED_FOR
+    }
+
+    /// Whether finished tasks wait for the end of the command that runs once for several.
+    pub fn waits_for_group(&self) -> bool {
+        self.after_group_waits != NOT_WAITED_FOR
     }
 }
 
@@ -187,6 +204,7 @@ row_struct! {
     #[allow(dead_code)]
     Turn {
         id: i64,
+        uid: String,
         session_id: i64,
         prompt: String,
         state: String,
@@ -356,7 +374,7 @@ mod tests {
         // A row that lacks a column the struct names (here, one renamed in the query) is refused, with its name.
         let said = db::typed_one(
             &conn,
-            "SELECT id, session_id, prompt, state, unit, outcome, commit_sha, cost_usd, started_ts, ended_ts, \
+            "SELECT id, uid, session_id, prompt, state, unit, outcome, commit_sha, cost_usd, started_ts, ended_ts, \
              head_start, head_end, no_cost, read_only AS read_onyl FROM turns",
             [],
             Turn::from_row,
@@ -366,7 +384,7 @@ mod tests {
         // And a column of another type is refused, not read as a default.
         let said = db::typed_one(
             &conn,
-            "SELECT 'x' AS id, session_id, prompt, state, unit, outcome, commit_sha, cost_usd, started_ts, ended_ts, \
+            "SELECT 'x' AS id, uid, session_id, prompt, state, unit, outcome, commit_sha, cost_usd, started_ts, ended_ts, \
              head_start, head_end, no_cost, read_only FROM turns",
             [],
             Turn::from_row,

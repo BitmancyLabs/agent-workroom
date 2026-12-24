@@ -74,8 +74,8 @@ agents an example workflow adds. It is the word of the program `agent.kind` runs
 anything else is refused, as is taking that account out of the offer or removing it while it is the default. Empty, it
 is what each project runs, and a project with an `agent.kind` of its own runs that whatever `agent.default` says: a
 project's own setting wins over the one of every project. Where the default is not offered when the work is made (its
-program is not found any more, or the project's own `agent.kinds` leaves it out), the work is refused and says why; it
-is not run as the project's own login instead. A person with a paid sign-in and a model server of their own picks here which one runs
+program is not found any more, the project's own `agent.kinds` leaves it out, or only other organizations may use it), the work
+is refused and says why; it is not run as the project's own login instead. A person with a paid sign-in and a model server of their own picks here which one runs
 unless they choose, so a sign-in is never used for work nobody pointed at it. The New task form lists the default
 first; the Accounts page marks it ("New work runs as it"), makes another offered one it ("Use for new work"), and the
 Add dialog's "Use it for new work" does both in one write (`"default": true` with `"offer": true` on
@@ -267,6 +267,46 @@ model = "qwen3-coder"
 context_tokens = 131072
 ```
 
+**Found for you.** In Add account, "Model server on this machine", nobody has to know an address: "Look for one on this
+computer" asks the usual places on the computer Workroom runs on, and lists what answers with its program (where it says
+which it is), its address and its models. A pick fills in the address, the model, a name if you gave none, and the
+context size where the server says it; you can still change each. The name is made from the model's, shortened where it
+would be longer than an account's name may be (60 characters). Setup's step Your accounts uses the same form.
+
+| Program | Asked at (its maker's default) | Where the context size comes from |
+|---|---|---|
+| Ollama | `127.0.0.1:11434` | `GET /api/ps`, for a model it has loaded |
+| LM Studio | `127.0.0.1:1234` | `GET /api/v1/models`, for a model it has loaded |
+| llama.cpp's server | `127.0.0.1:9931`, and `:8080`, its default until October 2026 | `GET /props`, the room each request gets |
+| vLLM | `127.0.0.1:8000` | `max_model_len` in its list of models |
+
+- These five addresses are asked, all at once, only when you press the button: no other machine and no other port. Each
+  has a second for its list of models (`GET /v1/models`) and one more for what it says of them. A server elsewhere is
+  typed in, as before.
+- The size is the server's own word ("room for 131,072 tokens, says the server"), or the field stays empty and the form
+  says that the server doesn't say, or says it only once the model is loaded. The most a model could take, which Ollama
+  and LM Studio also tell, is not what the server gives, and is never filled in.
+- A server that asks for a password (401 or 403) is listed and said so. Workroom can't give it one yet. Any program may
+  answer that, so one that doesn't say what it is is called "a server", not a model server. One that is still loading
+  its model is listed too. A model whose name in Ollama ends in `cloud` runs on Ollama's servers and not on your
+  computer, and is marked so.
+- A model whose name an account can't hold (a file's path with a blank or a bracket) is not offered, nor is one that
+  LM Studio says only makes embeddings. A server that has nothing else says which of the two it is.
+- What a server answers is read up to 1 MB and shown as plain text, at most 500 models of each server.
+- When nothing answers, the form links to where Ollama and LM Studio are to be had. Workroom installs, downloads and
+  starts no model itself.
+
+**Try it**, in the same form, also for an account you edit: Workroom asks the model one short question with one tool in
+it, over the API the chosen program speaks (`/v1/messages` for Claude Code, `/v1/chat/completions` for the others), and
+says in plain words what came of it: the model used the tool and can do tasks; it only wrote, or the server takes no
+tools for it, so it can't; the server doesn't speak the program's API, doesn't know the model, or asks for a password.
+The tool does nothing, nothing is saved, and saving does not depend on it. It has two minutes, since a server may load
+the model first; an answer that has not come whole by then, or only begun, says that it is not known. The question ends,
+at the server too, when nobody waits for it any more: you try other values, or close the form. At most three go on at
+once. Ollama and LM Studio say the context size only once the model is loaded: in the form for a new account it is then
+filled into the field if that is empty; an account you edit keeps what it has, with the server's word below the field.
+An `https://` server can't be tried this way.
+
 - `base_url` is `http://HOST[:PORT]` or `https://HOST[:PORT]` and nothing more. A name and password in it, a path, a
   question mark and an IPv6 address are refused; the host is a plain name or an IPv4 address. A server behind a path
   (`/anthropic`) is not supported yet. `model` is needed with it. A `login_dir` beside it is refused: such an
@@ -294,8 +334,8 @@ context_tokens = 131072
   Workroom starts it with `CLAUDE_CODE_MAX_CONTEXT_TOKENS=131072`, and that version then reported 131,072 as its
   size (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` did not change what it reported). Give the size your server was started
   with (llama.cpp: `--ctx-size`, per slot when it serves several at once), not the most the model could take.
-  Workroom does not set it from the server, but where the server says the room each request gets (llama.cpp's
-  `GET /props`), Accounts warns when this number is larger. It is a whole number from
+  Workroom does not change an account's number by what the server says, but where the server says the room each
+  request gets (llama.cpp's `GET /props`), Accounts warns when this number is larger. It is a whole number from
   1024 to 10000000, and only a local-model account has one: beside `login_dir`, `api` or `key_header` it is
   refused, since a program on its maker's service knows its models' sizes. Without it nothing is set, as before.
 - MCP tools, Workroom's own [message tools](messages.md) included, are sent to your server whole with each request:
@@ -327,7 +367,13 @@ reading their conversations again, and none ran beside another.
 - Workroom asks such a server `GET /props?model=MODEL&autoload=false` (a plain-HTTP server of your own with no key;
   `autoload=false` so a llama.cpp router answers only of a model it has loaded, and never loads one to answer):
   `total_slots` is how many it answers at once, and `default_generation_settings.n_ctx` the room each gets. Another
-  kind of server says nothing, and nothing is said. An answer is kept ten minutes, no answer one minute.
+  kind of server says nothing, and nothing is said. The same answer says whether the
+  model reads pictures (`modalities.vision`), so it is asked once and kept for both: ten minutes when it says either,
+  one minute when there is no answer or it says neither. When you have Workroom ask the server afresh (Accounts' Check
+  again, the form's "Look for one on this computer" or "Try it"), that answer is used from then on, so after a restart
+  of your server with other settings no task waits for the ten minutes to pass. If it does not answer you then, what it
+  said before is dropped. Accounts also asks by itself now and then: a server that is only slow then keeps its last
+  answer, and one that refuses the connection loses it.
 - Accounts says it on the server's row ("Answers one agent at a time... Each gets room for 32,768 tokens"), and warns
   when the account's `context_tokens` is more than that room: a long conversation would be refused by the server
   instead of shortened by the program first.
@@ -390,14 +436,20 @@ not in the project's CI), the command that writes its made files again, a check 
   memory, at most 8 GB (what one check may take in its sandbox). A command takes its memory only after it has started,
   so for 15 seconds each one that has just started counts as still needing as much: two never start on the same free
   memory.
-- **A setup that is known to be small** needs less. It is the same command each time, so Workroom looks at the most
-  memory it holds. When its last runs (up to five) all went well with little, the next needs half as much again as the
-  most of them, at least 1 GB, beside what is to stay free (`machine.pause_below`), and it goes past bigger commands
-  that wait for memory. A first run, a changed command, one that grew past what it was let in with and one that may
-  need more than 2 GB wait as any other. Workroom forgets these numbers when it restarts. When you set
-  `machine.command_memory` yourself, your number holds for every command.
-- **Number**, `machine.commands`: how many go at once. Off until you set it: a number cannot tell a small command from
-  a big one.
+- **Number**, `machine.commands`: how many big commands go at once. Off until you set it: a number cannot tell what a
+  command takes.
+- **A setup that is known to be small** needs less. It is the same command each time, so Workroom looks at how long it
+  takes and the most memory it holds. When its last runs (up to five) all went well with little, the next needs half as
+  much again as the most of them, at least 1 GB, beside what is to stay free (`machine.pause_below`). It takes none of
+  the places of `machine.commands` and goes past bigger commands that wait; as many small ones go at once as big ones.
+  A first run, a changed command, one that grew past what it was let in with, and one that may need more than 2 GB or
+  2 minutes wait as any other. Workroom forgets these numbers when it restarts. When you set `machine.command_memory`
+  yourself, your number holds for every command.
+- **The program that reads your files for a check [in your own words](quick-check.md#one-made-from-your-own-sentences)**
+  is Workroom's own and was measured, so it is small from its first run on: it needs 512 MB beside what is to stay free,
+  and does not wait until a big command that has just started has taken its memory. It is held to those 512 MB: when it
+  takes more, it is ended and made once more as a big command, and so is each run after it until one needed no more
+  than that.
 
 Behind all of them stands the [build made ready for new tasks](ready-build.md): whatever joins the line goes before it,
 until it has waited for five minutes.
@@ -586,11 +638,13 @@ Accounts are listed and changed over the API, and each change is in the record, 
 | Request | What it does |
 |---|---|
 | `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url`, `model` and `context_tokens` (a number, or null when not set) of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `args` and `egress` of a named ACP profile (its sign-in file is `sign_in_file`), `usage` (below), whether it is a kind's default, and whether a task can choose it now. Beside them, `kinds`: what Workroom knows of each kind, as `GET /api/agent-programs` gives it too: `ways` (`signin`, `key`, `server`), `movable_login` with `login_dir_variable` and the usual `login_dir`, `needs_model_server`, and `program`, its usual name (null for `acp`) |
-| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens", "args", "egress", "login_file"}`, `context_tokens` a number. A `key` sent here is not taken. An id that a removed account left in use (an item not merged or discarded, or a named agent, names it) is refused, whatever the kind: a new account under it could resume the old program's conversations |
+| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens", "args", "egress", "login_file"}`, `context_tokens` a number. A `key` sent here is not taken. With no `id`, one is made from the label, with a number at its end when that is taken; an `id` you give that is taken is refused. An id that a removed account left in use (an item not merged or discarded, or a named agent, names it) is refused, whatever the kind: a new account under it could resume the old program's conversations |
 | `POST /api/accounts/ID` | Change one; a key left out stays as it is. A change of its `kind` (or an `acp` account's `program`) while an item not merged or discarded runs as it or has a conversation of it, or a named agent names it, is answered 409 with what uses it and `api.switch` (`users`, `from`, `to`): the new program cannot pick up the old one's conversations. Sent again with `"fresh": true` it is made, unless one of those items is working: each item forgets its conversations of the account and its next turn starts a new one (`session.started_afresh` in the record, and a note on the item). The page offers that as Switch anyway, or a new account for the other program beside this one |
 | `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed. Refused while the environment's `WORKROOM_AGENT_KINDS` names it, which Workroom does not change |
 | `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key |
 | `POST /api/accounts/ID/key/remove` | Take the key away |
+| `POST /api/model-servers/find` | Look for [model servers](#local-models) on this machine: `servers`, each with `base_url`, `program` (null when it does not say), `password` and `loading` (true or false), `models` (`name`, `context`, a number or null, `said_once_loaded`, true when it says the size only once the model is loaded, and `cloud`), `total`, how many there are to pick from (`models` holds at most 500), and how many are left out: `unnameable` (a name no account can hold) and `embeddings`. Nothing is saved |
+| `POST /api/model-servers/try` | Ask a model one short question with a tool: `{"kind", "base_url", "model"}`. The answer has `works` (true, false, or null when it is not known), `result` (one word), `said` (the words for a person) and `context` (the size the server says now, or null). It can take two minutes, and ends when the connection it was asked on is closed. With three under way another is refused (429). Nothing is saved |
 
 `POST /api/accounts` takes `"offer": true` as well: the account is then named in `agent.kinds` in the same write, as
 the Accounts page's Add does unless "Offer it for new tasks" is switched off, the way most tools list a login once it
@@ -625,7 +679,8 @@ A program is asked how much of its plan is used at most every five minutes, and 
 it cannot be asked, its last numbers stay for up to a day, without those of a window that has started again since:
 `as_of` says when they are from (Unix seconds) and `plan_why` why there are none newer. After each failure in a row the
 next ask waits twice as long, up to an hour. `asking` is true while it is being asked again. "Check again" on the page
-(`?fresh=1`) asks at once.
+(`?fresh=1`) asks at once, and so does the page by itself when a program's sign-in, update or install there has ended:
+of the programs only (`?fresh=programs`), not of your model servers.
 
 Workroom reads no sign-in file or token for this, and Workroom does nothing with it by itself: a task stays on its account
 when a quota is used up.
@@ -785,6 +840,7 @@ orgs/
     agents/              its named agents, one file each, in the format below
     workflows/           its workflows
     goals/               its goals
+    workspaces/          its workspaces, one folder each
 ```
 
 The settings folder itself is the organization `default`. A setup from before there were organizations is that
@@ -862,8 +918,34 @@ command line, with the reason; name another workflow first, or none.
 
 A task is made in its project's organization and can be started as one of that organization's named agents, not as
 another's. A quick chat has no project of yours, so it is in the built-in organization, unless the request that
-starts it names one (`"org": "newsroom"`). A task keeps the organization it was made in: putting its project in
+starts it names one (`"org": "newsroom"`). It may run as every account its organization may use, one that is for that
+organization alone among them, and a project's coordinator, which talks in a quick chat, as those of the project's
+organization. A task keeps the organization it was made in: putting its project in
 another one later changes the next task, not this one.
+
+A project that goes to another organization leaves behind what you allowed for good in the one it was in. Its "always
+allow" answers and those of its tasks are taken out, so each is asked again; a folder shared between it and a project of
+another organization is shared no more, from a task's next turn; and its tasks no longer reach the others of their goal,
+nor these them. The record says what was taken back. A request between two tasks that are in different organizations when it ends is
+closed without its answer. A folder that the project's own settings show its agents (`agent.extra_ro`) stays: the page
+and the record name it when it holds a project of another organization. It happens whoever moves it, on the page, with `workroom config` or
+in a text editor, when Workroom next reads the settings file. A move made while Workroom is not running is not noticed:
+take the answers back on the project's page then.
+
+**A workspace is a part of an organization**, such as its marketing or its research, and holds some of its projects. It is a
+folder in the organization's `workspaces/` (for the built-in one, `workspaces/` beside the settings file) with one file,
+`workspace.md`: a header with `schema_version: 1`, `name` and, if you like, `about`. Its projects name it beside their organization:
+
+```
+[projects."/srv/work/letter"]
+org = "newsroom"
+workspace = "weekly"
+```
+
+So far Workroom only reads this: `GET /api/orgs` and `workroom config orgs` list the workspaces, and nothing on the page shows
+them yet. A workspace changes nothing its agents are told or may do, so a file with any other key, or with text after the header,
+is said and not used. It keeps nothing apart either: that is what an organization is for. A project that moves to another
+organization leaves its workspace.
 
 **The notes reach the author.** The author agent of each task made in an organization is told that organization's
 standing notes: with Workroom's own note, before its named agent's instructions and the project's `CLAUDE.md` and
@@ -901,8 +983,8 @@ Over the API, each change in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
-| `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
+| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), its `workspaces` (`id`, `name`, `about` and `projects`, or `ok: false` with the `problem`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
+| `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits", "accounts"}`. Without an id it is named after its name. `accounts` lists the ids of the accounts it may use: every other account that all organizations may use is then for the ones there are now (its `orgs`), and a picked one that only some may use is for this one too. Without `accounts` it may use every account that names no organization. The computer's own logins are everyone's. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about`, `notes` or `limits`; a key left out stays. In `limits` a key with an empty word (or `null`) takes that limit out, and one not named stays; a key that is not a limit, or a word its setting does not know, is refused (400). For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/initiative` | Setup's question, how much its agents decide on their own: `{"choice": "finish" | "ask" | ""}` writes that answer as the first paragraph of its notes ("How much agents decide on their own: ..."), replacing the one there, or takes it out; the record has it as a change of the notes. `GET /api/orgs` gives each organization's `initiative`: the choice, `own` for a paragraph the person reworded, or empty. Workroom has no answer of its own |
 | `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
@@ -925,17 +1007,50 @@ Settings, General, "Organizations" (or "Organizations" in the search). From then
 side column names the one that is open, and goes again when the second is removed. An organization whose file cannot be
 used counts too, so you can reach it and put it right.
 
-Switching switches the whole page. The side column, the Overview, Tasks, the board, the project menu of New task,
-Goals, Agents, Workflows, Schedules and webhooks show the open organization's projects and tasks and no other's; one
-without a project says so, and a project you add is put in the open one (`"org": "ID"` in `POST /api/projects`, refused
-with nothing made where that organization cannot be used). Quick chats and team chats belong to no project and are
-listed whichever is open. Some places show every organization's things on purpose, so that nothing that waits is
-hidden, and name the organization of what is not the open one's: Needs you and its count, the bell, the search, and the
-places about this whole computer (Organizations, the Record, Usage, Accounts, Settings). The switcher shows how many
-things wait on you in the others; the Overview and Tasks say how many open tasks the others have, with a switch to each.
+Switching switches the whole page: every list, count, menu and search shows what the open organization holds and nothing
+of another. That is its projects and their tasks, the quick chats begun in it, its team chats, goals, agents, workflows,
+schedules and webhooks, and what waits on you in it: Needs you and its count, the notifications, the search. One without
+a project says so, and a project you add is put in the open one (`"org": "ID"` in `POST /api/projects`, refused with
+nothing made where that organization cannot be used).
 
-Opening a task or a project of another organization, from Needs you, the search, a notice or a link, opens that
-organization too. Only going there does: a turn that ends elsewhere never moves the page.
+What the others hold is a number with no name to it: how many things wait on you there (on the switcher, the Overview and
+Needs you), how many open tasks they have, how many notifications are unread. Only the menu that switches, the
+Organizations page and the choice of which organizations may use an account name an organization that is not open. A
+browser's own notification about something elsewhere says only that it waits in another organization.
+
+The pages about this whole computer (Accounts, Usage and budgets, Tools, Schedules and webhooks, the Record, the projects
+under Settings) start with the open organization's part and what belongs to none, say how much more there is, and show
+all of it when you press "Show all", until you switch. "Before you start" is about the whole computer and is never cut:
+it names every program, tool and account that is set up, whichever organization uses it.
+
+Opening the address of a task, a project or a team chat of another organization, from a notification or a bookmark, opens
+that organization first. Only going there does: a turn that ends elsewhere never moves the page.
+
+The server keeps to it for single things: the page names the open organization with every request, and a task, a project,
+a team chat, an answer to an ask or any other one thing of another organization is refused as if it did not exist
+([architecture.md](architecture.md#the-http-apis-answers)). Lists and the live updates hold the open organization's things
+and this computer's; of the others the page is sent no title, no name and no word, only how many there are and which of
+their tasks wait. "Show all" asks for everything. What the page does not have it cannot show by mistake.
+
+This is for one person with several organizations. It does not keep people apart: whoever is signed in to the page is
+this computer's one person, and may open every organization. An agent without a sandbox, or any program of yours, can ask
+for everything too.
+
+A request of your own gives one organization's part when it says `?org=ID` (or the header `workroom-org: ID`): the
+projects and tasks (`GET /api/state`, `GET /api/tasks`), team chats, goals, schedules, webhooks, accounts, tools,
+notifications (and their `read` and `clear`, whose `all` is then that organization's alone), the record, budgets, usage
+and `GET /api/events`. `elsewhere` beside a list is the number left out, and on a row it says that the thing is another
+organization's and that its words are left out. In the [track record](#track-record) work stays with the organization it
+was done in; a task that has moved away since has its number alone there. `GET /api/find`, the search of what was said, looks only at that
+organization's conversations then. `?org=*`, or no `org` at all, gives every organization's. One that is not there any
+more gives the built-in one's part.
+
+Three answers about this whole computer still hold a word for something only another organization may use: the setting
+`agent.kinds` and the checks of the computer (`workroom doctor`, in the first steps on the page) list every account's id,
+and "Before you start" names everything that is set up.
+
+Some things are refused across two organizations, whoever asks: a link between their tasks (409), a named agent, goal or
+workflow of the other, a quick chat that runs as an account only the other may use, and an agent's message.
 
 The Organizations view ("Manage organizations" in the switcher) makes, changes, opens and removes organizations and
 puts each project in one; the Agents view shows the named agents of the one that is open. The New task form offers the
@@ -1061,9 +1176,19 @@ agents = "every"
 | `command` | A tool that is a program: an absolute path on this machine, or the bare name of a program on the agent's PATH (in a tool folder of `agent.tools`, or in `/usr/bin`, `/bin`). The sandbox puts an empty folder of its own over `/usr/local/bin`, so a program there is named by its path, and is then shown by its one file |
 | `args` | The words after the program, a list of strings |
 | `env` | Variables the program is started with, a table of plain values. A name that looks like a credential (`API_KEY`, `GITHUB_TOKEN`), or one Workroom sets itself (`WORKROOM_...`), is refused |
-| `url` | A remote tool: `https://HOST[:PORT][/PATH]` and nothing more. Plain `http://`, a name and password, and a question mark are refused |
+| `url` | A remote tool, which Workroom calls for the agent: `https://HOST[:PORT][/PATH]` and nothing more. Plain `http://`, a name and password, and a question mark are refused |
+| `key_header` | Of a remote tool that wants a key: the header the key goes in, usually `authorization`. The key itself is never here ([below](#a-key-for-a-service)) |
+| `orgs` | With `key_header`: the ids of the organizations whose agents may use the tool, a list. Left out or empty: nobody |
 
-A table has `command` or `url`, not both.
+A table has `command` or `url`, not both; `key_header` and `orgs` go with `url` only.
+
+**A short list to pick from.** The Tools page ends with a few services people use, each with what agents can do there and
+whether it needs a key or a sign-in. Pressing one opens the form of a new tool with its name and address filled in, and a link to the
+service's own help page. The list is a file of the page (`web-app/src/pages/known-services.json`): an entry goes in only
+when the service's own pages name the address, with the day that was read. Nothing on it is added or recommended by
+Workroom, and showing it sends nothing. `scripts/known_services.py` asks each address whether it still answers; no test
+runs it, because it goes out to the services themselves. A service is not on the list when its own
+pages say that it lets in only the programs it knows, or that an app has to be made there first.
 
 **Who may use it** is one of two things. With `agents = "every"`, every task gets the tool, whatever project it is in and
 whichever program runs it, with a named agent or without, and so does every quick chat. A turn of a workflow's step
@@ -1085,10 +1210,11 @@ since; which tools are for every agent, and what each id is, comes from the sett
 turn that runs keeps the tools it started with. A task whose own tool has gone from the settings, or with a tool whose
 program is not there, does not start: it is not run with fewer tools than its agent is given.
 
-**No keys.** A tool's table has no place for a key, a token, a password or a header, and a value that looks like one
-(in `args`, `env` or the address) is refused, so none is written in the settings file or the record. That check goes
-by shape and catches the plain cases. A server that needs a token is not supported yet: it comes with the key store
-planned for accounts ([above](#local-models)), where the proxy's side adds the key and the sandbox never holds it.
+**No key in the settings.** A tool's table has no place for a key, a token or a password itself, and a value that looks
+like one (in `args`, `env`, the address or the header's name) is refused, so none is written in the settings file or the
+record. That check goes by shape and catches the plain cases. The key of a service is given on its own
+([below](#a-key-for-a-service)). A program that needs one, and a service you sign in to on its own page, are not
+supported yet.
 
 **A program runs inside the agent's sandbox.** The agent program starts it, so it is fenced as the agent is: it sees
 the work copy, `/usr`, the tool folders, and its own file, which is shown read-only at
@@ -1101,28 +1227,105 @@ Workroom's data folder, any account's login folder) is refused. So is one the sa
 program is: a bare name whose file on PATH is a link to a place the sandbox does not show (a link in `/usr/local/bin`
 into a home folder), and a script whose runner (`#!/usr/bin/env node`) is in neither `/usr` nor a tool folder.
 
-**A remote tool adds one place to the network of the tasks that have it.** Its host and port join the network list of a
-task that is given the tool, and of no other task: not of the same project's other agents, when the tool is only for
-one of them. For an ACP agent the place is opened only once the program has said that it takes remote tools (below), before
-its first prompt; one that does not take them is not given the tool, and its sandbox does not reach the place. Only
-the place the sandbox was made with is opened: a tool whose `url` changed while the turn started ends that turn, and
-the next turn's sandbox is made for the new place. Only the agent program itself reaches that place: its commands and
-its tools that are programs do not, unless you open the place to them (`agent.commands_egress`), and Claude Code's
-commands not even then. Workroom sends the server nothing itself and adds no header.
+**A remote tool is reached by Workroom, not by the agent.** The agent program is given an address of Workroom's own for
+it, inside the sandbox, and Workroom calls the service from outside: so every kind of agent has the tool, Pi and Model
+only too, and the service's place is on no task's network list. The service hears the name of the tool and the words of
+the call, and nothing of you, the project or this machine. Only what the agent's task was given is there: another task's
+service is not. One whose `url` changed in the settings while a turn runs is not called until the next turn.
+
+Workroom speaks the protocol's version of 2026-07-28 and, to a service that does not know it, those from 2025-03-26 on.
+It does not follow a redirect (the row says where it leads), gives a service a key only when you gave it one, no sign-in
+yet, and answers nothing a service asks back. The address may be on your own network, as you typed it; a name that leads to this machine
+is refused.
+
+### A key for a service
+
+Many services want a key. Give it in the form of a new tool, or from the tool's row (**Give it a key**), or in a terminal,
+where it is asked for and not shown: `workroom config mcp ID key`. With `status` after it the command says whether there
+is one, and with `remove` it takes it away.
+
+- **Where it is kept.** In one file, `keys/tools/ID.json` in Workroom's data folder, which is outside every sandbox and
+  readable by your user only, as an account's key is ([API keys](#api-keys)). The settings, the record, the database, a
+  backup and the page never hold it; the page and the record show its last four characters when it has 20 or more.
+- **Where it goes.** To the tool's address and nowhere else, in one header: `Authorization: Bearer KEY`, or a header
+  you name because the service's help pages do (`X-API-Key`), and then the key alone. A header that would change the
+  request itself, such as `Host`, `Cookie` or `Content-Length`, is refused. Workroom adds the key outside the sandbox, so
+  the agent has the tool and never the key. At another address, or with another header, the key is not used: put the tool
+  at another address and its key is deleted.
+- **Whose agents get it.** Those of the organizations you name, and at first only those of the one that is open. This
+  comes on top of who may use the tool: "every agent" then means every one of these organizations. A task or quick chat
+  of another organization does not get the tool, its named agent that lists it does not start, and the other
+  organization's page does not show it. A project moved to another organization goes by the new one. When an organization
+  is removed, the key no longer works for it, also when one is made again under its name; a key that was for that one
+  alone works for nobody until you name another.
+- **It asks again.** The first key, another header, or another organization changes what agents can do, so "Before you
+  start" asks again, and what you allowed for the service's tools goes back to *Ask me*. Another key in place of the
+  one there asks nothing.
+- **When it is missing or refused.** With the key taken away the tool stays, says that it needs a key, and nothing is
+  sent to the service. A service that does not take the key says so in the tool's row.
+- **What comes back.** Should a service repeat the key in an answer, Workroom puts `[the key]` in its place before the
+  agent sees it. One that sends it back changed (cut in two, turned around) is not caught.
+
+What an agent does with such a tool, the service takes as done by you, with all the key allows. Give it a key that can do
+no more than you need, if the service lets you make one. A key removed here still works elsewhere: revoke it where it was
+made.
+
+### Signing in to a service
+
+Some services give no key and want you to sign in on their own page. The row of such a tool says that it **wants a
+sign-in** and has a button for it; so has every other service's menu (**Sign in**). It is OAuth 2.1, as the tools' protocol
+has it. It was tried against made-up services only.
+
+- **It takes two presses.** The first finds out where you sign in and changes nothing: the form shows you the site and the
+  rights that are asked for. The second opens that site in your browser, where you say yes. Workroom never sees your
+  password.
+- **Coming back.** Your browser is sent to a small door of Workroom's own on this computer (`http://127.0.0.1:PORT/back`),
+  open for ten minutes and for this one sign-in. When your browser is on another device that page does not open: copy its
+  address and paste it into the form, which stays open for that. It is checked the same way.
+- **Where it is kept and where it goes.** As a key is: in one file, `keys/signins/ID.json` in Workroom's data folder,
+  outside every sandbox, readable by your user only, and in no backup, record or page. It is sent to the tool's address
+  alone, and to the site it came from when it is renewed or ended. An agent never has it.
+- **Whose agents get it.** Those of the organizations you name, at first the one that is open, as with a key. A tool has
+  a key or a sign-in: one takes the other's place. The first sign-in, one at another site, or another organization puts
+  what you allowed for the tool back to *Ask me*, and "Before you start" asks again when who may use it changed.
+- **It is renewed by itself**, shortly before it ends. When the site says that it is over, the row says so, nothing is
+  sent to the service, and you sign in again. A site that cannot be reached ends nothing.
+- **When a service wants more rights** than you gave, the call fails and the row says so. Nothing is asked for by itself;
+  signing in again asks for them.
+- **Signing out** (in the row's menu) deletes the sign-in from this computer first and then tells the site. Where the site has no way to be
+  told, take Workroom out of its list of connected apps. In a terminal: `workroom config mcp ID key remove`.
+
+Some services let in only the programs they know. Workroom then says so, and a key is the way, if the service has one.
+
+### What agents may do with a service
+
+**You choose for each tool of a service.** Its row on the Tools page lists what it offers, in its own words, with three
+choices for each: *Ask me* (as it starts), *Allow*, and *Off* (agents are not told of it, and a call is refused).
+*Allow* counts where your rules would ask; a rule that denies stays. *Ask me* and *Off* also take back an "Always allow"
+for that tool. Workroom asks a service what it offers when you add it, when you press **Look again**, when an agent
+starts with it, and before a call.
+
+**A tool that changes asks again.** What a service says of a tool is all that you and the agent go by, and it can say
+something else tomorrow. When the description, the words it takes or anything else it says of a tool is not what it was,
+*Allow* and every "Always allow" for it are gone before anything is sent, and the next request shows the old words beside
+the new. A call the agent wrote for the tool as it was, or that you allowed before it changed, is not sent. A service
+that does something else behind the same words cannot be told from one that does not.
+
+**A call that takes long** comes back to the agent with a number after some 15 seconds, and the agent gets its result
+with Workroom's `wait_for`. A call is given up after 10 minutes, or when the turn ends; a turn has at most eight open.
 
 **No other server gets in.** Claude Code is started with `--mcp-config` naming a list Workroom wrote
 (`/opt/workroom/mcp/servers.json`, read-only in the sandbox) and `--strict-mcp-config`, so it loads those servers
 and none it would find itself: not a `.mcp.json` in the repository, not its own `.claude.json`, not a plugin's. With
 no tools it gets `--strict-mcp-config` alone, and so no server. There is no setting that lets a repository's own
 `.mcp.json` in: a server a project needs is added to the settings by the person, and named by an agent. An ACP agent
-gets the servers as `mcpServers` of `session/new` and `session/load`: a program always, a remote one only when the
-agent said at `initialize` that it takes them (`mcpCapabilities.http`); otherwise the task says that the tool is not
-offered to that program (once in a task, when the tool is one for every agent). Pi and Model only get the tools that are
-programs, not the remote ones; the page says so beside a remote tool when either is offered here.
+gets the servers as `mcpServers` of `session/new` and `session/load`. One that said at `initialize` that it takes servers
+over HTTP (`mcpCapabilities.http`) gets Workroom's address for a remote tool; any other, and Pi and Model only, gets
+`workroom-tools` for it, a program in the sandbox that passes each request on to Workroom.
 
 **Every call asks first.** A call of an MCP tool comes to the same rules as any other tool. Claude Code names it
 `mcp__ID__TOOL`, which is one of the "other tools" (`rules.other_tools`, `ask` by default): you are asked, with the
-tool's name and its input; "Always allow" holds for that tool of that server, in the task or in every task of the
+tool's name and its input (for a remote one also where it goes and what the service says of the tool); "Always allow" holds for that tool of that server, in the task or in every task of the
 project, and can be taken back in the project's settings; `deny` refuses them all. Changing or removing a tool takes
 out every "always allow" for its tools (`mcp__ID__...`), of every task and project, and the record's
 `settings.mcp.change` or `.remove` says how many (`grants_dropped`): they were given for what the tool was. A change
@@ -1134,7 +1337,9 @@ it. An ACP agent's request comes by
 the kind the agent gives it, usually `other`, so a change of a tool also takes out the ACP agents' "always allow"
 answers (`acp:...`) of every task that has the tool, and of those tasks' projects; for a tool that is or was every
 agent's, those of every task and project, and giving a tool to every agent takes them out too. A new name alone takes
-out nothing. A tool taken back, from every agent or from one of them, on the Tools page or on the agent's own, takes its
+out nothing. A remote tool's call is asked about by Workroom itself, where it arrives, under the name
+`mcp__ID__TOOL` for every kind of agent, and also when a program or a command in the sandbox makes it. An ACP agent that
+asks about such a call by itself, as its kind, is asked about twice. A tool taken back, from every agent or from one of them, on the Tools page or on the agent's own, takes its
 answers with it in the same way, so that an agent given it again asks first; one taken out of an agent's file in a text
 editor does not. Under the wall, Claude Code's hook is asked before an MCP tool's call
 as before any other, and a request that names the sign-in is refused by rule.
@@ -1146,17 +1351,27 @@ away, or back from an agent, asks nothing. What you accepted before Workroom nam
 named agents, and never for every agent.
 
 Over the API, each change in the record, by the person (`settings.mcp.add`, `settings.mcp.change`,
-`settings.mcp.users`, `settings.mcp.remove`; a named agent's file changed with it has an entry of its own):
+`settings.mcp.users`, `settings.mcp.remove`, `tool.key.set`, `tool.key.remove`, `tool.sign_in.set`,
+`tool.sign_in.remove`; a named agent's file changed with it has an entry of its own):
 
 | Request | What it does |
 |---|---|
-| `GET /api/mcp` | Every tool: `id`, its `name` or null, `kind` (`stdio` or `http`), its `command`, `args` and `env` or its `url` and `place`, `in_sandbox` (where the sandbox shows a program), `ok` and `problem` (a program that is not found), whether it is for `every` agent, and the named `agents` whose files list it. `programs_only` names the agent programs offered here that take no remote tool. `problems` lists each agent file that names a tool this machine does not have |
+| `GET /api/mcp` | Every tool: `id`, its `name` or null, `kind` (`stdio` or `http`), its `command`, `args` and `env` or its `url` and `place`, for a remote one what it `offers` (below), `in_sandbox` (where the sandbox shows a program), `ok` and `problem` (a program that is not found), whether it is for `every` agent, and the named `agents` whose files list it. `problems` lists each agent file that names a tool this machine does not have |
 | `POST /api/mcp` | Add one: `{"name", "command", "args", "env"}` or `{"name", "url"}`. With no `id`, one is made from the name. `users` says who may use it, as below; without it, nobody yet |
 | `POST /api/mcp/ID` | Change one; a key left out stays as it is, and who may use it is not changed here |
 | `POST /api/mcp/ID/users` | Who may use it: `{"every": true}`, or `{"agents": [{"org", "id"}]}`, exactly these named agents (an empty list: nobody). Their files are written as the Agents page writes them. With `every`, the files stay as they are, so the same agents are picked when you take it back from the rest |
+| `POST /api/mcp/ID/key` | Give a remote one a key: `{"key", "header", "orgs"}`. Without `header` it goes where it went, else in `authorization`; without `orgs`, it is for the organizations it was for, else the one that is open. Without `key`, the one that is kept stays |
+| `POST /api/mcp/ID/key/remove` | Take the key away; the header and the organizations stay |
+| `POST /api/mcp/ID/connect` | Begin to sign in to the service of a remote one: `{"orgs"}`, as for a key. The answer has the `site` where you sign in, the `address` to open in a browser, the `rights` asked for, `orgs`, `back` (where the browser is sent) and `until`. Nothing is changed yet |
+| `GET /api/mcp/ID/connect` | How far that is: `stage` (`none`, `waiting`, `changing`, `done`, `late`, `left`, or `failed` with `why` and `details`), `site`, `until`, `back` (which one it is: another may have been begun since) |
+| `POST /api/mcp/ID/connect/back` | The address the browser was sent back to, when it did not open: `{"address"}` |
+| `POST /api/mcp/ID/connect/stop` | Let it be: what comes back is not taken any more. With `{"back"}` only that one, not another begun since |
+| `POST /api/mcp/ID/disconnect` | Sign out: delete what is kept and tell the site. `said` says what was done |
+| `POST /api/mcp/ID/look` | Ask a remote one now what it offers: `tools`, each with its `name`, `description`, `takes`, `reads_only` (what the service claims), `choice`, `print` (a fingerprint of all that is said of it), `gone`, and `was` when it said something else at your last say; and `look`, when it was asked and what was wrong |
+| `POST /api/mcp/ID/choice` | Choose for one of its tools: `{"tool", "choice": "ask" \| "allow" \| "off", "print"}`. `allow` is refused when `print` is not what the service says now |
 | `POST /api/mcp/ID/remove` | Take one out of the file. Refused while a named agent names it |
 
-`workroom config` reads and checks these tables with the rest of the file, and has no command that writes them.
+`workroom config` reads and checks these tables with the rest of the file, and has no command that writes them, but for the key.
 
 **What this does not hold.**
 
@@ -1164,8 +1379,10 @@ Over the API, each change in the record, by the person (`settings.mcp.add`, `set
   can, the sign-in file included while it is shown, and it does what the agent asks of it: a server that reads any
   file it is asked for reads that one too. The wall's hook and the rule on requests that name the sign-in catch the
   plain cases. Add only a program you would run yourself.
-- A remote tool is sent whatever the agent passes to it, as any place on the network list is. Workroom does not
-  look at what is sent, and does not check who answers at the address.
+- A remote tool is sent whatever the agent passes to it: an agent that read the project can put it in a call. The card
+  shows it all; with *Allow* nobody reads it first. Workroom checks the service's certificate, not who runs it, and a
+  service's claim that a tool only reads is shown as a claim.
+- What a service answers goes to the agent marked as text from the web, not instructions; a model may still follow it.
 - An ACP agent reads MCP lists of its own: Antigravity CLI `.agents/mcp_config.json` in the working folder, Copilot
   CLI `.mcp.json` and `.github/mcp.json` there (when it trusts the folder) and a GitHub server built into it. ACP has
   no word for "these and no other", so a repository can bring such a server to those programs. One that is a program
@@ -1173,9 +1390,9 @@ Over the API, each change in the record, by the person (`settings.mcp.add`, `set
   itself: a turn of Copilot's is refused when its lists name a place that is the agent program's alone
   ([Who gets to the network](#who-gets-to-the-network)); Antigravity's list is not looked at. The lists in the agent's own home folder are removed
   before each turn (the table under [What each needs](#what-each-needs)).
-- What the tools of a server are is the server's to say, and can change between turns.
+- What the tools of a server that is a program are is its own to say, and can change between turns.
 
-Checked so far: with the stand-in programs and a stand-in server, in the real sandbox (`make test-flow`). Claude Code
+Checked so far: with the stand-in programs, a stand-in server and stand-in services, in the real sandbox (`make test-flow`). Claude Code
 2.1.347, without a sign-in, started with a list in this format and `--strict-mcp-config`, connected to the stand-in
 server and offered its tools as `mcp__echo__...`; no real model has called one through Workroom yet. That version
 did not load a `.mcp.json` from a folder nobody had trusted even without the flag; its documentation says `claude -p`
@@ -1187,7 +1404,7 @@ for each ability ("Search the web", "Ask you a question"), not for each call, wi
 is one. A row opens to the calls it is made of. The rows are the server's (`GET /api/abilities`, which only reads:
 `engine/abilities.rs`), and a test holds them to the tools agents are handed (`engine/mcp_server.rs`): one with no row
 fails it, and so does a row with a tool that is gone. A project, an organization or an agent can be set apart from what
-is said there. **Added by you** lists every tool of the settings with who may use it and what is wrong, and adds,
+is said there. **Added by you** lists every tool of the settings with who may use it, what a remote one offers and what is wrong, and adds,
 changes, gives and removes tools through the requests above; when "Before you start" asks again after that, it says so.
 The Agents view gives a named agent its tools (a switch for each tool of this machine), written to its file's `tools`; a
 tool for every agent is on there and is changed on the Tools page.
@@ -1415,8 +1632,8 @@ extension is asked of you as before.
 
 **Its tools.** The adapter drops the MCP servers it is given, so Workroom hands them over itself: the launcher is
 started with one more extension (`-e /opt/workroom/pi/workroom-tools.mjs`, read-only in the sandbox), which starts
-Workroom's own server and each [tool](#tools-mcp-servers) of the named agent that is a program, and gives Pi their
-tools as `mcp__SERVER__TOOL`. A call of a tool you added asks you first, by your rules, as any agent's does. A server
+Workroom's own server and each [tool](#tools-mcp-servers) the task is given, a remote one through Workroom, and gives Pi
+their tools as `mcp__SERVER__TOOL`. A call of a tool you added asks you first, by your rules, as any agent's does. A server
 that does not start is said in the task, and the rest of the tools are given all the same.
 
 **What the adapter says itself.** pi-acp sends its own notes ("Context nearing limit, running automatic
@@ -1424,7 +1641,9 @@ compaction...", "Retrying (attempt 1/3, waiting 2s)...") as parts of the model's
 The same extension says where each message of the model's begins and ends, so Workroom knows what lies between two
 messages: it is shown as a line of its own, `Pi wrote, not the model: ...`, and is no part of the agent's last message,
 its outcome at a workflow step or what the next step's agent is shown. What an extension tells you is shown the same
-way. This needs pi-acp 0.0.32 or newer (`npm install -g pi-acp`); with an older one the notes stay in the answer.
+way. It also passes on what the model server says each answer used, which the adapter leaves out, so a turn's
+[tokens are counted](budgets.md#the-meter) as any agent's are, those of shortening the conversation
+too. This needs pi-acp 0.0.32 or newer (`npm install -g pi-acp`); with an older one the notes stay in the answer.
 
 ## Model only
 
@@ -1543,7 +1762,9 @@ A kept program is ended, and the next turn starts one afresh, when:
 - the turn that kept it failed after all (its work could not be brought out or committed), or the agent wrote a
   settings file for itself that Workroom removed;
 - it was not used for `agent.warm_minutes`, more than four programs are kept (the one kept longest goes), or
-  Workroom stops.
+  Workroom stops;
+- a process of it was ended meanwhile, by you or by a system short of memory: the page says so. This is looked at before
+  your message is sent, so a message an agent has read is never sent a second time.
 
 A turn that fails, is stopped, ends on a usage limit or leaves a request waiting never keeps its program.
 

@@ -13,14 +13,15 @@
 //! machine just before their sandbox starts, and give it back when they end. While another has one, the next starts only when the person's limits have room for it (`machine.commands`,
 //! `machine.command_memory`); the rest wait, oldest first, and start by themselves. One alone always goes, so none
 //! waits for ever for memory that other programs hold (make's `--load-average` lets one job go in the same way).
-//! A command that is known to be small (`command_memory.rs`) needs only its own little, goes past bigger ones that wait
-//! for memory, and does not count as another beside which a big one has to find room.
+//! A command that is known to be small (`command_memory.rs`) needs only its own little, takes none of the big ones'
+//! places and goes past those that wait, and does not count as another beside which a big one has to find room. Of
+//! small ones as many go at once as of big ones.
 //! The commands wait, not the agents: turns have a line of their own (`turn_line.rs`), kept in the database, as a turn
 //! that waits has no thread yet and outlives a restart. A command that waits is a thread that waits here.
 //!
 //! All of it is kept in memory: a restart of Workroom ends the runs, and with them the line.
 
-use super::command_memory::{Needs, Whose};
+use super::command_memory::{Ceiling, Needs, Run as Took, Whose};
 use super::*;
 use std::collections::VecDeque;
 use std::sync::Condvar;
@@ -50,6 +51,10 @@ pub(super) fn settle() -> Duration {
     crate::test_hooks::number(test_hook!("WORKROOM_TEST_SETTLE_MS"))
         .map_or(SETTLE, Duration::from_millis)
 }
+
+/// A command that needs less memory than this, a program of Workroom's own that was measured, starts also while a big
+/// one that has just started has yet to take its memory.
+const LITTLE: u64 = turn_line::GB;
 
 /// The most runs of one task that may wait behind the one that goes.
 pub(super) const MOST_WAITING: usize = 4;
@@ -202,15 +207,21 @@ pub(super) struct Waits {
     pub asked: i64,
     pub ahead: usize,
     pub short: Option<Short>,
-    /// How much memory must be free for it.
+    /// How much memory must be free for it, and whether it is known to be small.
     pub must: u64,
+    pub small: bool,
 }
 
 /// What keeps a heavy command, which needs `small` when it is known to be small, from starting beside those that go.
 /// What a command needs shows in the free memory only after a while, so each one that has just started counts as still
-/// needing its part: two never start on the same free memory.
+/// needing its part: two never start on the same free memory. One that needs less than [`LITTLE`] itself does not wait
+/// for a big one to have taken its own: it makes no difference to that.
 fn short(has: &Has, going: &[Goes], small: Option<u64>) -> Option<Short> {
-    if has.most > 0 && !going.is_empty() && going.len() as u64 >= has.most {
+    // As many big ones as the person said, and as many small ones beside them.
+    let same = going
+        .iter()
+        .filter(|g| g.small.is_some() == small.is_some());
+    if has.most > 0 && same.count() as u64 >= has.most {
         return Some(Short::Places);
     }
     // One alone goes whatever is free. Small ones do not keep a big one waiting: while they come one after another it
@@ -221,9 +232,11 @@ fn short(has: &Has, going: &[Goes], small: Option<u64>) -> Option<Short> {
     }
     let free = has.free.filter(|_| has.need > 0)?;
     let settle = settle();
+    let little = has.floor.and(small).is_some_and(|s| s < LITTLE);
     let new: u64 = going
         .iter()
         .filter(|g| g.since < settle)
+        .filter(|g| g.small.is_some() || !little)
         .map(|g| has.takes(g.small))
         .fold(0, u64::saturating_add);
     let must = has.must(small);
@@ -248,22 +261,39 @@ fn going(heavy: &[Heavy]) -> Vec<Goes> {
         .collect()
 }
 
-/// Whether the command at `at` may go now: the first that waits when there is room for it; and while memory is short
-/// for all before it, a small one there is room for.
+/// Whether one that needs `small` may go past one before it that needs `before`, when there is no room for that: a small
+/// one past a big one and the other way round, and of two small ones the one that needs less.
+fn passes(small: Option<u64>, before: Option<u64>) -> bool {
+    match (small, before) {
+        (Some(small), Some(before)) => small < before,
+        _ => small.is_some() != before.is_some(),
+    }
+}
+
+/// Whether the command at `at` may go now: the first that waits when there is room for it; and while there is none for
+/// those before it, the first there is room for that [`passes`] them.
 fn may_go(has: &Has, heavy: &[Heavy], at: usize) -> bool {
-    let goes = going(heavy);
-    let memory = |s| matches!(s, Some(Short::Memory | Short::Settling));
-    short(has, &goes, heavy[at].small).is_none()
+    let (goes, small) = (going(heavy), heavy[at].small);
+    short(has, &goes, small).is_none()
         && heavy[..at]
             .iter()
             .filter(|h| h.went.is_none())
-            .all(|h| memory(short(has, &goes, h.small)) && h.small.is_none())
+            .all(|h| passes(small, h.small) && short(has, &goes, h.small).is_some())
 }
 
 /// A heavy command's place on the machine, or in the line for one. Dropping it gives it back, however its command ended.
 pub(super) struct Place<'a> {
     lines: &'a Lines,
     id: u64,
+    /// The program of Workroom's own it is for ([`Lines::place_within`]).
+    own: Option<Own>,
+}
+
+/// Whose program of Workroom's own it is, its command, and what it is held to when it was let in as a small one.
+struct Own {
+    whose: Whose,
+    command: String,
+    ceiling: Option<Ceiling>,
 }
 
 impl Drop for Place<'_> {
@@ -278,15 +308,43 @@ impl Place<'_> {
     /// never looked at (it could not be started) says nothing.
     pub(super) fn ran(&self, whose: Whose, command: &str, well: bool) {
         let heavy = lock(&self.lines.heavy);
-        let Some((most, small)) = heavy
-            .iter()
-            .find(|h| h.id == self.id)
-            .and_then(|h| Some((h.most?, h.small)))
-        else {
+        let Some((took, small)) = heavy.iter().find(|h| h.id == self.id).and_then(|h| {
+            let (most, time) = (h.most?, h.went?.elapsed());
+            Some((Took { most, time }, h.small))
+        }) else {
             return;
         };
         drop(heavy);
-        self.lines.needs.ran(whose, command, most, well, small);
+        self.lines.needs.ran(whose, command, took, well, small);
+    }
+
+    /// What its command is held to, when it is a program of Workroom's own that was let in as a small one.
+    fn ceiling(&self) -> Option<&Ceiling> {
+        self.own.as_ref()?.ceiling.as_ref()
+    }
+
+    /// The run of the program of Workroom's own is over. Whether it went past its ceiling: then what came of it says
+    /// nothing, and it counts as a big one from now on.
+    fn went_past(&self) -> bool {
+        let Some(own) = &self.own else {
+            return false;
+        };
+        match &own.ceiling {
+            Some(c) if c.is_past(0) => {
+                // The kernel may have ended it between two looks at what it holds.
+                let took = Took {
+                    most: c.bytes() + 1,
+                    time: Duration::ZERO,
+                };
+                let needs = &self.lines.needs;
+                needs.ran(own.whose, &own.command, took, true, None);
+                true
+            }
+            _ => {
+                self.ran(own.whose, &own.command, true);
+                false
+            }
+        }
     }
 }
 
@@ -406,10 +464,12 @@ impl Lines {
         self.stop_going(task, |_| true);
     }
 
+    /// Also one that waits for its place: one that went past its ceiling ([`Engine::run_in_place`]) may have come to wait
+    /// again since those that wait were dropped.
     fn stop_going(&self, task: i64, which: impl Fn(&Run) -> bool) {
         if let Some(l) = lock(&self.lines).get(&task) {
             for r in &l.runs {
-                if which(r) && matches!(r.stage, Stage::Going { .. }) {
+                if which(r) && matches!(r.stage, Stage::Going { .. } | Stage::Room) {
                     r.stop.store(true, Ordering::SeqCst);
                 }
             }
@@ -523,6 +583,27 @@ impl Lines {
         self.place_in(task, what, (None, small), has, gone, waits)
     }
 
+    /// The same for a program of Workroom's own that was measured to need no more than `most` bytes: it is taken for
+    /// small from its first run on, and [`Engine::run_in_place`] holds it to that.
+    pub(super) fn place_within(
+        &self,
+        task: i64,
+        (project, what): Whose,
+        (command, most): (&str, u64),
+        has: &dyn Fn() -> Has,
+        gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
+    ) -> Option<Place<'_>> {
+        let small = self.needs.within((project, what), command, most);
+        let mut place = self.place_in(task, what, (None, small), has, gone, waits)?;
+        place.own = Some(Own {
+            whose: (project, what),
+            command: command.to_string(),
+            ceiling: small.map(Ceiling::new),
+        });
+        Some(place)
+    }
+
     fn place_in(
         &self,
         task: i64,
@@ -555,7 +636,11 @@ impl Lines {
                     most: None,
                 },
             );
-            Place { lines: self, id }
+            Place {
+                lines: self,
+                id,
+                own: None,
+            }
         };
         let mut told = false;
         loop {
@@ -620,17 +705,20 @@ impl Lines {
             .enumerate()
             .map(|(at, h)| {
                 let short = short(&has, &goes, h.small);
-                // A small one that waits for memory goes past the big ones that do.
-                let passes =
-                    h.small.is_some() && has.floor.is_some() && short != Some(Short::Places);
+                // A small one goes past the big ones, but not where all wait for the memory the person set.
+                let goes_past =
+                    h.small.is_some() && (has.floor.is_some() || short == Some(Short::Places));
                 let before = waits[..at].iter();
                 Waits {
                     task: h.task,
                     what: h.what,
                     asked: h.asked,
-                    ahead: before.filter(|b| !passes || b.small.is_some()).count(),
+                    ahead: before
+                        .filter(|b| !goes_past || !passes(h.small, b.small))
+                        .count(),
                     short,
                     must: has.must(h.small),
+                    small: h.small.is_some(),
                 }
             })
             .collect()
@@ -750,9 +838,9 @@ fn gb(bytes: u64) -> String {
 }
 
 /// What a heavy command waits for, in words.
-fn short_words(short: Option<Short>, has: &Has, must: u64) -> String {
+fn short_words(short: Option<Short>, has: &Has, must: u64, small: bool) -> String {
     let one = if must < has.need {
-        "this one, which took little the last times"
+        "this one, which takes little"
     } else {
         "one more"
     };
@@ -763,8 +851,9 @@ fn short_words(short: Option<Short>, has: &Has, must: u64) -> String {
     match short {
         None => "there is room, and it is starting".into(),
         Some(Short::Places) => format!(
-            "this machine runs {} heavy command{} at once",
+            "this machine runs {} {} command{} at once",
             has.most,
+            if small { "small" } else { "heavy" },
             if has.most == 1 { "" } else { "s" }
         ),
         Some(Short::Memory) => format!("{must}: {} is free now", gb(has.free.unwrap_or(0))),
@@ -828,6 +917,50 @@ impl Engine {
         })
     }
 
+    /// The same for `command`, a program of Workroom's own that needs no more than `most` bytes ([`Lines::place_within`]).
+    /// It is run with [`Engine::run_in_place`].
+    pub(super) fn heavy_place_within(
+        &self,
+        task_id: i64,
+        whose: Whose,
+        own: (&str, u64),
+        gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
+    ) -> Option<Place<'_>> {
+        self.told_of_the_wait(|told| {
+            let waits = || {
+                waits();
+                told();
+            };
+            self.check_line
+                .place_within(task_id, whose, own, &|| self.has_room(), gone, &waits)
+        })
+    }
+
+    /// Run a command of the task in its `place`, which is given back after. A program of Workroom's own that was let in
+    /// as a small one is given the ceiling it is held to. When it goes past that, what came of it is dropped and it
+    /// runs once more as a big command, with the limits any other has; nobody is told of a fault. `waits` is called when
+    /// it has to wait for that. None when `gone` says meanwhile that it is not to be run any more.
+    pub(super) fn run_in_place<T>(
+        &self,
+        task_id: i64,
+        place: Place<'_>,
+        gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
+        mut run: impl FnMut(Option<&Ceiling>) -> T,
+    ) -> Option<T> {
+        let what = place.own.as_ref().map(|o| (o.whose, o.command.clone()));
+        let came = run(place.ceiling());
+        let Some((whose, command)) = what.filter(|_| place.went_past()) else {
+            return Some(came);
+        };
+        drop((came, place));
+        let place = self.heavy_place(task_id, whose.1, gone, waits)?;
+        let came = run(None);
+        place.ran(whose, &command, true);
+        Some(came)
+    }
+
     /// The open pages hear when what `place` asks for has to wait (it calls what it is given), and when that is over.
     fn told_of_the_wait<'a>(
         &self,
@@ -864,8 +997,8 @@ impl Engine {
         let has = self.has_room();
         for w in waiting {
             view.entry(w.task).or_insert_with(|| {
-                json!({"words": format!("{} waits for room: {}", w.what, turn_line::place_words(w.ahead)),
-                    "what": w.what, "ahead": w.ahead, "why": short_words(w.short, &has, w.must), "since": w.asked})
+                json!({"words": format!("{} waits for room: {}", w.what, task_facts::place_words(w.ahead)),
+                    "what": w.what, "ahead": w.ahead, "why": short_words(w.short, &has, w.must, w.small), "since": w.asked})
             });
         }
         view
@@ -939,6 +1072,20 @@ mod tests {
         assert_eq!(short(&has(0, 5), &two, small), Some(Short::Settling));
         assert_eq!(short(&has(0, 6), &two, small), None);
         assert_eq!(short(&has(0, 11), &[new], small), Some(Short::Settling));
+        // One that needs very little waits for no big one to settle, but for its own memory and beside small ones.
+        let very_little = Some(GB / 2);
+        assert_eq!(short(&has(0, 4), &[new], very_little), None);
+        assert_eq!(short(&has(0, 3), &[new], very_little), Some(Short::Memory));
+        let started = goes(1, very_little);
+        assert_eq!(
+            short(&has(0, 4), &[started, started], very_little),
+            Some(Short::Settling)
+        );
+        let theirs = Has {
+            floor: None,
+            ..has(0, 9)
+        };
+        assert_eq!(short(&theirs, &[new], very_little), Some(Short::Settling));
         assert_eq!(short(&has(0, 12), &[new], small), None);
         assert_eq!(
             short(&has(0, 8), &[old, little], None),
@@ -953,8 +1100,15 @@ mod tests {
         // A big one is alone beside small ones, or they could keep it waiting for ever; a small one is not.
         assert_eq!(short(&has(0, 0), &[little, little], None), None);
         assert_eq!(short(&has(0, 0), &[little], small), Some(Short::Memory));
-        // The person's limits hold for a small one as for any: their number, and memory they set.
+        // As many small ones as big ones, each beside the other; and memory the person set holds for both.
         assert_eq!(short(&has(1, 60), &[little], small), Some(Short::Places));
+        assert_eq!(short(&has(2, 60), &[little, new], small), None);
+        assert_eq!(short(&has(1, 60), &[old], small), None);
+        assert_eq!(short(&has(1, 60), &[little], None), None);
+        assert_eq!(
+            short(&has(1, 60), &[little, old], None),
+            Some(Short::Places)
+        );
         let theirs = Has {
             floor: None,
             ..has(0, 7)
@@ -997,17 +1151,41 @@ mod tests {
             [true, false, false],
             "nobody goes past one there is room for"
         );
-        assert_eq!(
-            may(has(1, 60)),
-            [false; 3],
-            "nor when the places are what is short"
-        );
+        let beside = "it takes no place of the big ones";
+        assert_eq!(may(has(1, 60)), [false, true, false], "{beside}");
         assert_eq!(may(has(2, 5)), [false, true, false]);
         let theirs = Has {
             floor: None,
             ..has(0, 5)
         };
         assert_eq!(may(theirs), [false; 3]);
+        // Beside a small one that goes: a big one, but no more small ones than big ones may.
+        lock(&lines.heavy).push(heavy(5, true, small));
+        assert_eq!(may(has(1, 60)), [false; 3]);
+        assert_eq!(may(has(2, 60)), [true, false, false]);
+        lock(&lines.heavy).pop();
+        // A big one there is room for does not wait behind small ones that have no place.
+        let behind = [
+            heavy(1, true, small),
+            heavy(2, false, small),
+            heavy(3, false, None),
+            heavy(4, false, None),
+        ];
+        let big = [1, 2, 3].map(|at| may_go(&has(1, 60), &behind, at));
+        assert_eq!(big, [false, true, false]);
+        // One that needs very little goes past a small one there is no room for, and behind none that there is.
+        let less = [
+            heavy(1, true, None),
+            heavy(2, false, small),
+            heavy(3, false, Some(GB / 2)),
+        ];
+        let little = |free| {
+            let mut has = has(0, 0);
+            has.free = Some(free);
+            [1, 2].map(|at| may_go(&has, &less, at))
+        };
+        assert_eq!(little(3 * GB + GB / 2), [false, true]);
+        assert_eq!(little(4 * GB), [true, false]);
         let seen = |has: Has| {
             lines
                 .waiting(&|| has)
@@ -1016,10 +1194,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(seen(has(0, 3)), [(0, 8), (0, 4), (1, 4)]);
-        assert_eq!(seen(has(1, 60)), [(0, 8), (1, 4), (2, 4)]);
+        assert_eq!(seen(has(1, 60)), [(0, 8), (0, 4), (1, 4)]);
         assert_eq!(seen(theirs), [(0, 8), (1, 8), (2, 8)]);
-        assert_eq!(short_words(Some(Short::Memory), &has(0, 3), 4 * GB),
-            "another heavy command is running, and 4 GB of memory must be free for this one, which took little the last times: 3 GB is free now");
+        assert_eq!(short_words(Some(Short::Memory), &has(0, 3), 4 * GB, true),
+            "another heavy command is running, and 4 GB of memory must be free for this one, which takes little: 3 GB is free now");
     }
 
     #[test]
@@ -1050,6 +1228,30 @@ mod tests {
     }
 
     #[test]
+    fn a_measured_program_is_held_to_its_ceiling_until_it_went_past_it() {
+        let lines = Lines::default();
+        let look: Whose = (7, "The look at your files");
+        let room = || has(0, 60);
+        let never = || false;
+        let place = || {
+            lines
+                .place_within(1, look, ("look", GB / 2), &room, &never, &|| {})
+                .unwrap()
+        };
+        let small = || lock(&lines.heavy)[0].small;
+        let first = place();
+        assert_eq!(small(), Some(GB / 2), "small from its first run on");
+        lines.held_memory(GB / 4);
+        assert!(!first.ceiling().unwrap().is_past(GB / 4) && !first.went_past());
+        drop(first);
+        let second = place();
+        assert!(second.ceiling().unwrap().is_past(GB) && second.went_past());
+        drop(second);
+        let third = place();
+        assert!(small().is_none() && third.ceiling().is_none() && !third.went_past());
+    }
+
+    #[test]
     fn with_nothing_set_the_machine_says_how_much_must_be_free() {
         assert_eq!(own_need(Some(8 * GB)), 2 * GB);
         assert_eq!(own_need(Some(16 * GB)), 4 * GB);
@@ -1059,11 +1261,15 @@ mod tests {
             free: Some(5 * GB + GB / 2),
             ..has(1, 0)
         };
-        assert_eq!(short_words(Some(Short::Memory), &has, has.need),
+        assert_eq!(short_words(Some(Short::Memory), &has, has.need, false),
             "another heavy command is running, and 8 GB of memory must be free for one more: 5.5 GB is free now");
         assert_eq!(
-            short_words(Some(Short::Places), &has, has.need),
+            short_words(Some(Short::Places), &has, has.need, false),
             "this machine runs 1 heavy command at once"
+        );
+        assert_eq!(
+            short_words(Some(Short::Places), &Has { most: 2, ..has }, 4 * GB, true),
+            "this machine runs 2 small commands at once"
         );
     }
 

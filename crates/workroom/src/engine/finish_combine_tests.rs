@@ -48,6 +48,15 @@ impl Clash {
         lock(&self.p.e.finish_line.combining).insert(self.two, false);
     }
 
+    /// As [`Clash::asked`], with its one check as `state`. The check is there first: a setting starts a look at the line
+    /// of its own, which would find combined work with no check in between.
+    fn asked_with_its_check(&self, state: &str) {
+        self.p
+            .set("DELETE FROM checks WHERE task_id = ?1", self.two);
+        self.p.check(self.two, state);
+        self.asked();
+    }
+
     fn copy(&self) -> PathBuf {
         self.p.dir.join(format!("home/worktrees/t{}", self.two))
     }
@@ -180,24 +189,18 @@ fn its_check_decides_whether_it_goes_in_alone() {
         c.p.e
             .set_after_combine(c.p.project, &json!({"goes_in": alone}))
             .unwrap();
-        c.asked();
-        c.p.set("DELETE FROM checks WHERE task_id = ?1", c.two);
-        c.p.check(c.two, "failed");
+        c.asked_with_its_check("failed");
         c.p.walk();
         assert_eq!(c.at(), ("left".into(), "check".into()));
         assert!(c.words().contains("its check did not pass"));
     }
     // One that is not known to have passed is shown.
-    c.asked();
-    c.p.set("DELETE FROM checks WHERE task_id = ?1", c.two);
-    c.p.check(c.two, "unsure");
+    c.asked_with_its_check("unsure");
     c.p.walk();
     assert_eq!(c.at(), ("left".into(), COMBINED.into()));
 
     c.goes_in();
-    c.asked();
-    c.p.set("DELETE FROM checks WHERE task_id = ?1", c.two);
-    c.p.check(c.two, "passed");
+    c.asked_with_its_check("passed");
     c.p.walk();
     assert_eq!(c.at().0, "waits");
 }

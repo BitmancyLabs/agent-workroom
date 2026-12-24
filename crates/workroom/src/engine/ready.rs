@@ -834,6 +834,8 @@ pub(super) struct Kept {
     ready: Option<PathBuf>,
     /// Nothing was kept as this run was asked for. What is there later was given meanwhile.
     first: bool,
+    /// The folders of the agent's work copy that count as if they were not there ([`check::nobodys`]), for this run.
+    pub(super) nobodys: Vec<OsString>,
 }
 
 impl Kept {
@@ -860,19 +862,23 @@ impl Kept {
             copied: None,
             ready: None,
             first: false,
+            nobodys: Vec::new(),
         }
     }
 
     /// Does the agent's work copy, `copy`, have a folder of its own for each one that is kept? Then it has built there
     /// itself, at its own place. The run finds that build there, with the files' own times, as in a project without a
-    /// ready-made build; what is kept waits for a run that needs it, and nothing is added to it.
-    pub(super) fn waits(&self, copy: &Path) -> bool {
+    /// ready-made build; what is kept waits for a run that needs it, and nothing is added to it. In a folder that holds
+    /// nothing and that git leaves out (`ignored`) nobody has built.
+    pub(super) fn waits(&self, copy: &Path, ignored: impl Fn(&str) -> bool) -> bool {
         if !self.same_place() || self.touched.is_none() {
             return false;
         }
         let from = self.ready.as_ref().unwrap_or(&self.folder);
         let (kept, own) = (check::top_names(from), check::top_names(copy));
-        !kept.is_empty() && kept.iter().all(|name| own.contains(name))
+        !kept.is_empty()
+            && kept.iter().all(|name| own.contains(name))
+            && check::nobodys(copy, &kept, ignored).is_empty()
     }
 
     /// The work is about to be copied for this run.
@@ -912,7 +918,12 @@ impl Kept {
         self.before = old.ended;
         // Files with times nobody can vouch for: nothing that was built is used with them.
         let settled = ignored.and_then(|names| {
-            let ignored = names.into_iter().collect();
+            // One that counts as not there is no folder of the task's to list, also where git does not name it.
+            let nobodys = self.nobodys.iter().filter_map(|n| n.to_str());
+            let ignored = names
+                .into_iter()
+                .chain(nobodys.map(|n| format!("{n}/")))
+                .collect();
             let cargos = cargos::any_in(from);
             settle(work, source, &old, self.touched, &ignored, cargos)
                 .map_err(|e| format!("its files cannot be read: {e}"))
@@ -929,11 +940,12 @@ impl Kept {
             |s| (s.files, s.why_not, s.only_cargos),
         );
         // Of a folder that both have, the agent's is used. What is kept was built beside the other one, so the agent's has
-        // to have all that was there. What it has besides is new (see `settle`).
+        // to have all that was there. What it has besides is new (see `settle`). One that holds nothing is not used.
         if why_not.is_none() && old.ready {
             let lacks = check::top_names(from).into_iter().find(|name| {
                 let own = work.join(name);
-                std::fs::symlink_metadata(&own).is_ok()
+                !self.nobodys.contains(name)
+                    && std::fs::symlink_metadata(&own).is_ok()
                     && !has_all_of(&own, &from.join(name)).unwrap_or(false)
             });
             why_not = lacks.map(|name| {
@@ -1192,8 +1204,8 @@ impl Engine {
                 task_id,
                 0,
                 &format!(
-                    "The disk has too little room for a copy of the project's ready-made build ({}), so this task's \
-                     first test run builds everything itself.",
+                    "The disk has too little room for a copy of the project's ready-made build ({}), so this test run \
+                     does not start from it and builds what it needs itself.",
                     crate::copy_size::bytes_words(bytes)
                 ),
             );
@@ -1272,20 +1284,22 @@ impl Engine {
                     Err(why) => {
                         kept.start_anew();
                         format!(
-                            "The project's ready-made build could not be copied ({why}), so this task's first test run \
-                             builds everything itself."
+                            "The project's ready-made build could not be copied ({why}), so this test run does not \
+                             start from it and builds what it needs itself."
                         )
                     }
                 }
             }
+            // Not always the task's first run: one after which nothing was kept is followed by another that asks. Nor does
+            // it always build everything: the agent may have built some of it in its own copy.
             (Some(_), Fit::Not(why)) => format!(
-                "The project's ready-made build does not fit this task, so its first test run builds everything itself: \
-                 {}.",
+                "The project's ready-made build does not fit this task, so this test run does not start from it and \
+                 builds what it needs itself: {}.",
                 clip(&why, 300)
             ),
             (None, Fit::Not(why)) if was_ready => format!(
-                "The build kept for this task's test runs does not fit its files as they are now, so this run builds \
-                 everything again: {}.",
+                "The build kept for this task's test runs does not fit its files as they are now, so this test run does \
+                 not start from it and builds what it needs again: {}.",
                 clip(&why, 300)
             ),
             (None, Fit::Not(_)) => return,
@@ -2074,6 +2088,34 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_counts_as_not_there_costs_no_build_when_it_comes_or_goes() {
+        let t = testdir::TestDir::new("workroom-ready", "nobodys");
+        let (base, task) = (Folder::new("nobodys-base"), Folder::new("nobodys-task"));
+        for f in [&base, &task] {
+            f.put("src/a", "one", (10, 0));
+        }
+        let keep = t.path().join("a1");
+        std::fs::create_dir_all(keep.join("out")).unwrap();
+        std::fs::write(keep.join("out/a"), "x").unwrap();
+        std::fs::write(list_of(&keep), base.built(ENDED).text()).unwrap();
+        // Git may not name it among what it leaves out, as when a file in it is tracked and gone.
+        let run = |nobodys: &[&str]| {
+            let mut kept = Kept::at(keep.clone(), TOUCHED);
+            kept.nobodys = nobodys.iter().map(OsString::from).collect();
+            let work = task.work();
+            let fit = kept.settle((&work, &work), &keep, Ok(Vec::new()));
+            kept.ended();
+            fit
+        };
+        std::fs::create_dir_all(task.work().join("out/deep")).unwrap();
+        assert_eq!(run(&["out"]), Fit::Whole);
+        std::fs::remove_dir_all(task.work().join("out")).unwrap();
+        assert_eq!(run(&[]), Fit::Whole, "it was no folder of the task's");
+        std::fs::create_dir_all(task.work().join("out")).unwrap();
+        assert!(matches!(run(&[]), Fit::Not(why) if why.contains("a folder out of its own")));
+    }
+
+    #[test]
     fn a_folder_is_new_when_it_got_or_lost_a_name_and_goes_by_the_time_it_has_where_it_was_copied_from(
     ) {
         let (base, task, from) = (
@@ -2359,9 +2401,15 @@ mod tests {
         }
         std::fs::create_dir_all(copy.join("out")).unwrap();
         std::fs::write(list_of(&keep), Files::default().text()).unwrap();
-        let waits = || Kept::at(keep.clone(), Some((1, 0))).waits(&copy);
+        let waits_by =
+            |left_out: bool| Kept::at(keep.clone(), Some((1, 0))).waits(&copy, |_| left_out);
+        let waits = || waits_by(true);
+        std::fs::write(copy.join("out/a"), "x").unwrap();
         assert!(!waits(), "the agent has only a part of it");
-        std::fs::create_dir_all(copy.join("gen")).unwrap();
+        std::fs::create_dir_all(copy.join("gen/deep")).unwrap();
+        assert!(!waits(), "in a folder that holds nothing nobody has built");
+        assert!(waits_by(false), "git does not leave it out");
+        std::fs::write(copy.join("gen/deep/a"), "x").unwrap();
         assert!(waits());
         std::fs::remove_file(list_of(&keep)).unwrap();
         assert!(!waits(), "nobody noted what it was made from");

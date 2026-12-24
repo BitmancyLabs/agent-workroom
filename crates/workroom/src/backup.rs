@@ -390,7 +390,7 @@ lost too:\n\n\
 \x20 missing, back where these settings say before you start Workroom: when it is to serve https, it does not start\n\
 \x20 without them. Or take both settings out (`workroom config unset https.cert`, and the same for https.key), and\n\
 \x20 Workroom makes its own.\n\
-- The accounts' keys and the webhooks' keys: set them again.\n\
+- The accounts' keys, the tools' keys and the webhooks' keys: set them again.\n\
 - An agent program's sign-in kept in the settings folder: sign in with that program again.\n\
 - Any other file in the settings folder that is a private key or a sign-in by its name (such as .pem, .key or .env)\n\
 \x20 or by what it holds: put it back from where you keep it.\n\n\
@@ -706,9 +706,11 @@ mod tests {
         let home = data_folder(t.path());
         let settings = t.path().join("settings");
         let mut deep = settings.join("deep");
-        while deep.as_os_str().len() < 4000 {
+        while deep.as_os_str().len() < 3980 {
             deep = deep.join("d".repeat(100));
         }
+        // Just under the longest path there can be (4096 with its end), however long the test's own folder is named.
+        deep = deep.join("d".repeat(4089 - deep.as_os_str().len()));
         fs::create_dir_all(&deep).unwrap();
         fs::write(settings.join("config.toml"), "# mine\n").unwrap();
         let made = make(

@@ -5,6 +5,7 @@ CI: the long jobs run once, in the merge queue, on what lands. Both only save ti
 one share, and nothing reaches main that the queue's run did not test in full.
 """
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -229,6 +230,49 @@ class FullRunTest(unittest.TestCase):
         self.assertEqual(required, ["checks", "secrets"])
         self.assertIn("merge_group:", self.text)
         self.assertIn("CI_PULL_REQUESTS", (ROOT / "docs/publishing.md").read_text())
+
+
+class RunNobodyWaitsForTest(unittest.TestCase):
+    """A group the merge queue made anew leaves its old jobs behind: they end at once, and as failed."""
+
+    def ends(self, event="merge_group", ref="refs/heads/gh-readonly-queue/main/pr-1", repo="there"):
+        with tempfile.TemporaryDirectory() as folder:
+            git = ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", "-C", f"{folder}/there"]
+            subprocess.run(["git", "init", "-q", "-b", "gh-readonly-queue/main/pr-1", f"{folder}/there"], check=True)
+            subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+            env = {"PATH": os.environ["PATH"], "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref,
+                   "GITHUB_SERVER_URL": f"file://{folder}", "GITHUB_REPOSITORY": repo}
+            r = subprocess.run([ROOT / "scripts/ci_still_wanted.sh"], env=env, capture_output=True, text=True)
+            return r.returncode, "no longer waits" in r.stdout
+
+    def test_only_a_group_whose_branch_is_gone_is_ended(self):
+        gone = "refs/heads/gh-readonly-queue/main/pr-2"
+        self.assertEqual(self.ends(), (0, False))
+        self.assertEqual(self.ends(ref=gone), (1, True))
+        self.assertEqual(self.ends(ref=gone, repo="no-answer"), (0, False), "no answer is no reason to end a run")
+        self.assertEqual(self.ends(ref=gone, event="push"), (0, False))
+
+    def test_an_answer_that_is_empty_or_never_comes_ends_nothing(self):
+        text = (ROOT / "scripts/ci_still_wanted.sh").read_text()
+        self.assertIn("$(timeout 30 git ls-remote ", text)
+        with tempfile.TemporaryDirectory() as folder:
+            for says, code in {"exit 0": 0, "echo '<html>'": 0, "exit 2": 0, "exec sleep 9": 0,
+                               r"printf 'a\tHEAD\n'": 1, r"printf 'a\tHEAD\nb\trefs/x\n'": 0}.items():
+                with self.subTest(says):
+                    git, script = pathlib.Path(folder, "git"), pathlib.Path(folder, "script")
+                    git.write_text(f"#!/bin/sh\n{says}\n")
+                    git.chmod(0o755)
+                    script.write_text(text.replace("timeout 30", "timeout 0.5"))
+                    env = {"PATH": f"{folder}:{os.environ['PATH']}", "GITHUB_EVENT_NAME": "merge_group", "GITHUB_REF": "refs/x",
+                           "GITHUB_SERVER_URL": "https://example.com", "GITHUB_REPOSITORY": "a/b"}
+                    self.assertEqual(subprocess.run(["bash", script], env=env, capture_output=True).returncode, code)
+
+    def test_the_jobs_that_take_minutes_ask_first(self):
+        text = (ROOT / ".github/workflows/ci.yml").read_text()
+        for job in ("lint", "flow", "page", "phone", "old-git"):
+            steps = re.search(rf"^  {job}:\n(.*?)(?=^  \S)", text, re.M | re.S)[1].split("\n      - ")[1:]
+            after = next(i for i, s in enumerate(steps) if s.startswith("uses: actions/checkout@")) + 1
+            self.assertIn("run: scripts/ci_still_wanted.sh", steps[after], job)
 
 
 class CachesAreWrittenFromMainTest(unittest.TestCase):

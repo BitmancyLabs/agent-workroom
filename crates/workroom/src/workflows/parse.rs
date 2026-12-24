@@ -424,8 +424,14 @@ impl Reader {
                     step.access = access;
                 }
             }
-            "show" => step.show = self.show(v),
+            "show" => step.show = self.words(v, "show", &SHOWS),
+            "beside" => step.beside = self.words(v, "beside", &BESIDE),
             "independent_of" => step.independent_of = self.independent_of(v),
+            "max_items" => {
+                step.max_items = self
+                    .whole(v, "max_items", 1, MAX_ITEMS_LIMIT)
+                    .unwrap_or_default()
+            }
             "max_visits" => {
                 step.max_visits = self
                     .whole(v, "max_visits", 1, MAX_VISITS)
@@ -529,21 +535,21 @@ impl Reader {
         }
     }
 
-    /// The words of `show` that are known, each once.
-    fn show(&mut self, item: &Item) -> Vec<String> {
-        let mut show = Vec::new();
-        for w in self.list(item, "show").unwrap_or_default() {
-            match self.text(w, "a word of show") {
-                Some(t) if !SHOWS.contains(&t.as_str()) => self.no(
+    /// The words of a list (`show`, `beside`) that are known, each once.
+    fn words(&mut self, item: &Item, what: &str, known: &[&str]) -> Vec<String> {
+        let mut words = Vec::new();
+        for w in self.list(item, what).unwrap_or_default() {
+            match self.text(w, &format!("a word of {what}")) {
+                Some(t) if !known.contains(&t.as_str()) => self.no(
                     w.line,
-                    format!("show {t:?} is not one of {}", SHOWS.join(", ")),
+                    format!("{what} {t:?} is not one of {}", known.join(", ")),
                 ),
-                Some(t) if show.contains(&t) => self.no(w.line, format!("show has {t:?} twice")),
-                Some(t) => show.push(t),
+                Some(t) if words.contains(&t) => self.no(w.line, format!("{what} has {t:?} twice")),
+                Some(t) => words.push(t),
                 None => {}
             }
         }
-        show
+        words
     }
 
     /// The steps of `independent_of`, each once.
@@ -625,6 +631,9 @@ impl Reader {
             .and_then(|e| self.line(&e.value, "about", MAX_ABOUT))
             .unwrap_or_default();
         let start = self.start(entry(entries, "start"));
+        let stop_new_when_waiting = entry(entries, "stop_new_when_waiting")
+            .and_then(|e| self.whole(&e.value, "stop_new_when_waiting", 1, MAX_ITEMS_LIMIT))
+            .unwrap_or_default();
         let steps = self.steps(entry(entries, "steps"));
         let schedules = self.schedules(entry(entries, "schedules"));
         Workflow {
@@ -632,6 +641,7 @@ impl Reader {
             name,
             about,
             start,
+            stop_new_when_waiting,
             steps,
             schedules,
         }
@@ -849,7 +859,9 @@ fn check_named_steps(w: &Workflow, start_line: usize, wrong: &mut Vec<Said>) {
     check_schedule_steps(w, wrong);
     check_steps_lead_somewhere(w, wrong);
     check_time_limits(w, wrong);
+    check_item_limits(w, wrong);
     check_independent_of_others(w, wrong);
+    check_beside(w, wrong);
 }
 
 /// Is a named step there? No name is none to look for: it was not given, or was refused when it was read.
@@ -928,12 +940,66 @@ fn check_time_limits(w: &Workflow, wrong: &mut Vec<Said>) {
     }
 }
 
+/// A step that ends the work holds everything that ended in it, so a limit there would only ever fill up.
+fn check_item_limits(w: &Workflow, wrong: &mut Vec<Said>) {
+    for s in w.steps.iter().filter(|s| s.max_items > 0 && s.is_final()) {
+        wrong.push(of_step(
+            s,
+            "a final step has no limit on its items: what has ended stays there, and would fill it for good (leave max_items out)",
+        ));
+    }
+}
+
 fn check_independent_of_others(w: &Workflow, wrong: &mut Vec<Said>) {
     for s in w.steps.iter().filter(|s| s.independent_of.contains(&s.id)) {
         wrong.push(of_step(
             s,
             "independent_of names the step itself: name the steps whose agent may not take a turn here",
         ));
+    }
+}
+
+/// What goes on beside a step's agent needs an agent that changes nothing, so that both look at the same work, and
+/// that says a word, which is followed once both have ended.
+fn check_beside(w: &Workflow, wrong: &mut Vec<Said>) {
+    for s in w.steps.iter().filter(|s| !s.beside.is_empty()) {
+        let used =
+            s.on.iter()
+                .any(|(t, acts)| t == "turn_end" && acts.contains(&Action::UseOutcome));
+        for (lacks, why) in [
+            (
+                s.access != ACCESS_READ,
+                "beside needs a step whose agent only reads the work (access: read): one that changes it would change what is being checked",
+            ),
+            (
+                !s.acts(&Action::StartAgent) || !used,
+                "beside needs a step that starts its agent (start_agent) and follows the word it reports (turn_end: [use_outcome])",
+            ),
+            (
+                s.acts(&Action::RunCheck),
+                "the step has run_check in a list and beside its agent: keep one of the two",
+            ),
+            (
+                s.on.iter().any(|(t, acts)| {
+                    t == "turn_end" && acts.iter().any(|a| matches!(a, Action::RunCommand { .. }))
+                }),
+                "the project's check runs beside the agent here, so a run_command under turn_end would speak in the agent's place: give the command a step of its own",
+            ),
+            (
+                s.outcomes.iter().any(|(word, _)| word == COMMAND_OK),
+                "the project's check runs beside the agent here, and where it passes the agent's own word is followed: leave out the outcome ok",
+            ),
+            (
+                !s.outcomes
+                    .iter()
+                    .any(|(word, _)| !CHECK_WORDS.contains(&word.as_str())),
+                "the project's check runs beside the agent here, and the step has no outcome the agent can report (failed and not-run are the check's own)",
+            ),
+        ] {
+            if lacks {
+                wrong.push(of_step(s, why));
+            }
+        }
     }
 }
 

@@ -178,13 +178,18 @@ impl Engine {
     /// Make the task's worktree and branch, and start the agent on it. A start that failed part-way (the sandbox
     /// could not be made, say) left the worktree and the session behind: pressing Start again uses them.
     pub fn start_task(self: &Arc<Self>, task_id: i64) -> R<Value> {
-        self.start_before(task_id)
-            .unwrap_or_else(|| self.start_task_as(task_id, "person"))
+        self.start_task_as(task_id, "person")
     }
 
     /// [`Engine::start_task`], by whoever starts it: the person, or a project's coordinator (`leads.rs`), whose
-    /// agent the record then names.
+    /// agent the record then names. One that waits (for other tasks, for room in its workflow) is started from there.
     pub(super) fn start_task_as(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
+        self.start_before(task_id, by)
+            .unwrap_or_else(|| self.begin_task_as(task_id, by))
+    }
+
+    /// The start itself, once nothing of the task's own waits.
+    pub(super) fn begin_task_as(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
         self.require_consent()?;
         self.has_a_program(task_id)?;
         let task = self.row("tasks", task_id)?;
@@ -427,7 +432,7 @@ impl Engine {
         // Where the program does not exist yet, nothing is stopped here: the turn's thread ends it as soon as it
         // has started it. Stopping a scope that is only now being made is what must not be waited on.
         if let Some((child, unit)) = handle {
-            end_program(&child);
+            live.end_program(&child);
             if let Some(unit) = &unit {
                 kill_unit(unit);
             }

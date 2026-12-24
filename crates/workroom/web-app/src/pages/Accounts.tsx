@@ -3,7 +3,6 @@ import { Download, ExternalLink, KeyRound, LogIn, Pencil, Plus, RefreshCw, Rotat
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
-import { useOrgs } from "@/lib/org";
 import { checkAgain, useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named } from "@/lib/queries";
 import { readiness, runNewWorkAs, wayOf, type Account, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
@@ -14,6 +13,8 @@ import { Reported } from "./account-reported";
 import { ConsentNote } from "@/components/app/consent";
 import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
+import { ScopeLine, useScope, type Scope } from "@/components/app/scope";
+import { useHere } from "@/lib/here";
 import { CopyText } from "@/components/app/copy";
 import { api, send } from "@/lib/api";
 import { useLiveReread } from "@/lib/soon";
@@ -27,13 +28,18 @@ import { useProgramRun, type What } from "./program-run";
 type NamedAgent = Pick<Named, "id" | "name" | "kind" | "account"> & { org: string };
 
 export default function AccountsPage() {
-  const q = useAccounts({ refetchOnMount: "always" });
+  const scope = useScope();
+  const q = useAccounts({ refetchOnMount: "always" }, scope.every);
   // A program was asked what it offers, as after a change here: its row may say now that it only starts another one.
   useLiveReread([["accounts"]], (e) => e.kind === "agent_offer", { ms: 300, mode: "debounce" });
   const programs = useAgentPrograms();
-  const agents = useNamedAgents();
+  const agents = useNamedAgents(scope);
   const [dialog, confirm] = useConfirm();
   const [editing, setEditing] = useState<{ account: Account | null } | null>(null);
+  // The form starts from what is here (which program, and whether new work needs the new account), so one asked for before
+  // the page knows that opens as soon as it does. An answer that failed is not waited for.
+  const known = (!!q.data || q.isError) && (!!programs.data || programs.isError);
+  const opening = !!editing && !known;
   const [keyFor, setKeyFor] = useState<Account | null>(null);
   const [checking, setChecking] = useState(false);
   const again = async () => { setChecking(true); await checkAgain(); setChecking(false); };
@@ -41,6 +47,7 @@ export default function AccountsPage() {
   const { runFor, runDialog } = useProgramRun();
 
   const all = q.data?.accounts ?? [];
+  // One that only other organizations may use is theirs: here it is counted, not named (`elsewhere`).
   const shown = all.filter((a) => !(a.default && !a.found));
   const missing = all.filter((a) => a.default && !a.found);
   const groups = (["signin", "key", "server"] as Way[]).map((w) => ({ way: w, rows: shown.filter((a) => wayOf(a) === w) })).filter((g) => g.rows.length);
@@ -70,10 +77,11 @@ export default function AccountsPage() {
     <Page
       title="Accounts"
       purpose="The logins, API keys and model servers your agents run as, and how much of each is used."
-      actions={<Button id="account-add" className="wb-glow wb-press h-10 rounded-full px-5 md:ml-auto" onClick={() => setEditing({ account: null })}><Plus className="size-4" /> Add account</Button>}
+      actions={<Button id="account-add" className="wb-glow wb-press h-10 rounded-full px-5 md:ml-auto" onClick={() => setEditing({ account: null })}>{opening ? "Opening…" : <><Plus className="size-4" /> Add account</>}</Button>}
     >
       <ConsentNote needed={q.data?.consent_needed} />
       <ProblemNote problem={q.data?.problem} />
+      {q.data && <ScopeLine id="accounts-scope" scope={scope} more={scope.all ? undefined : q.data.elsewhere ?? 0} />}
       <ListCard id="account-list" title="Your accounts" count={q.data ? shown.length : undefined}
         actions={q.data ? (
           <Button id="account-check" variant="outline" className="wb-press h-9 rounded-full" disabled={checking}
@@ -104,7 +112,7 @@ export default function AccountsPage() {
                   <ul className="divide-y">
                     {byServer(g.rows).map((rows) => {
                       const row = (a: Account, shared?: Shared) => (
-                        <AccountRow key={a.id} a={a} users={users(a)} shared={shared}
+                        <AccountRow key={a.id} a={a} users={users(a)} scope={scope} shared={shared}
                           onEdit={() => setEditing({ account: a })} onRemove={() => void remove(a)}
                           onKey={() => setKeyFor(a)} onRemoveKey={() => void removeKey(a)} onRun={(what) => void runFor(a, what)} />
                       );
@@ -135,7 +143,7 @@ export default function AccountsPage() {
           </div>
         )}
       </ListCard>
-      {editing && (
+      {editing && known && (
         <AccountDialog account={editing.account} programs={programs.data?.agents ?? []} current={all.find((a) => a.new_work_default)} onClose={() => setEditing(null)} />
       )}
       {keyFor && <KeyDialog account={keyFor} onClose={() => setKeyFor(null)} />}
@@ -146,9 +154,10 @@ export default function AccountsPage() {
   );
 }
 
-/** Every named agent of every organization, with the account it runs as: who uses an account. */
-function useNamedAgents() {
-  return useAgentsOf((useOrgs().data?.orgs ?? []).map((o) => o.id), { refetchOnMount: "always" });
+/** The named agents of the organizations shown, with the account each runs as: who uses an account. */
+function useNamedAgents(scope: Scope) {
+  const here = useHere();
+  return useAgentsOf((here?.orgs ?? []).map((o) => o.id).filter((id) => scope.every || id === here?.id), { refetchOnMount: "always" });
 }
 
 /** The accounts of a list, in its order, with those on one model server together: several programs can run on one server
@@ -193,8 +202,8 @@ function ServerGroup({ rows, row }: { rows: Account[]; row: (a: Account, shared:
   );
 }
 
-function AccountRow({ a, users, shared, onEdit, onRemove, onKey, onRemoveKey, onRun }: {
-  a: Account; users: NamedAgent[]; shared?: Shared; onEdit: () => void; onRemove: () => void; onKey: () => void; onRemoveKey: () => void; onRun: (what: What) => void;
+function AccountRow({ a, users, scope, shared, onEdit, onRemove, onKey, onRemoveKey, onRun }: {
+  a: Account; users: NamedAgent[]; scope: Scope; shared?: Shared; onEdit: () => void; onRemove: () => void; onKey: () => void; onRemoveKey: () => void; onRun: (what: What) => void;
 }) {
   const way = wayOf(a);
   // Under its server's heading, a row is the program that runs there.
@@ -228,7 +237,7 @@ function AccountRow({ a, users, shared, onEdit, onRemove, onKey, onRemoveKey, on
       </div>
       <div className="flex flex-wrap items-center gap-2 @min-[62rem]/main:grid @min-[62rem]/main:justify-items-start @min-[62rem]/main:gap-1.5"><StateBadge a={a} /><Offered a={a} /></div>
       <Reported a={a} way={way} />
-      <UsedBy users={users} />
+      <UsedBy users={users} elsewhere={scope.every ? 0 : a.used_elsewhere ?? 0} />
       {actions.length > 0 ? (
         <div className="absolute right-3 top-3 @min-[62rem]/main:static"><RowMenu label={`More for ${a.label}`} actions={actions} /></div>
       ) : <span className="hidden @min-[62rem]/main:block" />}
@@ -327,16 +336,20 @@ function StateBadge({ a }: { a: Account }) {
   </>;
 }
 
-function UsedBy({ users }: { users: NamedAgent[] }) {
+/** Who runs as it. Of agents of other organizations only how many, so nobody takes an account for unused. */
+function UsedBy({ users, elsewhere }: { users: NamedAgent[]; elsewhere: number }) {
+  const more = elsewhere ? <span data-elsewhere={elsewhere} className="text-xs text-muted-foreground">{`${users.length ? "and " : ""}${elsewhere} in other organizations`}</span> : null;
+  if (!users.length && more) return <div className="text-xs text-muted-foreground"><span className="font-medium text-foreground @min-[62rem]/main:hidden">Used by: </span>{more}</div>;
   if (!users.length) return <div className="text-xs text-muted-foreground"><span className="font-medium text-foreground @min-[62rem]/main:hidden">Used by: </span>No named agent</div>;
   const names = users.map((u) => (u.org === "default" ? u.name : `${u.name} (${u.org})`));
   return (
-    <div className="flex min-w-0 items-center gap-2" title={names.join(", ")}>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2" title={names.join(", ")}>
       <span className="sr-only">Used by {names.join(", ")}</span>
       <span className="text-xs font-medium text-foreground @min-[62rem]/main:hidden" aria-hidden>Used by:</span>
       <span className="flex -space-x-1.5" aria-hidden>{users.slice(0, 3).map((u) => <AgentAvatar key={`${u.org}/${u.id}`} name={u.name} className="ring-2 ring-card" />)}</span>
       {users.length > 3 ? <span className="wb-num text-xs text-muted-foreground" aria-hidden>+{users.length - 3}</span>
         : users.length === 1 ? <span className="truncate text-xs text-muted-foreground" aria-hidden>{names[0]}</span> : null}
+      {more}
     </div>
   );
 }

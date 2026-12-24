@@ -3,8 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { BarChart3, CircleAlert, CircleCheck, Gauge, Pencil, Plus, Trash2, Unlock, OctagonX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTable, EmptyState, ErrorState, LoadingRows, Picker, StatGrid, useConfirm, type Column, type PickOption } from "@/components/workbench";
-import { api, send } from "@/lib/api";
-import { useOrgs } from "@/lib/org";
+import { api, at, send } from "@/lib/api";
+import { orgOfItem } from "@/lib/here";
+import { useOrg } from "@/lib/org";
+import { ScopeLine, useScope, type Scope } from "@/components/app/scope";
 import { useAccounts, useBudgets, type Budget, type BudgetStatus as Status } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
@@ -23,7 +25,9 @@ type Row = {
   input_tokens: number | null; output_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null;
   turns_without_tokens: number;
 };
-type UsageAnswer = { by: string; since: number; tz?: string | null; usage: Row[]; note: string };
+/** Why some turns of an account have no tokens, or no cost. */
+type NotKnown = { what: "tokens" | "cost"; account: string; why: string; turns: number };
+type UsageAnswer = { by: string; since: number; tz?: string | null; usage: Row[]; not_known?: NotKnown[]; note: string };
 
 type Period = "today" | "7" | "30";
 type By = "account" | "org" | "model" | "item" | "day";
@@ -35,6 +39,12 @@ const BY: PickOption[] = [
 ];
 const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", model: "Last model", item: "Work item", day: "Day" };
 const KEYS = [["budgets"], ["usage"]];
+// Where a budget is changed: in the organization it counts; one of an account, or of each item, is this computer's.
+const orgOfScope = (scope = "") => /^(?:org|workflow):([^/]+)/.exec(scope)?.[1];
+const placeOf = (b: { id: string; scope: string }, what = "", counts = "") => {
+  const org = orgOfScope(b.scope) ?? orgOfScope(counts), path = `/api/budgets/${encodeURIComponent(b.id)}${what}`;
+  return org ? at(org, path) : path;
+};
 
 // The browser's time zone: the server counts the days in it too, so "today" and each day's bar are the person's own
 // calendar, not the machine's.
@@ -60,17 +70,22 @@ const missingWords = (n: number, sum: number | null) =>
 
 export default function UsagePage() {
   const [period, setPeriod] = useState<Period>("7");
-  const [by, setBy] = useState<By>("account");
+  const [chosen, setBy] = useState<By>("account");
+  const scope = useScope();
+  // Of one organization's part there is nothing to group by organization.
+  const by = chosen === "org" && scope.many && !scope.all ? "account" : chosen;
   const days = useMemo(() => daysOf(period), [period]);
   const since = days[0];
   const zone = useMemo(zoneQuery, []);
-  const daily = useQuery<UsageAnswer>({ queryKey: ["usage", "day", since, zone], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=day&since=${since}${zone}`) });
-  const grouped = useQuery<UsageAnswer>({ queryKey: ["usage", by, since, zone], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=${by}&since=${since}${zone}`) });
+  const daily = useQuery<UsageAnswer>({ queryKey: ["usage", "day", since, zone, scope.query], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=day&since=${since}${zone}${scope.query}`) });
+  const grouped = useQuery<UsageAnswer>({ queryKey: ["usage", by, since, zone, scope.query], refetchOnMount: "always", queryFn: () => api("GET", `/api/usage?by=${by}&since=${since}${zone}${scope.query}`) });
   const rows = daily.data?.usage ?? [];
   const sum = (f: (r: Row) => number | null) => rows.reduce<number | null>((a, r) => { const v = f(r); return v === null ? a : (a ?? 0) + v; }, null);
   const cost = sum((r) => r.cost_usd), tokens = sum(tokensOf), turns = sum((r) => r.turns) ?? 0;
   const noCost = rows.reduce((a, r) => a + r.turns_without_cost, 0), noTokens = rows.reduce((a, r) => a + r.turns_without_tokens, 0);
   const series = (f: (r: Row) => number | null) => days.map((d) => f(rows.find((r) => r.day === d) ?? ({} as Row)) ?? 0);
+  const parts = ([["in", "input_tokens"], ["out", "output_tokens"], ["cache read", "cache_read_tokens"], ["cache written", "cache_write_tokens"]] as const)
+    .map(([word, key]) => `${compact(sum((r) => r[key]) ?? 0)} ${word}`).join(" · ");
   const loading = daily.isPending, error = daily.isError ? (daily.error as Error).message : undefined;
   const periodWords = period === "today" ? "today" : `in the last ${period} days`;
 
@@ -80,11 +95,12 @@ export default function UsagePage() {
       purpose="What your agents have spent, and the limits that stop them before they spend more."
       actions={<div className="md:ml-auto"><Segmented name="period" label="Period" value={period} onChange={setPeriod} options={PERIODS} /></div>}
     >
+      <ScopeLine id="usage-scope" scope={scope} />
       <StatGrid stats={[
         { label: "Spend", loading, error, value: cost === null ? undefined : dollars(cost), trend: period === "today" ? undefined : series((r) => r.cost_usd),
           detail: turns === 0 ? `No turns ${periodWords}` : noCost ? missingWords(noCost, cost) : "As the programs reported it" },
         { label: "Tokens", loading, error, value: tokens === null ? undefined : compact(tokens), trend: period === "today" ? undefined : series(tokensOf),
-          detail: turns === 0 ? `No turns ${periodWords}` : noTokens ? missingWords(noTokens, tokens) : "In, out and cache, added up" },
+          detail: turns === 0 ? `No turns ${periodWords}` : [tokens === null ? "" : parts, noTokens ? missingWords(noTokens, tokens) : ""].filter(Boolean).join(". ") },
         { label: "Turns", loading, error, value: turns === 0 && !loading ? undefined : whole(turns), trend: period === "today" ? undefined : series((r) => r.turns),
           detail: turns === 0 ? "No agent has worked yet in this period" : `Of agents ${periodWords}` },
       ]} />
@@ -93,8 +109,9 @@ export default function UsagePage() {
         <DayBars days={days} rows={rows} loading={loading} error={error} onRetry={() => void daily.refetch()} />
       )}
 
-      <Breakdown by={by} setBy={setBy} q={grouped} periodWords={periodWords} />
-      <BudgetList />
+      <Breakdown by={by} options={scope.many && !scope.all ? BY.filter((o) => o.value !== "org") : BY} setBy={setBy} q={grouped} periodWords={periodWords} />
+      <NotKnownList rows={daily.data?.not_known ?? []} />
+      <BudgetList scope={scope} />
     </Page>
   );
 }
@@ -148,8 +165,26 @@ function DayBars({ days, rows, loading, error, onRetry }: { days: string[]; rows
   );
 }
 
+/** What the sums leave out, and why: so that a gap in them is never a riddle. */
+function NotKnownList({ rows }: { rows: NotKnown[] }) {
+  if (!rows.length) return null;
+  return (
+    <ListCard id="usage-not-known" title="Not known, and why">
+      <p className="-mt-1 px-5 pb-3 text-sm text-muted-foreground">What these turns used is not in the sums above.</p>
+      <ul className="divide-y border-t">
+        {rows.map((r) => (
+          <li key={`${r.what} ${r.account} ${r.why}`} data-what={r.what} data-account={r.account} className="px-5 py-3 text-sm">
+            <span className="font-semibold">{`${r.what === "tokens" ? "Tokens" : "Cost"} of ${whole(r.turns)} ${r.turns === 1 ? "turn" : "turns"} of ${r.account}`}</span>
+            <span className="block text-muted-foreground [overflow-wrap:anywhere]">{r.why ? r.why[0].toUpperCase() + r.why.slice(1) : "Nothing was said of it."}</span>
+          </li>
+        ))}
+      </ul>
+    </ListCard>
+  );
+}
+
 type Shown = Row & { id: string; name: string; cost: number | null; tokens: number | null; missing: string };
-function Breakdown({ by, setBy, q, periodWords }: { by: By; setBy: (b: By) => void; q: ReturnType<typeof useQuery<UsageAnswer>>; periodWords: string }) {
+function Breakdown({ by, options, setBy, q, periodWords }: { by: By; options: PickOption[]; setBy: (b: By) => void; q: ReturnType<typeof useQuery<UsageAnswer>>; periodWords: string }) {
   const rows: Shown[] = (q.data?.usage ?? []).map((r) => {
     const key = r[by];
     const name = by === "item" ? `#${key} ${r.title ?? ""}`.trim() : by === "day" ? String(key) : String(key || (by === "model" ? "Not known" : "None"));
@@ -162,15 +197,17 @@ function Breakdown({ by, setBy, q, periodWords }: { by: By; setBy: (b: By) => vo
     { key: "turns", label: "Turns", sort: true, align: "right", render: (r) => whole(r.turns) },
     { key: "cost", label: "Spend", sort: true, align: "right", render: (r) => (r.cost === null ? <span className="text-muted-foreground">{NOT_KNOWN}</span> : dollars(r.cost)) },
     { key: "tokens", label: "Tokens", sort: true, align: "right", render: (r) => (r.tokens === null ? <span className="text-muted-foreground">{NOT_KNOWN}</span> : whole(r.tokens)) },
+    { key: "input_tokens", label: "In", align: "right", wide: true, render: (r) => whole(r.input_tokens) },
     { key: "output_tokens", label: "Out", align: "right", wide: true, render: (r) => whole(r.output_tokens) },
     { key: "cache_read_tokens", label: "Cache read", align: "right", wide: true, render: (r) => whole(r.cache_read_tokens) },
+    { key: "cache_write_tokens", label: "Cache written", align: "right", wide: true, render: (r) => whole(r.cache_write_tokens) },
     { key: "missing", label: "Turns not known", wide: true, render: (r) => <span className="text-xs text-muted-foreground">{r.missing}</span> },
   ];
   return (
     <div id="usage-breakdown" className="grid gap-3">
       <div className="flex flex-wrap items-center gap-3 px-1">
         <h2 className="mr-auto text-balance font-display text-xl font-bold tracking-tight">Breakdown</h2>
-        <Picker name="usage-by" label="Group" variant="chip" options={BY} value={by} onChange={(v) => setBy(v as By)} />
+        <Picker name="usage-by" label="Group" variant="chip" options={options} value={by} onChange={(v) => setBy(v as By)} />
       </div>
       <DataTable name="usage" rows={rows} columns={columns} filterOn={["name"]}
         loading={q.isPending} error={q.isError ? (q.error as Error).message : undefined} onRetry={() => void q.refetch()} />
@@ -187,9 +224,10 @@ function Breakdown({ by, setBy, q, periodWords }: { by: By; setBy: (b: By) => vo
 
 // ------------------------------------------------------------------------------------------------- budgets
 
-function BudgetList() {
-  const q = useBudgets({ refetchOnMount: "always" });
-  const orgs = useOrgs().data?.orgs ?? [];
+function BudgetList({ scope }: { scope: Scope }) {
+  const q = useBudgets({ refetchOnMount: "always" }, scope.query);
+  const { orgs } = useOrg();
+  const elsewhere = q.data?.elsewhere ?? 0;
   const orgName = (id: string) => orgs.find((o) => o.id === id)?.name ?? id;
   const [editing, setEditing] = useState<{ budget: Budget | null } | null>(null);
   const [allowing, setAllowing] = useState<Budget | null>(null);
@@ -198,14 +236,14 @@ function BudgetList() {
   const remove = async (b: Budget) => {
     const yes = await confirm({ name: "budget-remove", danger: true, yes: "Remove budget", title: `Remove the budget ${b.id}?`,
       body: "Nothing is checked against it from the next turn on. What the meter counted stays." });
-    if (yes) await send(`/api/budgets/${encodeURIComponent(b.id)}/remove`, {}, KEYS);
+    if (yes) await send(placeOf(b, "/remove"), {}, KEYS);
   };
   return (
     <>
       <ProblemNote problem={q.data?.problem} />
       <ListCard id="budget-list" title="Budgets" count={q.data ? list.length : undefined}
         actions={<Button id="budget-add" className="wb-glow wb-press h-10 rounded-full px-5" onClick={() => setEditing({ budget: null })}><Plus className="size-4" /> Add budget</Button>}>
-        <p className="-mt-1 px-5 pb-3 text-sm text-muted-foreground">Each is checked before a turn starts. A turn that has started runs to its end, so a budget can be passed by the turn that crosses it.</p>
+        <p className="-mt-1 px-5 pb-3 text-sm text-muted-foreground">Each is checked before a turn starts. A turn that has started runs to its end, so a budget can be passed by the turn that crosses it.{elsewhere ? <span id="budgets-elsewhere">{` ${elsewhere} more ${elsewhere === 1 ? "is" : "are"} for other organizations.`}</span> : null}</p>
         {q.isError ? <ErrorState name="budgets" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
           : q.isPending ? <LoadingRows rows={3} label="Loading budgets" />
           : list.length === 0 ? (
@@ -221,7 +259,7 @@ function BudgetList() {
             </ul>
           )}
       </ListCard>
-      {editing && <BudgetDialog budget={editing.budget} onClose={() => setEditing(null)} />}
+      {editing && <BudgetDialog budget={editing.budget} scope={scope} onClose={() => setEditing(null)} />}
       {allowing && <AllowDialog budget={allowing} onClose={() => setAllowing(null)} />}
       {dialog}
     </>
@@ -325,29 +363,33 @@ function ItemMeters({ b }: { b: Budget }) {
 type ScopeKind = "account" | "org" | "workflow" | "item";
 type BForm = { id: string; scopeKind: ScopeKind; account: string; org: string; workflow: string; measure: Budget["measure"]; limit: string; period: Budget["period"]; tz: string; warn_at: string };
 
-function formOf(b: Budget | null): BForm {
-  const f: BForm = { id: "", scopeKind: "account", account: "", org: "default", workflow: "", measure: "usd", limit: "", period: "month", tz: "", warn_at: "80" };
+function formOf(b: Budget | null, org: string): BForm {
+  const f: BForm = { id: "", scopeKind: "account", account: "", org, workflow: "", measure: "usd", limit: "", period: "month", tz: "", warn_at: "80" };
   if (!b) return f;
   const [kind, rest] = b.scope === "item" ? ["item", ""] : [b.scope.slice(0, b.scope.indexOf(":")), b.scope.slice(b.scope.indexOf(":") + 1)];
   const sk = kind as ScopeKind;
   return {
     ...f, id: b.id, scopeKind: sk, measure: b.measure, period: b.period, limit: String(b.limit), tz: b.tz ?? "", warn_at: String(b.warn_at),
-    account: sk === "account" ? rest : "", org: sk === "org" ? rest : sk === "workflow" ? rest.split("/")[0] : "default",
+    account: sk === "account" ? rest : "", org: sk === "org" ? rest : sk === "workflow" ? rest.split("/")[0] : org,
     workflow: sk === "workflow" ? rest.split("/").slice(1).join("/") : "",
   };
 }
 const scopeOf = (f: BForm) => (f.scopeKind === "item" ? "item" : f.scopeKind === "account" ? `account:${f.account}` : f.scopeKind === "org" ? `org:${f.org}` : `workflow:${f.org}/${f.workflow}`);
 const bodyOf = (f: BForm) => ({ scope: scopeOf(f), measure: f.measure, limit: f.limit.trim(), period: f.period, tz: f.tz.trim(), warn_at: f.warn_at.trim() });
 
-function BudgetDialog({ budget, onClose }: { budget: Budget | null; onClose: () => void }) {
+// `scope`: the organizations and accounts it can count are the page's, the open one's unless all are shown.
+function BudgetDialog({ budget, scope, onClose }: { budget: Budget | null; scope: Scope; onClose: () => void }) {
   const editing = budget !== null;
-  const start = useMemo(() => formOf(budget), [budget]);
+  const { id: org, orgs: every } = useOrg();
+  // The one it was opened in, also when another is opened meanwhile.
+  const [opened] = useState(org);
+  const start = useMemo(() => formOf(budget, opened), [budget, opened]);
   const [f, setF] = useState<BForm>(start);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const set = <K extends keyof BForm>(k: K, v: BForm[K]) => setF((s) => ({ ...s, [k]: v }));
-  const accounts = useAccounts();
+  const accounts = useAccounts({}, scope.every);
   // What the chosen account's program can be counted in: a measure it never reports is not offered first.
   const budgets = useBudgets().data;
   const cannot = budgets?.cannot?.[f.scopeKind === "account" ? f.account : ""] ?? null;
@@ -358,7 +400,9 @@ function BudgetDialog({ budget, onClose }: { budget: Budget | null; onClose: () 
     const measure = !editing && s.measure === "usd" && c?.usd_refused ? "turns" : s.measure;
     return { ...s, account: id, measure };
   });
-  const orgs = useOrgs().data?.orgs ?? [];
+  // One that counts an organization stays with it: another organization's is a budget of its own.
+  const its = orgOfScope(budget?.scope);
+  const orgs = every.filter((o) => (its ? o.id === its : scope.shows(o.id) || o.id === f.org));
   const workflows = useQuery<{ workflows: { id: string; name: string }[] }>({
     queryKey: ["budget-workflows", f.org], enabled: f.scopeKind === "workflow" && !!f.org,
     queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(f.org)}/workflows`),
@@ -381,9 +425,9 @@ function BudgetDialog({ budget, onClose }: { budget: Budget | null; onClose: () 
       const before = bodyOf(start) as Record<string, string>;
       const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
       if (!Object.keys(changed).length) { setBusy(false); onClose(); return; }
-      res = await send(`/api/budgets/${encodeURIComponent(budget.id)}`, changed, KEYS);
+      res = await send(placeOf(budget, "", body.scope), changed, KEYS);
     } else {
-      res = await send("/api/budgets", { id: f2.id.trim(), ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== "")) }, KEYS);
+      res = await send(at(f2.org || org, "/api/budgets"), { id: f2.id.trim(), ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== "")) }, KEYS);
     }
     setBusy(false);
     if (res.r) onClose(); else setRefused(res.error);
@@ -405,7 +449,7 @@ function BudgetDialog({ budget, onClose }: { budget: Budget | null; onClose: () 
         {f.scopeKind === "account" && (
           <Choice label="Account" error={missing.account}>
             <Picker name="budget-account" label="Account" placeholder="Choose an account" value={f.account} onChange={pickAccount} className="h-10 max-w-none"
-              options={(accounts.data?.accounts ?? []).map((a) => ({ value: a.id, label: a.label, description: `${a.id} · ${a.kind_name}` }))} />
+              options={(accounts.data?.accounts ?? []).filter((a) => scope.offers(a.orgs) || a.id === f.account).map((a) => ({ value: a.id, label: a.label, description: `${a.id} · ${a.kind_name}` }))} />
           </Choice>
         )}
         {(f.scopeKind === "org" || f.scopeKind === "workflow") && (
@@ -483,7 +527,9 @@ function AllowDialog({ budget, onClose }: { budget: Budget; onClose: () => void 
     setRefused(null); setTried(true);
     if (bad || noItem) return;
     setBusy(true);
-    const { r, error } = await send(`/api/budgets/${encodeURIComponent(budget.id)}/allow`, budget.items ? { turns: n, item: Number(item) } : { turns: n }, KEYS);
+    // A budget that counts each item is this computer's; what is let past it is one item, in that item's organization.
+    const org = budget.items && orgOfItem(Number(item)), path = placeOf(budget, "/allow");
+    const { r, error } = await send(org ? at(org, path) : path, budget.items ? { turns: n, item: Number(item) } : { turns: n }, KEYS);
     setBusy(false);
     if (r) onClose(); else setRefused(error);
   };

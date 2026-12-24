@@ -15,8 +15,17 @@ import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/
 import { api, ApiError, send } from "@/lib/api";
 import { queryClient } from "@/lib/query";
 import { Button } from "@/components/ui/button";
+import { useHere, type Here } from "@/lib/here";
 import { useOrgs } from "@/lib/org";
 import { useQuery } from "@tanstack/react-query";
+import { ContextWords, FindServers, suggestedName, TryIt, type ContextSaid, type Picked } from "./model-servers";
+
+// Who uses an account, as the page says it: those of the open organization by name, and of the others only how many.
+function usersSaid(users: AccountUser[], here: Here | null) {
+  const named = users.filter((u) => !u.elsewhere && (!here || (u.agent ? here.holdsOrg(u.agent.org) : u.item === null || here.holdsTask(u.item))));
+  const more = users.length - named.length;
+  return { named, more, elsewhere: more ? `${more} ${more === 1 ? "agent or task" : "agents and tasks"} in other organizations` : "" };
+}
 
 // Which organizations' projects may run as the account: none chosen is every one. Shown once there is more than the
 // built-in organization; a login is a shared resource, as a credential "can use" share is elsewhere.
@@ -28,9 +37,12 @@ function OrgsField({ value, onChange, id }: { value: string; onChange: (v: strin
   useEffect(() => { void refetch(); }, [refetch]);
   // Who uses it now, for an account that is there: its named agents and the open items that run as it.
   const users = useQuery({ queryKey: ["account-users", id], enabled: !!id,
-    queryFn: () => api<{ users: { words: string }[] }>("GET", `/api/accounts/${encodeURIComponent(id ?? "")}/users`) }).data?.users;
-  const usedBy = users ? <span id="account-used-by" className="text-xs text-muted-foreground">{users.length
-    ? `Used now by ${users.slice(0, 4).map((u) => u.words).join(", ")}${users.length > 4 ? ` and ${users.length - 4} more` : ""}.` : "Nothing uses it now."}</span> : null;
+    queryFn: () => api<{ users: AccountUser[] }>("GET", `/api/accounts/${encodeURIComponent(id ?? "")}/users`) }).data?.users;
+  const here = useHere();
+  const said = users && usersSaid(users, here);
+  const usedBy = said ? <span id="account-used-by" className="text-xs text-muted-foreground">{said.named.length || said.more
+    ? `Used now by ${[...said.named.slice(0, 4).map((u) => u.words), ...(said.named.length > 4 ? [`${said.named.length - 4} more`] : []), ...(said.elsewhere ? [said.elsewhere] : [])].join(", ")}.`
+    : "Nothing uses it now."}</span> : null;
   const chosen = value.split(",").map((x) => x.trim()).filter(Boolean);
   if (orgs.length < 2 && !chosen.length) return usedBy;
   const flip = (id: string) => onChange((chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]).join(","));
@@ -184,6 +196,28 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   const [useIt, setUseIt] = useState(!currentReady);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
   const missing = tried ? missingIn(f, kinds, apis) : {};
+  // What the servers said of their context sizes, each kept for the address and model it was said of: an answer of "Try
+  // it" about one model that comes after another was picked leaves the other's alone.
+  const [ctxSaid, setCtxSaid] = useState<Record<string, ContextSaid>>({});
+  const ofModel = (base_url: string, model: string) => `${base_url} ${model}`;
+  const keepSaid = (said: ContextSaid) => setCtxSaid((all) => ({ ...all, [ofModel(said.base_url, said.model)]: said }));
+  const saidNow = ctxSaid[ofModel(f.base_url.trim(), f.model.trim())];
+  // A model of a server found on this machine: its values go in the form, where the person can still change each. A
+  // size the server does not say is left empty, never the last pick's. A name the person typed is kept.
+  const lastName = useRef("");
+  const pick = (p: Picked) => {
+    const named = lastName.current;
+    const name = suggestedName(p, (facts?.accounts ?? []).map((a) => a.label));
+    lastName.current = name;
+    setF((s) => ({ ...s, base_url: p.base_url, model: p.model, context_tokens: p.context ? String(p.context) : "", label: !s.label.trim() || s.label === named ? name : s.label }));
+    keepSaid(p);
+  };
+  // "Try it" makes a server load the model, and some say its size only then. It fills an empty field of a new account;
+  // an account that is there keeps what it says, with the server's word beside it.
+  const triedContext = (asked: { base_url: string; model: string }, context: number) => {
+    keepSaid({ base_url: asked.base_url, model: asked.model, context, said_once_loaded: false });
+    if (!editing) setF((s) => s.base_url.trim() === asked.base_url && s.model.trim() === asked.model && !s.context_tokens.trim() ? { ...s, context_tokens: String(context) } : s);
+  };
   // What Workroom knows of the program the form names now.
   const kind = kinds.find((k) => k.kind === f.kind);
 
@@ -285,9 +319,11 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     );
   }
 
-  const field = (k: keyof Form, props: { label: string; hint?: React.ReactNode; optional?: boolean; placeholder?: string; mono?: boolean; type?: string; inputMode?: "numeric"; autoComplete?: string }) => (
+  // An empty field's `example` says that it is one, so nobody takes it for a value that is filled in.
+  const field = (k: keyof Form, props: { label: string; hint?: React.ReactNode; optional?: boolean; example?: string; placeholder?: string; mono?: boolean; type?: string; inputMode?: "numeric"; autoComplete?: string }) => (
     <Field label={props.label} hint={props.hint} optional={props.optional} error={missing[k]}>
-      {(p) => <TextInput {...p} name={k} type={props.type ?? "text"} inputMode={props.inputMode} mono={props.mono} placeholder={props.placeholder}
+      {(p) => <TextInput {...p} name={k} type={props.type ?? "text"} inputMode={props.inputMode} mono={props.mono} className="placeholder:font-sans"
+        placeholder={props.example ? `for example ${props.example}` : props.placeholder}
         autoComplete={props.autoComplete ?? "off"} spellCheck={false} value={String(f[k])} onChange={(e) => set(k, e.target.value as never)} />}
     </Field>
   );
@@ -318,9 +354,12 @@ export function AccountDialog({ account, programs, current, onClose }: { account
         <p className="flex items-center gap-2 text-sm text-muted-foreground">{(() => { const I = WAY[f.way].icon; return <I className="size-4" />; })()}{WAY[f.way].words} · <span className="font-mono">{account.id}</span></p>
       )}
 
+      {/* Before the fields: a pick fills in most of them, the name too. */}
+      {f.way === "server" && !editing && <FindServers picked={{ base_url: f.base_url.trim(), model: f.model.trim() }} said={saidNow} onPick={pick} />}
+
       <div className="grid gap-4 sm:grid-cols-2">
-        {field("label", { label: "Name", hint: "What you call it, shown where a task chooses its agent.", placeholder: f.way === "server" ? "Qwen on this machine" : f.way === "key" ? (apis.find((a) => a.word === f.api)?.short ?? "My key") : "Work plan" })}
-        {!editing && field("id", { label: "Id", optional: true, mono: true, hint: "Lower-case letters, digits and dashes. Left empty, it is made from the name.", placeholder: "work" })}
+        {field("label", { label: "Name", hint: "What you call it, shown where a task chooses its agent.", example: f.way === "server" ? "Local Qwen" : f.way === "key" ? (apis.find((a) => a.word === f.api)?.short ?? "My key") : "Work plan" })}
+        {!editing && field("id", { label: "Id", optional: true, mono: true, hint: "Lower-case letters, digits and dashes. Left empty, it is made from the name.", example: "work" })}
       </div>
 
       {f.way === "signin" && (
@@ -330,17 +369,17 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             <Picker name="account-kind" label="Program" options={signinKinds(kinds, programs)} value={f.kind} onChange={(v) => set("kind", v)} className="h-10 max-w-none" />
           </div>
           {kind?.movable_login && field("login_dir", {
-            label: "Login folder", optional: true, mono: true, placeholder: kind.login_dir ? `${kind.login_dir}-work` : "",
+            label: "Login folder", optional: true, mono: true, example: kind.login_dir ? `${kind.login_dir}-work` : "",
             hint: "A folder of its own for this login, in your home folder. Left empty, it is the program’s usual login.",
           })}
           {kind && kind.program && !kind.movable_login && <p className="text-xs text-muted-foreground">{kind.name} keeps one login on this machine, so it has no login folder.</p>}
-          {field("program", { label: "Program path", optional: !!kind?.program, mono: true, placeholder: kind && !kind.program ? "/usr/local/bin/my-agent" : "", hint: "Only when it is not the program’s usual one on PATH." })}
+          {field("program", { label: "Program path", optional: !!kind?.program, mono: true, example: kind && !kind.program ? "/usr/local/bin/my-agent" : "", hint: "Only when it is not the program’s usual one on PATH." })}
           {kind && !kind.program && (
             <>
-              {field("args", { label: "Start words", optional: true, mono: true, placeholder: "acp --model fast", hint: "The words after the program that start it speaking ACP. Left empty, none." })}
+              {field("args", { label: "Start words", optional: true, mono: true, example: "acp --model fast", hint: "The words after the program that start it speaking ACP. Left empty, none." })}
               <div className="grid gap-4 sm:grid-cols-2">
-                {field("egress", { label: "Network", optional: true, mono: true, placeholder: "api.example.com:443", hint: "The places it may reach, as host:port, with commas between. Left empty, it has no network." })}
-                {field("login_file", { label: "Sign-in file", optional: true, mono: true, placeholder: "~/.my-agent/token.json", hint: "The one file it keeps its sign-in in, shown to it read-only. Left empty, none." })}
+                {field("egress", { label: "Network", optional: true, mono: true, example: "api.example.com:443", hint: "The places it may reach, as host:port, with commas between. Left empty, it has no network." })}
+                {field("login_file", { label: "Sign-in file", optional: true, mono: true, example: "~/.my-agent/token.json", hint: "The one file it keeps its sign-in in, shown to it read-only. Left empty, none." })}
               </div>
             </>
           )}
@@ -370,8 +409,8 @@ export function AccountDialog({ account, programs, current, onClose }: { account
                   options={[{ value: "model", label: "The OpenAI chat API" }, { value: "claude", label: "Anthropic’s Messages API" }]} />
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                {field("base_url", { label: "Address", mono: true, placeholder: "https://llm.example.org:8443", hint: "HTTPS, a host and a port, no path." })}
-                {field("key_header", { label: "Header that takes the key", mono: true, placeholder: "authorization", hint: "authorization sends it as Bearer KEY." })}
+                {field("base_url", { label: "Address", mono: true, example: "https://llm.example.org:8443", hint: "HTTPS, a host and a port, no path." })}
+                {field("key_header", { label: "Header that takes the key", mono: true, example: "authorization", hint: "authorization sends it as Bearer KEY." })}
               </div>
             </>
           )}
@@ -399,11 +438,15 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             )}
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            {field("base_url", { label: "Server address", mono: true, placeholder: "http://127.0.0.1:8010", hint: "http:// or https://, a host and a port, no path." })}
-            {field("model", { label: "Model", mono: true, placeholder: "qwen3-coder", hint: "Its name as the server knows it." })}
+            {field("base_url", { label: "Server address", mono: true, example: "http://127.0.0.1:8010", hint: "http:// or https://, a host and a port, no path." })}
+            {field("model", { label: "Model", mono: true, example: "qwen3-coder", hint: "Its name as the server knows it." })}
           </div>
-          {field("context_tokens", { label: "Context size in tokens", optional: true, mono: true, inputMode: "numeric", placeholder: "131072",
-            hint: "What the server was started with (llama.cpp: --ctx-size). From 1024 to 10000000." })}
+          <div className="grid gap-1.5">
+            {field("context_tokens", { label: "Context size in tokens", optional: true, mono: true, inputMode: "numeric", example: "131072",
+              hint: "What the server was started with (llama.cpp: --ctx-size). From 1024 to 10000000." })}
+            {saidNow && <ContextWords said={saidNow} />}
+          </div>
+          <TryIt kind={f.kind} base_url={f.base_url.trim()} model={f.model.trim()} onContext={triedContext} />
         </>
       )}
       <OrgsField value={f.orgs} onChange={(v) => set("orgs", v)} id={editing ? account?.id : undefined} />
@@ -464,19 +507,23 @@ export function KeyDialog({ account, onClose }: { account: Account; onClose: () 
   );
 }
 
-/** What uses an account: a named agent (with its organization), or an item, in words (GET /api/accounts/ID/users). */
-export type AccountUser = { words: string; item: number | null; working: boolean; agent: { org: string; id: string } | null };
+/** What uses an account: a named agent (with its organization), or an item, in words (GET /api/accounts/ID/users); of
+ *  another organization only that there is one (`elsewhere`), and whether it works now. */
+export type AccountUser = { elsewhere?: true; words: string; item: number | null; working: boolean; agent: { org: string; id: string } | null };
 
 /** Removing an account that agents or items run as: they are listed, and moved to another login first (one on the same
  *  model server where there is one, else the login new work runs as), so nothing is left that cannot run. Removing it
  *  anyway leaves them as they are, and says so; keeping it closes the dialog. */
 export function RemoveDialog({ account, users, accounts, onClose }: { account: Account; users: AccountUser[]; accounts: Account[]; onClose: () => void }) {
+  const here = useHere();
+  const said = usersSaid(users, here);
   const others = accounts.filter((a) => a.id !== account.id && a.found && !(a.default && !a.found));
   const sameServer = account.base_url ? others.find((a) => a.base_url === account.base_url && a.model === account.model) ?? others.find((a) => a.base_url === account.base_url) : undefined;
   const [to, setTo] = useState(sameServer?.id ?? preferredLogin(others)?.id ?? others[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const working = users.filter((u) => u.working);
+  const busyNow = [...said.named.filter((u) => u.working).map((u) => u.words), ...(working.some((u) => !said.named.includes(u)) ? ["work in other organizations"] : [])];
   const remove = async (body: Record<string, unknown>) => {
     setBusy(true); setRefused(null);
     const { r, error } = await send(`/api/accounts/${encodeURIComponent(account.id)}/remove`, body, [...KEYS, ["org-agents"]]);
@@ -492,15 +539,16 @@ export function RemoveDialog({ account, users, accounts, onClose }: { account: A
       extra={to ? <Button type="button" id="account-remove-anyway" variant="ghost" className="h-10 rounded-full px-4 text-destructive hover:text-destructive" disabled={busy}
         onClick={() => void remove({ anyway: true })}>Remove anyway</Button> : null}>
       <ul id="account-users" className="grid gap-1 text-sm">
-        {users.map((u) => <li key={u.words} data-user={u.agent ? `agent:${u.agent.id}` : `item:${u.item}`} className="flex items-center gap-2">
+        {said.named.map((u) => <li key={u.words} data-user={u.agent ? `agent:${u.agent.id}` : `item:${u.item}`} className="flex items-center gap-2">
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />{u.words}{u.working ? <span className="text-xs text-wb-s-amber">(working now)</span> : null}</li>)}
+        {said.elsewhere ? <li data-user="elsewhere" className="flex items-center gap-2"><span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />{said.elsewhere}</li> : null}
       </ul>
       {others.length ? (
         <Field label="Move them to" hint={<>Each agent then runs as {toName}, with the program it brings; an item’s next turn starts a new conversation. Remove anyway leaves them unable to run until you pick another login for each.</>}>
           {() => <div id="account-move-to"><Picker name="account-move-to" className="max-w-none" label="Move them to" options={loginOptions(others)} value={to} onChange={setTo} /></div>}
         </Field>
       ) : <p className="text-sm text-muted-foreground">There is no other login to move them to. Add one first, or remove it anyway: they cannot run until it is back.</p>}
-      {working.length > 0 && <p id="account-remove-working" className="text-sm text-wb-s-amber">{working.map((u) => u.words).join(", ")} {working.length === 1 ? "is" : "are"} working now. Removing the account stops {working.length === 1 ? "that turn" : "those turns"}: without it {working.length === 1 ? "it" : "they"} could do nothing more.</p>}
+      {working.length > 0 && <p id="account-remove-working" className="text-sm text-wb-s-amber">{busyNow.join(", ")} {working.length === 1 ? "is" : "are"} working now. Removing the account stops {working.length === 1 ? "that turn" : "those turns"}: without it {working.length === 1 ? "it" : "they"} could do nothing more.</p>}
       <Refusal text={refused} />
     </FormDialog>
   );

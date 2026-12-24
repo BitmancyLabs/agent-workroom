@@ -4,6 +4,7 @@ import json, pathlib, shutil, sqlite3, time
 from flow_model_chat import ChatServer
 from flow_same_tools import every_kind
 from flowlib import answer_all, check, idle, ModelServer, new_repo, record_of, says, step_yaml, workflow_yaml
+from servicelib import Service, Services
 
 FAKE_MCP = pathlib.Path(__file__).resolve().parent / "fake_mcp.py"
 
@@ -27,14 +28,17 @@ def servers(h, kind, chat, view, turn=-1):
     return sorted({s.split(" (")[0] for s in line.removeprefix("mcp servers: ").split(", ")} - {"workroom", "none"})
 
 
-# fits: crates/workroom/src/engine/mcp.rs crates/workroom/src/engine/task_agent.rs crates/workroom/src/consent/*
+# fits: crates/workroom/src/engine/mcp.rs crates/workroom/src/engine/task_agent.rs crates/workroom/src/engine/services/* crates/workroom/src/tools_bridge.rs crates/agent/src/pi_tools.mjs crates/chat-agent/src/servers.rs crates/workroom/src/consent/*
 # seconds: 20
 def every_agents_tool(base, others):
     """A tool the person gave every agent reaches a task with no named agent, for each kind of agent, and a quick chat;
     one given to nobody reaches none, nor does any tool for every agent a step that only reads the work. "Before you
     start" says who may use each, and asks again when more agents may. Who may use a tool is set from the tool too, and
     taking it back reaches the next turn of a task."""
-    server, chat = ModelServer(), ChatServer()
+    if not shutil.which("openssl"):
+        return check(False, "this part needs the openssl program, to make a certificate for the stand-in service")
+    server, chat, far = ModelServer(), ChatServer(), Service("far.example")
+    web = Services(base / "every-web", far)
     try:
         program = base / "every-programs" / "fake_mcp.py"
         program.parent.mkdir(); shutil.copy(FAKE_MCP, program); program.chmod(0o755)
@@ -45,11 +49,13 @@ def every_agents_tool(base, others):
             check(shared["tool"]["id"] == "shared-echo" and shared["consent_needed"] is True and "No agent may use it yet" in mine["said"],
                   "a tool gets its id from its name, and one added with no word on who may use it is for nobody", str(shared) + str(mine))
 
-        runs = every_kind(base, others, "every", {}, server, chat, first=tools)
+        projects = []
+        runs = every_kind(base, others, "every", web.env, server, chat, first=tools)
         for n, (name, h, kind) in enumerate(runs):
             c = accept(h)
             text = json.dumps(c["text"]).replace('\\"', '"')
             project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"repo-every-{n}"))})["id"]
+            projects.append(project)
             if n == 0:
                 check(c["accepted"] is False and 'Tool (MCP server) shared-echo ("Shared echo"), for every agent' in text
                       and "Tool (MCP server) nobodys, for no agent yet" in text and "for every agent, in any task and any quick chat" in text,
@@ -167,16 +173,21 @@ def every_agents_tool(base, others):
         check(left() == ["Bash"] and needed is True, "given to every agent in a text editor, the same, and \"Before you start\" asks again", str(left()) + str(needed))
         cfg.write_text(by_hand); db.close()
 
-        # A remote tool for every agent does not reach a program that takes none: said once, not in every turn.
-        h.ok("POST", "/api/mcp", {"name": "Far", "url": "https://127.0.0.1:9/mcp", "users": {"every": True}})
-        accept(h)
-        t = h.new_task(project, "mcp", title="Far", start=True)
-        h.wait(t, lambda v: idle(v) and v["turns"])
-        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "mcp"})
-        v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
-        notes = [e["data"] for e in v["events"] if e["kind"] == "note" and "does not take remote tools" in e["data"].get("text", "")]
-        check(servers(h, "acp", chat, v) == ["shared-echo"] and len(notes) == 1 and not notes[0].get("error"), "a remote tool a program cannot take is said once, and not as a fault", str(notes))
-        view = claude.ok("GET", "/api/mcp")
-        check(view["programs_only"] == ["Pi", "Model only"], "the list of tools names the programs that take none on the internet", str(view["programs_only"]))
+        # A service on the internet given to every agent: each kind is told of its tools and calls one, by the same name
+        # and with the same question, however its program takes tools. Workroom is what reaches the service.
+        for (name, h, kind), project in zip(runs, projects):
+            if "far" not in [x["id"] for x in h.ok("GET", "/api/mcp")["tools"]]:
+                h.ok("POST", "/api/mcp", {"name": "Far", "url": far.url, "users": {"every": True}})
+                accept(h)
+            sent = len(far.calls())
+            line = "tools: " + json.dumps([["mcp__far__find", {"text": kind}]]) if kind == "mo" else f"mcpcall far find {kind}"
+            t = h.new_task(project, line, title=f"Far, {kind}", kind=kind, start=True)
+            asked = h.wait(t, lambda v: v["permissions"])["permissions"][0]
+            early = far.calls()[sent:]
+            said = "\n".join(says(answer_all(h, t)))
+            if kind == "mo":
+                said = "\n".join(m["content"] for m in chat.asked[-1]["body"]["messages"] if m["role"] == "tool")
+            check([asked["tool"], asked["input"], early] == ["mcp__far__find", {"text": kind}, []] and far.calls()[sent:] == [("find", {"text": kind})] and f"far.example find: {kind}" in said,
+                  f"{name}: a service's tool is asked about once, by its name, called by Workroom, and answered", json.dumps([asked["tool"], asked["input"], early, said[-700:]]))
     finally:
-        server.close(); chat.close()
+        server.close(); chat.close(); web.close()

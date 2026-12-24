@@ -2,6 +2,15 @@
 
 use super::super::warm::{self, Program};
 use super::*;
+use std::time::Instant;
+
+/// How long the error output of a program with no sandbox is waited for once it has ended: something it left running
+/// may hold it open.
+const LEFT_WAIT: Duration = Duration::from_secs(2);
+
+fn has_ended(child: &Mutex<Child>) -> bool {
+    matches!(lock(child).try_wait(), Ok(Some(_)))
+}
 
 impl Engine {
     /// Give the running Claude Code turn the person's waiting messages (or only the one `only` names), in their
@@ -36,7 +45,8 @@ impl Engine {
             let mut extra = composer::Extra::stored_in(&row);
             extra.mentions = composer::mentions_in(&text, &ctx.worktree);
             self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
-            let mut content = vec![json!({"type": "text", "text": extra.text_after(&text)})];
+            let mut content =
+                vec![json!({"type": "text", "text": ctx.words(&extra.text_after(&text))})];
             content.extend(extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
             }));
@@ -95,10 +105,7 @@ impl Engine {
     /// ends. This runs on the turn's own thread, which lives until the program has ended: the kernel ends the
     /// program when the thread that started it is gone, so a killed Workroom leaves nothing running.
     pub(in crate::engine) fn drive(&self, live: &Arc<Live>, ctx: &TurnCtx) -> TurnEnd {
-        let mut end = TurnEnd {
-            count: crate::budgets::Count::new(ctx.total_before),
-            ..TurnEnd::default()
-        };
+        let mut end = TurnEnd::default();
         // The project's agent: a project can run another program than the rest.
         let agent = match self.agent_in_turn(ctx.task_id, live) {
             Ok(agent) => agent,
@@ -123,14 +130,30 @@ impl Engine {
         self.packages_notice(ctx);
         self.runtime_notice(ctx);
         self.serving_notice(ctx);
+        // In the task that makes a quick check from the person's sentences, what its agent needs is there before it starts.
+        // Before the setup, which may leave files that are not the person's.
+        let more = self.own_words_before_turn(live, ctx).map(|prompt| TurnCtx {
+            prompt,
+            ..ctx.clone()
+        });
+        let ctx = more.as_ref().unwrap_or(ctx);
         if !live.set_up.load(Ordering::SeqCst) {
             self.set_up_sandbox(live, ctx);
         }
+        self.run_turn(live, ctx, &agent)
+    }
+
+    /// Give the turn to the agent's program, one kept ready or a new one, with nothing counted yet.
+    fn run_turn(&self, live: &Arc<Live>, ctx: &TurnCtx, agent: &AgentEntry) -> TurnEnd {
+        let mut end = TurnEnd {
+            count: crate::budgets::Count::new(ctx.total_before),
+            ..TurnEnd::default()
+        };
         let acp = agent.protocol() == Protocol::Acp;
         let argv = if acp {
-            self.acp_argv(live, &agent, ctx, &mut end)
+            self.acp_argv(live, agent, ctx, &mut end)
         } else {
-            self.claude_argv(&agent, ctx)
+            self.claude_argv(agent, ctx)
         };
         let key = self.warm_key(ctx, &argv);
         self.run_agent(live, ctx, argv, acp, end, key)
@@ -180,15 +203,16 @@ impl Engine {
         let web = self.web_for(ctx.task_id);
         let mut system = format!(
             "{}{}",
-            with_network(
+            where_it_runs(
                 &for_folder(AUTHOR_NOTE, self.task_is_kept(ctx.task_id)),
+                ctx.open.is_some(),
                 &agent.told_network(),
                 web.as_ref(),
             ),
             self.chat_note(ctx.task_id)
         );
         if ctx.read_only {
-            system.push_str(READER_NOTE);
+            system.push_str(reads_only(ctx.open.is_some()));
         }
         system.push_str(&self.guidance_note(ctx));
         if let Some(text) = self.org_note(ctx) {
@@ -216,17 +240,24 @@ impl Engine {
             system.push_str(&text);
         }
         system.push_str(&self.project_notes(ctx));
-        add(&["--append-system-prompt", &system]);
+        add(&["--append-system-prompt", &ctx.words(&system)]);
         // The folders the person shared are read-only binds below /opt/ref: the program's file tools refuse a path
         // outside its working folders (`blockReadsOutsideWorkingDirectories`, the wall), so the place is named as one
         // of them. Nothing there can be written: the binds are read-only. `--add-dir` takes every word up to the next
         // flag, so a flag follows it.
         if self.has_shares(ctx) {
             add(&["--add-dir", super::super::shares::SHARE_ROOT]);
+            // With no sandbox the folders are links there, and the program looks at where a link leads.
+            for (folder, _) in agent.extra_ro.iter().filter(|_| ctx.open.is_some()) {
+                add(&[folder]);
+            }
         }
         // Settings files in the work copy (the project's, or ones an agent wrote there) are not loaded: what a
         // tool may do is decided in Workroom's page and nowhere else.
         add(&["--setting-sources", "user"]);
+        if let Some(open) = &ctx.open {
+            add(&["--settings", &open.claude_settings().to_string_lossy()]);
+        }
         // Of its own web tools, those that do not work here are off: it is given Workroom's (`web.rs`), and not two of
         // each. The flag takes every word up to the next flag, and one always follows it.
         if let Some(off) = web.as_ref().and_then(|w| w.switched_off()) {
@@ -356,15 +387,24 @@ impl Engine {
             return end;
         }
         // A program kept from the last turn, started with what this one would be. One that was not is ended.
-        let kept = match &key {
+        let taken = match &key {
             Some(key) => warm::take(live, key, &ctx.resume, acp),
             None => {
                 warm::end_kept(live);
-                None
+                warm::Taken::None
             }
+        };
+        let (kept, late) = match taken {
+            warm::Taken::Kept(kept, late) => (Some(*kept), late),
+            warm::Taken::Gone => {
+                self.kept_gone(ctx, "");
+                (None, Vec::new())
+            }
+            warm::Taken::None => (None, Vec::new()),
         };
         let again = kept.is_some();
         end.kept = again;
+        let answers = kept.as_ref().is_some_and(|k| k.answers);
         let (program, acp_kept) = match kept {
             Some(kept) => (kept.program, kept.acp),
             None => match self.start_agent(live, ctx, &argv) {
@@ -421,7 +461,7 @@ impl Engine {
         }
         // A stop that came while the program was being started found nothing to end. It is ended now.
         if live.stop_asked.load(Ordering::SeqCst) {
-            end_program(&child);
+            live.end_program(&child);
             if let Some(unit) = &unit {
                 kill_unit(unit);
             }
@@ -502,7 +542,7 @@ impl Engine {
                         // As a stop does: the program's group, and its whole systemd scope when it has one, so that
                         // a process of the turn that left the group and holds its output does not keep the turn
                         // reading.
-                        end_program(&child);
+                        live.end_program(&child);
                         end_at_once(&live);
                         break;
                     }
@@ -510,8 +550,9 @@ impl Engine {
             })
         });
         let user_message = || {
-            let mut content =
-                vec![json!({"type": "text", "text": ctx.extra.text_after(&ctx.prompt)})];
+            let mut content = vec![
+                json!({"type": "text", "text": ctx.words(&ctx.extra.text_after(&ctx.prompt))}),
+            ];
             content.extend(ctx.extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
             }));
@@ -531,22 +572,39 @@ impl Engine {
                 user_message(),
             ],
         };
+        if !acp {
+            end.asking.early = again;
+            for line in &late {
+                let line = String::from_utf8_lossy(line);
+                self.on_line(live, ctx, line.trim_end_matches(['\n', '\r']), &mut end);
+            }
+            Self::early_over(&mut end);
+            end.asking.early = answers;
+            if again {
+                end.count.program_goes_on();
+            }
+        }
         for message in &first {
             if let Err(e) = self.send(live, ctx, message) {
                 end.error = Some(e);
                 break;
             }
         }
+        Self::acp_starts_at(ctx, acp_kept.as_ref().and_then(|k| k.stands), &mut end);
         if let Some(kept) = acp_kept {
-            self.acp_again(live, ctx, &mut end, kept);
+            self.acp_again(live, ctx, &mut end, kept, &late);
         }
-        if !acp && end.error.is_none() {
+        // Nothing is sent into a kept program after its prompt before it has said something: it may have ended.
+        let mut steers = !acp && end.error.is_none();
+        if steers && !again {
             *lock(&live.steerable) = Some(ctx.clone());
         }
+        let mut silent = true;
         // Read until the output ends; or, for a program that may be kept, until its answer asks for that and the
         // turn went well enough to keep it.
         let mut asked_to_keep = false;
         let mut parked = false;
+        let mut left_ended = false;
         // An agent program that only starts another one never reaches its model (`launchers.rs`).
         let mut launcher = launchers::Watch::new(!again);
         let ran_a_tool = |end: &TurnEnd| end.parts.tools > 0 || end.acp.ran_a_tool();
@@ -554,13 +612,17 @@ impl Engine {
             if end.error.is_none() {
                 if let Some(why) = launcher.look(live, ran_a_tool(&end)) {
                     end.error = Some(why);
-                    end_program(&child);
+                    live.end_program(&child);
                     end_at_once(live);
                 }
             }
             match lines.recv_timeout(Duration::from_millis(100)) {
                 Ok(warm::Out::Line(buf)) => {
                     heard.store(since.elapsed().as_millis() as u64, Ordering::SeqCst);
+                    silent = false;
+                    if std::mem::take(&mut steers) && again {
+                        *lock(&live.steerable) = Some(ctx.clone());
+                    }
                     let line = String::from_utf8_lossy(&buf);
                     let line = line.trim_end_matches(['\n', '\r']);
                     if acp {
@@ -572,10 +634,19 @@ impl Engine {
                 Ok(warm::Out::TooLong) => {
                     end.error =
                         Some("the agent sent a line longer than 16 MiB; the turn was ended".into());
-                    end_program(&child);
+                    live.end_program(&child);
                     break;
                 }
                 Ok(warm::Out::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                // With no sandbox what the program left running does not end with it, and may hold its output open.
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    if live.open.is_some() && has_ended(&child) =>
+                {
+                    lock(&live.fence).end_left();
+                    if std::mem::replace(&mut left_ended, true) {
+                        break;
+                    }
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
             if !acp {
@@ -626,7 +697,7 @@ impl Engine {
                 .ok()
                 .and_then(|s| s["agent_session"].as_str().map(str::to_string))
                 .unwrap_or_default();
-            let acp_kept = acp.then(|| end.acp.kept());
+            let acp_kept = acp.then(|| end.acp.kept(&end.model, end.count.program_stands()));
             let secs = self.agents().warm_secs;
             match warm::keep(
                 live,
@@ -634,6 +705,7 @@ impl Engine {
                 key.unwrap_or_default(),
                 conversation,
                 acp_kept,
+                end.asking.answered,
                 secs,
             ) {
                 Ok(_) => {
@@ -667,7 +739,49 @@ impl Engine {
             run,
             scratch,
         };
-        self.program_ended(live, ctx, program, end, Some((quieted, quiet, renewed)))
+        // It ended as it was let go on (one that was gone before is found by `warm::take`): it takes nothing any more, so
+        // nobody has read the prompt, and a new program is started for the turn as if none had been kept. Claude Code is
+        // asked where its total stands ahead of the prompt, and answers that at once: without a word it has read
+        // neither. Another agent may work on a prompt it has read and say nothing for a while: it is not sent twice.
+        let unread = match &end.error {
+            None => !acp,
+            Some(why) => why.starts_with(NOT_WRITTEN),
+        };
+        let gone = again
+            && silent
+            && unread
+            && !live.stop_asked.load(Ordering::SeqCst)
+            && !quieted.load(Ordering::SeqCst)
+            && program.scratch.as_ref().and_then(|w| w.ended()).is_none();
+        let ended = self.program_ended(live, ctx, program, end, Some((quieted, quiet, renewed)));
+        if !gone {
+            return ended;
+        }
+        match self.agent_in_turn(ctx.task_id, live) {
+            Ok(agent) => {
+                self.kept_gone(ctx, &ended.stderr);
+                // The one that is gone may have asked to be kept after this turn: the new one has not answered yet.
+                live.park.store(0, Ordering::SeqCst);
+                self.run_turn(live, ctx, &agent)
+            }
+            Err(_) => ended,
+        }
+    }
+
+    /// Say that the program kept ready had ended, and that another is started for the turn.
+    fn kept_gone(&self, ctx: &TurnCtx, stderr: &str) {
+        self.emit(
+            ctx.task_id,
+            ctx.sid,
+            "note",
+            json!({"text": "The agent that was kept ready had ended meanwhile, so it is started again. Nothing is lost."}),
+        );
+        self.note(
+            ctx.task_id,
+            "workroom",
+            "agent.kept_gone",
+            json!({"session": ctx.sid, "turn": ctx.turn_id, "stderr": clip(stderr, 600)}),
+        );
     }
 
     /// Start the turn's program behind the session's fence.
@@ -688,7 +802,7 @@ impl Engine {
                 );
             }
         }
-        let mut run = match lock(&live.fence).command(argv, now()) {
+        let mut run = match lock(&live.fence).command(argv) {
             Ok(run) => run,
             Err(e) => {
                 self.take_sign_in_out(live, ctx);
@@ -723,13 +837,11 @@ impl Engine {
         );
         // How it is ended when the disk is almost full: as a stop does, or as a program kept ready is.
         let end = move || {
-            if weak
-                .upgrade()
-                .is_some_and(|live| warm::end_if_kept(&live, &child))
-            {
-                return true;
+            match weak.upgrade() {
+                Some(live) if warm::end_if_kept(&live, &child) => return true,
+                Some(live) => live.end_program(&child),
+                None => end_program(&child),
             }
-            end_program(&child);
             if let Some(unit) = &unit {
                 kill_unit(unit);
             }
@@ -775,9 +887,12 @@ impl Engine {
         watched: Option<(Arc<AtomicBool>, u64, Arc<AtomicUsize>)>,
     ) -> TurnEnd {
         // The rest of its output, which no turn reads any more.
-        while let Ok(out) = program.lines.recv() {
-            if matches!(out, warm::Out::End) {
-                break;
+        loop {
+            match program.lines.recv_timeout(Duration::from_millis(100)) {
+                Ok(warm::Out::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                // Something that was not found holds it open (as in the turn's loop).
+                Err(_) if live.open.is_some() && has_ended(&program.child) => break,
+                _ => {}
             }
         }
         let status = loop {
@@ -787,8 +902,17 @@ impl Engine {
                 Err(_) => break None,
             }
         };
+        if live.open.is_some() {
+            lock(&live.fence).end_left();
+        }
         if let Some(errors) = program.errors {
-            let _ = errors.join();
+            let since = Instant::now();
+            while live.open.is_some() && !errors.is_finished() && since.elapsed() < LEFT_WAIT {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if live.open.is_none() || errors.is_finished() {
+                let _ = errors.join();
+            }
         }
         if let Some((quieted, quiet, renewed)) = watched {
             if quieted.load(Ordering::SeqCst) {
@@ -822,6 +946,9 @@ impl Engine {
         end.stderr = redact(&lock(&program.tail)).into_owned();
         if let Some(status) = status {
             end.outcome = Some(lock(&live.fence).outcome(&program.run, status));
+        }
+        if let Some(why) = lock(&live.ended_for).take() {
+            end.error = Some(why);
         }
         if let Some(why) = program.scratch.as_ref().and_then(|w| w.ended()) {
             let said = format!(

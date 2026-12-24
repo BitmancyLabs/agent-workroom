@@ -171,7 +171,19 @@ impl Engine {
 
     /// A task's place in the line as it is told (`line_view`'s, or null). Nothing of the line starts while "Before you
     /// start" is not accepted or a restart waits, whatever room there is; what holds this task alone is said first.
-    pub(super) fn say_line(&self, task_id: i64, line: Value, all: &HoldsAll) -> Value {
+    ///
+    /// One that waits for room in its workflow (`actions/room.rs`) says that, but where a turn of it is asked for already
+    /// and has a reason of its own (`waits`): that turn comes first, and one reason is said at a time.
+    pub(super) fn say_line(
+        &self,
+        task_id: i64,
+        line: Value,
+        waits: &Value,
+        all: &HoldsAll,
+    ) -> Value {
+        if line["for"] == "step" || line["for"] == "start" {
+            return if waits.is_null() { line } else { Value::Null };
+        }
         // One that waits for other tasks says so (`starts_after.rs`), with what holds it once they are finished.
         if line.is_null() || line["for"] == "after" {
             return line;
@@ -231,7 +243,10 @@ impl Engine {
         if row["message_since"].is_i64() && (row["message_rest"] == 1 || goes()) {
             return true;
         }
-        row["told"] == 1 && all.restart(self).is_some() && self.message_wakes(id)
+        row["told"] == 1
+            && all.restart(self).is_some()
+            && !task_facts::waits_for_room(task)
+            && self.message_wakes(id)
     }
 }
 

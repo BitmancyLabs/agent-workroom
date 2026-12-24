@@ -55,6 +55,7 @@ pub(super) fn text_of(file: &str, bytes: &[u8]) -> Option<Text> {
                 whole = sheets.len() < office::SHEETS
                     && sheets.iter().all(|s| {
                         s["more_rows"] == 0
+                            && s["unread"] != true
                             && s["rows"].as_array().is_none_or(|r| {
                                 r.iter()
                                     .all(|r| r.as_array().is_none_or(|c| c.len() < office::COLUMNS))

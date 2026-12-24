@@ -57,12 +57,13 @@ pub const ORG_DEFAULT: &str = "default";
 /// The five kinds of step, in the order a board shows them (`category_rank`; inside one, the file's order). `done` and `stopped` are final.
 pub const CATEGORIES: [&str; 5] = ["backlog", "active", "waiting", "done", "stopped"];
 /// The keys a workflow file may have.
-pub const KEYS: [&str; 7] = [
+pub const KEYS: [&str; 8] = [
     "schema",
     "id",
     "name",
     "about",
     "start",
+    "stop_new_when_waiting",
     "steps",
     "schedules",
 ];
@@ -74,7 +75,7 @@ pub const SCHEDULE_KEYS: [&str; 9] = [
 pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
 pub const MAX_SCHEDULES: usize = 20;
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 17] = [
+pub const STEP_KEYS: [&str; 19] = [
     "id",
     "name",
     "about",
@@ -83,7 +84,9 @@ pub const STEP_KEYS: [&str; 17] = [
     "prompt",
     "access",
     "show",
+    "beside",
     "independent_of",
+    "max_items",
     "max_visits",
     "on_cap",
     "stall_after",
@@ -101,12 +104,18 @@ pub const ACCESS_READ: &str = "read";
 /// last message of the agent that worked on the item before, the end of the last command's output, how the project's
 /// check stands for the work as it is, and the last note of each step.
 pub const SHOWS: [&str; 5] = ["diff", "last_message", "command_output", "check", "notes"];
+/// What may go on beside a step's agent while it reads the item's work: the project's own check, of the same commit.
+pub const BESIDE: [&str; 1] = [BESIDE_CHECK];
+pub const BESIDE_CHECK: &str = "run_check";
 /// What a step's actions may hang on.
 pub const TRIGGERS: [&str; 5] = ["enter", "turn_end", "comment", "children_done", "unblocked"];
 /// The actions that are one word.
 pub const PLAIN_ACTIONS: [&str; 4] = ["start_agent", "use_outcome", "wait_for_person", "run_check"];
 /// The actions that take a value.
 pub const VALUE_ACTIONS: [&str; 3] = ["move_to", "run_command", "create_items"];
+/// The highest `max_items` of a step and `stop_new_when_waiting` of a workflow. Neither has a default: a file that
+/// does not say one has no such limit (`engine/actions/room.rs`).
+pub const MAX_ITEMS_LIMIT: i64 = 100;
 /// How often an item may come into a step, where the step does not say.
 pub const DEFAULT_MAX_VISITS: i64 = 3;
 pub const MAX_VISITS: i64 = 50;
@@ -137,6 +146,8 @@ pub const COMMAND_FAILED: &str = "failed";
 /// The word for a project's check that could not run, or is not known to have passed (`run_check`), beside `ok` and
 /// `failed`.
 pub const CHECK_NOT_RUN: &str = "not-run";
+/// The words that only the project's check reports.
+pub const CHECK_WORDS: [&str; 3] = [COMMAND_OK, COMMAND_FAILED, CHECK_NOT_RUN];
 const MAX_STEPS: usize = 50;
 const MAX_NAME: usize = 60;
 const MAX_ABOUT: usize = 300;
@@ -279,10 +290,15 @@ pub struct Step {
     pub access: String,
     /// Words of `SHOWS`, in the file's order: what is added to what the step's agent is told.
     pub show: Vec<String>,
+    /// Words of `BESIDE`: what goes on at the same time as the step's agent, which only reads. The item goes on once
+    /// both have ended (`engine/actions/beside.rs`). Empty: nothing.
+    pub beside: Vec<String>,
     /// Steps whose agent may not take a turn here: an agent that is started in this step must be another named
     /// agent than the one whose turn last ended in each of them, on another model where both models are known
     /// (`engine/actions/agents.rs`, `put_step_agent`). Empty: any agent may.
     pub independent_of: Vec<String>,
+    /// How many items may be in this step at once, by the workflow's own moves. 0: not said, no limit.
+    pub max_items: i64,
     pub max_visits: i64,
     /// Where an item goes when it has been here `max_visits` times. Empty: not said.
     pub on_cap: String,
@@ -309,11 +325,14 @@ impl Step {
         is_final(&self.category)
     }
 
-    /// Does an item wait here for the project's own check?
+    /// Does an item wait here for the project's own check, alone or beside the step's agent?
     pub fn runs_check(&self) -> bool {
-        self.on
-            .iter()
-            .any(|(_, acts)| acts.contains(&Action::RunCheck))
+        !self.beside.is_empty() || self.acts(&Action::RunCheck)
+    }
+
+    /// Does one of the step's lists have this action?
+    pub fn acts(&self, action: &Action) -> bool {
+        self.on.iter().any(|(_, acts)| acts.contains(action))
     }
 
     /// Who has the next move when an item comes into this step, worked out from what the file says the step does,
@@ -396,6 +415,8 @@ pub struct Workflow {
     pub name: String,
     pub about: String,
     pub start: String,
+    /// With this many items or more waiting for a person, the workflow starts nothing new. 0: not said, no limit.
+    pub stop_new_when_waiting: i64,
     pub steps: Vec<Step>,
     pub schedules: Vec<Schedule>,
 }
@@ -443,11 +464,17 @@ impl Workflow {
                     s.on.iter()
                         .map(|(t, acts)| (t.clone(), acts.iter().map(Action::json).collect()))
                         .collect();
+                if !s.beside.is_empty() {
+                    v["beside"] = json!(s.beside);
+                }
                 if !s.independent_of.is_empty() {
                     v["independent_of"] = json!(s.independent_of);
                 }
                 if s.stall_secs > 0 {
                     v["stall_secs"] = json!(s.stall_secs);
+                }
+                if s.max_items > 0 {
+                    v["max_items"] = json!(s.max_items);
                 }
                 v["on"] = Value::Object(on);
                 v["outcomes"] = Value::Object(
@@ -460,6 +487,9 @@ impl Workflow {
             })
             .collect();
         let mut v = json!({"schema": SCHEMA, "id": self.id, "name": self.name, "about": self.about, "start": self.start, "steps": steps});
+        if self.stop_new_when_waiting > 0 {
+            v["stop_new_when_waiting"] = json!(self.stop_new_when_waiting);
+        }
         // A workflow with none reads as it did before there were schedules.
         if !self.schedules.is_empty() {
             v["schedules"] = self.schedules.iter().map(Schedule::json).collect();
@@ -621,7 +651,16 @@ impl Workflow {
                 .into_iter()
                 .filter(|w| !s.outcomes.iter().any(|(word, _)| word == w))
                 .collect();
-            if s.runs_check() && !silent.is_empty() {
+            if !s.beside.is_empty() {
+                // Where the check passed the agent's word is followed: `ok` is none of this step's.
+                if silent.contains(&COMMAND_FAILED) {
+                    out.push(Said {
+                        line: s.line,
+                        step: s.id.clone(),
+                        text: "the project's check runs beside the agent here, and this step does not say where failed leads: an item whose check fails waits for you then".into(),
+                    });
+                }
+            } else if s.runs_check() && !silent.is_empty() {
                 out.push(Said {
                     line: s.line,
                     step: s.id.clone(),

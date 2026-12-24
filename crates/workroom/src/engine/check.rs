@@ -8,9 +8,12 @@
 //! metadata, as the agent's has none, so a command that runs git finds no repository. It may run for
 //! `CHECK_TIMEOUT` at most. The result changes nothing by itself: nothing is merged or refused because of it.
 
+use super::command_memory::Ceiling;
 use super::parts::Followed;
 use super::*;
 use std::cell::Cell;
+use std::ffi::OsStr;
+use std::os::fd::OwnedFd;
 use std::sync::atomic::AtomicU64;
 use std::time::Instant;
 
@@ -18,6 +21,8 @@ use std::time::Instant;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Why a check that a stop of Workroom ended has no result: it runs again (`checks_after_restart`).
 pub(super) const CUT_BY_A_STOP: &str = "Workroom ended while it ran";
+/// Why a check that a person ended has no result ([`Engine::stop_check`]).
+pub(super) const STOPPED: &str = "a person stopped it";
 /// The longest for a check the person let start sandboxes or browsers of its own (`check_fix::CHECK_NEEDS`): a
 /// project's whole verification, page tests in a browser included.
 pub(super) const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
@@ -213,6 +218,8 @@ pub(super) struct Limits<'a> {
     silent: Option<Duration>,
     /// Set when it is to end now.
     stop: Option<&'a AtomicBool>,
+    /// The memory it is held to, when that is less than any other's.
+    ceiling: Option<&'a Ceiling>,
 }
 
 impl From<Duration> for Limits<'_> {
@@ -221,6 +228,7 @@ impl From<Duration> for Limits<'_> {
             most,
             silent: None,
             stop: None,
+            ceiling: None,
         }
     }
 }
@@ -233,7 +241,29 @@ impl<'a> Limits<'a> {
             most: HEAVY_CHECK_TIMEOUT,
             silent: Some(silent_timeout()),
             stop: Some(stop),
+            ceiling: None,
         }
+    }
+
+    /// The project's check: its own limit, and a person's stop.
+    fn of_the_check(stop: &'a AtomicBool) -> Limits<'a> {
+        Limits {
+            most: HEAVY_CHECK_TIMEOUT,
+            silent: None,
+            stop: Some(stop),
+            ceiling: None,
+        }
+    }
+
+    /// The same, held to the memory `ceiling` says, if one is given.
+    pub(super) fn within(self, ceiling: Option<&'a Ceiling>) -> Limits<'a> {
+        Limits { ceiling, ..self }
+    }
+
+    /// The most memory its sandbox may hold, `most` when it has no ceiling, as systemd reads it.
+    pub(super) fn memory_max(&self, most: &str) -> String {
+        self.ceiling
+            .map_or_else(|| most.to_string(), |c| c.bytes().to_string())
     }
 
     /// Both limits of an agent's run, for the description of the tool that starts it.
@@ -342,6 +372,10 @@ pub(super) struct CheckEnd {
     pub output: String,
     pub why: String,
 }
+
+/// How long a check that ended waits for the workflow to bring the item into the step that waits for it. Longer than the
+/// moves between two steps take, on a busy machine too; a list that runs a command of minutes is not waited for.
+const LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Engine {
     /// Set or clear a project's check command. An empty command means no check.
@@ -557,7 +591,7 @@ impl Engine {
                     let mut checking = lock(&me.checking);
                     match checking.insert(task_id, None) {
                         // The person's own ask always runs. Another one asked for while this one ran has its answer when
-                        // this one was of the same commit.
+                        // this one was of the same commit, and so it has when a person stopped this one.
                         Some(Some(next)) => {
                             drop(checking);
                             if next.actor != "person" && me.head_is_checked(task_id) {
@@ -589,11 +623,40 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether the last check was of the task's work as it is now, and came to an end that says something of it.
+    /// Whether the last check was of the task's work as it is now, and came to an end that says something of it or
+    /// was stopped by a person.
     fn head_is_checked(&self, task_id: i64) -> bool {
         let last = self.last_check(task_id);
         last["current"] == json!(true)
-            && matches!(last["state"].as_str(), Some("passed" | "failed" | "unsure"))
+            && (matches!(last["state"].as_str(), Some("passed" | "failed" | "unsure"))
+                || last["why"] == STOPPED)
+    }
+
+    /// Whether an item's workflow waits for the check of it that has just ended. The check of a turn's work runs beside
+    /// what the workflow does after that turn, and a quick one ends before the item is in the step that waits for it: so
+    /// while the workflow acts on the item, or is about to as its turn has just ended, this gives it a moment to get there.
+    pub(super) fn check_is_followed(&self, task_id: i64) -> bool {
+        if !self
+            .row("tasks", task_id)
+            .is_ok_and(|t| Self::on_own_workflow(&t))
+        {
+            return false;
+        }
+        let until = std::time::Instant::now() + LIST_WAIT;
+        loop {
+            // Looked up in this order: what follows a turn hands over to the list before it is done, and a list that ends
+            // in between has left its wait in the row.
+            let turn_ended = lock(&self.following).contains_key(&task_id)
+                && matches!(self.running_session(task_id), Ok(None));
+            let acts = turn_ended || lock(&self.flowing).contains(&task_id);
+            if self.waits_for_check(task_id) || self.check_is_beside(task_id) {
+                return true;
+            }
+            if !acts || std::time::Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     /// Run the project's check once on the worktree as it is now, and keep, show and record the result.
@@ -626,8 +689,12 @@ impl Engine {
         let was_closed = TaskState::is_closed(&task);
         let here = !check_ci::in_ci(&project);
         let why_gone = std::cell::Cell::new("");
+        let stop = Arc::new(AtomicBool::new(false));
+        lock(&self.check_stops).insert(task_id, stop.clone());
         let gone = || {
-            if !was_closed {
+            if stop.load(Ordering::SeqCst) {
+                why_gone.set(STOPPED);
+            } else if !was_closed {
                 why_gone.set(why_no_check(&self.row("tasks", task_id)));
             }
             !why_gone.get().is_empty()
@@ -655,11 +722,26 @@ impl Engine {
         // The check itself runs with the project's tool folders and folders shown, which are the task's agent's too.
         let end = match self.agent_of_task(task_id) {
             _ if given_up => not_run(why_gone.get().into()),
-            Ok(_) => self.check_commit(cid, &project, &worktree, &head, &format!("t{task_id}")),
+            Ok(_) => self.check_commit(
+                (cid, &format!("t{task_id}"), &stop),
+                &project,
+                &worktree,
+                &head,
+            ),
             Err(refused) => not_run(refused.text),
+        };
+        lock(&self.check_stops).remove(&task_id);
+        // One that ended by itself as it was stopped keeps its end.
+        let stopped = end.state == "error" && stop.load(Ordering::SeqCst);
+        let end = CheckEnd {
+            why: if stopped { STOPPED.into() } else { end.why },
+            ..end
         };
         let ms = clock.elapsed().as_millis() as i64;
         drop(place);
+        // Its workflow waits for it: what follows is the workflow's, and the page offers nothing beside it. Asked before
+        // the end is written: whoever reads that end may move the item on at once, and it waits no more.
+        let followed = self.check_is_followed(task_id);
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {
             db::exec(
@@ -677,8 +759,6 @@ impl Engine {
                    "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         let failed = check_fix::failures(&output);
-        // Its workflow waits for it: what follows is the workflow's, and the page offers nothing beside it.
-        let followed = self.waits_for_check(task_id);
         self.emit(
             task_id,
             0,
@@ -687,13 +767,15 @@ impl Engine {
                    "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by, "workflow": followed,
                    "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
         );
-        self.after_failed_check(
-            task_id,
-            (by, &head),
-            (end.state, &end.why),
-            &command,
-            &output,
-        );
+        if !followed && !stopped {
+            self.after_failed_check(
+                task_id,
+                (by, &head),
+                (end.state, &end.why),
+                &command,
+                &output,
+            );
+        }
     }
 
     /// Run the project's check on `head` of the task whose worktree is `repo`: lay the commit out
@@ -701,11 +783,10 @@ impl Engine {
     /// sandbox. The project's own tool folders are there: the check runs what the agent ran with.
     fn check_commit(
         &self,
-        cid: i64,
+        (cid, key, stop): (i64, &str, &AtomicBool),
         project: &Value,
         repo: &Path,
         head: &str,
-        key: &str,
     ) -> CheckEnd {
         let agent = self.project_agent(project);
         let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
@@ -730,7 +811,7 @@ impl Engine {
                     (
                         &format!("c{cid}"),
                         Keeps::CheckCopy(key),
-                        HEAVY_CHECK_TIMEOUT,
+                        Limits::of_the_check(stop),
                     ),
                     &agent,
                     &copy,
@@ -843,6 +924,7 @@ impl Engine {
         if let Some(given) = quick {
             given.show_in(&mut start);
         }
+        let mut limit: Limits<'a> = limits.into();
         // A check that starts sandboxes or a browser runs many more processes and threads than one test program.
         let heavy = !needs.is_empty();
         if std::env::var_os("XDG_RUNTIME_DIR").is_some()
@@ -850,17 +932,18 @@ impl Engine {
         {
             start.scope = Some(Scope {
                 unit: None,
-                memory_max: if heavy { "8G" } else { "4G" }.to_string(),
+                memory_max: limit.memory_max(if heavy { "8G" } else { "4G" }),
                 tasks_max: if heavy { 4096 } else { 512 },
                 extra_props: Vec::new(),
             });
         }
         // A run that starts from a ready-made build finds its work where that build was made (`ready.rs`): the same
         // copy of the work, under another name.
-        let waits = matches!(&keeps, Keeps::Folder(kept) if kept.waits(copy));
+        let left_out_of = |tree: &Path, name: &str| worktree::ignores_in(repo, tree, name);
+        let waits =
+            matches!(&keeps, Keeps::Folder(kept) if kept.waits(copy, |n| left_out_of(copy, n)));
         let same_place = !waits && matches!(&keeps, Keeps::Folder(kept) if kept.same_place());
         start.work_same_place = same_place;
-        start.now = now();
         let mut fence = match Session::start(start) {
             Ok(f) => f,
             Err(e) => return failed(format!("the sandbox could not be made: {e}")),
@@ -886,9 +969,12 @@ impl Engine {
             )),
             Ok(_) => {
                 if let Some(keep) = &mut keep {
-                    let names = top_names(fence.work_copy());
-                    self.settle_kept(keep, fence.work_copy(), copy, repo);
-                    built_in(&keep.folder, fence.work_copy(), &names);
+                    let work = fence.work_copy();
+                    let mut names = top_names(work);
+                    keep.nobodys = nobodys(work, &names, |n| left_out_of(work, n));
+                    names.retain(|name| !keep.nobodys.contains(name));
+                    self.settle_kept(keep, work, copy, repo);
+                    built_in(&keep.folder, work, &names);
                     handed = Some(names);
                 }
                 if objects.is_some() && view_dir.is_dir() {
@@ -900,7 +986,6 @@ impl Engine {
                         let _ = worktree::view_work_at(&view_dir, fence::bwrap::SANDBOX_WORK);
                     }
                 };
-                let mut limit = limits.into();
                 limit.most = limit.most.min(if heavy {
                     HEAVY_CHECK_TIMEOUT
                 } else {
@@ -941,8 +1026,9 @@ impl Engine {
             } else {
                 repo
             };
-            built_out(&keep.folder, fence.work_copy(), handed, |name| {
-                worktree::ignores_in(repo, tree, name)
+            let not_kept = (&handed[..], &keep.nobodys[..]);
+            built_out(&keep.folder, fence.work_copy(), not_kept, |name| {
+                left_out_of(tree, name)
             });
             keep.ended();
         }
@@ -1147,7 +1233,7 @@ impl Engine {
             output: String::new(),
             said: Vec::new(),
         };
-        let mut run = match fence.command(argv, now()) {
+        let mut run = match fence.command(argv) {
             Ok(run) => run,
             Err(e) => return not_started(format!("the sandbox refused to run it: {e}")),
         };
@@ -1251,6 +1337,7 @@ impl Engine {
         let full = || disk.as_ref().and_then(|w| w.ended());
         // It may be paused while memory is short, which is not a part of its time.
         let memory = self.watch_command(child.id());
+        let past = || limits.ceiling.is_some_and(|c| c.is_past(memory.most()));
         let quiet = Cell::new(Quiet {
             writes: 0,
             since: Instant::now(),
@@ -1274,7 +1361,7 @@ impl Engine {
             &mut child,
             limits.most,
             || memory.paused_for(),
-            || asked() || full().is_some() || silent(),
+            || asked() || full().is_some() || past() || silent(),
             |child| {
                 kill_group(child);
                 if let Some(unit) = run.unit() {
@@ -1315,6 +1402,17 @@ impl Engine {
                 FencedEnd::Ended(fence.outcome(&run, status))
             }
         };
+        if let (Some(ceiling), FencedEnd::Ended(outcome)) = (limits.ceiling, &end) {
+            // How it ends when the kernel held it to its ceiling: the program killed (9), or all of its scope (15).
+            if matches!(
+                outcome,
+                Outcome::Killed(9 | 15)
+                    | Outcome::Program(137 | 143)
+                    | Outcome::Unrecorded(137 | 143)
+            ) {
+                ceiling.went_past();
+            }
+        }
         scratch::clear_later(run, disk);
         let said = std::mem::take(&mut *lock(&parts));
         Fenced { end, output, said }
@@ -1672,9 +1770,64 @@ fn keepable(name: &std::ffi::OsStr, at: &Path) -> bool {
         && std::fs::symlink_metadata(at).is_ok_and(|m| m.is_dir())
 }
 
+/// The most entries, and the most folders one in another, that are looked at to say that a folder holds nothing.
+const MOST_EMPTY: u64 = 1000;
+const DEEPEST_EMPTY: usize = 16;
+
+/// Is `name` in the folder open at `dir` a real folder that holds nothing, or only folders that hold nothing? One that
+/// cannot be read, or that takes long to tell, holds something. The agent may be at work in there: no link is followed.
+fn holds_nothing(dir: &OwnedFd, name: &OsStr, deeper: usize, left: &mut u64) -> bool {
+    let open = || {
+        let pin = fence::sys::pin_at(dir, name)?;
+        match fence::sys::meta_of(&pin)?.kind {
+            fence::sys::Kind::Dir => fence::sys::open_pinned_dir(&pin),
+            _ => Err(std::io::ErrorKind::NotADirectory.into()),
+        }
+    };
+    let Ok((folder, names)) =
+        open().and_then(|f| fence::sys::names_in(&f, *left).map(|names| (f, names)))
+    else {
+        return false;
+    };
+    *left -= names.len() as u64;
+    let mut below = names.iter();
+    below.all(|name| deeper > 0 && holds_nothing(&folder, name, deeper - 1, left))
+}
+
+/// Those of `names` that hold nothing at the top of `top`.
+fn empty_ones(top: &Path, names: &[OsString]) -> Vec<OsString> {
+    let open = std::fs::canonicalize(top).and_then(|t| fence::sys::open_dir_readable(&t));
+    let Ok(dir) = open else {
+        return Vec::new();
+    };
+    let empty = |name: &&OsString| holds_nothing(&dir, name, DEEPEST_EMPTY, &mut { MOST_EMPTY });
+    names.iter().filter(empty).cloned().collect()
+}
+
+/// Those of `names`, at the top of the work `top`, that are nobody's work: folders that hold nothing and that the
+/// project's ignore rules leave out (`ignored`). A tool or a person made them in passing. For what is kept between
+/// runs they count as if they were not there.
+pub(super) fn nobodys(
+    top: &Path,
+    names: &[OsString],
+    ignored: impl Fn(&str) -> bool,
+) -> Vec<OsString> {
+    let mut empty = empty_ones(top, names);
+    empty.retain(|name| !fence::copy::is_git_metadata(&name.to_string_lossy()));
+    // Git is asked about each: of more than this the rest count as they did.
+    empty.truncate(MOST_KEPT);
+    empty.retain(|name| {
+        name.to_str()
+            .filter(|n| fence::copy::path_refusal(n).is_none())
+            .is_some_and(|n| ignored(&format!("{n}/")))
+    });
+    empty
+}
+
 /// What the agent's runs of tests in the check's sandbox keep between runs, in `keep` (Workroom's own folder for the
 /// task): the folders a run made at the top of the work copy that the project's ignore rules leave out and the agent's
-/// work copy does not have (its build output: `target`, `dist`). Each is moved, never copied or read: into the next
+/// work copy does not have, or has with nothing in them ([`nobodys`]; `handed` does not name those): its build output,
+/// such as `target` and `dist`. Each is moved, never copied or read: into the next
 /// run's work copy before its command runs, at the same place, so a build tool that keeps whole paths (cargo) finds
 /// its output fresh and builds only what changed; and out again when the run ends. They go from one run of the task
 /// to the next in the check's sandbox and nowhere else, and are removed with the task's copies.
@@ -1686,21 +1839,25 @@ fn built_in(keep: &Path, work: &Path, handed: &[std::ffi::OsString]) {
             remove_tree(&from);
             continue;
         }
+        // What is there and was not handed in holds nothing. This is the run's own copy: the agent's keeps its folder.
+        remove_tree(&work.join(&name));
         let _ = std::fs::rename(&from, work.join(&name));
     }
 }
 
 /// The run ended: its build output goes back to `keep` (see [`built_in`]). Only real folders (never a link), and only
-/// those the project's own ignore rules leave out, asked of git by their names (`ignored`).
+/// those the project's own ignore rules leave out, asked of git by their names (`ignored`). One of the agent's that held
+/// nothing (`nobodys`) and still does is not kept: the agent's own is there the next time, as it has it then.
 fn built_out(
     keep: &Path,
     work: &Path,
-    handed: &[std::ffi::OsString],
+    (handed, nobodys): (&[OsString], &[OsString]),
     ignored: impl Fn(&str) -> bool,
 ) {
+    let still_empty = empty_ones(work, nobodys);
     let mut asked = 0;
     for name in top_names(work) {
-        if handed.contains(&name) {
+        if handed.contains(&name) || still_empty.contains(&name) {
             continue;
         }
         let at = work.join(&name);
@@ -1819,6 +1976,74 @@ mod tests {
         assert!(work.join("target").is_dir());
         assert!(!work.join(".git").exists() && !work.join("loose").exists());
         assert!(top_names(&keep).is_empty(), "{:?}", top_names(&keep));
+    }
+
+    /// A work copy with a folder of each kind, by its name.
+    fn work_with_folders(t: &testdir::TestDir) -> PathBuf {
+        let work = t.path().join("work");
+        let folders = "empty nested/a/b nested/c full/deep linked src .git";
+        for d in folders.split(' ') {
+            std::fs::create_dir_all(work.join(d)).unwrap();
+        }
+        std::fs::write(work.join("full/deep/file"), "").unwrap();
+        std::fs::write(work.join("loose"), "x").unwrap();
+        // One that is a link, to a folder that holds nothing, and one that holds a link.
+        std::os::unix::fs::symlink("empty", work.join("link")).unwrap();
+        std::os::unix::fs::symlink("../empty", work.join("linked/on")).unwrap();
+        work
+    }
+
+    #[test]
+    fn a_folder_is_nobodys_only_when_it_holds_nothing_and_git_leaves_it_out() {
+        let t = testdir::TestDir::new("workroom-check", "nobodys");
+        let work = work_with_folders(&t);
+        let of = |work: &Path| {
+            let mut found = nobodys(work, &top_names(work), |n| n != "src/");
+            found.sort();
+            found
+        };
+        assert_eq!(of(&work), ["empty", "nested"]);
+        // More folders one in another than are looked at: it holds something, as far as anybody can say.
+        let deep = vec!["d"; DEEPEST_EMPTY + 2].join("/");
+        std::fs::create_dir_all(work.join("nested").join(deep)).unwrap();
+        assert_eq!(of(&work), ["empty"]);
+        for n in 0..=MOST_EMPTY {
+            std::fs::create_dir_all(work.join(format!("empty/{n}"))).unwrap();
+        }
+        assert!(of(&work).is_empty());
+    }
+
+    #[test]
+    fn a_run_finds_what_the_last_one_built_where_the_agent_has_a_folder_with_nothing_in_it() {
+        let t = testdir::TestDir::new("workroom-check", "built-again");
+        let keep = t.path().join("keep");
+        std::fs::create_dir_all(&keep).unwrap();
+        // Each run gets a new copy of the agent's work. It says what is in each folder, then builds in it.
+        let run = |builds: &[&str]| {
+            let work = work_with_folders(&t);
+            let mut handed = top_names(&work);
+            let empty = nobodys(&work, &handed, |n| n != "src/");
+            handed.retain(|n| !empty.contains(n));
+            built_in(&keep, &work, &handed);
+            let found: Vec<&str> = ["empty", "nested", "full", "linked", "src"]
+                .into_iter()
+                .filter(|d| work.join(d).join("built").exists())
+                .collect();
+            for d in builds {
+                std::fs::write(work.join(d).join("built"), "x").unwrap();
+            }
+            built_out(&keep, &work, (&handed, &empty), |n| n != "src/");
+            remove_tree(&work);
+            found
+        };
+        assert!(run(&["empty", "nested", "full", "linked", "src"]).is_empty());
+        assert_eq!(run(&[]), ["empty", "nested"]);
+        assert_eq!(run(&[]), ["empty", "nested"], "it is kept again");
+        // One in which nothing was built is not kept: it would take the place of the agent's own.
+        remove_tree(&keep);
+        std::fs::create_dir_all(&keep).unwrap();
+        run(&["empty"]);
+        assert_eq!(top_names(&keep), ["empty"]);
     }
 
     #[test]

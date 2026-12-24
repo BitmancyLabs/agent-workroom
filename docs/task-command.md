@@ -89,9 +89,10 @@ was last heard of. The same holds for a task that a project's coordinator or ano
   NAME has not looked since then. Your next command makes it yours again.
 - **`hand-over`** gives a task to the person at once.
 
-A name is one line of up to 60 characters. It cannot be one of Workroom's own words (you, person, script, coordinator,
-workroom), nor hold a character that changes how a line reads; nor can the reason given with `--why`. A name is not a
-sign-in: any program that runs as you can give any name.
+A name is one line of up to 60 characters. It cannot be one of Workroom's own words for who has the move (you, person,
+script, coordinator, workroom, "a script", "the project's coordinator"), nor hold a character that cannot be seen. Neither
+a name nor the reason given with `--why` can hold a character that changes how a line reads. A name is not a sign-in:
+any program that runs as you can give any name.
 
 ## How a command ends
 

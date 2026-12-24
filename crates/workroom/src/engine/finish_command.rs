@@ -10,7 +10,11 @@
 //!   anyway". The person can go on anyway while it runs, too.
 //! - **Once for all of them** (`projects.after_group`): a second command that runs when nobody waits in the line any
 //!   more, or when the first of them has waited long enough (`projects.after_group_wait`). It is told which tasks it is
-//!   for. While it runs, nothing goes into the project, and those finished meanwhile are the next ones.
+//!   for: those whose own command did not fail. One whose own still runs, or failed, is in a later one. While it runs,
+//!   nothing goes into the project. The person can turn that off for a command that takes the commit it is told of, not
+//!   what is in the folder (`projects.after_group_waits`). Either way there is one run at a time, and those finished
+//!   meanwhile are the next ones. Where nothing waits for it, one that did not end well stops nobody: the tasks it was
+//!   for are in the next run again.
 //!
 //! Both are the person's alone, as is what is done about them: no agent's tool and no workflow action comes here.
 //!
@@ -76,6 +80,22 @@ impl Engine {
     /// What the project waits for now: one that runs, before one that did not end well. An error: that cannot be read,
     /// so nothing goes in.
     pub(super) fn finish_command(&self, project_id: i64) -> R<Option<Out>> {
+        let mut runs = self.finish_commands(project_id)?;
+        if runs.iter().any(|out| out.group) && !self.project(project_id)?.waits_for_group() {
+            runs.retain(|out| !out.group);
+        }
+        let first = runs.iter().position(|out| out.ended.is_none()).unwrap_or(0);
+        Ok(runs.into_iter().nth(first))
+    }
+
+    /// The run for all that was finished together that goes on now, whether the line waits for it or not.
+    pub(super) fn finish_group_runs(&self, project_id: i64) -> R<Option<Out>> {
+        let runs = self.finish_commands(project_id)?;
+        Ok(runs.into_iter().find(|o| o.group && o.ended.is_none()))
+    }
+
+    /// The project's runs that are kept: those that go on, and those that did not end well.
+    fn finish_commands(&self, project_id: i64) -> R<Vec<Out>> {
         let rows = self.db(|c| {
             db::rows(
                 c,
@@ -83,7 +103,7 @@ impl Engine {
                 params![project_id],
             )
         })?;
-        let mut badly = None;
+        let mut runs = Vec::new();
         for row in rows {
             let run = row["run"].as_str().unwrap_or("").to_string();
             let how = match row["state"].as_str() {
@@ -96,23 +116,21 @@ impl Engine {
             }
             let tasks =
                 serde_json::from_str(row["tasks"].as_str().unwrap_or("")).unwrap_or_default();
-            let out = Out {
+            runs.push(Out {
                 project_id,
                 run,
                 group: row["kind"] == "group",
                 tasks: numbers(&tasks),
                 ended: how,
-            };
-            if out.ended.is_none() {
-                return Ok(Some(out));
-            }
-            badly.get_or_insert(out);
+            });
         }
-        Ok(badly)
+        Ok(runs)
     }
 
+    /// The page's own reads come here too, where one falls in the moment between the end of a run and this.
     fn finish_command_gone(&self, run: &str) -> R<()> {
-        self.db(|c| db::exec(c, "DELETE FROM finish_command WHERE run = ?1", params![run]))?;
+        let sql = "DELETE FROM finish_command WHERE run = ?1";
+        crate::page_reads::writing(|| self.db(|c| db::exec(c, sql, params![run])))?;
         Ok(())
     }
 
@@ -129,11 +147,15 @@ impl Engine {
         let list = json!(tasks).to_string();
         self.db(|c| {
             let tx = db::write_tx(c)?;
-            // It stands for the last one of the same tasks. One of other tasks that did not end well stays beside it.
+            // It stands for the last one of the same tasks, or of some of them. One of other tasks that did not end well
+            // stays beside it. A task that is not in the project any more is in no later one, so it keeps none here.
             db::exec(
                 &tx,
-                "DELETE FROM finish_command WHERE project_id = ?1 AND kind = ?2 AND tasks = ?3",
-                params![project_id, kind, list],
+                "DELETE FROM finish_command WHERE project_id = ?1 AND kind = ?2 AND NOT EXISTS (SELECT 1 FROM \
+                 json_each(CASE WHEN json_valid(finish_command.tasks) THEN finish_command.tasks ELSE '[0]' END) t \
+                 WHERE t.value NOT IN (SELECT value FROM json_each(?3)) AND (kind != 'group' OR EXISTS \
+                 (SELECT 1 FROM tasks WHERE id = t.value AND state = ?4)))",
+                params![project_id, kind, list, TaskState::Merged.as_str()],
             )?;
             db::exec(
                 &tx,
@@ -205,7 +227,7 @@ impl Engine {
     }
 
     /// Those tasks by name, for a sentence.
-    fn finish_named(&self, tasks: &[i64]) -> String {
+    pub(super) fn finish_named(&self, tasks: &[i64]) -> String {
         let title = |id: &i64| {
             let task = self.row("tasks", *id).unwrap_or(Value::Null);
             let title = subject_line(task["title"].as_str().unwrap_or(""), 60);
@@ -265,13 +287,14 @@ impl Engine {
 
     // ------------------------------------------------------------------ once for all that was finished together
 
-    /// Set or clear the project's command for all that was finished together, and how many minutes the first of them
-    /// waits for the others at most. An empty command means none.
+    /// Set or clear the project's command for all that was finished together, how many minutes the first of them waits
+    /// for the others at most, and whether what is finished meanwhile waits for its end. An empty command means none.
     pub(super) fn set_after_group(
         &self,
         project: &rows::Project,
         command: &Value,
         minutes: &Value,
+        waits: &Value,
     ) -> R<()> {
         let project_id = project.id;
         let command = after_finish::command_in(command)?;
@@ -287,7 +310,17 @@ impl Engine {
                     )
                 })?,
         };
-        if project.after_group == command && minutes_of(&project.after_group_wait) == minutes {
+        let waited_for = project.waits_for_group();
+        let waits = match waits {
+            Value::Null => waited_for,
+            given => given
+                .as_bool()
+                .ok_or_else(|| no(400, "group_waits: true or false"))?,
+        };
+        if project.after_group == command
+            && minutes_of(&project.after_group_wait) == minutes
+            && waited_for == waits
+        {
             return Ok(());
         }
         // It is for what goes in from now on: nobody finished the others with it set. Before it is saved, as a look along
@@ -307,10 +340,18 @@ impl Engine {
         }
         self.save_project_setting(
             project_id,
-            &project_folder::set("after_group = ?1, after_group_wait = ?2", 3),
-            params![command, minutes.to_string(), project_id],
+            &project_folder::set(
+                "after_group = ?1, after_group_wait = ?2, after_group_waits = ?3",
+                4,
+            ),
+            params![
+                command,
+                minutes.to_string(),
+                if waits { "" } else { rows::NOT_WAITED_FOR },
+                project_id
+            ],
             "project.after_group",
-            json!({"project": project_id, "command": command, "minutes": minutes}),
+            json!({"project": project_id, "command": command, "minutes": minutes, "next_waits": waits}),
         )?;
         if !command.is_empty() {
             self.combined_is_shown(project)?;
@@ -318,6 +359,9 @@ impl Engine {
         if turned {
             forget()?;
             self.finish_waits_no_more(project_id, true)?;
+        } else if waited_for != waits {
+            // One that did not end well stays: the tasks it was for are in the next run.
+            self.finish_looks_again(project_id)?;
         }
         Ok(())
     }
@@ -331,6 +375,11 @@ impl Engine {
                 params![project_id, if group { "group" } else { "task" }],
             )
         })?;
+        self.finish_looks_again(project_id)
+    }
+
+    /// What the line waits for is another now.
+    fn finish_looks_again(&self, project_id: i64) -> R<()> {
         self.finish_unsaid(project_id)?;
         self.line_changed();
         self.finish_soon();
@@ -372,7 +421,19 @@ impl Engine {
         })
     }
 
-    /// Run the command for all that was finished together, when it is time: nobody waits any more, or the first of them
+    /// Whether the command for all that was finished together is still to run for the task, and waits for the end of this
+    /// run of its own.
+    pub(super) fn finish_group_waits_for(&self, task_id: i64, run: &Path) -> bool {
+        self.finish_row(task_id).is_some_and(|r| {
+            r["state"] == "in"
+                && self
+                    .after_finish_last(task_id, r["since"].as_i64().unwrap_or(0))
+                    .as_deref()
+                    == Some(run)
+        })
+    }
+
+    /// Run the command for all that was finished together, when it is time: nobody comes any more, or the first of them
     /// waited long enough. The caller holds the project, so nothing goes in meanwhile.
     pub(super) fn finish_group(&self, project_id: i64, rows: &[Value]) {
         let Ok(project) = self.project(project_id) else {
@@ -380,31 +441,94 @@ impl Engine {
         };
         let in_state = |s: &str| rows.iter().filter(|r| r["state"] == s).collect::<Vec<_>>();
         let done = in_state("in");
-        let waited = done.iter().filter_map(|r| r["went"].as_i64()).min();
-        let long = waited.is_some_and(|w| now() - w >= minutes_of(&project.after_group_wait) * 60);
         if project.after_group.is_empty()
             || done.is_empty()
             || !in_state("going").is_empty()
-            || (!in_state("waits").is_empty() && !long)
             || self.finish_stands(project_id).is_some()
         {
             return;
         }
-        let tasks: Vec<i64> = done.iter().filter_map(|r| r["task_id"].as_i64()).collect();
-        // Their own commands come first, also where the line does not wait for those.
-        if tasks
-            .iter()
-            .any(|t| self.after_finish_running(*t).is_some())
-        {
+        // One at a time, also where the line waits for none: those finished meanwhile are the next ones.
+        let Ok(runs) = self.finish_commands(project_id) else {
             return;
+        };
+        let runs = || runs.iter().filter(|out| out.group);
+        if runs().any(|out| out.ended.is_none()) {
+            return;
+        }
+        let (ready, more_come) = self.finish_ready(&project, &done);
+        let Some(first) = ready.iter().map(|(_, since)| *since).min() else {
+            return;
+        };
+        let long = now() - first >= minutes_of(&project.after_group_wait) * 60;
+        if (more_come || !in_state("waits").is_empty()) && !long {
+            return;
+        }
+        // Those the last one did not end well for come first. One that is not in the project any more is not told of.
+        let still_in = |id: &i64| {
+            self.task(*id)
+                .is_ok_and(|t| t.state == TaskState::Merged.as_str())
+        };
+        let mut tasks: Vec<i64> = Vec::new();
+        let owed = runs().flat_map(|out| out.tasks.iter().copied());
+        for id in owed
+            .filter(still_in)
+            .chain(ready.iter().filter_map(|(r, _)| r["task_id"].as_i64()))
+        {
+            if !tasks.contains(&id) {
+                tasks.push(id);
+            }
         }
         if let Ok(row) = self.row("projects", project_id) {
             // Whoever finished the last of them set it off.
-            let last = done.iter().max_by_key(|r| r["went"].as_i64());
+            let last = ready
+                .iter()
+                .map(|(r, _)| r)
+                .max_by_key(|r| r["went"].as_i64());
             people::by(last.map_or("", |r| people::of(r)), || {
                 let _ = self.after_group_launch(&row, &tasks, false);
             });
         }
+    }
+
+    /// The task went in while the command for all that was finished together runs for others: its conversation says that
+    /// its own turn comes, so that nobody takes the end of that run for the end of this task's.
+    pub(super) fn finish_group_next_said(&self, task_id: i64) {
+        let project_id = self.task(task_id).map_or(0, |t| t.project_id);
+        if matches!(self.finish_group_runs(project_id), Ok(Some(_))) {
+            self.tell(
+                task_id,
+                0,
+                "This project's own step for all that was finished together runs now, for work that went in before this. \
+                 It runs once more afterwards, by itself, and that run is for this task too.",
+            );
+        }
+    }
+
+    /// Those of `done` the command for all of them can run for, each with the time since when, and whether more of them
+    /// come by themselves: their own command still runs. One whose own did not end well comes when it was run again.
+    fn finish_ready<'a>(
+        &self,
+        project: &rows::Project,
+        done: &[&'a Value],
+    ) -> (Vec<(&'a Value, i64)>, bool) {
+        let (mut ready, mut more_come) = (Vec::new(), false);
+        for row in done {
+            let went = row["went"].as_i64().unwrap_or(0);
+            let since = row["since"].as_i64().unwrap_or(went);
+            match self.after_finish_end_of(row["task_id"].as_i64().unwrap_or(0), since) {
+                None => ready.push((*row, went)),
+                Some(after_finish::OwnRun::Runs) => more_come = true,
+                // Where the line waits for each, the person let it go on past one that did not end well.
+                Some(after_finish::OwnRun::Ended { well, at })
+                    if well || project.waits_for_each() =>
+                {
+                    ready.push((*row, at.max(went)));
+                }
+                Some(after_finish::OwnRun::Ended { .. }) => {}
+            }
+        }
+        (ready, more_come)
     }
 
     // ------------------------------------------------------------------ what the person does

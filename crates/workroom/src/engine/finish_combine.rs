@@ -212,7 +212,11 @@ impl Engine {
                 if !self.finish_at_work(task_id) {
                     self.finish_combined_one(&row, project);
                 }
-            } else if text(&row, "state") == "waits" && !self.may_go_unseen(task_id, project) {
+            } else if text(&row, "state") == "waits"
+                // Whether that one is in already is looked for first.
+                && int(&row, "unread") == 0
+                && !self.may_go_unseen(task_id, project)
+            {
                 self.finish_combined_is_shown(&row, project);
             }
         }

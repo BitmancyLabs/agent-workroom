@@ -117,9 +117,22 @@ pub(super) struct AcpKept {
     mcp: Vec<Value>,
     workroom_tools: bool,
     mode_start: Option<String>,
+    model: String,
+    /// Where the program's own count of tokens stands, for one that counts from its start.
+    pub(super) stands: Option<crate::budgets::Tokens>,
 }
 
 impl AcpTurn {
+    /// The agent's id of the conversation; empty until it is known.
+    pub(super) fn conversation(&self) -> &str {
+        &self.session
+    }
+
+    /// The turn's prompt has gone to the agent.
+    pub(super) fn has_prompted(&self) -> bool {
+        self.prompted
+    }
+
     /// No conversation was opened or loaded in the turn.
     pub(super) fn never_opened(&self) -> bool {
         self.session.is_empty()
@@ -131,7 +144,7 @@ impl AcpTurn {
     }
 
     /// What a kept program's next turn goes on from.
-    pub(super) fn kept(&self) -> AcpKept {
+    pub(super) fn kept(&self, model: &str, stands: Option<crate::budgets::Tokens>) -> AcpKept {
         AcpKept {
             tells_work: self.tells_work,
             session: self.session.clone(),
@@ -140,6 +153,8 @@ impl AcpTurn {
             mcp: self.mcp.clone(),
             workroom_tools: self.workroom_tools,
             mode_start: self.mode_start.clone(),
+            model: model.to_string(),
+            stands,
         }
     }
 }
@@ -364,6 +379,8 @@ enum Wrote {
     Program,
     /// Nobody: Workroom's extension in Pi says that a message of the model's begins or ends here.
     Mark { begins: bool },
+    /// Nobody: Workroom's extension in Pi says what one request to the model used.
+    Used(Value),
     /// The program said nothing about it.
     Unmarked,
 }
@@ -377,7 +394,10 @@ fn who_wrote(u: &Value, text: &str) -> Wrote {
         return match text {
             agent::pi::MESSAGE_BEGINS => Wrote::Mark { begins: true },
             agent::pi::MESSAGE_ENDS => Wrote::Mark { begins: false },
-            _ => Wrote::Program,
+            _ => match text.strip_prefix(agent::pi::MODEL_USED) {
+                Some(used) => Wrote::Used(serde_json::from_str(used).unwrap_or(Value::Null)),
+                None => Wrote::Program,
+            },
         };
     }
     if meta["workroom"]["program"] == true {
@@ -460,15 +480,20 @@ impl Engine {
         let tools = end.acp.workroom_tools;
         let note = format!(
             "{}{}{}{}",
-            with_network(
+            where_it_runs(
                 &with_decide(
                     &for_folder(AUTHOR_NOTE_ACP, self.task_is_kept(ctx.task_id)),
                     tools && self.asks_here(ctx.task_id),
                 ),
+                ctx.open.is_some(),
                 network,
                 self.web_for(ctx.task_id).filter(|_| tools).as_ref(),
             ),
-            if ctx.read_only { READER_NOTE } else { "" },
+            if ctx.read_only {
+                reads_only(ctx.open.is_some())
+            } else {
+                ""
+            },
             self.chat_note(ctx.task_id),
             self.guidance_note(ctx)
         );
@@ -623,8 +648,8 @@ impl Engine {
                 let can_load = r["agentCapabilities"]["loadSession"]
                     .as_bool()
                     .unwrap_or(false);
-                // The task's tools (MCP servers). Every ACP agent takes a program; a remote server is given only to
-                // an agent that says it takes them, and is said to be left out otherwise.
+                // The task's tools (MCP servers). Every ACP agent takes a program; one that says it takes servers over
+                // HTTP is given Workroom's own address for those Workroom answers itself.
                 let takes_http = r["agentCapabilities"]["mcpCapabilities"]["http"]
                     .as_bool()
                     .unwrap_or(false);
@@ -644,42 +669,17 @@ impl Engine {
                         )
                     }
                 };
-                let (servers, left_out) = agent::mcp::acp_servers(&entry.mcp, takes_http, messages);
-                // The remote tools' places were held back from the sandbox's proxy until now: opened for an agent
-                // that takes them, and never for one that does not, which is not given the tools.
-                // Only the places the sandbox was made for: the settings read again now may point a tool elsewhere
-                // (a changed url), and the new place was in no sandbox that was checked and shown.
-                let held = live.held.clone();
-                if entry.held_places() != held {
-                    return fail(
-                        end,
-                        "the task's remote tools changed in the settings since its sandbox was made, so they are not \
-                         given to the agent in it; the next turn makes the sandbox anew"
-                            .into(),
-                    );
-                }
-                if takes_http && !held.is_empty() {
-                    let Some(proxy) = live.egress.as_ref() else {
-                        return fail(
-                            end,
-                            "the sandbox has no way to the network for the task's remote tools"
-                                .into(),
-                        );
-                    };
-                    proxy.allow_also(&held);
-                    let places: Vec<String> =
-                        held.iter().map(|(h, p)| format!("{h}:{p}")).collect();
-                    self.emit(
-                        task_id,
-                        sid,
-                        "note",
-                        json!({"text": format!(
-                        "{name} takes remote tools, so {} {} opened for them in this sandbox.",
-                        places.join(", "), if places.len() == 1 { "is" } else { "are" })}),
-                    );
-                    self.note(task_id, "workroom", "session.network_opened", json!({"session": sid, "places": places,
-                        "why": "the task's remote tools, which the agent program said it takes (mcpCapabilities.http)"}));
-                }
+                let servers = match live.open {
+                    None => agent::mcp::acp_servers(&entry.mcp, takes_http, messages),
+                    // With no sandbox there is no address of Workroom's to call: the same tools as programs.
+                    Some(_) => {
+                        let fence = lock(&live.fence);
+                        agent::mcp::placed(
+                            agent::mcp::acp_servers(&entry.mcp, false, messages),
+                            |word| fence.here(word),
+                        )
+                    }
+                };
                 // Pi's adapter takes the list and passes nothing on: Pi was started with the tools instead
                 // (`agent::pi`, `Install::tools_files`).
                 let servers = if ctx.kind == AgentKind::Pi {
@@ -687,19 +687,6 @@ impl Engine {
                 } else {
                     servers
                 };
-                if !left_out.is_empty() {
-                    // A tool picked for this agent is missed in every turn. One for every agent is said once: the
-                    // person did not count on it here, and would read the same line in each turn of the task.
-                    let every = &self.agents().mcp_every;
-                    let picked = left_out.iter().any(|id| !every.contains(id));
-                    if picked || ctx.turn_no == 1 {
-                        self.emit(task_id, sid, "note", json!({"text": format!(
-                            "{name} does not take remote tools (MCP servers over HTTP), so {} {} not offered to it in this task.",
-                            left_out.join(", "), if left_out.len() == 1 { "is" } else { "are" }), "error": picked}));
-                    }
-                    self.note(task_id, "workroom", "agent.tools_not_offered", json!({"session": sid, "tools": left_out,
-                        "why": "the agent program did not say it takes MCP servers over HTTP (mcpCapabilities.http)"}));
-                }
                 end.acp.mcp = servers;
                 if let Some(why) = Self::own_list_refuses(live, ctx) {
                     return fail(end, why);
@@ -899,6 +886,7 @@ impl Engine {
                 if let Some(total) = total {
                     result["total_cost_usd"] = json!(total);
                 }
+                self.acp_answer_used(ctx, &v["result"], end);
                 end.count.answered(&result);
                 self.emit(
                     task_id,
@@ -925,8 +913,13 @@ impl Engine {
                         clip(&said(e), 300))}));
                 } else if v["result"]["configOptions"].is_array() {
                     let offer = offers::acp_offer(&v["result"]);
+                    Self::acp_model(end, &offer["model_now"]);
                     self.refresh_offer(task_id, &offer);
                     self.report(task_id, offer);
+                } else if let Some((_, params)) = end.acp.choices.get((n - CHOICE) as usize) {
+                    // `session/set_model` is answered with nothing: the model asked for is the one now.
+                    let model = params["modelId"].clone();
+                    Self::acp_model(end, &model);
                 }
                 self.acp_next(live, ctx, end);
             }
@@ -962,6 +955,7 @@ impl Engine {
                 offer["model_now"].as_str().unwrap_or("its own"))}),
             );
         }
+        Self::acp_model(end, &offer["model_now"]);
         end.acp.mode_start = offer["mode_now"].as_str().map(str::to_string);
         end.acp.choices = offers::acp_choices(&offer, &ctx.model, &ctx.effort, &ctx.mode);
         end.acp.sent_choices = 0;
@@ -1008,7 +1002,8 @@ impl Engine {
     /// (`own_lists.rs`): looked at before a conversation is opened or loaded, since an earlier turn may have written
     /// it, and before each prompt, since a kept conversation goes on.
     fn own_list_refuses(live: &Live, ctx: &TurnCtx) -> Option<String> {
-        if ctx.kind != AgentKind::Copilot {
+        // With no sandbox its commands reach every place anyway.
+        if ctx.kind != AgentKind::Copilot || live.open.is_some() {
             return None;
         }
         let work = lock(&live.fence).work_copy().to_path_buf();
@@ -1039,7 +1034,7 @@ impl Engine {
             self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
         }
         text.push_str(&extra.text_after(&ctx.prompt));
-        let mut blocks = vec![json!({"type": "text", "text": text})];
+        let mut blocks = vec![json!({"type": "text", "text": ctx.words(&text)})];
         // A file the person pointed at with @: the agent is given where it is in its working folder.
         for path in &ctx.extra.mentions {
             blocks.push(json!({"type": "resource_link", "name": path,
@@ -1051,6 +1046,7 @@ impl Engine {
                 .iter()
                 .map(|(kind, data, _)| json!({"type": "image", "mimeType": kind, "data": data})),
         );
+        self.acp_before_prompt(ctx, end);
         let prompt = request(
             PROMPT,
             "session/prompt",
@@ -1104,6 +1100,7 @@ impl Engine {
         ctx: &TurnCtx,
         end: &mut TurnEnd,
         kept: AcpKept,
+        late: &[Vec<u8>],
     ) {
         end.init_seen = true;
         end.acp.session = kept.session;
@@ -1112,6 +1109,7 @@ impl Engine {
         end.acp.mcp = kept.mcp;
         end.acp.workroom_tools = kept.workroom_tools;
         end.acp.mode_start = kept.mode_start;
+        end.model = kept.model;
         // The note and the project's instructions go ahead of a conversation's first prompt only; the project's note
         // on its work again when it changed since the conversation was last told it.
         end.acp.preamble.clear();
@@ -1124,6 +1122,19 @@ impl Engine {
         self.work_note_again(ctx, end);
         end.acp.choices.clear();
         end.acp.sent_choices = 0;
+        // What the program said after its last answer is read before the prompt goes, so that none of it is taken for
+        // this turn's use. An answer to a request of that turn is nobody's any more.
+        for line in late {
+            let line = String::from_utf8_lossy(line);
+            let line = line.trim_end_matches(['\n', '\r']);
+            if serde_json::from_str::<Value>(line).is_ok_and(|v| v["method"].is_string()) {
+                self.on_acp_line(live, ctx, line, end);
+            }
+        }
+        // Its last words are shown by themselves, and are none of what the agent says in this turn.
+        self.flush_acp(ctx, end);
+        end.said.clear();
+        end.parts = Parts::default();
         self.acp_prompt(live, ctx, end);
     }
 
@@ -1204,6 +1215,7 @@ impl Engine {
         let text = text_of(&u["content"]);
         match who_wrote(u, &text) {
             Wrote::Mark { begins } => return self.on_program_mark(ctx, begins, end),
+            Wrote::Used(said) => return self.pi_used(ctx, &said, end),
             Wrote::Program => return self.program_says(ctx, &text, end),
             Wrote::Unmarked if end.acp.writing == Some(false) => {
                 return self.program_says(ctx, &text, end)
@@ -1264,6 +1276,7 @@ impl Engine {
             }
             "config_option_update" => {
                 let offer = offers::acp_offer(u);
+                Self::acp_model(end, &offer["model_now"]);
                 self.refresh_offer(task_id, &offer);
                 self.report(task_id, offer);
             }
@@ -1297,12 +1310,7 @@ impl Engine {
                         end.acp_cost = Some((amount, unit));
                     }
                 }
-                // Workroom's own program for a model alone says what each request to its model used.
-                let asked = &u["_meta"][chat_agent::ASK_USED];
-                if let Some(t) = crate::budgets::Tokens::of_claude(asked) {
-                    end.count.used_more(t);
-                    self.used_so_far(ctx, end);
-                }
+                self.acp_used(ctx, u, end);
             }
             "tool_call" => {
                 self.flush_acp(ctx, end);

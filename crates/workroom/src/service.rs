@@ -272,13 +272,19 @@ pub fn health(at: IpAddr, port: u16) -> Option<String> {
 /// A health answer in words: its status, and what each check that did not pass said.
 fn health_words(v: &serde_json::Value) -> String {
     let status = v["status"].as_str().unwrap_or("?");
-    let notes: Vec<&str> = v["checks"]
+    let notes: Vec<String> = v["checks"]
         .as_object()
         .into_iter()
         .flat_map(|m| m.values())
         .filter_map(|c| c.as_array()?.first())
         .filter(|c| c["status"].as_str() != Some("pass"))
-        .filter_map(|c| c["output"].as_str())
+        .filter_map(|c| {
+            // With what to do about it, where the check says so.
+            let fix = c["fix"].as_array().into_iter().flatten();
+            let mut said = vec![c["output"].as_str()?];
+            said.extend(fix.filter_map(|f| f.as_str()));
+            Some(said.join(". To do: "))
+        })
         .collect();
     if notes.is_empty() {
         status.to_string()
@@ -722,6 +728,11 @@ mod tests {
             "database:responsive": [{"status": "pass"}],
         }});
         assert_eq!(health_words(&v), "warn: not accepted");
+        // What to do is said with it, where the check says so.
+        let v = serde_json::json!({"status": "fail", "checks": {
+            "work:starting": [{"status": "fail", "output": "a part is stuck", "fix": ["restart it"]}],
+        }});
+        assert_eq!(health_words(&v), "fail: a part is stuck. To do: restart it");
         assert_eq!(
             health_words(&serde_json::json!({"status": "pass", "checks": {}})),
             "pass"

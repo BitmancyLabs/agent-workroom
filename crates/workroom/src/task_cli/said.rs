@@ -25,6 +25,11 @@ pub fn standing(status: &Value) -> String {
             return format!("could not start yet, {}", plain(text(waits, "words")));
         }
         "in_line" if text(waits, "for") == "held" => return format!("waiting in line: {why}"),
+        // The place, as the page says it.
+        "waits_for_room" if !text(waits, "words").is_empty() => {
+            return plain(text(waits, "words")).replacen('W', "w", 1)
+        }
+        "waits_for_room" => "waiting for room in its workflow",
         "not_started" => "not started",
         "working" => "working",
         "resting" => "resting until its account's usage limit resets",
@@ -61,7 +66,7 @@ pub fn standing(status: &Value) -> String {
 fn why(status: &Value) -> &str {
     match text(status, "standing") {
         "in_line" if text(&status["line"], "for") != "held" => text(&status["line"], "why"),
-        "waits_for_tasks" => text(&status["line"], "why"),
+        "waits_for_tasks" | "waits_for_room" => text(&status["line"], "why"),
         "starts_later" | "resting" => text(&status["waits"], "why"),
         _ => "",
     }
@@ -110,7 +115,7 @@ pub fn wait_code(status: &Value) -> u8 {
         "asks" | "held" | "decide" | "not_started" | "before_you_start" | "sent_back"
         | "check_unsure" => NEEDS_AN_ANSWER,
         "working" | "resting" | "restarting" | "starts_later" | "in_line" | "waits_for_tasks"
-        | "waits_for_items" | "line_to_finish" | "finishing" => TIME_IS_UP,
+        | "waits_for_items" | "waits_for_room" | "line_to_finish" | "finishing" => TIME_IS_UP,
         _ => 1,
     }
 }
@@ -143,7 +148,8 @@ fn indented(text: &str, by: &str) -> String {
 
 /// `Task 5 (Fix the login page): working.`
 ///
-/// One in the line of finished work says its place, or why it left, and what the line stands still for.
+/// One in the line of finished work says its place, or why it left, and what the line stands still for. One whose work is
+/// in says what keeps the rest of its finish waiting.
 pub fn line(status: &Value) -> String {
     let place = &status["finish_line"];
     let in_it = ["line_to_finish", "sent_back"].contains(&text(status, "standing"));
@@ -153,6 +159,9 @@ pub fn line(status: &Value) -> String {
         if place["still"] == true {
             more = format!("  {}.\n", plain(text(place, "why")));
         }
+    } else if text(status, "standing") == "finishing" && !text(place, "why").is_empty() {
+        stands = plain(text(place, "words"));
+        more = format!("  {}.\n", plain(text(place, "why")));
     }
     format!(
         "Task {} ({}): {stands}.\n{more}",
@@ -292,7 +301,10 @@ pub fn show(status: &Value, page: &str) -> String {
     }
     let check = &status["check"];
     if !check.is_null() {
-        out.push_str(&format!("\n{}", check_words(check)));
+        out.push_str(&format!(
+            "\n{}",
+            check_words(check, text(status, "standing") == "finished")
+        ));
     }
     let after = &status["after_finish"];
     if !after.is_null() {
@@ -363,7 +375,9 @@ pub fn of_restart(view: &Value, id: i64) -> Value {
     own
 }
 
-fn check_words(check: &Value) -> String {
+/// The task's last check. Of a finished task, whose work was put together with newer work at Finish, that the check ran
+/// before that is as it should be; where the project checks what goes in, "After Finish" says how that went.
+fn check_words(check: &Value, finished: bool) -> String {
     let how = match text(check, "state") {
         "running" => "runs now",
         "passed" => "passed",
@@ -371,8 +385,10 @@ fn check_words(check: &Value) -> String {
         "unsure" => "is not known to have passed",
         _ => "could not run",
     };
-    let older = if check["current"] == true {
+    let older = if check["current"] == true || text(check, "state") == "running" {
         ""
+    } else if finished {
+        " on the work as it was before Finish"
     } else {
         ", on an earlier version of the work"
     };
@@ -389,6 +405,24 @@ fn check_words(check: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_finished_tasks_check_from_before_finish_does_not_read_like_a_fault() {
+        let check =
+            |current: bool| json!({"state": "passed", "current": current, "command": "make check"});
+        assert_eq!(
+            check_words(&check(false), true),
+            "Check passed on the work as it was before Finish: make check\n"
+        );
+        assert_eq!(
+            check_words(&check(true), true),
+            "Check passed: make check\n"
+        );
+        assert_eq!(
+            check_words(&check(false), false),
+            "Check passed, on an earlier version of the work: make check\n"
+        );
+    }
 
     #[test]
     fn a_wait_ends_well_only_when_the_work_is_there() {
@@ -429,6 +463,7 @@ mod tests {
         }
         assert_eq!(code("working"), TIME_IS_UP);
         assert_eq!(code("waits_for_tasks"), TIME_IS_UP);
+        assert_eq!(code("waits_for_room"), TIME_IS_UP);
         let after =
             |s: &str| wait_code(&json!({"standing": "finished", "after_finish": {"state": s}}));
         assert_eq!((after("done"), after("failed")), (0, 1));
@@ -521,6 +556,14 @@ mod tests {
         assert!(
             out.contains("waiting in line: the project \"p\" is paused.\n")
                 && !out.contains("room"),
+            "{out}"
+        );
+        let full = json!({"for": "step", "words": "Waiting for room in Building: 2 ahead of it",
+            "why": "At most 3 items may be there at once."});
+        let out = said("waits_for_room", "line", full);
+        assert!(
+            out.starts_with("Task 5 (t): waiting for room in Building: 2 ahead of it.\n")
+                && out.contains("Why:     At most 3 items may be there at once."),
             "{out}"
         );
         let limit = json!({"for": "limit", "why": "Its next turn starts by itself at NOON."});

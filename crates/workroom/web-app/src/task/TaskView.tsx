@@ -444,7 +444,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     agent: async (word, name) => { if (await confirm(moveAsk(name, !!v.account_stop))) await moveTask(id, word, !!v.account_stop); },
     accounts: () => go("accounts"),
     files: (q) => api("GET", `/api/tasks/${id}/files?q=${encodeURIComponent(q)}`).catch(() => null),
-    tasks: (q) => pastTasks(st, id, q, here?.nameOf),
+    tasks: (q) => pastTasks(here?.st, id, q, here?.nameOf),
     // Built by the server from the task; a refusal says why in a toast.
     summary: (n) => api("GET", `/api/tasks/${n}/summary`).catch((e: Error) => { toast(e.message, true); return null; }),
     ours: (name) => { ours(name); },
@@ -491,10 +491,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={line ? "" : note} /></div>
         {restart ? <div id="t-restart" className="dim small">{restart}</div> : null}
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
-          <CheckPill c={check} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
+          <CheckPill c={check} finished={task.state === "merged"} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} early={early && { blocks: earlyBlocks, more: early.earlier }} place={asked} doing={doing} projectName={projectName}
-          view={withPendingQueue(chatView(st, v, textBack, agentMenu(st, v)), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
+          view={withPendingQueue(chatView(st, v, textBack, agentMenu(v.chat ? here?.st ?? st : st, v)), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} onFinish={show.merge ? () => void actions.merge() : undefined} now={now} />
       </div>
       <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}
@@ -662,6 +662,7 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
         {unstarted ? <div className="chat-empty"><p>{v.chat ? "The chat has not started. Start the agent, and it gets a scratch folder of its own in a sandbox. It will be asked:"
           : v.workflow?.held ? "It came from outside and waits for you to let it in. Nothing of it runs until you do. Read what it brought first:"
           : v.workflow?.needs_person ? `It is in ${v.workflow.step?.name || "its step"} and waits for you: ${String(v.workflow.why || "the workflow could not go on by itself").replace(/\.$/, "")}. Run the step again, or move it to another step. Its text:`
+          : lineOf(task)?.begins ? "It has not begun: it starts by itself once its workflow has room for it. Its text:"
           : v.workflow && !v.workflow.builtin ? `${waitsWords(v.workflow)} Its text:`
           : lineOf(task)?.for === "after" ? "The agent has not started. It starts by itself once the tasks it waits for are finished, and gets a copy of the project with their work in it, and a sandbox. It will be asked:"
           : v.project?.history ? "The agent has not started. Start the agent, and it gets its own copy of your folder to work in, inside a sandbox. Your folder changes only when you keep its work. It will be asked:"
@@ -678,7 +679,7 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
         <button id="working-stop" type="button" onClick={onStop}>Stop</button>
       </div>
       <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}<ShareAskCards st={st} taskId={task.id} />
-        <OwnWordsCard project={st?.projects?.find((p: any) => p.id === task.project_id)} task={task} onFinish={onFinish} /></div>
+        <OwnWordsCard project={st?.projects?.find((p: any) => p.id === task.project_id)} task={task} asks={perms.length} onFinish={onFinish} /></div>
       {v.agent_off ? <AgentOff off={v.agent_off} st={st} task={task} />
         : v.account_stop ? <AccountStop stop={v.account_stop} st={st} task={task} fixed={!!v.step_agent} /> : null}
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>

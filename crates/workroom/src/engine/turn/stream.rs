@@ -283,6 +283,10 @@ impl Engine {
     /// An answer to the turn's prompt, or to a message of the person's that went in while the turn ran: the last of them
     /// ends the turn.
     fn on_result(&self, live: &Arc<Live>, ctx: &TurnCtx, v: Value, end: &mut TurnEnd) {
+        // To a message of the turn before, or to work the program did by itself after it.
+        if end.asking.early {
+            return;
+        }
         // Claude Code has more of the person's messages to answer, each its own answer in this turn.
         let more = v["queued_turn_count"].as_i64().unwrap_or(0) > 0;
         if !more {
@@ -380,6 +384,11 @@ impl Engine {
         // Decided as an ACP agent's request is, by the one gate (`gate.rs`).
         let asked = gate::asked_of_claude(&request_id, req);
         let input = asked.input.clone();
+        // A service's tool is decided where its call arrives, for every kind of agent alike (`services/`).
+        if self.asked_here(live, &asked.tool) {
+            let _ = self.send(live, ctx, &allow_response(&request_id, input));
+            return;
+        }
         self.gate_permission(live, &ctx.gate(), asked, &|allowed, why| {
             let response = if allowed {
                 allow_response(&request_id, input.clone())

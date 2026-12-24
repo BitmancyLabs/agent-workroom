@@ -245,6 +245,7 @@ The file's keys, all of them. A key that is not here refuses the file.
 | `about` | | one line about it |
 | `start` | needed | the id of the step a new item is in |
 | `steps` | needed | a list of steps, at most 50 |
+| `stop_new_when_waiting` | | with this many of its items or more waiting for you, the workflow starts nothing new: 1 to 100. No limit when not said. See [How much is under way](#how-much-is-under-way) |
 | `schedules` | | a list of schedules, at most 20: times at which the workflow gets a new item by itself. See [Schedules](#schedules) |
 
 A step's keys:
@@ -261,7 +262,9 @@ A step's keys:
 | `stall_after` | | the longest an item may stay in this step with nothing running: a whole number of minutes, hours or days, `45m`, `2h`, `3d`, from 1m to 30d. Goes with `on_stall`. See [A step's time limit](#a-steps-time-limit) |
 | `on_stall` | | the step an item goes to when it has stayed here longer than `stall_after`. Not the step itself, and not on a final step |
 | `show` | | a list of `diff`, `last_message`, `command_output`, `check` and `notes`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
+| `beside` | | `[run_check]`: the project's check runs at the same time as the step's agent, which only reads. Nothing when not said. See [The check beside a reader](#the-check-beside-a-reader) |
 | `independent_of` | | a list of steps of this workflow whose agent may not take a turn here, not the step itself. See [A step someone else must do](#a-step-someone-else-must-do) |
+| `max_items` | | how many items the workflow itself puts into this step at once: 1 to 100. No limit when not said. Not on a final step. See [How much is under way](#how-much-is-under-way) |
 | `max_visits` | | how often one item may come into this step, counted from your last decision about it: 1 to 50, 3 when not said. See [Limits](#limits) |
 | `on_cap` | | the step an item goes to when it has been here that often since you last decided |
 | `ask_again` | | how often, in one visit, the step's agent is asked once more for its outcome when its turn reported none this step can follow: 0 to 3, 1 when not said. See [When the agent reports no outcome](#when-the-agent-reports-no-outcome) |
@@ -419,6 +422,46 @@ machine or in the project's CI), so the command stands in one place:
   says it too, for each project that uses the workflow and has none.
 
 `run_check` ends its list, as `start_agent` does.
+
+<a id="the-check-beside-a-reader"></a>**The check beside a reader.** A check of ten minutes and a review of ten minutes take
+twenty when each has a step of its own. A step whose agent only reads can have the project's check run at the same time:
+
+```yaml
+  - id: review
+    name: In review
+    category: active
+    agent: reviewer
+    prompt: prompts/review.md
+    access: read                   # needed: what is being checked must not change meanwhile
+    beside: [run_check]
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      approve: ready               # the check passed, and the agent said approve
+      changes: build               # the check passed, and the agent said changes
+      failed: build                # the check failed, whatever the agent said
+      not-run: needs-me            # it could not run, was stopped, or is not known to have passed; may be left out
+```
+
+- **The item goes on once, when both have ended.** A check that failed goes before the agent's word, and so does one that
+  could not run: neither is hidden by an agent that approved. Where the check passed, the agent's word leads, so `ok` is no
+  outcome of such a step. `failed` and `not-run` are the check's words: the agent is not offered them.
+- **The next step's agent is told both**: what the check said, and which word the agent reported. What the agent found goes
+  along as always, with `show: [last_message]`.
+- **When one side fails, the other goes on to its end.** An agent that reads may still find what no check shows. An agent
+  whose turn fails, or that reports no outcome, leaves the item waiting for you, with the check's result on it.
+- **The two cannot get in each other's way.** The agent changes nothing, and the check runs on a copy of the commit. Only the
+  agent can ask you something; the check goes on while it waits for your answer.
+- **Each is seen and stopped alone.** The item's page says that both run. Stop ends the agent's turn, and the check goes on
+  to its end; Stop the check ends the check, and the agent works on. A check in the project's CI is stopped there.
+- **A message you write while the agent's word waits for the check** starts a turn as always. The word stands unless that turn
+  reports another one.
+- **The agent's word is its own.** `run_command` under `turn_end` is refused here: its end would take the place of that word.
+- **Everything else is as above**: a check of this very commit that ended before is used, the whole counts as one visit, the
+  check takes its usual place among the machine's heavy commands, and a restart or a pause is waited out.
+
+Leave `beside` out and nothing runs side by side.
 
 <a id="who-gets-your-message"></a>**Who gets your message.** An agent belongs to a step, not to the item it
 worked on last. A message you write to an item goes to **the agent of the step the item is in**: the step's
@@ -589,7 +632,7 @@ with less in it.
 - Its working folder holds the files of the item's last commit, as a project's check has them, and nothing else
   of your machine but `/usr` and the tool folders your settings show to agents, read-only. What an agent left
   uncommitted is not there, and what the command writes does not come back to the item's branch (build output is
-  kept for the item's next command).
+  kept for the item's next command, until it is more than a sandbox takes: then it goes, and that command builds anew).
 - It has **no network at all**: not even the places your agent may reach.
 - It is shown no sign-in.
 - Its environment is the fence's short list (`PATH`, `HOME`, `TMPDIR`, `LANG`) and three names that say what it
@@ -638,6 +681,72 @@ How often a step really ran is kept beside this and never set back: `visits` cou
 the text above gives both counts when they differ. An item that was in a workflow before rounds were kept goes on
 with every visit counted, until you next decide about it.
 
+<a id="how-much-is-under-way"></a>**How much is under way.** A workflow can hold work back, so that no more is begun than
+you can look at. There are two limits. Neither is on unless you write it, and none of Workroom's examples has one:
+
+```yaml
+stop_new_when_waiting: 5           # with 5 items waiting for you, nothing new starts
+
+steps:
+  - id: build
+    name: Building
+    category: active
+    max_items: 3                   # at most 3 items in this step at once
+```
+
+Both count the items of one project on this workflow; another project on the same workflow counts for itself. The
+editor on the Workflows page has a field for each: `max_items` with the step, `stop_new_when_waiting` under Details.
+
+*A full step.* An item the workflow would move into a step with `max_items` items in it stays in the step it is in and
+is counted there. Its card and its page say so, with its place: "Waiting for room in Building: 2 ahead of it · At most 3
+items may be there at once." It goes on by itself once there is room. An item that waits in a step for the project's
+check or for its account counts there like any other.
+
+*Nothing new.* A new item is held in its first step, before anything of it runs, and says why: "Waiting to start: it is
+next · 5 items wait for you, and nothing new starts while 5 or more do." It is shown in that step and not counted there.
+This holds what a schedule, a webhook whose items need no letting in, a coordinator, another workflow, or the end of the
+tasks it was to start after would begin. An item that only comes to rest in a first step where nothing starts by itself
+is not held. Work that has begun always goes on.
+
+*In the archive.* An archived item waits and goes on as any other, but takes no place in a step and does not count as
+waiting for you: you have put it away.
+
+These count as waiting for you: an item whose step asks you, whose workflow stopped, whose agent asks a question or a
+permission, that rests in a step where nothing goes on by itself, or that is done with work still to finish. These do
+not: an item that has not begun, waits for room, for a check, for its account or for the machine, or that came from
+outside and is not let in.
+
+The rules:
+
+1. **Your hand always goes through.** An item you move, make, start or let in, an outcome you choose, and a move that
+   your message to an item sets off at once (a `move_to` in the step's `comment` list) are never held. A step can then
+   hold more than its limit ("4 of 3"); nothing is moved out, and nothing else comes in until there is room. What the
+   workflow does with the item from there is its own move again, and waits for room like any other: a `move_to` in the
+   next step's `enter` list, or the outcome of the turn your message started.
+2. **The order**: what you let go first (the button on the item), then work that has begun, then new items; the one that
+   has waited longest first. An item that cannot go now, because its project is paused or a turn runs in it, lets those
+   behind it pass.
+3. **An item sent back to a step it was in goes there at once**, over the limit if need be, so a test that fails never
+   waits behind a full build step.
+4. **Nothing waits for ever.** Where items could only wait for one another (two full steps that feed each other, an item
+   that waits for items it made while those need its step, tasks that block each other), the one that has waited longest
+   goes over the limit. Where every item in a full step waits for you, the others wait, and say so.
+
+**The limits are read from the file as it is now**, not from the version an item was made with: one you change counts at
+once, for every item on the workflow. A file that is gone or cannot be used leaves each item the limits of its own
+version. When what an item's work holds changes while its move waits, the outcome that moved it was about other work: it
+is not followed, and the item waits for you. A step's time limit does not move an item that waits for room, and waiting
+is not a try.
+
+An item that you finish while it waits for room stays where it is and shows its place in line to finish instead. If it does
+not go in, it is yours to look at. Its workflow still takes it on once there is room, unless its work has changed.
+
+An item that waits for room holds no agent and takes nothing. The wait is kept with the item, so a restart changes
+nothing about it or the order. It asks nothing of you: it is not in Needs you, and `workroom task wait` goes on waiting.
+
+*A weak spot to know*: when the items that wait for you fall from 5 to 4, every new item that was held may start at the
+same moment. A `max_items` on the first step that works prevents that rush.
+
 **On a final step nothing runs.** An item in a `done` or `stopped` step sets nothing off; neither does one you
 merged or discarded. A workflow never merges: finishing a task is still your button. The format has no way to say
 that coming to a final step should merge the work, and Workroom does not guess it.
@@ -671,7 +780,10 @@ at; a followed or refused outcome also has `about`, the commit it was reported o
 round (it stands on `task.reopen` instead where a message reopens an item that was merged or discarded in a step that
 is not final: that item does not move, so there is no `task.move` to hold it), and `capped` when `on_cap` took it: the step it `wanted`, its `visits` in the round and its `max_visits`), each stop that needs you as `workflow.flag`, an item it made as
 `task.create` with its `parent`, a kept note as `workflow.note` (its step, turn, commit and hash; the text is in
-the item's conversation), and `workflow.interrupted` after a restart. A `start_agent` entry has `shown`: what
+the item's conversation), and `workflow.interrupted` after a restart. An item that a limit on
+[how much is under way](#how-much-is-under-way) holds has `workflow.room` when it begins to wait, when a new item begins
+after its wait, and when you let one go first; a move over a full step's limit so that nothing waits for ever has
+`over_limit` in its `task.move`. A `start_agent` entry has `shown`: what
 the step's `show` added, with the commits of a diff. Your own choices are yours:
 `task.move` by `person` with `by: outcome`, `task.comment`, `workflow.stop`. An item's `task.create` names the
 account its own agent runs as (`account`) and, for each step of its workflow that names an agent, the account
@@ -772,7 +884,7 @@ goes for a workflow whose agent's file was removed, or whose prompt is gone.
 Six things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
 step that nothing leads to and nobody may move an item into, an action written after `start_agent`,
 `wait_for_person`, `run_check` or `move_to` in the same list, which is never carried out, a step with `run_check` whose
-`outcomes` leave out `ok` or `failed`, a project that uses a workflow with `run_check` and has no check, and a step that is not final, names an
+`outcomes` leave out `ok` or `failed` (beside an agent, `failed`), a project that uses a workflow with `run_check` and has no check, and a step that is not final, names an
 `agent` or a `prompt` and has no `start_agent` in any list, so that an item that comes in waits there until you write
 to it. The page's Save asks before it writes a workflow with such a step.
 
@@ -862,7 +974,8 @@ the reason: a task is never quietly made on another workflow than the one that w
 A task's row holds its workflow's id, the SHA-256 of the file as it was when the task was made, the step it is in,
 and how often it has been in each step. The file's text and its parsed form are kept in the database under that hash.
 So a file that is changed applies to tasks made from then on; a task that is under way keeps following the version it
-started with, and a file that is edited into something wrong, or deleted, does not break it.
+started with, and a file that is edited into something wrong, or deleted, does not break it. Only the two limits on
+[how much is under way](#how-much-is-under-way) are read from the file as it is now.
 
 Tasks from before workflows are on `simple`, in the step their state gives them.
 
@@ -900,7 +1013,7 @@ check or a wait happens again only when your workflow leads there from the step 
 The commits of a merged task that a follow-up reopened are named after that follow-up's first line, not the task's
 title, with the title in the body (`More work on "TITLE", after it was merged.`).
 
-A person's move is not held back by `max_visits`, and begins a new round: every step has its full number of tries
+A person's move is not held back by `max_visits` or `max_items`, and begins a new round: every step has its full number of tries
 again ([Limits](#limits)). The cap is for loops that run by themselves. So does a follow-up that reopens a task, also
 one that stood in a step that is not final, which goes on from there: its `task.reopen` in the record then says
 `"fresh_round": true`, and the step it stands in has had its first try.
@@ -942,7 +1055,9 @@ step does on entering has been done, and `busy` can be true with nothing in `run
 `visits` (how often it came into each step in its whole life), `parent` and `children` (each with its step and whether it has ended), `note` (what the agent of
 the last finished turn said), `steps` (each step of its version of the workflow, with `manual` and `final`) and
 `can_run_again` (a move with `"again": true` would be taken now). The board has the first eight of
-these on each card as `status`.
+these on each card as `status`. An item that waits for room says so in the `line` of its `task`, as every wait in a line does: `for`
+is `step` (a full step) or `start` (nothing new starts now), with `ahead`, `words`, `why`, `since`, and `begins` for an
+item that has not begun.
 
 The item's page shows the same above its conversation: the step, why it waits, a button for each offered word
 (choosing one asks for an optional reason, which the next agent is told), Run this step again, Move to (the steps
@@ -956,7 +1071,8 @@ backlog, active, waiting, done, stopped; inside one category as the file has the
 workflow new tasks of the project get; `&workflow=ID` shows another. `elsewhere` counts the project's tasks on other
 workflows, so a page can offer those boards. A task that follows an older version of the workflow stands in the
 column of the same id; when its step is not in the file any more, it is listed under `strays` with the step's name
-from its own version.
+from its own version. A step with a limit on its items also has `max_items` and `in_step`, how many it counts, and its
+column reads "2 of 3" where the others say how many cards they have.
 
 On the page, a card opens beside the board: its step, its agent, what the agent said last and what happened to it,
 a box to message the agent (while a turn runs the message waits, and Send now gives it to the running agent), the
@@ -999,6 +1115,7 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `POST /api/projects/N/settings` | `{"key": "workflow", "value": "ID"}`, or `{"key": "workflow", "unset": true}` for the organization's default; recorded as `project.workflow`. `GET /api/projects/N/settings` gives it as `workflow`, and the one new tasks get as `workflow_now` |
 | `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more; `"message"` adds a note the next agent is told |
 | `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |
+| `POST /api/tasks/N/line/first` | lets an item that waits for room go first; it still waits until there is some |
 | `POST /api/tasks/N/stop` | stops the task's running turn, or the command its workflow runs |
 | `GET /api/board?project=N` | the board |
 

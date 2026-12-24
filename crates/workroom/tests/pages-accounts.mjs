@@ -215,8 +215,9 @@ try {
   // An agent is set to run as that account by its own name, in one menu of every login, under its program's name (a
   // model server of the person's own under "Your own models", which says where it is): no
   // program is picked first, and a program that runs only on a model server is not offered with no server.
-  await w.open("agents");
-  await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-runs button", 10000);
+  // Read anew: the page still has the account as one of the other organization's, for it was changed behind its back.
+  await w.open("agents"); await b.reload();
+  await b.click("#ag-new", 20000); await b.wait("#ag-form #ag-runs button", 10000);
   await b.type("#ag-name", "Server helper");
   await b.click("#ag-runs button");
   await b.wait("[cmdk-item]", 5000);
@@ -511,6 +512,9 @@ esac
   await b.until("document.querySelector('#program-run-state')?.dataset.running === 'no'", "the sign-in to end", 15000).catch(() => {});
   ok(/Done/.test(await b.text("#program-run-state")) && /Signed in successfully/.test(await b.text("#program-run-output")),
     "the answer typed on the page reaches the program, and the run says it is done", await b.text("#program-run"));
+  const againAsked = () => b.evaluate("performance.getEntriesByType('resource').map((e) => e.name.split('/api/accounts?')[1]).filter(Boolean)");
+  await b.until("performance.getEntriesByType('resource').some((e) => e.name.endsWith('/api/accounts?fresh=programs'))", "the page to ask the programs again", 15000).catch(() => {});
+  ok((await againAsked()).at(-1) === "fresh=programs", "when the sign-in ends, the page asks the programs again, and no model server as if a person had", JSON.stringify(await againAsked()));
   await b.click("#program-run-save"); await noDialog();
   await b.until("/Signed in/.test(document.querySelector('#account-list li[data-account=copilot]')?.innerText ?? '')", "the row to say signed in", 15000).catch(() => {});
   ok(/Signed in/.test(await copState()) && !(await b.text("body")).includes("PAGETESTTOKEN"), "after signing in on the page, the row says signed in, and no token is shown", await copState());
@@ -762,6 +766,29 @@ esac
 
   // ---------------------------------------------------------------------------------------------- a phone
   await b.viewport(390, 844);
+  if (PART === "") {
+    // The page's answers come late here: a form asked for before them opens with the choices it has when it is not.
+    const starts = () => b.evaluate("[...document.querySelectorAll('#account-form [aria-checked]')].map((x) => `${x.innerText.trim().split('\\n')[0]}:${x.getAttribute('aria-checked')}`).join(' ')");
+    await w.open("accounts"); await b.wait("#account-list li");
+    await b.click("#account-add"); await b.wait("#account-form");
+    const usual = await starts();
+    await press("Cancel"); await noDialog();
+    await w.open("overview"); await b.reload();
+    await b.evaluate(`(() => {
+      const real = window.fetch;
+      window.late = new Promise((go) => { window.letGo = go; });
+      window.fetch = async (...a) => { const r = await real(...a); if (/\\/api\\/(accounts|agent-programs)/.test(String(a[0]?.url ?? a[0]))) await window.late; return r; };
+      location.hash = "#accounts";
+    })()`);
+    await b.click("#account-add");
+    await b.until("/Opening/.test(document.querySelector('#account-add').innerText)", "the button to say that it opens");
+    ok(!(await b.evaluate("!!document.querySelector('#account-form')")), "a form asked for before the page knows the accounts waits for them");
+    await b.evaluate("window.letGo()");
+    await b.wait("#account-form", 10000);
+    ok(usual.includes("true") && (await starts()) === usual, "and then starts with the same choices as later", `${await starts()} | ${usual}`);
+    await w.shot("account-add-phone.png");
+    await press("Cancel"); await noDialog();
+  }
   for (const view of { "": ["accounts"], "usage-tools": ["usage", "tools"] }[PART] ?? []) {
     await w.open(view);
     const over = await b.evaluate(`Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector('#view-${view}').scrollWidth - document.querySelector('#view-${view}').clientWidth)`);

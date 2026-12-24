@@ -42,7 +42,9 @@ fn driver_of(req: &Request) -> R<Driver> {
     Driver::read(&http::percent_decode(said.map_or("", |s| s.trim()))).map_err(|e| no(400, e))
 }
 
-pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
+/// Carries a request out. `gone` says whether the one who sent it has ended the connection, for the request that may
+/// take minutes and is of no use then.
+pub(super) fn route(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool) -> R<Value> {
     let body: Value = if req.method == "POST" && !req.body.is_empty() {
         serde_json::from_slice(&req.body)
             .map_err(|_| no(400, "the request body is not valid JSON"))?
@@ -57,14 +59,36 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     }
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     let driver = driver_of(req)?;
+    // The open organization, which an answer is about beside this computer's own things (`engine::placing`).
+    let org = reading(|| place::check(engine, req, &parts, &body))?;
+    // Only now: a request that is refused for its organization leaves no sign on a task of another.
     engine.heard_from(
         &driver,
-        match parts.as_slice() {
-            ["api", "tasks", id, ..] => id.parse().ok(),
+        match parts.get(1..3) {
+            Some(["tasks", id]) => id.parse().ok(),
             _ => None,
         },
     );
-    match (req.method.as_str(), parts.as_slice()) {
+    let answer = answer(engine, req, &parts, body, &driver, org.as_deref(), gone)?;
+    let answer = engine.with_move(answer);
+    match org {
+        Some(org) => reading(|| apart::cut(engine, &req.method, &parts, &org, answer)),
+        None => Ok(answer),
+    }
+}
+
+/// What a request is answered. Lists that can be large are asked for one organization (`org`) where they are read; the
+/// others are cut to it afterwards ([`apart::cut`]).
+fn answer(
+    engine: &Arc<Engine>,
+    req: &Request,
+    parts: &[&str],
+    body: Value,
+    driver: &Driver,
+    org: Option<&str>,
+    gone: &dyn Fn() -> bool,
+) -> R<Value> {
+    match (req.method.as_str(), parts) {
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
         ("GET", ["api", "state"]) => reading(|| engine.state()).map(|mut state| {
             state["page_build"] = json!(page_build());
@@ -125,7 +149,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("POST", ["api", "tasks"]) => {
             let made = engine.create_task(&body)?;
-            engine.driven_by(made["id"].as_i64().unwrap_or(0), &driver);
+            engine.driven_by(made["id"].as_i64().unwrap_or(0), driver);
             Ok(made)
         }
         ("POST", ["api", "tasks", id, "rules", rule, "remove"]) => {
@@ -181,7 +205,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // Words in what was said, in every conversation, and the part of a long one around a place (`engine::find_said`).
         ("GET", ["api", "find"]) => {
             let of = |name: &str| req.query.get(name).map_or("", |v| v.as_str());
-            engine.find(of("q"), of("page"), of("n").parse().unwrap_or(0))
+            engine.find(org, of("q"), of("page"), of("n").parse().unwrap_or(0))
         }
         ("GET", ["api", "tasks", id, "around"]) => {
             let entry = req.query.get("entry").and_then(|e| e.parse().ok());
@@ -221,13 +245,13 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "tasks", id, "start"]) => engine.start_task(id_of(id)?),
         ("POST", ["api", "tasks", id, "prompt"]) => {
             let sent = engine.prompt_from_person(id_of(id)?, &body)?;
-            engine.driven_by(id_of(id)?, &driver);
+            engine.driven_by(id_of(id)?, driver);
             Ok(sent)
         }
         ("POST", ["api", "tasks", id, "hand-over"]) => {
-            engine.hand_over(id_of(id)?, &driver, body["why"].as_str().unwrap_or(""))
+            engine.hand_over(id_of(id)?, driver, body["why"].as_str().unwrap_or(""))
         }
-        ("POST", ["api", "tasks", id, "done"]) => engine.end_unchanged(id_of(id)?, &driver),
+        ("POST", ["api", "tasks", id, "done"]) => engine.end_unchanged(id_of(id)?, driver),
         ("POST", ["api", "tasks", id, "config"]) => engine.set_config(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "runs-as"]) => engine.set_runs_as(id_of(id)?, &body),
         ("GET", ["api", "tasks", id, "levels"]) => engine.task_levels(id_of(id)?),
@@ -269,9 +293,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "messages", id, "release"]) => engine.release_message(id_of(id)?),
         ("POST", ["api", "messages", id, "drop"]) => engine.drop_message(id_of(id)?),
         // The bell's notices (`engine::notices`): read, cleared, nothing else.
-        ("GET", ["api", "notices"]) => engine.notices_view(),
+        ("GET", ["api", "notices"]) => engine.notices_view(org),
         ("GET", ["api", "news"]) => engine.news_view(),
-        ("POST", ["api", "notices", what]) => engine.notices_mark(&body, what),
+        ("POST", ["api", "notices", what]) => engine.notices_mark(org, &body, what),
         // Team chats (`engine::rooms`): the person and two to six named agents in one conversation.
         ("GET", ["api", "rooms"]) => engine.rooms_view(),
         ("POST", ["api", "rooms"]) => engine.create_room(&body),
@@ -298,13 +322,13 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             let (id, head) = (id_of(id)?, body["head"].as_str());
             // It changed no file: closed at once, and never in the line of finished work.
             if engine.nothing_to_finish(id, head.unwrap_or(""))? {
-                engine.end_unchanged(id, &driver)?;
+                engine.end_unchanged(id, driver)?;
                 return Ok(json!({"ok": true, "closed": true}));
             }
             let done = engine.merge(id, head, body.get("choices"))?;
             // Sent back out of the line, it is for whoever finished it.
             if done["in_line"] == true {
-                engine.driven_by(id, &driver);
+                engine.driven_by(id, driver);
             }
             Ok(done)
         }
@@ -337,6 +361,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),
         ("POST", ["api", "tasks", id, "archive"]) => engine.archive(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "check"]) => engine.run_check(id_of(id)?),
+        ("POST", ["api", "tasks", id, "check", "stop"]) => engine.stop_check(id_of(id)?),
         ("POST", ["api", "tasks", id, "check-fix"]) => engine.send_check_to_agent(id_of(id)?),
         ("POST", ["api", "permissions", id, "answer"]) => engine.answer(id_of(id)?, &body),
         ("GET", ["api", "record"]) => {
@@ -347,12 +372,17 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 .and_then(|t| t.parse().ok())
                 .unwrap_or(500);
             let actions = req.query.get("actions").map(String::as_str);
-            engine.record_entries(task, actions, limit)
+            match org {
+                Some(org) if task.is_none() => engine.record_entries_in(org, actions, limit),
+                _ => engine.record_entries(task, actions, limit),
+            }
         }
         ("GET", ["api", "record", "actions"]) => Ok(crate::record_actions::json()),
         ("GET", ["api", "record", "verify"]) => {
             engine.verify_and_waiting(req.query.get("fresh").is_some_and(|v| v == "1"))
         }
+        // Who still asks without saying an organization, and what is asked of another one (`place.rs`).
+        ("GET", ["api", "places"]) => Ok(place::counts().view()),
         ("GET", ["api", "consent"]) => engine.consent_view(),
         ("POST", ["api", "consent"]) => engine.accept_consent(body["hash"].as_str().unwrap_or("")),
         ("GET", ["api", "settings"]) => engine.settings_view(),
@@ -362,7 +392,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "restart", "cancel"]) => engine.restart_call_off(),
         ("GET", ["api", "doctor"]) => engine.doctor_view(),
         ("GET", ["api", "agent-programs"]) => {
-            engine.agents_view(req.query.get("fresh").is_some_and(|v| v == "1"))
+            let fresh = req.query.get("fresh").is_some_and(|v| v == "1");
+            engine.agents_view(fresh, org)
         }
         // Named agents live in an organization, under its path; a project's are those of the organization it is in.
         ("GET", ["api", "projects", id, "agents"]) => engine.named_agents_of_project(id_of(id)?),
@@ -381,7 +412,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "track-record"]) => {
             let get = |k: &str| req.query.get(k).map(String::as_str);
             engine.track_record(&crate::engine::track::Asked {
-                org: get("org"),
+                org,
                 by: get("by"),
                 days: get("days"),
                 agent: get("agent"),
@@ -460,14 +491,17 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 req.query.get("workflow").map(String::as_str),
             )
         }
-        ("GET", ["api", "accounts"]) => {
-            engine.accounts_view(req.query.get("fresh").is_some_and(|v| v == "1"))
-        }
-        ("POST", ["api", "accounts"]) => engine.add_account(&body),
-        ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),
-        ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id, &body),
-        ("GET", ["api", "accounts", id, "users"]) => engine.account_users_view(id),
+        ("GET", ["api", "accounts"]) => engine.accounts_view(Afresh::from_query(
+            req.query.get("fresh").map(String::as_str),
+        )),
+        ("POST", ["api", "accounts"]) => engine.add_account(&body, org),
+        ("POST", ["api", "accounts", id]) => engine.change_account(id, &body, org),
+        ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id, &body, org),
+        ("GET", ["api", "accounts", id, "users"]) => engine.account_users_view(id, org),
         ("POST", ["api", "accounts", id, "offer"]) => engine.offer_account(id, &body),
+        // For the form that adds a model server of the person's own: the ones on this machine, and one short question.
+        ("POST", ["api", "model-servers", "find"]) => engine.find_model_servers(),
+        ("POST", ["api", "model-servers", "try"]) => engine.try_model_server(&body, gone),
         // A program's own sign-in, update or install, run in a terminal of Workroom's own and shown on the page.
         ("POST", ["api", "accounts", id, "run"]) => engine.start_program_run(id, &body),
         ("GET", ["api", "program-runs"]) => engine.program_runs_view(),
@@ -477,7 +511,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("POST", ["api", "program-runs", id, "stop"]) => engine.program_run_stop(id_of(id)? as u64),
         // Budgets: limits of the person's own in the settings file, and what the meter holds.
-        ("GET", ["api", "budgets"]) => engine.budgets_view(),
+        ("GET", ["api", "budgets"]) => engine.budgets_view(org),
         ("POST", ["api", "budgets"]) => engine.add_budget(&body),
         ("POST", ["api", "budgets", id]) => engine.change_budget(id, &body),
         ("POST", ["api", "budgets", id, "remove"]) => engine.remove_budget(id),
@@ -486,14 +520,28 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             req.query.get("by").map(String::as_str),
             req.query.get("since").map(String::as_str),
             req.query.get("tz").map(String::as_str),
+            org,
         ),
         // Tools: what agents can do with Workroom's own, and the MCP servers of this machine, which a named agent's file names by their ids.
         ("GET", ["api", "abilities"]) => Ok(engine.abilities_view()),
         ("GET", ["api", "mcp"]) => engine.mcp_view(),
-        ("POST", ["api", "mcp"]) => engine.add_mcp(&body),
+        ("POST", ["api", "mcp"]) => engine.add_mcp(&body, org),
         ("POST", ["api", "mcp", id]) => engine.change_mcp(id, &body),
-        ("POST", ["api", "mcp", id, "users"]) => engine.set_mcp_users(id, &body),
-        ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id),
+        ("POST", ["api", "mcp", id, "users"]) => engine.set_mcp_users(id, &body, org),
+        ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id, org),
+        // The key a service wants: kept outside every sandbox, for the organizations it is given for, and in no answer.
+        ("POST", ["api", "mcp", id, "key"]) => engine.set_tool_key(id, &body, org),
+        ("POST", ["api", "mcp", id, "key", "remove"]) => engine.remove_tool_key(id),
+        // Signing in to a service instead (`engine/services/connect.rs`): begun, how far it is, the address a browser was
+        // sent back to, let be, and signing out.
+        ("POST", ["api", "mcp", id, "connect"]) => engine.connect_tool(id, &body, org),
+        ("GET", ["api", "mcp", id, "connect"]) => engine.connect_stage(id),
+        ("POST", ["api", "mcp", id, "connect", "back"]) => engine.connect_back(id, &body),
+        ("POST", ["api", "mcp", id, "connect", "stop"]) => engine.connect_stop(id, &body),
+        ("POST", ["api", "mcp", id, "disconnect"]) => engine.disconnect_tool(id),
+        // A service among them: what it offers, asked now, and the person's choice for one of its tools.
+        ("POST", ["api", "mcp", id, "look"]) => engine.look_at_service(id),
+        ("POST", ["api", "mcp", id, "choice"]) => engine.choose_service_tool(id, &body),
         // A key account's key: kept outside every sandbox, and in no answer.
         ("POST", ["api", "accounts", id, "key"]) => engine.set_account_key(id, &body),
         ("POST", ["api", "accounts", id, "key", "remove"]) => engine.remove_account_key(id),
@@ -521,13 +569,17 @@ const STILL_EVERY: Duration = Duration::from_secs(1);
 
 /// The live stream: every event after `after`, then each new one as it happens, as server-sent events. `still` says
 /// whether the sign-in that opened it holds (None: this user's own browser, which needs none); the stream ends when
-/// it does not.
+/// it does not. It is told as the organization it names has it ([`apart::Feed`]).
 pub(super) fn events(
     engine: &Arc<Engine>,
     req: &Request,
     stream: &mut Conn,
     still: Option<&dyn Fn() -> bool>,
 ) {
+    let Ok(open) = place::open_at(req) else {
+        return respond_json(stream, 400, &json!({"error": place::TWO}));
+    };
+    let feed = apart::Feed::new(engine, place::part(engine, open));
     // Subscribe first, then read what is stored: an event that lands in between arrives twice and is dropped
     // by its number; none is missed.
     let live = engine.subscribe();
@@ -554,7 +606,8 @@ pub(super) fn events(
         let n = batch.len();
         for e in batch {
             let id = e["id"].as_i64().unwrap_or(0);
-            if !put_event(stream, id, &e.to_string()) {
+            let told = feed.told(e.to_string());
+            if told.is_some_and(|text| !put_event(stream, id, &text)) {
                 return;
             }
             last = last.max(id);
@@ -563,7 +616,7 @@ pub(super) fn events(
             break;
         }
     }
-    follow(&live, stream, last, still)
+    follow(&live, stream, last, still, &|text| feed.told(text))
 }
 
 fn put_event(stream: &mut Conn, id: i64, text: &str) -> bool {
@@ -581,12 +634,13 @@ fn put_event(stream: &mut Conn, id: i64, text: &str) -> bool {
 }
 
 /// The part of [`events`] that waits for new ones, after event `last`. The sign-in is asked for before every event
-/// and at least every [`STILL_EVERY`], so none is sent once it ended.
+/// and at least every [`STILL_EVERY`], so none is sent once it ended. `told` says how each is sent, or that it is not.
 pub(super) fn follow(
     live: &Receiver<(i64, String)>,
     stream: &mut Conn,
     mut last: i64,
     still: Option<&dyn Fn() -> bool>,
+    told: &dyn Fn(String) -> Option<String>,
 ) {
     let wait = if still.is_some() {
         STILL_EVERY
@@ -604,7 +658,7 @@ pub(super) fn follow(
                 if id != 0 && id <= last {
                     continue;
                 }
-                if !put_event(stream, id, &text) {
+                if told(text).is_some_and(|text| !put_event(stream, id, &text)) {
                     return;
                 }
                 last = last.max(id);
@@ -630,6 +684,7 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
         "/ui.js" => Some(("text/javascript; charset=utf-8", UI_JS)),
+        "/ui-pages.js" => Some(("text/javascript; charset=utf-8", UI_PAGES_JS)),
         "/ui-graph.js" => Some(("text/javascript; charset=utf-8", UI_GRAPH_JS)),
         "/ui.css" => Some(("text/css; charset=utf-8", UI_CSS)),
         "/ui-licences.txt" => Some(("text/plain; charset=utf-8", UI_LICENCES)),

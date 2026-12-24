@@ -45,12 +45,24 @@ fn conflicts(detail: &Value) -> Vec<&str> {
     files.filter_map(Value::as_str).collect()
 }
 
+/// Whether [`clashing`] reads an entry: one of a finished task that says it was finished, opened again, or met newer
+/// work. It passes over every other, so those need not be kept for it.
+fn counts(e: &Value, finished: &HashSet<String>) -> bool {
+    let of = ["task.merge", "task.update", "task.reopen", "task.version"];
+    e["action"].as_str().is_some_and(|a| of.contains(&a))
+        && e["subject"].as_str().is_some_and(|s| finished.contains(s))
+}
+
 /// The files that had to be combined in the last [`LAST`] of these finished tasks, the most often first, then the one
-/// that was combined last; and how many tasks that are. `entries`: the record, oldest first.
-fn clashing(entries: &[Value], finished: &HashSet<String>) -> (Vec<Clashing>, usize) {
+/// that was combined last; and how many tasks that are. `entries`: the record's entries, oldest first, each with its
+/// place in the record; one that [`counts`] is false for may be left out.
+fn clashing<'a>(
+    entries: impl Iterator<Item = (usize, &'a Value)>,
+    finished: &HashSet<String>,
+) -> (Vec<Clashing>, usize) {
     // By task: when it was finished last, and the files, each with when it was combined last.
     let mut tasks: HashMap<&str, (usize, HashMap<&str, usize>)> = HashMap::new();
-    for (at, e) in entries.iter().enumerate() {
+    for (at, e) in entries {
         let Some(task) = e["subject"].as_str().filter(|s| finished.contains(*s)) else {
             continue;
         };
@@ -150,7 +162,7 @@ impl Engine {
             .iter()
             .filter_map(|t| t["id"].as_i64().map(subject))
             .collect();
-        // The whole record is read for it, so not where there can be nothing.
+        // The whole record is passed over for it, so not where there can be nothing.
         if finished.len() < MANY {
             return Ok(None);
         }
@@ -167,7 +179,16 @@ impl Engine {
             .collect();
         let made = MadeFiles::of(project).map_or(Vec::new(), |m| m.files);
         let (repo, base) = (Path::new(project.folder()), project.base_branch());
-        let (files, of) = clashing(&self.record_lines()?, &finished);
+        // Only what the count reads is kept, each with its place in the record: the order is what it goes by.
+        let mut at = 0;
+        let mut met = Vec::new();
+        self.record_each(&mut |e| {
+            if counts(e, &finished) {
+                met.push((at, e.clone()));
+            }
+            at += 1;
+        })?;
+        let (files, of) = clashing(met.iter().map(|(at, e)| (*at, e)), &finished);
         let worst = files
             .into_iter()
             .take_while(|c| c.tasks >= MANY)
@@ -250,9 +271,63 @@ mod tests {
             json!({"conflicts": ["prices.xlsx"]}),
         ));
         entries.push(entry(12, "task.version", json!({"file": "prices.xlsx"})));
-        let (found, of) = clashing(&entries, &finished);
+        let (found, of) = clashing(entries.iter().enumerate(), &finished);
         assert_eq!(named(&found), [("a.txt", 4), ("prices.xlsx", 3)]);
         assert_eq!(of, LAST);
+    }
+
+    /// The engine hands over only the entries that count, each with its place among all of them. That gives what
+    /// every entry of the record gave, whatever lies between them.
+    #[test]
+    fn only_the_entries_that_count_with_their_places_give_what_the_whole_record_gives() {
+        let (counted, mut finished) = record(14, |t| match t % 4 {
+            0 => vec!["a.txt", "b.txt"],
+            1 => vec!["b.txt"],
+            2 => vec!["c.txt"],
+            _ => vec![],
+        });
+        // Task 5 was opened again and task 9 is not finished: both are read differently.
+        finished.remove(&subject(9));
+        let mut whole = Vec::new();
+        for (n, e) in counted.into_iter().enumerate() {
+            // Between them: entries of other kinds, of unfinished tasks, and ones with no subject at all.
+            for k in 0..(n % 4) {
+                whole.push(entry(
+                    100 + k as i64,
+                    "task.update",
+                    json!({"conflicts": ["a.txt"]}),
+                ));
+                whole.push(json!({"action": "settings.set", "detail": {"key": "x"}}));
+                whole.push(entry(1, "task.message", json!({})));
+                whole.push(json!([1, 2]));
+            }
+            whole.push(e);
+            // A file that only a choice between two versions names, in three of the last tasks.
+            if [18, 20, 22].contains(&n) {
+                let task = n as i64 / 2 + 1;
+                whole.push(entry(task, "task.version", json!({"file": "d.txt"})));
+            }
+            if n == 11 {
+                let again = json!({"was": "merged", "conflicts": ["e.txt"]});
+                whole.push(entry(5, "task.reopen", again));
+                whole.push(entry(5, "task.update", json!({"conflicts": ["c.txt"]})));
+                whole.push(entry(5, "task.merge", json!({"into": "main"})));
+            }
+        }
+        let kept: Vec<(usize, &Value)> = whole
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| counts(e, &finished))
+            .collect();
+        assert!(kept.len() * 3 < whole.len(), "most entries are left out");
+        let by_whole = clashing(whole.iter().enumerate(), &finished);
+        assert_eq!(clashing(kept.iter().copied(), &finished), by_whole);
+        assert!(by_whole.0.len() >= 5, "{:?}", by_whole.0);
+        // Each kind that only this count reads is needed: without it the answer is another.
+        for kind in ["task.reopen", "task.version"] {
+            let rest = kept.iter().copied().filter(|(_, e)| e["action"] != kind);
+            assert_ne!(clashing(rest, &finished), by_whole, "{kind}");
+        }
     }
 
     #[test]
@@ -266,11 +341,11 @@ mod tests {
             ));
         }
         assert_eq!(
-            named(&clashing(&entries, &finished).0),
+            named(&clashing(entries.iter().enumerate(), &finished).0),
             [("prices.xlsx", 3)]
         );
         finished.remove(&subject(3));
-        let (found, of) = clashing(&entries, &finished);
+        let (found, of) = clashing(entries.iter().enumerate(), &finished);
         assert_eq!((named(&found), of), (vec![("prices.xlsx", 2)], 2));
     }
 
@@ -290,7 +365,7 @@ mod tests {
             json!({"was": "discarded", "conflicts": []}),
         ));
         assert_eq!(
-            named(&clashing(&entries, &finished).0),
+            named(&clashing(entries.iter().enumerate(), &finished).0),
             [("a.txt", 2), ("b.txt", 1)]
         );
     }
@@ -299,7 +374,7 @@ mod tests {
     fn of_two_that_clash_as_often_the_one_that_did_last_is_first() {
         let (entries, finished) = record(4, |t| if t < 3 { vec!["a.txt"] } else { vec!["b.txt"] });
         assert_eq!(
-            named(&clashing(&entries, &finished).0),
+            named(&clashing(entries.iter().enumerate(), &finished).0),
             [("b.txt", 2), ("a.txt", 2)]
         );
     }

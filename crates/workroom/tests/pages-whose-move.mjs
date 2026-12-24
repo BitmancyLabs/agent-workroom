@@ -95,7 +95,7 @@ try {
   for (const id of others) Object.assign(move(id), { who: "", level: "", words: "" });
   Object.assign(move(picked), { who: "you", level: "read", words: "" });
   for (const id of given) Object.assign(move(id), { ...theirs, why: move(id).why });
-  await b.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/state", requestStage: "Request" }] });
+  await b.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/state?*", requestStage: "Request" }] });
   b.listen((msg) => {
     if (msg.method !== "Fetch.requestPaused") return;
     void b.send("Fetch.fulfillRequest", { requestId: msg.params.requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: "application/json" }], body: Buffer.from(JSON.stringify(forged)).toString("base64") });
@@ -106,7 +106,8 @@ try {
   const cards = await ids("#needs-cards .need"), apart = await ids("#overview-others [data-task]");
   await view("needs", "#needs-list .need");
   const told = await numbers();
-  for (const [where, is] of Object.entries(told)) ok(is === 41, `${where}: the number is the server's, not one the page counted`, String(is));
+  // The title counts all organizations together; each other number is of the open one, where the server names one task.
+  for (const [where, is] of Object.entries(told)) ok(is === (where === "title" ? 41 : 1), `${where}: the number is the server's, not one the page worked out`, String(is));
   ok(same(cards, [picked]) && same(apart, given), "the Overview lists the tasks the server names, in both groups", q([cards, apart]));
   ok(same(await ids("#needs-list .need"), [picked]) && same(await ids("#needs-others [data-task]"), given), "so does Needs you");
   await view("tasks", "#task-table [data-part]");

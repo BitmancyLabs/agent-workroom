@@ -115,6 +115,26 @@ pub fn settings(home: &Path) -> Result<Value, String> {
     }))
 }
 
+/// What Claude Code is told with `--settings` where the person chose no sandbox for its work: no wall and no command
+/// sandbox of its own. What is left is what keeps the turn as the person knows it (the task's mode is theirs, its notes
+/// to itself are off), and that its file tools do not open the sign-in by mistake. `sign_in` is the person's sign-in
+/// file, by its path; one that cannot stand in a rule gets none, as nothing keeps a command from it either.
+pub fn open_settings(sign_in: Option<&Path>) -> Value {
+    let mut deny = vec!["EnterPlanMode".to_string()];
+    let named = sign_in
+        .and_then(Path::to_str)
+        .filter(|s| s.starts_with('/') && s.chars().all(plain_in_a_rule));
+    if let Some(file) = named {
+        deny.extend(["Read", "Edit"].map(|tool| format!("{tool}(/{file})")));
+    }
+    json!({
+        "sandbox": {"enabled": false},
+        "permissions": {"deny": deny},
+        "autoMemoryEnabled": false,
+        "disableSkillShellExecution": true,
+    })
+}
+
 /// Patterns for the names at the top of a session's settings folder, together every name but `plans`, for the deny
 /// rules on edits there. The program matches a rule's path as a `.gitignore` line does: a rule that names a folder
 /// holds everything below it, so `s7/*` would close `s7/plans/` too. It matches in any letter case, and takes
@@ -1180,5 +1200,25 @@ mod tests {
         assert!(replaced_by(&bind("/opt/workroom")));
         assert!(!replaced_by(&bind("/opt/workroom/agent/claude")));
         assert!(lines(true)[0].contains("changed by whoever started this program"));
+    }
+
+    #[test]
+    fn with_no_sandbox_the_file_tools_are_still_kept_from_the_sign_in() {
+        let said = open_settings(Some(Path::new("/srv/me/.claude/.credentials.json")));
+        assert_eq!(said["sandbox"]["enabled"], false);
+        assert_eq!(
+            said["permissions"]["deny"],
+            json!([
+                "EnterPlanMode",
+                "Read(//srv/me/.claude/.credentials.json)",
+                "Edit(//srv/me/.claude/.credentials.json)"
+            ])
+        );
+        for file in [None, Some(Path::new("/srv/me (b)/x"))] {
+            assert_eq!(
+                open_settings(file)["permissions"]["deny"],
+                json!(["EnterPlanMode"])
+            );
+        }
     }
 }

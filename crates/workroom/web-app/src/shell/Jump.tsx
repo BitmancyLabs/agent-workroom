@@ -10,7 +10,6 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { isArchived } from "../lib/archive";
-import { placeName } from "../lib/chats";
 import { useFound, type Found, type Hit } from "../lib/findSaid";
 import type { Here } from "../lib/here";
 import { CHAT, newTask } from "../lib/newTask";
@@ -22,17 +21,15 @@ import { dateTime, rel } from "../lib/time";
 import { agentName, isClosed, plural, stageOf } from "../lib/words";
 import { StatePill } from "../task/pills";
 import { openProjectDialog } from "../views/AddProject";
-import { openSetup } from "../views/Setup";
+import { openSetup } from "../lib/openSetup";
 import { pages, type Icon } from "./places";
 import { STAGE_DOT } from "./stageDot";
 import { openNews } from "./WhatsNew";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-// Which task a place is in, beside its title: the project, the organization when that is not the open one (as a task's
-// row says it), and its number, which tells two tasks of one title apart.
-const whereOf = (st: any, here: Here | null, hit: Hit) => // eslint-disable-line @typescript-eslint/no-explicit-any
-  [placeName(st, hit.project_id), here?.otherOfTask(hit.task), `#${hit.task}`].filter(Boolean).join(" · ");
+// Which task a place is in, beside its title: the project, and its number, which tells two tasks of one title apart.
+const whereOf = (here: Here | null, hit: Hit) => `${here?.nameOf(hit.project_id) ?? ""} · #${hit.task}`;
 const sayer = (hit: Hit) => (hit.by === "agent" ? agentName(hit.role ?? "", hit.agent) : hit.by === "task" ? "The task’s text" : "You");
 
 // A place where the words were said: the task and where it is, who said it and when, and the words around them with the
@@ -52,9 +49,9 @@ function HitRow({ hit, where }: { hit: Hit; where: string }) {
 
 // How the search of the conversations stands, and how many places it found: read out as it changes, so it stands outside
 // the list of what can be chosen.
-function FoundWords({ found }: { found: Found }) {
+function FoundWords({ found, here }: { found: Found; here: Here | null }) {
   const words = found.state === "looking" ? "Looking…" : found.state === "failed" ? `The conversations could not be searched: ${found.why}`
-    : found.state === "found" && !found.hits.length ? "Nobody said it in a conversation."
+    : found.state === "found" && !found.hits.length ? `Nobody said it in a conversation${here?.many ? " of this organization" : ""}.`
     : found.state === "found" ? `${plural(found.hits.length, "place")} found in conversations.` : "";
   return <div role="status" data-found={found.state} className={cn("px-2.5 text-xs text-muted-foreground", words && "pb-2 pt-1")}>{words}</div>;
 }
@@ -73,10 +70,11 @@ function commands(st: any, dark: boolean): Cmd[] { // eslint-disable-line @types
     [Megaphone, "What’s new", "What changed in Workroom", () => openNews()],
   ];
 }
-function matchTasks(st: any, raw: string, projectName: (id: number) => string, openOnly = false): Task[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+// The open organization's alone, as every list.
+function matchTasks(here: Here | null, raw: string, projectName: (id: number) => string, openOnly = false): Task[] {
   const q = raw.trim().toLowerCase();
   const n = Number(/^t?(\d+)$/.exec(q)?.[1]);
-  const all: Task[] = st?.tasks ?? [];
+  const all: Task[] = here?.tasks ?? [];
   const filtered = q
     ? all.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q))
     // With nothing typed, the open tasks not archived; typed words find archived ones too.
@@ -86,10 +84,10 @@ function matchTasks(st: any, raw: string, projectName: (id: number) => string, o
 type Item = { task?: Task; cmd?: Cmd; hit?: Hit };
 function jumpResults(st: any, here: Here | null, raw: string, projectName: (id: number) => string, dark: boolean): Item[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const q = raw.trim().toLowerCase();
-  const tasks = matchTasks(st, raw, projectName, true).slice(0, q ? 8 : 6);
+  const tasks = matchTasks(here, raw, projectName, true).slice(0, q ? 8 : 6);
   // Typed words find a project too, by its name: its own page opens.
-  const projects: Cmd[] = !q ? [] : (st?.projects ?? []).filter((p: any) => p.id !== st?.chats_project && p.name.toLowerCase().includes(q)) // eslint-disable-line @typescript-eslint/no-explicit-any
-    .slice(0, 4).map((p: any): Cmd => [FolderGit2, p.name, [here?.otherOf(p.id), "The project's page: its tasks, its instructions, its coordinator"].filter(Boolean).join(" · "), () => go(place("project", [String(p.id)]))]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const projects: Cmd[] = !q ? [] : (here?.projects ?? []).filter((p: any) => p.name.toLowerCase().includes(q)) // eslint-disable-line @typescript-eslint/no-explicit-any
+    .slice(0, 4).map((p: any): Cmd => [FolderGit2, p.name, "The project's page: its tasks, its instructions, its coordinator", () => go(place("project", [String(p.id)]))]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const cmds = [...projects, ...commands(st, dark).filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)))
     // Its own name before one whose explanation has the words: "tools" is Tools first.
     .sort((a, b) => (q ? Number(b[1].toLowerCase().includes(q)) - Number(a[1].toLowerCase().includes(q)) : 0))];
@@ -104,7 +102,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
   const dark = useDark();
   const now = useMemo(() => jumpResults(st, here, text, projectName, dark), [st, here, text, dark]); // eslint-disable-line react-hooks/exhaustive-deps
   // What was said comes a moment later, below what is there at once: nothing moves under the mark or the mouse.
-  const found = useFound(text);
+  const found = useFound(text, here?.id);
   const items = useMemo((): Item[] => [...now, ...found.hits.map((hit) => ({ hit }))], [now, found.hits]);
   const on = Math.max(0, Math.min(at, items.length - 1));
   useEffect(() => { if (open) menu.current?.querySelector(`#jump-${on}`)?.scrollIntoView({ block: "nearest" }); }, [open, on]);
@@ -133,7 +131,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
       <span className="flex min-w-0 flex-col"><b className="truncate font-semibold">{words}</b><span className="truncate text-xs text-muted-foreground">{help}</span></span>
     </>;
     if (it.task) { const t = it.task; return <div {...attrs} data-task={t.id}>{body(MessageSquare, t.title, projectName(t.project_id))}<span className="legacy"><StatePill task={t} /></span></div>; }
-    if (it.hit) return <div {...attrs} data-said={it.hit.entry} data-task={it.hit.task}><HitRow hit={it.hit} where={whereOf(st, here, it.hit)} /></div>;
+    if (it.hit) return <div {...attrs} data-said={it.hit.entry} data-task={it.hit.task}><HitRow hit={it.hit} where={whereOf(here, it.hit)} /></div>;
     const [ic, words, help] = it.cmd!;
     return <div {...attrs} data-command={words}>{body(ic, words, help)}</div>;
   };
@@ -149,7 +147,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
           value={text} onFocus={() => setOpen(true)} onInput={() => { setAt(0); setOpen(true); }} onBlur={() => setOpen(false)} onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true); }} onKeyDown={keys} />
         <kbd className="rounded border bg-muted px-1.5 font-mono text-[11px] @max-xl/top:hidden">Ctrl K</kbd>
       </label>
-      <div id="jump-menu" ref={menu} className="wb-float wb-enter absolute left-0 top-[calc(100%+6px)] z-30 max-h-[min(70vh,540px)] w-[max(100%,460px)] overflow-y-auto rounded-2xl border bg-popover p-1.5 text-sm text-popover-foreground" hidden={!open}>
+      <div id="jump-menu" ref={menu} className="wb-float wb-enter absolute left-0 top-[calc(100%+6px)] z-30 max-h-[min(70vh,540px)] w-[min(max(100%,460px),calc(100cqw-4.5rem))] overflow-y-auto rounded-2xl border bg-popover p-1.5 text-sm text-popover-foreground" hidden={!open}>
         {!open ? null : <>
           <div id="jump-list" role="listbox" aria-label="Tasks, commands and what was said">
           {tasks.length ? <div className={head}>{text.trim() ? "Tasks" : "Open tasks"}</div> : null}
@@ -160,7 +158,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
           {found.state === "off" ? null : <div className={head}>In conversations</div>}
           {said.map((it) => row(it, items.indexOf(it)))}
           </div>
-          <FoundWords found={found} />
+          <FoundWords found={found} here={here} />
         </>}
       </div>
     </div>
@@ -168,14 +166,14 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
 }
 
 // On a phone, where the top bar has no room for the jump box: find a task by its words, or by what was said in it.
-export function PhoneFind({ st, here }: { st: any; here: Here | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function PhoneFind({ here }: { here: Here | null }) {
   const { setOpenMobile } = useSidebar();
   const [find, setFind] = useState("");
   const q = find.trim();
-  const nameOf = here?.nameOf ?? ((id: number) => placeName(st, id));
-  const found = useFound(find);
+  const nameOf = here?.nameOf ?? (() => "");
+  const found = useFound(find, here?.id);
   const close = () => { setFind(""); setOpenMobile(false); };
-  const hits = q ? matchTasks(st, q, nameOf).slice(0, 8) : [];
+  const hits = q ? matchTasks(here, q, nameOf).slice(0, 8) : [];
   return (
     <div className="pt-3">
       <label className="flex h-10 items-center gap-2 rounded-full border bg-background px-3.5 text-muted-foreground focus-within:border-ring">
@@ -195,10 +193,10 @@ export function PhoneFind({ st, here }: { st: any; here: Here | null }) { // esl
         {found.hits.map((hit) => (
           <button key={`${hit.task}-${hit.entry}`} type="button" data-said={hit.entry} data-task={hit.task} className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-muted"
             onClick={() => { logAction("find.said", { task: hit.task, entry: hit.entry }); close(); openPlace(hit.task, { entry: hit.entry, words: hit.match }); }}>
-            <HitRow hit={hit} where={whereOf(st, here, hit)} />
+            <HitRow hit={hit} where={whereOf(here, hit)} />
           </button>
         ))}
-        <FoundWords found={found} />
+        <FoundWords found={found} here={here} />
       </div> : null}
     </div>
   );

@@ -49,7 +49,7 @@ esac
 # Is the built page there, whole, and made from the source as it is now? The build wrote down last what it read and what
 # it wrote (ui-source.txt).
 fresh() {
-	built="web/ui.js web/ui-graph.js web/ui.css web/ui-licences.txt"
+	built="web/ui.js web/ui-pages.js web/ui-graph.js web/ui.css web/ui-licences.txt"
 	for f in $built web/ui-source.txt; do [ -f "$crate/$f" ] || return 1; done
 	# shellcheck disable=SC2086
 	now=$(cd "$crate" && find web-app web/design $built -name node_modules -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)

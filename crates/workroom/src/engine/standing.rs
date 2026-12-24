@@ -26,6 +26,7 @@ const GOES_ON: &[&str] = &[
     "restarting",
     "starts_later",
     "in_line",
+    "waits_for_room",
     "waits_for_tasks",
     "waits_for_items",
     "line_to_finish",
@@ -185,7 +186,7 @@ impl Engine {
         let line = if in_line && said {
             task["line"].clone()
         } else if in_line {
-            self.say_line(task_id, all.line_of(self, task_id), all)
+            self.say_line(task_id, all.line_of(self, task_id), &waits, all)
         } else {
             Value::Null
         };
@@ -207,6 +208,16 @@ impl Engine {
         // Its agent combined it for the line, which has not looked at it yet, or its check runs.
         if in_finish == "combines" {
             return Ok("line_to_finish");
+        }
+        // One that the person finished and that did not go in is theirs, whatever its workflow waits for.
+        if task_facts::waits_for_room(task) && in_finish != "left" {
+            if !said {
+                task["line"] = self
+                    .room_waits_view()
+                    .remove(&task_id)
+                    .unwrap_or(Value::Null);
+            }
+            return Ok("waits_for_room");
         }
         if said && task["line"]["for"] == "after" {
             return Ok("waits_for_tasks");

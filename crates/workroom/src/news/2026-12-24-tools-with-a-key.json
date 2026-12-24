@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "00:28",
+  "kind": "new",
+  "title": "Tools that need a key",
+  "body": "A service that gives you a key can be a tool for your agents now. Add it on the Tools page, or give a tool you have its key. No agent sees the key, and only agents of the organizations you choose can use it.",
+  "open": "tools",
+  "moved": []
+}

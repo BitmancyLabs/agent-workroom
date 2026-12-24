@@ -243,12 +243,12 @@ def budgets(base, others):
         told = [n for n in notes(v) if n["budget"].get("unmeasured") == "other-usd"]
         e = [x for x in h.entries("budget.unmeasured", task=o) if x["detail"]["budget"] == "other-usd"]
         check(v["turns"][-1]["state"] == "done" and len(told) == 1 and len(notes(v)) == 2 and "cannot count this turn, so it does not stop it" in told[0]["text"] and "no cost in US dollars" in told[0]["text"]
-              and len(e) == 1 and e[0]["detail"]["budget"] == "other-usd" and "Agent Client Protocol" in e[0]["detail"]["why"],
+              and len(e) == 1 and e[0]["detail"]["budget"] == "other-usd" and "not every program says what a turn costs" in e[0]["detail"]["why"],
               "its turn starts, and the item and the record are told that the budget cannot count it, with why", str(told) + str(e)[:300])
         v = say(o, "say again")
         r = meter(f"task_id = {o}")
         check(len(r) == 2 and all(x["cost_usd"] is None and x["input_tokens"] is None and x["output_tokens"] is None and x["account"] == "other" and x["kind"] == "acp"
-                                  and "reported no cost" in x["no_cost"] and "reports no tokens" in x["no_tokens"] for x in r)
+                                  and "reported no cost" in x["no_cost"] and "did not say how many tokens" in x["no_tokens"] for x in r)
               and [n["budget"].get("unmeasured") for n in notes(v)] == ["org-usd", "other-usd"] and len(h.entries("budget.unmeasured")) == 2,
               "its turns are in the meter with cost and tokens unknown and the reason, never 0; each budget that counts them says so once in its period", str(r))
         b = budget("other-usd")

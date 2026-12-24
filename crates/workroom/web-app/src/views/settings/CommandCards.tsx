@@ -40,14 +40,15 @@ export function ProjectSetup({ p }: { p: any }) {
 // task, and one for all that were finished together. Empty: none.
 const GROUP_WAITS = "20"; // minutes, as GROUP_WAITS in the server's finish_command.rs
 export function ProjectAfterFinish({ p }: { p: any }) {
-  const was = { command: p.after_finish ?? "", waits: p.after_finish_waits !== "no", group: p.after_group ?? "", minutes: p.after_group_wait || GROUP_WAITS };
+  const was = { command: p.after_finish ?? "", waits: p.after_finish_waits !== "no", group: p.after_group ?? "", minutes: p.after_group_wait || GROUP_WAITS, held: p.after_group_waits !== "no" };
   const [command, setCommand] = useState<string>(was.command);
   const [waits, setWaits] = useState<boolean>(was.waits);
   const [group, setGroup] = useState<string>(was.group);
   const [minutes, setMinutes] = useState<string>(was.minutes);
+  const [held, setHeld] = useState<boolean>(was.held);
   const { why, edited, save } = useCardSave(`/api/projects/${p.id}/after-finish`);
-  const same = command.trim() === was.command && waits === was.waits && group.trim() === was.group && minutes.trim() === was.minutes;
-  const onSave = () => void save({ command, next_waits: waits, group, group_minutes: Number(minutes.trim() || GROUP_WAITS) }, {
+  const same = command.trim() === was.command && waits === was.waits && group.trim() === was.group && minutes.trim() === was.minutes && held === was.held;
+  const onSave = () => void save({ command, next_waits: waits, group, group_minutes: Number(minutes.trim() || GROUP_WAITS), group_waits: held }, {
     said: command.trim() && group.trim() ? "Saved: Workroom runs the one after each Finish of this project's tasks, and the other once for all that were finished together."
       : command.trim() ? "Saved: Workroom runs it after each Finish of this project's tasks."
       : group.trim() ? "Saved: Workroom runs it once for all of this project's tasks that were finished together." : "Saved: nothing runs after Finish.",
@@ -61,11 +62,14 @@ export function ProjectAfterFinish({ p }: { p: any }) {
       <CardRow name="after_finish_waits" label="The next task waits for it" htmlFor="ps-after-waits" help="On: the next finished task goes in only when this command has ended well, so it never sends out another task's work. If it does not end well, the line waits for you. Off: the next one goes in at once, for a command that takes long and does not mind.">
         <Switch id="ps-after-waits" checked={waits} onCheckedChange={(on) => { setWaits(on); edited(); }} aria-label="The next finished task waits for the command" />
       </CardRow>
-      <CommandRow name="after_group" id="ps-after-group" label="Once for several"
-        help="Runs once when no finished task waits to go in any more, for all that went in since it ran last: one update instead of one for each. Finished tasks wait while it runs. It is given WORKROOM_TASKS and WORKROOM_TITLES in place of the task and its branch. Empty: nothing runs."
+      <CommandRow name="after_group" id="ps-after-group" label="One step for several finished tasks"
+        help="Runs once for all tasks that finished close together, for example to publish them. It runs when no other finished task is on its way in, and those finished meanwhile are in the next run. It is given WORKROOM_TASKS and WORKROOM_TITLES in place of the task and its branch. Empty: nothing runs."
         value={group} placeholder="e.g. make publish (none)" same={same} onChange={(v) => { setGroup(v); edited(); }} onSave={onSave} />
-      <CardRow name="after_group_wait" label="Minutes to wait for more" htmlFor="ps-after-group-wait" help="The longest the first finished task waits for the others before that command runs, while more stand in line.">
+      <CardRow name="after_group_wait" label="Minutes to wait for more" htmlFor="ps-after-group-wait" help="The longest the first finished task waits for the others before that step runs, while more are on their way.">
         <input id="ps-after-group-wait" type="text" inputMode="numeric" value={minutes} autoComplete="off" onChange={(e) => { setMinutes(e.target.value); edited(); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) onSave(); }} />
+      </CardRow>
+      <CardRow name="after_group_waits" label="Finished tasks wait while it runs" htmlFor="ps-after-group-waits" help="On: nothing goes into the project while it runs, so the files it takes stay as they are. If it does not end well, the line waits for you. Off: others go in meanwhile, and one that does not end well stops nobody: the next run is for its tasks too. Only for a command that takes the version named in WORKROOM_MERGE_COMMIT, not the files in the folder.">
+        <Switch id="ps-after-group-waits" checked={held} onCheckedChange={(on) => { setHeld(on); edited(); }} aria-label="Finished tasks wait while the step for several of them runs" />
       </CardRow>
       <CardFoot id="ps-after-save" words="Save" same={same} why={why} onSave={onSave} />
     </section>

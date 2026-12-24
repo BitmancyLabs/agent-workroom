@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ConsentNote } from "@/components/app/consent";
+import { WaitingDialog } from "@/components/app/fetched";
 import { api } from "../../lib/api";
 import { useAppState } from "../../lib/appState";
 import { byId, hide } from "../../lib/overlay";
@@ -46,7 +47,7 @@ export function ProjectSettingsDialog() {
     projectFns.add(fn);
     return () => { projectFns.delete(fn); };
   }, []);
-  if (!v) return null;
+  if (!v) return <WaitingDialog id="project-settings" />;
   const project = st?.projects?.find((p: any) => p.id === v.project);
   const name = project?.name ?? v.path;
   // While words are typed in the search, only the parts and the rows they find show. A part is hidden, not taken away,
@@ -117,7 +118,7 @@ export function ProjectSettingsDialog() {
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
         </section>
-        {project ? <div hidden={!parts.after}><ProjectAfterFinish key={[project.id, project.after_finish, project.after_finish_waits, project.after_group, project.after_group_wait].join("\n")} p={project} /></div> : null}
+        {project ? <div hidden={!parts.after}><ProjectAfterFinish key={[project.id, project.after_finish, project.after_finish_waits, project.after_group, project.after_group_wait, project.after_group_waits].join("\n")} p={project} /></div> : null}
         {project ? <div hidden={!parts.combine}><ProjectAfterCombine key={[project.id, project.after_combine, project.after_finish, project.after_group].join("\n")} p={project} /></div> : null}
         <div hidden={!parts.intake}><ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} /></div>
         {project ? <div hidden={!parts.pause}><ProjectPauseArchive key={`pa${project.id}`} p={project} /></div> : null}

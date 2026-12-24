@@ -211,6 +211,7 @@ impl Engine {
             self.children_soon(parent);
         }
         self.blocker_ended(task_id);
+        self.room_soon();
         self.request_ended(task_id);
         if let Ok(t) = self.row("tasks", task_id) {
             let how = match t["state"].as_str() {
@@ -235,6 +236,7 @@ impl Engine {
         // What waits for the same moments (no turn, no run, the person not asked) looks too.
         self.unblocked_soon(task_id);
         self.check_look_soon(task_id);
+        self.room_soon();
         let Some(me) = self.me() else {
             return;
         };
@@ -271,7 +273,8 @@ impl Engine {
         // Not while the item waits for the person (its workflow stopped, a step asked them, or it is held): nothing of
         // the workflow runs by itself then, and after a restart nothing that was under way is run again. The items
         // stay waited for: once the person goes on (moves it, picks an outcome, writes to it), the end of that looks.
-        if !Flow::of(&task).waiting_for_person().is_empty() {
+        // Nor while its move to another step waits for room: it is done here.
+        if !Flow::of(&task).waiting_for_person().is_empty() || task_facts::waits_for_room(&task) {
             return false;
         }
         // Not while a turn runs in the task: the list's agent would not start over it, and its command would run

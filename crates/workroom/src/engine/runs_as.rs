@@ -130,6 +130,7 @@ impl Engine {
             let offered: Vec<String> = self
                 .agents_offered(&dir)
                 .iter()
+                .filter(|a| self.chat_may_use(&task, &a.id).is_ok())
                 .map(|a| self.account_name(&a.id))
                 .collect();
             return Err(no(
@@ -140,6 +141,7 @@ impl Engine {
                 ),
             ));
         };
+        self.chat_may_use(&task, &agent.id)?;
         // The project's own agent is kept as empty, as a new task keeps it: the task runs whatever the project runs.
         let kind = if agent.id == self.agent_for(&dir).id {
             String::new()

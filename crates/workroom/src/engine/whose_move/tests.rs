@@ -254,7 +254,7 @@ fn a_task_becomes_the_persons_when_its_maker_is_quiet_and_says_since_when() {
     // The bell says so once, and any command under the name takes the task back.
     e.moves_tick();
     e.moves_tick();
-    let bell = e.notices_view().unwrap();
+    let bell = e.notices_view(None).unwrap();
     assert_eq!(bell["unread"], 1, "{bell}");
     assert!(bell["notices"][0]["body"]
         .as_str()
@@ -304,9 +304,9 @@ fn a_coordinator_has_the_next_move_while_news_waits_for_it() {
     };
     lock(&e.lead_settling).insert(p);
     e.notice(ready());
-    assert_eq!(e.notices_view().unwrap()["unread"], 0);
+    assert_eq!(e.notices_view(None).unwrap()["unread"], 0);
     e.moves_tick();
-    assert_eq!(e.notices_view().unwrap()["unread"], 0);
+    assert_eq!(e.notices_view(None).unwrap()["unread"], 0);
     lock(&e.lead_settling).remove(&p);
     sql(
         &e,
@@ -316,15 +316,15 @@ fn a_coordinator_has_the_next_move_while_news_waits_for_it() {
     assert_eq!(who(&e, id), "you");
     assert_eq!(said(&e, id)["words"], "");
     e.moves_tick();
-    assert_eq!(e.notices_view().unwrap()["unread"], 1);
+    assert_eq!(e.notices_view(None).unwrap()["unread"], 1);
     // The next one is news to the coordinator again. When it has looked before the clock does, the clock tells it, once.
     e.notice(Notice {
         key: "ready-2".into(),
         ..ready()
     });
-    assert_eq!(e.notices_view().unwrap()["unread"], 1);
+    assert_eq!(e.notices_view(None).unwrap()["unread"], 1);
     // "Mark all read" is of what the person saw: not of this one, which they are told after.
-    let marked = e.notices_mark(&json!({"all": true}), "read").unwrap();
+    let marked = e.notices_mark(None, &json!({"all": true}), "read").unwrap();
     assert_eq!(marked["unread"], 0);
     lock(&e.lead_settling).remove(&p);
     sql(
@@ -334,7 +334,7 @@ fn a_coordinator_has_the_next_move_while_news_waits_for_it() {
     );
     e.moves_tick();
     e.moves_tick();
-    assert_eq!(e.notices_view().unwrap()["unread"], 1);
+    assert_eq!(e.notices_view(None).unwrap()["unread"], 1);
     // While it works it may still look; in a paused project it never will.
     sql(&e, "UPDATE tasks SET state = 'working' WHERE id = ?1", lead);
     assert_eq!(who(&e, id), "maker");
@@ -359,7 +359,7 @@ fn the_bell_of_a_task_its_coordinator_drives_waits_and_rings_once() {
         });
     };
     let rung = || {
-        e.notices_view().unwrap()["notices"]
+        e.notices_view(None).unwrap()["notices"]
             .as_array()
             .unwrap()
             .len()
@@ -468,10 +468,69 @@ fn a_driver_is_a_person_a_script_or_a_name() {
         "name:Script",
         "name:coordinator",
         "name:Workroom",
+        // And as it says them in a sentence, however they are written.
+        "name:a script",
+        "name:A  Script",
+        "name:the person",
+        "name:the project's coordinator",
+        "name:The project’s Coordinator",
+        "name:project's coordinator",
+        "name:the task that made it, “Plan”",
     ] {
         assert!(Driver::read(bad).is_err(), "{bad:?}");
     }
-    assert!(Driver::read("name:scripts").is_ok());
+    for good in [
+        "scripts",
+        "a scripted run",
+        "the night build",
+        "coordinator 2",
+    ] {
+        assert!(Driver::read(&format!("name:{good}")).is_ok(), "{good:?}");
+    }
+    // What this file itself says of a maker cannot be a name.
+    let none = AtOnce::default();
+    for maker in [
+        Maker::Person,
+        Maker::Command(Driver::Script),
+        Maker::Coordinator(1),
+        Maker::Task(1),
+    ] {
+        let said = maker_said(&maker, &none).2;
+        for said in [capital(&said), said] {
+            assert!(Driver::read(&format!("name:{said}")).is_err(), "{said:?}");
+        }
+    }
+    // Characters that are not seen: alone they are a blank name, and in "you" they read as the person.
+    for c in [
+        '\u{200c}',
+        '\u{200d}',
+        '\u{ad}',
+        '\u{34f}',
+        '\u{fe00}',
+        '\u{fe0f}',
+        '\u{e0100}',
+        '\u{e01ef}',
+        '\u{e0001}',
+        '\u{e0020}',
+        '\u{e007f}',
+        '\u{115f}',
+        '\u{1160}',
+        '\u{3164}',
+        '\u{ffa0}',
+        '\u{180b}',
+        '\u{180e}',
+        '\u{2061}',
+        '\u{206f}',
+        '\u{fff9}',
+        '\u{1d173}',
+        '\u{2800}',
+        '\u{7}',
+        '\u{9f}',
+    ] {
+        for name in [format!("{c}"), format!("y{c}ou"), format!("ci{c}")] {
+            assert!(Driver::read(&format!("name:{name}")).is_err(), "{name:?}");
+        }
+    }
     // Characters that end a line, turn it round or hide in it, in a name and in why a task is given over.
     let (_dir, e) = engine("moves-one-line", "");
     let p = project(&e);
@@ -518,7 +577,7 @@ fn a_failure_put_aside_is_never_told_once_the_task_worked_again() {
     // Then the task becomes the person's.
     sql(&e, "UPDATE tasks SET driver = 'person' WHERE id = ?1", id);
     e.moves_tick();
-    let bell = e.notices_view().unwrap();
+    let bell = e.notices_view(None).unwrap();
     let told: Vec<&Value> = bell["notices"].as_array().unwrap().iter().collect();
     assert_eq!(told.len(), 1, "{bell}");
     assert_eq!(told[0]["title"], "t: turn 2 failed");

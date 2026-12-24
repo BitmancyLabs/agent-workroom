@@ -1,23 +1,34 @@
-//! A folder for one test: made empty under the system's temp folder, named for what made it, the test and the process,
-//! and removed with everything in it when the value is dropped, at the end of the test, passed or failed.
+//! A folder for one test: made empty under the system's temp folder, named for what made it, the test, the process and
+//! a number, and removed with everything in it when the value is dropped, at the end of the test, passed or failed.
 //!
-//! What it promises: two tests of one run never share a folder as long as their names differ, a folder left by an
-//! earlier run with the same process id is emptied first, and the path is the folder's real one (no symbolic link in
-//! it), so a test may compare it with what a program it runs resolves.
+//! What it promises: two values never share a folder, also when their names are the same (tests of one file that ask a
+//! helper for theirs run at the same time), a folder left by an earlier run with the same process id is emptied first,
+//! and the path is the folder's real one (no symbolic link in it), so a test may compare it with what a program it runs
+//! resolves.
 //!
 //! What it does not do: keep a folder to look at after a failure. `keep` hands the path over and leaves it.
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// How many folders this process has asked for.
+static MADE: AtomicUsize = AtomicUsize::new(0);
 
 /// A folder for one test; see the crate's top.
 #[derive(Debug)]
 pub struct TestDir(Option<PathBuf>);
 
 impl TestDir {
-    /// `std::env::temp_dir()/WHAT-NAME-PID`, empty. Panics where it cannot be made: a test cannot go on without it.
+    /// `std::env::temp_dir()/WHAT-NAME-PID-NUMBER`, empty. Panics where it cannot be made: a test cannot go on without it.
     pub fn new(what: &str, name: &str) -> TestDir {
-        let dir = std::env::temp_dir().join(format!("{what}-{name}-{}", std::process::id()));
+        let number = MADE.fetch_add(1, Ordering::Relaxed);
+        TestDir::at(
+            std::env::temp_dir().join(format!("{what}-{name}-{}-{number}", std::process::id())),
+        )
+    }
+
+    fn at(dir: PathBuf) -> TestDir {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("making {}: {e}", dir.display()));
         let real = std::fs::canonicalize(&dir).unwrap_or(dir);
@@ -77,9 +88,21 @@ mod tests {
     fn a_folder_left_from_before_is_emptied_and_one_kept_stays() {
         let kept = TestDir::new("testdir", "again").keep();
         std::fs::write(kept.join("old"), "x").unwrap();
-        let d = TestDir::new("testdir", "again");
+        let d = TestDir::at(kept.clone());
         assert!(!d.join("old").exists());
         drop(d);
         assert!(!kept.exists());
+    }
+
+    #[test]
+    fn two_of_one_name_are_apart() {
+        let (one, two) = (
+            TestDir::new("testdir", "same"),
+            TestDir::new("testdir", "same"),
+        );
+        std::fs::write(one.join("a"), "x").unwrap();
+        assert!(*one != *two && !two.join("a").exists());
+        drop(two);
+        assert!(one.join("a").exists());
     }
 }

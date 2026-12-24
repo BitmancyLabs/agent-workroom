@@ -40,16 +40,23 @@
 //! ([`LIMIT_KEYS`]: the rules, and which other items its agents may message or read) only narrow: each is the most
 //! its agents may do, whatever this computer's or a project's settings say, and a looser setting there is held to
 //! it. A file copied from someone else can make its agents ask more, never less.
+//!
+//! One limit holds for every organization's agents and not for its own alone: `sandbox.off`, what may run with no
+//! sandbox ([`sandbox_off_cap`]). What runs with none can read the files of every organization of this computer. For the
+//! same reason the limit holds until something runs with no sandbox, and is no wall after: that program could change
+//! this file too.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::settings::sandbox_off::{When, SANDBOX_OFF};
+
 use crate::agent_files;
 pub use crate::names::{file_id_ok as id_ok, DEFAULT_ORG as DEFAULT};
 
 /// The keys an `org.md` header may have, in the order they are written.
-pub const KEYS: [&str; 9] = [
+pub const KEYS: [&str; 10] = [
     "schema_version",
     "name",
     "about",
@@ -59,24 +66,41 @@ pub const KEYS: [&str; 9] = [
     "rules.other_tools",
     "messages.reach",
     "sessions.reach",
+    SANDBOX_OFF,
 ];
 /// The limits an organization may set: settings of this computer's, by the same keys and words, that the
 /// organization can only make stricter for its own agents ([`Org::rules_cap`], [`Org::reach_cap`]).
-pub const LIMIT_KEYS: [&str; 6] = [
+pub const LIMIT_KEYS: [&str; 7] = [
     "rules.edits",
     "rules.commands",
     "rules.read_commands",
     "rules.other_tools",
     "messages.reach",
     "sessions.reach",
+    SANDBOX_OFF,
 ];
 
 /// The words a limit takes: its setting's own.
 pub fn limit_words(key: &str) -> &'static [&'static str] {
     use crate::settings::Shape;
+    if key == SANDBOX_OFF {
+        return &When::WORDS;
+    }
     match crate::settings::setting(key).map(|s| s.shape) {
         Some(Shape::Rule(words)) | Some(Shape::Word(words)) if LIMIT_KEYS.contains(&key) => words,
         _ => &[],
+    }
+}
+
+/// The word of a limit that lets the least through: what an organization's limits are taken as while its file cannot be
+/// used.
+pub fn strictest(key: &str) -> &'static str {
+    if key == SANDBOX_OFF {
+        When::Never.word()
+    } else if key.ends_with(".reach") {
+        "off"
+    } else {
+        "ask"
     }
 }
 
@@ -102,8 +126,8 @@ pub fn stricter_reach<'a>(a: &'a str, b: &'a str) -> &'a str {
 pub const SCHEMA_VERSION: &str = "1";
 /// The longest standing notes.
 pub const MAX_NOTES: usize = agent_files::MAX_INSTRUCTIONS;
-const MAX_NAME: usize = 60;
-const MAX_ABOUT: usize = 300;
+pub(crate) const MAX_NAME: usize = 60;
+pub(crate) const MAX_ABOUT: usize = 300;
 /// The most organizations read from the folder.
 const MAX_ORGS: usize = 100;
 
@@ -222,6 +246,13 @@ impl Org {
         };
         if key.ends_with(".reach") {
             return stricter_reach(word, cap);
+        }
+        if key == SANDBOX_OFF {
+            return if When::of(Some(cap)) < When::of(Some(word)) {
+                cap
+            } else {
+                word
+            };
         }
         let rank = |w: &str| match w {
             "allow" => 2,
@@ -351,10 +382,8 @@ pub struct Listed {
     pub agents: Vec<agent_files::Listed>,
 }
 
-/// Every organization: the built-in one first, then each folder of `orgs/` by name. A folder whose name cannot be
-/// an organization's is listed with that said. Files that are not folders, and names that start with a dot, are
-/// not organizations.
-pub fn list(root: &Path) -> Vec<Listed> {
+/// The names of the folders that hold an organization each, the built-in one's aside.
+pub(crate) fn folders(root: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(root.join("orgs"))
         .map(|read| {
             read.flatten()
@@ -366,6 +395,14 @@ pub fn list(root: &Path) -> Vec<Listed> {
         .unwrap_or_default();
     names.sort();
     names.truncate(MAX_ORGS);
+    names
+}
+
+/// Every organization: the built-in one first, then each folder of `orgs/` by name. A folder whose name cannot be
+/// an organization's is listed with that said. Files that are not folders, and names that start with a dot, are
+/// not organizations.
+pub fn list(root: &Path) -> Vec<Listed> {
+    let names = folders(root);
     let one = |id: String, org: Result<Org, String>| Listed {
         folder: folder_of(root, &id),
         agents: agent_files::list(&agents_of(root, &id)),
@@ -400,6 +437,43 @@ pub fn list(root: &Path) -> Vec<Listed> {
         }
     }
     out
+}
+
+/// The most that the organizations of this computer let run with no sandbox: the word of the strictest one, and `always`
+/// when none has such a limit. One whose `org.md` is there and cannot be used counts as the strictest, since what it
+/// asks for cannot be read, and so does a folder of organizations that cannot be read. A folder with no `org.md` is what
+/// is left of an organization that was removed, and asks for nothing.
+pub fn sandbox_off_cap(root: &Path) -> When {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let cap = |id: &str, file: &Path| match std::fs::symlink_metadata(file) {
+        Err(e) if gone(&e) => When::Always,
+        _ => match read(root, id) {
+            Ok(Some(org)) => org
+                .limit(SANDBOX_OFF)
+                .map_or(When::Always, |word| When::of(Some(word))),
+            _ => When::Never,
+        },
+    };
+    let mut strictest = cap(DEFAULT, &root.join("org.md"));
+    let folders = match std::fs::read_dir(root.join("orgs")) {
+        Ok(folders) => folders,
+        Err(e) if gone(&e) => return strictest,
+        Err(_) => return When::Never,
+    };
+    for folder in folders {
+        let Ok(folder) = folder else {
+            return When::Never;
+        };
+        let name = folder.file_name().to_string_lossy().into_owned();
+        // As `list` has it: a file beside the folders is none, nor is a name that starts with a dot.
+        if name.starts_with('.') || !folder.path().is_dir() {
+            continue;
+        }
+        // `orgs/default` is not the built-in one, and cannot be used.
+        let id = if name == DEFAULT { "" } else { name.as_str() };
+        strictest = strictest.min(cap(id, &folder.path().join("org.md")));
+    }
+    strictest
 }
 
 /// A named agent whose file can be read, with the tools (MCP servers) it names.
@@ -711,6 +785,83 @@ mod tests {
             .flatten()
             .all(|e| !e.file_name().to_string_lossy().ends_with(".new")));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// One organization that requires the sandbox requires it for the whole computer, and so does one whose file cannot
+    /// be used. What is left of a removed one does not.
+    #[test]
+    fn the_strictest_organization_says_what_may_run_with_no_sandbox() {
+        let root = scratch("sandbox-off");
+        let write = |dir: &str, text: &str| {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("org.md"), text).unwrap();
+        };
+        let limited =
+            |word: &str| format!("---\nschema_version: 1\nname: a\nsandbox.off: {word}\n---\n");
+        assert_eq!(sandbox_off_cap(&root), When::Always, "no organization");
+        save(&root, &sample()).unwrap();
+        // Removed: its folder is left, with files Workroom does not remove.
+        std::fs::create_dir_all(root.join("orgs/removed/agents")).unwrap();
+        std::fs::create_dir_all(root.join("orgs/.git")).unwrap();
+        std::fs::write(root.join("orgs/README.md"), "not an organization").unwrap();
+        assert_eq!(sandbox_off_cap(&root), When::Always, "none has the limit");
+        write("orgs/studio", &limited("attended"));
+        write("orgs/loose", &limited("always"));
+        assert_eq!(sandbox_off_cap(&root), When::Attended);
+        write("orgs/clinic", &limited("never"));
+        assert_eq!(sandbox_off_cap(&root), When::Never);
+        std::fs::remove_dir_all(root.join("orgs/clinic")).unwrap();
+        assert_eq!(sandbox_off_cap(&root), When::Attended);
+        // The built-in one's limit counts as any other's.
+        write("", &limited("never"));
+        assert_eq!(sandbox_off_cap(&root), When::Never);
+        std::fs::remove_file(root.join("org.md")).unwrap();
+        // A file that cannot be used, for whatever reason.
+        for (dir, text) in [
+            (
+                "orgs/broken",
+                "---\nschema_version: 1\nname: a\nsandbox: on\n---\n",
+            ),
+            ("orgs/word", &limited("no")),
+            ("orgs/Not Ok", &limited("always")),
+            ("orgs/default", &limited("always")),
+            ("", "no header"),
+        ] {
+            write(dir, text);
+            assert_eq!(sandbox_off_cap(&root), When::Never, "{dir:?}");
+            std::fs::remove_file(root.join(dir).join("org.md")).unwrap();
+        }
+        std::fs::create_dir_all(root.join("orgs/link")).unwrap();
+        std::os::unix::fs::symlink("nowhere", root.join("orgs/link/org.md")).unwrap();
+        assert_eq!(sandbox_off_cap(&root), When::Never, "a link to nothing");
+        std::fs::remove_dir_all(root.join("orgs")).unwrap();
+        std::fs::write(root.join("orgs"), "not a folder").unwrap();
+        assert_eq!(sandbox_off_cap(&root), When::Never, "not a folder");
+    }
+
+    /// The limit is kept in the file as the others are, and holds a looser word back.
+    #[test]
+    fn the_limit_on_no_sandbox_is_one_of_its_limits() {
+        let text = "---\nschema_version: 1\nname: Clinic\nsandbox.off: attended\n---\n";
+        let org = Org::parse("clinic", text).unwrap();
+        assert_eq!(Org::parse("clinic", &org.render()).unwrap(), org);
+        assert_eq!(org.json()["limits"][SANDBOX_OFF], "attended");
+        for (word, held) in [
+            ("never", "never"),
+            ("attended", "attended"),
+            ("always", "attended"),
+        ] {
+            assert_eq!(org.held(SANDBOX_OFF, word), held);
+        }
+        // Every limit has a strictest word of its own, which is one it takes.
+        for key in LIMIT_KEYS {
+            assert!(limit_words(key).contains(&strictest(key)), "{key}");
+            let strict = Org {
+                limits: vec![(key.into(), strictest(key).into())],
+                ..sample()
+            };
+            assert_eq!(strict.check(), Ok(()));
+        }
     }
 
     #[test]

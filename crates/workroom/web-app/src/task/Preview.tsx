@@ -7,7 +7,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { MarkdownFile } from "../lib/Markdown";
-import { columnName, lineDiff, rowDiff } from "../lib/compare";
+import { columnName, lineDiff, type Line, rowDiff } from "../lib/compare";
 
 export type PreviewKind = "markdown" | "table" | "image" | "document" | "sheets";
 /** The preview a file gets, by its name; null for one shown as its diff only. */
@@ -16,8 +16,8 @@ export function previewOf(path: string): PreviewKind | null {
   if (/\.(md|markdown)$/.test(p)) return "markdown";
   if (/\.(csv|tsv)$/.test(p)) return "table";
   if (/\.(png|jpe?g|gif|webp)$/.test(p)) return "image";
-  if (p.endsWith(".docx")) return "document";
-  if (p.endsWith(".xlsx")) return "sheets";
+  if (/\.doc[xm]$/.test(p)) return "document";
+  if (/\.xls[xm]$/.test(p)) return "sheets";
   return null;
 }
 
@@ -68,21 +68,51 @@ function Table({ text, before, sep }: { text: string; before: string | null; sep
   );
 }
 
-/** A Word document's paragraphs, those the agent added marked, those it took out struck through where they were. */
-function DocumentView({ now, was }: { now: string[]; was: string[] | null }) {
-  const lines = was ? lineDiff(was, now) : now.map((text) => ({ text, was: "same" as const }));
+type Doc = { paragraphs?: string[]; forms?: string[] };
+type DocLine = Line & { form: string };
+/** A document's lines, each with what it is there (`office.rs`): "" a paragraph, h1 a heading, li0 an item, row a table's. */
+function docLines(now: Doc, was: Doc | null): DocLine[] {
+  const after = now.paragraphs ?? [], before = was?.paragraphs ?? [];
+  const old = new Map(before.map((text, i) => [text, was?.forms?.[i] ?? ""]));
+  let at = 0;
+  return (was ? lineDiff(before, after) : after.map((text): Line => ({ text, was: "same" })))
+    .map((l) => ({ ...l, form: (l.was === "del" ? old.get(l.text) : now.forms?.[at++]) ?? "" }));
+}
+
+const marked = (l: DocLine) => (l.was === "del" ? <del>{l.text}</del> : l.text);
+const lineClass = (l: DocLine, more = "") => [l.was === "same" ? "" : l.was, more].filter(Boolean).join(" ") || undefined;
+function DocumentLine({ l }: { l: DocLine }) {
+  const level = /^h(\d)$/.exec(l.form)?.[1];
+  if (level) return <p role="heading" aria-level={Number(level) + 4} className={lineClass(l, `doc-h doc-h${Math.min(Number(level), 3)}`)}>{marked(l)}</p>;
+  const item = /^li(\d)(?: (\d+))?$/.exec(l.form);
+  if (item) return <p className={lineClass(l, `doc-li doc-li${Math.min(Number(item[1]), 4)}`)}><span className="doc-mark" aria-hidden="true">{item[2] ? `${item[2]}.` : "•"}</span>{marked(l)}</p>;
+  return <p className={lineClass(l)}>{marked(l)}</p>;
+}
+function DocumentTable({ rows }: { rows: DocLine[] }) {
+  return <div className="preview-table"><table><tbody>{rows.map((r, i) => (
+    <tr key={i} className={r.was === "same" ? undefined : r.was}>{r.text.split("\t").map((c, j) => <td key={j}>{r.was === "del" ? <del>{c}</del> : c}</td>)}</tr>))}</tbody></table></div>;
+}
+
+/** A Word document's text: its headings, lists and tables as such, what the agent added marked, and what it took out
+ *  struck through where it was. */
+function DocumentView({ now, was }: { now: Doc; was: Doc | null }) {
+  const lines = docLines(now, was);
   if (!lines.length) return <div className="dim small">The document has no text.</div>;
   const added = lines.filter((l) => l.was === "add").length, gone = lines.filter((l) => l.was === "del").length;
   return (
     <div className="preview-doc">
       {was ? <div id="doc-summary" className="dim small">{added || gone ? `${added} paragraph${added === 1 ? "" : "s"} added, ${gone} taken out.` : "The text is the same: only how it looks changed."}</div> : null}
-      {lines.map((l, i) => l.was === "del" ? <p key={i} className="del"><del>{l.text}</del></p>
-        : <p key={i} className={l.was === "add" ? "add" : undefined}>{l.text}</p>)}
+      {lines.map((l, i) => {
+        if (l.form !== "row") return <DocumentLine key={i} l={l} />;
+        if (lines[i - 1]?.form === "row") return null;
+        const end = lines.findIndex((r, j) => j > i && r.form !== "row");
+        return <DocumentTable key={i} rows={lines.slice(i, end < 0 ? undefined : end)} />;
+      })}
     </div>
   );
 }
 
-type Sheet = { name: string; rows: string[][]; more_rows: number };
+type Sheet = { name: string; rows: string[][]; more_rows: number; hidden?: boolean; unread?: boolean };
 /** An Excel workbook's sheets: each a table with the sheet's own row numbers and column letters, a changed cell saying
  *  what it was, an added row marked and a row taken out struck through. */
 function SheetsView({ now, was }: { now: Sheet[]; was: Sheet[] | null }) {
@@ -97,7 +127,7 @@ function SheetsView({ now, was }: { now: Sheet[]; was: Sheet[] | null }) {
         const changed = rows.filter((r) => r.was !== "same").length;
         return (
           <section key={s.name} className="preview-table" data-sheet={s.name}>
-            <h5>{s.name} <span className="dim small">{was && !before ? "a new sheet" : was ? (changed ? `${changed} row${changed === 1 ? "" : "s"} changed` : "no change") : ""}</span></h5>
+            <h5>{s.name} {s.hidden ? <span className="dim small">hidden in Excel </span> : null}<span className="dim small">{was && !before ? "a new sheet" : was ? (changed ? `${changed} row${changed === 1 ? "" : "s"} changed` : "no change") : ""}</span></h5>
             {rows.length ? <table>
               <thead><tr><th />{Array.from({ length: cols }, (_, c) => <th key={c}>{columnName(c + 1)}</th>)}</tr></thead>
               <tbody>{rows.map((r, i) => (
@@ -110,7 +140,7 @@ function SheetsView({ now, was }: { now: Sheet[]; was: Sheet[] | null }) {
                       : <td key={c}>{cell?.text ?? ""}</td>;
                   })}
                 </tr>))}</tbody>
-            </table> : <div className="dim small">This sheet is empty.</div>}
+            </table> : <div className="dim small">{s.unread ? "This sheet could not be read here. Open the file in its own program to see it." : "This sheet is empty."}</div>}
             {s.more_rows ? <div className="dim small">{`And ${s.more_rows} more row${s.more_rows === 1 ? "" : "s"} not shown.`}</div> : null}
           </section>
         );
@@ -136,8 +166,8 @@ export function FilePreview({ of, path, head }: { of: Whose; path: string; head:
   let body: React.ReactNode;
   if (shown.kind === "too_large") body = <div className="dim small">{`Too large to show here (over ${Math.round(shown.max / 1048576)} MB)${alone ? ". Save it to open it in its own program." : ": see the diff."}`}</div>;
   else if (shown.kind === "binary") body = <div className="dim small">{alone ? "This kind of file is not shown here. Save it to open it in its own program." : "Not a text file: see the diff."}</div>;
-  else if (shown.kind === "unreadable") body = <div className="dim small">This file could not be read here. Open it in its own program to see it.</div>;
-  else if (kind === "document") body = <DocumentView now={shown.paragraphs ?? []} was={gone || fresh || o?.kind !== "document" ? null : o.paragraphs} />;
+  else if (shown.kind === "unreadable") body = <div className="dim small">{`This file could not be read here${shown.why ? `: ${shown.why}` : ""}. Open it in its own program to see it.`}</div>;
+  else if (kind === "document") body = <DocumentView now={shown} was={gone || fresh || o?.kind !== "document" ? null : o} />;
   else if (kind === "sheets") body = <SheetsView now={shown.sheets ?? []} was={gone || fresh || o?.kind !== "sheets" ? null : o.sheets} />;
   else if (kind === "image") {
     const img = (x: any, label: string) => x?.kind === "image" ? <figure><img src={`data:${x.type};base64,${x.data}`} alt={`${path}, ${label}`} /><figcaption className="dim small">{label}</figcaption></figure> : null;

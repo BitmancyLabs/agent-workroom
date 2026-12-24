@@ -37,6 +37,7 @@ mod people;
 mod pinned;
 mod programs;
 mod project_folder;
+mod query;
 mod record;
 mod record_actions;
 mod record_entry;
@@ -48,15 +49,18 @@ mod sandbox_tools;
 mod service;
 mod settings_checks;
 mod setup;
+mod signins;
 mod task_cli;
 mod task_state;
 #[cfg(test)]
 mod test_script;
 mod tools_bridge;
 mod track;
+mod uid;
 mod usage_cli;
 mod web;
 mod workflows;
+mod workspaces;
 mod yaml;
 
 use std::path::PathBuf;
@@ -112,7 +116,28 @@ const COMMANDS: &[(&str, Option<&str>, Run)] = &[
     ("run-check", None, run_check_cli::main),
     // Workroom's own tools as a program, inside a task's sandbox, for an agent that takes no remote tools.
     ("workroom-tools", None, tools_bridge::main),
+    // The same two for an agent with no sandbox, which is told where its session's socket is (`engine/no_sandbox.rs`).
+    (RUN_CHECK_AT, None, |args| {
+        at_socket(args, run_check_cli::main_at)
+    }),
+    (TOOLS_AT, None, |args| {
+        at_socket(args, tools_bridge::main_at)
+    }),
 ];
+
+/// The words that name [`run_check_cli`] and [`tools_bridge`] with a socket as their first word.
+pub(crate) const RUN_CHECK_AT: &str = "run-check-at";
+pub(crate) const TOOLS_AT: &str = "workroom-tools-at";
+
+fn at_socket(args: &[String], run: fn(&std::path::Path, &[String]) -> ExitCode) -> ExitCode {
+    match args.split_first() {
+        Some((sock, args)) => run(std::path::Path::new(sock), args),
+        None => {
+            eprintln!("workroom: this command is Workroom's own, for an agent's tools");
+            ExitCode::from(2)
+        }
+    }
+}
 
 /// How `workroom` is used, as a wrong call prints it.
 fn usage_line() -> String {

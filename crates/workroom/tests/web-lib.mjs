@@ -308,6 +308,18 @@ try {
     assert.deepEqual(edited(["  - id: a", "    name: A", "", "    show: [x]"], agent("new")), ["  - id: a", "    name: A", "    agent: new", "", "    show: [x]"], "a new key goes under the name");
     assert.deepEqual(edited(["  - id: a", "    agent: old", "    show: [x]"], agent("")), ["  - id: a", "    show: [x]"]);
   });
+  check("the two limits are written as numbers, changed where they stand, and gone when they are emptied", () => {
+    const file = "id: w\nname: W\nstart: a # here\nsteps:\n  - id: a\n    category: active # now\n";
+    const both = (step, top) => [{ op: "key", step: "a", key: "max_items", value: step }, { op: "top", key: "stop_new_when_waiting", value: top }];
+    const change = (text, ops) => ops.reduce((t, o) => wf.edit(t, o), text);
+    const set = change(file, both(3, 5));
+    assert.equal(set, file.replace("name: W\n", "name: W\nstop_new_when_waiting: 5\n") + "    max_items: 3\n");
+    assert.equal(change(set, both(4, 6)), set.replace(": 5", ": 6").replace(": 3", ": 4"));
+    assert.equal(change(set, both("", "")), file);
+    const model = both("", "").reduce((m, o) => wf.apply(m, o), both(3, 5).reduce((m, o) => wf.apply(m, o), { name: "W", about: "", start: "a", steps: [{ id: "a", name: "A", category: "active" }] }));
+    assert.equal(model.stop_new_when_waiting, undefined);
+    assert.equal(model.steps[0].max_items, undefined);
+  });
   check("a step added goes under the last one, above the comments at the end, at the depth the file has", () => {
     const b = { op: "add", step: "b", name: "B: two", category: "active" };
     assert.deepEqual(edited(["- id: a", "", "# the end"], b), ["- id: a", "", "- id: b", "  name: \"B: two\"", "  category: active", "", "# the end"]);
@@ -559,7 +571,7 @@ try {
       "Workroom stopped 3 times while this work ran. It does not go on by itself. Send a follow-up to go on.");
     assert.equal(cut(null), "Workroom was stopped while this turn ran. Send a follow-up to go on.");
   });
-  const restart = await load("restart", { "./api": "export const api = async () => ({});" });
+  const restart = await load("restart", { "./api": "export const api = async () => ({});", "./call": "export const openNow = () => 'default';" });
   check("a restart that moves the page to another port says where it is then", () => {
     const here = (href) => { const u = new URL(href); return { href: u.href, port: u.port, protocol: u.protocol }; };
     assert.equal(restart.movedTo(7480, here("http://127.0.0.1:7480/#task-3")), null);
@@ -578,6 +590,54 @@ try {
     assert.match(may(8), /goes on by itself after the restart\.$/);
     assert.equal(may(9) + restart.mayBeCut(null, 7, String), "");
   });
+  // What comes late, after another organization was opened or the person stayed. Each read waits in `asked` until the
+  // test answers it.
+  {
+    const asked = globalThis.webLibAsked = [];
+    const calls = `let open = "a"; export const callsFrom = (o) => { open = o; }; export const openNow = () => open; export const EVERY = "*";
+      export const at = (org, path) => path + "?org=" + org;
+      export const api = (method, path) => new Promise((done, failed) => globalThis.webLibAsked.push({ path, done, failed }));`;
+    const kept = globalThis.webLibKept = {};
+    const query = "export const queryClient = { invalidateQueries() {}, setQueryData: ([key], value) => { globalThis.webLibKept[key] = value; } };";
+    const settled = () => new Promise((r) => setTimeout(r, 0));
+    const state = await load("appState", { "./call": calls, "./query": query, "./soon": "export const later = (run) => ({ soon: run });",
+      "./consent": "export const getConsent = () => null; export const loadConsent = async () => {};", "./newest": readFileSync(join(app, "src/lib/newest.ts"), "utf8").replace(/<T>|: \(\) => Promise<T>|: \(answer: T\) => void|: Promise<boolean>/g, "") });
+    const paths = () => asked.splice(0).map((a) => a.path);
+    const going = state.goToState("b", () => assert.fail("opened")).then((opened) => ({ opened }));
+    const first = asked[0];
+    void state.loadState();
+    const during = paths();
+    state.stay();
+    const after = [...asked];
+    first.done({ of: "b" }); after[0]?.done({ of: "a" });
+    const left = await going; await settled();
+    const shown = state.getAppState();
+    asked.length = 0;
+    const unread = state.goToState("b", () => assert.fail("opened")).then(() => "", (e) => e.message);
+    asked[0].failed(new Error("no answer"));
+    const why = await unread; await settled();
+    const again = paths();
+    check("an organization that is not opened after all, or can't be read, has the open one read again: what was read meanwhile was the other's", () => {
+      assert.deepEqual(during, ["/api/state?org=b", "/api/state?org=b"]);
+      assert.deepEqual([left, after.map((a) => a.path), shown], [{ opened: false }, ["/api/state?org=a"], { of: "a" }]);
+      assert.equal(why, "no answer");
+      assert.deepEqual(again, ["/api/state?org=b", "/api/state?org=a"]);
+    });
+    const queries = await load("queries", { "./call": calls, "./api": 'export * from "./queries-stub-call.mjs";', "./query": query });
+    const stub = await import(pathToFileURL(join(out, "queries-stub-call.mjs")).href);
+    const same = queries.checkAgain();
+    for (const a of asked.splice(0)) a.done("of a");
+    await same;
+    const here = { ...kept };
+    const late = queries.checkAgain();
+    stub.callsFrom("b");
+    for (const a of asked.splice(0)) a.done("late, of a");
+    await late;
+    check("\"Check again\" whose answers come once another organization is open keeps none of them", () => {
+      assert.deepEqual(here, { accounts: "of a", "agent-programs": "of a" });
+      assert.deepEqual(kept, here);
+    });
+  }
   // The theme's role classes the page's source uses are built into ui.css: a class with no rule draws nothing (a
   // status pill with no fill) and nothing else says so.
   check("every class of a theme role the page uses (bg-wb-s-green-bg and the like) has a rule in the built ui.css", () => {
@@ -779,6 +839,47 @@ try {
     for (const plain of ["# Steps\n\n---\nname: x\n---\n", "---\nJust a line between rules\n---\n", "---\n\n---\nText", "---\nname: never closed\n", ""])
       assert.deepEqual(splitHead(plain), { head: [], body: plain }, plain);
   });
+  const { writtenBy } = await load("commandWrites");
+  check("a card says a command writes a file only when the command shows it", () => {
+    const wrote = (line) => { const w = writtenBy(line); return w && `${w.files.join(",")}${w.more ? "+" : ""}`; };
+    // Reading, with signs of a write that is none: a program's own `>`, a quoted one, a file for the moment, an error thrown away.
+    for (const line of [
+      "ls -la > /dev/null 2>&1; cat notes.txt",
+      "python3 - <<'EOF'\nimport zipfile\nz = zipfile.ZipFile('brief.docx')\nx = z.read('word/document.xml')\nif len(x) > 3: print('a -> b')\nEOF",
+      "python3 -c \"print(open('prices.csv').read())\"",
+      "grep -n 'a > b.txt' notes.md | head -3",
+      "unzip -p plan.xlsx xl/sharedStrings.xml | sed 's/<[^>]*>/ /g'",
+      "python3 read.py > /tmp/out.txt && cat /tmp/out.txt",
+      "awk '$3 > 5' costs.csv 2>/dev/null",
+      "cat <<< 'x > y.txt'",
+      "python3 -c \"import sys; sys.stdout.write(open('a.txt').read())\"",
+      "bash -c 'cat notes.txt | head'",
+      "grep -rn \"writeFileSync('a.txt'\" src",
+    ]) assert.equal(wrote(line), null, line);
+    for (const [line, files] of [
+      ["echo hi > notes.txt", "notes.txt"],
+      ["echo hi >> \"my notes.txt\"", "my notes.txt"],
+      ["cat > plan.md <<'EOF'\nsee old.md > new.md\nEOF\nls", "plan.md"],
+      ["make 2> errors.log &> all.log", "errors.log,all.log"],
+      ["date | tee -a log.txt other.txt", "log.txt,other.txt"],
+      ["sed -i 's/a/b/' one.css two.css", "one.css,two.css"],
+      ["sed -i -e 's/a/b/' one.css", "one.css"],
+      ["python3 - <<EOF\nopen('out.csv', 'w').write('x')\nEOF", "out.csv"],
+      ["python3 -c \"from pathlib import Path; Path('a.txt').write_text('x')\"", "a.txt"],
+      ["node -e \"fs.writeFileSync('a.json', '{}')\"", "a.json"],
+      ["python3 - <<'EOF'\nbook.save(name)\nEOF", "+"],
+      ["echo hi > \"$DIR/a.txt\"", "+"],
+      ["python3 - <<'EOF'\nf = open(os.path.join(a, b), mode)\nf.write('x')\nEOF", "+"],
+      ["bash -lc 'echo hi > a.txt'", "a.txt"],
+      ["ts-node -e \"fs.writeFileSync('a.txt', 'x')\"", "a.txt"],
+      ["npx tsx -e \"fs.writeFileSync(name, 'x')\"", "+"],
+      ["for f in one.css; do sed -i 's/a/b/' two.css; done", "two.css"],
+      ["cd out && timeout 60 uv run python3 -c \"open('a.csv', 'w')\"", "a.csv"],
+    ]) assert.equal(wrote(line), files, line);
+    const long = performance.now();
+    for (const odd of ["<<A\n".repeat(20000), "'".repeat(50001), "a > ".repeat(20000), `python3 -c "${"open(".repeat(20000)}"`]) writtenBy(odd);
+    assert.ok(performance.now() - long < 1500, "a long command is read at once");
+  });
   const cmp = await load("compare");
   check("a document's paragraphs: one added in the middle and one taken out are the only ones marked", () => {
     const got = cmp.lineDiff(["Title", "It rained.", "The end."], ["Title", "It rained.", "Then it snowed.", "Fin."]);
@@ -866,6 +967,7 @@ try {
     assert.equal(line("Out of the sandbox: 0 files written, 0 removed, 1 left out."), "The agent's work: 1 file not taken over");
     assert.equal(line("Out of the sandbox: 12 files written, 1 removed, 0 left out."), "The agent's work: 12 files saved, 1 file removed");
     assert.equal(line("Sandbox ready (process fence (bubblewrap)). 3 files handed in. Network: none."), "Workroom set up the sandbox");
+    assert.equal(line("No sandbox, as you chose for this project: the agent runs as you, on this computer. 3 files handed in. Network: open."), "The agent runs with no sandbox");
     assert.equal(line("Anything else stays as it is."), "Anything else stays as it is.");
   });
   check("the conversation: a failure in the project's CI joins the step after Finish that failed up to 20 minutes before it", () => {
@@ -949,6 +1051,19 @@ try {
     assert.equal(thinks({ efforts: [{ value: "low" }] }), "|Thinking: High|2", "a level the agent no longer lists keeps its name");
     assert.equal(thinks({ efforts: [] }), "· high||0");
     assert.equal(thinks(undefined), "· high||0");
+  });
+  const { ownWordsWaits } = await load("ownWords", { "./words": "export const lineOf = (t) => t.line ?? null, commandWaits = (t) => t.command_waits ?? null, isResting = (t) => !!t.waits, restWhy = (t) => t.waits.why;" });
+  check("a quick check in own words: that it is tried is said only while it is, and else what is waited for", () => {
+    const state = (task, shown = null, asks = 0) => ownWordsWaits({ sentences: [], asked: 1, task: 1, yes: "", shown }, { id: 1, state: "idle", ...task }, asks)?.state;
+    assert.equal(state({ own_words_tries: true }), "tries");
+    assert.equal(state({}), "stands", "at rest, with nothing to show and nothing under way");
+    for (const why of ["limit", "restart", "consent", "refused"]) assert.equal(state({ waits: { for: why, why } }), "rests", why);
+    assert.equal(state({ waits: { for: "limit", why: "" } }, { state: "not_ready", round: 1 }), "rests", "a round of mending that waits");
+    assert.equal(state({ line: { words: "" } }), "line");
+    assert.equal(state({ state: "working" }), "writes");
+    assert.equal(state({ state: "working" }, { round: 2 }), "mends");
+    assert.equal(state({ state: "working" }, null, 1), "asks");
+    assert.equal(state({}, { state: "ready" }), undefined, "the card itself");
   });
 } finally {
   rmSync(out, { recursive: true, force: true });

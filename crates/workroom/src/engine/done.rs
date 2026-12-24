@@ -13,6 +13,8 @@
 //! It is refused as soon as anything would be lost by it: a turn, a check or the workflow at work, a message that
 //! waits, a file no commit holds, a merge under way, a branch whose files differ from the base's. The conversation
 //! stays readable, the record says who ended it, and a message opens the task again, from the newest base.
+//!
+//! Area: Finish.
 
 use super::maker::{Driver, ANSWER};
 use super::*;
@@ -61,7 +63,7 @@ impl Engine {
         // With whether its workflow is acting on it, as one moment: a row of the middle of a move is not at rest.
         let (task, acted_on) = self.with_acted_on(|| self.row("tasks", task_id))?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        self.may_end(&task, follows, acted_on.has(&task))?;
+        self.may_end(&task, follows, acted_on.has(&task), actor)?;
         self.holds_no_work(&task)?;
         self.finish_not_owed(task_id)?;
         // What is kept of its being sent back: it has nothing to go in with.
@@ -94,8 +96,9 @@ impl Engine {
     }
 
     /// Refuse while anything of the task goes on, is about to, or waits for an answer. `follows`: whether a turn, or
-    /// what follows one, held it just before `task` was read; `acting`: whether its workflow was acting on it then.
-    fn may_end(&self, task: &Value, follows: bool, acting: bool) -> R<()> {
+    /// what follows one, held it just before `task` was read; `acting`: whether its workflow was acting on it then;
+    /// `actor`: who is told so.
+    fn may_end(&self, task: &Value, follows: bool, acting: bool, actor: &str) -> R<()> {
         let id = task["id"].as_i64().unwrap_or(0);
         let why = match TaskState::of(task) {
             Some(TaskState::Merged) => "this task is finished already: its work is in the project",
@@ -151,12 +154,13 @@ impl Engine {
         {
             return Err(no(409, "this task asks you something: answer that first"));
         }
-        self.no_message_waits(id)
+        self.no_message_waits(id, actor)
     }
 
     /// Refuse while a message to the task was not given to its agent: a task that has ended is given none, so whoever
-    /// sent it would never be answered.
-    fn no_message_waits(&self, id: i64) -> R<()> {
+    /// sent it would never be answered. An agent that asks (`agent:ORG/NAME`) is told what it can do itself.
+    fn no_message_waits(&self, id: i64, actor: &str) -> R<()> {
+        let agent = actor.starts_with("agent:");
         let waits = self.db(|c| {
             db::one(
                 c,
@@ -166,6 +170,14 @@ impl Engine {
         })?;
         match waits.as_ref().and_then(|m| m["state"].as_str()) {
             None => Ok(()),
+            Some("held") if agent => Err(no(
+                409,
+                "a message from another agent to this task is held until the person lets it go or drops it, and only the person can: leave the task open, and close it once that is settled",
+            )),
+            Some(_) if agent => Err(no(
+                409,
+                "a message from another agent waits for this task, and would be lost: send the task a message yourself (send_message), its agent reads both, and close it after that",
+            )),
             Some("held") => Err(no(
                 409,
                 "a message from another agent to this task waits for you, under Needs you: let it go or drop it first",

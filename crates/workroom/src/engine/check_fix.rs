@@ -586,7 +586,7 @@ fn has_check(project: &Value) -> bool {
 fn full_tool() -> Value {
     json!({
         "name": "run_check",
-        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME). {SHORT_ALREADY} A run whose output says that no test ran is said to have tested nothing. A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other: one you ask for while another goes waits in line, and the call says so at once, and behind which; so does one that waits until this machine has room beside other tasks' heavy commands. A run reads your work copy when it begins, so what you change after that is not in it; one that still waits when your turn ends is not made. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have (target/, dist/) is kept for your next run, so a build where nothing changed is quick. With no command it runs the whole check, which can take many minutes. {} Nothing else it writes there is kept: your work copy is not changed.", HELD.as_secs(), check::Limits::told()),
+        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME). {SHORT_ALREADY} A run whose output says that no test ran is said to have tested nothing. A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other: one you ask for while another goes waits in line, and the call says so at once, and behind which; so does one that waits until this machine has room beside other tasks' heavy commands. A run reads your work copy when it begins, so what you change after that is not in it; one that still waits when your turn ends is not made. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have, or has with nothing in it (target/, dist/), is kept for your next run, so a build where nothing changed is quick. With no command it runs the whole check, which can take many minutes. {} Nothing else it writes there is kept: your work copy is not changed.", HELD.as_secs(), check::Limits::told()),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -805,12 +805,16 @@ impl Engine {
             } else {
                 "The agent's check"
             };
-            // Of a quick check too: `quick_check_call` takes none of its own, or it would wait for this one.
-            let place = engine.heavy_place(task_id, what, &gone, &waits);
-            if place.is_some() && engine.check_line.room(task_id, n, false) {
-                let end = engine.make_try(&run);
-                // Before the result is told: whoever acts on it finds the place free.
-                drop(place);
+            // Of a quick check too: `quick_check_call` is given this one, or it would wait for it.
+            let place = if is_quick && Engine::is_own_words(&run.project) {
+                engine.look_place(task_id, &run.project, what, &run.command, &gone, &waits)
+            } else {
+                engine.heavy_place(task_id, what, &gone, &waits)
+            };
+            let begins = place.filter(|_| engine.check_line.room(task_id, n, false));
+            if let Some(place) = begins {
+                // The place is given back before the result is told: whoever acts on it finds it free.
+                let end = engine.make_try(&run, place);
                 engine.check_line.end(task_id, n, end);
                 // Once the run is over: the folder stays while one goes on.
                 if is_quick {
@@ -912,7 +916,7 @@ impl Engine {
     }
 
     /// Make a run whose turn in the line has come, and say in the conversation and the record how it ended.
-    fn make_try(&self, run: &Try) -> End {
+    fn make_try(&self, run: &Try, place: check_line::Place<'_>) -> End {
         let Try {
             task_id,
             turn_id,
@@ -929,7 +933,7 @@ impl Engine {
             return self
                 .quick_check_call(
                     (task, project),
-                    (turn_id, n),
+                    (turn_id, n, place),
                     command,
                     (&run.work, repo, &head),
                     check::Limits::of_an_agent(&stop),
@@ -1140,6 +1144,7 @@ impl Engine {
     }
 
     /// After a check Workroom ran by itself failed: send it to the agent, when the project's rounds allow one more.
+    /// Not called for one that the item's workflow waits for (`run_check`): the workflow follows what it said.
     pub(super) fn after_failed_check(
         self: &Arc<Self>,
         task_id: i64,
@@ -1155,10 +1160,6 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
-        // The item waits in a step of its workflow for this very check (`run_check`): the workflow follows what it said.
-        if self.waits_for_check(task_id) {
-            return;
-        }
         // The project's coordinator hears of a check only when it is left to someone: one that failed and that the
         // agent was not given, or that could not run. Not of one that passed, nor of one its agent works on.
         let lead_hears = |how: &str| self.lead_news(task_id, "check", how);

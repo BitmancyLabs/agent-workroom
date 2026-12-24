@@ -104,6 +104,15 @@ impl Processes {
         self.0.get(&id.pid).is_some_and(|s| s.started == id.started)
     }
 
+    /// Whether the process is there and has not ended: one that has may wait, as a zombie, for its parent to ask.
+    fn lives(&self, id: Id) -> bool {
+        self.has(id)
+            && self
+                .0
+                .get(&id.pid)
+                .is_some_and(|s| !matches!(s.state, 'Z' | 'X' | 'x'))
+    }
+
     fn id(&self, pid: u32) -> Option<Id> {
         self.0.get(&pid).map(|s| Id {
             pid,
@@ -283,11 +292,80 @@ fn signal(pid: u32, root: Id, tree: &HashSet<u32>, sig: Signal) -> bool {
 }
 
 /// Stop `root` and every process below it, and wait until each is stopped and no new one has come, for at most
-/// `wait`. Returns how many processes are held. When the tree could not be held in time, what was stopped is let go
+/// `wait`. Returns the processes held that live ([`all_live`]). When the tree could not be held in time, what was stopped is let go
 /// again ([`release`]) and the reason is returned: the caller then ends the program instead of keeping it.
-pub fn hold(root: u32, wait: Duration) -> Result<usize, String> {
+pub fn hold(root: u32, wait: Duration) -> Result<Vec<Id>, String> {
     let id = Id::of(root).ok_or("the program has ended")?;
-    hold_tree(id, id, wait, |all, pid| all.still(pid)).map(|held| held.len())
+    let mut held = hold_tree(id, id, wait, |all, pid| all.still(pid))?;
+    let all = Processes::now();
+    held.retain(|id| all.lives(*id));
+    Ok(held)
+}
+
+/// End `root` and every process below it: for a program with no fence around it, whose processes nothing else ends with
+/// it, also those that left its group. They are held still first, so that none starts another meanwhile, for at most
+/// `wait`; where that is not done in time, those that are there then are ended.
+pub fn end_tree(root: u32, wait: Duration) {
+    let there = hold(root, wait).unwrap_or_else(|_| {
+        let all = Processes::now();
+        let tree = all.tree(root);
+        tree.into_iter().filter_map(|pid| all.id(pid)).collect()
+    });
+    end(&there);
+}
+
+/// End every process that was started with `mark` (`NAME=value`) in its environment, wherever it is by now: a process
+/// passes it on to what it starts, so this finds also what a program that has ended left running. One that was started
+/// with an environment of its own making is not found.
+pub fn end_marked(mark: &str) {
+    // Again while there are any: one may have started another before it was ended.
+    for _ in 0..MARKED_LOOKS {
+        let there = marked(mark);
+        if there.is_empty() {
+            return;
+        }
+        end(&there);
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// How often [`end_marked`] looks again. An ended process is still there for a moment.
+const MARKED_LOOKS: u32 = 100;
+
+fn marked(mark: &str) -> Vec<Id> {
+    let all = Processes::now();
+    let has = |pid: u32| {
+        // Only of this user's processes can it be read; of one that has ended nothing is left in it.
+        let vars = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+        vars.split(|b| *b == 0).any(|var| var == mark.as_bytes())
+    };
+    all.0
+        .keys()
+        .filter(|pid| has(**pid))
+        .filter_map(|pid| all.id(*pid))
+        .collect()
+}
+
+fn end(processes: &[Id]) {
+    for &id in processes {
+        let Some(pid) = i32::try_from(id.pid).ok().and_then(Pid::from_raw) else {
+            continue;
+        };
+        // Asked after the handle is open, so that the answer is about the process that is ended.
+        if let Ok(handle) = rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
+            if Id::of(id.pid) == Some(id) {
+                let _ = rustix::process::pidfd_send_signal(&handle, Signal::KILL);
+            }
+        }
+    }
+}
+
+/// Whether each of `held` ([`hold`]) still lives. A held process runs nothing and so cannot end by itself: one that is
+/// gone was ended from outside, by a person or by a system short of memory. What is above it does not notice before it
+/// is let go.
+pub fn all_live(held: &[Id]) -> bool {
+    let all = Processes::now();
+    held.iter().all(|id| all.lives(*id))
 }
 
 /// The same for a part of the tree of `root`: `top`, a process in it, and every process below that one, so that it
@@ -426,6 +504,50 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_is_ended_with_what_left_its_group() {
+        use std::io::BufRead;
+        let mut root = std::process::Command::new("/bin/sh")
+            .args(["-c", "setsid sleep 60 & echo $!; wait"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(root.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let below = Id::of(line.trim().parse().unwrap()).unwrap();
+        end_tree(root.id(), Duration::from_secs(5));
+        assert!(!root.wait().unwrap().success());
+        let since = Instant::now();
+        while Processes::now().lives(below) {
+            assert!(since.elapsed() < Duration::from_secs(5), "it still runs");
+            std::thread::sleep(LOOK_EVERY);
+        }
+        // One that is gone: nothing to end, and no other process with its number.
+        end_tree(root.id(), Duration::from_millis(50));
+    }
+
+    #[test]
+    fn what_a_program_that_has_ended_left_running_is_ended() {
+        let mark = format!("WORKROOM_SESSION=test-{}", std::process::id());
+        let started = |mark: &str| {
+            let (name, value) = mark.split_once('=').unwrap();
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!"])
+                .env(name, value)
+                .output()
+                .unwrap();
+            let pid = String::from_utf8(out.stdout).unwrap();
+            Id::of(pid.trim().parse().unwrap()).unwrap()
+        };
+        let (left, others) = (started(&mark), started(&format!("{mark}0")));
+        end_marked(&mark);
+        let now = Processes::now();
+        assert!(!now.lives(left) && now.lives(others));
+        end(&[others]);
+    }
+
+    #[test]
     fn a_tree_is_its_root_and_everything_below_it() {
         let all = Processes(HashMap::from([
             (1, stat("init", 0, 'S', 1)),
@@ -524,7 +646,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         let held = hold(child.id(), Duration::from_secs(5)).unwrap();
-        assert!(held >= 3, "the shell and its two writers: {held}");
+        assert!(held.len() >= 3, "the shell and its two writers: {held:?}");
+        assert!(all_live(&held));
         // A write that was under way when the tree stopped may still land; after that, nothing.
         std::thread::sleep(Duration::from_millis(100));
         let before = size(&ticks);
@@ -535,8 +658,17 @@ mod tests {
         assert!(release(child.id()) >= 3);
         grows("after it was let go");
         // Held again and ended while held: a stopped process still ends on a kill.
-        hold(child.id(), Duration::from_secs(5)).unwrap();
+        let held = hold(child.id(), Duration::from_secs(5)).unwrap();
         let members = tree(child.id());
+        // One of its writers is ended from outside: the shell, held still, has not noticed, and the tree looks whole.
+        let writer = held.iter().find(|id| id.pid != child.id()).unwrap();
+        let writer = Pid::from_raw(writer.pid as i32).unwrap();
+        rustix::process::kill_process(writer, Signal::KILL).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while all_live(&held) {
+            assert!(Instant::now() < until, "the one that was ended is missed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         for pid in &members {
             let _ =
                 rustix::process::kill_process(Pid::from_raw(*pid as i32).unwrap(), Signal::KILL);
@@ -583,7 +715,7 @@ mod tests {
             assert!(Instant::now() < until, "it waits for the one it starts");
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(hold(child.id(), Duration::from_secs(5)), Ok(2));
+        assert_eq!(hold(child.id(), Duration::from_secs(5)).unwrap().len(), 2);
         assert_eq!(state(), 'D', "it is held in the middle of its wait");
         assert_eq!(release(child.id()), 2);
         // Both go on: with somebody to write to the pipe the new one begins, and the first sees it end.
