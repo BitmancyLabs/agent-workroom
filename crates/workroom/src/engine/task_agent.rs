@@ -28,13 +28,18 @@ impl Engine {
         ))
     }
 
-    /// [`Engine::login_in_org`] for a quick chat; any other task goes by what its project is offered. A project's
-    /// coordinator speaks in a chat too, which is the project's, wherever that is now.
+    /// [`Engine::login_in_org`] for a quick chat; any other task goes by what its project is offered. The chats' folder
+    /// is offered every account there is, so nothing runs in a chat, or moves to another account, without this. A
+    /// project's coordinator speaks in a chat too, which is the project's, wherever that is now.
     pub(super) fn chat_may_use(&self, task: &rows::Task, account: &str) -> R<()> {
-        if self.is_chats_project(task.project_id) && task.lead_of == 0 {
-            self.login_in_org(account, &task.org)?;
+        if !self.is_chats_project(task.project_id) {
+            return Ok(());
         }
-        Ok(())
+        if task.lead_of == 0 {
+            return self.login_in_org(account, &task.org);
+        }
+        let project = self.row("projects", task.lead_of)?;
+        self.login_in_org(account, &self.org_of_project(&project))
     }
 
     /// Every agent as the settings file says now. The file is read again when it has changed since the last read,
@@ -212,14 +217,18 @@ impl Engine {
 
     /// What a task's page shows when the settings no longer offer what it runs as, so it cannot take a turn: what it
     /// runs as, and who took it out of the agents a person may choose and when, as the record has it
-    /// ([`Engine::agent_turned_off`]). None while the task can run.
+    /// ([`Engine::agent_turned_off`]). For a quick chat on an account that only other organizations may use now, that
+    /// (`elsewhere`). None while the task can run.
     pub(crate) fn agent_off(&self, task_id: i64) -> Option<Value> {
         let task = self.task(task_id).ok()?;
         let project = self.project(task.project_id).ok()?;
-        if self.agent_of_kind(project.folder(), &task.kind).is_some() {
-            return None;
-        }
-        let mut off = self.agent_turned_off(&task.kind);
+        let mut off = match self.agent_of_kind(project.folder(), &task.kind) {
+            Some(agent) if self.chat_may_use(&task, &agent.id).is_ok() => return None,
+            Some(agent) => {
+                json!({"kind": agent.id, "name": self.account_name(&agent.id), "elsewhere": true})
+            }
+            None => self.agent_turned_off(&task.kind),
+        };
         // The person can move it to another agent in place (`set_runs_as`), unless a step of its workflow put a named
         // agent of its own on it: that agent's file says what it runs as.
         let row = self.row("tasks", task_id).ok()?;
@@ -658,7 +667,8 @@ impl Engine {
 /// What a task on the project in `dir` can run, for a form: what it runs when nobody chooses first (`default`,
 /// `agent.default` where it is offered there, else the project's own), then the others. `word` is what a task names
 /// (a kind's word or an account's id); `own` marks the project's own agent and `server` an account on a model server
-/// of the person's own, which has no sign-in.
+/// of the person's own, which has no sign-in. For the quick chats' folder the accounts only some organizations may use
+/// are there too, each with those (`orgs`): an answer for one of the others leaves them out.
 pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<Value> {
     let default = agents.default_word(dir);
     let own_id = agents.for_dir(dir).id.clone();

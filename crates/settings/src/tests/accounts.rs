@@ -130,6 +130,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         sign_in_none: false,
         default: String::new(),
         account_orgs: BTreeMap::new(),
+        chats: "/data/chats".into(),
     };
     assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
     // An account only some organizations may use is offered only to their projects.
@@ -139,6 +140,15 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
     assert!(only.of_kind("/srv/x", "work").is_none() && !only.may_use("work", "default"));
     only.orgs.insert("/srv/x".into(), "newsroom".into());
     assert_eq!(only.of_kind("/srv/x", "work").unwrap().id, "work");
+    // The quick chats' folder is no organization's: it is there for whoever asks for a chat of its own, and what a
+    // chat runs as when nobody chooses is never an account its organization may not use.
+    assert_eq!(only.of_kind("/data/chats", "work").unwrap().id, "work");
+    only.default = "work".into();
+    assert_eq!(
+        only.default_in("/data/chats", "newsroom"),
+        Ok("work".into())
+    );
+    assert!(only.default_in("/data/chats", "default").is_err());
     assert_eq!(
         agents.of_kind("/srv/x", "claude").unwrap().login_file,
         Some(default_login.clone())

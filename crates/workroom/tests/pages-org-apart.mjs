@@ -12,7 +12,7 @@
 //   node pages-org-apart.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
 import path from "node:path";
-import { git, startWorkroom, waitFor } from "./kitpage.mjs";
+import { git, MENU_ITEM, startWorkroom, waitFor } from "./kitpage.mjs";
 import { startServices, tool } from "./services.mjs";
 
 const services = await startServices("garden.example.com", "quokka.example.com");
@@ -269,6 +269,35 @@ try {
     const chat = await refused("/api/chats", { org, title: "Hi", prompt: "say hi", kind: login });
     ok(/ 40[09] /.test(chat), `a quick chat of ${OF[org].name} does not run as ${login}, which only the other may use`, chat);
   }
+  // What new work runs as is the other's alone: the form offers it there and not here, where nothing runs unasked.
+  await post("/api/settings", { key: "agent.default", value: "quokka-login" }); await accept();
+  const chatForm = async (org) => {
+    await b.evaluate(`localStorage.setItem('workroom.org', ${JSON.stringify(org)})`);
+    await w.open("overview"); await b.reload(); await b.click("#chat-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 10000);
+    await b.type("#task-prompt", "say from the form"); await b.click("#task-kind button"); await b.wait(MENU_ITEM, 5000);
+    return b.evaluate(`[...document.querySelectorAll(${JSON.stringify(MENU_ITEM)})].map((e) => e.innerText).join(" | ")`);
+  };
+  const there = await chatForm(LAB), here = await chatForm("default");
+  ok(/^Quokka login/.test(there) && /^Choose who runs it/.test(here) && !/garden/i.test(there) && /Garden login/.test(here) && !/quokka/i.test(here), "a new quick chat offers the accounts its organization may use, one for it alone too", `${there} -- ${here}`);
+  const chats = async () => (await get("/api/state?org=default")).tasks.filter((t) => t.chat).length, before = await chats();
+  await b.key("Escape"); await b.gone("[data-slot=popover-content]", 5000); await b.click("#task-create"); await b.until("/choose who runs it/.test(document.querySelector('#task-dialog')?.innerText + document.querySelector('#toast')?.innerText)", "the reason", 10000);
+  ok(await chats() === before, "with nobody chosen it is refused, and says to choose");
+  await b.click("#task-kind button"); await b.wait(MENU_ITEM, 5000); await b.click(`${MENU_ITEM}:nth-of-type(2)`); await b.click("#task-create");
+  await waitFor(async () => await chats() === before + 1, "the chat that was chosen for", 15000);
+  ok(await b.evaluate("document.querySelector('#task-dialog')?.hidden !== false"), "and the first of the list runs once it is picked");
+  // The one account a chat runs as becomes the other's: its page says so, with another to pick.
+  const lent = `${w.base}/lent-agent.py`;
+  fs.copyFileSync(path.join(import.meta.dirname, "fake_acp.py"), lent); fs.chmodSync(lent, 0o755);
+  await post("/api/accounts", { id: "lent", label: "Lent login", kind: "acp", program: lent, args: "acp", egress: "", offer: true }); await accept();
+  const chat = (await post("/api/chats", { org: "default", title: "On a lent one", prompt: "say hi", kind: "lent" })).id;
+  await waitFor(async () => { const v = await view(chat); return v.task.state === "idle" && v.turns.length > 0; }, "the chat to rest");
+  await post("/api/accounts/lent", { orgs: [LAB] });
+  await b.evaluate(`location.hash = 'task-${chat}'`); await b.wait("#agent-off", 15000);
+  const off = await b.text("#agent-off");
+  ok(/Lent login can't be used in this organization, so this chat can't take a turn/.test(off) && !/turned off|Settings/.test(off) && await has("#agent-off-accounts"), "a chat whose account only another organization may use now says so, and where that is set", off);
+  if (process.argv[3]) await w.shot("agent-off-elsewhere.png");
+  await b.click("#agent-off-move"); await b.until("!document.querySelector('#agent-off')", "the chat to run as the one picked", 15000);
+  ok((await view(chat)).task.kind !== "lent", "and goes on as another, picked there");
   ok(!(await has("[role=menuitem][data-org]")), "and no menu that names organizations was left open");
 } catch (e) { await w.done(e); }
 await w.done();

@@ -74,8 +74,8 @@ agents an example workflow adds. It is the word of the program `agent.kind` runs
 anything else is refused, as is taking that account out of the offer or removing it while it is the default. Empty, it
 is what each project runs, and a project with an `agent.kind` of its own runs that whatever `agent.default` says: a
 project's own setting wins over the one of every project. Where the default is not offered when the work is made (its
-program is not found any more, or the project's own `agent.kinds` leaves it out), the work is refused and says why; it
-is not run as the project's own login instead. A person with a paid sign-in and a model server of their own picks here which one runs
+program is not found any more, the project's own `agent.kinds` leaves it out, or only other organizations may use it), the work
+is refused and says why; it is not run as the project's own login instead. A person with a paid sign-in and a model server of their own picks here which one runs
 unless they choose, so a sign-in is never used for work nobody pointed at it. The New task form lists the default
 first; the Accounts page marks it ("New work runs as it"), makes another offered one it ("Use for new work"), and the
 Add dialog's "Use it for new work" does both in one write (`"default": true` with `"offer": true` on
@@ -918,7 +918,9 @@ command line, with the reason; name another workflow first, or none.
 
 A task is made in its project's organization and can be started as one of that organization's named agents, not as
 another's. A quick chat has no project of yours, so it is in the built-in organization, unless the request that
-starts it names one (`"org": "newsroom"`). A task keeps the organization it was made in: putting its project in
+starts it names one (`"org": "newsroom"`). It may run as every account its organization may use, one that is for that
+organization alone among them, and a project's coordinator, which talks in a quick chat, as those of the project's
+organization. A task keeps the organization it was made in: putting its project in
 another one later changes the next task, not this one.
 
 A project that goes to another organization leaves behind what you allowed for good in the one it was in. Its "always
