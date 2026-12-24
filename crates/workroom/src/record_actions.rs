@@ -585,6 +585,10 @@ pub const ACTIONS: &[Action] = &[
     a("room.turn", "an agent answered in the team chat"),
     // Organizations, workflows and their prompts (docs/workflows.md).
     a("org.add", "added the organization {org}"),
+    a(
+        "org.accounts",
+        "picked the accounts the new organization {org} may use: {accounts}",
+    ),
     a("org.change", "changed the organization {org}"),
     a("org.remove", "removed the organization {org}"),
     a("workflow.add", "added the workflow {id}"),

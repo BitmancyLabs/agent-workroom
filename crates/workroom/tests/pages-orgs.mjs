@@ -38,6 +38,22 @@ try {
   await b.wait(`[data-org=${ORG}]`, 10000);
   const made = await orgOf(ORG);
   ok(made?.name === "Field notes desk" && made.about === "Keeps the notes of each visit" && made.notes === "Write the date first.", "the new organization is in GET /api/orgs, with its line and notes", JSON.stringify(made));
+  // With accounts added, the form asks which of them the new organization may use.
+  ok(!(await b.evaluate("!!document.querySelector('#org-logins')")), "with no account added there is none to pick");
+  for (const id of ["studio", "press"]) await post("/api/accounts", { id, kind: "claude", label: `The ${id} plan`, login_dir: `~/logins/${id}` });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  await w.open("orgs"); await b.wait("#org-new", 10000);
+  await b.click("#org-new"); await b.wait("#org-logins [data-account=press]", 20000);
+  ok(/None picked/.test(await b.text("#org-logins")) && await b.evaluate("[...document.querySelectorAll('#org-logins button')].every((x) => x.getAttribute('aria-pressed') === 'false')"),
+    "a new organization is given no account that was not picked for it, and the form says so", await b.text("#org-logins"));
+  await b.click("#org-logins [data-account=press]"); await b.type("#org-name", "Picked desk"); await b.click("#org-save");
+  await b.wait("[data-org=picked-desk]", 10000);
+  const orgsOf = Object.fromEntries((await get("/api/accounts")).accounts.map((a) => [a.id, (a.orgs ?? []).join()]));
+  ok(orgsOf.press === "" && orgsOf.studio === `default,${ORG}`, "the one picked is its too, and the other stays with the organizations there were", JSON.stringify(orgsOf));
+  await post("/api/orgs/picked-desk/remove");
+  for (const id of ["studio", "press"]) await post(`/api/accounts/${id}/remove`);
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  await w.open("orgs"); await b.wait(`[data-org=${ORG}]`, 10000);
   ok(/0\s*agents/.test(await b.text(`[data-org=${ORG}]`)), "its card counts its agents", await b.text(`[data-org=${ORG}]`));
 
   // Edit it.

@@ -14,6 +14,7 @@ import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
 import { act, api, at } from "../lib/api";
+import { LoginsField, useLogins } from "./org-logins";
 import { reloadSoon, useStateOfAll } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { setOrg, useEveryOrg, useOrg, type Org } from "../lib/org";
@@ -134,6 +135,8 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
   // A new one may start from an example organization: its words fill the form, and its example workflows come along.
   const [example, setExample] = useState("");
   const starts = useWorkflowExamples().data?.orgs ?? [];
+  // The logins a new one may use, picked here rather than all of them.
+  const logins = useLogins(draft !== null && !draft.id);
   if (draft !== seen) { setSeen(draft); setD(draft ?? { name: "", about: "", notes: "" }); setMissing(false); setExample(""); }
   const startFrom = (id: string) => {
     const x = starts.find((e) => e.id === id);
@@ -146,14 +149,14 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
     setBusy(true);
     // Every limit goes, an empty word taking one out, so the file says what the form shows.
     const limits = Object.fromEntries(LIMIT_KEYS.map((k) => [k, d.limits?.[k] ?? ""]));
-    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, limits, ...(example && !d.id ? { example } : {}) };
+    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, limits, ...(example && !d.id ? { example } : {}), ...logins.body };
     const r = await act(() => api("POST", d.id ? `/api/orgs/${d.id}` : "/api/orgs", body),
       d.id ? `Saved ${body.name}.` : example ? `Made ${body.name}, with example workflows to start from.` : `Made ${body.name}.`);
     setBusy(false);
     if (r) { again(); onClose(); }
   };
   return (
-    <FormDialog id="org-form" submitId="org-save" open={draft !== null} onOpenChange={(open) => { if (!open) onClose(); }} busy={busy} onSubmit={() => void save()}
+    <FormDialog id="org-form" submitId="org-save" open={draft !== null} onOpenChange={(open) => { if (!open) onClose(); }} busy={busy || logins.loading} busyText={logins.loading ? "Reading your accounts…" : undefined} onSubmit={() => void save()}
       title={d.id ? `Edit ${draft?.name || d.id}` : "New organization"} submit={d.id ? "Save" : "Make it"}
       description={<>A folder for a set of agents and the notes they all work by: a studio, a newsroom, a research desk. You decide
         how its work goes{example ? ": it starts with the example's workflows, yours to change." : "; it starts with no workflow of its own."}</>}>
@@ -178,6 +181,7 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
         {(p) => <MarkdownArea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
           placeholder="Told to every agent at work in it, before its own instructions. Your rules still decide what any agent may do." />}
       </Field>
+      <LoginsField logins={logins} />
       <fieldset id="org-limits" className="flex flex-col gap-2">
         <legend className="text-sm font-medium">Limits for every project in it</legend>
         <p className="text-xs text-muted-foreground">The most its agents may do, whatever a project or this computer allows. A limit only makes things stricter: a project set to ask stays at ask.</p>

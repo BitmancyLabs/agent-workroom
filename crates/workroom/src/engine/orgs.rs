@@ -75,6 +75,21 @@ fn limits_of(body: &Value, was: &[(String, String)]) -> R<Vec<(String, String)>>
     Ok(out)
 }
 
+/// The accounts a new organization may use, as asked: none said is every one, as before there was a choice.
+fn picked_accounts(asked: &Value) -> R<Option<Vec<String>>> {
+    if asked.is_null() {
+        return Ok(None);
+    }
+    let ids = asked.as_array().and_then(|list| {
+        let id = |v: &Value| v.as_str().map(str::to_string);
+        list.iter().map(id).collect::<Option<Vec<_>>>()
+    });
+    match ids {
+        Some(ids) => Ok(Some(ids)),
+        None => Err(no(400, "accounts is a list of account ids")),
+    }
+}
+
 impl Engine {
     /// The limits of an organization, as its `org.md` says now: what its agents' rules and reach are held to. One
     /// that is not there limits nothing. One whose file cannot be used limits as far as a limit goes (every rule
@@ -247,6 +262,7 @@ impl Engine {
             limits: limits_of(&body["limits"], &[])?,
         };
         org.check().map_err(|why| no(400, why))?;
+        let picked = picked_accounts(&body["accounts"])?;
         let _one = lock(&SAVING_ORG_FILES);
         let dir = orgs::folder_of(&root, &id);
         // A folder with an org.md is an organization. One without is what a removal leaves when the person keeps
@@ -270,6 +286,11 @@ impl Engine {
                 ))
             }
         };
+        // Before the organization is there: one that could use every account for a moment is not made. Should it not
+        // be made after this, each account is still for all the organizations it was for.
+        if let Some(picked) = &picked {
+            self.accounts_of_new_org(&root, &id, picked)?;
+        }
         let file = orgs::save(&root, &org).map_err(|why| no(500, why))?;
         let mut detail = org.json();
         detail["org"] = json!(id);
@@ -296,6 +317,50 @@ impl Engine {
                 String::new()
             },
         }))
+    }
+
+    /// The new organization `id` may use the accounts `picked` and no other of the settings file's: an account that
+    /// every organization may use, and is not picked, is for the ones there are now. One that is picked and is for
+    /// some only is for the new one too. The computer's own logins are in no table and stay everyone's.
+    fn accounts_of_new_org(&self, root: &Path, id: &str, picked: &[String]) -> R<()> {
+        let _one = lock(&settings_page::SAVING_SETTINGS);
+        let before = crate::settings::Settings::load().map_err(unusable)?;
+        let there = before.account_ids();
+        if let Some(gone) = picked.iter().find(|a| !there.contains(a)) {
+            return Err(no(400, format!("there is no account {gone:?}")));
+        }
+        let mut others = orgs::folders(root);
+        others.retain(|o| o != id && o != DEFAULT);
+        others.insert(0, DEFAULT.to_string());
+        let mut after = before.clone();
+        let mut changed = false;
+        for account in there {
+            let Some(mut text) = before.account_text(&account) else {
+                continue;
+            };
+            let mut only = text.org_ids();
+            match (picked.contains(&account), only.is_empty()) {
+                (false, true) => only.clone_from(&others),
+                (true, false) if !only.iter().any(|o| o == id) => only.push(id.to_string()),
+                _ => continue,
+            }
+            text.orgs = only.join(",");
+            after.put_account(&account, Some(&text));
+            changed = true;
+        }
+        if changed {
+            self.save_settings(
+                &before,
+                &after,
+                settings_page::SettingsChange {
+                    check_key: None,
+                    action: "org.accounts",
+                    subject: &format!("org/{id}"),
+                    detail: json!({"org": id, "accounts": picked}),
+                },
+            )?;
+        }
+        Ok(())
     }
 
     /// An organization's name, one line about it, or standing notes changed: its `org.md` is written again. A key
