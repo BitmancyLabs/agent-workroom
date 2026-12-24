@@ -211,7 +211,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const goals = useGoalOptions(st, chosen);
   const goalNow = goals.some(([v]) => v === goal) ? goal : "";
   // Picking a named agent sets the form's choices to its own; they can still be changed before the task is made.
-  // What the menus stood on before is there again when the form opens afresh: the person chose the agent, not these.
+  // What the menus stood on before is there again when the form opens afresh: the person chose the agent, not these. What
+  // they choose in them after that is theirs, and stays.
   const before = useRef<{ kind: string; model: string } | null>(null);
   // What the person set by hand since the form opened: an agent that is picked for them later leaves it as it is.
   const mine = useRef({ model: false, mode: false });
@@ -234,6 +235,11 @@ export function NewTask({ el }: { el: HTMLElement }) {
     if (!a || (carry?.agent === pending && !kindsOf(st, chosen).some((k) => k.word === (a.account || a.kind)))) return;
     pickNamed(pending, true); setPending("");
   }, [pending, agents, reading]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A chat's agent that the project picked can't run is none there, and is the agent again in one that can.
+  const pickProject = (p: string) => {
+    setProject(p); if (p) setNoProject(false);
+    if (namedNow && carry?.agent === named && !kindsOf(st, p).some((k) => k.word === (namedNow.account || namedNow.kind))) { setNamed(""); setPending(named); }
+  };
   const seen = useRef(-1);
   // What the person had written when a task Workroom offers, or a chat, was put into the form, and what was put there. An
   // offer they left as it was and did not create is not there the next time the form opens: their own words are. Nor is a
@@ -330,12 +336,12 @@ export function NewTask({ el }: { el: HTMLElement }) {
         <Chips id="task-chips" files={held.files} onRemove={held.remove} off="the prompt" />
         <label className="field">{chat ? "Title (optional)" : "Title"}<input id="task-title" type="text" placeholder="A few words for the list" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row chips">
-          <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={(p) => { setProject(p); if (p) setNoProject(false); }} options={options} />
+          <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={pickProject} options={options} />
           {goals.length && !chat ? <Choose id="task-goal" name="task-goal" label="Goal" icon={Target} value={goalNow} onChange={setGoal} options={goals}
             title="A goal from the Goals page: the task counts toward it, and its agent is told the goal's notes" /> : null}
-          {agents.length ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={namedNow ? named : ""} onChange={pickNamed} options={namedOptions(agents)}
+          {agents.length ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={namedNow ? named : ""} onChange={(id) => { setPending(""); pickNamed(id); }} options={namedOptions(agents)}
             title="A named agent from the Agents page: its program, model, mode and instructions" /> : null}
-          <AgentModel idPrefix="task" st={st} projectId={like} borrowed={unsaid} kind={kind} model={model} onKind={(k) => { setKind(k); setPending(""); before.current = null; if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={(m) => { setModel(m); mine.current.model = true; }} />
+          <AgentModel idPrefix="task" st={st} projectId={like} borrowed={unsaid} kind={kind} model={model} onKind={(k) => { setKind(k); setPending(""); if (before.current) before.current.kind = k; if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={(m) => { setModel(m); mine.current.model = true; if (before.current) before.current.model = m; }} />
           <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={(m) => { setMode(m); mine.current.mode = true; }} options={edits} />
         </div>
         {noProject ? <p id="task-project-missing" role="alert" className="text-xs font-medium text-destructive">Choose the project this task is for.</p> : null}

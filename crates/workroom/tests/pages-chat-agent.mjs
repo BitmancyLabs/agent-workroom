@@ -6,9 +6,14 @@
 //   node pages-chat-agent.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-chat-agent");
+// A second agent program, for one project to run: one that says its version, and nothing more.
+const bin = fs.mkdtempSync(`${os.tmpdir()}/chat-agent-`);
+process.on("exit", () => fs.rmSync(bin, { recursive: true, force: true }));
+fs.writeFileSync(`${bin}/copilot`, "#!/bin/sh\necho 0.0.1\n", { mode: 0o755 });
+const w = await startWorkroom("pages-chat-agent", { env: { PATH: `${bin}:${process.env.PATH}` } });
 const { b, ok, get, post } = w;
 const answered = (id) => waitFor(async () => { const v = await get(`/api/tasks/${id}`); return !["new", "working"].includes(v.task.state) && v.turns.at(-1)?.state !== "running" && v; }, `chat ${id}'s answer`, 60000);
 const value = (sel) => b.evaluate(`document.querySelector(${JSON.stringify(sel)})?.dataset.value`);
@@ -45,6 +50,13 @@ try {
   await w.pick("#task-project", "Spring shop"); await b.until("document.querySelector('#task-model').dataset.value === 'opus'", "the agent's model", 10000);
   await b.click("#task-cancel"); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden])", 10000);
   ok(await b.evaluate("document.querySelector('#task-prompt').value") === "my own draft" && await value("#task-model") === own && !(await value("#task-named")), "a chat's form that was closed leaves the person's own draft, model and agent as they were", JSON.stringify([own, await value("#task-model"), await value("#task-named")]));
+  // In the plain form too: what an agent brought goes with it, and what the person chose after it stays.
+  await w.pick("#task-named", "Copywriter"); await b.click("#task-cancel"); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden])", 10000);
+  const plain = await value("#task-model");
+  await w.pick("#task-named", "Copywriter"); await w.pick("#task-model", "Sonnet"); const chose = await value("#task-model");
+  await b.click("#task-cancel"); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden])", 10000);
+  ok(plain === own && chose !== own && await value("#task-model") === chose, "a named agent's model does not stay for the next task, one the person chose does", JSON.stringify([plain, chose, await value("#task-model")]));
+  await w.pick("#task-model", "Haiku");
   await b.type("#task-prompt", ""); await b.click("#task-cancel");
 
   // Made into a task: the same agent does it.
@@ -66,12 +78,27 @@ try {
   const second = await answered(await opened());
   ok(second.task.named_agent === "planner" && second.task.mode !== "plan", "one picked there holds the chat", JSON.stringify([second.task.named_agent, second.task.mode]));
 
+  // One project runs another program and no other: the chat's agent comes and goes with the project, one picked by hand stays.
+  await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", value: "copilot" });
+  await b.goto(`${w.url}#task-${chat}`); await b.reload(); await b.until(`document.querySelector('#t-key')?.dataset.id === '${chat}'`, "the chat again", 20000);
+  await b.click("#act-carry", 20000); await b.wait("#task-dialog:not([hidden]) #task-prompt", 15000);
+  await w.pick("#task-project", w.project.name); await b.wait("#task-named", 10000); await b.settle();
+  const seen = [await value("#task-named"), await b.text("#task-kind")];
+  await w.pick("#task-project", "Spring shop"); await b.until("document.querySelector('#task-named')?.dataset.value === 'copywriter'", "the agent where it can run", 10000);
+  await w.pick("#task-project", w.project.name); await b.settle(); seen.push(await value("#task-named"));
+  await w.pick("#task-project", "Spring shop"); await b.until("document.querySelector('#task-named')?.dataset.value === 'copywriter'", "the agent again", 10000);
+  ok(!seen[0] && /Copilot/.test(seen[1]) && !seen[2], "a project that can't run the chat's agent gets the one it offers, and the agent is back in one that can", JSON.stringify(seen));
+  await w.pick("#task-project", w.project.name); await w.pick("#task-named", "Planner"); await w.pick("#task-project", "Spring shop"); await b.settle();
+  ok(await value("#task-named") === "planner", "an agent the person picked instead is not replaced by the chat's", await value("#task-named"));
+  await b.click("#task-cancel");
+  await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", unset: true });
+
   // An agent that is not there any more is not chosen: the task then takes the program the chat ran as.
   ok((await get(`/api/tasks/${chat}/carry`)).agent === "copywriter", "the chat says whose it was");
   await post("/api/orgs/default/agents/copywriter/remove", {});
   ok((await get(`/api/tasks/${chat}/carry`)).agent === null, "an agent that was removed since is not chosen for the task");
 
-  // An agent on an account that new work can't run as any more: the form keeps what the project offers.
+  // An agent on an account of its own: the task runs as that, until the chat is moved to another.
   const server = http.createServer((req, res) => {
     req.resume();
     req.on("end", () => {
@@ -86,16 +113,10 @@ try {
   await post("/api/orgs/default/agents", { name: "Namer", kind: "claude", account: "small-one", instructions: "Name things." });
   const names = (await post("/api/chats", { agent: "namer", prompt: "say Fern" })).id;
   await answered(names);
-  const kinds = (await get("/api/settings")).settings.find((x) => x.key === "agent.kinds").value;
-  await post("/api/settings", { key: "agent.kinds", value: "claude" });
   await b.goto(`${w.url}#task-${names}`); await b.reload(); await b.until(`document.querySelector('#t-key')?.dataset.id === '${names}'`, "the namer's chat", 20000);
-  await b.click("#act-carry"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 15000);
-  await w.pick("#task-project", w.project.name); await b.wait("#task-named", 10000); await b.settle();
-  ok(!(await value("#task-named")) && !/Small model/.test(await b.text("#task-kind")), "a project whose tasks can't run the chat's agent gets the one it offers", await b.text("#task-form"));
-  await b.click("#task-cancel"); await post("/api/settings", { key: "agent.kinds", value: kinds });
-  await b.reload(); await b.click("#act-carry", 20000); await b.wait("#task-dialog:not([hidden]) #task-prompt", 15000);
+  await b.click("#act-carry", 20000); await b.wait("#task-dialog:not([hidden]) #task-prompt", 15000);
   await w.pick("#task-project", "Spring shop"); await b.until("document.querySelector('#task-named')?.dataset.value === 'namer'", "the agent where it can run", 10000);
-  ok(/Small model/.test(await b.text("#task-kind")), "and one that can has it", await b.text("#task-kind"));
+  ok(/Small model/.test(await b.text("#task-kind")), "an agent on another account brings it to the task's form", await b.text("#task-kind"));
   await b.click("#task-cancel");
   await post(`/api/tasks/${names}/runs-as`, { runs_as: "claude" });
   ok((await get(`/api/tasks/${names}/carry`)).agent === null, "a chat moved to another account is not that agent's any more");
