@@ -9,8 +9,8 @@ import { startWorkroom } from "./kitpage.mjs";
 const w = await startWorkroom("pages-later");
 const { b, ok } = w;
 const FILE = "/ui-pages.js", LOST = "[data-not-fetched]";
-const go = async (view) => { await b.evaluate(`void (location.hash = ${JSON.stringify(`#${view}`)})`); await b.wait(`#view-${view}:not([hidden])`); await b.settle(); };
-const asked = () => b.evaluate(`performance.getEntriesByType("resource").filter((r) => r.name.endsWith(${JSON.stringify(FILE)})).length`);
+const go = async (view) => { await b.evaluate(`void (location.hash = "#${view}")`); await b.wait(`#view-${view}:not([hidden])`); await b.settle(); };
+const asked = () => b.evaluate(`performance.getEntriesByType("resource").filter((r) => r.name.endsWith("${FILE}")).length`);
 // What happens to the file when the page asks for it: it is held until `letGo`, or lost.
 let how = "come", held = [];
 b.listen((m) => {
