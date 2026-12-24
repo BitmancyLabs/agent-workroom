@@ -442,6 +442,17 @@ impl Session {
         &self.work
     }
 
+    /// The folders the sandbox was made with that lie right below `place` in it, read-only: each one's name there, and
+    /// the folder of this machine that it shows.
+    pub fn shown_below(&self, place: &str) -> Vec<(String, PathBuf)> {
+        let binds = self.spec.extra_ro_binds.iter();
+        let below = |(source, at): &(String, String)| {
+            let name = at.strip_prefix(place)?.strip_prefix('/')?;
+            (!name.is_empty() && !name.contains('/')).then(|| (name.into(), source.into()))
+        };
+        binds.filter_map(below).collect()
+    }
+
     /// Where the relay's socket folder is, when the session has one. The caller starts the relay there.
     pub fn sock_dir(&self) -> Option<&Path> {
         self.spec.relay.as_ref().map(|r| r.dir.as_path())
