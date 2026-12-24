@@ -3,11 +3,11 @@ What the parts share is in flowlib.py."""
 import pathlib
 import sqlite3
 
-from flowlib import check, git, idle, new_repo, says, until, Workroom
+from flowlib import check, git, idle, new_repo, rested, says, step_yaml, until, workflow_yaml, Workroom
 
 
 # fits: crates/workroom/src/engine/turn/keep_parts.rs crates/workroom/src/engine/parts_worktrees.rs crates/fence/src/session.rs
-# seconds: 12
+# seconds: 20
 def together_work(base, others):
     """The agent of a task that changes other projects too works in a copy of each, and what it did is kept in each: also
     where one has a file that can't be kept, and where Workroom is killed in the middle. The other projects hold it as its
@@ -120,3 +120,29 @@ def together_work(base, others):
     check(not of(login).exists() and part(login)[3] == "discarded", "discarded, its copies there go too")
     h.prompt(t, "cat ../more/login-keys/e.txt"); v = h.wait(t, idle)
     check("fifth" in says(v)[-1] and part(login)[3] == "new", "taken up again, it has them back, with the work", str(says(v)[-1:]))
+
+    # In a workflow's step that only tries things nothing is kept in any of them, however the turn ends.
+    still = {"on": {"enter": ["wait_for_person"]}}
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("try-it", "write",
+        step_yaml("write", "Writing", "waiting", **still, outcomes={"go": "try"}),
+        step_yaml("try", "Trying", "waiting", access="try", **still, outcomes={"go": "end"}), step_yaml("end", "End", "done"))})
+    t = h.new_task(app, "writenow a.txt kept\nwritenow ../more/login-keys/kept.txt kept", title="Try", mode="accept-edits", also=[login, docs], workflow="try-it")
+    # Its workflow enters the first step by itself, and a Start in that moment is refused.
+    h.wait(t, rested); h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, rested)
+    own = pathlib.Path(v["task"]["worktree"])
+    all_of = lambda: [(git(at, "rev-parse", "HEAD"), git(at, "status", "--short"), sorted(p.name for p in at.iterdir())) for at in (own, of(login), of(docs))]
+    left = lambda: [str(p) for p in pathlib.Path(h.home).rglob("tried*")]
+    was, tries = all_of(), "writenow tried.txt x\nwritenow ../more/login-keys/tried.txt x\nwritenow ../more/login-keys/kept.txt tried\nwritenow ../more/papers/tried.txt x\n"
+    h.move(t, "try"); h.wait(t, rested)
+    h.prompt(t, tries + "cat ../more/login-keys/kept.txt"); v = h.wait(t, rested)
+    check(show(login, "kept.txt") == "kept" and v["turns"][-1]["access"] == "try" and "tried" in says(v)[-1] and "wrote" in "".join(says(v)[-4:]) and all_of() == was and left() == [],
+          "a turn that tries things may write in each of them, and nothing of it is kept in any", str([v["turns"][-1], says(v)[-4:], all_of(), was, left()]))
+    h.prompt(t, "cat ../more/login-keys/kept.txt\nhelper ls ../more/papers ../more/login-keys"); v = h.wait(t, rested)
+    check(says(v)[-2].endswith("kept") and "list.txt" in says(v)[-1] and "tried.txt" not in says(v)[-1], "the next one starts from the work as it is, there too", str(says(v)[-2:]))
+    h.prompt(t, tries + "say under way\nwaitfor go\nsay on"); h.wait(t, lambda v: "under way" in says(v))
+    held = left()
+    h.kill(); h.start(); v = h.wait(t, lambda v: rested(v) or "under way" in says(v)[-1:])
+    until(lambda: all_of() == was and True, "the works as they were")
+    if not rested(v):
+        h.call("POST", f"/api/tasks/{t}/stop"); h.wait(t, rested)
+    check(len(held) == 3 and all_of() == was and left() == [], "nor when Workroom is killed in the middle of it", str([held, all_of(), was, left()]))
