@@ -5,7 +5,7 @@
 //
 // A pure function of the events: the same events always give the same conversation, however they arrived.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { ownToolWords } from "../lib/ownTools";
+import { ownToolWords, withoutMarks } from "../lib/ownTools";
 import { allowedWords, capital, local, lower1, plural, quoted, seconds, short } from "../lib/words";
 import { cost } from "../lib/figures";
 import { plainWhy } from "../lib/plain";
@@ -14,7 +14,7 @@ export type Ev = { id: number; kind: string; ts?: number; session_id?: string | 
 
 type StepState = "" | "waiting" | "refused" | "failed" | "allowed" | "stopped";
 export type Step = {
-  key: string; id?: string; tool?: string; think: boolean;
+  key: string; id?: string; tool?: string; think: boolean; own?: boolean;
   done: string; doing: string; cat: string; same?: string;
   detail: string; out: string; open: boolean;
   state: StepState; tag: string; title: string; answered: boolean;
@@ -75,9 +75,12 @@ const PROGRAM_WORDS: Record<string, [string, string]> = { ls: ["Listed files", "
   grep: ["Searched the files", "searching the files"], rg: ["Searched the files", "searching the files"], find: ["Looked for files", "looking for files"], wc: ["Counted lines", "counting lines"],
   sed: ["Read part of a file", "reading a file"], tree: ["Listed files", "listing files"], pwd: ["Checked the folder", "checking the folder"] };
 const ACP_CATS: Record<string, string> = { "acp:read": "read", "acp:search": "search", "acp:execute": "run", "acp:edit": "edit", "acp:delete": "edit", "acp:move": "edit", "acp:fetch": "web", "acp:think": "think" };
+// The shell's own words are no program: a loop is said as what it runs, and what only sets the stage is passed over.
+const SHELL_BEFORE = /^(?:(?:if|then|elif|else|while|until|do|time|!|\{|\()(?:\s+|$))+/;
+const SHELL_ALONE = /^(?:cd|for|case|select|set|export|done|fi|esac|\}|\)|#.*)(?:\s|$)/;
 function commandWords(command: unknown, description?: string): [string, string] {
   if (description) return [capital(description), lower1(description)];
-  const first = String(command ?? "").split(/&&|\|\||[;|\n]/).map((s) => s.trim()).find((s) => s && !/^cd(\s|$)/.test(s)) ?? "";
+  const first = String(command ?? "").split(/&&|\|\||[;|\n]/).map((s) => s.trim().replace(SHELL_BEFORE, "")).find((s) => s && !SHELL_ALONE.test(s)) ?? "";
   const words = first.split(/\s+/).filter((w) => !/=/.test(w));
   const program = (words[0] ?? "").split("/").pop() ?? "";
   if (PROGRAM_WORDS[program]) return PROGRAM_WORDS[program];
@@ -125,6 +128,7 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
     case "TodoWrite": return { done: "Updated its to-do list", doing: "planning", cat: "plan" };
     case "Task": case "Agent": return { done: `Handed part of the work to a helper${i.description ? `: ${i.description}` : ""}`, doing: "working with a helper", cat: "other" };
     case "ExitPlanMode": return { done: "Asked to start work on its plan", doing: "starting work on its plan", cat: "plan" };
+    case "ToolSearch": return { done: "Looked for a tool to use", doing: "looking for a tool to use", cat: "other" };
     default: return { done: `Used ${name ?? "a tool"}`, doing: `using ${name ?? "a tool"}`, cat: "other" };
   }
 }
@@ -147,7 +151,7 @@ export function stepText(s: Step) {
   return m && VERB[m[1]] ? `Asks to ${VERB[m[1]]}${m[2]}` : `Asks to go on: ${s.doing}`;
 }
 const VERB: Record<string, string> = { writ: "write", edit: "edit", runn: "run", read: "read", search: "search", list: "list", look: "look", us: "use", fetch: "fetch",
-  check: "check", stopp: "stop", plann: "plan", count: "count", send: "send", work: "work", start: "start", updat: "update" };
+  check: "check", stopp: "stop", plann: "plan", count: "count", send: "send", work: "work", start: "start", updat: "update", mak: "make", sav: "save" };
 
 // The line over a group of steps: what they did, counted.
 export function sumSteps(steps: Step[]) {
@@ -264,7 +268,7 @@ class Building {
   addStep(e: Ev, s: { id?: string; name?: string; kind?: string | null; input?: any; think?: boolean }): Step {
     const group = this.stepGroup(e);
     const w = s.think ? { done: "Thought it over", doing: "thinking", cat: "think" } : stepWords(s.name, s.input, s.kind);
-    const step: Step = { key: `s${e.id}-${group.steps.length}`, id: s.id, tool: s.kind ?? s.name, think: !!s.think, ...w,
+    const step: Step = { key: `s${e.id}-${group.steps.length}`, id: s.id, tool: s.kind ?? s.name, think: !!s.think, own: !!ownToolWords(s.name, s.input), ...w,
       detail: s.think ? "" : stepDetail(s.name, s.input, s.kind), out: "", open: false, state: "", tag: "", title: "", answered: false };
     group.steps.push(step);
     if (s.id) this.stepOfCall.set(s.id, step);
@@ -308,7 +312,8 @@ class Building {
 }
 
 function setOut(s: Step, text: unknown, open = false) {
-  s.out = local(String(text ?? "")).split("\n").slice(0, 40).join("\n");
+  const said = String(text ?? "");
+  s.out = local(s.own ? withoutMarks(said) : said).split("\n").slice(0, 40).join("\n");
   if (open) s.open = true;
 }
 function setState(s: Step, state: StepState, tag = "", title = "") { s.state = state; s.tag = tag; if (title) s.title = title; }
