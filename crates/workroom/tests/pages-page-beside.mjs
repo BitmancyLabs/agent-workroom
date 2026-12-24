@@ -69,21 +69,21 @@ try {
   ok(await b.evaluate("document.querySelector('#beside').contains(document.activeElement)"), "the page beside has the keyboard");
   await w.shot("beside-board.png");
   // Finish: the details have no room now, so the task's head has it.
-  ok(await b.evaluate("!!document.querySelector('#main .details') && !document.querySelector('#main .details').checkVisibility()") && await shown("#main #t-finish"), "with the details out of the way, Finish is in the task's head");
+  ok(await b.evaluate("!!document.querySelector('#main .details') && !document.querySelector('#main .details').checkVisibility()") && await shown("#main #t-next"), "with the details out of the way, Finish is in the task's head");
   // Titles of many lengths, so that the head's first line is full after any of its parts.
   const apart = await b.evaluate(`(() => {
     const title = document.querySelector("#main #t-title").firstChild, was = title.nodeValue, out = [];
     const box = (css) => document.querySelector("#main " + css).getBoundingClientRect();
     for (let n = 4; n <= 90; n++) {
       title.nodeValue = "Plan the fair with the neighbours ".repeat(3).slice(0, n);
-      const f = box("#t-finish"), p = box("#t-panel"), h = box(".task-head");
+      const f = box("#t-next"), p = box("#t-panel"), h = box(".task-head");
       if (Math.abs(f.top + f.bottom - p.top - p.bottom) > 4 || Math.abs(h.right - p.right) > 2 || p.left < f.right || p.left - f.right > 16) out.push(n);
     }
     title.nodeValue = was;
     return out;
   })()`);
   ok(apart.length === 0, "however long the title is, Finish and the details' button stand together at the right end of the head", `not with ${apart.length} lengths: ${apart.join(" ")}`);
-  await b.tap("#main #t-finish"); await b.wait("[data-slot=alert-dialog-content]", 5000);
+  await b.tap("#main #t-next"); await b.wait("[data-slot=alert-dialog-content]", 5000);
   await b.key("Escape"); await b.gone("[data-slot=alert-dialog-content]", 5000);
   ok(await shown("#beside"), "Escape in the question Finish asks closes the question, not the page beside");
 
