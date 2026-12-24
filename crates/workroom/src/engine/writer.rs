@@ -409,6 +409,15 @@ impl Engine {
         {
             return Ok(false);
         }
+        // Its account rests, so the turn will go on with the next one of `agent.fallback`. Where the item was moved to
+        // that one before and the work was written there, it goes back there now, in that conversation; else the turn's
+        // start moves it, in a new one.
+        if let Some(moved) = self.fallback_to(task_id) {
+            if text(&self.flow_kept(task_id, WROTE), "account") != moved.to {
+                return Ok(false);
+            }
+            self.fall_back(task_id, &moved.to)?;
+        }
         self.writer_goes_on(task_id, sid)
     }
 

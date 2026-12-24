@@ -1,10 +1,57 @@
 """The flow check's `comes_back` part, in a Workroom of its own: `flow.py WORKROOM --only comes_back` runs it alone.
 What the parts share is in flowlib.py."""
 import json
-from flowlib import check, new_repo, record_of, rested, step_yaml, workflow_yaml, Workroom
+from flow_account_fallback import two_accounts
+from flowlib import check, idle, new_repo, record_of, rested, step_yaml, workflow_yaml, Workroom
 
 
-# seconds: 25
+def on_the_next_account(base, others):
+    """The writer's account reached its usage limit, and the item went on with the next one of `agent.fallback`: what was
+    written there is gone on with there, and the item is not said to move again. What was written on the account that
+    rests now is not, and the item is not said to go on in it."""
+    h, p = two_accounts(base, "cb-next", others)
+    root = base / "cb-next-settings"
+    (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\n---\nBuild.\n")
+    works = {"enter": ["start_agent"], "turn_end": ["use_outcome"]}
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("next", "todo",
+        step_yaml("todo", "To do", "backlog"),
+        step_yaml("build", "Building", "active", agent="builder", on=works, outcomes={"done": "review"}),
+        step_yaml("review", "In review", "active", agent="helper", access="read", on=works, outcomes={"done": "ready"}),
+        step_yaml("ready", "Ready", "waiting", agent="builder", on={"enter": ["wait_for_person"]}, outcomes={"changes": "build", "done": "finished"}),
+        step_yaml("finished", "Finished", "done"))})
+    h.ok("POST", "/api/settings", {"key": "agent.fallback", "value": "claude,b"})
+    h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+    there = lambda t, turns: h.wait(t, lambda v: rested(v) and v["task"]["step"] == "ready" and len(v["turns"]) == turns, secs=60)
+    new = lambda t: [d["new_conversation"] for d in record_of(h, t, "workflow.action") if d.get("action") == "start_agent" and d.get("result") == "started"]
+    sent = lambda t: record_of(h, t, "prompt.send")
+    moves = lambda t: len(record_of(h, t, "task.account_fallback"))
+
+    def written(title):
+        t = h.new_task(p, "say Written\noutcome done\nwritenow page.txt words", title=title, workflow="next")
+        h.move(t, "build"); there(t, 2)
+        return t
+
+    before = written("Written before")
+    limited = h.new_task(p, "limit 600 default sign-in", title="At its limit", start=True)
+    h.wait(limited, lambda v: len(v["turns"]) == 2 and idle(v), secs=60)
+    after = written("Written after")
+    for t in (before, after):
+        h.ok("POST", f"/api/tasks/{t}/outcome", {"word": "changes", "message": "The end is weak."}); there(t, 4)
+    check(new(before) == [True] * 4 and not sent(before)[2]["resumes"] and "You wrote" not in sent(before)[2]["text"],
+          "work written on an account that rests now is gone on with on the next one, in a new conversation, and is said to be", json.dumps([new(before), sent(before)[2]])[:900])
+    check(new(after) == [True, True, False, True] and sent(after)[2]["resumes"] and "You wrote this item's work" in sent(after)[2]["text"]
+          and h.task(after)["task"]["kind"] == "b" and moves(after) == 3,
+          "work written on the next account is gone on with there, in the conversation it was written in", json.dumps([new(after), sent(after)[2], moves(after)])[:900])
+
+    h.prompt(after, "say Shorter")
+    v = h.wait(after, lambda v: idle(v) and len(v["turns"]) == 5)
+    took = record_of(h, after, "task.agent")[-1]
+    check(sent(after)[4]["resumes"] == sent(after)[2]["resumes"] and took["runs"] == "b" and took["new_conversation"] is False and moves(after) == 3
+          and "this is a new one" not in json.dumps([e["data"] for e in v["events"]][-12:]),
+          "a person's message goes on there too, and nobody is told of a new conversation", json.dumps([sent(after)[4], took, moves(after)])[:900])
+
+
+# seconds: 35
 def comes_back(base, others):
     """An item that comes back to the agent that wrote its work, after another agent read it: that agent goes on in the
     conversation it wrote it in, and is told that the work may have changed. After an hour, and in a step that wants a
@@ -66,3 +113,5 @@ def comes_back(base, others):
 
     t, told, new = twice("Starts anew", "anew")
     check(new == [True] * 4 and "You wrote" not in told[2][1], "a step that wants a new conversation gets one each time", json.dumps([new, told])[:900])
+
+    on_the_next_account(base, others)

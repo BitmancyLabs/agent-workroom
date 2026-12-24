@@ -366,9 +366,10 @@ impl AgentSwitch {
         self.recorded["told"] = json!(clip(&self.told, 6000));
     }
 
-    /// The agent has the conversation again in which it wrote the item's work.
-    pub(super) fn goes_on(&mut self) {
+    /// The agent has the conversation again in which it wrote the item's work, with the account `runs`.
+    pub(super) fn goes_on(&mut self, runs: &str) {
         self.goes_on = true;
+        self.recorded["runs"] = json!(runs);
         self.recorded["new_conversation"] = json!(false);
         // Where it takes the turn because it wrote the work, the line says so already.
         let there = if self.recorded["of"] == "writer" {

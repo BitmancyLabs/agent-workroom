@@ -330,7 +330,7 @@ impl Engine {
         // The item's account rests after its usage limit: where the person listed accounts to go on with
         // (`agent.fallback`), the item moves to the next one free, in a new conversation.
         // The move is made here, and given back with the rest when no turn starts; it is said once the turn is there.
-        let moved = self.fallback_to(task_id);
+        let mut moved = self.fallback_to(task_id);
         let mut other_kind = false;
         if let Some(super::rest::Moved { to, .. }) = &moved {
             put_on.changed = true;
@@ -344,7 +344,11 @@ impl Engine {
                 None => self.comes_back(task_id, asked.sid)?,
             };
             if goes_on {
-                sw.goes_on();
+                sw.goes_on(&self.agent_id(task_id));
+                // Its conversation is on the account the item was moved to: that was said when it moved, and nothing of
+                // it is new.
+                moved = None;
+                other_kind = false;
                 (session, task) = self.session_and_task(asked)?;
             }
         }

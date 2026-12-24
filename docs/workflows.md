@@ -540,7 +540,8 @@ It starts a new conversation, and is told the item from the beginning, where
 
 - its last turn ended more than an hour ago: by then a model service has let go of what it kept of the conversation, and
   all of it would be read and paid for again;
-- it runs with another account or another program now, or that conversation is gone;
+- it runs with another account or another program now, or that conversation is gone. Where its account rests and the work
+  was written on the next one of `agent.fallback`, it goes on there, in that conversation;
 - the step only reads (`access: read`): a reader looks at the work afresh each time another agent worked in between;
 - the step says `conversation: new`. Then every start of its agent is a new conversation, also when the same agent worked
   in the step before. For a step that should judge or write without what came earlier.
