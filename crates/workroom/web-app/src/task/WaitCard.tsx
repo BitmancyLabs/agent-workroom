@@ -61,11 +61,15 @@ export function CardButton({ main, quiet, className, ...props }: ComponentProps<
 }
 
 // Five lines of 20 px show; text up to a line and a half longer than that is shown whole rather than folded for so little.
-const SHOWN = 100, SLACK = 30;
+const LINE = 20, SHOWN = 5, SLACK = 30;
+// Text a person reads to decide (a file to be written, an edit) shows up to twelve lines, fewer in a low window, so that
+// the card's buttons stay in sight under it.
+const tallLines = () => Math.max(SHOWN, Math.min(12, Math.floor((window.innerHeight * 0.28) / LINE)));
 
 /** A card's text: its first lines, fading out, with Show all when there is more. Nothing in it scrolls, and nothing is
  *  ever cut without Show all there to say so. */
-export function Fold({ children, className }: { children: ReactNode; className?: string }) {
+export function Fold({ children, className, tall = false }: { children: ReactNode; className?: string; tall?: boolean }) {
+  const shown = (tall ? tallLines() : SHOWN) * LINE;
   const box = useRef<HTMLDivElement>(null), words = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
@@ -73,18 +77,18 @@ export function Fold({ children, className }: { children: ReactNode; className?:
   useLayoutEffect(() => {
     const el = words.current;
     if (!el) return;
-    const see = () => { if (el.offsetWidth) setLong(el.offsetHeight > SHOWN + SLACK); };
+    const see = () => { if (el.offsetWidth) setLong(el.offsetHeight > shown + SLACK); };
     see();
     const o = new ResizeObserver(see);
     o.observe(el);
     return () => o.disconnect();
-  }, []);
+  }, [shown]);
   // A link further down, reached with the keyboard, opens the text: the focus is never on something out of sight.
   const reach = (e: FocusEvent) => { if (box.current && e.target.getBoundingClientRect().bottom > box.current.getBoundingClientRect().bottom) setOpen(true); };
   const folded = long && !open;
   return (
     <div className={cn("flex min-w-0 flex-col items-start gap-1", className)}>
-      <div ref={box} data-folded={folded || undefined} onFocus={reach} className={cn("w-full min-w-0", folded && "max-h-25 overflow-y-clip mask-b-from-40%")}>
+      <div ref={box} data-folded={folded || undefined} onFocus={reach} style={folded ? { maxHeight: shown } : undefined} className={cn("w-full min-w-0", folded && (tall ? "overflow-y-clip mask-b-from-70%" : "overflow-y-clip mask-b-from-40%"))}>
         <div ref={words} className="flow-root w-full min-w-0">{children}</div>
       </div>
       {long ? <Button type="button" variant="link" size="sm" className="need-more relative h-7 px-0 after:absolute after:-inset-x-2 after:-inset-y-1.5" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show all"}</Button> : null}
@@ -93,10 +97,10 @@ export function Fold({ children, className }: { children: ReactNode; className?:
 }
 
 /** What an agent asks to run, or the file it asks for: exactly as it is, in a well, folded when long. */
-export function Exactly({ text }: { text: string }) {
+export function Exactly({ text, tall }: { text: string; tall?: boolean }) {
   return (
     <div className="min-w-0 rounded-lg border border-solid border-border bg-muted/50 px-3 py-2">
-      <Fold><pre data-slot="exactly" className="m-0 whitespace-pre-wrap font-mono text-xs leading-5 wrap-anywhere">{text}</pre></Fold>
+      <Fold tall={tall}><pre data-slot="exactly" className="m-0 whitespace-pre-wrap font-mono text-xs leading-5 wrap-anywhere">{text}</pre></Fold>
     </div>
   );
 }

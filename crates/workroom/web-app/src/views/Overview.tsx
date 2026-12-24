@@ -20,7 +20,7 @@ import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
-import { AskNew, askTitle, AskWrites, commandOf, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
+import { askExactly, AskNew, askTitle, askWhere, AskWhy, AskWrites, COMMAND_TOOLS, placeOf, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
 import { sentWords, ServiceAsk } from "../task/ServiceAsk";
 import { CardButton, CardGrid, Exactly, Fold, MD_IN_CARD, WaitCard, widest } from "../task/WaitCard";
 import { Markdown } from "../lib/Markdown";
@@ -60,7 +60,7 @@ function needsOf(st: any): Task[] {
 }
 
 // What each waiting task asks, read once per set of open requests: the Overview shows the command or the question
-// itself, so it can be answered without opening the task. The set is known by the requests' ids, not by how many there
+// itself and where it runs, so it can be answered without opening the task. The set is known by the requests' ids, not by how many there
 // are: an agent that asks again right after an answer still has one request open, but a new one, and a card that kept
 // the old one would offer an Allow that answers nothing.
 function useAsks(st: any, needs: Task[]) {
@@ -70,8 +70,8 @@ function useAsks(st: any, needs: Task[]) {
   const qs = useQueries({
     queries: asking.map((t) => ({ queryKey: ["asks", t.id, (ids[t.id] ?? []).join(",") || `n${t.pending}`], queryFn: () => api("GET", `/api/tasks/${t.id}`) })),
   });
-  const out: Record<number, any[] | undefined> = {};
-  asking.forEach((t, i) => (out[t.id] = qs[i].data?.permissions));
+  const out: Record<number, any> = {};
+  asking.forEach((t, i) => (out[t.id] = qs[i].data));
   return out;
 }
 
@@ -96,14 +96,8 @@ function askWhat(p: any): [Icon, string, ReactNode] {
     return [ListChecks, "Wants to start on its plan", plan ? <Fold><div className="what plan-what"><Markdown answered className={MD_IN_CARD} text={plan} /></div></Fold> : <What>No plan text was sent with this request.</What>];
   }
   const kind = p.tool === "Read" ? "Asks to read a file" : capital(askTitle(p)[0].replace(/^wants/, "asks"));
-  const command = COMMAND_TOOLS.includes(p.tool) ? commandOf(p) : "";
-  if (command) return [Terminal, kind, <Exactly text={`$ ${local(command)}`} />];
-  if (i.file_path) return [p.tool === "Read" ? FileText : FilePen, kind, <Exactly text={local(i.file_path)} />];
-  const web = webAsk(p);
-  if (web) return [Globe, kind, <><Exactly text={web.text} />{web.note ? <What>{web.note}</What> : null}</>];
-  const sent = sentWords(p);
-  if (sent) return [Globe, kind, <><Exactly text={sent} /><ServiceAsk s={p.service} /></>];
-  return [Wrench, kind, <Exactly text={local(JSON.stringify(i, null, 2))} />];
+  const icon = COMMAND_TOOLS.includes(p.tool) ? Terminal : i.file_path ? (p.tool === "Read" ? FileText : FilePen) : webAsk(p) || sentWords(p) ? Globe : Wrench;
+  return [icon, kind, <><Exactly text={askExactly(p)} /><ServiceAsk s={p.service} /></>];
 }
 // A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
 async function retryTurn(id: number) {
@@ -116,7 +110,8 @@ async function retryTurn(id: number) {
 }
 
 // One card for one task that waits on the person, with the buttons that answer it.
-function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
+// `v` is the view of a task that asks, once it is read.
+function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
   const stage = stageOf(t);
   const here = useHere();
   const openTask = useOpenTask();
@@ -124,9 +119,9 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
   const at = { "data-task": t.id, project: here?.nameOf(t.project_id) ?? projectNameOf(st, t.project_id), ts: t.state_ts, title: t.title };
   const open = (label: string, main = false, tab?: "changes") => <CardButton main={main} className="need-open" onClick={() => openTask(t.id, tab)}>{label}</CardButton>;
   if (stage === "asks") {
-    const p = perms?.[0];
+    const p = v?.permissions?.[0];
     if (!p) return <WaitCard {...at} tone="amber" icon={Hand} kind="Asks you" actions={open("Answer", true)} />;
-    return <AskCard key={p.id} t={t} p={p} at={at} open={open} />;
+    return <AskCard key={p.id} t={t} p={p} v={v} at={at} open={open} />;
   }
   if (stage === "held") {
     return (
@@ -186,11 +181,13 @@ function FinishCard({ t, st, at, open }: { t: Task; st: any; at: At; open: Open 
     </WaitCard>
   );
 }
-function AskCard({ t, p, at, open }: { t: Task; p: any; at: At; open: Open }) {
+function AskCard({ t, p, v, at, open }: { t: Task; p: any; v: any; at: At; open: Open }) {
   const [busy, ans] = useAnswer(p.id);
   const [icon, kind, what] = askWhat(p);
   // Offered here only when it lets the whole line through from now on; the task's page has the rest.
   const always: string[] = p.still_asks?.length ? [] : p.prefixes ?? [];
+  // Whether Finish was pressed is the live state's to say: this view was read when the request came.
+  const where = askWhere(p, placeOf({ ...v, task: { ...v.task, finish_line: t.finish_line } }));
   const card = { ...at, "data-perm": p.id, tone: "amber" as const, icon, kind };
   const more = t.pending > 1 ? <div className="text-xs text-muted-foreground">{`and ${t.pending - 1} more`}</div> : null;
   if (p.tool === "AskUserQuestion") return <WaitCard {...card} actions={open("Answer", true)}>{what}{more}</WaitCard>;
@@ -203,7 +200,7 @@ function AskCard({ t, p, at, open }: { t: Task; p: any; at: At; open: Open }) {
         : <CardButton className="need-always" disabled={busy} title={always.length ? `Allow commands that start with ${always.map((w) => `"${w}"`).join(" or ")} for the rest of this task` : `Allow ${p.tool} for the rest of this task`}
           onClick={() => ans({ decision: "allow_always", ...(always.length > 1 ? { prefixes: always } : always.length ? { prefix: always[0] } : {}) })}>{always.length > 1 ? "Always allow these" : always.length ? `Always "${always[0]}" here` : "Always in this task"}</CardButton>}
       {open("Deny…")}
-    </>}><AskNew p={p} />{what}<AskWrites p={p} busy={busy} ans={ans} />
+    </>}><AskNew p={p} /><AskWhy p={p} />{where ? <What>{where}</What> : null}{what}<AskWrites p={p} busy={busy} ans={ans} />
       {always.length > 1 ? <div className="need-words text-xs text-muted-foreground wrap-anywhere">{`“Always allow these” lets every command go ahead in this task that starts with ${always.map((w) => `“${w}”`).join(" or ")}.`}</div> : null}{more}</WaitCard>
   );
 }
@@ -393,7 +390,7 @@ export function Overview({ el }: { el: HTMLElement }) {
         <div id="needs-section">
           {confirmDialog}
           <h4 className="sec warn">Needs you · <span id="needs-n">{String(waiting)}</span></h4>
-          <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><HeldMessages st={own} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</CardGrid>
+          <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><HeldMessages st={own} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</CardGrid>
         </div>
         <GoalRows st={st} here={here} />
         <Waiting st={st} here={here} />
@@ -462,7 +459,7 @@ export function NeedsView() {
   const running: Task[] = (own?.tasks ?? []).filter(goesOn);
   const answers = needs.filter((t) => ["asks", "held"].includes(stageOf(t)));
   const turns = needs.filter((t) => !answers.includes(t));
-  const cards = (list: Task[]) => list.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />);
+  const cards = (list: Task[]) => list.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />);
   return (
     <Page wide title={<>Needs you <span id="needs-h-n" className="count warn wb-num ml-1 align-middle text-sm" hidden={!all}>{String(all)}</span></>}
       purpose="Answer an agent, pick up where one stopped, or start a task one suggested.">

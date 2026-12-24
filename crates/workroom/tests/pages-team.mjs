@@ -126,6 +126,11 @@ try {
   ok(await b.evaluate(`(() => { const a = document.querySelector('#room-asks [data-asks=planner] .perm-allow')?.getBoundingClientRect(), l = document.querySelector('#room-lines').getBoundingClientRect(); return !!a && a.top >= l.top && a.bottom <= l.bottom + 1; })()`),
     "the room scrolls the request into view");
   await w.shot?.("team-asks.png");
+  // The Overview's card for the same request says the same of where it runs.
+  await b.goto(`${w.url}#overview`); await b.wait(`.need[data-task="${planner}"] .need-allow`, 20000);
+  const onCard = await b.text(`.need[data-task="${planner}"]`);
+  ok(/in its own folder of this team chat, not in a project's folder/.test(onCard) && !/this chat's own/.test(onCard), "its card on the Overview says so too", onCard);
+  await b.goto(`${w.url}#team/${id}`); await b.wait("#room-asks [data-asks=planner] .perm-allow", 20000); await b.settle();
   await b.click("#room-asks [data-asks=planner] .perm-allow");
   const allowed = await waitFor(async () => { const v = await room(id); return settled(v) && v.lines.some((l) => l.who === "agent" && /ran: touch asked-and-allowed.txt/.test(l.text)) ? v : null; }, "the planner to answer after Allow");
   await b.until(`!document.querySelector('#room-asks') && /Nobody is answering/.test(document.querySelector('#room-status').innerText)`, "the request to go", 15000).catch(() => {});

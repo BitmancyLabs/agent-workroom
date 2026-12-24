@@ -13,7 +13,9 @@ What it does is written in the prompt, one command a line; other lines are ignor
   bash COMMAND             ask to use Bash, and run it if allowed
   helper COMMAND           run COMMAND without asking and outside the commands' sandbox, as the real program starts
                            helpers of its own (git) and the tool programs it is given
-  bashd WHAT|COMMAND      the same, with WHAT as the request's description (as the real program writes one)
+  bashd WHAT|COMMAND      the same, with WHAT as the request's description (as the real program writes one; each \\n a line break)
+  askuse TOOL JSON         ask to use the program's tool TOOL with the input JSON (`file_path` from the working folder), and
+                           do nothing with the answer
   bashbg COMMAND           ask to use Bash in the background, start it if allowed, and go on while it runs
   bashall A|B|C            ask to use Bash for A, B and C at once, as the real program does for tool calls made side by
                            side, then run each that is allowed as its answer comes; says which ran and which did not
@@ -646,6 +648,11 @@ while True:
         elif verb == "helper":
             r = subprocess.run(["/bin/sh", "-c", rest], capture_output=True, text=True)
             last = f"a helper said: {(r.stdout + r.stderr).strip()}"; say(last)
+        elif verb == "askuse":
+            name, _, given = rest.partition(" ")
+            given = {k: os.path.join(os.getcwd(), v) if k == "file_path" else v for k, v in json.loads(given).items()}
+            tid, ok, got = tool(name, given, ask=True)
+            result_of(tid, "done" if ok else got, not ok); last = f"asked to use {name}: {ok}"; say(last)
         elif verb == "bashbg":
             tid, ok, got = tool("Bash", {"command": rest, "run_in_background": True}, ask=True)
             if ok:
@@ -667,6 +674,7 @@ while True:
             say(last)
         elif verb in ("bash", "bashd"):
             what, _, command = rest.partition("|") if verb == "bashd" else ("", "", rest)
+            what = what.replace("\\n", "\n")
             tid, ok, got = tool("Bash", {"command": command, **({"description": what} if what else {})}, ask=True)
             if ok:
                 r = run_command(["/bin/sh", "-c", got["command"]], capture_output=True, text=True)

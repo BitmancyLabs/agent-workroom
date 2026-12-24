@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "14:00",
+  "kind": "improved",
+  "title": "Requests from agents are easier to judge",
+  "body": "When an agent asks to run a command or change a file, the card says first what it is for, if the agent gave a reason, and what it can touch, then exactly what would run or be written. Long text is folded, with Show all, so Allow and Deny stay in sight. The Overview's cards say the same.",
+  "open": "",
+  "moved": []
+}

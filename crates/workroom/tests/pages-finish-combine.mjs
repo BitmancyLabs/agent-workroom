@@ -23,7 +23,7 @@ const finish = async (id) => post(`/api/tasks/${id}/merge`, { head: (await get(`
 
 try {
   const letter = await make("Write the letter", "writenow a.txt letter");
-  const reply = await make("Write the reply", "onclash a.txt letter and reply\noncombine sleep 3\nwritenow a.txt reply");
+  const reply = await make("Write the reply", "onclash a.txt letter and reply\noncombine bash touch asked.txt\nwritenow a.txt reply");
 
   // The letter's check runs while both are finished, so they stand in line.
   await post(`/api/projects/${pid}/check-command`, { command: "sleep 3", fix_rounds: 0 });
@@ -39,7 +39,12 @@ try {
   await lineSays("its agent combines it with newer work in main");
   ok(/You see the result before it goes in/.test(await b.text(LINE)) && await b.evaluate("document.querySelector('#act-merge').hidden") && await b.evaluate(`!!document.querySelector('${LINE} [data-line=out]')`),
     "while its agent combines it, the task says so and what comes after, and offers no Finish", await b.text(LINE));
+  await b.wait("#asks .perm-allow", 20000);
+  const asked = await b.text("#asks .note");
+  ok(/You pressed Finish already: the task's page says what comes next/.test(asked) && !/when you finish/.test(asked),
+    "what it asks to run then does not promise a Finish still to come", asked);
   await w.shot("finish-combine-at-it.png");
+  await b.click("#asks .perm-allow");
   await lineSays("Combined with newer work in main: look at it, then finish it");
   await b.until("!document.querySelector('#act-merge').hidden", "Finish to be offered");
   ok(/combined: look at it/.test(await b.text("#t-state")) && /look at it, then finish it/.test(await b.text("#d-standing")) && (await b.text(`${LINE} [data-line=finish]`)) === "Finish it",

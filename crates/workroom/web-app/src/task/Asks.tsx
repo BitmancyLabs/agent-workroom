@@ -5,10 +5,11 @@ import { writtenBy } from "../lib/commandWrites";
 import { Markdown } from "../lib/Markdown";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
-import { agentName, capital, local, ordinal } from "../lib/words";
+import { agentName, capital, finishWaits, local, ordinal } from "../lib/words";
 import { toast } from "../lib/toast";
 import { ago, useNow } from "../lib/time";
-import { sentWords, ServiceAsk } from "./ServiceAsk";
+import { saidPlain, sentWords, ServiceAsk } from "./ServiceAsk";
+import { Exactly, Fold } from "./WaitCard";
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const COMMAND_TOOLS = ["Bash", "acp:execute"];
@@ -63,8 +64,8 @@ const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).jo
 // quick chat's scratch folder, or a team chat agent's (its chat is a quick chat), not a copy of a project. `network`
 // null: the settings no longer offer what it runs as, and its sandbox is not made again, so nothing is said about it.
 // `open`: it works with no sandbox, by the person's choice, and nothing holds it to its folder or to those places.
-export type Place = { chat: boolean; room?: boolean; open?: boolean; network: string[] | null; commands: string[] | null };
-export const placeOf = (v: any, room = false): Place => ({ chat: !!v?.chat, room, open: !!v?.no_sandbox, network: Array.isArray(v?.network) ? v.network : null,
+export type Place = { chat: boolean; room?: boolean; open?: boolean; finished?: boolean; network: string[] | null; commands: string[] | null };
+export const placeOf = (v: any, room = false): Place => ({ chat: !!v?.chat, room: room || !!v?.task?.room, open: !!v?.no_sandbox, finished: !!v?.task && finishWaits(v.task), network: Array.isArray(v?.network) ? v.network : null,
   commands: Array.isArray(v?.commands_network) ? v.commands_network : Array.isArray(v?.network) ? v.network : null });
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 // What a command reaches; when that is less than the agent itself reaches, the agent's own places are named too, so
@@ -78,10 +79,54 @@ function reachWords(place: Place) {
 }
 const workIn = (place: Place) => (place.room ? "in its own folder of this team chat, not in a project's folder"
   : place.chat ? "in this chat's own scratch folder, not in a project" : "on this task's own copy of the project");
-const changesWhere = (place: Place) => (place.open ? "The sandbox is off: the file named above is changed as if you did it yourself, wherever it is."
+// When the person's own project changes. One who pressed Finish already (the agent combines the work with what came in
+// before it) may have a Finish still to press or not, by the project's settings and by how that goes: no promise here.
+const changesWhen = (place: Place) => (place.finished ? "You pressed Finish already: the task's page says what comes next."
+  : "Your project changes when you finish the task.");
+const changesWhere = (place: Place) => (place.open ? "The sandbox is off: a file is changed as if you did it yourself, wherever it is."
   : place.room ? "Only the agent's own folder of this team chat changes: your projects' files stay as they are."
   : place.chat ? "Only this chat's own scratch folder changes: a chat has no project of yours to change."
-  : "Only this task's own copy of the project changes. Your project changes when you finish the task.");
+  : `Only this task's own copy of the project changes. ${changesWhen(place)}`);
+// Where what is asked for happens and what it can reach, as Workroom made it: said by Workroom, never by the agent. A
+// place that is not known yet (the task is still being read) says nothing rather than guess.
+export function askWhere(p: any, place: Place): string {
+  if (!COMMAND_TOOLS.includes(p.tool)) return CHANGE_TOOLS.includes(p.tool) ? changesWhere(place) : webAsk(p)?.note ?? "";
+  if (place.open) return `The sandbox is off: it runs as you, ${workIn(place)}, and can reach whatever you can.`;
+  return `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.${place.chat || place.room ? "" : ` ${changesWhen(place)}`}`;
+}
+// What a command is for, in the agent's own words where it gave some. The card says whose words they are, and they stay
+// one run of text after that: with their line breaks they could pass for the line under them, which is Workroom's own.
+export function AskWhy({ p }: { p: any }) {
+  const said = COMMAND_TOOLS.includes(p.tool) ? String(p.input?.description ?? "").replace(/\s+/g, " ").trim() : "";
+  return said ? <Fold><div className="ask-why"><span className="ask-says">The agent says: </span>{capital(said)}</div></Fold> : null;
+}
+// What exactly would run, be written or be sent: a card folds it, with Show all. What the request holds beside what is
+// drawn in a way of its own stands under it by its name, so nothing it asks for is left out: `replace_all: true`, a
+// command that goes on in the background or runs in another folder. Left out are only a command's time limit, and those
+// two where they say no.
+const USUAL = ["replace_all", "run_in_background"];
+const besides = (i: any, shown: string[]) => Object.entries(i).filter(([k, v]) => !shown.includes(k) && !(v === false && USUAL.includes(k)))
+  .map(([k, v]) => `${k}: ${saidPlain(v)}`);
+const isEdit = (e: any) => typeof e?.old_string === "string" && ["string", "undefined"].includes(typeof e.new_string);
+const editLines = (e: any) => [...diffLines("-", e.old_string), ...diffLines("+", e.new_string ?? "")];
+export function askExactly(p: any): string {
+  const i = p.input ?? {};
+  if (COMMAND_TOOLS.includes(p.tool) && i.command) {
+    return [`$ ${local(commandOf(p))}`, ...besides(i, ["command", "description", "timeout"])].join("\n");
+  }
+  const told = webAsk(p)?.text ?? sentWords(p);
+  if (told || typeof i.file_path !== "string") return told || JSON.stringify(i, null, 2);
+  const lines = [local(i.file_path)], shown = ["file_path"];
+  if (typeof i.content === "string") { lines.push("", i.content); shown.push("content"); }
+  // Every line of the old text and of the new one is marked, as a diff marks them, not only each one's first.
+  if (isEdit(i)) { lines.push("", ...editLines(i)); shown.push("old_string", "new_string"); }
+  if (Array.isArray(i.edits) && i.edits.every(isEdit)) {
+    for (const e of i.edits) lines.push("", ...editLines(e), ...besides(e, ["old_string", "new_string"]));
+    shown.push("edits");
+  }
+  const rest = besides(i, shown);
+  return [...lines, ...(rest.length ? ["", ...rest] : [])].join("\n");
+}
 // The turn a request came from only reads the work (`access: read` on its step when it started).
 export const askedReading = (v: any, p: any) => !!(v?.turns ?? []).find((t: any) => t.id === p.turn_id)?.read_only;
 
@@ -104,8 +149,8 @@ export function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body:
     <button className="link ask-use-edit" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: USE_EDIT })}>Ask it to use its edit tool</button></div>;
 }
 
-// One request, one card: what the agent wants and why (its own words, when it gave some), what exactly would run or
-// change, and three answers. "Always allow…" opens the standing answers; "Say no, and why" opens a note for the agent.
+// One request, one card: what the agent wants and why (its own words, when it gave some), what that can touch, what
+// exactly would run or change (its first lines, and Show all), and three answers. "Always allow…" opens the standing answers; "Say no, and why" opens a note for the agent.
 export function PermissionCard({ p, projectName, speaker, place }: { p: any; projectName: string; speaker?: string | null; place: Place }) {
   const [open, setOpen] = useState<"" | "always" | "deny">("");
   const [note, setNote] = useState("");
@@ -114,31 +159,17 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
   useNow(1000);
   const noteRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (open === "deny") noteRef.current?.focus(); }, [open]);
-  const i = p.input ?? {};
-  const command = COMMAND_TOOLS.includes(p.tool);
-  const web = webAsk(p);
-  const lines: string[] = [];
-  if (command && i.command) lines.push(`$ ${local(Array.isArray(i.command) ? i.command.join(" ") : i.command)}`);
-  else if (i.file_path) {
-    lines.push(local(i.file_path));
-    if (typeof i.content === "string") lines.push("", i.content);
-    // Every line of the old text and of the new one is marked, as a diff marks them, not only each one's first.
-    if (typeof i.old_string === "string") lines.push("", ...diffLines("-", i.old_string), ...diffLines("+", String(i.new_string ?? "")));
-  } else lines.push(web ? web.text : sentWords(p) ?? JSON.stringify(i, null, 2));
   const [title] = askTitle(p);
-  const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";
-  const where = command && place.open ? `The sandbox is off: it runs as you, ${workIn(place)}, and can reach whatever you can.`
-    : command ? `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.`
-    : CHANGE_TOOLS.includes(p.tool) ? changesWhere(place) : web?.note ?? "";
+  const where = askWhere(p, place);
   return (
     <div className="ask-card perm" data-perm={p.id}>
       <div className="head"><h4>{`${agentName("author", speaker)} ${title}`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
       <AskNew p={p} />
-      {why ? <div className="ask-why">{why}</div> : null}
-      <pre>{lines.join("\n")}</pre>
+      <AskWhy p={p} />
+      {where ? <div className="note">{where}</div> : null}
+      <Exactly text={askExactly(p)} tall={!COMMAND_TOOLS.includes(p.tool)} />
       <ServiceAsk s={p.service} />
       <AskWrites p={p} busy={busy} ans={ans} />
-      {where ? <div className="note">{where}</div> : null}
       <div className="row ask-buttons">
         <button className="primary perm-allow" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Allow</button>
         <button className="perm-more" type="button" disabled={busy} aria-expanded={open === "always"} onClick={() => setOpen(open === "always" ? "" : "always")}>Always allow…</button>
