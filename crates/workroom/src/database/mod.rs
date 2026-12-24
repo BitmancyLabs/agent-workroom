@@ -145,4 +145,6 @@ pub fn logged(conn: &Connection, id: i64) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod said_index_tests;
+#[cfg(test)]
 mod tests;

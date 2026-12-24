@@ -161,7 +161,7 @@ fn locked_by_another(file: &Path) -> bool {
 /// highest number ever given is then kept apart from the rows. The rows are stored the same either way, so only the
 /// table's own words change; SQLite's documentation gives this way for such a change ("Making Other Kinds Of Table Schema
 /// Changes"), and the file is read through after it.
-fn number_once(file: &Path) -> Result<(), String> {
+pub(super) fn number_once(file: &Path) -> Result<(), String> {
     let conn = Connection::open(file).map_err(err)?;
     let version: i64 = conn
         .query_row("PRAGMA schema_version", [], |r| r.get(0))
@@ -749,6 +749,14 @@ fn make_ready(
     now: i64,
     detail: &Value,
 ) -> Result<(), String> {
+    // The index of what was said is made anew from the events that are put back, by the next start's upkeep.
+    let copy = Connection::open(at).map_err(err)?;
+    crate::said_index::leave_out(&copy)?;
+    // Broken pages of it may be left in the file, which belong to nothing: only a file written anew is without them.
+    if !matches!(copies::quick_check(&copy, "(1)"), Ok(said) if said == "ok") {
+        copy.execute_batch("VACUUM").map_err(err)?;
+    }
+    drop(copy);
     // The record's tables, for a copy from before it had both.
     drop(store::Store::open(at)?);
     number_once(at)?;

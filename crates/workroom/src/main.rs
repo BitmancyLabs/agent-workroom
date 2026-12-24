@@ -45,6 +45,7 @@ mod recorder;
 mod rows;
 mod run_check_cli;
 mod runtimes;
+mod said_index;
 mod sandbox_tools;
 mod service;
 mod settings_checks;

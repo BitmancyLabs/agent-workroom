@@ -47,6 +47,11 @@ impl Engine {
                     Err(e) => {
                         eprintln!("workroom: the backup could not be made: {e}");
                         *lock(&me.backup_next) = now + backup::AGAIN_SECS;
+                        // It may be the index of what was said alone, which is made anew from the rest: its upkeep
+                        // reads it through again, and the next try goes through.
+                        if e.contains("malformed") {
+                            me.said_index.looked.store(false, Ordering::Relaxed);
+                        }
                         me.happened("workroom", "workroom.backup", "workroom", json!({"error": e}));
                     }
                 }

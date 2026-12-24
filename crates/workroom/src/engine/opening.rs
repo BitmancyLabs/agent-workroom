@@ -71,6 +71,7 @@ impl Engine {
             db: Mutex::new(conn),
             reads,
             finding: find_said::Finding::default(),
+            said_index: crate::said_index::Care::default(),
             recorder: Arc::new(recorder),
             hub: Mutex::new(Vec::new()),
             live: Mutex::new(HashMap::new()),
