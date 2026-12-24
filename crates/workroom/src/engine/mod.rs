@@ -87,6 +87,7 @@ mod find_said;
 mod finish_combine;
 mod finish_command;
 mod finish_line;
+mod finish_online;
 mod gate;
 mod git_view;
 mod glance;

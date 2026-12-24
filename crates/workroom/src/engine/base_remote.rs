@@ -21,7 +21,8 @@
 //!   back: the base moves to the remote branch, by itself too, and they stay on a branch (`worktree::landed`).
 //! - Where both sides changed the same lines there is nothing to merge without a choice: the refusal names what was
 //!   finished here and the files (`api.clash`), and the person may take the remote's version, with the base's own
-//!   commits set aside on a branch (`set_aside` in the request, `worktree::set_aside`).
+//!   commits set aside on a branch (`set_aside` in the request, `worktree::set_aside`), or have a finished task's agent
+//!   combine the two (`combine`, `finish_online.rs`).
 //! - What a person reads says none of this in git's words; those are the note's `output`, folded under Details.
 
 use super::*;
@@ -58,7 +59,7 @@ fn behind_words(look: Look, new: Option<u64>) -> String {
 }
 
 /// The same in git's words, for Details: which branches, how far, and why the base did not move, where it was tried.
-fn behind_git_words(base: &str, upstream: &str, n: u64, why: Option<&str>) -> String {
+pub(super) fn behind_git_words(base: &str, upstream: &str, n: u64, why: Option<&str>) -> String {
     let head = format!(
         "{base} is {} behind {upstream}, fetched just now.",
         commits(n)
@@ -71,7 +72,7 @@ fn behind_git_words(base: &str, upstream: &str, n: u64, why: Option<&str>) -> St
 
 /// What to say of a base that is `behind` commits behind `up`: how many of them hold something new, where that can be
 /// told; None when nothing they bring is missing here. Where it cannot be looked at, all of them count.
-fn new_online(
+pub(super) fn new_online(
     repo: &Path,
     base: &str,
     up: &worktree::Upstream,
@@ -82,6 +83,20 @@ fn new_online(
         Ok(worktree::Online::Changes(n)) => Some(Some(n)),
         Ok(worktree::Online::Something) => Some(None),
         Err(_) => Some(Some(behind)),
+    }
+}
+
+/// Fetch the one branch online that a base follows, within the time a look may take.
+pub(super) fn fetch(repo: &Path, up: &worktree::Upstream) -> Result<(), String> {
+    worktree::fetch_upstream(repo, up, FETCH_TIMEOUT)
+}
+
+/// The first of these files by name, and how many more there are.
+pub(super) fn some_of(files: &[String]) -> String {
+    let named = files[..files.len().min(OWN_NAMED)].join(", ");
+    match files.len().saturating_sub(OWN_NAMED) {
+        0 => named,
+        more => format!("{named} and {more} more"),
     }
 }
 
@@ -101,6 +116,18 @@ fn work_name(subject: &str) -> String {
 }
 
 impl Engine {
+    /// Whether Workroom may look online for a newer version of this project at all. A plain folder has none: its
+    /// history is Workroom's own, kept out of sight.
+    pub(super) fn looks_online(project: &rows::Project) -> bool {
+        !project.is_chats()
+            && !project.is_kept()
+            && !project.folder().is_empty()
+            && !project.base_branch().is_empty()
+            && crate::settings::Settings::load()
+                .map(|s| s.base_check_remote())
+                .unwrap_or(true)
+    }
+
     /// Look at the remote the base of the task's project follows, on a thread of its own (see the top of this file).
     pub(super) fn look_at_base_remote(&self, task_id: i64, session_id: i64, look: Look) {
         let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
@@ -112,21 +139,11 @@ impl Engine {
         let Ok(project) = self.project(task.project_id) else {
             return;
         };
-        // A plain folder has no remote: its history is Workroom's own, kept out of sight.
-        if project.is_chats() || project.is_kept() {
+        if !Self::looks_online(&project) {
             return;
         }
         let dir = project.folder().to_string();
         let base = project.base_branch().to_string();
-        if dir.is_empty() || base.is_empty() {
-            return;
-        }
-        let on = crate::settings::Settings::load()
-            .map(|s| s.base_check_remote())
-            .unwrap_or(true);
-        if !on {
-            return;
-        }
         let project_id = task.project_id;
         std::thread::spawn(move || {
             me.base_remote_now(task_id, session_id, look, project_id, &dir, &base)
@@ -224,6 +241,15 @@ impl Engine {
                     "output": moved_git_words(base, &upstream, &moved)})
             }
             Err(why) => {
+                let at = finish_online::Follows {
+                    project: project_id,
+                    repo,
+                    base,
+                    up: &up,
+                };
+                if matches!(look, Look::Finish) && self.has_online(task_id, &at) {
+                    return Some(Value::Null);
+                }
                 let behind = worktree::behind_upstream(repo, base, &up).unwrap_or(0);
                 let Some(new) = new_online(repo, base, &up, behind) else {
                     return Some(Value::Null);
@@ -288,14 +314,18 @@ impl Engine {
 
     /// The base and its remote branch changed the same lines: what the person is told, and what the page needs to ask
     /// whether to take the remote's version (`api.clash`): the work finished here that it would be without, the
-    /// files, and the commit the base is at, which the answer names again.
+    /// files, and the commit the base is at, which the answer names again; and the finished task whose agent can combine
+    /// the two (`combine`), of all that could the one on whose page they asked (`task_id`).
     fn base_clash(
         &self,
-        repo: &Path,
-        base: &str,
-        up: &worktree::Upstream,
+        at: &finish_online::Follows,
         files: &[String],
+        task_id: i64,
     ) -> R<Refusal> {
+        let (repo, base, up) = (at.repo, at.base, at.up);
+        let combine = self
+            .combiner(at, files, &[task_id])
+            .map(|c| json!({"task": c.task, "title": c.title, "under_way": c.under_way}));
         let head = worktree::head_of(repo, base).map_err(|e| no(409, e))?;
         let own = worktree::commits_between(repo, &up.tracking, &head).map_err(|e| no(409, e))?;
         let work: Vec<String> = worktree::own_work(repo, base, up, OWN_NAMED)
@@ -312,7 +342,7 @@ impl Engine {
                 files.join(", ")
             ),
             api: Some(json!({"clash": {"head": head, "files": files, "work": work, "commits": own,
-                "kept": worktree::aside_branch(base, &head)}})),
+                "kept": worktree::aside_branch(base, &head), "combine": combine}})),
         })
     }
 
@@ -321,7 +351,9 @@ impl Engine {
     /// own the remote lacks, the remote branch is merged into it instead, keeping them (`worktree::bring_up_to_date`).
     /// With `task` (the task whose note it was), that task is then brought up to date from the base too, when its work
     /// is at rest; else its conversation says how. With `set_aside` (the commit the base is at, from the refusal's
-    /// `api.clash.head`), the base takes the remote branch as it is and its own commits stay on a branch beside it.
+    /// `api.clash.head`), the base takes the remote branch as it is and its own commits stay on a branch beside it. With
+    /// `combine` (the finished task that `api.clash.combine` named), that task's agent combines the two, and the base
+    /// stays as it is until the person finishes that.
     pub fn update_base(self: &Arc<Self>, project_id: i64, body: &Value) -> R<Value> {
         let project = self.project(project_id)?;
         if project.is_chats() {
@@ -366,7 +398,20 @@ impl Engine {
             None => match worktree::bring_up_to_date(repo, base, &up) {
                 Ok(moved) => moved,
                 Err(worktree::NotMerged::Clash(files)) => {
-                    return Err(self.base_clash(repo, base, &up, &files)?)
+                    let at = finish_online::Follows {
+                        project: project_id,
+                        repo,
+                        base,
+                        up: &up,
+                    };
+                    let Some(wanted) = body["combine"].as_i64() else {
+                        return Err(self.base_clash(&at, &files, task_id)?);
+                    };
+                    let said = self.combine_online(&at, &files, wanted)?;
+                    return Ok(
+                        json!({"ok": true, "said": said, "moved": false, "merged": false,
+                        "kept": Value::Null, "combines": wanted}),
+                    );
                 }
                 Err(worktree::NotMerged::Other(why)) => return Err(not_moved(why)),
             },

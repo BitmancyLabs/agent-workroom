@@ -4,9 +4,9 @@ import { chipLetters } from "../chat/attach";
 import { useEffect, useState } from "react";
 import { hm, spentWords } from "../lib/time";
 import { agentName } from "../lib/words";
-import { stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
+import { NOTE_MAX, stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
-import { act, api, type ApiError } from "../lib/api";
+import { act, api } from "../lib/api";
 import { openProjectSettings } from "../lib/openSettings";
 import { OWN_COMMAND } from "../lib/ownWords";
 import { toast } from "../lib/toast";
@@ -14,6 +14,7 @@ import { Said } from "@/components/app/said";
 import { useConfirm, type ConfirmAsk } from "@/components/workbench/confirm";
 import { plainWhy } from "../lib/plain";
 import { AskVersions, GetVersions } from "./versions";
+import { Behind } from "./Newest";
 
 function StepRow({ s }: { s: Step }) {
   const [open, setOpen] = useState(s.open);
@@ -79,59 +80,6 @@ function ItemView({ item }: { item: Item }) {
     case "asked": return <div className="say asked md-say" data-kind="ask" data-entry={entry}><span className="asked-label">Asks you</span><Markdown text={item.question} /></div>;
     case "event": return <div className="event" data-kind={item.kind}>{item.text}</div>;
   }
-}
-
-// The note that a newer version of the project is online, and its button: Workroom fetches again and brings the
-// project's copy up to date, then this task from it when its work is at rest. What it did, or why not, comes back in the
-// server's words. Where work finished here and the newest version changed the same things, the person is asked whether
-// to take the newest: the server then sets the finished work aside, and only from the version named in the question.
-type Clash = { head: string; files: string[]; work: string[]; commits: number; kept: string };
-
-function Behind({ b }: { b: Block & { t: "behind" } }) {
-  const [busy, setBusy] = useState(false);
-  const [dialog, confirm] = useConfirm();
-  const go = async () => {
-    setBusy(true);
-    let clash = undefined as Clash | undefined;
-    const update = (more = {}) => api<{ said: string }>("POST", `/api/projects/${b.project}/update-base`, { ...(b.task ? { task: b.task } : {}), ...more });
-    let r = await act(() => update().catch((e: ApiError) => {
-      clash = e.api?.clash as Clash | undefined;
-      if (clash) return null;
-      throw e;
-    }));
-    if (clash && await confirm(clashAsk(clash))) {
-      const { head } = clash;
-      r = await act(() => update({ set_aside: head }));
-    }
-    setBusy(false);
-    if (r?.said) toast(r.said);
-  };
-  return <div className="event warn behind" data-kind="note">
-    <Said text={b.text} more={b.more} max={NOTE_MAX} />
-    {b.done ? null : <button type="button" className="link base-update" disabled={busy} onClick={() => void go()}
-      title="Brings the newer changes into this project, and into this task (when the agent's turn ends, if one runs)">
-      {busy ? "Getting it…" : "Get the newest version"}</button>}
-    {dialog}
-  </div>;
-}
-
-// What is asked before the newest version takes the place of work finished here.
-function clashAsk(c: Clash): ConfirmAsk {
-  const more = c.commits - c.work.length;
-  const list = (items: string[]) => <span className="my-2 block">{items.map((x, i) => <span key={i} className="block break-words">• {x}</span>)}</span>;
-  return {
-    name: "newest-version",
-    title: "Use the newest version instead of the work finished here?",
-    body: <>
-      <span className="block">This was finished here and is not online:</span>
-      {list(more > 0 && c.work.length >= 6 ? [...c.work, `and ${more} more`] : c.work)}
-      <span className="block">The newest version changed the same {c.files.length === 1 ? "file" : "files"} in its own way, so Workroom cannot join the two:</span>
-      {list(c.files.length > 6 ? [...c.files.slice(0, 6), `and ${c.files.length - 6} more`] : c.files)}
-      <span className="block">If you use the newest version, the work finished here is set aside, not deleted. It is kept as {c.kept}, and an agent can bring back anything you miss.</span>
-    </>,
-    yes: "Use the newest version",
-    no: "Leave it as it is",
-  };
 }
 
 // The task's copy of the project is too big for the agent: what happened, what the person can do, and a button for each
@@ -226,10 +174,6 @@ function deleteAsk(x: Big): ConfirmAsk {
     danger: true,
   };
 }
-
-// The longest line of a note in the conversation: the server's notes are a few sentences of its own on purpose (where
-// a step is set, what runs where); what a program printed is longer, or on lines of its own, and goes under Details.
-const NOTE_MAX = 600;
 
 // How the project's check ended: the tests it named as failed, a button that sends it to the agent to fix (when
 // Workroom has not sent it already), where the check is set, and the end of what it printed, folded.

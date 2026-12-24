@@ -131,7 +131,7 @@ impl Place {
         id
     }
 
-    fn works(&self, id: i64, file: &str, text: &str) {
+    pub(in crate::engine) fn works(&self, id: i64, file: &str, text: &str) {
         let wt = self.dir.join(format!("home/worktrees/t{id}"));
         std::fs::write(wt.join(file), text).unwrap();
         worktree::commit_all(&wt, "work", "agent").unwrap();

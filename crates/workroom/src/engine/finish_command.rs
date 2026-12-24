@@ -7,7 +7,8 @@
 //! - **One at a time.** The next task goes in only when the command of the one before it ended well. The person can
 //!   turn that off for a command whose end nothing should wait for (`projects.after_finish_waits`).
 //! - **It did not end well**, or it is not known: the line stands still and says so once, with "Run it again" and "Go on
-//!   anyway". The person can go on anyway while it runs, too.
+//!   anyway". The person can go on anyway while it runs, too. The task it was for, taken up again and finished again,
+//!   goes in before the others: its new work is what may put that right.
 //! - **Once for all of them** (`projects.after_group`): a second command that runs when nobody waits in the line any
 //!   more, or when the first of them has waited long enough (`projects.after_group_wait`). It is told which tasks it is
 //!   for: those whose own command did not fail. One whose own still runs, or failed, is in a later one. While it runs,
@@ -86,6 +87,29 @@ impl Engine {
         }
         let first = runs.iter().position(|out| out.ended.is_none()).unwrap_or(0);
         Ok(runs.into_iter().nth(first))
+    }
+
+    /// The task whose own command did not end well, where the line stands still for that.
+    pub(super) fn finish_failed_for(&self, project_id: i64) -> Option<i64> {
+        let out = self.finish_command(project_id).ok()??;
+        (!out.group && out.ended.is_some())
+            .then(|| out.tasks.first().copied())
+            .flatten()
+    }
+
+    /// The same, where the person finished that task again and it waits in the line: its new work is what may put the
+    /// command right, so it waits for nothing of it, and goes in before anybody else.
+    pub(super) fn finish_comes_again(&self, project_id: i64) -> Option<i64> {
+        self.finish_failed_for(project_id).filter(|task| {
+            self.finish_row(*task)
+                .is_some_and(|r| r["state"] == "waits")
+        })
+    }
+
+    /// Whether the task need not wait for a command after Finish.
+    pub(super) fn finish_command_lets(&self, project_id: i64, task_id: i64) -> bool {
+        matches!(self.finish_command(project_id), Ok(None))
+            || self.finish_comes_again(project_id) == Some(task_id)
     }
 
     /// The run for all that was finished together that goes on now, whether the line waits for it or not.
@@ -277,7 +301,7 @@ impl Engine {
     pub(super) fn finish_command_says(&self, row: &Value) {
         let project_id = row["project_id"].as_i64().unwrap_or(0);
         if let Ok(Some(out)) = self.finish_command(project_id) {
-            if out.ended.is_some() {
+            if out.ended.is_some() && self.finish_comes_again(project_id).is_none() {
                 let words = self.finish_command_words(&out);
                 let why = words.trim_start_matches("The line stands still: ");
                 self.finish_stands_still(row, why);
@@ -445,6 +469,8 @@ impl Engine {
             || done.is_empty()
             || !in_state("going").is_empty()
             || self.finish_stands(project_id).is_some()
+            // Also where the task it failed for comes again: what is in the project is still as it failed.
+            || self.finish_failed_for(project_id).is_some()
         {
             return;
         }

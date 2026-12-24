@@ -328,7 +328,7 @@ impl Engine {
         if self.finish_check(&row) != Check::Fine
             || self.finish_any_ahead(&row)
             || self.finish_half_left(&project).is_some()
-            || !matches!(self.finish_command(project_id), Ok(None))
+            || !self.finish_command_lets(project_id, task_id)
         {
             drop(moving);
             self.finish_soon();
@@ -392,6 +392,7 @@ impl Engine {
             }
             None => String::new(),
         };
+        let again = self.finish_failed_for(project_id) == Some(task_id);
         self.db(|c| {
             // The last check that had ended when the person pressed Finish: what it said they knew.
             let last = db::one(
@@ -408,6 +409,13 @@ impl Engine {
                 params![task_id, finish_combine::COMBINED],
             )?
             .unwrap_or(Value::Null);
+            // The line stands still for its own command, which its new work may put right: it goes in before the others.
+            let first = if again {
+                db::one(c, "SELECT MIN(pos) - 1 AS pos FROM finish_line", [])?
+            } else {
+                None
+            };
+            let pos = first.as_ref().unwrap_or(&shown)["pos"].as_i64();
             let run = db::one(
                 c,
                 "SELECT run FROM finish_line WHERE project_id = ?1 AND state IN ('waits', 'going') LIMIT 1",
@@ -431,7 +439,7 @@ impl Engine {
                  VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9, ?10) \
                  ON CONFLICT (task_id) DO UPDATE SET seen = excluded.seen, choices = excluded.choices, \
                    checked = excluded.checked, kind = '', person_id = excluded.person_id",
-                params![task_id, project_id, now(), run, seen, choices, checked, shown["pos"].as_i64(), int(&shown, "rounds"), people::at_hand()],
+                params![task_id, project_id, now(), run, seen, choices, checked, pos, int(&shown, "rounds"), people::at_hand()],
             )
         })?;
         Ok(())
@@ -585,6 +593,7 @@ impl Engine {
         }
         self.project_held(project_id, 0)
             .or_else(|| match self.finish_command(project_id) {
+                Ok(Some(_)) if self.finish_comes_again(project_id).is_some() => None,
                 Ok(out) => out.map(|out| self.finish_command_words(&out)),
                 Err(e) => Some(format!(
                     "What the line waits for cannot be read: {}",
@@ -717,8 +726,12 @@ impl Engine {
 
     /// The first that can go in. Those whose work is not what the person read, or whose check failed, leave.
     fn finish_next(&self, project_id: i64) -> Option<Value> {
+        // With the line at a stand for a command that failed, only the task it was for, finished again.
+        let only = self.finish_comes_again(project_id);
         for row in self.finish_rows(project_id) {
-            if text(&row, "state") != "waits" {
+            if text(&row, "state") != "waits"
+                || only.is_some_and(|task| task != int(&row, "task_id"))
+            {
                 continue;
             }
             // Its work may be in, and its work copy gone: whether it is comes before all that is asked of one that waits.
@@ -1644,7 +1657,9 @@ impl Engine {
                 .iter()
                 .any(|r| text(r, "state") == "waits" && !text(r, "still").is_empty());
             let stands = self.finish_stands(project_id);
+            let again = self.finish_comes_again(project_id).is_some();
             let out = self.finish_command(project_id).ok().flatten();
+            let out = out.filter(|_| !again);
             let half = self
                 .finish_half(project_id)
                 .filter(|h| !text(h, "files").is_empty());

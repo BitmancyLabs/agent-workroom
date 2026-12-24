@@ -322,3 +322,50 @@ pub fn online_brings(repo: &Path, base: &str, up: &Upstream) -> Result<Online, S
         (_, new) => Online::Changes(new),
     })
 }
+
+/// The files that `base` and the remote-tracking ref of `up` both changed since they parted, each in its own way, so
+/// that git does not put the two together: at most what [`MOST_MERGED`] allows to look at. As near as can be told without
+/// merging: a file that one side renamed counts as well. Fetch first.
+pub fn clashes_online(repo: &Path, base: &str, up: &Upstream) -> Result<Vec<String>, String> {
+    let ours = head_of(repo, base)?;
+    let Some(fork) = parted_at(repo, &ours, &up.tracking) else {
+        return Ok(Vec::new());
+    };
+    let left = Cell::new(MOST_MERGED);
+    let mut here = between(repo, &fork, &ours)?;
+    let mut files = Vec::new();
+    for (path, (was, theirs)) in between(repo, &fork, &up.tracking)? {
+        let Some((_, ours)) = here.remove(&path).filter(|(_, ours)| *ours != theirs) else {
+            continue;
+        };
+        if merged(repo, &was, &ours, &theirs, &left)?.is_none_or(|m| m.clash) {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// The base's own commits that the remote-tracking ref of `up` lacks and that changed one of `files` (any, where none
+/// is named), newest first: each with the first line of its message.
+pub fn own_work_on(
+    repo: &Path,
+    base: &str,
+    up: &Upstream,
+    files: &[String],
+) -> Result<Vec<(String, String)>, String> {
+    let range = format!("{}..refs/heads/{base}", up.tracking);
+    let mut args = vec!["log", "--first-parent", "--format=%H %s", &range, "--"];
+    args.extend(files.iter().map(String::as_str));
+    Ok(git(repo, &args)?
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(commit, message)| (commit.to_string(), message.to_string()))
+        .collect())
+}
+
+/// The commit the remote-tracking ref of `up` holds.
+pub fn online_tip(repo: &Path, up: &Upstream) -> Result<String, String> {
+    let tip = format!("{}^{{commit}}", up.tracking);
+    one_line(repo, &["rev-parse", "--verify", &tip])
+}

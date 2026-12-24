@@ -190,16 +190,50 @@ pub fn set_aside(
 /// Whether a task whose change is counted from `was` started from a base that no longer holds that commit: the base was
 /// moved to its remote branch with its own commits set aside, or rewritten by hand. Git would then count the commits
 /// the base let go of as the task's own, and bring them back with it.
+///
+/// Work that joined the newest version online to the base ([`merge_online_in`]) holds two lines, each of which may be
+/// the base later. Where it is counted from what is online, the base never held that, and nothing was let go of. Where
+/// it is counted from the base and that took what is online in its own place, it was.
 pub(crate) fn base_let_go_of(
     repo: &Path,
     was: &str,
+    base: &str,
     tip: &str,
     work: &str,
 ) -> Result<bool, String> {
-    Ok(!was.is_empty()
-        && is_ancestor(repo, was, work)?
-        && !is_ancestor(repo, was, tip)?
-        && !is_ancestor(repo, tip, work)?)
+    if was.is_empty() || !is_ancestor(repo, was, work)? || is_ancestor(repo, was, tip)? {
+        return Ok(false);
+    }
+    let online = |commit: &str| match upstream_of(repo, base) {
+        Some(up) => is_ancestor(repo, commit, &up.tracking),
+        None => Ok(false),
+    };
+    if is_ancestor(repo, tip, work)? {
+        return Ok(online(tip)?
+            && !online(was)?
+            && !is_ancestor(repo, tip, was)?
+            && !follows_both(repo, was, tip, work)?);
+    }
+    match parted_at(repo, tip, work) {
+        Some(parted) if online(was)? => is_ancestor(repo, &parted, was),
+        _ => Ok(true),
+    }
+}
+
+/// Whether `work` has the commit that [`coming_in`] makes: what the base let go of is out of it by then.
+fn follows_both(repo: &Path, was: &str, tip: &str, work: &str) -> Result<bool, String> {
+    let (not_was, not_tip) = (format!("^{was}"), format!("^{tip}"));
+    let args = [
+        "log",
+        "--merges",
+        "--format=%T %P",
+        work,
+        &not_was,
+        &not_tip,
+    ];
+    let tree = one_line(repo, &["rev-parse", &format!("{tip}^{{tree}}")])?;
+    let its = format!("{tree} {was} {tip}");
+    Ok(git(repo, &args)?.lines().any(|line| line == its))
 }
 
 /// The commit to merge into the task's branch at `work` to bring `base`, at `tip`, in: the tip itself, or, where the
@@ -211,7 +245,7 @@ pub(crate) fn coming_in(
     tip: &str,
     work: &str,
 ) -> Result<String, String> {
-    if !base_let_go_of(repo, was, tip, work)? {
+    if !base_let_go_of(repo, was, base, tip, work)? {
         return Ok(tip.to_string());
     }
     loose_commit(
@@ -233,7 +267,7 @@ pub fn merge_base_in(
     message: &str,
 ) -> Result<Updated, String> {
     let tip = head_of(worktree, base)?;
-    if base_let_go_of(worktree, was, &tip, "HEAD")? {
+    if base_let_go_of(worktree, was, base, &tip, "HEAD")? {
         // Nothing of its own yet: the branch starts again at the base, and the old base's commits do not go along.
         if head(worktree)? == was && in_progress(worktree).is_none() {
             git(worktree, &["reset", "--keep", "--quiet", &tip])?;
@@ -270,7 +304,7 @@ pub(crate) fn own_change(
     work: &str,
 ) -> Result<Option<String>, String> {
     let tip = head_of(repo, base)?;
-    if !base_let_go_of(repo, was, &tip, work)? {
+    if !base_let_go_of(repo, was, base, &tip, work)? {
         return Ok(None);
     }
     loose_commit(repo, work, &[was], "the task's own change").map(Some)

@@ -35,7 +35,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    change not committed is never written over (`worktree::set_aside`, `git reset --keep`; `project.base_replace`). A
    task that started from the base as it was then gets the difference between the old base and the new one, and its
    Finish brings its own change alone (`worktree::merge_base_in`, `worktree::own_change`), so work that was set aside
-   does not come back through it. Then the task is updated from it: at once when its
+   does not come back through it. There is a third way where a finished task's work is among what clashes: its agent
+   combines the two (`combine` in the request, naming that task; `api.clash.combine`; `engine/finish_online.rs`). The
+   task that changed one of those files last is taken up again from the project as it is, the version online is merged
+   into its copy (`worktree::merge_online_in`), and its agent is asked about the files that clash, as at an update. The
+   project stays as it is until the person looks at the result and presses Finish. That Finish makes a merge commit
+   with the version online as its other parent (`worktree::merge`, `worktree::online_in`), so the project has the newest
+   version then too, and sending it there works again. The same is offered by itself in a finished task whose project
+   has a command after Finish: when that command ended, Workroom looks once whether what is online clashes with the work
+   by now (`Engine::look_online_after`). None of it is there for a project that follows nothing online, and nothing is
+   fetched where the look is turned off. `crates/workroom/tests/flow_online_clash.py` walks it. After an update of the
+   project the task is updated from it: at once when its
    work is at rest, else when its turn ends. Update from the base asked for while a turn runs waits the same way
    (`tasks.update_after`, `task.update_waits`, `engine/update_waits.rs`): it is made where a waiting message would go,
    before that message, and after a restart of Workroom. The task's agent can ask for it as well, with Workroom's

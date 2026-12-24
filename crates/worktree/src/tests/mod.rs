@@ -8,6 +8,7 @@ mod commit;
 mod cut;
 mod history;
 mod in_name;
+mod joins_online;
 mod left_out;
 mod made;
 mod made_again;

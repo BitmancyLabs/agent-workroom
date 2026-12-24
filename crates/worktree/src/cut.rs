@@ -96,8 +96,12 @@ pub fn half_done(s: &Sides, how: Join, beside: &Path) -> Result<HalfDone, String
     if theirs.is_none() && staged.is_empty() {
         return Ok(HalfDone::Nothing);
     }
-    // A merge of something else, or one that a finish into a repository never leaves in progress, is the person's.
+    // A merge of something else, or one that a finish into a repository never leaves in progress, is the person's. Such
+    // a finish leaves only that of the newest version online, which its work joined.
     let its_own_merge = match &theirs {
+        Some(commit) if how == Join::Finish => {
+            online_in(s.repo, s.base, s.work).as_ref() == Some(commit)
+        }
         Some(commit) => how == Join::Keep && commit == s.work,
         None => how == Join::Finish,
     };
