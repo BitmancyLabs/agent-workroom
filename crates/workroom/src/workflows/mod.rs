@@ -99,9 +99,12 @@ pub const STEP_KEYS: [&str; 21] = [
     "outcomes",
 ];
 /// What an agent that is started while an item is in a step may do with the item's work: change it (`write`),
-/// or only read it (`read`).
-pub const ACCESS: [&str; 2] = ["write", "read"];
+/// only read it (`read`), or try things in a copy of it that is thrown away (`try`). What each means for a turn is in
+/// `engine/access.rs`.
+pub const ACCESS: [&str; 3] = [ACCESS_WRITE, ACCESS_READ, ACCESS_TRY];
+pub const ACCESS_WRITE: &str = "write";
 pub const ACCESS_READ: &str = "read";
+pub const ACCESS_TRY: &str = "try";
 /// How an agent that is started in a step begins: in its own conversation about the item where it has one still
 /// (`own`), or in a new one each time (`new`).
 pub const CONVERSATIONS: [&str; 2] = ["own", CONVERSATION_NEW];
@@ -292,7 +295,8 @@ pub struct Step {
     pub agent: String,
     /// A file inside the organization's folder. Empty: none.
     pub prompt: String,
-    /// One of `ACCESS`: may an agent that is started here change the item's work? `write` when not said.
+    /// One of `ACCESS`, as the file says it: may an agent that is started here change the item's work? `write` when not
+    /// said.
     pub access: String,
     /// One of `CONVERSATIONS`: does an agent that is started here go on in its own conversation about the item? Empty:
     /// not said, which is `own`.
@@ -448,8 +452,29 @@ impl Workflow {
         self.steps.iter().find(|s| s.id == id)
     }
 
-    /// The file as it was read, with what a step leaves out filled in. An action is as the file writes it: a
-    /// word, or a map of one key.
+    /// The file as it was read, for the page: [`Workflow::json`], with each step's `access` in the file's own word.
+    pub fn shown(&self) -> Value {
+        let mut v = self.json();
+        for (step, s) in v["steps"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .zip(&self.steps)
+        {
+            step["access"] = json!(s.access);
+            if let Some(step) = step.as_object_mut() {
+                step.remove("tries");
+            }
+        }
+        v
+    }
+
+    /// The file as it was read, with what a step leaves out filled in, as it is stored for the items made with it. An
+    /// action is as the file writes it: a word, or a map of one key.
+    ///
+    /// A step whose agent tries things (`access: try`) is stored as one that reads, with `tries` beside it: an older
+    /// Workroom, which does not check a stored workflow again and takes every word but `read` for `write`, then keeps
+    /// nothing of its turns either (`engine/access.rs`).
     pub fn json(&self) -> Value {
         let steps: Vec<Value> = self
             .steps
@@ -460,6 +485,10 @@ impl Workflow {
                     "max_visits": s.max_visits, "ask_again": s.ask_again, "manual": s.manual, "line": s.line,
                     "access": s.access, "show": s.show, "next_move": s.next_move(),
                 });
+                if s.access == ACCESS_TRY {
+                    v["access"] = json!(ACCESS_READ);
+                    v["tries"] = json!(true);
+                }
                 for (key, text) in [
                     ("about", &s.about),
                     ("agent", &s.agent),

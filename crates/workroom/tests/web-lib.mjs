@@ -328,6 +328,8 @@ try {
     assert.deepEqual(own(step("build", "ann", "check"), check, read("ann")), ["build"], "a step with no agent in between");
     assert.deepEqual(own(step("build", "ann", "facts"), step("facts", "ann", "read", { access: "read" }), read("ann")), ["build"], "the same agent's reading in between");
     assert.deepEqual(own(step("build", "ann", "facts"), step("facts", "bob", "read", { access: "read" }), read("ann")), [], "another agent in between");
+    assert.deepEqual(own(step("build", "ann", "facts"), step("facts", "ann", "read", { access: "try" }), read("ann")), ["build"], "a step that tries things wrote nothing");
+    assert.deepEqual(own(step("build", "ann", "read"), { ...read("ann"), access: "try" }), ["build"], "a step that tries things goes over the work too");
   });
   check("a word that stops the rest goes with its outcome, and all of them with the check beside the agent", () => {
     const model = (more) => ({ name: "", about: "", start: "read", steps: [{ id: "read", name: "Read", category: "active", outcomes: { failed: "a", changes: "a" }, beside: ["run_check"], ...more }] });
@@ -790,8 +792,14 @@ try {
     const cut = [...events.slice(0, 5), ev(7, { check_try: "cut", run: 2, command: "b", began: true, went_s: 240 }), ev(8, { check_try: "cut", run: 3, command: "c", began: false })];
     assert.deepEqual(convo.buildConversation(cut, {}, undefined, { task: 7, project: 1 }).filter((b) => b.t === "tried").map((b) => [b.command, b.state, b.began, b.secs]),
       [["a", "passed", false, 1], ["b", "cut", true, null], ["c", "cut", false, null]], "and no time is shown for it: when it ended is only about known");
+    // Of what was tried in a copy: its line knows it from its start on, also once a restart cut it.
+    const thrown = (...list) => convo.buildConversation(list, {}, undefined, { task: 7, project: 1 }).map((b) => [b.t, b.thrown]);
+    for (const [kind, t] of [["check_try", "tried"], ["check_quick", "quick"]]) {
+      const [waits, runs, ends] = [ev(1, { [kind]: "waiting", run: 1 }), ev(2, { [kind]: "running", run: 1, tried: true }), ev(3, { [kind]: "cut", run: 1, began: true })];
+      assert.deepEqual([thrown(waits), thrown(waits, runs), thrown(waits, runs, ends)], [[[t, false]], [[t, true]], [[t, true]]]);
+    }
     // As conversations from before runs had a number keep them.
-    const old = [ev(1, { check_try: "running", command: "a" }), ev(2, { check_try: "failed", command: "a" }), ev(3, { check_try: "running", command: "b" })];
+    const old =[ev(1, { check_try: "running", command: "a" }), ev(2, { check_try: "failed", command: "a" }), ev(3, { check_try: "running", command: "b" })];
     assert.deepEqual(lines(old), [["a", "failed", ""], ["b", "running", ""]]);
   });
   check("a check that is not known to have passed is neither a pass nor a failure, and says why", () => {

@@ -1405,7 +1405,8 @@ impl Engine {
     pub(super) fn copy_ahead(&self, ctx: &TurnCtx, floor: u64) {
         let (task_id, turn_id, head) = (ctx.task_id, ctx.turn_id, ctx.head.clone());
         let project = self.checked_project(task_id);
-        let Some(project) = project.filter(|p| !ctx.read_only && command_of(p).is_some()) else {
+        let keeps = !ctx.access.keeps_nothing();
+        let Some(project) = project.filter(|p| keeps && command_of(p).is_some()) else {
             return;
         };
         let Some(engine) = self.me.get().and_then(Weak::upgrade) else {

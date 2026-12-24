@@ -49,6 +49,7 @@ use agent::rules::{self, Decision};
 use agent::wall;
 
 mod abilities;
+mod access;
 mod account_keys;
 mod account_runs;
 mod account_users;
@@ -187,7 +188,8 @@ mod starts_after;
 mod stopping;
 mod task_agent;
 mod task_facts;
-use no_sandbox::{reads_only, where_it_runs};
+use access::Access;
+use no_sandbox::{may_do, reads_only, where_it_runs};
 use task_agent::*;
 mod tasks;
 mod tidy;
@@ -859,10 +861,9 @@ struct TurnCtx {
     /// The thinking level chosen for the task; empty leaves it to the agent.
     effort: String,
     mode: String,
-    /// The step the task was in when the turn started lets an agent only read the work (`access: read`): the
-    /// sandbox shows the work copy read-only, nothing is brought back or committed, and tools that change files
-    /// are refused.
-    read_only: bool,
+    /// What the step the task was in when the turn started lets an agent do with the work (`access.rs`): change it,
+    /// only read it, or try things in a copy of which nothing is kept.
+    access: Access,
     /// The commit the turn started on: the one its work copy holds (`Live::handed_from`); empty when it could not
     /// be read.
     head: String,
@@ -908,7 +909,7 @@ impl TurnCtx {
             model: String::new(),
             effort: String::new(),
             mode: "ask".into(),
-            read_only: false,
+            access: Access::Writes,
             head: String::new(),
             worktree: PathBuf::new(),
             extra: composer::Extra::default(),

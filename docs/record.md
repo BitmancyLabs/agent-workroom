@@ -261,6 +261,7 @@ prints it as it is. Another document that names an action names one of these.
 | `work.put_back` | put back into the task's copy of the project: {paths} | Workroom |
 | `work.read_only` | the turn only read: nothing to bring back | Workroom |
 | `work.token_removed` | removed files that held what looks like a sign-in token: {files} | Workroom |
+| `work.tried` | the turn tried things in a copy: nothing of it is kept | Workroom |
 | `work.problem` | problem: {what} | Workroom |
 | `check.run` | ran the check on {head} | Workroom |
 | `check.stop` | stopped the check that ran | Workroom |

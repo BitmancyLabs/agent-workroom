@@ -223,14 +223,14 @@ impl Engine {
 
     /// A turn was running when Workroom last ended, was cut there, and does not go on by itself: the item needs the
     /// person, not as one whose turn ended. `given_up`: it was cut so often with nobody asking for it that it may be
-    /// the cause (`cuts.rs`). `read_only`: nothing of it was there to keep. A team chat's agent tells of nothing of its
+    /// the cause (`cuts.rs`). `access`: whether anything of it is kept. A team chat's agent tells of nothing of its
     /// own.
     pub(super) fn notice_interrupted(
         &self,
         task_id: i64,
         turn_id: i64,
         given_up: bool,
-        read_only: bool,
+        access: Access,
     ) {
         let Ok(task) = self.task(task_id) else {
             return;
@@ -244,10 +244,10 @@ impl Engine {
         } else {
             "Workroom stopped while it worked."
         };
-        let work = if read_only {
-            "It only read the work."
-        } else {
-            "Its work so far is kept."
+        let work = match access {
+            Access::Reads => "It only read the work.",
+            Access::Tries => "It tried things in a copy, and nothing of that is kept.",
+            Access::Writes => "Its work so far is kept.",
         };
         self.notice(Notice {
             key: format!("interrupted-{turn_id}"),

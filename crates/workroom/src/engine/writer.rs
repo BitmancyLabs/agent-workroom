@@ -22,6 +22,9 @@ use super::*;
 const WROTE: &str = "wrote";
 /// The key that says what Workroom asked in the item's newest turn of that kind.
 const ASKED: &str = "workroom_asked";
+/// The key that names the conversations in which a turn tried things in a copy (`access: try`), each until its agent is
+/// told that they are gone.
+const TRIED_IN: &str = "tried_in";
 /// How long after its last turn an agent that comes back to an item goes on in its conversation, in seconds. Model
 /// services keep what they read of a conversation for an hour at most; after that, all of it is read and paid again.
 const GOES_ON_SECS: i64 = 3600;
@@ -583,5 +586,33 @@ impl Engine {
             wrote["cost"] = json!("");
             self.flow_keep(task_id, WROTE, &wrote);
         }
+    }
+
+    /// A turn that tried things has ended: its conversation tells of files that are not in the item's work.
+    pub(super) fn keep_tried_in(&self, task_id: i64, sid: i64) {
+        let session = self.row("sessions", sid).unwrap_or(Value::Null);
+        let conversation = text(&session, "agent_session");
+        if conversation.is_empty() {
+            return;
+        }
+        let mut tried = self.flow_kept(task_id, TRIED_IN);
+        if !tried.is_object() {
+            tried = json!({});
+        }
+        tried[conversation] = json!(true);
+        self.flow_keep(task_id, TRIED_IN, &tried);
+    }
+
+    /// Did an earlier turn try things in `conversation`, and has its agent not been told since that they are gone? Asked
+    /// as it is told, so that it is told once.
+    pub(super) fn tried_before(&self, task_id: i64, conversation: &str) -> bool {
+        let mut tried = self.flow_kept(task_id, TRIED_IN);
+        let had = tried
+            .as_object_mut()
+            .is_some_and(|t| t.remove(conversation).is_some());
+        if had {
+            self.flow_keep(task_id, TRIED_IN, &tried);
+        }
+        had
     }
 }

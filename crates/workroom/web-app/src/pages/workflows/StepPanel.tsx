@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
-import { CATEGORY_DOT, CATEGORY_WORDS, nextMoveWords, saidLine, type Said } from "../../lib/workflows";
+import { ACCESS_WORDS, accessOf, CATEGORY_DOT, CATEGORY_WORDS, nextMoveWords, saidLine, type Access, type Said } from "../../lib/workflows";
 import { CATEGORIES, FOLLOWS, final, has, idleSteps, plain, readsItsOwn, STARTS, startsAgent, type Step } from "../../lib/workflowText";
 import { StepPrompt } from "./PromptDialog";
 
@@ -20,6 +20,8 @@ const TRIGGERS: Record<string, string> = {
   enter: "When an item comes in", turn_end: "When its agent's turn ends", comment: "When you write to the item",
   children_done: "When the items it made have all ended", unblocked: "When every task that blocks it has ended",
 };
+
+const ACCESS_ID: Record<Access, string> = { write: "wf-writes", read: "wf-reads", try: "wf-tries" };
 
 function actionWords(a: unknown, nameOf: (id: string) => string): string {
   if (typeof a === "string") {
@@ -87,7 +89,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   const on = Object.entries(step.on ?? {}).filter(([t]) => !switches.some((a) => a.trigger === t));
   const idle = idleSteps([step]).length > 0;
   // What its agent may do, and the check beside it, are asked where an agent is started.
-  const works = !final(step) && startsAgent(step), reads = step.access === "read", beside = !!step.beside?.length;
+  const works = !final(step) && startsAgent(step), access = accessOf(step.access), reads = access === "read", beside = !!step.beside?.length;
   const anew = step.conversation === "new", settles = step.stop_rest_on ?? [];
   const settle = (word: string) => {
     const next = settles.includes(word) ? settles.filter((w) => w !== word) : [...settles, word];
@@ -96,7 +98,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   const agentName = step.agent ? agents.find((a) => a.value === step.agent)?.label ?? step.agent : "";
   const own = readsItsOwn(steps, step).map((s) => `“${s.name || s.id}”`).join(" and ");
   const facts: [string, ReactNode][] = [];
-  if (step.access && !works) facts.push(["The agent may", step.access === "read" ? "only read the work" : "change the work"]);
+  if (step.access && !works) facts.push(["Its agent", ACCESS_WORDS[access].pick]);
   if (step.show?.length) facts.push(["Its agent is also shown", step.show.map((s) => ({ diff: "the change", last_message: "the last agent's message", command_output: "the last command's output", check: "how the project's check stands", notes: "each earlier step's note" } as Record<string, string>)[s] ?? s).join(", ")]);
   if (step.independent_of?.length) facts.push(["Done by another agent and model than", step.independent_of.map(nameOf).join(", ")]);
   if (step.max_visits !== undefined) facts.push(["At most", <span className="wb-num">{step.max_visits} {step.max_visits === 1 ? "try" : "tries"}, counted from your last decision</span>]);
@@ -171,12 +173,18 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
       )}
       {works && (
         <section className="grid grid-cols-1 gap-3" aria-label="What its agent may do" data-part="step-reads">
-          <div className="grid gap-1">
-            <div className="flex items-center justify-between gap-3">
-              <Label htmlFor="wf-reads" className="text-sm">Its agent only reads the work</Label>
-              <Switch id="wf-reads" checked={reads} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("access", c ? "read" : undefined)} />
-            </div>
-            <p className="text-xs text-muted-foreground">{reads ? "It says what it found, and changes nothing. For a review, say." : "Off: it may change the work."}</p>
+          <div role="radiogroup" aria-labelledby="wf-access" className="grid gap-2">
+            <p id="wf-access" className="text-xs font-semibold text-muted-foreground">What its agent does with the work</p>
+            {(Object.keys(ACCESS_WORDS) as Access[]).map((a) => (
+              <Label key={a} htmlFor={ACCESS_ID[a]} className="flex items-start gap-2.5 text-sm">
+                <input id={ACCESS_ID[a]} type="radio" name="wf-access" className="mt-0.5 size-4 flex-none accent-primary" checked={access === a} disabled={readOnly}
+                  onChange={() => onKey("access", a === "write" ? undefined : a)} />
+                <span className="grid gap-0.5">
+                  <span>{ACCESS_WORDS[a].pick}</span>
+                  {access === a && <span className="text-xs font-normal text-muted-foreground">{ACCESS_WORDS[a].about}</span>}
+                </span>
+              </Label>
+            ))}
           </div>
           <div className="grid gap-1">
             <div className="flex items-center justify-between gap-3">
@@ -184,7 +192,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
               <Switch id="wf-anew" checked={anew} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("conversation", c ? "new" : undefined)} />
             </div>
             <p className="text-xs text-muted-foreground">{anew ? "It is told the item again and remembers nothing of its earlier turns."
-              : reads ? "Off: after another agent's turn it starts a new one by itself."
+              : access !== "write" ? "Off: after another agent's turn it starts a new one by itself."
               : "Off: when an item comes back within an hour, the agent that wrote the work still knows it."}</p>
           </div>
           {(beside || (reads && has(step, FOLLOWS))) && (

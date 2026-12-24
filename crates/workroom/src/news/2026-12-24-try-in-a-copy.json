@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "10:35",
+  "kind": "new",
+  "title": "A step can try things and keep nothing",
+  "body": "In a workflow you now choose what a step's agent does with the work: change it, only read it, or try things in a copy that is thrown away. It tells the next step what it found. Each turn on the item's page says which of the three it was.",
+  "open": "workflows",
+  "moved": []
+}

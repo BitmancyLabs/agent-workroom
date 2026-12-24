@@ -217,7 +217,9 @@ row_struct! {
         head_start: String,
         head_end: String,
         no_cost: String,
+        /// What its agent might do, with `tries`: the two are read together, in `engine/access.rs` alone.
         read_only: i64,
+        tries: i64,
         /// Who started it (the record's actor), who set that off (empty when nothing did), and what was asked without
         /// the words a start again put around it.
         by: String,

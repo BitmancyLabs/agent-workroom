@@ -90,10 +90,13 @@ export const wordsGone = (m: Model): Op[] => m.steps.flatMap((s) => {
 export const runsCheck = (s: Step): boolean => !!s.beside?.length || Object.values(s.on ?? {}).some((l) => Array.isArray(l) && l.includes("run_check"));
 /** One of the step's lists starts its agent. */
 export const startsAgent = (s: Step): boolean => Object.values(s.on ?? {}).some((l) => Array.isArray(l) && l.includes("start_agent"));
-/** The steps whose work an agent that only reads goes over as its own: each one before `step` that lets the same agent
- *  change the work, with no other agent's turn in between. Its turn here goes on in the conversation it wrote that in. */
+// A step whose agent leaves the item's work as it is: it only reads it, or tries things in a copy.
+const leavesWork = (s: Step): boolean => s.access === "read" || s.access === "try";
+/** The steps whose work an agent that only reads (or tries things) goes over as its own: each one before `step` that lets
+ *  the same agent change the work, with no other agent's turn in between. Its turn here goes on in the conversation it
+ *  wrote that in. */
 export function readsItsOwn(steps: Step[], step: Step): Step[] {
-  if (step.access !== "read" || !startsAgent(step)) return [];
+  if (!leavesWork(step) || !startsAgent(step)) return [];
   const edges = edgesOf(steps), seen = new Set([step.id]), found: Step[] = [], next = [step.id];
   while (next.length) {
     const to = next.shift();
@@ -102,7 +105,7 @@ export function readsItsOwn(steps: Step[], step: Step): Step[] {
       const before = steps.find((s) => s.id === e.from);
       if (!before) continue;
       const works = startsAgent(before), same = (before.agent ?? "") === (step.agent ?? "");
-      if (works && same && before.access !== "read") found.push(before);
+      if (works && same && !leavesWork(before)) found.push(before);
       else if (!works || same) next.push(before.id);
     }
   }

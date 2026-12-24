@@ -340,11 +340,7 @@ impl Engine {
         let Some(step) = step else {
             return item("write", Value::Null);
         };
-        let access = if step["access"] == crate::workflows::ACCESS_READ {
-            "read"
-        } else {
-            "write"
-        };
+        let access = Access::of_step(&step).word();
         // A step that says what a message sets off: its list is what happens with the message.
         let open = !TaskState::parse(&text("state")).is_some_and(TaskState::closed);
         let listed = step["on"]["comment"]
@@ -457,9 +453,10 @@ impl Engine {
                 parts.push(said.trim().to_string());
             }
         }
-        // A step that only reads says so to its agent each time, whichever conversation this turn goes on in.
-        let reads = at.step["access"] == crate::workflows::ACCESS_READ;
-        if reads {
+        // A step that only reads says so to its agent each time, whichever conversation this turn goes on in. One that
+        // lets it try things says so with every turn, also one a person's message starts (`tell_first`).
+        let access = Access::of_step(&at.step);
+        if access.read_only() {
             parts.push(
                 "This step only reads the work: your working folder is read-only in this turn, nothing you write is kept, and nothing is committed. Say what you found in your last message."
                     .to_string(),
@@ -649,7 +646,7 @@ impl Engine {
                     json!({"turn": turn, "session": sid, "agent": get("named_agent"), "runs": self.agent_id(task_id),
                         "new_conversation": session["agent_session"].as_str().unwrap_or("").is_empty(),
                         "prompt": prompt, "told_sha256": ledger::hex::sha256_hex(&told), "head": head, "shown": shown,
-                        "access": if reads { "read" } else { "write" }}),
+                        "access": access.word()}),
                 );
                 // Workroom is about to restart, which would cut it: it runs once the agent has said its word.
                 if turn != restart::HELD {

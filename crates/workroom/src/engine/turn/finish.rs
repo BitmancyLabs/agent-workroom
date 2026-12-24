@@ -243,7 +243,7 @@ impl Engine {
             self.same_files_found(task_id);
         }
         // Who wrote the work, for what Workroom asks of it itself.
-        if !ctx.read_only {
+        if !ctx.access.keeps_nothing() {
             self.keep_writer(task_id, ctx.turn_id, !commit.is_empty());
         }
         self.follows(
@@ -267,7 +267,7 @@ impl Engine {
         let head_end = worktree::head(&ctx.worktree).unwrap_or_default();
         // The work copy now holds what the turn left the branch at, when the branch moved by nothing but this turn's
         // own commit. Otherwise it is not taken to hold any commit, and the next turn gets a new sandbox.
-        if !ctx.read_only {
+        if !ctx.access.keeps_nothing() {
             let own = crate::workflows::commit_of_turn(
                 &ctx.head,
                 &head_end,
@@ -336,7 +336,8 @@ impl Engine {
             self.emit(task_id, sid, "note", json!({"text": "The agent lost its sign-in in this turn: another Claude session renewed it meanwhile, and an agent in a sandbox cannot renew. Workroom starts the turn again, once."}));
             return TurnAfter::Again {
                 prompt: format!(
-                    "Your last turn was cut off when the sign-in was renewed. Nothing is lost: go on from where you were. The request was:\n\n{}",
+                    "Your last turn was cut off when the sign-in was renewed. {} The request was:\n\n{}",
+                    ctx.access.goes_on("Nothing is lost: go on from where you were."),
                     ctx.prompt
                 ),
                 by: "workroom".into(),
@@ -378,7 +379,7 @@ impl Engine {
         if again {
             if self.fallback_to(task_id).is_some() || self.ask_goes_on(ctx, None) {
                 return TurnAfter::Again {
-                    prompt: super::rest::again_prompt(super::rest::asked(ctx), true),
+                    prompt: super::rest::again_prompt(super::rest::asked(ctx), true, ctx.access),
                     by: ctx.by.clone(),
                     extra: Box::new(self.after_limit_of(ctx)),
                 };

@@ -258,7 +258,7 @@ A step's keys:
 | `category` | needed | one of `backlog`, `active`, `waiting`, `done`, `stopped`. It decides where the column stands on the board and what the step means: `done` and `stopped` are final |
 | `agent` | | a named agent of the same organization, by its file's name. It must be there |
 | `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder. In the built-in organization, whose folder holds `orgs/`, nothing under `orgs/`, by its name or through a link |
-| `access` | | `read` or `write`: what an agent that starts while an item is in this step may do with the item's work. `write` when not said. See [A step that only reads](#a-step-that-only-reads) |
+| `access` | | `write`, `read` or `try`: what an agent that starts while an item is in this step does with the item's work: changes it, only reads it, or tries things in a copy of which nothing is kept. `write` when not said. See [A step that only reads](#a-step-that-only-reads) and [A step that tries things](#a-step-that-tries-things) |
 | `conversation` | | `own` or `new`: whether an agent that comes back to an item it wrote goes on in its own conversation about it. `own` when not said. See [An agent that comes back](#an-agent-that-comes-back) |
 | `stall_after` | | the longest an item may stay in this step with nothing running: a whole number of minutes, hours or days, `45m`, `2h`, `3d`, from 1m to 30d. Goes with `on_stall`. See [A step's time limit](#a-steps-time-limit) |
 | `on_stall` | | the step an item goes to when it has stayed here longer than `stall_after`. Not the step itself, and not on a final step |
@@ -343,7 +343,7 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
 
 - `start_agent` begins a turn of the step's `agent` on the item, through the same session, sandbox, rules and
   "Before you start" as a turn you start yourself: there is no second way to run an agent. The agent is told, in
-  this order: the step's `prompt` file as it is now; that the step only reads, when it does; the item's title and
+  this order: the step's `prompt` file as it is now; that the step only reads, or tries things in a copy, when it does; the item's title and
   text, when its conversation is new; how the item came to the step and the end of the last command's output,
   when a move or a command led here; what the step's `show` names; the reason you gave with an outcome you
   chose, when no agent was told it yet; your message, when one set this off; and, when the step's `turn_end` list has `use_outcome`, one line that names the
@@ -503,7 +503,7 @@ is one answer for a step, whoever starts the turn. What follows from it:
   agent of the next one.
 - `GET /api/tasks/N` says who it would be before you write, as `workflow.reply_to`: `agent` (a named agent's id,
   empty for the project's own), `name`, `account`, `of` (`step`, `item`, or `workflow` when the step's `comment`
-  list starts no agent), `access` (`read` or `write`), `step`, and `by` (`comment` when the step's `comment` list
+  list starts no agent), `access` (`write`, `read` or `try`), `step`, and `by` (`comment` when the step's `comment` list
   takes the message, else `message`). The page names the agent in the reply box and in the item's details.
 - An item's `named_agent` and `agent_name` are its own agent, in every view and on the board, also after other
   agents worked on it. The agent a step put on it last, when that is another one, is beside them as `agent_on`.
@@ -519,9 +519,9 @@ conversation it wrote it in where that is there still, so it doesn't read everyt
 check that you send back from the item's page.
 
 - Where it cannot run now (its file is gone, its account rests after its usage limit or is not signed in), the agent of
-  the step the item is in takes the turn, or the item's own agent where the step names none or its agent only reads. One
+  the step the item is in takes the turn, or the item's own agent where the step names none or its agent only reads or tries things. One
   line in the conversation says so. That does not make it the one who wrote the work.
-- The agent of a step with `access: read` is never asked. One in plan mode shows you its plan first, as in any turn. The
+- The agent of a step with `access: read` or `access: try` is never asked. One in plan mode shows you its plan first, as in any turn. The
   turn may change the work whatever the step's `access` says, which is about the step's own agent.
 - The item stays in the step it was in. The turn is none of the step's: its `turn_end` list does not run, no outcome is
   asked for, and it does not count for `independent_of`. A turn of the step that waits for its account's reset still
@@ -542,7 +542,8 @@ It starts a new conversation, and is told the item from the beginning, where
   all of it would be read and paid for again;
 - it runs with another account or another program now, or that conversation is gone. Where its account rests and the work
   was written on the next one of `agent.fallback`, it goes on there, in that conversation;
-- the step only reads (`access: read`): a reader looks at the work afresh each time another agent worked in between;
+- the step only reads (`access: read`) or tries things (`access: try`): its agent looks at the work afresh each time
+  another agent worked in between;
 - the step says `conversation: new`. Then every start of its agent is a new conversation, also when the same agent worked
   in the step before. For a step that should judge or write without what came earlier.
 
@@ -554,8 +555,8 @@ agent, or one model, does not check its own work. It holds for every turn that s
 `start_agent` begins and one your message begins; a refused start leaves the item waiting for you with why, and a
 refused message is answered 409. A step no turn has ended in yet stops nothing, and nothing stops you from moving
 the item on yourself. Nothing is checked in a workflow that does not say it. In the picture, a step whose agent only
-reads says so when the same agent wrote the work in a step before it: it then reads its own work, and goes on in the
-conversation it wrote it in.
+reads or tries things says so when the same agent wrote the work in a step before it: it then reads its own work, and
+goes on in the conversation it wrote it in.
 
 <a id="a-steps-time-limit"></a>**A step's time limit.** A step can say how long an item may stay in it with nothing
 running, and where it then goes:
@@ -620,10 +621,47 @@ starts while the item is in the step gets the item's work to read and nothing to
 - The project's own instructions (its `CLAUDE.md` and `AGENTS.md`) are given to it as they were before the item's
   changes, so the agent that changed the work has not written them. An agent program that reads instruction files from its
   working folder by itself reads them as the work has them.
+- The project's newest version is not brought into the item from here: that would change its branch. Workroom's
+  `bring_in_newest` is not among the agent's tools, and is refused with that reason if it is called all the same; the
+  branch stays where it is and no update waits. Your own Update works as ever.
 
 The agent is told so. It still has its network list, its sign-in and its conversation, as in any turn: reading
 only is about the work, not about what the agent may reach. `run_command` is for running something on the work:
 a build or a test writes files, which a reading step's folder does not take.
+
+<a id="a-step-that-tries-things"></a>**A step that tries things.** With `access: try` on a step, an agent that starts
+while the item is in the step may change anything in its working folder to try it out, and nothing of it is kept: a
+reviewer that has to see a test fail, say, or a writer that tries a shorter version of a letter. What it found is its
+last message, which the next step can be shown as after any other step.
+
+- Its sandbox is made for that one turn, with a copy of the item's work as it was when the turn started, and removed
+  with it. No file comes back and nothing is committed, however the turn ends: done, stopped by you, failed, or cut when
+  Workroom stops. A turn cut that way starts again as one that tries things, and its agent is told that what it had tried
+  is gone. The next turn in the step starts from the item's work again.
+- It may do what a turn of a step that writes may, and no more: the same sandbox and network list, the same rules and
+  your "always allow", and it asks you about the same things. An "always" you give there is a rule like any other: it
+  holds later too, in turns that change the real work, and the card says so. The item's mode holds too: one that plans
+  first shows you its plan first. Your yes to that plan is for that turn alone, and the item goes on planning first, so
+  the next step that changes the work shows you a plan of its own.
+- **`run_check` works there**, on the files as they are tried, the quick check too. Its answer and the conversation say
+  that it ran on what the agent tried in its copy: how the project's check stands for the item does not change, and
+  nothing it builds is kept for a later run.
+- **What would outlast the turn is refused or not given.** No file is saved to the project (`project_file_save`), the
+  project's newest version is not brought in (`bring_in_newest`, as in a step that only reads), and a tool given to every
+  agent is not given to it. Notes in the project's memory, messages to other agents and proposed tasks stay, as in a
+  step that only reads. What a command or a tool does outside the working folder is not undone.
+- The project's own `CLAUDE.md` and `AGENTS.md` are given to it as they were before the item's changes. An agent program
+  that reads those files from its working folder by itself sees the item's version of them, as in a step that only reads.
+- **It needs the sandbox.** Where the sandbox is off for the project ([agents.md](agents.md#without-a-sandbox)), no turn
+  starts in the step, and the item says why: turn the sandbox on for the project, or choose one of the other two.
+- As for every turn, the step the item is in when the turn begins says what it may do, also where the turn waited in line,
+  or a usage limit or a restart cut it, while the item was in another step.
+- When the same conversation goes on in a step that changes the work, its agent is told once, at its first turn there,
+  that what it tried is not in its folder.
+
+A version of Workroom from before this word refuses a file that has it, and names the words it knows. An item that is in
+such a step already is taken for one in a step that only reads there: its agent can change nothing, and nothing comes
+back.
 
 **The outcome an agent reports** is the last line of its last message that is not empty, when that line is
 exactly `OUTCOME: word`, with one of the step's own words, letter for letter:
@@ -1063,7 +1101,7 @@ is reopened goes back to an open state). It goes:
 
 1. where the final step's `reopen` word leads, when the step has one (`outcomes: {reopen: build}`), as in `simple`;
 2. else to the last step it was in where work is done: an `active` step whose agent may change the work (not
-   `access: read`, and not a step that only runs a command or moves the item on);
+   `access: read` or `access: try`, and not a step that only runs a command or moves the item on);
 3. else to the first such step in the file.
 
 A workflow with none of these leaves the task where it is, and says so. The move is the person's, in the record as
@@ -1205,7 +1243,8 @@ a Workroom with this reads files it has never seen, each is written once.
 - Run anything on the machine itself. A command runs in a sandbox, on the files of the task's last commit, with no
   network, no sign-in and a short environment.
 - Start an agent in any way but the one a person's start takes: the same sandbox, the same rules, the same
-  "Before you start". A step can only give its agent less: `access: read`.
+  "Before you start". A step can only give its agent less (`access: read`), or give it the same and keep nothing of what
+  it did (`access: try`).
 - Go on for ever by itself: see the limits above.
 - Decide that work is merged without you. Merging is not an action of the format.
 

@@ -266,16 +266,18 @@ function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
 // The agent's own run of a check (run_check): how it went on one line, the command and the end of its output folded
 // below. In words for any project: a check may be a program's tests, or that a summary's numbers match the sheet.
 function Tried({ b }: { b: Block & { t: "tried" } }) {
+  // One of what it tried in a copy that is thrown away says nothing of the item's work.
+  const work = b.thrown ? "what it tried in its copy" : "its work";
   const how = b.state === "waiting" ? "asked for another check: it waits until the one before it is done"
     : b.state === "room" ? `asked for a check: it waits for ${b.copy ? "this task’s copy of the ready-made build" : "room on this machine"}`
-    : b.state === "running" ? "is checking its work…"
-    : b.state === "passed" ? "checked its work: all good"
-    : b.state === "failed" ? `checked its work: ${b.failing.length ? `${b.failing.length} failed` : "the check failed"}`
-    : b.state === "unsure" ? "checked its work: not known whether it passed"
+    : b.state === "running" ? `is checking ${work}…`
+    : b.state === "passed" ? `checked ${work}: all good`
+    : b.state === "failed" ? `checked ${work}: ${b.failing.length ? `${b.failing.length} failed` : "the check failed"}`
+    : b.state === "unsure" ? `checked ${work}: not known whether it passed`
     : b.state === "dropped" ? "finished before its last check could begin, so that check was not run"
     // Workroom was started again (an update, say) while the check went, or before it began: nothing the agent did.
-    : b.state === "cut" ? (b.began ? "was checking its work when Workroom restarted, so that check did not end" : "had asked for a check that had not begun when Workroom restarted, so it was not run")
-    : "tried to check its work, and the check could not run";
+    : b.state === "cut" ? (b.began ? `was checking ${work} when Workroom restarted, so that check did not end` : "had asked for a check that had not begun when Workroom restarted, so it was not run")
+    : `tried to check ${work}, and the check could not run`;
   const plain = ["waiting", "room", "running", "dropped", "cut"].includes(b.state);
   return <details className={`event tried ${b.state === "passed" ? "ok" : plain ? "" : b.state === "unsure" ? "ask" : "bad"}`} data-kind="note" data-state={b.state}>
     <summary>{`The agent ${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
@@ -292,11 +294,11 @@ function Quick({ b }: { b: Block & { t: "quick" } }) {
   const own = b.command === OWN_COMMAND;
   const how = b.state === "waiting" ? "Quick check: it waits until the run before it is done"
     : b.state === "room" ? `Quick check: it waits for ${b.copy ? "this task’s copy of the ready-made build" : "room on this machine"}`
-    : b.state === "running" ? "Quick check: looking at what this task has changed…"
+    : b.state === "running" ? `Quick check: looking at ${b.thrown ? "what the agent tries in its copy" : "what this task has changed"}…`
     : b.state === "dropped" ? "Quick check: not run, as the agent finished before it could begin"
     : b.state === "cut" ? (b.began ? "Quick check: it did not end, as Workroom restarted before it was done" : "Quick check: not run, as Workroom restarted before it could begin")
-    : b.state === "nothing" ? "Quick check: it found nothing in what it looked at"
-    : b.state === "found" ? "Quick check: it found something"
+    : b.state === "nothing" ? `Quick check: it found nothing in ${b.thrown ? "what the agent tried in its copy" : "what it looked at"}`
+    : b.state === "found" ? `Quick check: it found something${b.thrown ? " in what the agent tried in its copy" : ""}`
     : b.state === "unsure" ? "Quick check: it is not known whether it looked at everything"
     : `Quick check: ${own ? "it did not look" : "it could not run to its end"}${b.why ? `: ${plainWhy(b.why).head}` : ""}`;
   return <details key={b.state} className={`event tried quick${["found", "unsure", "error"].includes(b.state) ? " ask" : ""}`} data-kind="note" data-state={b.state}

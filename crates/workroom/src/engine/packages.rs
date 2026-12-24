@@ -652,7 +652,7 @@ impl Engine {
     /// download, and where the button is. Once a project; not when they are downloaded or the network reaches the
     /// index.
     pub(in crate::engine) fn packages_notice(&self, ctx: &TurnCtx) {
-        if ctx.turn_no != 1 || ctx.read_only || self.is_chat(ctx.task_id) {
+        if ctx.turn_no != 1 || ctx.access.read_only() || self.is_chat(ctx.task_id) {
             return;
         }
         let Ok(task) = self.task(ctx.task_id) else {

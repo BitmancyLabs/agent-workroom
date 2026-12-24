@@ -20,7 +20,7 @@ import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
-import { askExactly, AskNew, askTitle, askWhere, AskWhy, AskWrites, COMMAND_TOOLS, placeOf, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
+import { ALWAYS_LATER, askedIn, askExactly, AskNew, askTitle, askWhere, AskWhy, AskWrites, COMMAND_TOOLS, placeOf, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
 import { sentWords, ServiceAsk } from "../task/ServiceAsk";
 import { CardButton, CardGrid, Exactly, Fold, MD_IN_CARD, WaitCard, widest } from "../task/WaitCard";
 import { Markdown } from "../lib/Markdown";
@@ -187,8 +187,11 @@ function AskCard({ t, p, v, at, open }: { t: Task; p: any; v: any; at: At; open:
   // Offered here only when it lets the whole line through from now on; the task's page has the rest.
   const always: string[] = p.still_asks?.length ? [] : p.prefixes ?? [];
   // Whether Finish was pressed is the live state's to say: this view was read when the request came.
-  const where = askWhere(p, placeOf({ ...v, task: { ...v.task, finish_line: t.finish_line } }));
+  // `tries`: the turn that asks only tries things in a copy.
+  const tries = askedIn(v, p) === "try";
+  const where = askWhere(p, { ...placeOf({ ...v, task: { ...v.task, finish_line: t.finish_line } }), tries });
   const card = { ...at, "data-perm": p.id, tone: "amber" as const, icon, kind };
+  const offersAlways = !COMMAND_TOOLS.includes(p.tool) || always.length > 0;
   const more = t.pending > 1 ? <div className="text-xs text-muted-foreground">{`and ${t.pending - 1} more`}</div> : null;
   if (p.tool === "AskUserQuestion") return <WaitCard {...card} actions={open("Answer", true)}>{what}{more}</WaitCard>;
   // A plan is read whole, on the task's page, before work starts on it: no answer from here.
@@ -196,12 +199,13 @@ function AskCard({ t, p, v, at, open }: { t: Task; p: any; v: any; at: At; open:
   return (
     <WaitCard {...card} actions={<>
       <CardButton main className="need-allow" disabled={busy} onClick={() => ans({ decision: "allow" })}>Allow</CardButton>
-      {COMMAND_TOOLS.includes(p.tool) && !always.length ? null
+      {!offersAlways ? null
         : <CardButton className="need-always" disabled={busy} title={always.length ? `Allow commands that start with ${always.map((w) => `"${w}"`).join(" or ")} for the rest of this task` : `Allow ${p.tool} for the rest of this task`}
           onClick={() => ans({ decision: "allow_always", ...(always.length > 1 ? { prefixes: always } : always.length ? { prefix: always[0] } : {}) })}>{always.length > 1 ? "Always allow these" : always.length ? `Always "${always[0]}" here` : "Always in this task"}</CardButton>}
       {open("Deny…")}
     </>}><AskNew p={p} /><AskWhy p={p} />{where ? <What>{where}</What> : null}{what}<AskWrites p={p} busy={busy} ans={ans} />
-      {always.length > 1 ? <div className="need-words text-xs text-muted-foreground wrap-anywhere">{`“Always allow these” lets every command go ahead in this task that starts with ${always.map((w) => `“${w}”`).join(" or ")}.`}</div> : null}{more}</WaitCard>
+      {always.length > 1 ? <div className="need-words text-xs text-muted-foreground wrap-anywhere">{`“Always allow these” lets every command go ahead in this task that starts with ${always.map((w) => `“${w}”`).join(" or ")}.`}</div> : null}
+      {tries && offersAlways ? <div className="need-later text-xs text-muted-foreground">{ALWAYS_LATER}</div> : null}{more}</WaitCard>
   );
 }
 const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}</div>;

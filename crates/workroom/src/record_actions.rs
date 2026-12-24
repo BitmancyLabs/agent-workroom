@@ -538,6 +538,10 @@ pub const ACTIONS: &[Action] = &[
         "work.token_removed",
         "removed files that held what looks like a sign-in token: {files}",
     ),
+    a(
+        "work.tried",
+        "the turn tried things in a copy: nothing of it is kept",
+    ),
     a("work.problem", "problem: {what}"),
     a("check.run", "ran the check on {head}"),
     a("check.stop", "stopped the check that ran"),

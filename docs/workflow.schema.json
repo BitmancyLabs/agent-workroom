@@ -63,9 +63,9 @@
           "description": "A .md or .txt file inside the organization's folder, written from that folder."
         },
         "access": {
-          "enum": ["write", "read"],
+          "enum": ["write", "read", "try"],
           "default": "write",
-          "description": "What an agent that starts while an item is in this step may do with the item's work. read: it runs with the work read-only and changes nothing."
+          "description": "What an agent that starts while an item is in this step may do with the item's work. write: it changes the work. read: it runs with the work read-only and changes nothing. try: it changes what it likes in a copy, by the rules of a step that writes, and nothing of it is kept."
         },
         "conversation": {
           "enum": ["own", "new"],

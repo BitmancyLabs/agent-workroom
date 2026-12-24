@@ -456,7 +456,7 @@ impl Engine {
         match &l.read {
             Ok(p) => {
                 let (positions, problem) = workflows::read_layout(&root, org, &p.workflow);
-                v["workflow"] = p.workflow.json();
+                v["workflow"] = p.workflow.shown();
                 v["edges"] = p.workflow.edges_json();
                 v["layout"] = json!({"schema": 1, "positions": workflows::positions_json(&positions), "problem": problem});
             }
@@ -504,7 +504,7 @@ impl Engine {
             return Ok(match read {
                 Ok(p) => json!({
                     "ok": true, "written": false, "id": id, "sha": ledger::hex::sha256_hex(text),
-                    "workflow": p.workflow.json(), "edges": p.workflow.edges_json(), "warnings": said_json(&p.warnings),
+                    "workflow": p.workflow.shown(), "edges": p.workflow.edges_json(), "warnings": said_json(&p.warnings),
                 }),
                 Err(wrong) => json!({
                     "ok": false, "written": false, "id": id,
@@ -546,7 +546,7 @@ impl Engine {
         self.file_kept(org, &id, Some(&sha));
         self.emit(0, 0, "state", json!({"workflow": id, "org": org}));
         Ok(
-            json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.json(), "edges": parsed.workflow.edges_json(),
+            json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.shown(), "edges": parsed.workflow.edges_json(),
                 "warnings": said_json(&parsed.warnings)}),
         )
     }
@@ -606,7 +606,7 @@ impl Engine {
             "New tasks get this version. Tasks made before keep the one they were made with."
         };
         Ok(
-            json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.json(), "edges": parsed.workflow.edges_json(),
+            json!({"ok": true, "id": id, "sha": sha, "workflow": parsed.workflow.shown(), "edges": parsed.workflow.edges_json(),
                 "warnings": said_json(&parsed.warnings), "said": said}),
         )
     }
@@ -1318,6 +1318,17 @@ mod tests {
                 &p,
                 "finished",
                 &been(&["build", "review", "approval", "finished"])
+            ),
+            Some("build".into())
+        );
+        // Nor a step whose agent tries things in a copy: a message there would reach nobody whose work is kept.
+        let tries = text.replace("    access: read ", "    access: try ");
+        assert_ne!(tries, text);
+        assert_eq!(
+            reopen_step(
+                &parsed("build-and-review", &tries),
+                "finished",
+                &been(&["build", "review", "finished"])
             ),
             Some("build".into())
         );

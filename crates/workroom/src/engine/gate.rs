@@ -468,7 +468,7 @@ impl TurnCtx {
             turn_id: self.turn_id,
             rules: &self.rules,
             mode: &self.mode,
-            read_only: self.read_only,
+            read_only: self.access.read_only(),
         }
     }
 }

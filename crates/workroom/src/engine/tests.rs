@@ -854,6 +854,41 @@ fn a_run_that_ended_before_a_restart_still_gives_its_result() {
             "run": 8, "why": "a part was skipped", "output": ""}),
     );
     assert_eq!(eng.run_kept(7, 8).unwrap().1, "unsure");
+
+    // One of files that were tried in a copy is not taken for one of the item's work, however late it is asked for.
+    let of_a_copy = |n: i64| {
+        let (text, _) = eng.run_kept(7, n).unwrap();
+        text.contains("not of the item's work")
+    };
+    for (n, mark, word) in [(9, "check_try", "passed"), (10, "check_quick", "nothing")] {
+        note(
+            7,
+            json!({"text": "It ended", mark: word, "run": n, "tried": true, "output": ""}),
+        );
+        note(
+            7,
+            json!({"text": "It ended", mark: word, "run": n + 10, "tried": false, "output": ""}),
+        );
+        assert!(of_a_copy(n) && !of_a_copy(n + 10), "{mark}");
+    }
+    assert!(!of_a_copy(2));
+}
+
+/// Asked what the turn that runs may do, a task where none runs answers with the least, and never "writes".
+#[test]
+fn where_no_turn_runs_an_agent_may_do_the_least() {
+    let dir = testdir::TestDir::new("wr", "access-now");
+    let (eng, _, _) = engine_with_two_projects(&dir);
+    let sql = |sql: &str| {
+        eng.db(|c| c.execute_batch(sql).map_err(|e| e.to_string()))
+            .unwrap()
+    };
+    sql("INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (7, 1, 't', 'p', 'working', 1);
+         INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, 7, 'author', 'claude', 'idle', 1);
+         INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (7, 7, 'p', 'running', 1);");
+    assert_eq!(eng.access_now(7), Access::Writes);
+    sql("UPDATE turns SET state = 'done'");
+    assert_eq!(eng.access_now(7), Access::Reads);
 }
 
 /// A stop ends the quick check that goes, and what waits behind it does not begin in its place.

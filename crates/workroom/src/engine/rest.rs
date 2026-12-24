@@ -93,15 +93,20 @@ fn why_again(restart: bool) -> &'static str {
 }
 
 /// What the agent is told when the turn its account's usage limit cut starts again.
-pub fn again_prompt(request: &str, moved: bool) -> String {
+pub(super) fn again_prompt(request: &str, moved: bool, access: Access) -> String {
     if is_agent_command(request) {
         return request.trim().to_string();
     }
-    if moved {
-        format!("Your last turn was cut off because the account reached its usage limit. Nothing of the work is lost: go on from where it is. The request was:\n\n{request}")
+    let (reset, usual) = if moved {
+        ("", "Nothing of the work is lost: go on from where it is.")
     } else {
-        format!("Your last turn was cut off because the account reached its usage limit. It has reset now. Nothing is lost: go on from where you were. The request was:\n\n{request}")
-    }
+        (
+            " It has reset now.",
+            "Nothing is lost: go on from where you were.",
+        )
+    };
+    let on = access.goes_on(usual);
+    format!("Your last turn was cut off because the account reached its usage limit.{reset} {on} The request was:\n\n{request}")
 }
 
 /// Words with which Claude Code ends a turn that its account's usage limit refused, when no event said so. Only these:
@@ -421,7 +426,7 @@ impl Engine {
                     c,
                     "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, extra, person_id) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13)",
-                    params![sid, task_id, until + AFTER_RESET_SECS, now, again_prompt(request, false), request, ctx.by,
+                    params![sid, task_id, until + AFTER_RESET_SECS, now, again_prompt(request, false, ctx.access), request, ctx.by,
                         ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id, extra, ctx.person],
                 )
             });
@@ -607,14 +612,10 @@ impl Engine {
             }
             let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
             let restart = r["why"] == "restart";
-            // A row from before the request was kept has only the prompt to send; one a restart wrote has its own
-            // words (`recover.rs`).
             let request = text("request");
-            let prompt = if request.is_empty() || restart {
-                text("prompt")
-            } else {
-                again_prompt(&request, false)
-            };
+            // As it was written when the turn was cut (`rest_after`, `recover.rs`): what became of its work is said by
+            // what that turn was, whatever the item's step is now.
+            let prompt = text("prompt");
             // One cut on purpose, for an update, is told so: the start side cannot tell it from a crash.
             let prompt = if restart && !held {
                 let why = self.cut_why(r["cut_turn"].as_i64().unwrap_or(0));
@@ -716,20 +717,22 @@ mod tests {
 
     #[test]
     fn a_cut_command_of_the_agents_own_goes_again_bare_and_words_go_again_with_their_note() {
-        assert_eq!(again_prompt("/compact", false), "/compact");
+        let writes = Access::Writes;
+        assert_eq!(again_prompt("/compact", false, writes), "/compact");
         assert_eq!(
-            again_prompt("  /compact keep the plan\n", true),
+            again_prompt("  /compact keep the plan\n", true, writes),
             "/compact keep the plan"
         );
         assert_eq!(
-            super::super::recover::restart_prompt("/compact", false, true),
+            super::super::recover::restart_prompt("/compact", writes, true),
             "/compact"
         );
+        assert!(again_prompt("/srv/notes.md is wrong", false, writes)
+            .starts_with("Your last turn was cut off"));
         assert!(
-            again_prompt("/srv/notes.md is wrong", false).starts_with("Your last turn was cut off")
+            super::super::recover::restart_prompt("fix it", writes, true)
+                .starts_with("Workroom was restarted")
         );
-        assert!(super::super::recover::restart_prompt("fix it", false, true)
-            .starts_with("Workroom was restarted"));
         assert!(
             is_agent_command("/skill:review now")
                 && !is_agent_command("/")

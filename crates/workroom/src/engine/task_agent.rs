@@ -314,16 +314,15 @@ impl Engine {
     /// The agent a task's sandbox and turns run, in the step the task is in now: [`Engine::task_agent_for`].
     pub(crate) fn task_agent(&self, task_id: i64) -> R<AgentEntry> {
         // A step that cannot be read starts no turn; asked about for the page, it counts as one that only reads.
-        let step = self.step_reads(&self.row("tasks", task_id)?);
-        let read_only = step.unwrap_or(true);
-        self.task_agent_for(task_id, read_only)
+        let step = self.step_access(&self.row("tasks", task_id)?);
+        self.task_agent_for(task_id, step.unwrap_or(Access::Reads).keeps_nothing())
     }
 
     /// The agent of a task's turn: [`Engine::agent_of_task`] with the tools (MCP servers) the task is given now
     /// ([`Engine::tools_of_task`]), as [`Engine::with_tools`] gives them. A tool that is gone, or a program that is
     /// not there, refuses it.
-    pub(crate) fn task_agent_for(&self, task_id: i64, read_only: bool) -> R<AgentEntry> {
-        let tools = self.tools_of_task(task_id, read_only)?;
+    pub(crate) fn task_agent_for(&self, task_id: i64, keeps_nothing: bool) -> R<AgentEntry> {
+        let tools = self.tools_of_task(task_id, keeps_nothing)?;
         self.task_agent_with(task_id, &tools)
     }
 
@@ -338,9 +337,10 @@ impl Engine {
     /// task holds them, and those the person gave every agent (`agents = "every"`), each once.
     ///
     /// One the person took back from the named agent since (its file is there and no longer names the tool) is not
-    /// among them. A turn that only reads the work is not given a tool for every agent: nobody chose it for that
-    /// step, and what the tool changes is not in Workroom's hands. Nor is one whose key is for other organizations.
-    fn tools_of_task(&self, task_id: i64, read_only: bool) -> R<Vec<String>> {
+    /// among them. A turn of which nothing is kept (its step reads the work, or tries things) is not given a tool for
+    /// every agent: nobody chose it for that step, and what the tool changes is not in Workroom's hands. Nor is one
+    /// whose key is for other organizations.
+    fn tools_of_task(&self, task_id: i64, keeps_nothing: bool) -> R<Vec<String>> {
         let task = self.task(task_id)?;
         let mut tools: Vec<String> = task
             .agent_tools
@@ -356,7 +356,7 @@ impl Engine {
                 tools.retain(|id| now.tools.contains(id));
             }
         }
-        if !read_only {
+        if !keeps_nothing {
             let every = &self.agents().mcp_every;
             let away = self.tools_of_others(task_id, every)?;
             for id in every.iter().filter(|id| !away.contains(id)) {
