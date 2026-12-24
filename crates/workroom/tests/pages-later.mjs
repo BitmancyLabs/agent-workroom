@@ -4,7 +4,7 @@
 // later. While they are on their way a page of theirs waits; when they do not come, or belong to another Workroom than
 // this tab, the page and the dialogs say so in plain words and offer the reload, on a phone and at a desktop's width.
 //   node pages-later.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom } from "./kitpage.mjs";
+import { answerTo, startWorkroom } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-later");
 const { b, ok } = w;
@@ -15,7 +15,7 @@ const asked = () => b.evaluate(`performance.getEntriesByType("resource").filter(
 // `other`: it comes as another build has it.
 let how = "come", held = [];
 const other = async (requestId) => {
-  const text = await (await fetch(new URL(FILE, w.url))).text(), theirs = text.replace(/(["'`])[0-9a-f]{16}\1/g, "$1of another build$1");
+  const { text } = await answerTo(new URL(FILE, w.url)), theirs = text.replace(/(["'`])[0-9a-f]{16}\1/g, "$1of another build$1");
   ok(theirs !== text, "the file says what it was built from");
   await b.send("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "text/javascript" }], body: Buffer.from(theirs).toString("base64") });
 };

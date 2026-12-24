@@ -706,9 +706,11 @@ mod tests {
         let home = data_folder(t.path());
         let settings = t.path().join("settings");
         let mut deep = settings.join("deep");
-        while deep.as_os_str().len() < 4000 {
+        while deep.as_os_str().len() < 3980 {
             deep = deep.join("d".repeat(100));
         }
+        // Just under the longest path there can be (4096 with its end), however long the test's own folder is named.
+        deep = deep.join("d".repeat(4089 - deep.as_os_str().len()));
         fs::create_dir_all(&deep).unwrap();
         fs::write(settings.join("config.toml"), "# mine\n").unwrap();
         let made = make(
