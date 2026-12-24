@@ -1038,9 +1038,22 @@ try {
     assert.deepEqual(kindsOf([["note", { get: [], made: "wrote" }]]), ["versions"]);
     assert.deepEqual(kindsOf([["note", { warn: true, made: "failed" }], ["note", { made: "failed" }]]), ["event", "setup"]);
   });
+  check("the conversation: several questions of one card are all there, with the answers in their order", () => {
+    const ask = (...q) => ["ask", { question: true, permission_id: "p", input: { questions: q.map((question) => ({ question })) } }];
+    const answered = (answers) => ["answer", { permission_id: "p", tool: "AskUserQuestion", decision: "allow", by: "person", answers }];
+    const items = (...events) => build(events).blocks.flatMap((x) => x.items ?? []);
+    const [asked, said] = items(ask("Which tone?", "Which places?", "A price?"), answered({ "A price?": "$14", "Which places?": "Email, Shop", "Which tone?": "Warm" }));
+    assert.deepEqual(asked.questions, ["Which tone?", "Which places?", "A price?"]);
+    assert.equal(said.text, "1. Warm\n2. Email, Shop\n3. $14");
+    assert.equal(items(ask("Which tone?"), answered({ "Which tone?": "Warm" }))[1].text, "Warm", "one alone is not numbered");
+    assert.equal(items(answered({ "A price?": "$14", "Which tone?": "Warm" }))[0].text, "A price? $14\nWhich tone? Warm", "the questions are not loaded");
+    assert.equal(items(ask("Which tone?", "A price?"), answered({ "Which tone?": "Warm", "Price": "$14" }))[1].text, "1. Warm\n2. no answer\nPrice $14", "nothing said is lost");
+  });
   check("the conversation: what came of the agent's files is said in plain words, with the whole note under it", () => {
     const line = (text) => { const [b] = build([["note", { text, lines: ["wrote a.txt"] }]]).blocks; assert.equal(b.rows[0].text, text); return b.sum; };
     assert.equal(line("Out of the sandbox: 0 files written, 0 removed, 1 left out."), "The agent's work: 1 file not taken over");
+    const own = build([["note", { text: "Out of the sandbox: 0 files written, 0 removed, 1 left out.", lines: ["left out .git: git metadata"] }]]).blocks[0].sum;
+    assert.equal(own, "The agent's work: no file saved or removed", "the folder's own .git is no lost work");
     assert.equal(line("Out of the sandbox: 12 files written, 1 removed, 0 left out."), "The agent's work: 12 files saved, 1 file removed");
     assert.equal(line("Sandbox ready (process fence (bubblewrap)). 3 files handed in. Network: none."), "Workroom set up the sandbox");
     assert.equal(line("No sandbox, as you chose for this project: the agent runs as you, on this computer. 3 files handed in. Network: open."), "The agent runs with no sandbox");

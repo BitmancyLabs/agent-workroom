@@ -174,19 +174,34 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT e.kind, e.data FROM events e LEFT JOIN sessions s ON s.id = e.session_id \
-                 WHERE e.task_id = ?1 AND e.kind IN ('prompt', 'say', 'answer') AND (s.role IS NULL OR s.role = 'author') ORDER BY e.id",
+                 WHERE e.task_id = ?1 AND e.kind IN ('prompt', 'say', 'ask', 'answer') AND (s.role IS NULL OR s.role = 'author') ORDER BY e.id",
                 params![task_id],
             )
         })?;
         let mut said: Vec<Said> = Vec::new();
+        // The questions of each card, in the order they were asked: answers are kept by the question's words, in no order.
+        let mut asked: HashMap<String, Vec<String>> = HashMap::new();
         for e in &events {
             let data: Value = e["data"]
                 .as_str()
                 .and_then(|s| serde_json::from_str(s).ok())
                 .unwrap_or(Value::Null);
+            let card = data["permission_id"].to_string();
+            if e["kind"] == "ask" {
+                let questions = data["input"]["questions"].as_array().into_iter().flatten();
+                let words = questions.filter_map(|q| q["question"].as_str().map(str::to_string));
+                asked.insert(card, words.collect());
+                continue;
+            }
             // A question on a card and what the person answered to it. One they did not answer has no answers.
             if e["kind"] == "answer" {
-                for (question, answer) in data["answers"].as_object().into_iter().flatten() {
+                let mut answers: Vec<_> =
+                    data["answers"].as_object().into_iter().flatten().collect();
+                let order = asked.get(&card).map_or(&[][..], Vec::as_slice);
+                answers.sort_by_key(|(q, _)| {
+                    order.iter().position(|o| o == *q).unwrap_or(order.len())
+                });
+                for (question, answer) in answers {
                     said.push(Said::Answered(
                         question.trim().to_string(),
                         answer.as_str().unwrap_or("").trim().to_string(),
@@ -288,6 +303,7 @@ mod tests {
             .unwrap();
         let question =
             |q: &str| json!({"question": true, "input": {"questions": [{"question": q}]}});
+        let two = json!([{"question": "Who is it for?"}, {"question": "By when?"}]);
         for (kind, data) in [
             ("prompt", json!({"text": "Write the offer"})),
             ("say", json!({"text": "First, what I found. ".repeat(200)})),
@@ -300,6 +316,14 @@ mod tests {
                 "answer",
                 json!({"decision": "allow", "answers": {}, "tool": "Bash"}),
             ),
+            (
+                "ask",
+                json!({"question": true, "permission_id": 7, "input": {"questions": two}}),
+            ),
+            (
+                "answer",
+                json!({"decision": "allow", "permission_id": 7, "answers": {"By when?": "Friday", "Who is it for?": "Shops"}}),
+            ),
             ("ask", question("Which colour?")),
             ("answer", json!({"decision": "deny", "message": "No"})),
             ("say", json!({"text": "It is in offer.txt."})),
@@ -309,6 +333,7 @@ mod tests {
         let prompt = e.carry_chat(chat).map_err(|e| e.text).unwrap()["prompt"].clone();
         // The question stands whole, however much its agent said before it.
         let said = "not shown)\n\nAgent: What does it cost?\n\nMe: $24, until Sunday\n\n\
+                    Agent: Who is it for?\n\nMe: Shops\n\nAgent: By when?\n\nMe: Friday\n\n\
                     Agent: It is in offer.txt.\n\nWhat to do now";
         assert!(prompt.as_str().unwrap().contains(said), "{prompt}");
     }

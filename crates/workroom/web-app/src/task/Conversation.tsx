@@ -77,7 +77,7 @@ function ItemView({ item }: { item: Item }) {
     case "say": return item.kind === "say"
       ? <div className="say md-say" data-kind={item.kind} data-entry={entry}><Markdown text={item.text} /></div>
       : <div className="say" data-kind={item.kind} data-entry={entry}>{item.text}</div>;
-    case "asked": return <div className="say asked md-say" data-kind="ask" data-entry={entry}><span className="asked-label">Asks you</span><Markdown text={item.question} /></div>;
+    case "asked": return <div className="say asked md-say" data-kind="ask" data-entry={entry}><span className="asked-label">Asks you</span>{item.questions.length > 1 ? <ol className="asked-list">{item.questions.map((q, i) => <li key={i}><Markdown text={q} /></li>)}</ol> : <Markdown text={item.questions[0] ?? ""} />}</div>;
     case "event": return <div className="event" data-kind={item.kind}>{item.text}</div>;
   }
 }

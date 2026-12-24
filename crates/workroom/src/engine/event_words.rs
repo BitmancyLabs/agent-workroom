@@ -7,16 +7,17 @@
 use agent::guards::redact;
 use serde_json::Value;
 
-/// The words of an event, as whoever reads the conversation sees them: a question's own, the answers picked, else its
+/// The words of an event, as whoever reads the conversation sees them: every question of a card, the answers picked, else its
 /// text.
 pub(super) fn words_of(kind: &str, data: &Value) -> String {
     match kind {
         // A request to use a tool is no question: its words are the tool's.
         "ask" if matches!(data["question"], Value::Null | Value::Bool(false)) => String::new(),
-        "ask" => data["input"]["questions"][0]["question"]
-            .as_str()
-            .unwrap_or("")
-            .to_string(),
+        "ask" => {
+            let questions = data["input"]["questions"].as_array().into_iter().flatten();
+            let words: Vec<&str> = questions.filter_map(|q| q["question"].as_str()).collect();
+            words.join("\n")
+        }
         "answer" if data["decision"] == "deny" => String::new(),
         "answer" => data["answers"].as_object().map_or(String::new(), |all| {
             let picked: Vec<&str> = all.values().filter_map(Value::as_str).collect();
@@ -69,8 +70,11 @@ mod tests {
         let wrote =
             json!({"text": "You wrote: Shorter", "comment": true, "by": "person", "moved": null});
         assert_eq!(to_index("note", &wrote), "you wrote: shorter");
-        let asked = json!({"question": "x", "input": {"questions": [{"question": "Which İ?"}]}});
-        assert_eq!(to_index("ask", &asked), "Which İ?".to_lowercase());
+        let asked = json!({"question": "x", "input": {"questions": [{"question": "Which İ?"}, {"question": "What price?"}]}});
+        assert_eq!(
+            to_index("ask", &asked),
+            "Which İ?\nWhat price?".to_lowercase()
+        );
         assert_eq!(
             to_index("ask", &json!({"question": null, "text": "ls"})),
             ""
