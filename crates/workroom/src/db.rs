@@ -59,6 +59,17 @@ pub mod tries;
 /// (`engine::cut_runs`), and the order of the line for heavy commands at a restart with the commands that restart
 /// cut (`engine::kept_places`). `database_log` holds what was
 /// done to the database itself (`crate::database`) until the record has it: written in the same step as the change.
+/// `suggestions` holds what named agents suggested to keep in mind (`engine::suggestions`): its `kind` (`note`, or
+/// `advice`, which changes nothing), the agent it is about (`org`, `agent`, and which `life` of that id,
+/// `crate::track`), the agent that made it (`by_agent`), what it would do (`action`: `add`, `change`, `remove`) to which
+/// `note`, what that note said then (`was`), the words suggested, why, what happened that shows it, the tasks it is
+/// based on, a digest by which the same one is known again (`same`), and what became of it (`state`: `open`,
+/// `approved`, `dismissed`). `note_changes` holds each change of an agent's note file made in Workroom, with the file's
+/// whole text before and after (null: no file), so that it can be undone. It is written before the file is, and `done`
+/// once the file and the record have it: a stop in between is gone on from (`detail` is what the record is to say, `mark`
+/// by what its entry there is known: random, since a number is given again where an older copy is put back).
+/// `person_id` is who decided the suggestion (empty while it waits), and whose change it is.
+/// Neither gives an agent anything: what an agent is told is read from its files.
 /// `people` holds the people of this Workroom (`crate::people`, which makes the table).
 ///
 /// `projects` stands here as the first version of the database had it. The second takes what is about its folder out of it,
@@ -207,6 +218,19 @@ CREATE INDEX IF NOT EXISTS shares_project ON shares (project_id);
 CREATE TABLE IF NOT EXISTS project_files (project_id INTEGER NOT NULL, name TEXT NOT NULL, bytes INTEGER NOT NULL,
   sha256 TEXT NOT NULL, by TEXT NOT NULL, task_id INTEGER NOT NULL DEFAULT 0, text INTEGER NOT NULL DEFAULT 0,
   ts INTEGER NOT NULL, PRIMARY KEY (project_id, name));
+CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, org TEXT NOT NULL,
+  agent TEXT NOT NULL, life INTEGER NOT NULL, by_agent TEXT NOT NULL, action TEXT NOT NULL, note TEXT NOT NULL,
+  was TEXT NOT NULL, text TEXT NOT NULL, why TEXT NOT NULL, happened TEXT NOT NULL, based_on TEXT NOT NULL,
+  same TEXT NOT NULL, from_task INTEGER NOT NULL, from_turn INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'open',
+  ts INTEGER NOT NULL, decided_ts INTEGER NOT NULL DEFAULT 0, person_id TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS suggestions_state ON suggestions (state, id);
+CREATE INDEX IF NOT EXISTS suggestions_agent ON suggestions (org, agent, life, id);
+CREATE INDEX IF NOT EXISTS suggestions_turn ON suggestions (from_turn);
+CREATE TABLE IF NOT EXISTS note_changes (id INTEGER PRIMARY KEY, org TEXT NOT NULL, agent TEXT NOT NULL,
+  life INTEGER NOT NULL, note TEXT NOT NULL, was TEXT, is_now TEXT, how TEXT NOT NULL, suggestion INTEGER NOT NULL,
+  ts INTEGER NOT NULL, detail TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0, mark TEXT NOT NULL DEFAULT '',
+  person_id TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS note_changes_agent ON note_changes (org, agent, life, id);
 ";
 
 /// Rows of `turns` or `sessions` as a reader gets them: a cost that was never reported is `null`, not 0. The
@@ -301,6 +325,21 @@ fn mark(conn: &Connection) -> Result<(i64, u64, i64), String> {
 fn others(conn: &Connection) -> Result<i64, String> {
     conn.query_row("PRAGMA data_version", [], |r| r.get(0))
         .map_err(err)
+}
+
+/// The tables that any start makes where they are missing, whatever the database's version: each name with the words
+/// that make it. One of them can be made beforehand in a database of any age. (A table that a [`Step`] makes is none.)
+pub fn made_when_missing() -> Result<Vec<(String, String)>, String> {
+    let conn = Connection::open_in_memory().map_err(err)?;
+    bring_up(&conn, &[])?;
+    Ok(rows(
+        &conn,
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        [],
+    )?
+    .iter()
+    .filter_map(|r| Some((r["name"].as_str()?.into(), r["sql"].as_str()?.into())))
+    .collect())
 }
 
 /// Bring the database to what this program needs, inside the caller's transaction. Says whether anything was changed.
@@ -566,6 +605,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // that named agent's name and instructions as they were when the task was made: what its agent is told
         ("tasks", "agent_name"),
         ("tasks", "agent_notes"),
+        // that named agent's notes (`agent_files::notes`), which the person approved, as they were then: what it is told
+        ("tasks", "agent_learned"),
         // the ids of the tools (MCP servers) that named agent had when the task was made (or when a workflow's step
         // put it on the task), split at commas; empty is none. What each is comes from the settings as they are
         ("tasks", "agent_tools"),

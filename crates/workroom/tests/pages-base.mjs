@@ -59,6 +59,9 @@ try {
   await b.goto(`${w.url}#task-${r}`);
   await b.until("document.querySelector('#act-update')?.textContent === 'Update from main after this turn' && !document.querySelector('#act-update').hidden",
     "Update from main to be offered while the turn runs", 20000);
+  // Update is offered before the agent has started. Notes in a row share one line, which shows the latest: pressed so
+  // early, "Agent started" would take the place of the line looked for below. Its first words end that row.
+  await b.until("/turn 1 of this conversation/.test(document.querySelector('#stream').innerText)", "the agent's first words", 20000);
   fs.writeFileSync(`${w.repo}/came-later.txt`, "later\n");
   git(w.repo, "add", "-A"); git(w.repo, "commit", "-q", "-m", "came later");
   const later = git(w.repo, "rev-parse", "main").trim();

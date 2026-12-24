@@ -529,7 +529,7 @@ pub fn record(work: &Work, org: &str, by: By, who: &Subject, since: i64) -> Valu
     })
 }
 
-/// When an agent's instructions, model, login, tools or mode changed, newest first, with what changed; and the numbers of
+/// When an agent's instructions, notes, model, login, tools or mode changed, newest first, with what changed; and the numbers of
 /// all its work before and after the latest change. A task with turns on both sides says nothing of either: it is in
 /// neither, and counted. So is one with a turn of which it is not known what file it ran with.
 pub fn changes(
@@ -595,6 +595,7 @@ fn differences(was: &Version, is: &Version) -> Vec<Value> {
     }
     [
         "instructions",
+        "notes",
         "kind",
         "account",
         "model",
@@ -605,7 +606,7 @@ fn differences(was: &Version, is: &Version) -> Vec<Value> {
     .into_iter()
     .filter(|k| was[*k] != is[*k])
     .map(|k| {
-        if k == "instructions" {
+        if ["instructions", "notes"].contains(&k) {
             json!({"what": k})
         } else {
             json!({"what": k, "from": was[k], "to": is[k]})

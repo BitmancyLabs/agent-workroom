@@ -1492,6 +1492,7 @@ mod tests {
             "tidied": lock(&e.tidied),
             "lead_settling": lock(&e.lead_settling),
             "after_looking": lock(&e.after_looking),
+            "note_changes": lock(&e.note_changes),
             "SAVING_SETTINGS": lock(&settings_page::SAVING_SETTINGS),
             "SAVING_ORG_FILES": lock(&agents_page::SAVING_ORG_FILES),
         }

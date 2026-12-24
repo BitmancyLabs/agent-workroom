@@ -566,6 +566,206 @@ fn a_copy_takes_the_place_of_a_damaged_database_and_what_cannot_be_known_is_stri
     );
 }
 
+/// A copy from when the agent ann was in her first life, and a second since, made again by the person. A suggestion for
+/// the first waits in both. The copy says too that the record's history of agents is still to be read.
+fn ann_made_again(home: &Path) -> copies::Copy {
+    use crate::track;
+    let ann = |instructions: &str| crate::agent_files::NamedAgent {
+        id: "ann".into(),
+        instructions: instructions.into(),
+        ..Default::default()
+    };
+    let c = raw(home);
+    track::note_version(&c, "default", &ann("One."), true, 10).unwrap();
+    c.execute_batch(
+        "INSERT INTO suggestions (id, kind, org, agent, life, by_agent, action, note, was, text, why, happened, based_on, same, from_task, from_turn, ts) \
+         VALUES (1, 'note', 'default', 'ann', 1, 'ann', 'add', '', '', 'For the first.', 'w', 'h', '[]', 's', 1, 1, 11);",
+    )
+    .unwrap();
+    let copy = went_on(home);
+    track::older::begin(&c, 500, 20).unwrap();
+    let begun = track::older::begin(&c, 900, 20).unwrap().unwrap();
+    track::older::set_done(&c, &begun, 20).unwrap();
+    track::note_removed(&c, "default", "ann", 30).unwrap();
+    track::note_version(&c, "default", &ann("Two."), true, 40).unwrap();
+    copy
+}
+
+fn life_of_ann(home: &Path) -> Option<i64> {
+    let all = crate::track::versions(&raw(home), "default", "ann").unwrap();
+    crate::track::life_now(&all, false)
+}
+
+#[test]
+fn an_agent_made_again_since_the_copy_stays_another_one() {
+    let t = TestDir::new("wr-database", "agent-again");
+    let home = data(&t);
+    let copy = ann_made_again(&home);
+    let versions = all(&home, "SELECT * FROM agent_versions ORDER BY id");
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(
+        all(&home, "SELECT * FROM agent_versions ORDER BY id"),
+        versions
+    );
+    // What waits is for the one before, and shows as that: it cannot be approved into the new one.
+    assert_eq!(life_of_ann(&home), Some(2));
+    assert_eq!(
+        all(&home, "SELECT life, state FROM suggestions"),
+        [json!({"life": 1, "state": "open"})]
+    );
+    // Her history is not read out of the record a second time, on top of what was taken over.
+    let begun = crate::track::older::begin(&raw(&home), 5000, 50).unwrap();
+    assert_eq!(begun.and_then(|b| b.record), None);
+    assert_eq!(
+        all(
+            &home,
+            "SELECT lines FROM upkeep WHERE name = 'track_record_then'"
+        ),
+        [json!({"lines": 500})]
+    );
+}
+
+#[test]
+fn where_nobody_can_say_who_an_agent_is_now_no_suggestion_waits() {
+    let t = TestDir::new("wr-database", "agent-unknown");
+    let home = data(&t);
+    let copy = ann_made_again(&home);
+    let whole = bytes(&home);
+    std::fs::write(crate::paths::db_file(&home), vec![7u8; whole.len()]).unwrap();
+    let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert!(done.unread.is_some());
+    assert_eq!(life_of_ann(&home), Some(1), "as far as the copy knows");
+    assert!(all(&home, "SELECT * FROM suggestions").is_empty());
+}
+
+/// One suggestion, and one change of a note that is `done` or not; their numbers.
+fn suggested(c: &Connection, done: i64) -> (i64, i64) {
+    c.execute_batch(
+        "INSERT INTO suggestions (kind, org, agent, life, by_agent, action, note, was, text, why, happened, based_on, same, from_task, from_turn, ts) \
+         VALUES ('note', 'default', 'ann', 1, 'ann', 'add', '', '', 'T', 'w', 'h', '[]', 's', 1, 1, 11);",
+    )
+    .unwrap();
+    let suggestion = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO note_changes (org, agent, life, note, is_now, how, suggestion, ts, mark, done) \
+         VALUES ('default', 'ann', 1, 'n', 'T', 'suggestion.approve', ?1, 11, 'm', ?2)",
+        [suggestion, done],
+    )
+    .unwrap();
+    (suggestion, c.last_insert_rowid())
+}
+
+/// A database that knew suggestions already, and the copy made before it did.
+fn copy_from_before_suggestions(home: &Path) -> copies::Copy {
+    raw(home)
+        .execute_batch("DROP TABLE suggestions; DROP TABLE note_changes; PRAGMA user_version = 0;")
+        .unwrap();
+    let conn = open(home).unwrap();
+    for _ in 0..3 {
+        suggested(&conn, 1);
+    }
+    // The last ones are gone by now, and their numbers were given all the same: a card or the record may have them.
+    assert_eq!(suggested(&conn, 1), (4, 4));
+    copies::list(home).remove(0)
+}
+
+#[test]
+fn numbers_go_on_in_a_table_that_the_copy_does_not_have_yet() {
+    let t = TestDir::new("wr-database", "newer-tables");
+    let home = data(&t);
+    let copy = copy_from_before_suggestions(&home);
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(db::version(&raw(&home)).unwrap(), 0);
+    let conn = open(&home).unwrap();
+    assert_eq!(suggested(&conn, 1), (5, 5));
+    ids_are_given(&conn);
+}
+
+/// The start after a copy went back has given the tables that the copy did not have their triggers: each row made since
+/// has an id of its own, and keeps it.
+fn ids_are_given(conn: &Connection) {
+    suggested(conn, 1);
+    let mut ids = Vec::new();
+    for table in ["suggestions", "note_changes"] {
+        let rows = db::rows(conn, &format!("SELECT uid FROM {table}"), []).unwrap();
+        assert_eq!(rows.len(), 2, "{table}");
+        ids.extend(rows.iter().map(|r| r["uid"].as_str().unwrap().to_string()));
+        let other = conn.execute(&format!("UPDATE {table} SET uid = 'another'"), []);
+        assert!(other.is_err(), "an id of {table} stays");
+    }
+    assert!(ids.iter().all(|id| id.len() == 36), "{ids:?}");
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 4, "each row has its own");
+}
+
+#[test]
+fn a_suggestion_and_a_change_of_a_note_keep_their_ids_when_a_copy_goes_back() {
+    let t = TestDir::new("wr-database", "suggestion-ids");
+    let home = data(&t);
+    suggested(&open(&home).unwrap(), 1);
+    let ids = "SELECT s.uid AS s, n.uid AS n FROM suggestions s JOIN note_changes n ON n.suggestion = s.id";
+    let given = all(&home, ids);
+    let whole = went_on(&home);
+    put_back::put_back(&home, &whole, 1_800_000_100).unwrap();
+    drop(open(&home).unwrap());
+    assert_eq!(all(&home, ids), given);
+    assert_eq!(given[0]["s"].as_str().unwrap().len(), 36);
+    assert_eq!(given[0]["n"].as_str().unwrap().len(), 36);
+}
+
+#[test]
+fn numbers_go_on_far_away_where_those_given_cannot_be_read() {
+    let t = TestDir::new("wr-database", "newer-tables-damaged");
+    let home = data(&t);
+    let copy = copy_from_before_suggestions(&home);
+    let whole = bytes(&home);
+    std::fs::write(crate::paths::db_file(&home), vec![7u8; whole.len()]).unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    let conn = open(&home).unwrap();
+    assert_eq!(suggested(&conn, 1), (1_000_001, 1_000_001));
+    ids_are_given(&conn);
+}
+
+#[test]
+fn a_change_of_a_note_that_was_under_way_in_the_copy_is_not_gone_on_with() {
+    for damaged in [false, true] {
+        let t = TestDir::new("wr-database", "cut-change");
+        let home = data(&t);
+        let c = raw(&home);
+        suggested(&c, 1);
+        let (_, cut) = suggested(&c, 0);
+        let copy = went_on(&home);
+        // It came to nothing since, and another one was cut just now: that one is about the files as they are.
+        c.execute("DELETE FROM note_changes WHERE id = ?1", [cut])
+            .unwrap();
+        c.execute_batch(
+            "INSERT INTO note_changes (id, org, agent, life, note, how, suggestion, ts) VALUES (9, 'default', 'ann', 1, 'n', 'x', 0, 12);",
+        )
+        .unwrap();
+        drop(c);
+        if damaged {
+            let whole = bytes(&home);
+            std::fs::write(crate::paths::db_file(&home), vec![7u8; whole.len()]).unwrap();
+        }
+        put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+        let kept = if damaged {
+            vec![]
+        } else {
+            vec![json!({"id": 9})]
+        };
+        assert_eq!(
+            all(&home, "SELECT id FROM note_changes WHERE done = 0"),
+            kept
+        );
+        assert_eq!(
+            all(&home, "SELECT id FROM note_changes WHERE done = 1"),
+            [json!({"id": 1})],
+            "what was done stays"
+        );
+    }
+}
+
 #[test]
 fn a_copy_of_an_old_version_that_lacks_tables_goes_back_too() {
     let t = TestDir::new("wr-database", "old-back");

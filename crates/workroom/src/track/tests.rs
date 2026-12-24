@@ -127,6 +127,7 @@ impl Made {
     fn copied(&self, row: &mut Value, agent: &str) {
         if let Some(a) = self.files.borrow().get(agent) {
             row["agent_notes"] = json!(a.instructions);
+            row["agent_learned"] = json!(a.learned);
             row["agent_tools"] = json!(a.tools.join(","));
             row["model"] = json!(a.model);
             row["effort"] = json!(a.effort);
@@ -613,6 +614,52 @@ fn a_period_takes_the_tasks_worked_on_in_it_whole() {
     assert_eq!(r["numbers"]["tasks"], json!(1));
     assert!(near(&r["numbers"]["cost"]["usd"], 2.0));
     assert_eq!(r["tasks"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn whose_a_task_is_is_unsure_only_in_the_second_another_agent_took_the_name() {
+    let mut m = Made::new();
+    m.agent("ann", |_| (), true);
+    let first = m.ts;
+    m.ts += 60;
+    note_removed(&m.c, "default", "ann", m.ts).unwrap();
+    m.agent("ann", |_| (), true);
+    let all = versions(&m.c, "default", "ann").unwrap();
+    assert!(life_unsure(&all, 2, m.ts));
+    assert!(!life_unsure(&all, 2, m.ts + 1), "made after it");
+    assert!(!life_unsure(&all, 1, first), "none had the name before");
+}
+
+#[test]
+fn an_agent_of_a_removed_organization_does_not_go_on_when_its_file_is_there_again() {
+    let mut m = Made::new();
+    m.agent("ann", |_| (), true);
+    m.agent("bob", |_| (), true);
+    m.agent("cat", |_| (), true);
+    m.ts += 60;
+    note_removed(&m.c, "default", "cat", m.ts).unwrap();
+    // Bob's file was taken away by hand a while before.
+    let file = |id: &str| crate::agent_files::Listed {
+        id: id.into(),
+        file: Default::default(),
+        agent: Ok(m.files.borrow()[id].clone()),
+    };
+    note_folder(&m.c, "default", &[file("ann")], m.ts).unwrap();
+    note_org_removed(&m.c, "other", m.ts).unwrap();
+    assert!(!versions(&m.c, "default", "ann").unwrap()[0].ended());
+    let gone = m.ts;
+    note_org_removed(&m.c, "default", gone + 60).unwrap();
+    let last = |id: &str| versions(&m.c, "default", id).unwrap().pop().unwrap();
+    for (id, ts) in [("ann", gone + 60), ("bob", gone), ("cat", gone)] {
+        let last = last(id);
+        assert_eq!((last.how.as_str(), last.ts, last.life), (REMOVED, ts, 1));
+    }
+    // The same files again, word for word.
+    let again = [file("ann"), file("bob"), file("cat")];
+    note_folder(&m.c, "default", &again, gone + 120).unwrap();
+    for id in ["ann", "bob", "cat"] {
+        assert_eq!(last(id).life, 2, "{id}");
+    }
 }
 
 #[test]
@@ -1167,6 +1214,50 @@ fn what_an_agent_may_do_without_asking_is_a_change_and_whom_it_may_message_is_no
         ch["dates"],
         json!([{"ts": m.ts, "what": [{"what": "mode", "from": "", "to": "accept-edits"}]}])
     );
+}
+
+#[test]
+fn a_note_an_agent_got_is_a_change_of_it_and_an_agent_without_one_is_as_before() {
+    let mut m = Made::new();
+    let first = m.agent("ann", |_| (), true);
+    // What was kept before there were notes says nothing of them, and is the same version still.
+    let kept = versions(&m.c, "default", "ann").unwrap().remove(0).said;
+    assert!(!kept.contains("notes"), "{kept}");
+    m.task(1, 1, "ann", "");
+    let before = m.turn(1, "ann", "doing", "person", "done", Some(1.0));
+    m.ts += 60;
+    let learned = "- [one] Look twice.";
+    let second = m.agent("ann", |a| a.learned = learned.into(), false);
+    m.task(2, 1, "ann", "");
+    let after = m.turn(2, "ann", "doing", "person", "done", Some(1.0));
+    assert_eq!((m.whose(before).2, m.whose(after).2), (first, second));
+    let ch = changes(&m.c, &load(&m.c, 0).unwrap(), "default", "ann", 1).unwrap();
+    assert_eq!(ch["dates"][0]["what"], json!([{"what": "notes"}]));
+    assert_eq!(
+        (
+            &ch["latest"]["before"]["tasks"],
+            &ch["latest"]["after"]["tasks"]
+        ),
+        (&json!(1), &json!(1))
+    );
+    // A task that was told other notes than the version says did not run with it.
+    m.files.borrow_mut().get_mut("ann").unwrap().learned = "- [one] Look once.".into();
+    m.task(3, 1, "ann", "");
+    let other = m.turn(3, "ann", "doing", "person", "done", Some(1.0));
+    assert_eq!(m.whose(other).2, 0);
+}
+
+#[test]
+fn an_agent_whose_file_comes_back_is_the_same_one_whatever_its_notes_say_by_then() {
+    let m = Made::new();
+    m.agent("ann", |_| (), true);
+    note_folder(&m.c, "default", &[], m.ts).unwrap();
+    m.agent("ann", |a| a.learned = "- [one] Look twice.".into(), false);
+    let lives = |m: &Made| life_now(&versions(&m.c, "default", "ann").unwrap(), false);
+    assert_eq!(lives(&m), Some(1));
+    note_folder(&m.c, "default", &[], m.ts).unwrap();
+    m.agent("ann", |a| a.instructions = "Other words.".into(), false);
+    assert_eq!(lives(&m), Some(2));
 }
 
 #[test]

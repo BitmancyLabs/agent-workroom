@@ -881,7 +881,7 @@ Accounts, asks every program again and waits for the answers.
 ### Track record
 
 An agent opened on the Agents page says first how it has done, over the last 30 days or in all; its card says it in one
-line ("12 finished, 2 sent back", the second being how many of its tasks came back). Work done with no named agent has
+line ("12 finished, 2 tasks sent back": how many came back, where the record says how many times too). Work done with no named agent has
 the same record under "Work with no named agent", below the agents, one card for each login it ran as. It is not a
 grade: the kind of work moves these numbers more than the agent does, so nothing is ranked and no share is worked out.
 
@@ -898,9 +898,9 @@ grade: the kind of work moves these numbers more than the agent does, so nothing
   sends again itself, after a cut or a move to another login, is none.
 - **Cost**: what the programs reported, with how many turns reported nothing, and for each finished task: the cost of
   its finished and dropped tasks, divided by the finished ones. With nothing reported it is not known, never 0.
-- The same for each program and model it ran as, and before and after the latest change of its instructions, program,
-  model, thinking level, login, tools or mode (what it may do without asking). Whom it may message is not one of them. A
-  task worked on both before and after is in neither.
+- The same for each program and model it ran as, and before and after the latest change of its instructions,
+  [notes](#notes), program, model, thinking level, login, tools or mode (what it may do without asking). Whom it may
+  message, and whose notes it may suggest, are not among them. A task worked on both before and after is in neither.
 - The tasks themselves, to open: the newest 200.
 
 What is not known is said, not guessed:
@@ -914,9 +914,11 @@ What is not known is said, not guessed:
   older one is taken as whole only where a stored line shows it. A task with even one other turn is in no cost but the
   one shown apart ("Apart from these").
 - A file changed in a text editor has the date Workroom first saw the change.
-- A removed agent's record stays, under "Agents no longer here". A new agent of the same id starts with none of it. A
+- A removed agent's record stays, under "Agents no longer here". A new agent of the same id starts with none of it, and
+  so does one in an organization that was removed and made again. A
   file deleted by hand and put back as it was goes on as the same agent; one that comes back saying something else is a
-  new one, once Workroom saw the first gone.
+  new one, once Workroom saw the first gone. Its notes, files of their own, do not count for that. The same goes for each agent of an organization whose folder is deleted by
+  hand; that one is seen when Workroom starts.
 - An agent whose file could never be read has no record yet.
 
 `GET /api/track-record` gives the same to a program. It only reads, and changes nothing an agent may do.
@@ -1110,7 +1112,7 @@ Over the API, each change in the record, by the person:
 | `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits", "accounts"}`. Without an id it is named after its name. `accounts` lists the ids of the accounts it may use: every other account that all organizations may use is then for the ones there are now (its `orgs`), and a picked one that only some may use is for this one too. Without `accounts` it may use every account that names no organization. The computer's own logins are everyone's. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about`, `notes` or `limits`; a key left out stays. In `limits` a key with an empty word (or `null`) takes that limit out, and one not named stays; a key that is not a limit, or a word its setting does not know, is refused (400). For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/initiative` | Setup's question, how much its agents decide on their own: `{"choice": "finish" | "ask" | ""}` writes that answer as the first paragraph of its notes ("How much agents decide on their own: ..."), replacing the one there, or takes it out; the record has it as a change of the notes. `GET /api/orgs` gives each organization's `initiative`: the choice, `own` for a paragraph the person reworded, or empty. Workroom has no answer of its own |
-| `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
+| `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files with their notes; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
 | `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents: the [requests below](#named-agents) |
 | `GET /api/projects/N/agents` | The named agents a task on project N can be started as: those of its organization |
 | `GET /api/projects/N/packages` | Project N's lists of Python packages (`lists`), the packages each names (`named`: `list`, `packages` with `name` and `version`), the Python they would be downloaded for (`python`: `version`, `path`), when the project asks for a newer Python than its agents have, the gap (`gap`: `words`, `needs`, `found` with the `version` and `folder` of a new-enough Python on this computer, or null), the last download's failure (`failed`: `said`, `details`, `when`; null once one works), what was downloaded of them (`downloaded`: `count`, `bytes`, `about` with the lists, the Python version, when, and what was left out; or null), whether its agents' network reaches the package index (`index`), and whether a download runs now (`busy`) |
@@ -1140,6 +1142,9 @@ What the others hold is a number with no name to it: how many things wait on you
 Needs you), how many open tasks they have, how many notifications are unread. Only the menu that switches, the
 Organizations page and the choice of which organizations may use an account name an organization that is not open. A
 browser's own notification about something elsewhere says only that it waits in another organization.
+
+What an agent suggests for an agent's [notes](#notes) belongs to the organization of the agent it is for, also when the
+project of the task it came from has moved: the card then says "a task in another organization" in place of its title.
 
 The pages about this whole computer (Accounts, Usage and budgets, Tools, Schedules and webhooks, the Record, the projects
 under Settings) start with the open organization's part and what belongs to none, say how much more there is, and show
@@ -1200,10 +1205,11 @@ mode: ask
 Look for what the change breaks before what it adds.
 ```
 
-Only the keys shown are read, each one line, and three more: `account`, the id of an [account](#accounts) of the same
-`kind`, whose login its tasks run with, `tools`, the ids of the [tools](#tools-mcp-servers) its tasks are given, and
+Only the keys shown are read, each one line, and four more: `account`, the id of an [account](#accounts) of the same
+`kind`, whose login its tasks run with, `tools`, the ids of the [tools](#tools-mcp-servers) its tasks are given,
 `messages`, what its agent may do with [messages between agents](messages.md#each-agents-own-say): `both` (the
-default), `send`, `receive` or `off`. A file with another key, a `kind` Workroom does not know, an account or a tool that is not in the settings file, or
+default), `send`, `receive` or `off`, and `suggests`, whose [notes](#notes) it may suggest a change of: `self` (the
+default), `org` or `off`. A file with another key, a `kind` Workroom does not know, an account or a tool that is not in the settings file, or
 a mode that is not one of the three is listed with what is wrong and not used. The thinking level (`effort`) is checked
 when the page saves the agent, not when its file is read: one of `low`, `medium`, `high`, `xhigh` and `max`, or a level
 its program has said it offers. A named agent holds no sign-in, key, machine name or
@@ -1248,11 +1254,11 @@ Over the API, each change in the record, by the person (`named_agent.add`, `name
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs/ORG/agents` | The named agents of organization `ORG` (`default` for the built-in one): `agents`, each an agent as `id`, `name`, `about`, `kind`, `account`, `model`, `effort`, `mode`, `tools` and `instructions`, with its `file` and `ok: true`; one that cannot be used is there as only `id`, `file`, `ok: false` and `problem`, saying why; with the `org` whose agents these are, the `folder`, the `kinds` (each kind's word and name), and the words each choice may take: `modes`, `messages` and `efforts` (the thinking levels any program takes; a program that says which it offers adds its own, `efforts` of `GET /api/agent-programs`) |
+| `GET /api/orgs/ORG/agents` | The named agents of organization `ORG` (`default` for the built-in one): `agents`, each an agent as `id`, `name`, `about`, `kind`, `account`, `model`, `effort`, `mode`, `tools` and `instructions`, with its `file` and `ok: true`; one that cannot be used is there as only `id`, `file`, `ok: false` and `problem`, saying why; with the `org` whose agents these are, the `folder`, the `kinds` (each kind's word and name), and the words each choice may take: `modes`, `messages`, `suggests` and `efforts` (the thinking levels any program takes; a program that says which it offers adds its own, `efforts` of `GET /api/agent-programs`) |
 | `GET /api/projects/N/agents` | The same of the named agents a task on project N can be started as: those of its [organization](#organizations) |
-| `POST /api/orgs/ORG/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages", "instructions"}`, `tools` a list of ids, `messages` one of `both`, `send`, `receive`, `off` (empty is `both`), `effort` one of `low`, `medium`, `high`, `xhigh`, `max` or a level its program has said it offers (a change may keep the level its file already names). `name` and `kind` are needed; the others may be left out and are then empty. A value that is not one of these is refused with 400 |
-| `POST /api/orgs/ORG/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, `tools`, which stays whatever the kind, and `messages`, which stays too when left out or `null`, so a page that does not know it widens nothing (a value that is not a word is refused). An `id` in the JSON is not read. The answer says `same` when the file would not change |
-| `POST /api/orgs/ORG/agents/ID/remove` | Take one out: its file is removed and the record keeps its whole text |
+| `POST /api/orgs/ORG/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages", "suggests", "instructions"}`, `tools` a list of ids, `messages` one of `both`, `send`, `receive`, `off` (empty is `both`), `suggests` one of `off`, `self`, `org` (empty is `self`), `effort` one of `low`, `medium`, `high`, `xhigh`, `max` or a level its program has said it offers (a change may keep the level its file already names). `name` and `kind` are needed; the others may be left out and are then empty. A value that is not one of these is refused with 400 |
+| `POST /api/orgs/ORG/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, `tools`, which stays whatever the kind, and `messages` and `suggests`, which stay too when left out or `null`, so a page that does not know it widens nothing (a value that is not a word is refused). An `id` in the JSON is not read. The answer says `same` when the file would not change |
+| `POST /api/orgs/ORG/agents/ID/remove` | Take one out: its file and its [notes](#notes) are removed and the record keeps their whole text |
 
 A new agent's id is made from its `name`: lower-case letters, digits and dashes, at most 40 characters, and when a
 file of that name is already there, `-2`, `-3` and so on. Every answer that gives an agent holds the whole of it
@@ -1260,6 +1266,82 @@ under `agent`, as `GET /api/orgs/ORG/agents` lists it, without `file` and `ok`; 
 A `.md` file in the folder that cannot be used is listed too, with `ok: false` and the `problem`: one whose name is
 not lower-case letters, digits and dashes, one too long to be a named agent, one that cannot be read, one that does
 not parse, and one whose account or a tool is not in the settings file.
+
+### Notes
+
+A named agent can learn: a note is one short lesson, a few sentences, that it is told in every new task. The agent only
+suggests. Nothing about it changes until you say yes, and you can undo it.
+
+- **It suggests, you decide.** While it works, an agent can suggest to add, change or remove one of its own notes, with
+  the tool `suggest_note`: the exact words, why, and what happened in the task that shows it. It is told that having
+  nothing to suggest is normal, that changing or removing an old note is better than adding one, and that what a check
+  or a setting would catch is no note.
+- **The card.** The suggestion waits in Needs you: which agent, the exact words, the reason and the task it came from;
+  for a change, what the note says now and what it would say. The words are shown as plain text, whole, above the
+  buttons: the agent may have read a page that told it to suggest something. **Approve** puts them in place, **Edit**
+  lets you approve your own words instead, **Dismiss** drops the suggestion.
+- **Advice.** An agent can also say that a note would not help and something else would, such as a stronger model or a
+  tool it lacks. The card opens the agent's settings; you change something there or not, and press Done.
+- **What it is told.** An approved note is told to that agent and no other, from its next task on; a task that is
+  already made goes on with the notes it began with. Notes are words: they change no rule, tool, network, login or
+  model, and your instructions win over them. The agent is told so.
+- **On the Agents page** the agent's panel lists its notes, each with its date and the task it came from. You can add,
+  change and remove them there, and undo a change for as long as the note is still what that change left. The
+  [track record](#track-record) has these dates as changes, with the numbers before and after.
+- **Whose notes an agent may suggest** is a choice of its own ("Suggests notes", `suggests` in its file): its own
+  (`self`, when you choose nothing), none (`off`), or also those of the other agents of its organization (`org`). The
+  last is for an agent you set up to look back over finished work: it can list the others' notes (`agent_notes`), and
+  the card says who suggested it, for whom, and the tasks it is based on.
+- **When a note changed since.** Where the note says something else by the time you approve, nothing is written: the card
+  says so and shows what it says now.
+- **A dismissed suggestion is remembered.** The same words are not shown again: an agent that suggests them once more is
+  told then that you dismissed them. Words are compared without case, signs and spacing; the same idea in other words
+  can still come. The words of a dismissed suggestion, or of one that waits, are told to no later task: not at its start,
+  and not by `agent_notes`.
+- **Limits**: 3 suggestions a turn, 5 waiting for each agent, 600 characters a note and 6,000 for all of an agent's
+  notes. When they are full, a new one has to replace an old one. A note, a reason or what happened with more than two
+  empty lines in a row is refused, so that nothing stands far below where you stopped reading.
+- **Whole or not at all.** When Workroom is stopped in the middle of an approval, the next start finishes it: the note
+  is there, the card is gone, and you can undo it. A new note whose file you changed by then stays as you changed it; the
+  record has the words you approved. An approval that fails, such as when the file cannot be written, is over: nothing
+  of it is there, the card waits as before, and nothing goes on with it later. The same goes for one that the next start
+  cannot finish. Where the record had the approval already, it also says that it was not done.
+  Two cases take longer. With a full disk, a change can be in place while Workroom can neither write that down nor take
+  it back: you are told just that, Approve and Dismiss answer the same until it can be written, and the next look at
+  the notes writes it down. And where the agent's file is not there at that start, such as on a disk that is not mounted
+  yet, the change waits for a later start that finds it; until then its suggestion can be dismissed only while the agent
+  is not there. Where another agent has the name by then, the change is forgotten.
+
+Work with no named agent makes no suggestions; the project's [memory](memory.md) is for that. Every suggestion, approval,
+dismissal, change and undo is [in the record](record.md).
+
+A note is a Markdown file of its own beside the agent's file, `agents/ID/notes/NAME.md`:
+
+```
+---
+date: 2026-12-23
+task: #134 Fix the export
+---
+Make data/ before the export: the script does not.
+```
+
+The header may be left out. A file that cannot be used (too long, not text, a link, with characters that cannot be seen or
+more than two empty lines in a row) is listed with what is wrong, and none of it is told. Where the folder is a link, none
+of its notes is used, and none is written there. To copy an agent by hand, copy its file and its folder. An agent
+removed on the page, alone or with its organization, takes its notes along, and a new one of its name starts with none.
+What was suggested for the one before cannot be approved for it, also after an older copy of the database was put back.
+
+| Request | What it does |
+|---|---|
+| `GET /api/orgs/ORG/agents/ID/notes` | `notes`, each with `id`, `file`, `says`, `date`, `task`, `task_id` and `problem` (empty when it is used); the latest `changes`, each with `was`, `is_now` and `can_undo`; and `length` of `most` characters |
+| `POST /api/orgs/ORG/agents/ID/notes` | Add one: `{"text"}` |
+| `POST /api/orgs/ORG/agents/ID/notes/NAME` | Other words for it: `{"text", "was"}`, `was` being what it said when you looked; 409 when it says something else |
+| `POST /api/orgs/ORG/agents/ID/notes/NAME/remove` | Remove it: `{"was"}` |
+| `POST /api/orgs/ORG/agents/ID/note-changes/N/undo` | Undo a change |
+| `POST /api/suggestions/N/approve` | Approve a suggestion of `suggestions` in `GET /api/state`: what you saw goes along. To add or change a note, `text`: the words to put in place, its own or yours. To change or remove one, `was`: what the note says now. 400 without them, 409 when the note says something else. Advice needs neither, and is marked as done |
+| `POST /api/suggestions/N/dismiss` | Dismiss it |
+
+Not there yet: skills (longer how-tos), and suggestions for the prompt of a workflow's step.
 
 ## Tools (MCP servers)
 

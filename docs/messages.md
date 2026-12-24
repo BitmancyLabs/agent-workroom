@@ -110,6 +110,17 @@ summaries it chose ([coordinator.md](coordinator.md#what-it-can-do)): the card s
 them. A summary is of a task of the coordinator's own project, so with one, Start works only there; with an agent, a
 workflow or a goal, in any project of the same organization.
 
+### A note of its own: `suggest_note`
+
+A named agent can suggest a change of its own notes, and one you set so, of those of the other agents of its organization
+([agents.md](agents.md#notes)). It waits in Needs you, and nothing changes unless you approve it. Work with no named agent,
+and an agent set to suggest nothing, are not given these tools:
+
+| Tool | What it does |
+|---|---|
+| `suggest_note` | `action` (`add`, `change`, `remove`, or `advice` when something else than a note would help), `text` (the exact words), `why`, `happened`, and for `change` and `remove` the `note`'s name; with `suggests: org` also `agent` and `tasks`, the numbers of those it is based on |
+| `agent_notes` | Only with `suggests: org`: the agents of the organization, with their notes |
+
 ### The newest version: `bring_in_newest`
 
 An agent asked to finish when the project has moved on brings the newest version into its own task, so you are not

@@ -60,6 +60,7 @@ mod acting;
 mod actions;
 mod adding;
 mod after_finish;
+mod agent_notes;
 mod agents_page;
 mod ahead;
 mod allowed;
@@ -186,6 +187,7 @@ mod standing;
 mod starting;
 mod starts_after;
 mod stopping;
+mod suggestions;
 mod task_agent;
 mod task_facts;
 use access::Access;
@@ -1154,6 +1156,8 @@ pub struct Engine {
     after_looking: Mutex<HashSet<i64>>,
     /// The files each open task has changed, as last read (`same_files.rs`).
     changed_files: Mutex<HashMap<i64, same_files::Changed>>,
+    /// The changes of agents' notes that the database does not have to their end yet (`agent_notes.rs`).
+    note_changes: Mutex<agent_notes::Unended>,
     /// How many files of a task clash with the newest version of its project, as last worked out (`clash_count.rs`).
     clash_counts: Mutex<HashMap<i64, clash_count::Counted>>,
 }

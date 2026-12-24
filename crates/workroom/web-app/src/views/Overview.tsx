@@ -40,6 +40,8 @@ import { CheckCheck, CircleAlert, CircleCheck, CircleStop, FilePen, FileText, Fo
 import { HeldCard } from "../task/Messages";
 import { ProposalCards, proposalsOf } from "../task/Proposals";
 import { ShareAskCards, shareAsksOf } from "../task/Shares";
+import { SuggestionCards } from "../task/Suggestions";
+import { suggestionsOf } from "../lib/agentNotes";
 import { CHAT, newTask } from "../lib/newTask";
 import { OtherOrgs, OtherTasks } from "../pages/OtherOrgs";
 import { addedHere, noProjectYet, ProjectTable } from "./Projects";
@@ -210,7 +212,8 @@ function AskCard({ t, p, v, at, open }: { t: Task; p: any; v: any; at: At; open:
 }
 const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}</div>;
 // Messages between agents held for the person (docs/messages.md), oldest first, each waiting for Release or Drop, and
-// the tasks agents proposed, each waiting for Start or Dismiss, and the folders agents asked to read.
+// the tasks agents proposed, each waiting for Start or Dismiss, the folders agents asked to read, and what agents
+// suggested for an agent's notes.
 function HeldMessages({ st, confirm }: { st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
   const openTask = useOpenTask();
   return <>{(st?.held_messages ?? []).map((m: any) => <HeldCard key={`m${m.id}`} m={m} st={st} confirm={confirm} onOpen={() => openTask(m.to_task, "messages")} />)}</>;
@@ -394,7 +397,7 @@ export function Overview({ el }: { el: HTMLElement }) {
         <div id="needs-section">
           {confirmDialog}
           <h4 className="sec warn">Needs you · <span id="needs-n">{String(waiting)}</span></h4>
-          <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><HeldMessages st={own} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</CardGrid>
+          <CardGrid id="needs-cards" n={waiting}>{waiting ? <><ShareAskCards st={own} /><ProposalCards st={own} /><SuggestionCards st={own} /><HeldMessages st={own} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</CardGrid>
         </div>
         <GoalRows st={st} here={here} />
         <Waiting st={st} here={here} />
@@ -466,7 +469,7 @@ export function NeedsView() {
   const cards = (list: Task[]) => list.map((t) => <NeedCard key={t.id} t={t} st={st} v={asks[t.id]} />);
   return (
     <Page wide title={<>Needs you <span id="needs-h-n" className="count warn wb-num ml-1 align-middle text-sm" hidden={!all}>{String(all)}</span></>}
-      purpose="Answer an agent, pick up where one stopped, or start a task one suggested.">
+      purpose="Answer an agent, pick up where one stopped, or decide on what one suggested.">
       {confirmDialog}
       {here ? <OtherOrgs id="needs-elsewhere" org={here.id} orgs={here.orgs} count={(o) => here.others.find((x) => x.org.id === o.id)?.waiting} more={(n) => (n === 1 ? "waits" : "wait")} /> : null}
       <div className="grid min-w-0 items-start gap-6 @min-[75rem]/main:grid-cols-[minmax(0,1fr)_20rem]">
@@ -476,8 +479,9 @@ export function NeedsView() {
           </NeedGroup>
           <NeedGroup name="turn" title="Your turn" hint="you say what comes next" n={turns.length}>{cards(turns)}</NeedGroup>
           <NeedGroup name="suggested" title="Suggested tasks" hint="nothing starts until you say so" n={proposalsOf(own).length}><ProposalCards st={own} /></NeedGroup>
+          <NeedGroup name="notes" title="Suggested for your agents" hint="nothing about an agent changes until you say so" n={suggestionsOf(own).length}><SuggestionCards st={own} /></NeedGroup>
           {all ? null : <div id="needs-none" className="w-full rounded-2xl border border-border bg-card">
-            <EmptyState icon={<CheckCheck className="size-5" />} title="Nothing waits on you" body="When an agent asks you something, ends its turn or suggests a task, it shows here." />
+            <EmptyState icon={<CheckCheck className="size-5" />} title="Nothing waits on you" body="When an agent asks you something, ends its turn or suggests something, it shows here." />
           </div>}
         </div>
         <aside aria-label="Running now" className="wb-lift min-w-0 rounded-2xl border border-border bg-card p-4">

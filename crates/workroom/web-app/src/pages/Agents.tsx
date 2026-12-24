@@ -38,6 +38,7 @@ import { place, useNav } from "../lib/route";
 import { toast } from "../lib/toast";
 import { CHAT, newTask } from "../lib/newTask";
 import { shortLine, useTrackRecords, type Short, type Who } from "../lib/trackRecord";
+import { AgentNotesPart } from "./AgentNotes";
 import { AgentRecord, OtherWork } from "./AgentRecord";
 import { Page } from "./Page";
 
@@ -46,9 +47,10 @@ type Draft = Omit<Agent, "ok" | "file" | "problem" | "id"> & { id?: string };
 // An agent's decision rights, written in its own instructions under these three headings (docs/agents.md).
 const RIGHTS = "## Decides alone\n- \n\n## Asks you about\n- \n\n## Never\n- \n";
 const RIGHTS_HEAD = /^#{2,3}\s*(Decides alone|Asks you about|Never)\s*$/im;
-const BLANK: Draft = { name: "", about: "", kind: "claude", account: "", model: "", effort: "", mode: "", tools: [], instructions: "", messages: "" };
+const BLANK: Draft = { name: "", about: "", kind: "claude", account: "", model: "", effort: "", mode: "", tools: [], instructions: "", messages: "", suggests: "" };
 const draftOf = (a: Agent): Draft => ({ id: a.id, name: a.name, about: a.about ?? "", kind: a.kind, account: a.account ?? "", model: a.model ?? "",
-  effort: a.effort ?? "", mode: a.mode ?? "", tools: a.tools ?? [], instructions: a.instructions ?? "", messages: a.messages === "both" ? "" : a.messages ?? "" });
+  effort: a.effort ?? "", mode: a.mode ?? "", tools: a.tools ?? [], instructions: a.instructions ?? "", messages: a.messages === "both" ? "" : a.messages ?? "",
+  suggests: a.suggests === "self" ? "" : a.suggests ?? "" });
 const same = (a: Draft, b: Draft) => JSON.stringify({ ...a, tools: [...a.tools].sort() }) === JSON.stringify({ ...b, tools: [...b.tools].sort() });
 
 // The words a choice of a named agent may take come from Workroom (GET /api/agents: modes, messages, efforts); the page
@@ -66,10 +68,16 @@ const MESSAGE_WORDS: Record<string, Said> = {
   receive: { label: "Is messaged only", description: "Other agents may message it; it sends none" },
   off: { label: "No messages", description: "It is given no message tools" },
 };
-// The first word is what an agent does when its file names none: the menu's empty choice.
-const optionsOf = (words: string[], said: Record<string, Said>): PickOption[] =>
-  words.map((w, i) => ({ value: i === 0 ? "" : w, ...(said[w] ?? { label: w }) }));
-type Choices = { modes: string[]; messages: string[]; efforts: string[] };
+// Whose notes it may suggest a change of; each suggestion waits for the person.
+const SUGGEST_WORDS: Record<string, Said> = {
+  off: { label: "Nothing", description: "It is told its notes, and suggests no change of them" },
+  self: { label: "For itself", description: "It may suggest a change of its own notes" },
+  org: { label: "Also for the other agents", description: "For an agent that looks back over finished work: it sees the notes of every agent of its organization" },
+};
+// What an agent does when its file names none is the menu's empty choice: the first word, unless another is said.
+const optionsOf = (words: string[], said: Record<string, Said>, none = words[0]): PickOption[] =>
+  words.map((w) => ({ value: w === none ? "" : w, ...(said[w] ?? { label: w }) }));
+type Choices = { modes: string[]; messages: string[]; suggests: string[]; efforts: string[] };
 
 // ------------------------------------------------------------------ what the page reads
 
@@ -205,8 +213,8 @@ const sorted = (v: unknown) => JSON.stringify(Array.isArray(v) ? [...v].sort() :
 const changes = (from: Draft, to: Draft): Partial<Draft> =>
   Object.fromEntries(Object.entries(to).filter(([k, v]) => sorted(v) !== sorted(from[k as keyof Draft])));
 
-function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClose, onSaved }: {
-  org: string; orgName: string; start: Agent | null; kinds: any[]; choices: Choices; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
+function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, justSaved, onClose, onSaved }: {
+  org: string; orgName: string; start: Agent | null; kinds: any[]; choices: Choices; messagesKnown: boolean; justSaved: boolean; onClose: () => void; onSaved: (id: string) => void;
 }) {
   const { go } = useNav();
   const st = useAppState();
@@ -301,6 +309,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
           </div>
         )}
         <AgentRecord org={org} who={{ agent: start.id }} kindName={(k) => kindName(k, kinds)} />
+        <AgentNotesPart org={org} agent={start.id} />
         <div className="flex justify-end">
           <RemoveButton org={org} id={start.id} name={start.id} confirm={confirm} onGone={close} />
         </div>
@@ -355,7 +364,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
     setBusy(true);
     const base = agentsPath(org);
     const body = { name: d.name.trim(), about: d.about.trim(), kind: d.kind, account: d.account, model: d.model.trim(), effort: d.effort, mode: d.mode, tools: d.tools, instructions: d.instructions,
-      ...(messagesKnown ? { messages: d.messages ?? "" } : {}) };
+      ...(messagesKnown ? { messages: d.messages ?? "" } : {}), ...(choices.suggests.length ? { suggests: d.suggests ?? "" } : {}) };
     const r = await act(() => api<{ agent: Agent }>("POST", start ? `${base}/${start.id}` : base, body), start ? `Saved ${body.name}.` : `Added ${body.name} to ${orgName}.`);
     setBusy(false);
     if (r) { unsaved.delete(mine); await again(org); onSaved(r.agent.id); }
@@ -363,8 +372,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   const project = projectOf(st, org);
 
   return (
-    // A field that takes focus is scrolled clear of the bar of buttons that sticks to the bottom, not left under it.
-    <form id="ag-form" className="flex flex-col gap-5 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28" aria-label={start ? `${start.name}` : "New agent"} onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <div id="ag-form" className="flex flex-col gap-5">
       <PanelHead name={d.name || (start ? start.name : "New agent")} sub={start ? (d.about || "No line yet on what it is for") : `A new agent of ${orgName}`} onClose={close}
         ready={start ? readyOf(d, accounts) : null}>
         {start ? <>
@@ -382,7 +390,11 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
       </PanelHead>
 
       {start ? <AgentRecord org={org} who={{ agent: start.id }} kindName={(k) => kindName(k, kinds)} /> : null}
+      {start ? <AgentNotesPart org={org} agent={start.id} /> : null}
 
+      {/* The bar of buttons sticks to the bottom only while what it saves is on screen: it is in the form, and its record
+          and notes, which it does not save, are above. A field that takes focus is scrolled clear of the bar. */}
+      <form className="flex flex-col gap-5 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28" aria-label={start ? `${start.name}` : "New agent"} onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <Section id="ag-who" title="Who it is" icon={Bot} hint="What you call it and what it is for: how you pick it for a task, and how its turns are named in the record.">
         <Row label="Name" htmlFor="ag-name">
           <Input id="ag-name" value={d.name} maxLength={60} autoComplete="off" placeholder="e.g. Careful reviewer" aria-invalid={missing || undefined}
@@ -458,6 +470,11 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
             <div id="ag-messages"><Picker name="agent-messages" className="max-w-none" label="Messages" options={optionsOf(choices.messages, MESSAGE_WORDS)} value={d.messages ?? ""} onChange={(v) => set("messages", v)} /></div>
           </Row>
         ) : null}
+        {choices.suggests.length ? (
+          <Row label="Suggests notes" help="Short lessons, under Notes. Each suggestion waits for you in Needs you, and nothing changes unless you approve it.">
+            <div id="ag-suggests"><Picker name="agent-suggests" className="max-w-none" label="Suggests notes" options={optionsOf(choices.suggests, SUGGEST_WORDS, "self")} value={d.suggests ?? ""} onChange={(v) => set("suggests", v)} /></div>
+          </Row>
+        ) : null}
         <Row label="Standing instructions" htmlFor="ag-instructions" help="Given to it with every task it starts, after its organization’s notes and before the project’s own.">
           <MarkdownArea id="ag-instructions" rows={6} value={d.instructions} onChange={(e) => set("instructions", e.target.value)}
             placeholder="In your own words, e.g. Look for what a change breaks before what it adds." />
@@ -489,13 +506,14 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
 
       <div className="wb-float sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-2 rounded-2xl bg-card/95 p-3 backdrop-blur-md">
         {start ? <RemoveButton org={org} id={start.id} name={start.name} confirm={confirm} onGone={close} /> : null}
-        <span className="flex-1 text-xs text-muted-foreground">{dirty ? (start ? "Not saved yet." : "Not added yet. It waits here while you look at other pages.") : start ? "Saved." : ""}</span>
+        <span className="flex-1 text-xs text-muted-foreground">{dirty ? (start ? "Not saved yet." : "Not added yet. It waits here while you look at other pages.") : justSaved ? "Saved." : ""}</span>
         {dirty && start ? <Button type="button" variant="ghost" className="h-9 rounded-full" onClick={() => setD(first)}>Undo changes</Button> : null}
         {!start ? <Button type="button" variant="ghost" className="h-9 rounded-full" onClick={close}>Cancel</Button> : null}
         <Button id="ag-save" type="submit" className="wb-glow wb-press h-9 rounded-full px-5">{busy ? "Saving…" : start ? "Save" : "Add agent"}</Button>
       </div>
+      </form>
       {confirmDialog}
-    </form>
+    </div>
   );
 }
 
@@ -520,7 +538,7 @@ function PanelHead({ name, sub, onClose, ready, broken, children }: { name: stri
 function RemoveButton({ org, id, name, confirm, onGone }: { org: string; id: string; name: string; confirm: ReturnType<typeof useConfirm>[1]; onGone: () => void }) {
   const remove = async () => {
     const yes = await confirm({ name: "agent-remove", danger: true, yes: "Remove it", no: "Keep it", title: `Remove ${name}?`,
-      body: "Its file is deleted; the record keeps what it said. Tasks already started as it keep its name and instructions as they were, and its track record stays on this page." });
+      body: "Its file and its notes are deleted; the record keeps what they said. Tasks already started as it keep its name and instructions as they were, and its track record stays on this page." });
     if (!yes) return;
     const base = agentsPath(org);
     if (await act(() => api("POST", `${base}/${id}/remove`), `Removed ${name}.`)) { void again(org); onGone(); }
@@ -612,7 +630,7 @@ export default function AgentsPage() {
   // The messages choice shows only where Workroom's agents carry the key.
   const messagesKnown = agents.some((a) => a.ok && "messages" in a);
   const kinds: any[] = q.data?.kinds ?? [];
-  const choices: Choices = { modes: q.data?.modes ?? [], messages: q.data?.messages ?? [], efforts: q.data?.efforts ?? [] };
+  const choices: Choices = { modes: q.data?.modes ?? [], messages: q.data?.messages ?? [], suggests: q.data?.suggests ?? [], efforts: q.data?.efforts ?? [] };
   const shown = open === null ? null : open === "" ? null : agents.find((a) => a.id === open) ?? null;
   // Or the record of work no agent of the list did: a login's, a removed agent's, or that of older turns
   // (#agents/ORG?login=ID, ?agent=ID&life=N, ?unknown=1).
@@ -622,9 +640,10 @@ export default function AgentsPage() {
   const toTop = useRef(true);
   const showWork = (who: Who) => { logAction("agent.work", who); toTop.current = true; setMaking(false); placeHere(org, place("agents", [org], who)); };
   const panelOpen = work !== null || (open !== null && (open === "" || !!shown));
-  const show = (id: string | null) => { logAction("agent.open", { id }); toTop.current = true; setOpen(id); setN((x) => x + 1); };
-  // The panel starts again from the file as it is now.
-  const saved = (id: string) => { toTop.current = false; setOpen(id); setN((x) => x + 1); };
+  const [savedAs, setSavedAs] = useState("");
+  const show = (id: string | null) => { logAction("agent.open", { id }); toTop.current = true; setOpen(id); setN((x) => x + 1); setSavedAs(""); };
+  // The panel starts again from the file as it is now, and says that it was saved until an agent is opened again.
+  const saved = (id: string) => { toTop.current = false; setOpen(id); setN((x) => x + 1); setSavedAs(placeOf(org, id)); };
   const workName = !work ? "" : "unknown" in work ? "Agent not known"
     : "login" in work ? records?.logins.find((l) => l.login === work.login)?.name ?? work.login
       : records?.agents.find((a) => a.agent === work.agent && String(a.life) === work.life)?.name ?? work.agent;
@@ -653,7 +672,7 @@ export default function AgentsPage() {
   ) : panelOpen ? (
     // Keyed by the organization too: two organizations can each have an agent of the same id, and the panel's draft
     // of one must never be saved into the other.
-    <AgentPanel key={`${org}/${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} choices={choices} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} onClose={() => setOpen(null)} onSaved={saved} />
+    <AgentPanel key={`${org}/${open}-${n}`} org={org} orgName={orgName} start={shown} kinds={kinds} choices={choices} messagesKnown={shown ? shown.ok && "messages" in shown : messagesKnown} justSaved={!!open && savedAs === placeOf(org, open)} onClose={() => setOpen(null)} onSaved={saved} />
   ) : null;
 
   return (

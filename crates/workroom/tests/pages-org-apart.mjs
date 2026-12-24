@@ -32,6 +32,7 @@ async function settle(org, word, project) {
   fs.copyFileSync(path.join(import.meta.dirname, "fake_acp.py"), program); fs.chmodSync(program, 0o755);
   await post("/api/accounts", { id: `${word}-login`, label: `${W} login`, kind: "acp", program, args: "acp", egress: "", offer: true, orgs: [org] });
   for (const name of ["scribe", "critic"]) await post(`/api/orgs/${org}/agents`, { name: `${W} ${name}`, kind: "claude", instructions: `${word} rule` });
+  await post(`/api/orgs/${org}/agents/${word}-scribe/notes`, { text: `Mind the ${word}.` });
   await post("/api/mcp", { id: `${word}-tool`, command: "/bin/cat" });
   await post(`/api/mcp/${word}-tool/users`, { agents: [{ org, id: `${word}-scribe` }] });
   await services.set(`${word}.example.com`, { tools: [tool("find", `Finds ${word} papers`)] });
@@ -54,16 +55,18 @@ async function work(org, word, project, place) {
     await start("one", "say ready"), await start("two", "say ready")];
   const idea = await start("ideas", `wr propose_task ${JSON.stringify({ title: `${W} idea`, prompt: word })}`);
   const folder = await start("folder", `wr ask_for_folder {"what": "the ${word} folder", "why": "${word} why"}`);
+  const lesson = (text) => `wr suggest_note ${JSON.stringify({ action: "add", text: `${text} ${word}.`, why: `${word} was missing.`, happened: `${word} failed.` })}`;
+  const learns = await start("learns", `${lesson("Look for")}\n${lesson("Never drop")}`, { agent: `${word}-scribe` });
   const chat = (await post("/api/chats", { org, title: `${W} small talk`, prompt: `say ${word} hi` })).id;
   const room = (await post("/api/rooms", { org, name: `${W} round table`, agents: [`${word}-scribe`, `${word}-critic`] })).room.id;
   await post(`/api/rooms/${room}/say`, { text: `@${word}-scribe say ${word} round` });
   await post(`/api/tasks/${asks}/links`, { task: letter, as: "blocked_by" });
-  await Promise.all([letter, one, two, idea, folder, chat].map(rest));
+  await Promise.all([letter, one, two, idea, folder, learns, chat].map(rest));
   // Two agents that answer each other until Workroom holds the message for the person.
   await post(`/api/tasks/${one}/prompt`, { text: `wr send_message {"to": ${two}, "text": "bounce", "needs_reply": true}` });
-  const mine = (list, key) => list.some((x) => [one, two, idea, folder].includes(x[key]));
+  const mine = (list, key) => list.some((x) => [one, two, idea, folder, learns].includes(x[key]));
   await waitFor(async () => (await view(asks)).permissions?.length && (await view(failed)).turns.at(-1)?.state === "failed", `${word}'s ask and its failed task`, 20000);
-  await waitFor(async () => { const st = await get("/api/state"); return mine(st.held_messages, "to_task") && mine(st.proposals, "from_task") && mine(st.shares, "task_id"); }, `what waits in ${org}`, 30000);
+  await waitFor(async () => { const st = await get("/api/state"); return mine(st.held_messages, "to_task") && mine(st.proposals, "from_task") && mine(st.shares, "task_id") && mine(st.suggestions, "from_task"); }, `what waits in ${org}`, 30000);
   return { asks, letter, failed, chat, room };
 }
 
@@ -130,10 +133,12 @@ try {
     const own = (css, what) => b.until(`/${word}/i.test(document.querySelector(${JSON.stringify(css)})?.innerText ?? '')`, `${what} to show ${word}'s own`, 15000);
     await b.evaluate(`localStorage.setItem('workroom.org', ${JSON.stringify(org)})`);
     // The same page at every width: a phone is walked where it lays things out anew.
-    for (const v of phone ? ["overview", "needs", "tasks", "accounts", "tools"] : [...PAGES, `board?project=${project}`, `project/${project}`, `task-${its.letter}`, `task-${its.chat}`, "sandbox"]) {
+    for (const v of phone ? ["overview", "needs", "tasks", "accounts", "tools"] : [...PAGES, `agents/${org}/${word}-scribe`, `board?project=${project}`, `project/${project}`, `task-${its.letter}`, `task-${its.chat}`, "sandbox"]) {
       await b.goto(`${w.url}#${v}`); await b.evaluate("location.reload()");
       const css = v.startsWith("task-") ? "#app" : `#view-${v.split(/[?/]/)[0]}`;
       if (v === "sandbox") await b.wait("#view-sandbox .sandbox-project", 15000); else await own(css, v);
+      if (v.startsWith("agents/")) await own("#ag-notes", "an agent's notes");
+      if (v === "needs") await own("#view-needs .suggestion", "what an agent suggests");
       await b.settle();
       if (v === `task-${its.letter}`) {
         await b.click("[data-tab=record]"); await b.wait("#record-all", 10000); await b.click("#record-all");
@@ -152,6 +157,17 @@ try {
   };
   await apart("default", "on a desktop"); await apart(LAB, "on a desktop");
   await b.viewport(390, 844); await apart("default", "on a phone", true); await b.viewport();
+
+  // A suggestion of the other counts with what waits there, and nothing here moves when it is decided.
+  await b.evaluate("localStorage.setItem('workroom.org', 'default')");
+  await w.open("needs"); await b.evaluate("location.reload()"); await b.wait("#needs-elsewhere", 15000); await b.wait("#view-needs .suggestion", 10000); await b.settle();
+  const counts = () => b.evaluate("[document.querySelectorAll('#view-needs .suggestion').length, ...['#needs-count', '#needs-elsewhere .wb-num'].map((c) => Number(document.querySelector(c)?.textContent))]");
+  const waited = await counts();
+  const theirIdea = (await get(`/api/state?org=${LAB}`)).suggestions.find((s) => s.org === LAB);
+  await post(`/api/suggestions/${theirIdea.id}/dismiss`);
+  await b.until(`Number(document.querySelector('#needs-elsewhere .wb-num')?.textContent) === ${waited[2] - 1}`, "the other's number to drop", 10000).catch(() => {});
+  const after = await counts();
+  ok(waited[0] === 2 && after.join() === [waited[0], waited[1], waited[2] - 1].join(), "a suggestion in the other organization is one more in its number, and in no card and no count here", `${waited} > ${after}`);
 
   // ------------------------------------------------------------------------------------------------- what is opened
   await b.evaluate("localStorage.setItem('workroom.org', 'default')");

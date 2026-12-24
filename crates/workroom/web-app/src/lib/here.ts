@@ -25,8 +25,8 @@ export type Here = {
   // Whether there is more than one organization: with one, the page does not speak of organizations.
   many: boolean;
   // Workroom's state with only what the open organization holds: `projects`, `tasks`, what waits (`waiting`,
-  // `held_messages`, `proposals`, `shares`), `links`, `requests` and what its quick chats can run as (`chat_kinds`).
-  // The rest of it is this computer's, as it is.
+  // `held_messages`, `proposals`, `shares`, `suggestions`), `links`, `requests` and what its quick chats can run as
+  // (`chat_kinds`). The rest of it is this computer's, as it is.
   st: any;
   // Its projects, and their tasks with its quick chats.
   projects: any[]; tasks: any[];
@@ -85,7 +85,7 @@ export const projectsIn = (st: any, org: string): any[] => {
 };
 
 // What waits on the person, of a state or of one organization's part of it.
-const waitsIn = (st: any): any[] => [...(st.tasks ?? []).filter(waitsOnYou), ...(st.held_messages ?? []), ...(st.proposals ?? []), ...(st.shares ?? [])];
+const waitsIn = (st: any): any[] => [...(st.tasks ?? []).filter(waitsOnYou), ...(st.held_messages ?? []), ...(st.proposals ?? []), ...(st.shares ?? []), ...(st.suggestions ?? [])];
 /** How many cards Needs you has. */
 export const needsCount = (here: Here | null): number => (here ? waitsIn(here.st).length : 0);
 
@@ -104,6 +104,8 @@ function hereOf(st: any, orgs: Org[], id: string): Here {
       projects: of("projects", (p) => ofProject(p.id)), tasks: of("tasks", (t) => ofTask(t.id)), waiting: of("waiting", (w) => ofTask(w.task_id)),
       held_messages: of("held_messages", (m) => ofTask(m.to_task)), proposals: of("proposals", (p) => ofTask(p.from_task) ?? ofProject(p.project_id)),
       shares: of("shares", (s) => ofTask(s.task_id) ?? ofProject(s.project_id)), requests: of("requests", (r) => ofProject(r.to_project ?? r.from_project)),
+      // What an agent suggests is where the agent is that it is about.
+      suggestions: of("suggestions", (s) => listed(orgs, s.org)),
       // A link is seen from both its ends.
       links: (st.links ?? []).filter((l: any) => at(ofTask(l.from)) || at(ofTask(l.to))),
     };

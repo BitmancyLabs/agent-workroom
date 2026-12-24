@@ -40,12 +40,26 @@ fn err(e: rusqlite::Error) -> String {
 }
 
 /// What of an agent's file can change how its work goes, as JSON; not whom it may message. Its instructions are kept by
-/// their digest: the record has them in full.
+/// their digest: the record has them in full. So are its notes, where it has any: a version from before there were
+/// notes says the same as one of today without them.
 fn said(a: &NamedAgent) -> Value {
-    json!({
+    let mut v = json!({
         "kind": a.kind, "account": a.account, "model": a.model, "effort": a.effort, "mode": a.mode, "tools": a.tools.join(", "),
         "instructions": digest(&a.instructions),
-    })
+    });
+    if !a.learned.is_empty() {
+        v["notes"] = json!(digest(&a.learned));
+    }
+    v
+}
+
+/// What a version says of the agent's own file, without its notes.
+fn own_file(said: &str) -> Value {
+    let mut v: Value = serde_json::from_str(said).unwrap_or_default();
+    if let Some(v) = v.as_object_mut() {
+        v.remove("notes");
+    }
+    v
 }
 
 fn digest(instructions: &str) -> String {
@@ -129,8 +143,11 @@ pub fn note_version(
             }
             last.life
         }
-        // The file was away for a while (a folder not there, a checkout) and is back as it was: the same agent.
-        Some(last) if !added && last.how == GONE && last.said == said => last.life,
+        // The file was away for a while (a folder not there, a checkout) and is back as it was: the same agent. Its
+        // notes are files of their own, and one may have been written just before, with no version kept of that yet.
+        Some(last) if !added && last.how == GONE && own_file(&last.said) == own_file(&said) => {
+            last.life
+        }
         _ => next_life(&all),
     };
     let v = Version {
@@ -162,6 +179,53 @@ fn end(c: &Connection, org: &str, agent: &str, how: &str, now: i64) -> Result<()
     put(c, org, agent, &v).map(|_| ())
 }
 
+/// A person removed the organization: the life of every agent it had is over, as with [`note_removed`]. One whose file
+/// was gone before keeps the time of that, and does not go on either when the same file is there again.
+pub fn note_org_removed(c: &Connection, org: &str, now: i64) -> Result<(), String> {
+    for agent in known(c, org)? {
+        let Some(last) = versions(c, org, &agent)?.pop() else {
+            continue;
+        };
+        if last.how == REMOVED {
+            continue;
+        }
+        let v = Version {
+            id: 0,
+            how: REMOVED.into(),
+            ts: if last.ended() { last.ts } else { now },
+            ..last
+        };
+        put(c, org, &agent, &v)?;
+    }
+    Ok(())
+}
+
+/// Every organization that ever had an agent.
+pub fn orgs(c: &Connection) -> Result<Vec<String>, String> {
+    let mut st = c
+        .prepare_cached("SELECT DISTINCT org FROM agent_versions ORDER BY org")
+        .map_err(err)?;
+    let orgs = st
+        .query_map([], |r| r.get(0))
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err);
+    orgs
+}
+
+/// The ids an organization's agents ever had.
+fn known(c: &Connection, org: &str) -> Result<Vec<String>, String> {
+    let mut st = c
+        .prepare_cached("SELECT DISTINCT agent FROM agent_versions WHERE org = ?1")
+        .map_err(err)?;
+    let known = st
+        .query_map(params![org], |r| r.get(0))
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err);
+    known
+}
+
 /// The agents of an organization as its folder has them now: each that says something else than when it was last seen
 /// (its file was changed by hand), and each whose file is gone.
 pub fn note_folder(
@@ -173,15 +237,7 @@ pub fn note_folder(
     for a in files.iter().filter_map(|l| l.agent.as_ref().ok()) {
         note_version(c, org, a, false, now)?;
     }
-    let mut st = c
-        .prepare_cached("SELECT DISTINCT agent FROM agent_versions WHERE org = ?1")
-        .map_err(err)?;
-    let known: Vec<String> = st
-        .query_map(params![org], |r| r.get(0))
-        .map_err(err)?
-        .collect::<Result<_, _>>()
-        .map_err(err)?;
-    for id in known {
+    for id in known(c, org)? {
         if !files.iter().any(|l| l.id == id) {
             end(c, org, &id, GONE, now)?;
         }
@@ -212,6 +268,14 @@ fn life_at(all: &[Version], ts: i64) -> i64 {
     }
 }
 
+/// Whether [`life_at`] cannot tell which life was under way at `ts`: `life` began in that very second, after another.
+/// The numbers take it as the later one; what must not reach the wrong agent asks here first.
+pub fn life_unsure(all: &[Version], life: i64, ts: i64) -> bool {
+    all.iter()
+        .position(|v| v.life == life)
+        .is_some_and(|at| at > 0 && all[at].ts == ts)
+}
+
 /// [`life_at`] of an agent. One nobody has seen a file of is kept as gone, so a later agent of that id is another.
 fn life_then(
     c: &Connection,
@@ -238,8 +302,8 @@ fn life_then(
 }
 
 /// The version of its agent's file a task runs with, as its row names it. None where the row does not hold what that
-/// version says: an earlier Workroom, which knows nothing of versions, put the agent on it since. Its instructions and
-/// tools change with the agent alone; its model, level and mode a person may have picked for the task, so those speak
+/// version says: an earlier Workroom, which knows nothing of versions, put the agent on it since. Its instructions,
+/// notes and tools change with the agent alone; its model, level and mode a person may have picked for the task, so those speak
 /// against the version only where they are a later one's.
 fn version_of(
     c: &Connection,
@@ -260,9 +324,15 @@ fn version_of(
         digest(text("agent_notes")),
         text("agent_tools").replace(',', ", "),
     );
+    let notes = Some(text("agent_learned"))
+        .filter(|n| !n.is_empty())
+        .map(digest);
     let read = |v: &Version| serde_json::from_str::<Value>(&v.said).unwrap_or_default();
-    let agents =
-        |v: &Value| v["instructions"] == instructions.as_str() && v["tools"] == tools.as_str();
+    let agents = |v: &Value| {
+        v["instructions"] == instructions.as_str()
+            && v["tools"] == tools.as_str()
+            && v["notes"].as_str() == notes.as_deref()
+    };
     let picked = |v: &Value| ["model", "effort", "mode"].iter().all(|k| v[k] == text(k));
     let named = read(&all[at]);
     let later = |v: &Version| {

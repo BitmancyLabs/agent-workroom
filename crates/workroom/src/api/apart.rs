@@ -167,6 +167,7 @@ impl Seen<'_> {
                 |row| bare(row, &kept),
             );
         }
+        self.suggestions(state);
         // A link from before links between two organizations were refused shows at both its ends, by numbers alone.
         let links = rows_of(state, "links").into_iter();
         let ours = links.filter(|l| self.holds_task(l, "from") || self.holds_task(l, "to"));
@@ -177,6 +178,24 @@ impl Seen<'_> {
             state[list] = all.filter(|k| usable(&k["orgs"], self.open)).collect();
         }
         self.at_work(state, "/restart/waiting/at_work");
+    }
+
+    /// What agents suggest for an agent's notes: it is where that agent is. A task it came from, or goes by, may be in
+    /// another organization by now, with its project: then its title stays there.
+    fn suggestions(&self, state: &mut Value) {
+        self.rows(
+            state,
+            "suggestions",
+            |s| Some(self.at.of_org(s["org"].as_str().unwrap_or(""))),
+            |s| bare(s, &["id", "org"]),
+        );
+        for s in state["suggestions"].as_array_mut().into_iter().flatten() {
+            self.hide_end(s, "from_task", &["from_title"]);
+            let based_on = s.get_mut("tasks").and_then(Value::as_array_mut);
+            for task in based_on.into_iter().flatten() {
+                self.hide_end(task, "id", &["title"]);
+            }
+        }
     }
 
     /// The requests between goals that this organization's work was asked for, or asks.

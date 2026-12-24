@@ -516,7 +516,7 @@ true
               "a program that cannot say is described by whether its sign-in file is there, written from the home folder", json.dumps(c)[:400])
         folder = cfg.parent / "agents"
         check(w.ok("GET", "/api/orgs/default/agents") == {"org": "default", "folder": str(folder), "agents": [], "kinds": w.ok("GET", "/api/orgs/default/agents")["kinds"],
-                                              "modes": ["ask", "accept-edits", "plan"], "messages": ["both", "send", "receive", "off"], "efforts": ["low", "medium", "high", "xhigh", "max"]},
+                                              "modes": ["ask", "accept-edits", "plan"], "messages": ["both", "send", "receive", "off"], "suggests": ["off", "self", "org"], "efforts": ["low", "medium", "high", "xhigh", "max"]},
               "with no folder there are no named agents, and the view names the words each choice may take")
         status, d = w.call("POST", "/api/orgs/default/agents", {"name": "Odd", "kind": "gemini"})
         check(status == 400 and "agent.kind is one of" in d.get("error", "") and not folder.exists(), "a named agent of a program Workroom does not know is refused", str(d))

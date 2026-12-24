@@ -57,11 +57,12 @@ export const useTrackRecord = (org: string, who: Who, days: string) => {
 
 export const count = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
-/** One short line for a card: "12 finished, 2 sent back". Nothing for no work. */
+/** One short line for a card: "12 finished, 2 tasks sent back". It counts tasks; the record says how many times too.
+ *  Nothing for no work. */
 export function shortLine(n: Short | undefined): string {
   if (!n || !n.tasks) return "";
   const parts = n.finished ? [`${n.finished} finished`] : [n.open ? `${n.open} open` : "", n.dropped ? `${n.dropped} dropped` : ""];
-  return [...parts, n.sent_back ? `${n.sent_back} sent back` : ""].filter(Boolean).join(", ");
+  return [...parts, n.sent_back ? `${count(n.sent_back, "task")} sent back` : ""].filter(Boolean).join(", ");
 }
 
 /** Why work came back, each reason with its own number; only the reasons there can be for this work. */
@@ -78,7 +79,7 @@ export function reasons(n: Numbers): { key: string; words: string; short: string
   ];
 }
 
-const CHANGED: Record<string, string> = { instructions: "Instructions", kind: "Program", account: "Login", model: "Model", effort: "Thinking", mode: "What it may do without asking", tools: "Tools" };
+const CHANGED: Record<string, string> = { instructions: "Instructions", kind: "Program", account: "Login", model: "Model", effort: "Thinking", mode: "What it may do without asking", tools: "Tools", notes: "Notes" };
 const EMPTY: Record<string, string> = { account: "the program’s own", model: "the program’s default", effort: "the program’s default", mode: "not said, so it asks first", tools: "none" };
 const MODES: Record<string, string> = { ask: "nothing, it asks first", "accept-edits": "change files in its own copy", plan: "nothing, it plans first" };
 /** What changed in an agent's file: "Model: opus, before: sonnet". */

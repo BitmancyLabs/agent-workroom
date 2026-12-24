@@ -691,8 +691,8 @@ project's commits lie in its one object folder, which every sandbox is shown, so
 And a project's own folder that the person shares with an agent (`engine/shares.rs`) is shown with its git as it is.
 
 Every row that is a thing of its own (a project, a folder, a task, a conversation, a turn, a message between agents, a
-request and its answer, a proposal, a shared folder, a team chat and its lines, a check, one task for several agents) has
-two ids. Its number (`id`) counts
+request and its answer, a proposal, a shared folder, a team chat and its lines, a check, one task for several agents, a
+suggestion for an agent, a change of its notes) has two ids. Its number (`id`) counts
 from 1 on every computer: it is the key, and what addresses, commands and people use. Its `uid` (`uid.rs`) is a UUID of version
 7 that no other Workroom ever gives, for the day when the rows of two computers meet. A trigger of the table gives it, so a row
 has one whoever writes it, and it never changes, also when a copy of the database is put back. (One exception: a copy from
@@ -1106,9 +1106,12 @@ cannot is there nothing to take over: the check then says of each later entry th
 the record's end cannot be noticed any more, which the command says. Going
 back gives no agent more than it has now: an "always allow", a shared folder, a task's way of asking or a coordinator's leave
 that the person took back or narrowed since stays so, a coordinator that is off stays off, the commands after Finish and
-for a ready-made build are the present ones, turns let through past a budget are taken out, and what was used since still counts. People stay who they are now, under the
+for a ready-made build are the present ones, turns let through past a budget are taken out, and what was used since still counts. Which
+agent has a name now is taken over too, as the agents' files are, so that no suggestion for an agent of before can be approved
+into a new one of its name; where the present database cannot say it, no suggestion that waited in the copy stays. A
+change of an agent's notes that was under way in the copy is dropped, since the files did not go back. People stay who they are now, under the
 same ids, for the record names them, and work that is there now keeps the `uid` it has. No number
-of a task, project or turn is given twice. What ran or waited then is stopped, and every project is paused. The record
+of a task, project, turn or suggestion is given twice, also where the copy is from before Workroom kept such a thing. What ran or waited then is stopped, and every project is paused. The record
 gets `database.put_back` with who did it; the steps that wait to go into the record stay in their own file.
 
 The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
@@ -1265,8 +1268,9 @@ person a request is from is answered in one place, `person_of` in `api/mod.rs`: 
 from this computer, whoever runs it. Today that is one and the same person. From there the
 person goes along with the thread (`people::by`), as what set a workflow's run off does (`engine/acting.rs`), and whoever
 writes an entry or a row takes it from there. Tasks (whose it is, and who made it), turns, waiting messages, messages between
-agents, answers, rules, shared folders, checks and places in a line keep the id in `person_id`. What happens later (a message
-that waited, a turn started again after a restart, a finish whose turn has come) is done as the person of its row; what
+agents, answers, rules, shared folders, checks, places in a line, decided suggestions and changes of an agent's notes keep
+the id in `person_id`. What happens later (a message that waited, a turn started again after a restart, a finish whose turn
+has come, a change of a note that a stop cut) is done as the person of its row; what
 happens by itself belongs to the person whose task it is, and what a schedule or a webhook makes to the one who runs the
 computer. No agent is told an id. `tests/checks/test_people.py` refuses a write of such a row that leaves the person out.
 
@@ -1714,6 +1718,25 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   picks, with that project's agent and checks. The agent's answer does not say whether a project it named exists.
   A proposal that names a goal is made a request to that goal ([requests.md](requests.md)) by the same Start, by the
   person, and no other way. Tests in `crates/workroom/tests/flow_acp_flow.py` and `flow_requests.py` hold it.
+- **Only the person changes what an agent is told from earlier work.** `suggest_note` (`engine/suggestions.rs`) keeps an
+  agent's suggestion for its [notes](agents.md#notes), and nothing more. A note is put in place, changed or taken away
+  only by the person's own requests (`engine/agent_notes.rs`): no tool, message, workflow or coordinator leads there, and
+  `tests/checks/test_agent_notes.py` reads the source for one that does. The notes are files of the settings folder, which
+  no sandbox shows. Who suggests is the named agent of the turn, as the meter has it, not what the call says; it reaches
+  another agent of its organization only where its own file says `suggests: org`, and none of another organization. The
+  card shows every word as plain text above its buttons, and a text with characters nobody sees is refused. What was
+  approved is what is written, and a note that says something else by then than the card showed is not written over. The
+  words of a suggestion that waits or was dismissed are told to no later task by themselves; an agent that looks into
+  another task's work ([messages.md](messages.md)) can read there what was suggested in it. No note is read or written
+  through a link. What is to change is kept in the database before the file is written, so an approval cut by a stop is
+  finished at the next start, and only there: one that fails is taken back at once, with an entry in the record
+  (`agent_note.not_done`) where that had it already, and the card waits again. While a change is in place that the database could not take, or a
+  cut one waits for its agent's file to be there, the suggestion is not decided against what the file says. A change is known in the record by a random
+  mark, never by its number. Notes are told as words, after the agent's instructions: nothing reads them for a rule, a
+  tool, a place or a login. What this does not hold: approved words are followed as well as the model follows any, so a bad note the person approves does harm
+  until it is removed; and where the person made the settings folder itself a project, a task's work there can change
+  the notes, as it can the agents' files, once they press Finish. `crates/workroom/tests/flow_agent_notes.py`,
+  `flow_agent_notes_whole.py`, `flow_agent_notes_cut.py` and `flow_agent_notes_unended.py` hold the rest.
 - **A project's coordinator starts only what the person let it.** It is off until the person turns it on in the
   project's settings, and starts tasks without asking only when they chose "Starts tasks itself"; otherwise,
   and by default, `start_task` is a proposal. A task it starts is made in its own project alone, as the New task form makes one,

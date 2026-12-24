@@ -306,14 +306,18 @@ impl Engine {
     }
 
     /// The instructions of the named agent the task was started as, as they were when the task was made, for its
-    /// author. They are the person's words, so they come before the project's file.
+    /// author. They are the person's words, so they come before the project's file. After them its notes, which the
+    /// person approved, and how it may suggest a change of them (`suggestions.rs`).
     pub(in crate::engine) fn named_agent_note(&self, ctx: &TurnCtx) -> Option<String> {
         let task = self.task(ctx.task_id).ok()?;
         let name = task.agent_name.as_str().trim();
-        let notes = task.agent_notes.as_str().trim();
-        (!name.is_empty() && !notes.is_empty()).then(|| {
-            format!("\n\nThe person set this task up for their agent {name:?}. Their instructions for it, which you follow:\n\n{notes}")
-        })
+        let instructions = task.agent_notes.as_str().trim();
+        let mut out = String::new();
+        if !name.is_empty() && !instructions.is_empty() {
+            out.push_str(&format!("\n\nThe person set this task up for their agent {name:?}. Their instructions for it, which you follow:\n\n{instructions}"));
+        }
+        out.push_str(&self.notes_note(&task));
+        (!out.is_empty()).then_some(out)
     }
 
     /// The project's own instructions for its agent, each of [`PROJECT_NOTE_FILES`] the project has, in that order, each

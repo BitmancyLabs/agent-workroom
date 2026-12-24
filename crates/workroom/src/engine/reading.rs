@@ -404,8 +404,10 @@ impl Engine {
             actions::show_own_agent(task);
             task["chat"] = json!(chats_id == Some(&task["project_id"]));
             // `/api/state` carries the per-agent report map at top level; omit the raw blob from each task row.
+            // The notes its agent was told are on the agent's own page.
             if let Some(o) = task.as_object_mut() {
                 o.remove("agent_report");
+                o.remove("agent_learned");
             }
         }
     }
@@ -468,6 +470,8 @@ impl Engine {
             "held_messages": held,
             // Follow-up tasks agents proposed, waiting for the person to start or dismiss (`proposals.rs`).
             "proposals": self.open_proposals(),
+            // Changes of an agent's notes that an agent suggested, waiting for the person (`suggestions.rs`).
+            "suggestions": self.open_suggestions(),
             // Folders agents asked to read, waiting for the person to pick and allow, or say no (`shares.rs`).
             "shares": self.open_shares(),
             // Links between tasks (`links.rs`): each `blocks` link says whether its blocker has ended.
@@ -809,6 +813,29 @@ impl Engine {
             placing.of_entry(e, org) != placing::Place::Elsewhere
         })?;
         Ok(json!({"total": kept, "entries": entries, "elsewhere": all - kept}))
+    }
+
+    /// The last `limit` entries of the record about a task, for the organization it is in now, as
+    /// [`Engine::record_entries_in`] gives an organization's: what it suggested stays with the agent it was for.
+    pub(crate) fn task_entries_in(
+        &self,
+        org: &str,
+        task: i64,
+        actions: Option<&str>,
+        limit: usize,
+    ) -> R<Value> {
+        let placing = self.placing(org)?;
+        let mut answer = self.record_entries(Some(task), actions, usize::MAX)?;
+        let all = answer["entries"].as_array().map_or(0, Vec::len);
+        let mut kept = 0;
+        if let Some(entries) = answer["entries"].as_array_mut() {
+            entries.retain(|e| placing.of_entry(e, org) != placing::Place::Elsewhere);
+            kept = entries.len();
+            entries.drain(..kept.saturating_sub(limit));
+        }
+        answer["total"] = json!(kept);
+        answer["elsewhere"] = json!(all - kept);
+        Ok(answer)
     }
 
     /// The same check as `workroom record verify`: the chain against itself and against the anchor copy. The page

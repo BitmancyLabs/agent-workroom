@@ -26,6 +26,7 @@ impl Engine {
         if !step_agent.is_empty() {
             let unusable =
                 |why: String| format!("the step's agent {step_agent:?} cannot be used: {why}");
+            self.keep_note_changes();
             let a = agents_page::named_agent(&org, step_agent).map_err(|r| unusable(r.text))?;
             a.check_here(&self.agents()).map_err(unusable)?;
             let Some(entry) = self.agent_of_kind(dir, a.runs_as()) else {
@@ -58,6 +59,7 @@ impl Engine {
                 ("agent_file", self.agent_file_now(&org, &a)),
                 ("agent_name", a.name.clone()),
                 ("agent_notes", a.instructions.clone()),
+                ("agent_learned", a.learned.clone()),
                 ("agent_tools", a.tools.join(",")),
                 ("agent_messages", a.messages.clone()),
                 ("model", a.model.clone()),

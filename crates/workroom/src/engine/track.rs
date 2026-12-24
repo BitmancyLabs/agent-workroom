@@ -9,6 +9,7 @@ use std::time::Instant;
 use rusqlite::OpenFlags;
 
 use super::*;
+use crate::agent_files::Listed;
 use crate::track::count::{self, By, Subject};
 use crate::track::{self, marks, older};
 
@@ -32,11 +33,9 @@ pub struct Asked<'a> {
 
 /// Whether an organization has an agent's file of that id which cannot be read.
 fn unread(org: &str, id: &str) -> bool {
-    let all = crate::orgs::root().map_or_else(Vec::new, |root| crate::orgs::list(&root));
-    all.iter()
-        .filter(|o| o.id == org)
-        .flat_map(|o| &o.agents)
-        .any(|a| a.id == id && a.agent.is_err())
+    crate::orgs::root()
+        .and_then(|root| crate::agent_files::find(&crate::orgs::agents_of(&root, org), id))
+        .is_some_and(|a| a.agent.is_err())
 }
 
 impl Engine {
@@ -57,6 +56,10 @@ impl Engine {
         self.noted(|c| track::note_removed(c, org, id, now()));
     }
 
+    pub(super) fn org_was_removed(&self, org: &str) {
+        self.noted(|c| track::note_org_removed(c, org, now()));
+    }
+
     fn noted<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> Option<T> {
         page_reads::writing(|| self.db(f))
             .map_err(|e| eprintln!("workroom: an agent's version is not kept: {}", e.text))
@@ -64,15 +67,53 @@ impl Engine {
     }
 
     /// Every agent file as it is now: one changed or removed by hand is seen here.
-    fn note_agent_folders(&self, org: Option<&str>) {
+    pub(super) fn note_agent_folders(&self, org: Option<&str>) {
         let Some(root) = crate::orgs::root() else {
             return;
         };
-        for o in crate::orgs::list(&root) {
-            if org.is_none_or(|org| org == o.id) {
-                self.noted(|c| track::note_folder(c, &o.id, &o.agents, now()));
+        let note = |org: &str, agents: &[Listed]| {
+            self.noted(|c| track::note_folder(c, org, agents, now()));
+        };
+        match org {
+            // Its own folder alone. One that is not there says nothing of its agents, but for the built-in one's.
+            Some(org)
+                if org == crate::orgs::DEFAULT || crate::orgs::folder_of(&root, org).is_dir() =>
+            {
+                note(
+                    org,
+                    &crate::agent_files::list(&crate::orgs::agents_of(&root, org)),
+                );
+            }
+            Some(_) => {}
+            None => {
+                for o in crate::orgs::list(&root) {
+                    note(&o.id, &o.agents);
+                }
+                // One whose folder is not there has no agent: each of its files is gone.
+                for org in self.noted(track::orgs).unwrap_or_default() {
+                    if org != crate::orgs::DEFAULT && !crate::orgs::folder_of(&root, &org).is_dir()
+                    {
+                        note(&org, &[]);
+                    }
+                }
             }
         }
+    }
+
+    /// Which agent of its id a file is now ([`track::life_now`]), given the file as it was just read: one removed and
+    /// made again is another. What the file says is noted first.
+    pub(super) fn life_of(&self, org: &str, file: &Listed) -> R<i64> {
+        if let Ok(a) = &file.agent {
+            self.agent_file_now(org, a);
+        }
+        self.life_seen(org, &file.id, file.agent.is_err())
+            .ok_or_else(|| not_found("named agent", &file.id))
+    }
+
+    /// The same as it was last seen: none for one that is not known. `unread`: its file is there and cannot be read.
+    pub(super) fn life_seen(&self, org: &str, id: &str, unread: bool) -> Option<i64> {
+        let versions = self.db(|c| track::versions(c, org, id)).ok()?;
+        track::life_now(&versions, unread)
     }
 
     /// At a start, before anything starts a turn: where older work ends, and the agents as they are; then, beside it,
@@ -89,6 +130,7 @@ impl Engine {
             }
             Ok::<_, String>(begun)
         });
+        self.finish_cut_note_changes();
         self.note_agent_folders(None);
         let me = Arc::clone(self);
         let _ = std::thread::Builder::new()
