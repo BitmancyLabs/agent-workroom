@@ -7,8 +7,8 @@ import { openNow } from "./call";
 
 // `cuts`: how often in a row a restart cut its turn before. `runs`: the command of its that takes long and runs now, in
 // words ("The project's check"), or "". `waited`: the restart waits for it. It does for such a command and for
-// Workroom's own work between two things, not for a turn. `again`: false for a command that nothing runs again after a
-// restart that cut it (a workflow's command). `cut_before`: an earlier restart cut a command of this kind of the
+// Workroom's own work between two things, not for a turn. `again`: false for a workflow's command that its
+// step does not let run again after a restart that cut it. `cut_before`: an earlier restart cut a command of this kind of the
 // task, so this one waits for it past its usual time (`until` of the restart says until when).
 export type AtWork = { task: number; title: string; what: "turn" | "check" | "workflow"; since: number; asks: boolean; cuts: number; runs: string; waited: boolean; again?: boolean; cut_before?: boolean };
 // `usual`: when it restarts unless it waits longer for a command with `cut_before`; `until` is then the later time.
@@ -25,8 +25,10 @@ export const workWords = (w: AtWork) => (w.runs ? `${w.runs.charAt(0).toLowerCas
   : w.what === "check" ? (w.waited ? "its check runs" : "its check stands in line") : w.what === "workflow" ? "its workflow runs"
   : w.asks ? "waits for your answer" : w.waited ? "Workroom is at work on it" : "its agent works") + (w.waited && w.cut_before ? `: ${CUT_BEFORE}` : "") + (w.cuts ? `; cut ${timesWords(w.cuts)} before` : "");
 
-/** What becomes of a workflow's command that the restart cuts: unlike a turn or a check, nothing runs it again. */
+/** What becomes of a workflow's command that the restart cuts, where its step does not let it run again. */
 export const NOT_AGAIN = "A workflow's command that still runs when Workroom restarts is cut and is not run again by itself: its task says so, and waits for you.";
+/** The same, of several tasks at once. */
+export const NOT_ALL_AGAIN = "A workflow's command that its step does not call safe to run again is not run again by itself: its task says so, and waits for you.";
 
 /** The tasks the restart waits for, which the line under the top bar names. */
 export const waitedFor = (w: Waiting) => w.at_work.filter((x) => x.waited);
@@ -36,7 +38,7 @@ export function mayBeCut(w: Waiting | null | undefined, task: number, at: (ts: n
   const own = w?.at_work.find((x) => x.task === task);
   if (!w || !own) return "";
   const cut = own.cuts ? ` It was cut ${timesWords(own.cuts)} before.` : "";
-  if (own.waited && own.again === false) return `Workroom is about to restart, and waits until ${at(w.usual && w.usual < w.until ? w.usual : w.until)} at the latest for the workflow's command here. ${NOT_AGAIN}${cut}`;
+  if (own.waited && own.again === false) return `Workroom is about to restart, and waits until ${at(!own.cut_before && w.usual && w.usual < w.until ? w.usual : w.until)} at the latest for the workflow's command here. ${NOT_AGAIN}${cut}`;
   if (own.waited && own.cut_before) return `Workroom is about to restart. An earlier restart ended a command like the one that runs here now, so this one waits longer for it: until ${at(w.until)} at the latest. What still runs then is cut, and the task goes on by itself after the restart.${cut}`;
   // It waits longer, but not for this command, which is waited for until the usual time (true past that time too).
   if (own.waited && own.again !== false && w.usual && w.usual < w.until) return `Workroom is about to restart. It waits for what runs here now until ${at(w.usual)}. Past that time it waits only for a command like one that an earlier restart ended, or for what follows that command's end: it restarts at ${at(w.until)} at the latest. What still runs here then is cut, and the task goes on by itself after the restart.${cut}`;

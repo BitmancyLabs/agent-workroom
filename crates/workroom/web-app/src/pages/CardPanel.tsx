@@ -19,7 +19,7 @@ import { useNav } from "../lib/route";
 import { ago, hm } from "../lib/time";
 import { agentName, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, lineOf, turnFailed } from "../lib/words";
 import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
-import { CATEGORY_DOT, checkAwaited } from "../lib/workflows";
+import { CATEGORY_DOT, awaited, commandAwaited } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
 import { joinSpoken, stopDictation } from "../chat/dictation";
 import { MIC_ROUND, MicButton } from "../chat/MicButton";
@@ -184,7 +184,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
                 {/* On a workflow of the person's own, an item starts by a move to a step that starts its agent (Move it,
                     below); a plain start runs the agent on its text outside the workflow's steps, so it is offered as
                     that, as the item's page offers it. */}
-                {v?.task?.state === "new" && !card.status.held && !lineOf(v.task) && (builtin ? (
+                {v?.task?.state === "new" && !card.status.held && !lineOf(v.task) && !commandAwaited(card.status) && (builtin ? (
                   <Button id="cp-start" className="wb-press wb-glow h-9 rounded-full" onClick={() => void act(() => api("POST", `/api/tasks/${card.id}/start`), "Started.")}>
                     <Play />Start
                   </Button>
@@ -228,7 +228,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   const events: Ev[] = v.events ?? [];
   const said = useMemo(() => lastSaid(events), [events]);
   const lines = useMemo(() => activity(events), [events]);
-  const running = (card.status.busy && !checkAwaited(card.status)) || v.task?.state === "working";
+  const running = (card.status.busy && !awaited(card.status)) || v.task?.state === "working";
   const fresh = v.task?.state === "new";
   const ended = ["merged", "discarded"].includes(v.task?.state);
   const queued: { id: number; text: string }[] = v.queued ?? [];

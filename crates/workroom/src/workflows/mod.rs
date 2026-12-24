@@ -248,6 +248,9 @@ pub struct NewItem {
     pub workflow: String,
 }
 
+/// The key of `run_command` that says that the command may run again from the start when a restart cut it.
+pub const RUN_AGAIN: &str = "run_again_after_restart";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     StartAgent,
@@ -255,7 +258,12 @@ pub enum Action {
     WaitForPerson,
     RunCheck,
     MoveTo(String),
-    RunCommand { run: Vec<String>, timeout: i64 },
+    /// `again`: it may run again from the start when a restart of Workroom cut it (`run_again_after_restart`).
+    RunCommand {
+        run: Vec<String>,
+        timeout: i64,
+        again: bool,
+    },
     CreateItems(Vec<NewItem>),
 }
 
@@ -267,8 +275,16 @@ impl Action {
             Action::WaitForPerson => json!("wait_for_person"),
             Action::RunCheck => json!("run_check"),
             Action::MoveTo(step) => json!({"move_to": step}),
-            Action::RunCommand { run, timeout } => {
-                json!({"run_command": {"run": run, "timeout": timeout}})
+            Action::RunCommand {
+                run,
+                timeout,
+                again,
+            } => {
+                let mut v = json!({"run": run, "timeout": timeout});
+                if *again {
+                    v[RUN_AGAIN] = json!(true);
+                }
+                json!({ "run_command": v })
             }
             Action::CreateItems(items) => json!({"create_items": items.iter().map(|i| {
                 let mut v = json!({"title": i.title});

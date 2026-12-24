@@ -45,7 +45,7 @@ try {
   ok(/An update of Workroom is waiting for running commands to end/.test(words), "the page says that an update is waiting, and for what", words);
   ok(/Waiting for Checked work \(the project's check runs\)\./.test(words) && !/Long work|Asks something/.test(words), "and for which task's command, and names no task whose turn only runs", words);
   ok(/It does not wait for 2 other tasks that are at work: a turn is cut at the restart, and goes on by itself afterwards\./.test(words), "and how many tasks at work it does not wait for, and what becomes of them", words);
-  ok(/Until then no new turn, check or build starts; only a command that a workflow runs still does\. At .+ at the latest it restarts, and cuts what still runs; a turn or a check goes on by itself afterwards\./.test(words), "and what does not start until then, and when it restarts at the latest", words);
+  ok(/Until then no new turn, check, build or command of a workflow starts\. At .+ at the latest it restarts, and cuts what still runs; a turn or a check goes on by itself afterwards, and so does a workflow's command where its step allows it\./.test(words), "and what does not start until then, and when it restarts at the latest", words);
   for (const [width, height] of [[1280, 800], [950, 865], [390, 844]]) {
     await b.viewport(width, height, width < 641); await b.settle();
     ok(await w.fits() && await b.evaluate(`['#restart-now', '#restart-off'].every((s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.width > 40 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; })`),

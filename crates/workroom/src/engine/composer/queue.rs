@@ -37,7 +37,21 @@ impl Engine {
             // The one that goes when the task's place comes, and the person does not wait for room for it.
             self.line_now(task_id)?;
         } else {
+            // As one that is sent now: before a command of the item's workflow that waits (`prompt_for`).
+            let over = self.message_comes_first(task_id, Some(id))?;
             self.send_queued(task_id);
+            let stays = || {
+                self.queued(task_id)
+                    .is_ok_and(|q| q.iter().any(|m| m["id"] == id))
+            };
+            match over {
+                // One that waits in line for room went: its place there is for it.
+                Some(over) if stays() && !self.in_line(task_id) => {
+                    self.command_wait_back(task_id, over);
+                }
+                Some(over) => self.command_gave_way(task_id, &over),
+                None => {}
+            }
         }
         self.emit(
             task_id,
@@ -282,9 +296,13 @@ impl Engine {
                 extra.preface = preface.to_string();
             }
         }
+        self.choice_with_message(task_id, &mut extra);
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
         });
+        if let Ok(turn) = started {
+            self.choice_went(task_id, turn);
+        }
         if let Err(e) = started {
             // Taken out of the line meanwhile, which keeps the message; else the task leaves the line with it.
             if from_line.is_some() {

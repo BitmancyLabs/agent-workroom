@@ -65,6 +65,10 @@ impl Engine {
         if flow.waits_for_check() && lock(&self.checking).contains_key(&task_id) {
             return None;
         }
+        // Its command waits for a place on this machine: that is no time the item took.
+        if flow.waits_for_command() {
+            return None;
+        }
         // A paused project runs nothing, its workflow's moves included.
         let paused = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))

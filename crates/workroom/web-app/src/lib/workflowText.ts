@@ -15,6 +15,7 @@ import * as inModel from "./workflowModel";
 import { actionsOn, moveTarget, type Model, type Op, type OpOf, type Step } from "./workflowModel";
 
 export { FlowForm } from "./workflowLines";
+export { commandOf, RUN_AGAIN } from "./workflowModel";
 export type { Model, Op, Step } from "./workflowModel";
 
 // ------------------------------------------------------------------------------------------------------------
@@ -32,6 +33,7 @@ const CHANGES: { [K in Op["op"]]: Change<K> } = {
   "drop-outcome": { text: inText.dropOutcome, model: inModel.dropOutcome },
   "rename-outcome": { text: inText.renameOutcome, model: inModel.renameOutcome },
   "action": { text: inText.setAction, model: inModel.setAction },
+  "again": { text: inText.setAgain, model: inModel.setAgain },
 };
 // TypeScript does not follow that the change found for `o.op` is the one that takes `o`.
 const changeOf = (o: Op) => CHANGES[o.op] as Change<Op["op"]>;
