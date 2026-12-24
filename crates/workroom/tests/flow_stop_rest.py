@@ -75,7 +75,9 @@ def stop_rest(base, others):
         # The agent wants changes while the check runs: the check is stopped and the item goes back.
         endless = project("repo-sr-endless", "sleep 60")
         b = start(endless, "Changes first", "changes")
-        v = end(b, 45)
+        end(b, 45)
+        # The item does not wait for the check it stopped, so it may rest a moment before that check has ended.
+        v = h.wait(b, lambda v: v["check"]["state"] != "running" and ran(b), secs=20)
         check(way(b) == ["build", "review", "build", "review", "decide"] and set(ran(b)) == {"stopped"}, "an agent that wants changes ends the check", json.dumps([way(b), ran(b)]))
         back = prompts(v)[2]
         check("had not ended when the agent of the step" in back and "is not known" in back and "passed on" not in back, "the next agent is told that the check says nothing", back)
