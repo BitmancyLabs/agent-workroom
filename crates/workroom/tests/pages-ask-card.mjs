@@ -18,7 +18,7 @@ const inSight = (sel) => b.evaluate(`(() => {
   return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && e.contains(at);
 })()`);
 // The card's parts from the top, by the first letters of each.
-const order = (sel, parts) => b.evaluate(`(() => { const t = document.querySelector(${JSON.stringify(sel)}).innerText; return ${JSON.stringify(parts)}.map((x) => t.indexOf(x)); })()`);
+const order = async (sel, parts) => { const t = await b.text(sel); return parts.map((x) => t.indexOf(x)); };
 const rising = (at) => at.every((x, n) => x >= 0 && (n === 0 || x > at[n - 1]));
 
 try {
