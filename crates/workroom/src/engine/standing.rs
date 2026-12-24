@@ -77,13 +77,29 @@ impl Engine {
     /// `GET /api/tasks/N/status`: where the task stands. With `wait`, the answer comes when the task no longer goes on
     /// by itself, or after so many seconds (at most [`LONGEST_WAIT`]), whichever is first.
     pub fn task_status(&self, task_id: i64, wait: u64) -> R<Value> {
+        self.task_status_when(task_id, wait, || ())
+    }
+
+    /// The same. `row_read` is called each time the task's row has been read: a test lets something happen there.
+    ///
+    /// The word is put together from several reads. A cut turn that starts between two of them has taken away what
+    /// waited by the second, while the row of the first still says that nothing runs, and so for all that goes from one
+    /// place to another: together they read as a task at rest, and whoever waits for it would stop. So a task is at rest
+    /// when two looks in a row say so, the second begun once the first has ended.
+    fn task_status_when(&self, task_id: i64, wait: u64, row_read: impl Fn()) -> R<Value> {
         let until = Instant::now() + Duration::from_secs(wait.min(LONGEST_WAIT));
+        let mut before = "";
         loop {
-            let (task, standing) = self.standing(task_id, &waits::HoldsAll::default())?;
-            if !GOES_ON.contains(&standing) || Instant::now() >= until {
+            let all = waits::HoldsAll::default();
+            let (task, standing) = self.standing_when(task_id, &all, &row_read)?;
+            let at_rest = !GOES_ON.contains(&standing);
+            if standing == before && at_rest || !at_rest && Instant::now() >= until {
                 return self.status_of(task, standing);
             }
-            std::thread::sleep(LOOK_EVERY);
+            before = standing;
+            if !at_rest {
+                std::thread::sleep(LOOK_EVERY);
+            }
         }
     }
 
@@ -113,6 +129,15 @@ impl Engine {
 
     /// The task's row, with what its next turn waits for (`waits`, or `line`), and the word for where it stands.
     fn standing(&self, task_id: i64, all: &waits::HoldsAll) -> R<(Value, &'static str)> {
+        self.standing_when(task_id, all, || ())
+    }
+
+    fn standing_when(
+        &self,
+        task_id: i64,
+        all: &waits::HoldsAll,
+        row_read: impl Fn(),
+    ) -> R<(Value, &'static str)> {
         // Asked before the row is read: what goes on now and ends meanwhile leaves its mark in the row.
         let busy = lock(&self.following).contains_key(&task_id)
             || lock(&self.checking).contains_key(&task_id);
@@ -123,6 +148,7 @@ impl Engine {
             crate::test_hooks::wait(test_hook!("WORKROOM_TEST_STANDING_HOLD"));
             self.row("tasks", task_id)
         })?;
+        row_read();
         let busy = busy || acted_on.has(&task);
         let word = self.word_for(task_id, &mut task, busy, all)?;
         Ok((task, word))
@@ -553,6 +579,32 @@ mod tests {
             e.task_status(id, 0).unwrap()["after_finish"]["state"],
             "failed"
         );
+    }
+
+    #[test]
+    fn a_task_that_goes_on_while_it_is_looked_at_is_not_at_rest() {
+        let (_dir, e) = engine("standing-starts");
+        let hash = e.consent_view().unwrap()["hash"].clone();
+        e.accept_consent(hash.as_str().unwrap()).unwrap();
+        let id = task(&e, "idle", "interrupted");
+        let set = |sql: &str| e.db(|c| db::exec(c, sql, params![id])).unwrap();
+        set("INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt, why) VALUES (1, ?1, 9, 1, 'p', 'restart')");
+        let stands = |status: Value| status["standing"].as_str().unwrap().to_string();
+        assert_eq!(stands(e.task_status(id, 0).unwrap()), "restarting");
+        // As a turn's start writes them, between the read of the row and that of what waits.
+        let starts = || {
+            set("UPDATE tasks SET state = 'working' WHERE id = ?1");
+            set("DELETE FROM resume_after_limit WHERE task_id = ?1");
+        };
+        assert_eq!(
+            stands(e.task_status_when(id, 0, starts).unwrap()),
+            "working"
+        );
+        // At rest for good, it is said without a wait, also to one who would wait.
+        set("UPDATE tasks SET state = 'idle' WHERE id = ?1");
+        let asked = Instant::now();
+        assert_eq!(stands(e.task_status(id, 20).unwrap()), "interrupted");
+        assert!(asked.elapsed() < Duration::from_secs(10));
     }
 
     #[test]
