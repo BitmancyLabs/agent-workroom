@@ -573,11 +573,12 @@ workflow is never touched. What goes is only what Workroom's own runs made in Wo
 work, its branch or its conversation, nor what an agent has not saved yet. The next run in the task builds it again
 and takes longer. The task says in one line what went and how much, and so does the record (`builds.cleared`).
 
-When there is still too little room, a new task says so before its agent starts: how much is free, and which tasks hold
-the most, each with a button that removes the build files there, those in the task's own copy of the project too
-(`POST /api/tasks/N/clear-builds`). Those are only folders that git ignores and that a known tool made and makes again
-with no network. They are deleted whole and at once, also a file that you put inside one yourself. The new task starts
-all the same.
+When there is still too little room, a new task says so before its agent starts: how much is free, and which tasks of its
+organization hold the most, each with a button that removes the build files there, those in the task's own copy of the
+project too (`POST /api/tasks/N/clear-builds`). Those are only folders that git ignores and that a known tool made and
+makes again with no network. They are deleted whole and at once, also a file that you put inside one yourself. It is said
+once a day in each organization, and at every start once less than half of the room is free. Where only tasks of another
+organization hold something, it is said only then, and none of them is named. The new task starts all the same.
 
 Docker keeps a tenth of the disk or 10 GB for its builds and clears the oldest first; Gradle and GitHub drop a build
 nobody used for 7 days. Workroom's numbers follow them.

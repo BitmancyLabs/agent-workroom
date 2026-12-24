@@ -57,7 +57,7 @@ export type Block =
   | { t: "setAside"; key: string; text: string; task: number; ts: number; items: { id: string; shown: string; size: string; gone: boolean }[] }
   // The disk is short of room as a new task starts: the tasks that hold the most of what a build makes again, each with
   // a button that removes it there.
-  | { t: "diskShort"; key: string; text: string; items: { task: number; title: string; size: string }[] }
+  | { t: "diskShort"; key: string; text: string; items: { task: number; title: string; project?: string; size: string }[] }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
   // after it started).
   | { t: "afterAgain"; key: string; text: string; task: number; group: boolean; done: boolean }
@@ -589,7 +589,7 @@ function showCleared(c: Building, e: Ev, d: any) {
 
 function showDiskShort(c: Building, e: Ev, d: any) {
   c.alone({ t: "diskShort", key: `e${e.id}`, text: d.text ?? "",
-    items: d.disk_short.map((x: any) => ({ task: Number(x.task), title: String(x.title ?? ""), size: String(x.size ?? "") })) });
+    items: d.disk_short.map((x: any) => ({ task: Number(x.task), title: String(x.title ?? ""), project: String(x.project ?? ""), size: String(x.size ?? "") })) });
 }
 
 function showPutBack(c: Building, e: Ev, d: any) {

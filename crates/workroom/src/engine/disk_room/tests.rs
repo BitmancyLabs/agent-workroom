@@ -382,3 +382,73 @@ fn what_cut_off_runs_left_goes_at_the_start_also_of_a_task_at_work() {
     }
     drop(dir);
 }
+
+#[test]
+fn a_new_task_names_only_the_tasks_of_its_own_organization() {
+    let (_dir, e) = engine("short-orgs");
+    e.db(|c| project_folder::for_a_test(c, "Shop", "/nonexistent-2"))
+        .unwrap();
+    for id in [3, 5, 7] {
+        task(&e, id, "idle", 60);
+    }
+    let holder = |task_id: i64, project_id: i64| Holder {
+        task_id,
+        title: format!("holds {task_id}"),
+        project_id,
+        bytes: 20 << 20,
+    };
+    // More of the lab's than are named, and one that cannot be placed.
+    let mut found: Vec<Holder> = (20..20 + NAMED as i64 + 1)
+        .map(|id| holder(id, 1))
+        .collect();
+    found.extend([holder(1, 1), holder(2, 2), holder(9, 1)]);
+    lock(&e.disk_room.seen).holders = Some((now(), found));
+    let at = |id: i64| match id {
+        1..=3 => Some("shop"),
+        5 | 20.. => Some("lab"),
+        7 => Some("empty"),
+        _ => None,
+    };
+    let say = |id: i64, free: u64| e.say_short(id, id, (free, 4 * GB), at);
+    let said = |id: i64| -> Vec<Value> {
+        e.db(|c| {
+            db::rows(
+                c,
+                "SELECT data FROM events WHERE task_id = ?1 AND json_extract(data, '$.disk_short') IS NOT NULL ORDER BY id",
+                params![id],
+            )
+        })
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_str(r["data"].as_str().unwrap()).unwrap())
+        .collect()
+    };
+    say(3, 3 * GB);
+    assert_eq!(
+        said(3)[0]["disk_short"],
+        json!([{"task": 1, "title": "holds 1", "project": "", "size": "20 MB"},
+            {"task": 2, "title": "holds 2", "project": "Shop", "size": "20 MB"}])
+    );
+    // Once a day in each organization: that this one was told keeps no other from being told.
+    say(3, 3 * GB);
+    say(5, 3 * GB);
+    assert_eq!((said(3).len(), said(5).len()), (1, 1));
+    assert_eq!(said(5)[0]["disk_short"].as_array().unwrap().len(), NAMED);
+    // Where only others hold something, nothing is said until half of the room is gone, and then no task is named.
+    say(7, 3 * GB);
+    assert_eq!(said(7), Vec::<Value>::new());
+    say(7, GB);
+    let last = &said(7)[0];
+    assert_eq!(last["disk_short"], json!([]));
+    let words = last["text"].as_str().unwrap();
+    assert!(
+        words.contains("tasks of another organization on this computer do")
+            && !words.contains("lab")
+            && !words.contains("holds 2"),
+        "{words}"
+    );
+    // That named nothing to press, so the day's one with buttons is still to come.
+    lock(&e.disk_room.seen).holders = Some((now(), vec![holder(7, 1)]));
+    say(7, 3 * GB);
+    assert_eq!(said(7).len(), 2);
+}
