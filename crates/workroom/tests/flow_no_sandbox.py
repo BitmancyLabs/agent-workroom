@@ -1,7 +1,7 @@
 """The flow check's `no_sandbox` part, in Workrooms of its own: `flow.py WORKROOM --only no_sandbox` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib
-from flowlib import answer_all, check, FAKE_ACP, git, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom
+from flowlib import answer_all, check, FAKE_ACP, git, idle, ModelServer, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom
 
 
 # fits: crates/fence/src/none.rs crates/fence/src/pause.rs crates/settings/src/sandbox_off.rs crates/workroom/src/engine/how_runs.rs crates/workroom/src/engine/session.rs crates/workroom/src/engine/turn/begin.rs crates/workroom/src/engine/turn/spawn.rs crates/agent/src/mcp.rs crates/workroom/src/tools_bridge.rs
@@ -88,7 +88,7 @@ def no_sandbox(base, others):
     left = running(ticking)
     check(left == [], "a stop ends every process below the agent's program, one in a session of its own too", str(left))
 
-    # Work that another agent's message starts is in the sandbox, and says why; so does that of an account with a key.
+    # Work that another agent's message starts is in the sandbox, and says why.
     other = h.new_task(project, "say here", title="Asked", start=True)
     h.wait(other, idle)
     turn(t, f'wr send_message {{"to": {other}, "text": "bash cat {outside}", "needs_reply": true}}')
@@ -98,6 +98,21 @@ def no_sandbox(base, others):
     check([r["text"].split()[0] for r in ready(v)][:2] == ["No", "Sandbox"] and any("sandbox: on: " in l and "began by itself" in l for l in last["lines"]),
           "what another agent's message starts runs in the sandbox where only the person's own may go without", json.dumps(ready(v))[:900])
     check("a file of the person's" not in json.dumps(v["events"]), "and there it does not read the person's file")
+
+    # What an account's model server asks for is out of the agent's reach only in the sandbox: it runs there always.
+    server = ModelServer()
+    try:
+        server.password = "not-a-real-word"
+        h.ok("POST", "/api/accounts", {"id": "mine", "kind": "claude", "base_url": f"http://127.0.0.1:{server.port}", "model": "stand-in-qwen",
+                                       "wants_password": True, "offer": True})
+        h.ok("POST", "/api/accounts/mine/key", {"key": server.password})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        v = h.wait(h.new_task(project, "model hello", title="On my own server", kind="mine", start=True), lambda v: idle(v) and v["turns"])
+        check(ready(v)[-1]["text"].startswith("Sandbox ready") and any("uses an API key or a password" in l for l in ready(v)[-1]["lines"])
+              and "model said: pong from stand-in-qwen" in says(v),
+              "an agent on an account with a password runs in the sandbox all the same, and says why", json.dumps(ready(v)[-1])[:600])
+    finally:
+        server.close()
 
     # An organization that requires the sandbox holds for the whole computer, at once.
     h.prompt(t, "sleep 60")
