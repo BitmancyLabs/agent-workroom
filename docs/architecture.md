@@ -35,7 +35,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    change not committed is never written over (`worktree::set_aside`, `git reset --keep`; `project.base_replace`). A
    task that started from the base as it was then gets the difference between the old base and the new one, and its
    Finish brings its own change alone (`worktree::merge_base_in`, `worktree::own_change`), so work that was set aside
-   does not come back through it. Then the task is updated from it: at once when its
+   does not come back through it. There is a third way where a finished task's work is among what clashes: its agent
+   combines the two (`combine` in the request, naming that task; `api.clash.combine`; `engine/finish_online.rs`). The
+   task that changed one of those files last is taken up again from the project as it is, the version online is merged
+   into its copy (`worktree::merge_online_in`), and its agent is asked about the files that clash, as at an update. The
+   project stays as it is until the person looks at the result and presses Finish. That Finish makes a merge commit
+   with the version online as its other parent (`worktree::merge`, `worktree::online_in`), so the project has the newest
+   version then too, and sending it there works again. The same is offered by itself in a finished task whose project
+   has a command after Finish: when that command ended, Workroom looks once whether what is online clashes with the work
+   by now (`Engine::look_online_after`). None of it is there for a project that follows nothing online, and nothing is
+   fetched where the look is turned off. `crates/workroom/tests/flow_online_clash.py` walks it. After an update of the
+   project the task is updated from it: at once when its
    work is at rest, else when its turn ends. Update from the base asked for while a turn runs waits the same way
    (`tasks.update_after`, `task.update_waits`, `engine/update_waits.rs`): it is made where a waiting message would go,
    before that message, and after a restart of Workroom. The task's agent can ask for it as well, with Workroom's
@@ -183,7 +193,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
-   place, and is shown no sign-in. A task that runs as an account with an API key
+   place, and is shown no sign-in; a password that server asks for is added by the proxy, as a key is. A task that runs as an account with an API key
    ([agents.md](agents.md#api-keys)) reaches the one place the key is for, through the proxy, which adds the key
    outside the sandbox; the sandbox holds a placeholder.
 5. The page shows what the agent says, and you answer what it asks. A request to use a tool is decided by one gate
@@ -752,11 +762,9 @@ that takes too long is ended with all it started, so it never keeps Workroom fro
 
 ### No sandbox, where the person chose that
 
-NOT TO BE CHOSEN YET: the settings are refused until every part is there, and only a debug build's test hook turns it on.
-
-`settings/sandbox_off.rs` gives the one answer to how something runs, from this computer's switch, the project's
-choice and the strictest organization of the whole computer. The engine asks it before each turn, check and command
-(`engine/how_runs.rs`), asks it again for each that runs so, and ends one that may no longer. A
+`settings/sandbox_off.rs` gives the one answer to how something runs, from this computer's switch (`sandbox.off`), the
+project's choice (`agent.sandbox`) and the strictest organization of the whole computer. The engine asks it before each
+turn, check and command (`engine/how_runs.rs`), asks it again for each that runs so, and ends one that may no longer. A
 sandbox that cannot be made still refuses the start: it is never a reason to do without.
 
 - **What reverses an earlier rule.** `fence::none` used to want a written allowance with a date, at most 30 days ahead.
@@ -765,10 +773,19 @@ sandbox that cannot be made still refuses the start: it is never a reason to do 
   change of the settings, or of an organization, answers differently at once.
 - **What it gives up.** Everything a sandbox holds: the program runs as the person, reaches their files, their sign-ins
   and any place on the network, and the page, which answers any program of that person. The network list, the approvals
-  and the record are no walls there, and "Before you start", the conversation and the record say so.
+  and the record are no walls there, and "Before you start", the conversation and the record say so. Nor are Workroom's
+  own settings and an organization's limit, which are files of that person: they decide what may start with no sandbox,
+  and hold nothing that already runs so.
 - **`attended`** lets only what a person started run so. A schedule, a webhook and another agent's message start work in
-  the sandbox, as does anything whose start nobody is known to have made. One narrow case is let through: another
+  the sandbox, as does anything whose start nobody is known to have made. A check or a command goes by whoever began the
+  task's newest turn, in whichever of its sessions, so one that Workroom starts by itself after your turn runs as that
+  turn did. One narrow case is let through: another
   agent's message that reaches a turn the person started, while it runs, is read in that turn.
+- **Choosing it.** Both words are settings like any other (`settings/table.rs`) and either alone turns nothing off.
+  Letting more run so asks "Before you start" again (`consent`, `no_sandbox_within`); keeping the sandbox, or going back
+  to it, asks nobody. Where a project's word is not used, its settings say why (`how_runs::not_as_set`).
+- **A computer that can make no sandbox** does not start Workroom, unless some work may run without one: then what is
+  missing is a warning (`machine_checks::machine_as_set`), and what still needs a sandbox is refused when it starts.
 - **An API key** is kept from an agent only by the sandbox (the proxy adds it outside), so such an account keeps it.
 - **A task's checks and commands** (the project's setup and check, `run_check`, a workflow's command) run as its agent does,
   by the same answer (`engine/how_runs.rs`), since they run what it wrote. A project's ready-made build belongs to no task
@@ -1804,6 +1821,10 @@ is added. This is the one place where the proxy reads what passes and adds to it
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
   adds, and `workroom doctor` says when it is set. The machine's store is found as OpenSSL finds it, so
   `SSL_CERT_FILE` and `SSL_CERT_DIR` put another in its place, and `workroom doctor` says when either is set.
+  The password of a model server of the person's own goes over plain HTTP too, to this machine alone: the settings
+  refuse it for any other address (`agent::server::with_password`), and the proxy looks once more at the address it
+  joined, and sends nothing unless that is a loopback one. `crates/workroom/tests/flow_server_password.py` holds that
+  the password is where the key is and nowhere else, for every program that runs on such a server.
 - **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
   and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
   that every request on a connection passes the rewriting. A request whose framing could be read two ways (two
@@ -1834,6 +1855,12 @@ The form that adds a model server asks two things more, each only when the perso
 machine and outside any sandbox, with the placeholder for a token: which servers answer at five fixed addresses of
 `127.0.0.1` (`engine/model_server/find.rs`), and one short question to the model the form names
 (`engine/model_server/try_it.rs`). Neither saves anything or changes what a task reaches.
+
+Before each start of a turn on such an account, Workroom asks its server whether it is there (`model_server::stands`),
+in the part of the start that runs apart from the page. Which servers are off is kept in memory (`engine/own_servers.rs`),
+and `engine/server_off.rs` asks those again; the turns themselves wait in the line that is there for room (`engine/turn_line.rs`), held by their
+server and taking no place, so a restart of Workroom keeps them and the next start asks again
+(`flow_server_off.py`; [agents.md](agents.md#when-your-model-server-is-off)).
 
 What each turn used is kept (`budgets/`, the table `meter`): the tokens and the cost in US dollars that the agent
 program itself reports, with the item, organization, workflow, step and account. It is written as the turn's calls go by

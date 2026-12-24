@@ -75,6 +75,8 @@ export default function TeamPage() {
   useEffect(() => {
     if (route.query.new) { setAbout(route.query.project ?? ""); setMaking(true); replace(place("team", route.path)); }
   }, [route.query.new, route.query.project, route.path]);
+  // Closed with nothing made, it leads back to the project it was asked for from.
+  const closeNew = (made?: boolean) => { setMaking(false); if (about && !made) go(place("project", [about])); };
   const rooms = useRooms();
   const here = useHere();
   const list = here ? (rooms.data?.rooms ?? []).filter((r) => here.holdsOrg(r.org)) : [];
@@ -88,7 +90,7 @@ export default function TeamPage() {
     return (
       <>
         {known ? <RoomView key={open} id={open} /> : <RoomLoading />}
-        <NewRoomDialog open={making} about={about} onClose={() => setMaking(false)} />
+        <NewRoomDialog open={making} about={about} onClose={closeNew} />
       </>
     );
   }
@@ -144,7 +146,7 @@ export default function TeamPage() {
           </div>
         ) : null}
       </div>
-      <NewRoomDialog open={making} about={about} onClose={() => setMaking(false)} />
+      <NewRoomDialog open={making} about={about} onClose={closeNew} />
     </Page>
   );
 }
@@ -447,7 +449,7 @@ function ProjectDialog({ room, onClose }: { room: Room["room"]; onClose: () => v
   );
 }
 
-function NewRoomDialog({ open, about, onClose }: { open: boolean; about: string; onClose: () => void }) {
+function NewRoomDialog({ open, about, onClose }: { open: boolean; about: string; onClose: (made?: boolean) => void }) {
   const { id: org, org: orgRow } = useOrg();
   const agents = useOrgAgents(org, { enabled: open });
   const usable = useMemo(() => (agents.data?.agents ?? []).filter((a) => a.ok), [agents.data]);
@@ -467,7 +469,7 @@ function NewRoomDialog({ open, about, onClose }: { open: boolean; about: string;
     setBusy(false);
     if (r) {
       void queryClient.invalidateQueries({ queryKey: ["rooms"] });
-      onClose();
+      onClose(true);
       go(place("team", [String((r as Room).room.id)]));
     }
   };
@@ -485,7 +487,7 @@ function NewRoomDialog({ open, about, onClose }: { open: boolean; about: string;
         ) : usable.length < MIN_MEMBERS ? (
           <p className="m-0 rounded-xl bg-muted px-3 py-2 text-sm">
             A team chat needs {MIN_MEMBERS} agents that can be used now; this organization has {usable.length}. Make more on{" "}
-            <a href="#agents" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={onClose}>Agents</a>.
+            <a href="#agents" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={() => onClose(true)}>Agents</a>.
           </p>
         ) : (
           <ul id="team-agents" className="m-0 grid max-h-72 list-none gap-1.5 overflow-y-auto p-0">

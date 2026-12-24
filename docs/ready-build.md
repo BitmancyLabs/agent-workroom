@@ -132,8 +132,8 @@ in any folder that was built in before: a new test may be left out until the too
 A file that your command itself writes anew, though it belongs to the project, counts as changed in every task.
 
 An agent that builds by itself in its own work copy, in the same folders, has its test runs use that build and not the
-copy. What those runs build in other folders is not kept then. Give your command a folder of its own (as this repository does) where you
-want the copy to be used all the same.
+copy. What those runs build in other folders is not kept then. Give your command a folder of its own where you
+want the copy to be used all the same, at the price of a second build on the disk.
 
 ## What Cargo built
 
@@ -179,5 +179,13 @@ project's check does not go on from any of this.
 
 ## This repository's own
 
-`python3 scripts/quick_check.py --build`: all the programs and unit tests that this repository's quick check builds, in the
-folder it builds in, `.quick-build/`.
+`python3 scripts/quick_check.py --build`: all the programs and unit tests that this repository's quick check builds, in
+`target/`. Every cargo command here builds in that folder with the same settings, so what one built the next finds: the
+quick check, `cargo build --workspace` with and without `--tests`, and `cargo test --workspace`. Where one gave a setting
+of its own (a `CARGO_PROFILE_...` variable, `RUSTFLAGS`), everything would be built, and kept, a second time. An agent
+builds with `run_check` and not in its own shell, for the reason given above under
+[If your build tool builds everything again](#if-your-build-tool-builds-everything-again).
+
+Until December 2026 the quick check built in a folder of its own, `.quick-build/`. Where a task or a ready-made build still
+has that one, the first quick check (or `--build`) with the newer script removes it and `target/debug`, which was built
+with debug details, and builds once from nothing.

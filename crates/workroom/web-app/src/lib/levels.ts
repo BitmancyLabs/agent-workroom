@@ -7,7 +7,7 @@ export type Level = "builtin" | "computer" | "org" | "project";
 export type LevelRow = {
   key: string; label: string; section: string; choice_labels?: Record<string, [string, string]>;
   levels: Record<Level, string | null>; computer_by: string; variable: string;
-  in_use: string | null; from: Level | "none"; held: boolean; project_can: boolean; org_can: boolean; list?: boolean;
+  in_use: string | null; from: Level | "none"; held: boolean; not_as_set?: string | null; project_can: boolean; org_can: boolean; list?: boolean;
 };
 export type Levels = {
   order: Level[]; org: { id: string; name: string }; rows: LevelRow[];
@@ -15,7 +15,7 @@ export type Levels = {
 };
 
 // The keys an organization can hold back, in the order its org.md writes them.
-export const LIMIT_KEYS = ["rules.edits", "rules.commands", "rules.read_commands", "rules.other_tools", "messages.reach", "sessions.reach"];
+export const LIMIT_KEYS = ["rules.edits", "rules.commands", "rules.read_commands", "rules.other_tools", "messages.reach", "sessions.reach", "sandbox.off"];
 
 export const levelName = (l: Level, org: string) =>
   l === "builtin" ? "Workroom's default" : l === "computer" ? "This computer" : l === "org" ? org : "This project";
@@ -28,9 +28,10 @@ export function valueWords(r: { choice_labels?: Record<string, [string, string]>
 }
 
 // What an organization's limit lets through, for a choice in its editor: the words stricter than none at all.
-// "allow" (and "goal" for a reach) hold nothing back, so they are "No limit".
+// "allow" ("goal" for a reach, "always" for working without a sandbox) hold nothing back, so they are "No limit".
 export function limitChoices(key: string, words: string[]): string[] {
-  return key.endsWith(".reach") ? words.filter((w) => w !== "goal") : words.filter((w) => w !== "allow");
+  const loosest = key.endsWith(".reach") ? "goal" : key === "sandbox.off" ? "always" : "allow";
+  return words.filter((w) => w !== loosest);
 }
 
 // How strict a rule's word is: an organization's limit lets through its own word and stricter ones.

@@ -60,7 +60,7 @@ impl Sides<'_> {
     /// where each changed others: what each wrote still knows nothing of the other's sources). `None` when at most one
     /// side changed any.
     pub fn both_made(&self) -> Result<Option<Vec<String>>, String> {
-        let fork = if base_let_go_of(self.repo, self.was, self.tip, self.work)? {
+        let fork = if base_let_go_of(self.repo, self.was, self.base, self.tip, self.work)? {
             self.was.to_string()
         } else {
             let (code, out, err) = run(self.repo, &["merge-base", self.tip, self.work])?;
@@ -262,6 +262,11 @@ pub fn conclude(s: &Sides, how: Join, dir: &Path, message: &str) -> Result<Strin
         Join::Finish => finish_message(s.repo, s.base, s.was, s.work, message)?,
         _ => message.to_string(),
     };
+    if how == Join::Finish && !base_let_go_of(s.repo, s.was, s.base, s.tip, s.work)? {
+        if let Some(online) = online_in(s.repo, s.base, s.work) {
+            joins_too(dir, &online)?;
+        }
+    }
     git_with_input(
         dir,
         &[

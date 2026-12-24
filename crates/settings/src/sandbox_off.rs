@@ -13,9 +13,8 @@
 //! check, a setup and a command, never once for all. It never answers "with no sandbox" because a sandbox cannot be
 //! made: a computer without bubblewrap refuses the start, unless the person made this choice.
 //!
-//! NOT TO BE TURNED ON YET. The two keys are not in the table of settings, so a settings file that holds one is refused
-//! as any unknown key is, and no variable of the environment sets them: [`Settings::sandbox_off`] reads `never` until
-//! the parts that start things with no sandbox are all there.
+//! Turning it on, for more projects or for more work, asks the person to accept "Before you start" again, which says what
+//! is given up (`consent`).
 
 use std::collections::BTreeMap;
 
@@ -85,7 +84,8 @@ pub enum Held {
     Organization,
     /// It began by itself, and only work that a person started may run with no sandbox.
     Unattended,
-    /// Its account has an API key, which is kept from the agent only by the sandbox. Said by whoever starts an agent.
+    /// Its account has an API key, or a model server's password, which is kept from the agent only by the sandbox. Said
+    /// by whoever starts an agent.
     Key,
 }
 
@@ -103,8 +103,8 @@ impl Held {
                  without one (sandbox.off = attended)"
             }
             Held::Key => {
-                "the project asks for no sandbox, but this account uses an API key, and only the sandbox keeps the key \
-                 from the agent"
+                "the project asks for no sandbox, but this account uses an API key or a password, and only the sandbox \
+                 keeps it from the agent"
             }
         }
     }

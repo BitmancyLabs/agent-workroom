@@ -329,8 +329,7 @@ class Runs(unittest.TestCase):
 
     def script(self, changed, path):
         """The script itself, as Workroom runs it, for these changed files and with only these folders on the PATH."""
-        top, there = self.project(), (ROOT / qc.BUILT).exists()
-        self.addCleanup(lambda: self.assertEqual((ROOT / qc.BUILT).exists(), there, "it left its folder in the project itself"))
+        top = self.project()
         lists = pathlib.Path(self.dir.name) / "lists"
         lists.mkdir()
         (lists / "changed").write_bytes(b"".join(os.fsencode(c) + b"\0" for c in changed))
@@ -381,72 +380,153 @@ class Runs(unittest.TestCase):
 
 
 class Times(unittest.TestCase):
-    """Cargo goes by the times of the files, and each run gets a new copy of the work."""
+    """One folder for all that cargo builds here: the quick check's builds and the agent's own go on from each other, and
+    none takes what was built before a change for built after it. With the real cargo, in a small project."""
+
+    LIB, CSS, PAGE = "crates/workroom/src/lib.rs", "crates/workroom/web/signin.css", "crates/workroom/web/ui.js"
+    PLAIN, TESTS = "cargo build --offline --workspace", "cargo build --offline --workspace --tests"
 
     def setUp(self):
+        if not shutil.which("cargo"):
+            self.skipTest("no cargo here")
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.root = pathlib.Path(self.dir.name) / "work"
-        for name in ("crates/a/src/lib.rs", "crates/workroom/web/signin.css", "crates/workroom/src/news/one.json"):
-            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / name).write_text("one")
-            os.utime(self.root / name, (1000, 1000))
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
-        self.kept = qc.Kept(pathlib.Path(self.dir.name) / "kept")
-        first = qc.Stamps(self.kept, self.root)
-        self.assertFalse(first.only_page(), "with nothing built yet, everything is to build")
-        first.set(False)
-        first.built()
+        self.top = pathlib.Path(self.dir.name)
+        self.work, self.target = self.top / "work", self.top / "kept-target"
+        main = 'fn main() { println!("{} {} {}", workroom::n(), include_str!("../web/signin.css"), include_str!(concat!(env!("OUT_DIR"), "/page"))); }'
+        self.files = {
+            "Cargo.toml": '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n',
+            "rust-toolchain.toml": (ROOT / "rust-toolchain.toml").read_text(),
+            ".gitignore": (ROOT / ".gitignore").read_text(),
+            "crates/workroom/Cargo.toml": '[package]\nname = "workroom"\nversion = "0.0.1"\nedition = "2021"\n[[bin]]\nname = "workroom-fence"\npath = "src/fence.rs"\n[[bin]]\nname = "workroom"\npath = "src/main.rs"\n',
+            # As the real one does: the folder is what it runs again for, and the page as it is there goes into the program.
+            "crates/workroom/build.rs": 'fn main() { println!("cargo::rerun-if-changed=web"); let p = std::fs::read_to_string("web/ui.js").unwrap_or("none".into()); '
+                                        'std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("page"), p).unwrap(); }\n',
+            self.LIB: "pub fn n() -> &'static str { \"one\" }\n", "crates/workroom/src/main.rs": main, "crates/workroom/src/fence.rs": "fn main() {}\n",
+            # With a test beside them, `cargo test` builds the programs too.
+            "crates/workroom/tests/one.rs": "#[test]\nfn one() {}\n",
+            self.CSS: "blue",
+        }
+        self.given = {}  # as Workroom's list of the last run: what was in each file, and the time it was given
+        self.kept = qc.Kept(self.top / "kept")
 
-    def at(self, name):
-        return (self.root / name).stat().st_mtime
+    def lib(self, word):
+        self.files[self.LIB] = f"pub fn n() -> &'static str {{ \"{word}\" }}\n"
 
-    def write(self, name, text):
-        (self.root / name).write_text(text)
-        os.utime(self.root / name, (500, 500))  # older than the last build: a copy keeps the time of the change
+    def run_in_copy(self, build):
+        """A run as Workroom makes it: a new copy of the work, each file with the time it had when it is as the last run
+        saw it, or else a new one (engine/ready.rs), and target/ as the last run left it. What the program then says, and
+        whether anything was compiled."""
+        shutil.rmtree(self.work, ignore_errors=True)
+        for name, text in self.files.items():
+            path = self.work / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        folder = {f"{self.work / 'crates/workroom/web'}": sorted(n for n in self.files if "/web/" in n)}
+        now = {**self.files, **folder}
+        self.given = {n: self.given[n] if self.given.get(n, [None])[0] == what else (what, time.time_ns()) for n, what in now.items()}
+        for name, (_, at) in self.given.items():
+            os.utime(self.work / name, ns=(at, at))
+        if self.target.exists():
+            self.target.rename(self.work / "target")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CARGO_") or k == "CARGO_HOME"}
+        said = build({**env, "CARGO_TERM_COLOR": "never"})
+        out = subprocess.run([self.work / "target/debug/workroom"], capture_output=True, text=True, check=True).stdout.strip()
+        (self.work / "target").rename(self.target)
+        return out, "Compiling" in said
 
-    def test_a_file_as_it_was_keeps_its_time_and_a_changed_one_is_new(self):
-        os.utime(self.root / "crates/workroom/src/news")
-        folder = qc.Kept(self.kept.dir).read("stamps.json", {})["crates/workroom/src/news"][1]
-        os.utime(self.root / "crates/workroom/web/signin.css")
-        self.write("crates/a/src/lib.rs", "two")
-        qc.Stamps(self.kept, self.root).set(False)
-        self.assertEqual(self.at("crates/workroom/web/signin.css"), 1000)
-        self.assertGreater(self.at("crates/a/src/lib.rs"), time.time() - 60)
-        self.assertEqual((self.root / "crates/workroom/src/news").stat().st_mtime_ns, folder)
+    def cargo(self, command):
+        def build(env):
+            r = subprocess.run(command.split(), cwd=self.work, env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stderr
+        return self.run_in_copy(build)
 
-    def test_a_file_put_back_after_a_build_that_did_not_end_is_built_again(self):
-        self.write("crates/a/src/lib.rs", "two")
-        qc.Stamps(self.kept, self.root).set(False)  # and `built` never comes
-        self.write("crates/a/src/lib.rs", "one")
-        qc.Stamps(self.kept, self.root).set(False)
-        self.assertGreater(self.at("crates/a/src/lib.rs"), time.time() - 60)
+    def quick(self, page=None, served=False):
+        """The quick check's build; `page`: it built that page before."""
+        def build(env):
+            as_given = qc.Page(self.work)
+            if page:
+                (self.work / self.PAGE).write_text(page)
+            with unittest.mock.patch.object(qc, "BUILD_AGAIN", "cargo test --no-run --offline --workspace"):
+                b = qc.build_programs(self.kept, env, as_given, served, self.work)
+                b.over.wait()
+            self.assertTrue(b.good, b.errors)
+            self.assertEqual(pathlib.Path(b.program), self.work / "target/debug/workroom")
+            if page:
+                self.assertEqual((self.work / self.PAGE).read_text(), page, "the page tests find the page that was built")
+            return b.out.read_text()
+        return self.run_in_copy(build)
 
-    def test_when_only_the_page_changed_the_programs_are_left_as_they_are(self):
-        self.write("crates/workroom/web/signin.css", "two")
-        stamps = qc.Stamps(self.kept, self.root)
-        self.assertTrue(stamps.only_page())
-        stamps.set(True)
-        self.assertEqual(self.at("crates/workroom/web/signin.css"), 1000)
-        self.write("crates/a/src/lib.rs", "two")
-        self.assertFalse(qc.Stamps(self.kept, self.root).only_page())
+    def test_a_change_put_back_is_built_again_whoever_built_in_between(self):
+        self.assertEqual(self.quick(), ("one blue none", True))
+        for between in (self.PLAIN, self.TESTS):
+            self.lib("two")
+            self.assertEqual(self.cargo(between), ("two blue none", True))
+            self.lib("one")
+            self.assertEqual(self.quick(), ("one blue none", True), "what is tested is not what was built before it was put back")
+        # The other way round, and with a build between that the change stopped.
+        self.lib("two")
+        self.assertEqual(self.quick(), ("two blue none", True))
+        self.lib("one")
+        self.assertEqual(self.cargo(self.PLAIN), ("one blue none", True))
+        text, self.files[self.LIB] = self.files[self.LIB], "no Rust"
+        with self.assertRaises(AssertionError):
+            self.cargo(self.PLAIN)
+        (self.work / "target").rename(self.target)
+        self.files[self.LIB] = text
+        self.assertEqual(self.quick(), ("one blue none", True))
 
-    def test_a_build_made_ahead_is_the_one_the_next_quick_check_goes_on_from(self):
-        builds = qc.Folder(self.root / qc.BUILT)
+    def test_nothing_is_built_twice(self):
+        self.quick()
+        for build in (lambda: self.cargo(self.PLAIN), lambda: self.cargo(self.TESTS), self.quick, lambda: self.quick(page="new")):
+            self.assertEqual(build(), ("one blue none", False))
+
+    def test_a_page_the_quick_check_built_stays_out_of_the_program(self):
+        self.quick()
+        self.lib("two")
+        self.assertEqual(self.quick(page="new"), ("two blue none", True))
+        self.files[self.CSS] = "red"  # build.rs runs again for this
+        self.assertEqual(self.quick(page="new"), ("two red none", True))
+        # A page of the agent's own is in the program, as in any build, and the one built over it is not.
+        self.files[self.PAGE] = "the agent's"
+        self.assertEqual(self.quick(page="new"), ("two red the agent's", True))
+        self.assertEqual(self.cargo(self.PLAIN), ("two red the agent's", False))
+
+    def test_a_change_the_page_tests_read_from_the_folder_builds_nothing_until_another_build_needs_it(self):
+        self.quick()
+        self.files[self.CSS] = "red"
+        self.assertEqual(self.quick(page="new", served=True), ("one blue none", False))
+        self.assertEqual(self.quick(page="new", served=True), ("one blue none", False))
+        self.assertEqual(self.cargo(self.TESTS), ("one red none", True))
+        self.files[self.CSS] = "blue"
+        self.assertEqual(self.quick(page="new", served=True), ("one red none", False))
+        self.assertEqual(self.quick(), ("one blue none", True))
+
+    def test_what_was_built_in_two_folders_goes_once(self):
+        root = self.top / "old"
+        for name in (".quick-build/target/debug/workroom", "target/debug/workroom", "target/quick-check/state.json"):
+            (root / name).parent.mkdir(parents=True)
+            (root / name).write_text("")
+        with unittest.mock.patch.object(qc, "BUILD_AGAIN", "mkdir -p target/debug/new"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(qc.build_ahead(root), 0)
+            self.assertEqual(sorted(p.relative_to(root).as_posix() for p in root.glob("*/*")), ["target/debug", "target/quick-check"])
+            (root / "target/debug/built since").write_text("")
+            self.assertEqual(qc.build_ahead(root), 0)
+        self.assertTrue((root / "target/debug/built since").is_file(), "what is built after that stays")
         with unittest.mock.patch.object(qc, "BUILD_AGAIN", "false"):
-            self.assertNotEqual(qc.build_ahead(self.root), 0)
-        self.assertEqual(builds.read("stamps.json", None), None, "one that failed says of no file that it is built")
-        # It builds where a quick check builds, and what it says of the files is what the quick check reads.
-        with unittest.mock.patch.object(qc, "BUILD_AGAIN", "mkdir -p .quick-build/target"):
-            self.assertEqual(qc.build_ahead(self.root), 0)
-        self.assertTrue((builds.dir / "target").is_dir())
-        built = self.at("crates/a/src/lib.rs")
-        self.write("crates/workroom/web/signin.css", "two")
-        os.utime(self.root / "crates/a/src/lib.rs")
-        stamps = qc.Stamps(builds, self.root)
-        self.assertEqual(stamps.changed, ["crates/workroom/web/signin.css"])
-        stamps.set(False)
-        self.assertEqual(self.at("crates/a/src/lib.rs"), built)
+            self.assertNotEqual(qc.build_ahead(root), 0)
+
+    def test_every_crate_is_built_with_the_same_features_with_the_tests_and_without_them(self):
+        """Else `cargo build` and `cargo build --tests` each build it, and all that uses it, in the one folder."""
+        def features(edges):
+            r = subprocess.run(["cargo", "tree", "--offline", "--locked", "--workspace", "-e", edges, "--prefix", "none", "-f", "{p}|{f}"],
+                               cwd=ROOT, capture_output=True, text=True)
+            if r.returncode:
+                self.skipTest(f"cargo has not all packages here: {r.stderr[-200:]}")
+            return {line.removesuffix(" (*)") for line in r.stdout.splitlines() if line}
+        self.assertEqual(features("normal,build") - features("normal,build,dev"), set(),
+                         "give the entry under [dev-dependencies] the features the others have")
 
 
 if __name__ == "__main__":

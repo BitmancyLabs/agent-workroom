@@ -1,11 +1,12 @@
 // A project's files, as a Claude project's Context tab holds them: what the person adds for every task to read, and
 // what its tasks deliver. The server keeps them outside every work copy (engine/project_files.rs); agents reach them
-// with Workroom's own tools. Here the person adds files (the button, or a drop), downloads one and takes one away.
+// with Workroom's own tools. Here the person adds files (the button, or a drop), opens one, downloads it and takes it away.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useRef, useState, type DragEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download, FileText, Paperclip, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
@@ -18,6 +19,7 @@ import { useLiveReread } from "../lib/soon";
 import { ago } from "../lib/time";
 import { filesIn } from "../chat/attach";
 import { toast } from "../lib/toast";
+import { FilePreview } from "../task/Preview";
 
 const key = (id: number) => ["project-files", id];
 // A file's bytes as base64, as the server takes them.
@@ -28,15 +30,41 @@ const base64Of = (file: File) => new Promise<string>((ok, fail) => {
   r.readAsDataURL(file);
 });
 
+// A file opened from one of the lists, as a person who works with documents looks at it: what it says, and the way to have it.
+type Opened = { at: string; name: string; ts: number };
+const download = async (f: { at: string; name: string }) => {
+  const got = await act(() => api("GET", f.at), null);
+  if (got) saveFile(f.name.split("/").pop()!, got.data);
+};
+function OpenFile({ file, onClose }: { file: Opened; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent id="pp-open-file" className="kit flex max-h-[calc(100dvh-2rem)] flex-col gap-4 rounded-2xl p-5 sm:max-w-3xl [&_h2]:m-0 [&_p]:m-0">
+        <DialogHeader className="pr-8">
+          <DialogTitle className="min-w-0 break-words font-display text-xl font-bold tracking-tight">{file.name}</DialogTitle>
+          <DialogDescription>What it says now, without its layout. To change it, download it and open it in its own program.</DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border"><div className="legacy"><FilePreview of={{ file: file.at }} path={file.name} head={String(file.ts)} /></div></div>
+        <Button id="pp-open-download" type="button" variant="outline" className="h-10 self-end rounded-full px-4" onClick={() => void download(file)}><Download />Download</Button>
+      </DialogContent>
+    </Dialog>
+  );
+}
+// The name on a file's row: pressing anywhere on the row opens the file, but for the row's own buttons, which lie above.
+function OpenName({ name, onOpen }: { name: string; onOpen: () => void }) {
+  return (
+    <button type="button" title={name} onClick={onOpen}
+      className="pp-file-open block max-w-full truncate rounded-sm text-left text-sm font-medium after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring">{name}</button>
+  );
+}
+
 type InFolder = { kept: boolean; files: { name: string; bytes: number; ts: number }[]; more: number; cut: boolean };
 
 // What is in the project's own folder now, for a plain folder: the person puts files there with their own programs and
 // sees here that every task gets them, and opens on any device what a task brought there.
 function FolderFiles({ projectId, path, q }: { projectId: number; path: string; q: { data?: InFolder; error: unknown; isPending: boolean } }) {
-  const download = async (name: string) => {
-    const f = await act(() => api("GET", `/api/projects/${projectId}/folder-files/${encodeURIComponent(name)}`), null);
-    if (f) saveFile(name.split("/").pop()!, f.data);
-  };
+  const [open, setOpen] = useState<Opened | null>(null);
+  const at = (name: string) => `/api/projects/${projectId}/folder-files/${encodeURIComponent(name)}`;
   const { files = [], more = 0, cut = false } = q.data ?? {};
   return (
     <section id="pp-folder" aria-labelledby="pp-folder-title" className="flex min-w-0 flex-col gap-3 rounded-2xl border bg-card p-5">
@@ -51,17 +79,18 @@ function FolderFiles({ projectId, path, q }: { projectId: number; path: string; 
         : !files.length ? <p className="text-sm text-muted-foreground">The folder is empty so far.</p>
         : (
           <ul className="flex flex-col">{files.map((f) => (
-            <li key={f.name} data-folder-file={f.name} className="flex min-w-0 items-center gap-3 rounded-xl px-3 py-2 hover:bg-muted">
+            <li key={f.name} data-folder-file={f.name} className="relative flex min-w-0 items-center gap-3 rounded-xl px-3 py-2 hover:bg-muted">
               <FileText className="size-4 flex-none text-muted-foreground" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium" title={f.name}>{f.name}</span>
+                <OpenName name={f.name} onOpen={() => setOpen({ at: at(f.name), name: f.name, ts: f.ts })} />
                 <span className="block text-xs text-muted-foreground">{size(f.bytes)}</span>
               </span>
               <span className="w-8 flex-none text-right font-mono text-[11px] text-muted-foreground wb-num" title="Since it last changed">{ago(f.ts)}</span>
-              <Button type="button" variant="ghost" size="icon" className="pp-folder-download size-8 rounded-full" aria-label={`Download ${f.name}`} title="Download" onClick={() => void download(f.name)}><Download /></Button>
+              <Button type="button" variant="ghost" size="icon" className="pp-folder-download relative size-8 rounded-full" aria-label={`Download ${f.name}`} title="Download" onClick={() => void download({ at: at(f.name), name: f.name })}><Download /></Button>
             </li>
           ))}</ul>
         )}
+      {open ? <OpenFile file={open} onClose={() => setOpen(null)} /> : null}
       {more ? <p className="text-xs text-muted-foreground">{`and ${more} more, changed longer ago.`}</p> : null}
     </section>
   );
@@ -94,10 +123,8 @@ export function ProjectFiles({ projectId, folder }: { projectId: number; folder:
       if (added) toast(added === 1 ? "Added: every task of this project can read it." : `${added} files added: every task of this project can read them.`);
     } finally { setBusy(false); await again(); }
   };
-  const download = async (name: string) => {
-    const f = await act(() => api("GET", `/api/projects/${projectId}/files/${encodeURIComponent(name)}`), null);
-    if (f) saveFile(name, f.data);
-  };
+  const [open, setOpen] = useState<Opened | null>(null);
+  const at = (name: string) => `/api/projects/${projectId}/files/${encodeURIComponent(name)}`;
   const remove = async (name: string) => {
     if (!(await confirm({ name: "file-remove", title: `Take ${name} out of the project's files?`, body: "Tasks of this project no longer see it. The record keeps that it was there.", yes: "Take it away", danger: true }))) return;
     if (await act(() => api("POST", `/api/projects/${projectId}/files/remove`, { name }), null)) await again();
@@ -121,21 +148,22 @@ export function ProjectFiles({ projectId, folder }: { projectId: number; folder:
         : !files.length ? <EmptyState icon={<Paperclip className="size-5" />} title="No file yet" body="Add a brief, a spreadsheet or notes for this project's tasks to read. What a task delivers shows here too." />
         : (
           <ul className="flex flex-col">{files.map((f) => (
-            <li key={f.name} data-file={f.name} className="flex min-w-0 items-center gap-3 rounded-xl px-3 py-2 hover:bg-muted">
+            <li key={f.name} data-file={f.name} className="relative flex min-w-0 items-center gap-3 rounded-xl px-3 py-2 hover:bg-muted">
               <FileText className="size-4 flex-none text-muted-foreground" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{f.name}</span>
+                <OpenName name={f.name} onOpen={() => setOpen({ at: at(f.name), name: f.name, ts: f.ts })} />
                 <span className="block truncate text-xs text-muted-foreground">
                   {size(f.bytes)}{" · "}
-                  {f.by === "task" ? <button type="button" className="pp-file-task link hover:underline" onClick={() => go(`task-${f.task_id}`)}>{`from ${f.task_title || `task ${f.task_id}`}`}</button> : "added by you"}
+                  {f.by === "task" ? <button type="button" className="pp-file-task link relative hover:underline" onClick={() => go(`task-${f.task_id}`)}>{`from ${f.task_title || `task ${f.task_id}`}`}</button> : "added by you"}
                 </span>
               </span>
               <span className="w-8 flex-none text-right font-mono text-[11px] text-muted-foreground wb-num">{ago(f.ts)}</span>
-              <Button type="button" variant="ghost" size="icon" className="pp-file-download size-8 rounded-full" aria-label={`Download ${f.name}`} title="Download" onClick={() => void download(f.name)}><Download /></Button>
-              <Button type="button" variant="ghost" size="icon" className="pp-file-remove size-8 rounded-full text-destructive" aria-label={`Take ${f.name} away`} title="Take it away" onClick={() => void remove(f.name)}><Trash2 /></Button>
+              <Button type="button" variant="ghost" size="icon" className="pp-file-download relative size-8 rounded-full" aria-label={`Download ${f.name}`} title="Download" onClick={() => void download({ at: at(f.name), name: f.name })}><Download /></Button>
+              <Button type="button" variant="ghost" size="icon" className="pp-file-remove relative size-8 rounded-full text-destructive" aria-label={`Take ${f.name} away`} title="Take it away" onClick={() => void remove(f.name)}><Trash2 /></Button>
             </li>
           ))}</ul>
         )}
+      {open ? <OpenFile file={open} onClose={() => setOpen(null)} /> : null}
       {confirmDialog}
     </section>
   </>);

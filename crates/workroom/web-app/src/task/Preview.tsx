@@ -2,7 +2,8 @@
 // agent writes: no HTML, no fetched pictures, only web links), a CSV or TSV file as a table, a picture as it was and as
 // it is, a Word document's paragraphs and an Excel workbook's sheets with what was added, taken out or changed marked.
 // Read from the commits the diff compares (GET /api/tasks/:id/file), never from the files on disk. A team chat's file is
-// shown the same way (GET /api/rooms/:id/file), as it is now and with nothing to compare it with.
+// shown the same way (GET /api/rooms/:id/file), and so is one of a project's Files tab (GET /api/projects/:id/files/NAME/shown,
+// or folder-files), as it is now and with nothing to compare it with.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
@@ -46,9 +47,12 @@ const ROWS = 500;
 export type Whose = { task: number } | { room: number };
 export const filePlace = (of: Whose) => ("room" in of ? `/api/rooms/${of.room}/file` : `/api/tasks/${of.task}/file`);
 
-function useSide(of: Whose, path: string, side: "old" | "new", head: string) {
-  const place = filePlace(of);
-  return useQuery({ queryKey: ["task-file", place, path, side, head], queryFn: () => api("GET", `${place}?path=${encodeURIComponent(path)}${"room" in of ? `&at=${head}` : `&side=${side}`}`), enabled: side === "new" || !("room" in of) });
+/** A file on a project's Files tab, by where the server has it: `/api/projects/3/folder-files/plan.docx`. */
+export type OnTab = { file: string };
+
+function useSide(of: Whose | OnTab, path: string, side: "old" | "new", head: string) {
+  const at = "file" in of ? `${of.file}/shown` : `${filePlace(of)}?path=${encodeURIComponent(path)}${"room" in of ? `&at=${head}` : `&side=${side}`}`;
+  return useQuery({ queryKey: ["task-file", at, side, head], queryFn: () => api("GET", at), enabled: side === "new" || "task" in of });
 }
 
 function Table({ text, before, sep }: { text: string; before: string | null; sep: string }) {
@@ -150,9 +154,10 @@ function SheetsView({ now, was }: { now: Sheet[]; was: Sheet[] | null }) {
   );
 }
 
-export function FilePreview({ of, path, head }: { of: Whose; path: string; head: string }) {
+/** `head` says which state of the file it is: another one is read afresh. */
+export function FilePreview({ of, path, head }: { of: Whose | OnTab; path: string; head: string }) {
   const kind = previewOf(path);
-  const alone = "room" in of;
+  const alone = !("task" in of);
   const now = useSide(of, path, "new", head);
   const was = useSide(of, path, "old", head);
   if (now.isPending || (!alone && was.isPending)) return <div id="preview" className="preview dim small" aria-busy="true">Reading the file…</div>;

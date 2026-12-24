@@ -1,4 +1,5 @@
-//! The second way out: a model server that speaks plain HTTP and wants no key, held to the account's one model.
+//! The second way out: a model server of the person's own, held to the account's one model. It speaks plain HTTP and
+//! wants nothing, or it asks for a password ([`Password`]), in plain HTTP on this computer or over TLS elsewhere.
 //!
 //! A server may offer more models than the account names, and load one when a request asks for it (llama.cpp's router,
 //! Ollama, LM Studio): an agent that tried another model of the list once made the server load it beside the one other
@@ -9,20 +10,38 @@
 //! One request passes on each connection: its head is sent on with `Connection: close`, and the connection ends with
 //! its answer, so no later request goes by unread. Everything else of the head passes as it was, and the answer goes
 //! back as its bytes arrive.
+//!
+//! With a password every request is read, as for a place with a key (`keyed.rs`): the headers of the fenced program
+//! that could carry a credential are left out, `Host` names the server, and the password's header is written here,
+//! outside the fence. It is asked for at each connection. In plain HTTP it goes to an address of this computer's
+//! loopback and no other, whatever the server's name turns out to be ([`reach`]).
 
 use super::*;
-use crate::keyed::{chunk_line, chunk_size, parse_head, Body};
+use crate::keyed::{
+    chunk_line, chunk_size, header_value_ok, parse_head, Body, Far, KeyValue, NEVER_PASSED,
+};
 
 /// The most of a request's body that is read: a long conversation with pictures is some megabytes.
 const MOST_BODY: u64 = 64 * 1024 * 1024;
 
-/// A model server that speaks plain HTTP and wants no key.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A model server of the person's own.
+#[derive(Clone)]
 pub struct Server {
     pub host: String,
     pub port: u16,
-    /// The one model a request may ask for. None: requests pass unread.
+    /// The one model a request may ask for. None: requests pass unread, unless there is a password.
     pub model: Option<String>,
+    /// What the server asks for, when it asks. None: it speaks plain HTTP and wants nothing.
+    pub password: Option<Password>,
+}
+
+/// How a model server is given its password.
+#[derive(Clone)]
+pub struct Password {
+    /// The value of the `Authorization` header, asked for at each connection.
+    pub value: KeyValue,
+    /// How TLS is spoken to the server ([`tls_config`]). None: plain HTTP, to this computer alone.
+    pub tls: Option<Arc<rustls::ClientConfig>>,
 }
 
 /// Is this the same model? Claude Code writes `[1m]` after a name to ask for the longer conversation, and leaves it
@@ -173,7 +192,14 @@ fn read_body(mut from: impl BufRead, body: &Body) -> std::io::Result<Vec<u8>> {
 }
 
 /// The request as it goes to the server: its head without what is this connection's own, and its body with a length.
-fn whole_request(first: &str, lines: &[(String, &[u8])], body: &Body, said: &[u8]) -> Vec<u8> {
+/// With a password, `signed` is the lines this proxy writes in place of the program's own ([`signed_lines`]).
+fn whole_request(
+    first: &str,
+    lines: &[(String, &[u8])],
+    body: &Body,
+    said: &[u8],
+    signed: Option<&str>,
+) -> Vec<u8> {
     const OWN: [&str; 7] = [
         "connection",
         "keep-alive",
@@ -186,7 +212,10 @@ fn whole_request(first: &str, lines: &[(String, &[u8])], body: &Body, said: &[u8
     let mut out = Vec::with_capacity(said.len() + 1024);
     out.extend_from_slice(first.as_bytes());
     out.extend_from_slice(b"\r\n");
-    for (_, line) in lines.iter().filter(|(n, _)| !OWN.contains(&n.as_str())) {
+    out.extend_from_slice(signed.unwrap_or_default().as_bytes());
+    let left_out =
+        |name: &str| OWN.contains(&name) || (signed.is_some() && NEVER_PASSED.contains(&name));
+    for (_, line) in lines.iter().filter(|(n, _)| !left_out(n)) {
         out.extend_from_slice(line);
         out.extend_from_slice(b"\r\n");
     }
@@ -214,6 +243,36 @@ fn refusal(first: &str, body: &[u8], model: &str) -> Option<String> {
     another_model(query, body, model)
 }
 
+/// The lines of a request's head that go with a password: the server's name, and the password.
+fn signed_lines(server: &Server, password: &Password, value: &str) -> String {
+    let usual = if password.tls.is_some() { 443 } else { 80 };
+    let port = if server.port == usual {
+        String::new()
+    } else {
+        format!(":{}", server.port)
+    };
+    format!("Host: {}{port}\r\nAuthorization: {value}\r\n", server.host)
+}
+
+/// A connection to the server: to a listed place's address ([`reach_listed`]), and with a password in plain HTTP only
+/// to this computer's loopback. Which address a name has is a name service's word, and the password would be read by
+/// whoever is there and on the way.
+fn reach(server: &Server) -> Result<TcpStream, String> {
+    let far = reach_listed(&server.host, server.port)?;
+    let plain = server.password.as_ref().is_some_and(|p| p.tls.is_none());
+    if plain
+        && !far
+            .peer_addr()
+            .is_ok_and(|a| a.ip().to_canonical().is_loopback())
+    {
+        return Err(format!(
+            "refused: the password of {} is sent in plain HTTP to this computer alone",
+            server.host
+        ));
+    }
+    Ok(far)
+}
+
 /// A request to the session's model server, whose head is already read.
 pub(super) fn serve_server(conn: UnixStream, head: &[u8], server: &Server, counts: &Counts) {
     let place = format!("{}:{}", server.host, server.port);
@@ -222,8 +281,8 @@ pub(super) fn serve_server(conn: UnixStream, head: &[u8], server: &Server, count
         refuse(&conn, code, why);
     };
     let read = match &server.model {
-        None => None,
-        Some(model) => {
+        None if server.password.is_none() => None,
+        model => {
             let read = match parse_head(head) {
                 Ok(read) => read,
                 Err(why) => return fail("400 Bad Request", &format!("refused: {why}")),
@@ -240,16 +299,44 @@ pub(super) fn serve_server(conn: UnixStream, head: &[u8], server: &Server, count
                     "refused: the request's body could not be read, or is too long",
                 );
             };
-            if let Some(why) = refusal(read.first, &body, model) {
+            if let Some(why) = model
+                .as_ref()
+                .and_then(|model| refusal(read.first, &body, model))
+            {
                 return fail("403 Forbidden", &format!("refused: {why}"));
             }
-            Some(whole_request(read.first, &read.lines, &read.body, &body))
+            // Asked for last, when all else of the request may pass.
+            let signed = match server.password.as_ref().map(|p| (p, (p.value)())) {
+                None => None,
+                Some((p, Ok(value))) if header_value_ok(&value) => {
+                    Some(signed_lines(server, p, &value))
+                }
+                // Why is not said here: it names files of this machine. The page says it to the person.
+                Some(_) => {
+                    return fail(
+                        "502 Bad Gateway",
+                        &format!(
+                            "no usable password for {place}; the person sets it in Workroom, on Accounts"
+                        ),
+                    )
+                }
+            };
+            Some(whole_request(
+                read.first,
+                &read.lines,
+                &read.body,
+                &body,
+                signed.as_deref(),
+            ))
         }
     };
     // The same rule as a listed place: a name is never joined to an address of this machine. Workroom's page
     // trusts this user's programs, and a name whose DNS answer turned to 127.0.0.1 would reach it.
-    let mut far = match reach_listed(&server.host, server.port) {
+    let far = match reach(server) {
         Ok(far) => far,
+        Err(why) if why.starts_with("refused: the password") => {
+            return fail("403 Forbidden", &why)
+        }
         Err(why) if why.starts_with("refused") => {
             return fail(
                 "403 Forbidden",
@@ -267,8 +354,17 @@ pub(super) fn serve_server(conn: UnixStream, head: &[u8], server: &Server, count
             )
         }
     };
+    let tls = server.password.as_ref().and_then(|p| p.tls.as_ref());
+    let far = match Far::open(far, &server.host, tls) {
+        Ok(far) => far,
+        Err(why) => {
+            return fail(
+                "502 Bad Gateway",
+                &format!("no trusted TLS connection to {place}: {why}"),
+            )
+        }
+    };
     // With no model named the head goes on as it was read: nothing in it chose the place, and nothing is added to it.
-    let one_request = read.is_some();
     if far.write_all(read.as_deref().unwrap_or(head)).is_err() {
         return fail(
             "502 Bad Gateway",
@@ -277,28 +373,33 @@ pub(super) fn serve_server(conn: UnixStream, head: &[u8], server: &Server, count
     }
     count(counts, &place, true);
     let _ = conn.set_read_timeout(None);
-    if one_request {
-        answer_only(&conn, &far);
-    } else {
-        join(conn, far);
+    match far {
+        Far::Plain(far) if read.is_none() => {
+            if let Ok(far) = far.try_clone() {
+                join(conn, far);
+            }
+        }
+        far => answer_only(&conn, far),
     }
 }
 
 /// Pass the one answer back. The fenced side is still listened to: when it lets go of the connection the server is
 /// told, so it stops writing an answer nobody reads; and anything more it sends ends the connection unread.
-fn answer_only(conn: &UnixStream, far: &TcpStream) {
-    let (Ok(conn_up), Ok(far_up)) = (conn.try_clone(), far.try_clone()) else {
+fn answer_only(conn: &UnixStream, far: Far) {
+    let Ok(conn_up) = conn.try_clone() else {
         return;
     };
+    let far_up = far.clone();
     let up = std::thread::spawn(move || {
         let more = (&conn_up).read(&mut [0u8; 1]);
-        let _ = far_up.shutdown(if matches!(more, Ok(0)) {
-            Shutdown::Write
+        if matches!(more, Ok(0)) {
+            far_up.end_writing();
         } else {
-            Shutdown::Both
-        });
+            far_up.close();
+        }
     });
-    pump(far, conn);
+    far.pump_down(conn);
     let _ = conn.shutdown(Shutdown::Both);
     let _ = up.join();
+    far.close();
 }

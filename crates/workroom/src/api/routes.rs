@@ -146,6 +146,9 @@ fn answer(
         ("GET", ["api", "projects", id, "folder-files", name]) => {
             engine.folder_file(id_of(id)?, &http::percent_decode(name))
         }
+        ("GET", ["api", "projects", id, "folder-files", name, "shown"]) => {
+            engine.folder_file_shown(id_of(id)?, &http::percent_decode(name))
+        }
         // Files a chat's agents made go into a plain folder, and out again (`engine::chat_files`).
         ("POST", ["api", "projects", id, "folder-files"]) => {
             engine.put_in_folder(id_of(id)?, &body)
@@ -161,6 +164,9 @@ fn answer(
         // A file's name may hold spaces, sent as %20.
         ("GET", ["api", "projects", id, "files", name]) => {
             engine.project_file(id_of(id)?, &http::percent_decode(name))
+        }
+        ("GET", ["api", "projects", id, "files", name, "shown"]) => {
+            engine.project_file_shown(id_of(id)?, &http::percent_decode(name))
         }
         ("GET", ["api", "projects", id, "memory", name]) => {
             engine.project_memory_file(id_of(id)?, name)
@@ -459,7 +465,7 @@ fn answer(
         ("GET", ["api", "accounts", id, "users"]) => engine.account_users_view(id, org),
         ("POST", ["api", "accounts", id, "offer"]) => engine.offer_account(id, &body),
         // For the form that adds a model server of the person's own: the ones on this machine, and one short question.
-        ("POST", ["api", "model-servers", "find"]) => engine.find_model_servers(),
+        ("POST", ["api", "model-servers", "find"]) => engine.find_model_servers(&body),
         ("POST", ["api", "model-servers", "try"]) => engine.try_model_server(&body, gone),
         // A program's own sign-in, update or install, run in a terminal of Workroom's own and shown on the page.
         ("POST", ["api", "accounts", id, "run"]) => engine.start_program_run(id, &body),

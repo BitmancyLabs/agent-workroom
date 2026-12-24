@@ -312,6 +312,7 @@ try {
   await b.evaluate(`location.hash = 'task-${chat}'`); await b.wait("#agent-off", 15000);
   const off = await b.text("#agent-off");
   ok(/Lent login can't be used in this organization, so this chat can't take a turn/.test(off) && !/turned off|Settings/.test(off) && await has("#agent-off-accounts"), "a chat whose account only another organization may use now says so, and where that is set", off);
+  ok(/Lent login \(for other organizations only\)/.test(await b.text("#d-facts")), "and so do its details", await b.text("#d-facts"));
   if (process.argv[3]) await w.shot("agent-off-elsewhere.png");
   await b.click("#agent-off-move"); await b.until("!document.querySelector('#agent-off')", "the chat to run as the one picked", 15000);
   ok((await view(chat)).task.kind !== "lent", "and goes on as another, picked there");

@@ -62,8 +62,9 @@ const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).jo
 // nothing but the places opened to commands, and for Claude Code not those; all of a model server of the person's own), and a
 // quick chat's scratch folder, or a team chat agent's (its chat is a quick chat), not a copy of a project. `network`
 // null: the settings no longer offer what it runs as, and its sandbox is not made again, so nothing is said about it.
-export type Place = { chat: boolean; room?: boolean; network: string[] | null; commands: string[] | null };
-export const placeOf = (v: any, room = false): Place => ({ chat: !!v?.chat, room, network: Array.isArray(v?.network) ? v.network : null,
+// `open`: it works with no sandbox, by the person's choice, and nothing holds it to its folder or to those places.
+export type Place = { chat: boolean; room?: boolean; open?: boolean; network: string[] | null; commands: string[] | null };
+export const placeOf = (v: any, room = false): Place => ({ chat: !!v?.chat, room, open: !!v?.no_sandbox, network: Array.isArray(v?.network) ? v.network : null,
   commands: Array.isArray(v?.commands_network) ? v.commands_network : Array.isArray(v?.network) ? v.network : null });
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 // What a command reaches; when that is less than the agent itself reaches, the agent's own places are named too, so
@@ -77,7 +78,8 @@ function reachWords(place: Place) {
 }
 const workIn = (place: Place) => (place.room ? "in its own folder of this team chat, not in a project's folder"
   : place.chat ? "in this chat's own scratch folder, not in a project" : "on this task's own copy of the project");
-const changesWhere = (place: Place) => (place.room ? "Only the agent's own folder of this team chat changes: your projects' files stay as they are."
+const changesWhere = (place: Place) => (place.open ? "The sandbox is off: the file named above is changed as if you did it yourself, wherever it is."
+  : place.room ? "Only the agent's own folder of this team chat changes: your projects' files stay as they are."
   : place.chat ? "Only this chat's own scratch folder changes: a chat has no project of yours to change."
   : "Only this task's own copy of the project changes. Your project changes when you finish the task.");
 // The turn a request came from only reads the work (`access: read` on its step when it started).
@@ -125,7 +127,8 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
   } else lines.push(web ? web.text : sentWords(p) ?? JSON.stringify(i, null, 2));
   const [title] = askTitle(p);
   const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";
-  const where = command ? `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.`
+  const where = command && place.open ? `The sandbox is off: it runs as you, ${workIn(place)}, and can reach whatever you can.`
+    : command ? `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.`
     : CHANGE_TOOLS.includes(p.tool) ? changesWhere(place) : web?.note ?? "";
   return (
     <div className="ask-card perm" data-perm={p.id}>

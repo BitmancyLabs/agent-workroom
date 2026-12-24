@@ -448,6 +448,8 @@ impl Engine {
                 "sign_in": if agent.login_file.is_some() { "the program's own sign-in, shown to it read-only" } else { "none" },
                 "network": agent.reaches(),
                 "sandbox": Backend::Bwrap.label(),
+                // Some project's agents may run without one, by the person's choice.
+                "some_open": crate::orgs::sandbox_off_here(agents.sandbox_off.clone()).open().is_some(),
                 "rules": rules_words(&agent.rules),
             },
             "projects": projects,
@@ -644,6 +646,8 @@ impl Engine {
             // The places the task's agent reaches, as its sandbox is made (`AgentEntry::reaches`): its account's own,
             // not those of what new work runs as. None when the settings no longer offer what it runs as.
             "network": agent.as_ref().map(|a| a.reaches()),
+            // It works with no sandbox, by the person's choice: nothing holds it to those places.
+            "no_sandbox": self.has_no_sandbox(task_id),
             // The settings no longer offer what the task runs as: who took it out, and when (`agent_turned_off`).
             "agent_off": self.agent_off(task_id),
             // Its account's limit is used up, or it is not signed in: the page offers another agent there.

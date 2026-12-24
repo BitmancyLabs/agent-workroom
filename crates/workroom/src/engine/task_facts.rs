@@ -77,6 +77,18 @@ impl Engine {
         Ok(())
     }
 
+    /// Whether a turn of the task waits in line (`turn_line.rs`), not only a message that is to be sent.
+    pub(super) fn turn_in_line(&self, task_id: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT 1 FROM turn_line WHERE task_id = ?1 AND how = 'turn'",
+                params![task_id],
+            )
+        })
+        .is_ok_and(|r| r.is_some())
+    }
+
     /// The conversation of a task's own agent: the first one it has.
     pub(super) fn author_session(&self, task_id: i64) -> R<Value> {
         self.db(|c| {

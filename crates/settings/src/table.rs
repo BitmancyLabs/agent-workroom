@@ -1,5 +1,6 @@
 //! The table of settings: each key, its shape, default, labels and where it applies, and how a value is checked.
 
+use super::sandbox_off::{When, AGENT_SANDBOX, SANDBOX_OFF};
 use super::*;
 
 /// What a setting's value is, and so how it is checked ([`check_value`]) and offered on the page.
@@ -238,7 +239,42 @@ pub const SECTIONS: [(&str, &str); 5] = [
 
 /// The labels and help of the words of a [`Shape::Word`] setting, as the page offers them.
 pub(super) type Labels = &'static [(&'static str, &'static str, &'static str)];
-pub(super) const CHOICE_LABELS: [(&str, Labels); 6] = [
+pub(super) const CHOICE_LABELS: [(&str, Labels); 8] = [
+    (
+        SANDBOX_OFF,
+        &[
+            (
+                "never",
+                "Never",
+                "Every agent works in the sandbox, whatever a project asks for",
+            ),
+            (
+                "attended",
+                "Only work you start yourself",
+                "What a schedule, a webhook or another agent starts stays in the sandbox",
+            ),
+            (
+                "always",
+                "All work, also what starts by itself",
+                "Also what a schedule, a webhook or another agent starts with nobody at the page",
+            ),
+        ],
+    ),
+    (
+        AGENT_SANDBOX,
+        &[
+            (
+                "on",
+                "On",
+                "Agents work shut in a closed-off space on this computer",
+            ),
+            (
+                "off",
+                "Off",
+                "Agents and their checks run as you, like any program you start yourself",
+            ),
+        ],
+    ),
     (
         BASE_CHECK_REMOTE,
         &[
@@ -349,7 +385,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 6] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 42] = [
+pub const SETTINGS: [Setting; 44] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -591,12 +627,12 @@ pub const SETTINGS: [Setting; 42] = [
         FALLBACK,
         "WORKROOM_AGENT_FALLBACK",
         Shape::Accounts,
-        "accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas. With none, or one alone, an item waits for the reset (default none)",
+        "accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas. With none, or one alone, an item waits for the reset. While a model server of your own is off, an item on it goes on only with an account of the list on another server of your own (default none)",
     )
     .page(
         "agent",
         "Accounts to go on with at a usage limit",
-        "In order. An item whose account reached its usage limit goes on with the next one that is free, in a new conversation in the same work. None, or one alone: it waits for the reset.",
+        "In order. An item whose account reached its usage limit goes on with the next one that is free, in a new conversation in the same work. None, or one alone: it waits for the reset. While a model server of your own is off, its items go on only with a listed account on another server of your own.",
     ),
     // The three limits turns wait in line for (`engine::turn_line`). Off by default: nothing waits.
     Setting::new(
@@ -905,6 +941,35 @@ pub const SETTINGS: [Setting; 42] = [
     .widening()
     .empty_is_default(),
     Setting::new(
+        SANDBOX_OFF,
+        "WORKROOM_SANDBOX_OFF",
+        Shape::Word(&When::WORDS),
+        "whether anything on this computer may run without a sandbox: never, attended (only work a person starts) or always (also what a schedule, a webhook or another agent starts); alone it changes nothing, agent.sandbox says which projects ask for it (default never)",
+    )
+    .default("never")
+    .page(
+        "rules",
+        "Working without a sandbox",
+        "Whether this computer lets agents work without a sandbox at all. Letting them changes nothing yet: Sandbox, below, or a project's own settings say where. An organization can forbid it, for the whole computer. Allowing more asks for your consent again.",
+    )
+    .widening()
+    .empty_is_default(),
+    Setting::new(
+        AGENT_SANDBOX,
+        "WORKROOM_AGENT_SANDBOX",
+        Shape::Word(&["on", "off"]),
+        "whether agents, and the checks and commands of their tasks, run in a sandbox: on, or off where sandbox.off allows it; an account with an API key keeps the sandbox (default on)",
+    )
+    .default("on")
+    .page(
+        "rules",
+        "Sandbox",
+        "Off: agents and their checks run as you. They can read, change and delete what you can, and connect anywhere. It is off only where Working without a sandbox allows it, and never for an account with an API key. Turning it off asks for your consent again.",
+    )
+    .widening()
+    .project()
+    .empty_is_default(),
+    Setting::new(
         MESSAGES_REACH,
         "WORKROOM_MESSAGES_REACH",
         Shape::Word(&["project", "goal", "family", "off"]),
@@ -1000,13 +1065,13 @@ pub(super) const fn keys_where<const N: usize>(flag: Flag, vars: bool) -> [&'sta
 /// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
 /// on that project. The rest (the data folder, the port, the agent program and its sign-in) are the same for every
 /// project; a project that runs another kind of agent gets that kind's program and sign-in as they are found.
-pub const PROJECT_KEYS: [&str; 11] = keys_where(Flag::Project, false);
+pub const PROJECT_KEYS: [&str; 12] = keys_where(Flag::Project, false);
 
 /// What is set for one kind of agent program, and not taken by a project that runs another kind, by its variable.
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 29] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 31] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

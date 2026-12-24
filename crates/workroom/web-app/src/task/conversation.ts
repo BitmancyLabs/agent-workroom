@@ -42,7 +42,8 @@ export type Block =
   // found. What it prints shows as it comes.
   | { t: "quick"; key: string; run: number | null; command: string; state: string; copy: boolean;why: string; secs: number | null; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
-  | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; done: boolean }
+  // `clash`: it changed the same files as the work finished here.
+  | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; clash?: boolean; done: boolean }
   // Two versions of a file wait for the person: the note, with a button that opens the choice (until it is settled, or
   // asked anew further down).
   | { t: "askVersions"; key: string; text: string; task: number; done: boolean }
@@ -188,6 +189,10 @@ function wakeOf(text: unknown): { ids: number[]; text: string; from: { name: str
   if (!from.length) return null;
   return { ids: m[1] ? [Number(m[1])] : [], text: m[1] ? `message #${m[1]}` : `${m[2]} messages`, from };
 }
+
+// The longest line of a note in the conversation: the server's notes are a few sentences of its own on purpose (where
+// a step is set, what runs where); what a program printed is longer, or on lines of its own, and goes under Details.
+export const NOTE_MAX = 600;
 
 // The words of the note that the project's base is behind its remote branch, as Workroom writes them. A note written
 // before the note carried what its button needs (`base_behind`) is known by them.
@@ -452,7 +457,7 @@ function checkBlock(e: Ev, d: any, where?: Where): BlockOf<"check"> {
   const reason = plainWhy(d.why);
   const ended = passed ? "✓ The check passed" : failed ? "✕ The project's check failed" : unsure ? "? It is not known whether the project's check passed" : "✕ The check could not run";
   return { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed, unsure, ci: /^in the project's CI/.test(String(d.why ?? "")),
-    words: `${ended}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}`, why: reason.more ? String(d.why).trim() : "",
+    words: `${ended}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}${d.no_sandbox ? " · no sandbox" : ""}`, why: reason.more ? String(d.why).trim() : "",
     // A check the person asked for is theirs to send; Workroom sends only its own.
     who: !failed ? "" : d.workflow ? "The item's workflow waited for this check and decides what follows."
       : !d.by || d.by === "workroom" ? "" : "Not sent to the agent: you ran this check.",
@@ -475,7 +480,10 @@ const secondsIn = (d: any) => (d.duration_ms != null ? Number(d.duration_ms) / 1
 
 function showBaseBehind(c: Building, e: Ev, d: any) {
   const { project, task } = d.base_behind;
-  c.alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", more: outputOf(d), project: Number(project), task: Number(task ?? 0), done: false });
+  // It says more than those before it, and does what they offer too.
+  if (d.base_behind.clash) c.over("behind");
+  c.alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", more: outputOf(d), project: Number(project), task: Number(task ?? 0),
+    clash: Array.isArray(d.base_behind.clash), done: false });
 }
 
 function showOldBaseBehind(c: Building, e: Ev, d: any) {
@@ -486,6 +494,12 @@ function showOldBaseBehind(c: Building, e: Ev, d: any) {
 function showBaseUpdated(c: Building, e: Ev, d: any) {
   c.over("behind");
   c.line(e, d.text ?? "", { more: outputOf(d) });
+}
+
+// The task was taken up again to combine the two versions: the offer to do so is over.
+function showBaseCombines(c: Building, e: Ev, d: any) {
+  c.over("behind");
+  c.line(e, d.text ?? "");
 }
 
 // Who has the failed check now: Workroom sent it to the agent, or did not, and why. Said in the check's own block (the
@@ -632,6 +646,7 @@ function showSetupNote(c: Building, e: Ev, d: any) {
 // why the kinds are asked first), else a row of the setup group.
 const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d) => d.warn && d.base_behind?.project, show: showBaseBehind },
+  { is: (d) => d.base_combines, show: showBaseCombines },
   { is: (d, where) => where?.project && !d.base_behind && BEHIND.test(d.text ?? ""), show: showOldBaseBehind },
   { is: (d) => d.base_updated, show: showBaseUpdated },
   { is: (d) => d.check_fix || d.check_held, show: showWhoHasCheck },

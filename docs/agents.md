@@ -146,6 +146,7 @@ login_dir = "~/.claude-work"
 | `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code, Hermes Agent, Pi and Model only (which need it) only (`claude`, `hermes`, `pi`, `model`), and never with `login_dir` |
 | `model` | For a local-model account: the model's name as its server knows it |
 | `context_tokens` | For a local-model account: how many tokens the model takes, as a number (`context_tokens = 131072`). Optional; from 1024 to 10000000 |
+| `wants_password` | For a local-model account: `true` when its server asks for a [password](#a-password-for-your-server). Only that it does: the password itself is never in this file |
 | `api` | For an [account with an API key](#api-keys): the provider, by name (`anthropic`). Never with `login_dir`, `base_url` or `key_header` |
 | `key_header` | For an account with an API key at a gateway of your own: the header that takes the key, beside `base_url` |
 | `orgs` | The organizations whose projects may use it, by their ids, split at commas (`orgs = "newsroom,letters"`). Without it, every organization's. Elsewhere it is not offered in New task, and a task there cannot be started as it. Over the API, an array or the same words |
@@ -215,7 +216,8 @@ Playwright's browsers, a browser that is a snap and cannot start in the sandbox)
 with the exact `workroom config set` line that shows them read-only; adding a project names the ones for its kind. An account whose sign-in file is not there runs
 with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
 from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
-usage limit (below). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
+usage limit (below), or, only from one model server of your own to another, one whose
+[server is off](#when-your-model-server-is-off). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
 `agent.kinds`, does not start, and its check does not run. An account takes its kind's network list, and the
 project's tool folders, other folders and rules.
 
@@ -242,7 +244,7 @@ resets; paid overage does not count). The turn ends, and Workroom:
 
 **Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
 An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that
-does not rest and that `agent.kinds` offers for its project, going round from its own. Its cut turn starts again at
+does not rest, whose server is not known to be off, and that `agent.kinds` offers for its project, going round from its own. Its cut turn starts again at
 once, not at the reset. The move is in the record (`task.account_fallback`, from and to) and on the item once the
 turn on the new account has begun, and the item stays on the new account afterwards; when that turn is refused (the
 new account's budget is used up, say), the item is not moved, and its cut turn starts again at its own account's
@@ -288,9 +290,10 @@ would be longer than an account's name may be (60 characters). Setup's step Your
 - The size is the server's own word ("room for 131,072 tokens, says the server"), or the field stays empty and the form
   says that the server doesn't say, or says it only once the model is loaded. The most a model could take, which Ollama
   and LM Studio also tell, is not what the server gives, and is never filled in.
-- A server that asks for a password (401 or 403) is listed and said so. Workroom can't give it one yet. Any program may
-  answer that, so one that doesn't say what it is is called "a server", not a model server, and is listed only at a
-  program's own default address, not at `:8001` to `:8099`. One that is still loading
+- A server that asks for a password (401 or 403) is listed and said so: give the password there to see its models, and a
+  pick takes it along into the form ([below](#a-password-for-your-server)). Any program may answer that, so one that
+  doesn't say what it is is called "a server", not a model server, and is listed only at a program's own default
+  address, not at `:8001` to `:8099`: type the address of such a one into the form. One that is still loading
   its model is listed too. A model whose name in Ollama ends in `cloud` runs on Ollama's servers and not on your
   computer, and is marked so.
 - A model whose name an account can't hold (a file's path with a blank or a bracket) is not offered, nor is one that
@@ -347,7 +350,8 @@ An `https://` server can't be tried this way.
   refused it (`500 ... Unexpected content part type tool_reference`, December 2026), so every turn that used an MCP
   tool failed after its retries. An account with an API key keeps the program's own choice.
 - Your server sees the placeholder as a bearer token and a `Host` line that names the sandbox's address, not its
-  own. For a server that wants a real key, see [API keys](#api-keys).
+  own. For a server that asks for a password, see [below](#a-password-for-your-server); for a provider's or a gateway's
+  key, see [API keys](#api-keys).
 - Name it in `agent.kinds` to offer it for a task (the Accounts page does this when it is added, unless you switch
   "Offer it for new tasks" off); "Before you start" asks again and names the server.
 
@@ -357,6 +361,31 @@ and as a request that names the address (no `CONNECT`) when told to use a proxy.
 stand-in program and a stand-in server (`make test-flow`). A real model has since answered tasks this way: Qwen 4
 on a llama.cpp server, in a run of messages between agents (December 2026), which found the tool search problem
 above.
+
+#### A password for your server
+
+A model server can be started with a password: vLLM and llama.cpp's server with `--api-key`, LM Studio with an API token.
+Give it to the account in Add account or Edit ("Password"), or with "Set password" in the account's menu. Then the server
+is asked at once, and Workroom says whether it accepts it. In a terminal, `workroom config account ID key` asks for it.
+
+It is kept and sent as an [API key](#api-keys) is: in the one file `keys/ID.json`, never in the settings file (which says
+only `wants_password = true`), the record, a log, a backup or an answer of the API; and Workroom's proxy, outside the
+sandbox, adds it to each request (`Authorization: Bearer PASSWORD`). What the program sent of that kind itself is taken
+out. The agent holds a placeholder, whichever program runs it: Claude Code, Hermes Agent, Pi or Model only.
+
+- Over plain `http://` it goes only to this computer (`127.0.0.1` or `localhost`), since anyone on the way could read it
+  elsewhere. For a server on another computer use its `https://` address, or bring it here with a tunnel
+  (`ssh -N -L 8001:127.0.0.1:8001 HOST`) and give the tunnel's address. Over `https://` the server's certificate must hold,
+  as for a key account.
+- The proxy still passes on only requests for the account's own model, as without a password.
+- It belongs to one address. Change the account's `base_url` and it is not used until you give it again.
+- An account that says its server asks for a password and has none starts no task. A server that asks for one, or does
+  not accept the one it is given, is said on the account's row.
+- "The server asks for none now" in the account's form takes the password away from this computer, as removing the
+  account does, and as `workroom config account ID set wants_password false` does. One left behind by an edit of the
+  settings file goes with `workroom config account ID key remove`.
+- A password may be short, but is one word of printable characters. The agent can't read it and can still use the
+  server, as it can without one: that is what the account is for.
 
 ### Several agents on one model server
 
@@ -394,6 +423,29 @@ To let the agents of one server run side by side, start it with more slots. With
 agents together fill it, a llama.cpp build of December 2026 ends every request that was being answered with a context
 error, not only the largest.
 
+### When your model server is off
+
+A server of your own is restarted for another model, its computer sleeps, its tunnel falls. Work that needs it waits and
+goes on by itself:
+
+- **Before a turn starts**, Workroom asks the server whether it is there (`GET /v1/models`, no more). While it is not,
+  the turn waits in [the line](#how-many-turns-run-at-once), and the task says "Waiting for its model server". That is
+  so for a new task, your message, a step of a workflow and a quick chat; a team chat goes on without that agent.
+- **A turn that the server cut** starts again once the server answers, with what you asked, in the same conversation.
+  Your messages come after it, and you are not told that it failed. After three runs of one request that each ended
+  with the server off, it is left to you: the request itself may bring the server down.
+- **Workroom asks again** after 15 seconds, 30 seconds and then every minute, only while something waits.
+
+Off means that nothing listens at the address, that the connection is ended with no answer (a tunnel whose other end is
+gone), or that the server says it can't serve yet (502, 503 while it loads its model, 504). A server that refuses the password or
+doesn't know the model is there: waiting would not help, and the turn fails with its reason. Of an `https://` server
+only the connection is tried. A server that just says nothing for three seconds may be busy, so it holds no start back;
+after a failed turn it is asked three times.
+
+You can take the task out of the line, or give it another account: it goes on there at once. With `agent.fallback` it
+goes on by itself with a listed account on another model server of your own. It never goes to a provider's account by
+itself for this: the list is for usage limits, and your work stays on your own servers until you move it. An account with a provider's key is not asked.
+
 ### How many turns run at once
 
 By default as many as you start. Two limits, each off until you set it (Settings, the agent's part), make the rest
@@ -426,7 +478,7 @@ after its usage limit, keeps its tasks' places and holds up nobody behind them; 
 its account rests. A turn that waits for your answer still runs, and keeps its room until you answer or stop it. A budget is asked when the task's turn
 comes, and refuses it then as it would any start.
 
-Quick chats, team chats and a project's coordinator never wait, and do not count on the machine. An answer to an
+Quick chats, team chats and a project's coordinator never wait for room, and do not count on the machine. An answer to an
 agent's question goes into the turn that asked, which has its place already. A task's helpers (subagents) and the
 project's check are not turns, and are not counted.
 
@@ -643,14 +695,14 @@ Accounts are listed and changed over the API, and each change is in the record, 
 
 | Request | What it does |
 |---|---|
-| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url`, `model` and `context_tokens` (a number, or null when not set) of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `args` and `egress` of a named ACP profile (its sign-in file is `sign_in_file`), `usage` (below), whether it is a kind's default, and whether a task can choose it now. Beside them, `kinds`: what Workroom knows of each kind, as `GET /api/agent-programs` gives it too: `ways` (`signin`, `key`, `server`), `movable_login` with `login_dir_variable` and the usual `login_dir`, `needs_model_server`, and `program`, its usual name (null for `acp`) |
-| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens", "args", "egress", "login_file"}`, `context_tokens` a number. A `key` sent here is not taken. With no `id`, one is made from the label, with a number at its end when that is taken; an `id` you give that is taken is refused. An id that a removed account left in use (an item not merged or discarded, or a named agent, names it) is refused, whatever the kind: a new account under it could resume the old program's conversations |
+| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url`, `model` and `context_tokens` (a number, or null when not set) of a local-model account, `wants_password` (true or false), `api` and `key_header`, `key` (what is told of the key, or of a local-model account's password, never the key itself) of an account with an API key or a password, `args` and `egress` of a named ACP profile (its sign-in file is `sign_in_file`), `usage` (below), whether it is a kind's default, and whether a task can choose it now. Beside them, `kinds`: what Workroom knows of each kind, as `GET /api/agent-programs` gives it too: `ways` (`signin`, `key`, `server`), `movable_login` with `login_dir_variable` and the usual `login_dir`, `needs_model_server`, and `program`, its usual name (null for `acp`) |
+| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "wants_password", "api", "key_header", "context_tokens", "args", "egress", "login_file"}`, `context_tokens` a number. A `key` sent here is not taken. With no `id`, one is made from the label, with a number at its end when that is taken; an `id` you give that is taken is refused. An id that a removed account left in use (an item not merged or discarded, or a named agent, names it) is refused, whatever the kind: a new account under it could resume the old program's conversations |
 | `POST /api/accounts/ID` | Change one; a key left out stays as it is. A change of its `kind` (or an `acp` account's `program`) while an item not merged or discarded runs as it or has a conversation of it, or a named agent names it, is answered 409 with what uses it and `api.switch` (`users`, `from`, `to`): the new program cannot pick up the old one's conversations. Sent again with `"fresh": true` it is made, unless one of those items is working: each item forgets its conversations of the account and its next turn starts a new one (`session.started_afresh` in the record, and a note on the item). The page offers that as Switch anyway, or a new account for the other program beside this one |
 | `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed. Refused while the environment's `WORKROOM_AGENT_KINDS` names it, which Workroom does not change |
-| `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key |
+| `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key. Also for the password of a local-model account with `wants_password`: its server is asked at once, and `usage` and `said` say whether it accepts it |
 | `POST /api/accounts/ID/key/remove` | Take the key away |
-| `POST /api/model-servers/find` | Look for [model servers](#local-models) on this machine: `servers`, each with `base_url`, `program` (null when it does not say), `password` and `loading` (true or false), `models` (`name`, `context`, a number or null, `said_once_loaded`, true when it says the size only once the model is loaded, and `cloud`), `total`, how many there are to pick from (`models` holds at most 500), and how many are left out: `unnameable` (a name no account can hold) and `embeddings`. Nothing is saved |
-| `POST /api/model-servers/try` | Ask a model one short question with a tool: `{"kind", "base_url", "model"}`. The answer has `works` (true, false, or null when it is not known), `result` (one word), `said` (the words for a person) and `context` (the size the server says now, or null). It can take two minutes, and ends when the connection it was asked on is closed. With three under way another is refused (429). Nothing is saved |
+| `POST /api/model-servers/find` | Look for [model servers](#local-models) on this machine: `servers`, each with `base_url`, `program` (null when it does not say), `password` and `loading` (true or false), `models` (`name`, `context`, a number or null, `said_once_loaded`, true when it says the size only once the model is loaded, and `cloud`), `total`, how many there are to pick from (`models` holds at most 500), and how many are left out: `unnameable` (a name no account can hold) and `embeddings`. With `{"base_url", "password"}`, or `"account"` for the password kept for it, that one server is asked alone. Nothing is saved |
+| `POST /api/model-servers/try` | Ask a model one short question with a tool: `{"kind", "base_url", "model"}`, and `password`, or `account` for the password kept for it. The answer has `works` (true, false, or null when it is not known), `result` (one word), `said` (the words for a person) and `context` (the size the server says now, or null). It can take two minutes, and ends when the connection it was asked on is closed. With three under way another is refused (429). Nothing is saved |
 
 `POST /api/accounts` takes `"offer": true` as well: the account is then named in `agent.kinds` in the same write, as
 the Accounts page's Add does unless "Offer it for new tasks" is switched off, the way most tools list a login once it
@@ -871,6 +923,7 @@ Write in plain words. Name a source for every figure.
 | `about` | One line on what it is for. Optional |
 | `rules.edits`, `rules.commands`, `rules.other_tools`, `rules.read_commands` | A limit: the most its agents' rule may allow (`allow`, `ask` or `deny`). Optional |
 | `messages.reach`, `sessions.reach` | A limit: the farthest its agents reach other items (`off`, `family`, `project` or `goal`). Optional |
+| `sandbox.off` | A limit for the whole computer: `never`, no agent on it works without a sandbox, or `attended`, only where a person started the work. Optional |
 
 The rest of the file is the organization's standing notes. The header is read as `key: value` lines, one line each,
 like a named agent's.
@@ -888,6 +941,10 @@ limit of `allow` (or `goal` for a reach) holds nothing back. Limits are read at 
 next step of every task with no restart, and since they only narrow, "Before you start" is not asked again. A
 project's settings, under "Where these settings come from", list what is changed from Workroom's defaults and by whom; opening one shows each level's value and which one holds
 ([settings-levels.md](settings-levels.md)).
+
+`sandbox.off` is the one limit that reaches past its organization. What runs without a sandbox can read every
+organization's files, so the strictest one on the computer holds for all of them, and an `org.md` that cannot be read
+counts as `never` ([Without a sandbox](#without-a-sandbox)).
 
 **A file that is wrong is said and not used, never half-used.**
 
@@ -1524,6 +1581,41 @@ agent program's without Workroom seeing it. In the agent program's own network, 
 Code runs, it makes the agent program's connections refused while it runs; the refusal names it. In a network of its own
 it does not: each command of Claude Code's has one, with a helper of Claude Code's that hides so. A connection opened
 just before such a command starts is still refused once, since the command could have been given it; the next one is not.
+
+## Without a sandbox
+
+Agents work in a sandbox, and that is the default everywhere. You can turn it off, for one project or for all, when an
+agent needs what a sandbox keeps from it, or on a computer that cannot make one. It takes two settings, on the page under
+Settings, Rules, or in a terminal:
+
+```sh
+workroom config set sandbox.off attended                     # this computer lets agents work without a sandbox
+workroom config project DIR set agent.sandbox off            # this project's agents do
+workroom config set agent.sandbox off                        # or: every project's
+```
+
+| `sandbox.off` | What may run without a sandbox |
+|---|---|
+| `never` | Nothing. The default |
+| `attended` | Work that you start yourself. What a schedule, a webhook or another agent starts stays in the sandbox |
+| `always` | That too |
+
+**What you give up.** The agent, and the checks and commands of its tasks, run as you. They can read, change and delete
+whatever you can, connect anywhere, and use Workroom's page as you do, so your rules, approvals and network list hold
+them back no longer: such an agent could also turn the sandbox off for your other projects, or change the limit of an
+organization that requires it. A limit decides what may start without a sandbox, not what one that runs so can do.
+"Before you start" says so and is asked again before the first such agent starts. It is not asked
+again when you turn the sandbox back on.
+
+**What stays.** Each task still works on its own copy of the project, its program still asks as your rules say, and the
+record still says what it did. Such a task says "no sandbox" in its head, and its details claim no wall.
+
+**When it stays on all the same.** An account that uses an [API key](#accounts) keeps the sandbox, since only that keeps
+the key from the agent. So does everything where an organization on this computer has `sandbox.off: never`. The project's
+settings, or the task's conversation, say which it is. Turned back on, or forbidden, while an agent runs without one, its
+turn is ended and its work so far is kept.
+
+Workroom never does without a sandbox by itself: where one cannot be made, the work does not start, unless you chose this.
 
 ## Hermes Agent
 

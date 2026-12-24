@@ -413,10 +413,7 @@ pub fn server_env(
     let mut out = vec![
         ("PI_LOCAL_BASE_URL", format!("{base_url}/v1")),
         ("PI_LOCAL_MODEL", server.model.clone()),
-        (
-            "PI_LOCAL_API_KEY",
-            crate::server::PLACEHOLDER_TOKEN.to_string(),
-        ),
+        ("PI_LOCAL_API_KEY", server.placeholder().to_string()),
     ];
     if let Some(tokens) = server.context_tokens {
         out.push(("PI_LOCAL_CTX", tokens.to_string()));
@@ -441,7 +438,7 @@ fn longest_reply(context_tokens: u32) -> u32 {
 /// Pi's model list for the session (`~/.pi/agent/models.json`): one provider, [`PROVIDER`], at the account's server
 /// as the sandbox reaches it, with the account's model and its size when the account says it, over the OpenAI chat
 /// API that llama.cpp, vLLM, Ollama and LM Studio serve. The key is a placeholder, which makes the model one Pi can
-/// use; the server ignores it.
+/// use; the server ignores it, or is sent the account's password in its place by the proxy.
 pub fn models_json(server: &crate::server::ModelServer, base_url: &str) -> String {
     let mut model = serde_json::json!({"id": server.model});
     if let Some(tokens) = server.context_tokens {
@@ -450,7 +447,7 @@ pub fn models_json(server: &crate::server::ModelServer, base_url: &str) -> Strin
     let list = serde_json::json!({"providers": {PROVIDER: {
         "baseUrl": format!("{base_url}/v1"),
         "api": "openai-completions",
-        "apiKey": crate::server::PLACEHOLDER_TOKEN,
+        "apiKey": server.placeholder(),
         "models": [model],
     }}});
     serde_json::to_string_pretty(&list).unwrap_or_default() + "\n"

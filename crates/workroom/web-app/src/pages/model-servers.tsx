@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, CircleAlert, CircleCheck, ExternalLink, Loader2, Lock, Play, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Picker } from "@/components/workbench";
-import { Refusal } from "@/components/app/form";
+import { Refusal, TextInput } from "@/components/app/form";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +20,7 @@ type FoundServer = {
 /** What the server said of a model's context size, and for which address and model it said it. */
 export type ContextSaid = { base_url: string; model: string; context: number | null; said_once_loaded: boolean };
 /** What a pick puts in the form. */
-export type Picked = ContextSaid & { program: string | null };
+export type Picked = ContextSaid & { program: string | null; password: string };
 
 const tokens = (n: number) => n.toLocaleString("en-US");
 const place = (url: string) => url.replace(/^http:\/\//, "");
@@ -35,7 +35,7 @@ const cut = (name: string, most: number) => {
 };
 /** A name for an account of a picked model, which an account can always have. One that another account has already
  *  (`taken`) says which server it is of too, and is numbered when that is not enough. */
-export function suggestedName(p: Picked, taken: string[]): string {
+export function suggestedName(p: Pick<Picked, "base_url" | "model" | "program">, taken: string[]): string {
   const model = p.model.split("/").pop() || p.model;
   const has = new Set(taken.map((t) => t.toLowerCase()));
   const name = (end: string) => {
@@ -81,6 +81,21 @@ export function FindServers({ picked, said, onPick }: { picked: { base_url: stri
   const [refused, setRefused] = useState<string | null>(null);
   const [servers, setServers] = useState<FoundServer[] | null>(null);
   const waits = useEnds();
+  // The passwords given here for servers that ask for one, by the server's address.
+  const [passwords, setPasswords] = useState<Record<string, string>>({});
+  // One server asked again with its password takes its own place in the list. What is wrong is said beside it.
+  const unlock = async (base_url: string, password: string): Promise<string | null> => {
+    const { signal } = waits();
+    try {
+      const [found] = (await api<{ servers: FoundServer[] }>("POST", "/api/model-servers/find", { base_url, password }, signal)).servers;
+      if (signal.aborted) return null;
+      if (!found) return "It doesn’t answer any more. Look again.";
+      if (found.password) return "It didn’t accept this password.";
+      setPasswords((all) => ({ ...all, [base_url]: password }));
+      setServers((all) => all?.map((s) => (s.base_url === base_url ? found : s)) ?? null);
+      return null;
+    } catch (e) { return signal.aborted ? null : (e as Error).message; }
+  };
   const look = async () => {
     if (busy) return;
     setBusy(true); setRefused(null);
@@ -89,7 +104,7 @@ export function FindServers({ picked, said, onPick }: { picked: { base_url: stri
     try { found = (await api<{ servers: FoundServer[] }>("POST", "/api/model-servers/find", undefined, signal)).servers; }
     catch (e) { why = (e as Error).message; }
     if (signal.aborted) return;
-    setServers(found); setRefused(why); setBusy(false);
+    setServers(found); setPasswords({}); setRefused(why); setBusy(false);
   };
   const chosen = !!said && !!servers?.some((s) => s.base_url === picked.base_url && s.models.some((m) => m.name === picked.model));
   return (
@@ -101,7 +116,10 @@ export function FindServers({ picked, said, onPick }: { picked: { base_url: stri
         <p className="min-w-0 flex-1 basis-56 text-xs text-muted-foreground">Asks the usual addresses of Ollama, LM Studio, llama.cpp, vLLM and SGLang on the computer Workroom runs on, and those near them (ports 8001 to 8099). Nothing else is asked.</p>
       </div>
       <div role="status" className="grid gap-3 empty:hidden">
-        {servers && !busy && (servers.length ? servers.map((s) => <ServerFound key={s.base_url} s={s} picked={picked} onPick={onPick} />) : <NoneFound />)}
+        {servers && !busy && (servers.length ? servers.map((s) => <ServerFound key={s.base_url} s={s} picked={picked} onPick={(p) => onPick({ ...p, password: passwords[s.base_url] ?? "" })} onUnlock={(word) => unlock(s.base_url, word)} />) : <NoneFound />)}
+        {servers && !busy && !chosen && (
+          <p id="find-servers-unlisted" className="text-xs text-muted-foreground">Is yours not listed? One that asks for a password may be left out: type its address below.</p>
+        )}
         {chosen && !busy && (
           <p id="find-servers-next" className="text-sm">The fields below are filled in. Next, press “Try it”{said.said_once_loaded ? ": it loads the model too, and then its room is known." : "."}</p>
         )}
@@ -127,7 +145,39 @@ function NoneFound() {
   );
 }
 
-function ServerFound({ s, picked, onPick }: { s: FoundServer; picked: { base_url: string; model: string }; onPick: (p: Picked) => void }) {
+/** The password of a server that asks for one, to see its models. It goes to that server alone, and is kept only with the
+ *  account. */
+function Unlock({ s, onUnlock }: { s: FoundServer; onUnlock: (password: string) => Promise<string | null> }) {
+  const [word, setWord] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [wrong, setWrong] = useState<string | null>(null);
+  const go = async () => {
+    if (busy || !word.trim()) return;
+    setBusy(true); setWrong(null);
+    const said = await onUnlock(word.trim());
+    setBusy(false); setWrong(said);
+  };
+  return (
+    <div className="grid gap-2">
+      <p className="flex gap-2 text-sm text-muted-foreground"><Lock className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden />{s.program
+        ? "There is a server here, and it asks for a password. Give it to see its models."
+        : "There is a server here that asks for a password. If it is your model server, give the password to see its models."}</p>
+      <div className="flex flex-wrap gap-2">
+        <TextInput type="password" mono name="found-password" aria-label={`Password of the server at ${place(s.base_url)}`} autoComplete="new-password" spellCheck={false}
+          className="min-w-0 flex-1 basis-48" value={word} onChange={(e) => setWord(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void go(); } }} />
+        <Button type="button" variant="outline" data-unlock className="wb-press h-10 rounded-full px-4" aria-disabled={busy || !word.trim()} onClick={() => void go()}>
+          {busy ? <Loader2 className="motion-safe:animate-spin" /> : null}{busy ? "Asking…" : "See its models"}
+        </Button>
+      </div>
+      {wrong && <p role="alert" className="text-xs font-medium text-destructive">{wrong}</p>}
+    </div>
+  );
+}
+
+function ServerFound({ s, picked, onPick, onUnlock }: {
+  s: FoundServer; picked: { base_url: string; model: string }; onPick: (p: Omit<Picked, "password">) => void; onUnlock: (password: string) => Promise<string | null>;
+}) {
   const here = picked.base_url === s.base_url ? picked.model : "";
   const pick = (m: FoundModel) => onPick({ base_url: s.base_url, program: s.program, model: m.name, context: m.context, said_once_loaded: m.said_once_loaded });
   // Any program may ask for a password: one that says nothing more of itself is not called a model server.
@@ -140,9 +190,7 @@ function ServerFound({ s, picked, onPick }: { s: FoundServer; picked: { base_url
         {s.total > 1 && <span className="wb-num text-xs text-muted-foreground">{s.total} models</span>}
       </p>
       {s.password ? (
-        <p className="flex gap-2 text-sm text-muted-foreground"><Lock className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden />{s.program
-          ? "There is a server here, and it asks for a password. Workroom can’t give it one yet."
-          : "There is a server here that asks for a password. If it is a model server: Workroom can’t give it one yet."}</p>
+        <Unlock s={s} onUnlock={onUnlock} />
       ) : s.loading ? (
         <p className="text-sm text-muted-foreground">It is still loading its model. Look again in a while.</p>
       ) : !s.models.length ? (
@@ -185,13 +233,14 @@ export function ContextWords({ said }: { said: ContextSaid }) {
 }
 
 type Tried = { result: string; works: boolean | null; said: string; context: number | null };
-type Asked = { kind: string; base_url: string; model: string };
-const same = (a: Asked, b: Asked) => a.kind === b.kind && a.base_url === b.base_url && a.model === b.model;
+/** `password` is one typed in the form; `account` one whose kept password is asked with. */
+type Asked = { kind: string; base_url: string; model: string; password: string; account: string };
+const same = (a: Asked, b: Asked) => (Object.keys(a) as (keyof Asked)[]).every((k) => a[k] === b[k]);
 
 /** One short question with a tool in it, asked of what the form says now. The answer is shown only while the form still
  *  says it. */
-export function TryIt({ kind, base_url, model, onContext }: Asked & { onContext: (asked: Asked, context: number) => void }) {
-  const now: Asked = { kind, base_url, model };
+export function TryIt({ kind, base_url, model, password, account, onContext }: Asked & { onContext: (asked: Asked, context: number) => void }) {
+  const now: Asked = { kind, base_url, model, password, account };
   // The question on its way; another press on other values ends it and takes its place.
   const [asking, setAsking] = useState<Asked | null>(null);
   const waits = useEnds();

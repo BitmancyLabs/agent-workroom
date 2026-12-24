@@ -439,6 +439,38 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
     out
 }
 
+/// The same, by the settings: where the person lets some work run with no sandbox, what only a sandbox needs is a
+/// warning and not a stop, so that Workroom starts on a computer that can make none.
+pub fn machine_as_set(fence_bin: &Path, at: &Places, settings: &Settings) -> Vec<Check> {
+    let off = crate::orgs::sandbox_off_here(settings.sandbox_off());
+    as_chosen(machine(fence_bin, at), off.open().is_some())
+}
+
+fn as_chosen(mut checks: Vec<Check>, some_open: bool) -> Vec<Check> {
+    for c in &mut checks {
+        if c.status != Status::Fail || !["bubblewrap", "sandbox", "socat"].contains(&c.name) {
+            continue;
+        }
+        if some_open {
+            c.status = Status::Warn;
+            c.fix.push(
+                "You turned the sandbox off for some work, and that runs. Whatever still needs one does not start."
+                    .into(),
+            );
+        } else if c.name == "bubblewrap" {
+            c.fix.push(
+                "If this computer can't have it, agents can work without a sandbox, as you and with all you can reach:"
+                    .into(),
+            );
+            c.fix.push(
+                "workroom config set sandbox.off attended && workroom config set agent.sandbox off"
+                    .into(),
+            );
+        }
+    }
+    checks
+}
+
 fn linux_check() -> Check {
     if cfg!(target_os = "linux") {
         let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
@@ -672,6 +704,29 @@ mod tests {
             "{text}"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Where the person turned the sandbox off for some work, a computer that can make none is no reason not to start; where
+    /// they did not, it is, and the check names that choice. Nothing else is let off.
+    #[test]
+    fn a_missing_sandbox_stops_nobody_who_turned_it_off() {
+        let failing = |names: &[&'static str]| -> Vec<Check> {
+            names
+                .iter()
+                .map(|name| check(name, Status::Fail, "missing", vec![]))
+                .collect()
+        };
+        let all = ["linux", "git", "bubblewrap", "sandbox", "socat"];
+        let kept = as_chosen(failing(&all), false);
+        assert_eq!(crate::checks::blocking(&kept), all.len());
+        assert!(kept[2].fix.join("\n").contains("agent.sandbox off"));
+        let off = as_chosen(failing(&all), true);
+        let still: Vec<&str> = off
+            .iter()
+            .filter(|c| c.status == Status::Fail)
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(still, ["linux", "git"]);
     }
 
     /// A bubblewrap that says what it offers, then hangs with another program below it, stands for one that never comes

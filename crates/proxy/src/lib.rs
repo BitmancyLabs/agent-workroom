@@ -10,7 +10,9 @@
 //! no host) is joined to that server, whatever the request says: the fenced program names no place, so it cannot
 //! choose another. A request that names a place (`GET http://other/`) is refused as before. When the account names
 //! its model, each request is read and one that asks for another model, or manages the server's models, is refused
-//! ([`Server`], `server.rs`); without one, nothing is added to or taken from what passes. The `Host` line passes as it
+//! ([`Server`], `server.rs`); without one, nothing is added to or taken from what passes. A server that asks for a
+//! password is given it here, outside the fence ([`Password`]): then every request is read, its `Host` names the server
+//! and its credentials are left out, as for a place with a key below. Without a password the `Host` line passes as it
 //! was, and the connection is counted under the server's name like a tunnel. The server's name is joined to an address as a listed name is: never to one of this machine's own unless
 //! the name is an address or `localhost` ([`is_inner`]). Without a model server set, such a request is refused as it
 //! always was.
@@ -128,7 +130,7 @@ fn host_is_plain(host: &str) -> bool {
 
 /// The one place a session's plain requests go, when it has one.
 enum Way {
-    /// A model server that speaks plain HTTP and wants no key.
+    /// A model server of the person's own.
     Plain(Server),
     Keyed(Keyed),
 }
@@ -480,6 +482,7 @@ impl Proxy {
                     host,
                     port,
                     model: None,
+                    password: None,
                 })
             }),
         )

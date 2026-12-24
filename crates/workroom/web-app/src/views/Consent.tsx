@@ -48,6 +48,8 @@ const TONE: Record<string, string> = { ok: "ok", no: "bad", ask: "info" };
 export function ConsentBody({ t }: { t: any }) {
   return (
     <>
+      {/* What the person turned the sandbox off for comes before the picture of it: the rest is about the others. */}
+      {t.no_sandbox?.length ? <div className="cs-card" id="cs-open" role="note"><div className="cs-head no">With no sandbox</div><List items={t.no_sandbox} mark="info" cls="no" /></div> : null}
       <WallPicture t={t} />
       <div className="cs-card cs-two">
         <div><div className="cs-head ok">Agents can</div><List items={t.can} mark="yes" cls="ok" /></div>

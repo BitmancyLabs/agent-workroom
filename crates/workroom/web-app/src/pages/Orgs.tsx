@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
 import { act, api, at } from "../lib/api";
 import { LoginsField, useLogins } from "./org-logins";
-import { reloadSoon, useStateOfAll } from "../lib/appState";
+import { reloadSoon, useAppState, useStateOfAll } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { setOrg, useEveryOrg, useOrg, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
@@ -35,7 +35,7 @@ type Draft = { id?: string; name: string; about: string; notes: string; limits?:
 // What each limit may hold a value to: the words stricter than no limit at all (docs/agents.md, "Limits only narrow").
 const LIMIT_WORDS: Record<string, string[]> = {
   "rules.edits": ["ask", "deny"], "rules.commands": ["ask", "deny"], "rules.read_commands": ["ask"], "rules.other_tools": ["ask", "deny"],
-  "messages.reach": ["project", "family", "off"], "sessions.reach": ["project", "family", "off"],
+  "messages.reach": ["project", "family", "off"], "sessions.reach": ["project", "family", "off"], "sandbox.off": ["never", "attended"],
 };
 const limitLabel = (key: string) => RULE_WORDS[key]?.[0] ?? settingWords(key)?.label ?? key;
 const limitWords = (key: string, w: string) => key === "rules.read_commands" && w === "ask" ? "Asks as other commands do" : valueWords(settingWords(key), w);
@@ -187,7 +187,7 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
         <p className="text-xs text-muted-foreground">The most its agents may do, whatever a project or this computer allows. A limit only makes things stricter: a project set to ask stays at ask.</p>
         {LIMIT_KEYS.map((k) => (
           <div key={k} className="flex min-w-0 flex-wrap items-center justify-between gap-2" data-limit={k}>
-            <span className="min-w-0 text-sm">{limitLabel(k)}</span>
+            <span className="min-w-0 text-sm">{limitLabel(k)}{k === "sandbox.off" ? <span className="block text-xs text-muted-foreground">Holds for this whole computer, not only for this organization: what runs without a sandbox can reach everything on it.</span> : null}</span>
             <Choose id={`org-limit-${k.replace(".", "-")}`} name={`org-limit-${k}`} variant="field" className="w-56" label={limitLabel(k)}
               options={[["", "No limit"], ...LIMIT_WORDS[k].map((w): [string, string] => [w, `At most: ${limitWords(k, w)}`])]}
               value={d.limits?.[k] ?? ""} onChange={(w) => setD({ ...d, limits: { ...(d.limits ?? {}), [k]: w } })} />
@@ -310,6 +310,7 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
 
 export default function OrgsPage() {
   useSettingWords();
+  const app = useAppState();
   const q = useEveryOrg();
   const { id: currentId } = useOrg();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -336,6 +337,7 @@ export default function OrgsPage() {
     <Page title="Organizations"
       purpose="An organization is a folder of agents and the notes they all work by: a studio, a newsroom, a research desk. Put each project in one. How the work goes is yours to decide; an organization only keeps its agents and notes together."
       actions={<Button id="org-new" className="wb-glow wb-press h-9 rounded-full px-4" onClick={() => { logAction("org.new"); setDraft({ name: "", about: "", notes: "" }); }}><Plus />New organization</Button>}>
+      {app?.agent?.some_open ? <p id="orgs-open" role="note" className="rounded-2xl bg-wb-s-amber/10 px-4 py-3 text-sm">The sandbox is off for some work on this computer. Its agents run as you, so they can read and change the files of every organization here. An organization's limit on working without a sandbox turns it back on for the whole computer.</p> : null}
       {q.isError ? (
         <div className="rounded-2xl border bg-card"><ErrorState name="orgs" title="Your organizations didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>
       ) : !q.data ? (

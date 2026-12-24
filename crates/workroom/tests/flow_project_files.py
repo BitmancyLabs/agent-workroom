@@ -112,9 +112,13 @@ def project_files(base, others):
     at = lambda name: h.call("GET", f"/api/projects/{pc}/folder-files/{urllib.parse.quote(name, safe='')}")
     st_ok, one = at("Old/Prices #1.csv")
     refused = [at(n)[0] for n in ("link.txt", "../secret.txt", str(base / "secret.txt"), ".DS_Store", "Old", "none.txt")]
+    opened = [h.call("GET", f"/api/projects/{pc}/folder-files/{urllib.parse.quote(n, safe='')}/shown") for n in ("Old/Prices #1.csv", "link.txt", "../secret.txt", ".DS_Store")]
+    opened += [h.call("GET", f"/api/projects/{pa}/files/{urllib.parse.quote(n, safe='')}/shown") for n in ("Launch brief.docx", "none.txt", "../brief.md")]
     git_project = h.ok("GET", f"/api/projects/{pa}/folder-files")
     of_git = h.call("GET", f"/api/projects/{pa}/folder-files/README.md")[0]
     check([f["name"] for f in shown["files"]] == ["Old/Prices #1.csv"] and shown["kept"] is True and st_ok == 200
           and base64.b64decode(one["data"]) == b"pot,36\n" and refused == [404] * 6 and git_project["kept"] is False and of_git == 404,
           "a plain folder's own files are listed and handed over; a link, a path out of it and what the copies leave out are not",
           json.dumps([shown, st_ok, refused, git_project, of_git])[:1200])
+    check([st for st, _ in opened] == [200, 404, 404, 404, 200, 404, 400] and opened[0][1]["text"] == "pot,36\n" and opened[4][1]["paragraphs"] == ["Launch on Tuesday"],
+          "the person opens a file of either list on the page as what it says; what is not handed over is not shown", json.dumps(opened)[:1200])

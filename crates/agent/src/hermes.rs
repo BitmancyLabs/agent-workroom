@@ -434,10 +434,7 @@ pub fn managed_config(server: &crate::server::ModelServer, base_url: &str) -> St
     out.push_str("model:\n  provider: custom\n");
     out.push_str(&format!("  base_url: {}\n", q(&format!("{base_url}/v1"))));
     out.push_str(&format!("  default: {}\n", q(&server.model)));
-    out.push_str(&format!(
-        "  api_key: {}\n",
-        q(crate::server::PLACEHOLDER_TOKEN)
-    ));
+    out.push_str(&format!("  api_key: {}\n", q(server.placeholder())));
     if let Some(tokens) = server.context_tokens {
         out.push_str(&format!("  context_length: {tokens}\n"));
     }

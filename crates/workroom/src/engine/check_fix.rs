@@ -1452,7 +1452,9 @@ impl Engine {
             );
         }
         // An agent whose account can do no more would only fail on it again.
-        if let Some(stop) = self.account_stop(task_id) {
+        // While its model server is off its turn waits for that.
+        let stop = self.account_stop(task_id);
+        if let Some(stop) = stop.filter(|s| s["why"] != "server") {
             let name = stop["name"].as_str().unwrap_or("its account");
             return held(
                 "account",

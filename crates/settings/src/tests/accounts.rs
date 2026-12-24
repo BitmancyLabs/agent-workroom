@@ -537,6 +537,73 @@ fn a_local_model_account_names_a_server_and_a_model_and_no_sign_in() {
     std::fs::remove_dir_all(me).unwrap();
 }
 
+/// `wants_password` says that a server asks for one: where it is kept is known then, and the file never holds it.
+#[test]
+fn a_local_model_account_can_say_that_its_server_asks_for_a_password() {
+    let data = Path::new("/data");
+    let read = |table: &str| {
+        let text = format!("[accounts.ours]\n{table}");
+        accounts_of(&from(&text)?, None, data, &[])
+    };
+    let table = |url: &str, more: &str| {
+        format!("kind = \"claude\"\nbase_url = \"{url}\"\nmodel = \"m\"\n{more}\n")
+    };
+    let local = "http://127.0.0.1:8000";
+    let kept = |all: Vec<Account>| all[0].server.clone().unwrap().password;
+    for yes in ["wants_password = true", "wants_password = \"true\""] {
+        let at = kept(read(&table(local, yes)).unwrap()).unwrap();
+        assert_eq!((at.data.as_path(), at.account.as_str()), (data, "ours"));
+    }
+    for no in ["", "wants_password = false", "wants_password = \"\""] {
+        assert_eq!(kept(read(&table(local, no)).unwrap()), None, "{no}");
+    }
+    for (table, why) in [
+        (
+            table(local, "wants_password = \"hunter2\""),
+            "is true or false",
+        ),
+        (table(local, "wants_password = 1"), "is true or false"),
+        (
+            table(local, "password = \"hunter2\""),
+            "never written in the settings file",
+        ),
+        (
+            table("http://192.0.2.7:8000", "wants_password = true"),
+            "ssh -N -L",
+        ),
+        (
+            table(
+                "https://llm.example.org",
+                "key_header = \"x-api-key\"\nwants_password = true",
+            ),
+            "is for a local-model account",
+        ),
+        (
+            "kind = \"claude\"\nwants_password = true\n".to_string(),
+            "is for a local-model account",
+        ),
+    ] {
+        let said = read(&table).unwrap_err();
+        assert!(
+            said.contains(why) && !said.contains("hunter2"),
+            "{table}: {said}"
+        );
+    }
+    // With a password and without is the same server and model.
+    let twice = table(local, "") + "\n[accounts.other]\n" + &table(local, "wants_password = true");
+    assert!(read(&twice).unwrap_err().contains("the same login"));
+    // Written as the word true, and taken out again.
+    let mut file = from(&format!("[accounts.ours]\n{}", table(local, ""))).unwrap();
+    let mut text = file.account_text("ours").unwrap();
+    text.wants_password = "true".into();
+    file.put_account("ours", Some(&text));
+    assert!(file.doc.to_string().contains("wants_password = true\n"));
+    assert_eq!(file.account_text("ours").unwrap(), text);
+    text.wants_password = String::new();
+    file.put_account("ours", Some(&text));
+    assert!(!file.doc.to_string().contains("wants_password"));
+}
+
 #[test]
 fn a_tool_folder_that_holds_a_second_accounts_sign_in_stops_the_settings() {
     let me = accounts_home("tools");

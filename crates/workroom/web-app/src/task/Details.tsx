@@ -96,7 +96,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const c = v.check;
   // Where it stands, in a sentence a first-time person reads at a glance; the pill in the task's head says it short.
   const standing: Record<string, string> = { asks: "Waiting for your answer", held: "Waiting to be let in", failed: "The last turn failed",
-    resting: task.waits?.for === "limit" ? `Its account is ${restWords(task)}` : task.waits?.why, line: ["consent", "restart"].includes(task.line?.for) ? task.line.why : task.line?.for === "after" ? "Waiting for other tasks" : ["step", "start"].includes(task.line?.for) ? task.line.words : "Waiting in line to start", finishing: finishPlace(task)?.words ?? "In line to finish", running: "Working on it", checking: "Waiting for its check", yours: chat ? "Answered, your turn" : finishCombined(task) ? "Combined with newer work: look at it, then finish it" : finishBack(task) ? "Left the line without going in" : finishPlace(task)?.still ? "In line to finish, and the line stands still" : "Waiting for you to look it over",
+    resting: task.waits?.for === "limit" ? `Its account is ${restWords(task)}` : task.waits?.why, line: ["consent", "restart"].includes(task.line?.for) ? task.line.why : task.line?.for === "after" ? "Waiting for other tasks" : ["server", "step", "start"].includes(task.line?.for) ? task.line.words : "Waiting in line to start", finishing: finishPlace(task)?.words ?? "In line to finish", running: "Working on it", checking: "Waiting for its check", yours: chat ? "Answered, your turn" : finishCombined(task) ? "Combined with newer work: look at it, then finish it" : finishBack(task) ? "Left the line without going in" : finishPlace(task)?.still ? "In line to finish, and the line stands still" : "Waiting for you to look it over",
     finish: "Done in its workflow", ended: "Done in its workflow", finished: "Finished", chat: "Answered", new: "Not started yet", other: task.state };
   const checkWords = !project.check_command ? "none set (the project's settings)" : !c ? "not run yet"
     : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : task.state === "merged" ? " (before Finish)" : " (earlier work)"}`;
@@ -144,7 +144,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           ["Project", task.lead_of ? `${CHAT_WORDS}, coordinator of ${st?.projects?.find((p: any) => p.id === Number(task.lead_of))?.name ?? "a project"}` : chat ? CHAT_WORDS : project.name],
           // The goal it counts toward, as it was when the task was put in it.
           !chat && task.goal ? ["Goal", <span id="d-goal">{task.goal_name || task.goal}</span>] : null,
-          ["Agent", `${taskAgentName(st, task) ?? "the project's"}${v.agent_off ? " (turned off in Settings)" : task.kind ? " (chosen for this task)" : ""}`],
+          ["Agent", `${taskAgentName(st, task) ?? "the project's"}${v.agent_off ? (v.agent_off.elsewhere ? " (for other organizations only)" : " (turned off in Settings)") : task.kind ? " (chosen for this task)" : ""}`],
           task.agent_name ? ["Started as", task.agent_name] : null,
           // On a workflow of your own: the agent a step put on the item, and who a message written now goes to.
           task.agent_on ? ["Worked last", <span id="d-agent-on">{task.agent_on.name || task.agent_on.agent || "the item's agent"}</span>] : null,
@@ -162,11 +162,11 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
       <section className="d-card" aria-labelledby="d-wall-h">
         <h4 id="d-wall-h" className="d-card-h">Safety</h4>
         <KV id="d-wall" className="kv" pairs={[
-          ["Sandbox", a.sandbox ?? "", a.sandbox && a.sandbox !== "not fenced" ? "ok" : "bad"],
-          ["Internet", <span id="d-network">{!network ? "not known: the settings no longer offer its account" : network.length
+          ["Sandbox", v.no_sandbox ? "off: its agent runs as you" : a.sandbox ?? "", !v.no_sandbox && a.sandbox ? "ok" : "bad"],
+          ["Internet", <span id="d-network">{v.no_sandbox ? "open: it can connect anywhere" : !network ? "not known: the settings no longer offer its account" : network.length
             // Each address whole (a host and its port are not split across lines); the list breaks between them.
             ? network.map((x: string, i: number) => <span key={x}>{i ? ", " : ""}<span className="inline-block max-w-full">{x.replace(/:443$/, "")}</span></span>) : "none"}</span>],
-          ["Sees", <span title={sees ? local(sees) : ""}>{sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</span>],
+          ["Sees", <span title={sees ? local(sees) : ""}>{v.no_sandbox ? "all you can: your home folder and other projects too" : sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</span>],
           ["Blocked", denied ? `${denied} in this task` : "nothing so far", denied ? "bad" : ""]]} />
       </section>
 

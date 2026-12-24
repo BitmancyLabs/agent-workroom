@@ -1,6 +1,6 @@
 // Setting up work that is not code, as a person who runs a small shop's marketing does it: adding a project starts on
 // a new folder, not on a list of code repositories, and opens the project's page at its top; the Files tab shows the
-// Word and Excel files put in the folder with the person's own programs, and hands one over; an agent half written is
+// Word and Excel files put in the folder with the person's own programs, opens one and hands one over; an agent half written is
 // still there after a look at another page, and what it runs as says which choice is the model on this computer.
 //   node pages-everyday-work.mjs WORKROOM [PICTURE-FOLDER]
 // seconds: 12
@@ -94,7 +94,7 @@ try {
   await b.until("/The folder is empty so far/.test(document.querySelector('#pp-folder').textContent)", "the empty folder to be said");
   fs.mkdirSync(`${p.path}/Old`);
   fs.writeFileSync(`${p.path}/Launch brief.docx`, docx(["Launch brief", "Price: $34"]));
-  fs.writeFileSync(`${p.path}/Old/Prices #1.xlsx`, xlsx([["Pot", 36]]));
+  fs.writeFileSync(`${p.path}/Old/Prices #1.xlsx`, xlsx([["Pot", 36, "A long note on where the pots are bought, and from whom, and why there"], ["Order by", { day: 46392 }]]));
   fs.writeFileSync(`${p.path}/.DS_Store`, "x");
   await b.click("#pp-tab-tasks"); await b.click("#pp-tab-files");
   await b.wait('#pp-folder [data-folder-file="Launch brief.docx"]', 10000);
@@ -105,6 +105,29 @@ try {
   await b.click('#pp-folder [data-folder-file="Old/Prices #1.xlsx"] .pp-folder-download');
   await b.until("window.__downloaded === 'Prices #1.xlsx'", "the download", 10000);
   ok(true, "Download hands a file of the folder over by its name");
+
+  // Pressed, a file opens and says what is in it: from the folder, and one kept beside it.
+  await b.click('#pp-folder [data-folder-file="Launch brief.docx"] .pp-file-open'); await b.wait("#pp-open-file .preview-doc", 10000);
+  ok(/Launch brief\s+Price: \$34/.test(await text("#pp-open-file #preview")), "a press on a Word file of the folder opens what it says", await text("#pp-open-file"));
+  await w.shot("everyday-open-word.png");
+  await b.key("Escape"); await b.gone("#pp-open-file", 5000);
+  await b.tap('#pp-folder [data-folder-file="Old/Prices #1.xlsx"]'); await b.wait("#pp-open-file [data-sheet=Budget] table", 10000);
+  ok(/Pot\s+36/.test(await text("#pp-open-file #preview")) && /2027-01-05/.test(await text("#pp-open-file #preview")), "anywhere on the row of an Excel file opens it, a day in it as a day", await text("#pp-open-file"));
+  await b.evaluate("window.__downloaded = null"); await b.click("#pp-open-download"); await b.until("window.__downloaded === 'Prices #1.xlsx'", "the download", 10000);
+  await b.key("Escape"); await b.gone("#pp-open-file", 5000);
+  await post(`/api/projects/${p.id}/files`, { name: "notes.md", data: Buffer.from("# Ask first\n\nThe wax is late.\n").toString("base64") });
+  await b.wait('#pp-files [data-file="notes.md"]', 10000); await b.click('#pp-files [data-file="notes.md"] .pp-file-open'); await b.wait("#pp-open-file .preview-md", 10000);
+  ok(/Ask first/.test(await text("#pp-open-file .preview-md h1, #pp-open-file .preview-md [role=heading]") || await text("#pp-open-file .preview-md")), "and one kept beside the folder opens the same way");
+  await b.key("Escape"); await b.gone("#pp-open-file", 5000);
+  // On a phone the window fits, and only the wide table in it moves to the side.
+  for (const dark of [false, true]) {
+    await b.viewport(390, 664); await b.evaluate(`localStorage.setItem('workroom.theme', '${dark ? "dark" : "light"}')`); await b.reload(); await b.wait('#pp-folder [data-folder-file="Old/Prices #1.xlsx"]', 15000);
+    await b.click('#pp-folder [data-folder-file="Old/Prices #1.xlsx"] .pp-file-open'); await b.wait("#pp-open-file [data-sheet=Budget] table", 10000); await b.settle();
+    const fit = await b.evaluate("(() => { const r = document.querySelector('#pp-open-file').getBoundingClientRect(), t = document.querySelector('#pp-open-file .preview-table'); return [r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, t.scrollWidth > t.clientWidth, getComputedStyle(t).backgroundImage.includes('gradient')]; })()");
+    ok(fit.every(Boolean), `on a phone, ${dark ? "dark" : "light"}: the window fits, and a table wider than it says at its side that there is more`, JSON.stringify(fit));
+    await w.shot(`everyday-open-phone-${dark ? "dark" : "light"}.png`);
+    await b.key("Escape"); await b.gone("#pp-open-file", 5000);
+  }
 } catch (e) { server.close(); await w.done(e); }
 server.close();
 await w.done();

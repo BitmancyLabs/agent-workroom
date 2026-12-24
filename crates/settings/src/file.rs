@@ -147,8 +147,8 @@ pub(super) fn check_accounts(item: &Item, path: &Path) -> Result<(), String> {
         for (key, item) in table.iter() {
             if NOT_IN_THE_FILE.contains(&key.to_ascii_lowercase().as_str()) {
                 return Err(format!(
-                    "{at}: {key} in [{ACCOUNTS}.{id}]: a key is never written in the settings file. Take the \
-                     line out, and give the key to `workroom config account {id} key`, which keeps it outside \
+                    "{at}: {key} in [{ACCOUNTS}.{id}]: a key or a password is never written in the settings file. Take \
+                     the line out, and give it to `workroom config account {id} key`, which keeps it outside \
                      every sandbox"
                 ));
             }
@@ -162,6 +162,14 @@ pub(super) fn check_accounts(item: &Item, path: &Path) -> Result<(), String> {
                 if item.as_str().is_none() && item.as_integer().is_none() {
                     return Err(format!(
                         "{at}: {key} in [{ACCOUNTS}.{id}] must be a whole number, such as 131072"
+                    ));
+                }
+            } else if key == WANTS_PASSWORD {
+                if !matches!(item.as_str(), Some("" | "true" | "false")) && item.as_bool().is_none()
+                {
+                    return Err(format!(
+                        "{at}: {key} in [{ACCOUNTS}.{id}] is true or false: whether the server asks for a password. \
+                         The password itself goes to `workroom config account {id} key`"
                     ));
                 }
             } else if item.as_str().is_none() {
@@ -404,6 +412,8 @@ pub struct AccountText {
     pub model: String,
     pub api: String,
     pub key_header: String,
+    /// "true" when the model server asks for a password, else empty.
+    pub wants_password: String,
     /// The digits of the number, whether the file has it as a number or in quotes.
     pub context_tokens: String,
     /// For an account of an open ACP agent (`acp`): the words after its program, its network list and its sign-in
@@ -421,7 +431,7 @@ impl AccountText {
         words_of(&self.orgs)
     }
 
-    pub fn pairs(&self) -> [(&'static str, &str); 13] {
+    pub fn pairs(&self) -> [(&'static str, &str); 14] {
         [
             ("kind", &self.kind),
             ("label", &self.label),
@@ -431,6 +441,7 @@ impl AccountText {
             ("model", &self.model),
             ("api", &self.api),
             ("key_header", &self.key_header),
+            (WANTS_PASSWORD, &self.wants_password),
             (CONTEXT_TOKENS, &self.context_tokens),
             ("args", &self.args),
             ("egress", &self.egress),

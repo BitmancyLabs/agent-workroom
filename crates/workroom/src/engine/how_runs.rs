@@ -9,7 +9,8 @@
 //! Area: Accounts and agents.
 
 use super::*;
-use crate::settings::sandbox_off::{Began, Held, Runs, SandboxOff};
+use crate::settings::sandbox_off::{Began, Held, Runs, SandboxOff, AGENT_SANDBOX, SANDBOX_OFF};
+use crate::settings::Settings;
 
 /// The right by which something runs with no sandbox. Made by [`Engine::with_no_sandbox`] and at a turn's start only.
 #[derive(Debug, Clone)]
@@ -41,21 +42,19 @@ pub(super) fn open_path(named: Option<String>) -> String {
 impl Engine {
     /// What may run with no sandbox now: the settings' word, held to the organizations of this computer.
     fn sandbox_off(&self) -> SandboxOff {
-        let off = match test_hook!("WORKROOM_TEST_SANDBOX_OFF") {
-            Some(when) => SandboxOff::of(Some(&when), Some("off"), []),
-            None => self.agents().sandbox_off.clone(),
-        };
-        match crate::orgs::root() {
-            Some(root) if off.switched_on() => off.held_to(crate::orgs::sandbox_off_cap(&root)),
-            _ => off,
-        }
+        crate::orgs::sandbox_off_here(self.agents().sandbox_off.clone())
     }
 
     /// How the agent of a task runs.
     pub(super) fn agent_runs(&self, task_id: i64, agent: &AgentEntry, began: Began) -> R<Runs> {
         let project = self.project(self.task(task_id)?.project_id)?;
         Ok(match self.sandbox_off().answer(project.folder(), began) {
-            Runs::Open if agent.server.as_ref().is_some_and(|s| s.key.is_some()) => {
+            Runs::Open
+                if agent
+                    .server
+                    .as_ref()
+                    .is_some_and(|s| s.secret_header().is_some()) =>
+            {
                 Runs::Held(Held::Key)
             }
             how => how,
@@ -100,6 +99,15 @@ impl Engine {
         }
     }
 
+    /// Does the task's agent work with no sandbox: as it runs now, or as it would on the person's next message.
+    pub(super) fn has_no_sandbox(&self, task_id: i64) -> bool {
+        let running = lock(&self.live)
+            .values()
+            .find(|live| live.task_id == task_id && lock(&live.turn).is_some())
+            .map(|live| live.open.is_some());
+        running.unwrap_or_else(|| self.with_no_sandbox(task_id, "person").is_some())
+    }
+
     /// What a session is started with: in the sandbox, or with none.
     pub(super) fn start_for(&self, what: &str, dir: &Path, no_sandbox: bool) -> Start {
         let backend = if no_sandbox {
@@ -116,6 +124,29 @@ impl Engine {
             })
             .flatten();
         start
+    }
+}
+
+/// Why a word that asks for no sandbox is not used as it stands, for the page: the row of `key` in the settings, or with
+/// `dir` in that project's.
+pub(super) fn not_as_set(s: &Settings, key: &str, dir: Option<&str>) -> Option<&'static str> {
+    let set = s.sandbox_off();
+    let here = crate::orgs::sandbox_off_here(set.clone());
+    match key {
+        SANDBOX_OFF if here != set => Some(
+            "An organization on this computer allows less, and its limit holds for the whole computer.",
+        ),
+        AGENT_SANDBOX => match SandboxOff::answer(&here, dir.unwrap_or_default(), Began::Person) {
+            Runs::Held(Held::Organization) => Some(
+                "The sandbox stays on: an organization on this computer requires it, for the whole computer.",
+            ),
+            Runs::Held(_) => Some(
+                "The sandbox stays on: this computer does not let agents work without one. That is Working without a sandbox, \
+                 in Settings.",
+            ),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

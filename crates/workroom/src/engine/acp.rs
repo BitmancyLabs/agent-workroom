@@ -255,6 +255,7 @@ impl Engine {
             ), "after_refusal": true}));
             return json!({"subtype": "end_turn", "is_error": false, "result": ""});
         }
+        end.answered = true;
         end.error = Some(format!(
             "{name} stopped without a reply after Workroom refused a request by rule ({first}){more}, again after it \
              was told why. Change the rule if the request should be allowed, or send a follow-up to say what to do instead"
@@ -853,6 +854,7 @@ impl Engine {
                             // The agent reached the most steps it takes in one turn: its work may be half done, so
                             // the turn is not shown as finished, and no next step starts from it.
                             let name = kind.map_or("The agent", |k| k.name());
+                            end.answered = true;
                             end.error = Some(format!(
                                 "{name} stopped at the most steps it takes in one turn, so its work may not be \
                                  finished. Send a follow-up to let it go on"

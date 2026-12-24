@@ -88,6 +88,7 @@ mod find_said;
 mod finish_combine;
 mod finish_command;
 mod finish_line;
+mod finish_online;
 mod gate;
 mod git_view;
 mod glance;
@@ -126,6 +127,7 @@ mod org_examples;
 mod org_files;
 mod orgs;
 mod own_lists;
+mod own_servers;
 mod own_words;
 mod packages;
 mod parts;
@@ -158,6 +160,7 @@ mod runs_as;
 mod said;
 mod same_files;
 mod scratch;
+mod server_off;
 mod services;
 mod serving;
 mod session;
@@ -951,6 +954,8 @@ struct TurnEnd {
     follow_up: Option<String>,
     /// The reply was cut off at the model's length limit (the follow-up, if any, asks the agent to go on).
     cut_off: bool,
+    /// The agent's answer came, and failed the turn as it was: it stopped at its most steps, say.
+    answered: bool,
 }
 
 /// Shared state and locks for the running Workroom server.
@@ -973,7 +978,7 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `changed_files`, `restarting`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `changed_files`, `restarting`, `servers_off`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -1004,6 +1009,8 @@ pub struct Engine {
     connecting: services::Connecting,
     /// The places turns take on their account and on the machine while they start (`turn_line.rs`).
     room: Mutex<turn_line::Room>,
+    /// The model servers of the person's own that were found off (`own_servers.rs`).
+    servers_off: own_servers::ServersOff,
     /// The order in which finished work goes into its project (`finish_line.rs`).
     finish_line: finish_line::Line,
     /// The restart that was asked for and waits for the commands that run to end; no turn starts meanwhile
