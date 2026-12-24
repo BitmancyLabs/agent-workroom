@@ -1257,10 +1257,12 @@ fn a_coordinator_closes_no_task_that_is_not_its_own_any_more() {
             &format!("UPDATE projects SET lead_on = 1, lead_task = {lead} WHERE id = ?1"),
             p.project,
         );
+        // A failed look here names what it looked for, not what the refusal said: that can hold an account's name,
+        // and the code scanner takes a printed one for a leak.
         let end = |t: i64| p.e.lead_call(lead, 0, "end_task", &json!({"task": t}));
         let refused = |t: i64, word: &str| {
             let no = end(t).unwrap_err();
-            assert!(no.status == 403 && no.text.contains(word), "{}", no.text);
+            assert!(no.status == 403 && no.text.contains(word), "{word}");
             assert_eq!(p.state(t), "idle");
         };
         // The person's own, which it never started.
@@ -1298,9 +1300,9 @@ fn a_coordinator_closes_no_task_that_is_not_its_own_any_more() {
                 m,
             );
             let no = end(told).unwrap_err();
-            assert!(no.status == 409 && no.text.contains(word), "{}", no.text);
+            assert!(no.status == 409 && no.text.contains(word), "{word}");
             for page in ["Needs you", "waits for you"] {
-                assert!(!no.text.contains(page), "{page}: {}", no.text);
+                assert!(!no.text.contains(page), "{page}");
             }
             assert_eq!(p.state(told), "idle");
         }
@@ -1356,7 +1358,7 @@ fn a_coordinator_closes_its_unchanged_task_and_never_one_that_holds_work() {
         .unwrap();
         for t in [hidden, known, loose] {
             let no = end(t).unwrap_err();
-            assert_eq!(no.status, 409, "{}", no.text);
+            assert_eq!(no.status, 409, "task {t}");
             assert_eq!(p.state(t), "idle");
         }
 
@@ -1365,7 +1367,7 @@ fn a_coordinator_closes_its_unchanged_task_and_never_one_that_holds_work() {
         p.finish(known).unwrap();
         assert_eq!(p.view(known)["state"], "waits");
         let no = end(known).unwrap_err();
-        assert!(no.text.contains("take it out of the line"), "{}", no.text);
+        assert!(no.text.contains("take it out of the line"));
         p.set(
             "UPDATE checks SET state = 'passed' WHERE task_id = ?1",
             known,
@@ -1374,7 +1376,7 @@ fn a_coordinator_closes_its_unchanged_task_and_never_one_that_holds_work() {
         // Not in the middle of a move of its workflow, when its row reads as at rest.
         let moving = p.e.flow_claim(unchanged).ok().unwrap();
         let no = end(unchanged).unwrap_err();
-        assert!(no.text.contains("workflow is acting on it"), "{}", no.text);
+        assert!(no.text.contains("workflow is acting on it"));
         drop(moving);
         end(unchanged).unwrap();
         assert_eq!(p.state(unchanged), "done");
