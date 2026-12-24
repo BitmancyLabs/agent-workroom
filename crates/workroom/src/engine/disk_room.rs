@@ -14,7 +14,8 @@
 //! - `check-copies/tN` and `wN`: the copy of the commit that the check, or a workflow's command, runs on (`check.rs`);
 //! - `checks/aN`, `checks/cN` and `commands/tN`: the sandbox's folder of a run, left when Workroom ended in its middle.
 //!   At a start, when no run goes on, all of these and `setups/` go, also those of a task at work
-//!   ([`Engine::clear_cut_runs`]).
+//!   ([`Engine::clear_cut_runs`]). So do the copies made ahead of a first run, `check-builds/aN.aheadK` (`ahead.rs`): one
+//!   may be half made, and the turn it was for is over.
 //!
 //! Nobody's work is in any of them: a task's own copy of the project (`worktrees/`), an agent's sandbox (`sessions/`), what
 //! was moved out of a copy and promised for a day (`set-aside/`), backups and the ready-made builds of projects are not on
@@ -218,7 +219,7 @@ impl Drop for Looking {
 
 impl Engine {
     /// How many bytes of the disk are to stay free; 0 for none looked after.
-    fn disk_floor(&self) -> u64 {
+    pub(super) fn disk_floor(&self) -> u64 {
         self.agents().machine_free_disk.map_or_else(
             || own_floor(crate::disk::disk_bytes(&self.home)),
             |gb| gb << 30,
@@ -246,10 +247,16 @@ impl Engine {
     /// so that a new run finds the place free; deleted after, on a thread.
     pub(super) fn clear_cut_runs(self: &Arc<Self>) {
         let mut runs = Vec::new();
-        for folder in ["checks", "commands", "setups"] {
+        for folder in ["checks", "commands", "setups", "check-builds"] {
             let dir = self.home.join(folder);
             for name in check::top_names(&dir) {
                 let (at, name) = (dir.join(&name), name.to_string_lossy().into_owned());
+                if folder == "check-builds" {
+                    if !name.contains(ready::AHEAD) {
+                        continue;
+                    }
+                    let _ = std::fs::remove_file(ready::list_of(&at));
+                }
                 if !own_folder(&at) {
                     continue;
                 }
@@ -391,10 +398,12 @@ impl Engine {
             found.entry(task).or_default().push(Kept { at, beside, by });
         };
         for (at, name) in below("check-builds") {
-            // A copy of the ready-made build that was cut off in its middle, too.
-            let whole = name.strip_suffix(".part").unwrap_or(&name);
+            // A copy of the ready-made build that was cut off in its middle, too, and one that no run came for.
+            let part = name.strip_suffix(".part");
+            let whole = part.unwrap_or(&name);
+            let whole = whole.split_once(ready::AHEAD).map_or(whole, |(a, _)| a);
             if let Some(task) = number_in(whole, 'a') {
-                let list = (whole == name).then(|| ready::list_of(&at));
+                let list = part.is_none().then(|| ready::list_of(&at));
                 add(task, at, list, UsedBy::Runs);
             }
         }

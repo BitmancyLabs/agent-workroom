@@ -102,6 +102,60 @@ pub(super) fn any_in(kept: &Path) -> bool {
     !built_in(kept, DEEPEST).is_empty()
 }
 
+/// When the compiler wrote this folder of what it knows of a crate, `s-TIME-NUMBER-HASH`, as the compiler reads it: the
+/// time in base 36. None for any other name, and for one it did not finish (`-working`).
+fn session(name: &str) -> Option<u64> {
+    let parts: Vec<&str> = name.split('-').collect();
+    match parts[..] {
+        ["s", time, number, hash]
+            if !number.is_empty() && !hash.is_empty() && hash != "working" =>
+        {
+            u64::from_str_radix(time, 36).ok()
+        }
+        _ => None,
+    }
+}
+
+/// The lock of such a folder, beside it: its name without the hash.
+fn lock_of(session: &Path) -> Option<PathBuf> {
+    let (name, _) = session.file_name()?.to_str()?.rsplit_once('-')?;
+    Some(session.with_file_name(format!("{name}.lock")))
+}
+
+/// Remove what the compiler left of each crate from the time before the last, in the folders of a build that nothing uses
+/// yet. It writes what it knows of a crate into a new folder each time, beginning from the newest one it finished, and
+/// removes the older ones only when it builds that crate again (`rustc_incremental`, persist/fs.rs, of 1.97.1: "the "old"
+/// session directory that we copied our data from [...] has become obsolete"). So a build that goes on from the one before
+/// has two of each, and only the newest is ever read. It reads an older one in one case: where it cannot have the newest,
+/// as its lock is not there. Then all stay, as does whatever is not surely such an older folder.
+pub(super) fn forget_older_sessions(kept: &Path) {
+    for profile in built_in(kept, DEEPEST).iter().flat_map(|c| profiles(c)) {
+        let of_crates = profile.join("incremental");
+        if !is_dir(&of_crates) {
+            continue;
+        }
+        for krate in folders_in(&of_crates) {
+            let sessions: Vec<(u64, PathBuf)> = folders_in(&krate)
+                .into_iter()
+                .filter_map(|p| Some((session(p.file_name()?.to_str()?)?, p)))
+                .collect();
+            let Some((newest, at)) = sessions.iter().max_by_key(|(time, _)| *time) else {
+                continue;
+            };
+            if !lock_of(at).is_some_and(|l| is_file(&l)) {
+                continue;
+            }
+            for (_, older) in sessions.iter().filter(|(time, _)| time < newest) {
+                remove_tree(older);
+                crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_CLEAN"));
+                if let Some(lock) = lock_of(older) {
+                    remove_tree(&lock);
+                }
+            }
+        }
+    }
+}
+
 /// Remove all in the folder `at` but the entries that `stays` names. One that cannot be removed is an error: what is left
 /// would be used.
 fn sweep(at: &Path, stays: impl Fn(&str) -> bool) -> Result<(), String> {
@@ -352,6 +406,92 @@ mod tests {
         }
         found.sort();
         found
+    }
+
+    #[test]
+    fn of_what_the_compiler_knows_of_a_crate_the_newest_stays() {
+        let dir = testdir::TestDir::new("workroom-cargos", "sessions");
+        let top = dir.path();
+        let profile = "target/debug";
+        put(top, "target/.rustc_info.json", "{}");
+        for name in ["build/x", "deps/x", ".fingerprint/x"] {
+            put(top, &format!("{profile}/{name}"), "");
+        }
+        let at = |krate: &str| format!("{profile}/incremental/{krate}-1abc");
+        let session = |krate: &str, name: &str, locked: bool| {
+            put(top, &format!("{}/{name}/dep-graph.bin", at(krate)), "");
+            if locked {
+                let lock = name.rsplit_once('-').unwrap().0;
+                put(top, &format!("{}/{lock}.lock", at(krate)), "");
+            }
+        };
+        // The time is a number in base 36, so a longer one is later. One that was not finished counts for nothing.
+        for name in [
+            "s-zz-1a-aa",
+            "s-100-1b-bb",
+            "s-101-0a-cc",
+            "s-102-1c-working",
+        ] {
+            session("many", name, true);
+        }
+        session("one", "s-zz-1a-aa", true);
+        // The compiler cannot have the newest here, and goes on from the other.
+        session("unlocked", "s-100-1a-aa", true);
+        session("unlocked", "s-101-1a-aa", false);
+        // Written at the same time: neither is surely the older. And names that are none of the compiler's.
+        for name in [
+            "s-100-1a-aa",
+            "s-100-1b-bb",
+            "s-1-aa",
+            "s-1-2-3-4",
+            "s-!-2-3",
+            "other",
+        ] {
+            put(top, &format!("{}/{name}/x", at("unsure")), "");
+        }
+        for lock in ["s-100-1a.lock", "s-100-1b.lock"] {
+            put(top, &format!("{}/{lock}", at("unsure")), "");
+        }
+        // No folder of Cargo's, whatever it is called.
+        for name in ["s-1-1-a/x", "s-2-1-a/x", "s-1-1.lock", "s-2-1.lock"] {
+            put(top, &format!("mine/incremental/two-1abc/{name}"), "");
+        }
+        // Links to what lies elsewhere: a crate's folder, one session, and all of it for another profile.
+        let outside = testdir::TestDir::new("workroom-cargos", "sessions-outside");
+        for name in ["s-1-1-a/x", "s-2-1-a/x", "s-1-1.lock", "s-2-1.lock"] {
+            put(outside.path(), name, "");
+        }
+        let link =
+            |from: PathBuf, to: &str| std::os::unix::fs::symlink(from, top.join(to)).unwrap();
+        link(outside.path().to_path_buf(), &at("linked"));
+        link(
+            outside.path().join("s-1-1-a"),
+            &format!("{}/s-1-1-a", at("one")),
+        );
+        for name in ["build/x", "deps/x", ".fingerprint/x"] {
+            put(top, &format!("target/release/{name}"), "");
+        }
+        std::fs::create_dir(outside.path().join("all")).unwrap();
+        for name in ["s-1-1-a/x", "s-2-1-a/x", "s-1-1.lock", "s-2-1.lock"] {
+            put(outside.path(), &format!("all/two-1abc/{name}"), "");
+        }
+        link(outside.path().join("all"), "target/release/incremental");
+
+        let (before, beyond) = (files(top), files(outside.path()));
+        forget_older_sessions(top);
+        let left = files(top);
+        let gone: Vec<&String> = before.iter().filter(|f| !left.contains(f)).collect();
+        let many = at("many");
+        assert_eq!(
+            gone,
+            [
+                &format!("{many}/s-100-1b-bb/dep-graph.bin"),
+                &format!("{many}/s-100-1b.lock"),
+                &format!("{many}/s-zz-1a-aa/dep-graph.bin"),
+                &format!("{many}/s-zz-1a.lock"),
+            ]
+        );
+        assert_eq!(files(outside.path()), beyond);
     }
 
     #[test]

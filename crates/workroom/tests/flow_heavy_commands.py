@@ -159,8 +159,13 @@ def heavy_commands(base, others):
           and not waits(t) and not record_of(h, t, "task.setup"), "a stop ends a setup's wait, and it is not run", json.dumps(w))
     h.ok("POST", f"/api/projects/{p}/setup", {"command": ""})
 
+    # One that surely only reads needs no place, so it does not wait.
+    looks = h.new_task(p, 'wr run_check {"command": "ls; df -h ."}', title="Looks", start=True)
+    v = h.wait(looks, idle)
+    check(tries(looks) == ["running", "passed"] and "passed" in says(v)[-1], "a command that only reads runs at once while another has the only place", json.dumps([tries(looks), says(v)[-1]]))
+
     # The agent's own: the call is answered at once, other work goes on, and a turn that ends takes the run with it.
-    steps = [[["run_check", {"command": "echo one"}], ["memory_write", {"name": "n.md", "text": "Kept meanwhile."}]],
+    steps = [[["run_check", {"command": "test -e x || true"}], ["memory_write", {"name": "n.md", "text": "Kept meanwhile."}]],
              [["wait_for", {"run": 1, "seconds": 2}]]]
     t = h.new_task(p, "\n".join("wrs " + json.dumps(s) for s in steps), title="Asks", start=True)
     v = h.wait(t, idle)
@@ -186,7 +191,7 @@ def heavy_commands(base, others):
     check(w["words"] == "The agent's quick check waits for room: it is next" and quick(t) == ["room", "dropped"] and not tries(t)
           and not record_of(h, t, "check.quick"), "a quick check waits for room and says so, and a stop ends its wait", json.dumps([w, quick(t), tries(t)]))
     # A check of the agent's own that waits for room is ended by a stop as well.
-    own = h.new_task(p, 'wrs [["run_check", {"command": "echo one"}]]\nwrs [["wait_for", {"run": 1, "seconds": 18}]]', title="Own", start=True)
+    own = h.new_task(p, 'wrs [["run_check", {"command": "test -e x || true"}]]\nwrs [["wait_for", {"run": 1, "seconds": 18}]]', title="Own", start=True)
     until(lambda: any(said in x for x in says(h.task(own))), "the agent to be told that its check waits")
     stop(own)
     h.wait(own, idle)

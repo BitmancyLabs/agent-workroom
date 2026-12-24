@@ -386,6 +386,8 @@ pub(super) enum Keeps<'a> {
     /// A run on a copy that is not the check's own (the agent's work copy, `run_check`): in a folder beside it, only
     /// what [`built_out`] takes.
     Folder(&'a mut ready::Kept),
+    /// Nowhere: it only reads, and the task has nothing kept yet.
+    Nothing,
 }
 
 #[derive(Debug)]

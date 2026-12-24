@@ -65,7 +65,7 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "check.shown": (d) => `tried the quick check made from your sentences, before you were asked: ${d.state === "ready" ? "ready to show you" : d.state === "none" ? "no program can check them" : "not ready"}`,
   "project.own_words_yes": () => "said yes to the quick check made from their sentences",
   "project.ready_build": (d) => (d.command ? `set the build made ready for new tasks to ${d.command}` : "took the build made ready for new tasks away"),
-  "project.ready_made": (d) => (d.state === "made" ? "built the project ahead of its tasks" : `could not build the project ahead of its tasks: ${d.why}`),
+  "project.ready_made": (d) => (d.state === "made" ? "built the project ahead of its tasks" : d.state === "damaged" ? `gave up the build it had ready for new tasks: ${d.why}` : `could not build the project ahead of its tasks: ${d.why}`),
   "check.quick": (d) => `ran the project's quick check: ${d.state === "nothing" ? "it found nothing in what it looked at" : d.state === "found" ? "it found something" : d.state === "unsure" ? "not known whether it looked at everything" : "it could not run to its end"}`,
   "project.check_when": (d) => (d.when === "asked" ? "let the check run only when asked" : "let the check run after each turn"),
   "project.check_carry": (d) => (d.carry ? `let the check carry in ${String(d.carry).split(",").join(", ")}` : "let the check carry nothing in"),

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "21:18",
+  "kind": "improved",
+  "title": "A new task's first test run starts sooner",
+  "body": "In a project with a build made ready for new tasks, a task's copy of it is now made in the background while the agent reads. Its first test run finds the copy there instead of waiting for it.",
+  "open": "",
+  "moved": []
+}
