@@ -137,7 +137,12 @@ impl Engine {
         }
         self.message_waits_still(task_id, extra.queued)?;
         // A model server of the person's own that is off: the turn then waits in line for it, or goes on elsewhere.
-        start.apart(|| self.ask_its_server(task_id, &extra));
+        // What it says counts until the turn has its place or stands in line.
+        let server_known = self.servers_off.about_to_start();
+        start.apart(|| {
+            self.ask_its_server(task_id, &extra);
+            crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SERVER_HOLD"));
+        });
 
         // Who takes it. From here on, what is put on the item is given back on every way out without a turn.
         let mut put_on = self.before_the_choice(asked, &extra)?;
@@ -161,6 +166,7 @@ impl Engine {
             put_on.give_back(no(409, ""));
             return self.wait_in_line(start, asked, &chosen, &first.given, &extra);
         };
+        drop(server_known);
         // Said of this start alone: the turn, started again later, is no message and in no line.
         extra.message = false;
         extra.from_line = false;
