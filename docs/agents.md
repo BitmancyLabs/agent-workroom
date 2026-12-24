@@ -491,8 +491,9 @@ wait in line:
   Every turn on it counts, one that only reads too. Accounts on one model server of your own (with no key) share its
   room, and the smallest of their numbers holds.
 - **On this machine**, `machine.turns` (how many turns) and `machine.free_memory` (how many GB must stay free). A turn
-  that only reads does not count and never waits for these: it builds nothing. With a memory limit, turns start one
-  after another, 15 seconds apart at least, so that each has taken its memory before the next is let in.
+  that only reads does not count and never waits for these: it builds nothing. One that [tries things in a
+  copy](workflows.md#a-step-that-tries-things) may build, so it counts and waits. With a memory limit, turns start
+  one after another, 15 seconds apart at least, so that each has taken its memory before the next is let in.
 
 One turn alone always starts, whatever memory is free, so none waits for ever for memory that other programs hold:
 while no turn that counts on this machine runs, the first in line starts. The pause of 15 seconds stays, and a limit by
@@ -1319,7 +1320,8 @@ pages say that it lets in only the programs it knows, or that an app has to be m
 
 **Who may use it** is one of two things. With `agents = "every"`, every task gets the tool, whatever project it is in and
 whichever program runs it, with a named agent or without, and so does every quick chat. A turn of a workflow's step
-that only reads the work ([`access: read`](workflows.md#a-step-that-only-reads)) does not: what a tool changes is outside what Workroom keeps read-only, and
+that only reads the work ([`access: read`](workflows.md#a-step-that-only-reads)), or tries things in a copy
+([`access: try`](workflows.md#a-step-that-tries-things)), does not: what a tool changes is outside what Workroom keeps read-only or throws away, and
 nobody chose the tool for that step. Otherwise the agent's own file says which it uses, by id only:
 
 ```
@@ -1674,6 +1676,10 @@ again when you turn the sandbox back on.
 **What stays.** Each task still works on its own copy of the project, its program still asks as your rules say, and the
 record still says what it did. Such a task says "no sandbox" in its head, and its details claim no wall.
 
+**What does not start.** A step of a workflow that tries things in a copy and keeps nothing
+([`access: try`](workflows.md#a-step-that-tries-things)): only the sandbox keeps what it tries to that copy. The task
+says so, and what to do: turn the sandbox on for the project, or choose another access for the step.
+
 **When it stays on all the same.** An account that uses an [API key](#accounts) keeps the sandbox, since only that keeps
 the key from the agent. So does everything where an organization on this computer has `sandbox.off: never`. The project's
 settings, or the task's conversation, say which it is. Turned back on, or forbidden, while an agent runs without one, its
@@ -1967,7 +1973,8 @@ A turn that fails, is stopped, ends on a usage limit or leaves a request waiting
 
 No agent is a reviewer to Workroom. An agent that reviews is a named agent on a step of your workflow, under the same
 rules, sandbox and network as any other. It is held to reading only when its step says `access: read`
-([workflows.md](workflows.md#a-step-that-only-reads)), or when your rules refuse file changes.
+([workflows.md](workflows.md#a-step-that-only-reads)), or when your rules refuse file changes. With `access: try` it may
+change anything in a copy to try it, and [nothing of that is kept](workflows.md#a-step-that-tries-things).
 
 ## The reply box's menus
 
@@ -2063,6 +2070,10 @@ back until a plan is approved, and in such a turn no change can be made, so ther
 agent reads and reports, as the step asks; the task keeps plan mode for the next step that changes the work. A request
 to start on a plan that comes in such a turn all the same says that the agent can only read there, and its Go on lets
 the agent go on reading: it switches no mode, and every change the agent tries is still refused by the step.
+
+A turn that tries things in a copy (`access: try`) does start in plan mode: there is something to start on, and once you
+approve the plan the agent tries it. That approval is for this turn alone, and nothing of what it tries is kept: the task
+stays in plan mode, so the next step that changes the work shows you a plan first.
 
 ## What is different from Claude Code
 

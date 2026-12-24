@@ -490,7 +490,8 @@ impl Engine {
                 network,
                 self.web_for(ctx.task_id).filter(|_| tools).as_ref(),
             ),
-            if ctx.read_only {
+            // That a turn tries things is said with each turn's message (`tell_first`).
+            if ctx.access.read_only() {
                 reads_only(ctx.open.is_some())
             } else {
                 ""

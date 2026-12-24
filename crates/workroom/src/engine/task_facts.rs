@@ -138,16 +138,16 @@ impl Engine {
         .is_some()
     }
 
-    /// Does the step the task is in give an agent the work to read only (`access: read`)? A task on the built-in
-    /// workflow, and a step that does not say, lets its agent change the work. When the task's own workflow
-    /// cannot be read the question has no answer, and no turn starts on a guess.
-    pub(super) fn step_reads(&self, task: &Value) -> R<bool> {
+    /// What the step the task is in lets an agent do with the work (`access`). A task on the built-in workflow, and a
+    /// step that does not say, lets its agent change it. When the task's own workflow cannot be read the question has
+    /// no answer, and no turn starts on a guess.
+    pub(super) fn step_access(&self, task: &Value) -> R<Access> {
         if matches!(task["workflow"].as_str(), None | Some("") | Some(BUILTIN)) {
-            return Ok(false);
+            return Ok(Access::Writes);
         }
         let parsed = self.version(task["workflow_sha"].as_str().unwrap_or(""))?;
         Ok(step_of(&parsed, task["step"].as_str().unwrap_or(""))
-            .is_some_and(|s| s["access"] == crate::workflows::ACCESS_READ))
+            .map_or(Access::Writes, Access::of_step))
     }
 
     /// Whether a turn of the item is kept until Workroom has restarted.

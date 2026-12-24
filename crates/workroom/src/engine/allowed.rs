@@ -56,7 +56,7 @@ impl Engine {
             turn_id,
             rules: &rules,
             mode: &task.mode,
-            read_only: self.turn(turn_id)?.read_only != 0,
+            read_only: self.access_of(turn_id).read_only(),
         };
         let (to, answer) = sync_channel::<Value>(1);
         let (tool, undone) = (wish.tool, wish.undone);

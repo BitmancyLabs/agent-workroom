@@ -103,7 +103,7 @@ function notStartedWords(workflow: any): string {
 function replyToWords(v: any): string {
   const to = v.workflow?.reply_to;
   const name = to?.name || agentName("author", v.task.speaker);
-  return to?.access === "read" ? `${name} (it only reads in this step)` : name;
+  return to?.access === "read" ? `${name} (it only reads in this step)` : to?.access === "try" ? `${name} (it only tries things in this step)` : name;
 }
 function sendTitleOf(now: Standing): string {
   if (now.steers) return "It goes in when the agent's current step ends";

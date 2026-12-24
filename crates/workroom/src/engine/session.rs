@@ -264,10 +264,10 @@ impl Engine {
                 "scope": scope, "prefix": alone, "prefixes": given, "until": until}),
         );
         if tool == rules::PLAN_TOOL && decision != "deny" {
-            if self.turn_reads(p["turn_id"].as_i64().unwrap_or(0)) {
-                self.plan_in_reading_turn(task_id);
-            } else {
-                self.leave_plan_mode(task_id)?;
+            // One of which nothing is kept leaves the task's mode as it is.
+            match self.access_of(p["turn_id"].as_i64().unwrap_or(0)) {
+                Access::Writes => self.leave_plan_mode(task_id)?,
+                access => self.plan_for_this_turn(task_id, access),
             }
         }
         if always {
@@ -307,15 +307,16 @@ impl Engine {
         }
     }
 
-    /// Whether the turn only reads the work (`access: read` on the task's step when it started).
-    fn turn_reads(&self, turn_id: i64) -> bool {
-        self.turn(turn_id).is_ok_and(|t| t.read_only != 0)
-    }
-
-    /// The person let an agent go on from its plan in a turn that only reads. That turn changes no file, whatever
-    /// mode the task is in, so nothing is switched to let it: the agent goes on reading, and the task keeps its mode
-    /// for the next step that writes. The conversation says so, not that edits now follow the rules.
-    fn plan_in_reading_turn(&self, task_id: i64) {
+    /// The person let an agent go on from its plan in a turn of which nothing is kept. One that only reads changes no
+    /// file, whatever mode the task is in, so nothing is switched to let it: the agent goes on reading. One that tries
+    /// things carries its plan out in its copy, by the approval of this turn alone (`Live::plan_approved`). The task
+    /// keeps its mode for the next step that writes: that work has had no plan yet. The conversation says so.
+    fn plan_for_this_turn(&self, task_id: i64, access: Access) {
+        let goes_on = if access.tries() {
+            "You approved the plan for this turn: the agent tries it in a copy, each change follows your rules for edits, and nothing of it is kept."
+        } else {
+            "You let the agent go on. This step only reads the work, so it changes no file here: it reads and reports what it found."
+        };
         let kept = if self.task(task_id).is_ok_and(|t| t.mode == "plan") {
             " The task stays in plan mode for the next step that changes the work."
         } else {
@@ -325,8 +326,7 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("You let the agent go on. This step only reads the work, so it changes no file here: it reads and reports what it found.{kept}"),
-                "config": true}),
+            json!({"text": format!("{goes_on}{kept}"), "config": true}),
         );
     }
 
@@ -418,10 +418,10 @@ impl Engine {
     /// The session's fence, made on first use in this process: a private folder, the work copy handed in from the
     /// worktree, the agent's own settings folder, and the proxy that is its only way to the network.
     ///
-    /// With `read_only` the work copy is shown read-only inside the fence, for a turn of a step that only reads
-    /// (`access: read`). Such a sandbox is made anew for each turn, from the worktree as it is then, and is never
-    /// the one a turn that writes runs in: the two differ in what they are made of, so one is ended before the
-    /// other is made.
+    /// In a turn of a step that only reads (`access: read`) the work copy is shown read-only inside the fence; in one
+    /// that tries things (`access: try`) it can be written, as in a turn that writes. The sandbox of either is made anew
+    /// for each turn, from the worktree as it is then, and is never the one a turn that writes runs in: they differ in
+    /// what they are made of, so one is ended before the other is made.
     ///
     /// Where the person chose no sandbox for the project and it holds for who `began` the turn, the session is made the
     /// same way without one (`no_sandbox.rs`): it is asked here, before each turn, and is a reason of its own to make the
@@ -430,13 +430,13 @@ impl Engine {
         &self,
         sid: i64,
         task: &Value,
-        read_only: bool,
+        access: Access,
         began: Began,
     ) -> R<Arc<Live>> {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
         let task_id = task["id"].as_i64().unwrap_or(0);
-        let agent = self.task_agent_for(task_id, read_only)?;
+        let agent = self.task_agent_for(task_id, access.keeps_nothing())?;
         let shares = self.shares_shown(task_id, &agent);
         Self::test_slow_start(task);
         // Workroom's own server (`messages/`): its message tools, and `ask_user` for an agent with no question tool
@@ -444,11 +444,12 @@ impl Engine {
         // given, with no place on its list if the agent has none.
         let messages = self.workroom_server_for(task_id);
         let (with_messages, with_ask) = (self.messaging_for(task_id), self.asks_here(task_id));
-        let mut built_for = if read_only {
-            format!("{} with the work read-only", fence_of(&agent))
-        } else {
-            fence_of(&agent)
-        };
+        let mut built_for = fence_of(&agent);
+        match access {
+            Access::Writes => {}
+            Access::Reads => built_for.push_str(" with the work read-only"),
+            Access::Tries => built_for.push_str(" with the work to try things in"),
+        }
         if with_messages {
             built_for.push_str(" with messages");
         }
@@ -476,6 +477,10 @@ impl Engine {
         }
         let runs = self.agent_runs(task_id, &agent, began)?;
         let is_open = runs == Runs::Open;
+        // Asked as the turn began (`choose_agent`), and again here, where it is made: the settings may have changed since.
+        if is_open && access.tries() {
+            return Err(no(409, access::NEEDS_SANDBOX));
+        }
         if is_open {
             built_for.push_str(" with no sandbox");
         }
@@ -495,7 +500,7 @@ impl Engine {
                 .and_then(|w| worktree::head(Path::new(w)).ok())
                 .unwrap_or_default();
             let holds = *lock(&live.handed_from) == at && !live.remake.load(Ordering::SeqCst);
-            if live.built_for == built_for && !read_only && holds {
+            if live.built_for == built_for && !access.keeps_nothing() && holds {
                 *lock(&live.pi_thinks) = pi_thinks;
                 return Ok(live);
             }
@@ -667,7 +672,7 @@ impl Engine {
                 .memory_dirs
                 .push(format!("/tmp/cc-daemon-{}", fence::sys::uid()));
         }
-        start.work_read_only = read_only;
+        start.work_read_only = access.read_only();
         // A way out is needed for a place on the network list, and for a local-model account's own server.
         let tunnels = !agent.tunnel_places().is_empty();
         let net = tunnels || agent.server.is_some() || messages;
@@ -1331,7 +1336,7 @@ impl Engine {
                 "session": sid, "backend": if is_open { Backend::None.label() } else { Backend::Bwrap.label() }, "scope": scoped, "network": held_to(network),
                 "commands_network": held_to(if claude { Vec::new() } else { agent.commands_reach() }),
                 "tools_network": held_to(agent.commands_reach()),
-                "work": if read_only { "read-only" } else { "writable" },
+                "work": if access.read_only() { "read-only" } else { "writable" },
                 "model_server": agent.server.as_ref().map(|s| match &s.key {
                     // That a key is added, and in which header. Nothing of the key.
                     Some(key) => json!({"address": s.base_url(), "model": s.model, "key_header": key.header,

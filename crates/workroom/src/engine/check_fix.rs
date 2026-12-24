@@ -71,6 +71,9 @@ struct Try {
     project: Value,
     /// The project's quick check (`quick_check.rs`): the task and the project it is run for.
     quick: Option<(Value, Value)>,
+    /// The turn only tries things: what is built from its files is for this run alone, never for a later one, and the
+    /// run is in a sandbox whatever the settings say by now.
+    tries: bool,
 }
 
 /// Ends a run in the line even when making it panicked: the runs behind it would wait for good otherwise.
@@ -868,6 +871,7 @@ impl Engine {
             whole,
             needs: check_needs(&project),
             quick: is_quick.then(|| (task, project.clone())),
+            tries: self.access_of(turn_id).tries(),
             project,
         };
         let engine = Arc::clone(self);
@@ -896,7 +900,7 @@ impl Engine {
                 }
             };
             let (mut copy, mut no_copy) = (None, None);
-            if run.light.is_none() {
+            if run.light.is_none() && !run.tries {
                 let waits = || {
                     if engine.check_line.room(task_id, n, true) {
                         let mark = if is_quick { "check_quick" } else { "check_try" };
@@ -934,7 +938,10 @@ impl Engine {
             let begins = place.filter(|_| engine.check_line.room(task_id, n, false));
             if let Some(place) = begins {
                 // The place is given back before the result is told: whoever acts on it finds it free.
-                let end = engine.make_try(&run, place, no_copy.as_deref());
+                let mut end = engine.make_try(&run, place, no_copy.as_deref());
+                if run.tries && !matches!(end.state, "error" | "dropped") {
+                    end.text.push_str(access::CHECKED_TRIED);
+                }
                 // The first run took over what was copied ahead for it, or had a build of the agent's own.
                 if let Some(copy) = &copy {
                     engine.drop_this(task_id, copy);
@@ -1007,7 +1014,8 @@ impl Engine {
                     c,
                     "SELECT COALESCE(json_extract(data, '$.check_try'), json_extract(data, '$.check_quick')) AS state, \
                      json_extract(data, '$.text') AS text, json_extract(data, '$.output') AS output, \
-                     json_extract(data, '$.failing') AS failing, json_extract(data, '$.why') AS why FROM events \
+                     json_extract(data, '$.failing') AS failing, json_extract(data, '$.why') AS why, \
+                     json_extract(data, '$.tried') AS tried FROM events \
                      WHERE task_id = ?1 AND kind = 'note' AND json_valid(data) \
                      AND CAST(json_extract(data, '$.run') AS INTEGER) = ?2 \
                      AND (json_extract(data, '$.check_try') IN ('passed', 'unsure', 'failed', 'error') \
@@ -1040,10 +1048,16 @@ impl Engine {
         } else {
             format!("\nTests it named as failed: {}.", failing.join(", "))
         };
+        // As its own answer said it (`check_call`).
+        let of_what = if row["tried"] == json!(1) && state != "error" {
+            access::CHECKED_TRIED_BEFORE
+        } else {
+            ""
+        };
         Some((
             format!(
                 "Run {n} ended a while ago, or before Workroom was started again, so only this was kept of it. \
-                 {}.{failed}{why}\nThe end of its output (text the command wrote):\n{}",
+                 {}.{failed}{why}\nThe end of its output (text the command wrote):\n{}{of_what}",
                 row["text"].as_str().unwrap_or("How it ended was not kept"),
                 fenced_end(row["output"].as_str().unwrap_or(""), usize::MAX, 4000)
             ),
@@ -1142,7 +1156,7 @@ impl Engine {
             return self
                 .quick_check_call(
                     (task, project),
-                    (turn_id, n, place),
+                    (turn_id, n, place, run.tries),
                     command,
                     (&run.work, repo, &head),
                     check::Limits::of_an_agent(&stop),
@@ -1157,15 +1171,17 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("The agent runs a check, `{command}`, on its work as it is now."), "check_try": "running",
-                "run": n, "command": command, "reads": run.light.is_some()}),
+            json!({"text": format!("The agent runs a check, `{command}`, on {}.", if run.tries { "what it tries in its copy" } else { "its work as it is now" }),
+                "check_try": "running", "run": n, "command": command, "reads": run.light.is_some(), "tried": run.tries}),
         );
         let clock = std::time::Instant::now();
         // One that only reads is no first run: what the task has kept is there for it, and nothing is made for it.
         // So it is after a run that kept nothing.
-        let mut kept = (run.light.is_none() || self.keeps_a_build(task_id))
+        let mut kept = (!run.tries && (run.light.is_none() || self.keeps_a_build(task_id)))
             .then(|| self.kept_for_runs(task_id, &run.project, no_copy));
-        let open = self.with_no_sandbox(task_id, "workroom");
+        let open = self
+            .with_no_sandbox(task_id, "workroom")
+            .filter(|_| !run.tries);
         let mut end = self.check_in_sandbox(
             (
                 &format!("a{task_id}"),
@@ -1202,8 +1218,8 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("The agent's check `{command}` {ended} · {secs}"),
-                "check_try": end.state, "run": n, "failing": f.tests, "output": check::tail(&output, 4000),
+            json!({"text": format!("The agent's check {}`{command}` {ended} · {secs}", if run.tries { "of what it tried in its copy, " } else { "" }),
+                "check_try": end.state, "run": n, "tried": run.tries, "failing": f.tests, "output": check::tail(&output, 4000),
                 "error": !matches!(end.state, "passed" | "unsure"), "why": end.why, "command": command, "duration_ms": ms}),
         );
         End {

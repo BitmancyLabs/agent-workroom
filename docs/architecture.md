@@ -1336,6 +1336,22 @@ it was before. What is promised of them:
   work copy and finds it as it was, and `crates/workroom/tests/flow_step_options.py` runs an agent that writes a file without asking, asks
   to write one and runs a command that writes, in such a step, and finds the task's branch and worktree
   unchanged; each fails when its half is taken out.
+- **A step can let its agent try things of which nothing is kept** (`access: try`). It is the second half of the point
+  above without the first: the same path with a copy that can be written, not a second one. What a turn may do is decided
+  once, as it begins, and is one of three (`engine/access.rs`); the rest of the engine asks it one of two questions. *Is
+  nothing kept?* is asked where work comes back: for both, no file is copied out and nothing is committed, however the
+  turn ends; the sandbox is made for the turn and removed with it; the project's instructions are those of the base commit;
+  no tool given to every agent is there; and `bring_in_newest`, which would move the task's branch, is not offered and is
+  refused. *Is it read-only?* is asked where a change is asked for, and of a turn that tries things the answer is no: its
+  sandbox, network list, rules, grants and mode are those of a turn that writes, never more. Its files are kept from the
+  project by the sandbox alone, so with the sandbox off no such turn starts. `project_file_save` is refused there, and
+  `run_check` keeps no build and leaves how the project's check stands alone. The record has `work.tried` with the commit
+  the branch stayed at. **An older Workroom keeps nothing of such a turn either**: the turn's row, its place in the line
+  and the step stored with the task say "reads" in the words it knows, with a mark of their own beside it (`tries`), and
+  the mark by itself says nothing. What a turn may do is said by the step the item is in as it begins, also where it
+  waited in line or was cut; what comes back of a turn that ran, by that turn's own row. A plan approved in a turn that
+  tries things is approved for that turn alone: the task stays in plan mode. The tests are
+  `crates/workroom/tests/flow_try_step.py`, `flow_try_step_cut.py`, `flow_try_step_tools.py` and `flow_step_decides.py`.
 - **What one agent wrote reaches the next only where the step says so, and as what it is.** A step's `show`
   adds to its agent's prompt the change on the task's branch (`worktree::diff` against the task's base commit,
   cut at 60 KB, with token shapes taken out), the note of the last finished turn (the agent's last message
@@ -1518,7 +1534,7 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   each turn takes from the settings, as they are then, what the ids are and which tools are for every agent, and leaves
   out one taken back from the agent since (`Engine::tools_of_task`). So a task or quick chat with no named agent and a
   task started by a schedule have a tool only when the person gave it to every agent. A turn that only reads the work
-  (`access: read`) is not given a tool for every agent; one its own named agent's file names it still has. A turn
+  (`access: read`), or tries things in a copy (`access: try`), is not given a tool for every agent; one its own named agent's file names it still has. A turn
   that runs keeps the set its sandbox was made with (`Live.given`): giving a tool mid-turn adds nothing to it, and
   one taken out of the settings refuses its requests. Claude Code is started with
   `--mcp-config` on a list Workroom wrote, shown read-only in the sandbox, and always with `--strict-mcp-config`:

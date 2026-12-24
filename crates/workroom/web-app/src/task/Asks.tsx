@@ -63,7 +63,8 @@ const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).jo
 // quick chat's scratch folder, or a team chat agent's (its chat is a quick chat), not a copy of a project. `network`
 // null: the settings no longer offer what it runs as, and its sandbox is not made again, so nothing is said about it.
 // `open`: it works with no sandbox, by the person's choice, and nothing holds it to its folder or to those places.
-export type Place = { chat: boolean; room?: boolean; open?: boolean; finished?: boolean; network: string[] | null; commands: string[] | null };
+// `tries`: the turn that asks tries things in a copy, and nothing of it is kept (`access: try` on its step).
+export type Place = { chat: boolean; room?: boolean; open?: boolean; finished?: boolean; tries?: boolean; network: string[] | null; commands: string[] | null };
 export const placeOf = (v: any, room = false): Place => ({ chat: !!v?.chat, room: room || !!v?.task?.room, open: !!v?.no_sandbox, finished: !!v?.task && finishWaits(v.task), network: Array.isArray(v?.network) ? v.network : null,
   commands: Array.isArray(v?.commands_network) ? v.commands_network : Array.isArray(v?.network) ? v.network : null });
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
@@ -76,13 +77,18 @@ function reachWords(place: Place) {
   if (net && !sameList(net, cmd)) return `, and can reach only ${placesWords(cmd)} (the agent itself reaches ${placesWords(net)})`;
   return `, and can reach only ${placesWords(cmd)}`;
 }
-const workIn = (place: Place) => (place.room ? "in its own folder of this team chat, not in a project's folder"
+const workIn = (place: Place) => (place.tries ? "on a copy of this item's work that is thrown away when the turn ends" : place.room ? "in its own folder of this team chat, not in a project's folder"
   : place.chat ? "in this chat's own scratch folder, not in a project" : "on this task's own copy of the project");
+// What the turn a request came from may do with the work: `access` on its step when it started.
+export const askedIn = (v: any, p: any): string | undefined => (v?.turns ?? []).find((t: any) => t.id === p.turn_id)?.access;
+// Said where "always" is offered for a request of a turn that only tries things: the answer outlasts that turn.
+export const ALWAYS_LATER = "An “always” outlasts this try: it holds later too, in turns that change the real work.";
 // When the person's own project changes. One who pressed Finish already (the agent combines the work with what came in
 // before it) may have a Finish still to press or not, by the project's settings and by how that goes: no promise here.
 const changesWhen = (place: Place) => (place.finished ? "You pressed Finish already: the task's page says what comes next."
   : "Your project changes when you finish the task.");
 const changesWhere = (place: Place) => (place.open ? "The sandbox is off: a file is changed as if you did it yourself, wherever it is."
+  : place.tries ? "Only a copy of this item's work changes, to try something: it is thrown away when the turn ends, and nothing of it is kept."
   : place.room ? "Only the agent's own folder of this team chat changes: your projects' files stay as they are."
   : place.chat ? "Only this chat's own scratch folder changes: a chat has no project of yours to change."
   : `Only this task's own copy of the project changes. ${changesWhen(place)}`);
@@ -91,7 +97,7 @@ const changesWhere = (place: Place) => (place.open ? "The sandbox is off: a file
 export function askWhere(p: any, place: Place): string {
   if (!COMMAND_TOOLS.includes(p.tool)) return CHANGE_TOOLS.includes(p.tool) ? changesWhere(place) : webAsk(p)?.note ?? "";
   if (place.open) return `The sandbox is off: it runs as you, ${workIn(place)}, and can reach whatever you can.`;
-  return `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.${place.chat || place.room ? "" : ` ${changesWhen(place)}`}`;
+  return `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.${place.chat || place.room || place.tries ? "" : ` ${changesWhen(place)}`}`;
 }
 // What a command is for, in the agent's own words where it gave some. The card says whose words they are, and they stay
 // one run of text after that: with their line breaks they could pass for the line under them, which is Workroom's own.
@@ -126,8 +132,6 @@ export function askExactly(p: any): string {
   const rest = besides(i, shown);
   return [...lines, ...(rest.length ? ["", ...rest] : [])].join("\n");
 }
-// The turn a request came from only reads the work (`access: read` on its step when it started).
-export const askedReading = (v: any, p: any) => !!(v?.turns ?? []).find((t: any) => t.id === p.turn_id)?.read_only;
 
 // A command that writes files asks every time; one the agent's file tool makes shows as a diff and follows the rule
 // for edits.
@@ -176,7 +180,7 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
         <span className="grow" />
         <button className="link perm-deny-note" type="button" disabled={busy} onClick={() => setOpen(open === "deny" ? "" : "deny")}>Say no, and why</button>
       </div>
-      <AlwaysRow p={p} hidden={open !== "always"} projectName={projectName} speaker={speaker} busy={busy} ans={ans} />
+      <AlwaysRow p={p} hidden={open !== "always"} tries={!!place.tries} projectName={projectName} speaker={speaker} busy={busy} ans={ans} />
       <div className="row deny-row" hidden={open !== "deny"}>
         <input ref={noteRef} type="text" className="perm-why" aria-label="What it should do instead" placeholder="What should it do instead? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
         <button className="danger perm-deny-send" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: note })}>Say no</button>
@@ -198,15 +202,17 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
 const projectWords = (projectName: string, days?: number) =>
   `${projectName === CHAT_WORDS ? "In every quick chat" : `In every task of ${projectName}`}${days ? `, for ${days === 1 ? "a day" : `${days} days`}` : ""}`;
 
-function AlwaysRow({ p, hidden, projectName, speaker, busy, ans }: { p: any; hidden: boolean; projectName: string; speaker?: string | null; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
+function AlwaysRow({ p, hidden, tries, projectName, speaker, busy, ans }: { p: any; hidden: boolean; tries: boolean; projectName: string; speaker?: string | null; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
   // One row for each command of the line that needs the person's yes; an empty one when no words can be offered.
   const [rows, setRows] = useState<string[]>(p.prefixes?.length ? p.prefixes : [p.prefix ?? ""]);
   const [left, setLeft] = useState(false);
   const words = rows.map((r) => r.trim());
   const send = (scope: string, given: string[]) => ans({ decision: "allow_always", scope, ...(given.length > 1 ? { prefixes: given } : given.length ? { prefix: given[0] } : {}) });
   const [, doing] = askTitle(p);
+  const later = tries ? <div className="dim small perm-later">{ALWAYS_LATER}</div> : null;
   if (!COMMAND_TOOLS.includes(p.tool)) {
     return <div className="always-row" hidden={hidden}>
+      {later}
       <div className="dim small">{`Let ${agentName("author", speaker)} ${doing} without asking:`}</div>
       <div className="row">
         <button className="perm-always" type="button" disabled={busy} onClick={() => send("task", [])}>In this task</button>
@@ -222,6 +228,7 @@ function AlwaysRow({ p, hidden, projectName, speaker, busy, ans }: { p: any; hid
     : !p.prefix ? "No words cover this line alone. You can still allow the commands that start with some words:"
     : /[;&|]/.test(p.input?.command ?? "") ? "A line of several commands goes ahead when each of them is allowed by its words or only reads." : "";
   return <div className="always-row" hidden={hidden}>
+    {later}
     {about ? <div className="dim small perm-about">{about}</div> : null}
     {rows.map((r, n) => {
       const box = <input type="text" className="perm-prefix mono" value={r} onChange={(e) => setRows(rows.map((was, i) => (i === n ? e.target.value : was)))} placeholder="e.g. cargo test" autoComplete="off" spellCheck={false}
@@ -244,7 +251,8 @@ function AlwaysRow({ p, hidden, projectName, speaker, busy, ans }: { p: any; hid
 // the plan, the text of the file the agent wrote it in, so the person reads what they approve. A request without one
 // (the agent could not write its plan, or an older program) says so instead of showing an empty request. In a turn that
 // only reads the work (`access: read` on its step: `reads`) nothing can be carried out: the card says the agent goes on
-// reading and reports, and approving switches nothing, as the server does.
+// reading and reports, and approving switches nothing, as the server does. In one that tries things (`place.tries`) the
+// plan is carried out in the copy, and approving it switches nothing either: the task's mode stays for the real work.
 export const PLAN_TOOL = "ExitPlanMode";
 export const planOf = (p: any): string => (typeof p?.input?.plan === "string" ? p.input.plan.trim() : "");
 const KEEP_PLANNING = "The person wants you to keep planning: change nothing yet.";
@@ -263,6 +271,8 @@ export function PlanCard({ p, place, reads = false }: { p: any; place: Place; re
         : <div className="ask-why plan-none">No plan text was sent with this request. Read what the agent said above before you let it start, or ask it for its plan.</div>}
       {reads
         ? <div className="note plan-reads">This step only reads the work, so the agent can read here and change no file: every change it tries is refused. Go on: it goes on in this turn, reading only, and reports what it found and what it would change. The task keeps its mode for the next step that changes the work. Keep planning: it hears what you write.</div>
+        : place.tries
+        ? <div className="note plan-tries">Start work: the agent tries the plan in this turn, and each change it makes follows your rules for edits. {changesWhere(place)} Your yes is for this turn alone: the task keeps its mode for the next step that changes the work. Keep planning: it changes nothing yet, and hears what you write.</div>
         : <div className="note">Start work: the task leaves plan mode and the agent goes on in this turn. Each change it makes then follows your rules for edits. {changesWhere(place)} Keep planning: it changes nothing yet, and hears what you write.</div>}
       <div className="row ask-buttons">
         <button className="primary perm-allow plan-start" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>{reads ? "Go on, reading only" : "Start work"}</button>
@@ -340,6 +350,7 @@ export function QuestionCard({ p }: { p: any }) {
 // `room`: the card is shown in a team chat, where the asking agent works in a scratch folder of its own.
 export function AskCard({ p, v, projectName, speaker, room = false }: { p: any; v: any; projectName: string; speaker?: string | null; room?: boolean }) {
   if (p.tool === "AskUserQuestion") return <QuestionCard p={p} />;
-  if (p.tool === PLAN_TOOL) return <PlanCard p={p} place={placeOf(v, room)} reads={askedReading(v, p)} />;
-  return <PermissionCard p={p} projectName={projectName} speaker={speaker} place={placeOf(v, room)} />;
+  const access = askedIn(v, p), place = { ...placeOf(v, room), tries: access === "try" };
+  if (p.tool === PLAN_TOOL) return <PlanCard p={p} place={place} reads={access === "read"} />;
+  return <PermissionCard p={p} projectName={projectName} speaker={speaker} place={place} />;
 }

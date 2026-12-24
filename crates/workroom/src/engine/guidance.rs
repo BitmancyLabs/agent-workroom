@@ -231,7 +231,7 @@ impl Engine {
     /// Tell the person, when a task's first turn starts, of each language version its project asks for that agents
     /// lack, with the folder of this machine that has one. Once a project for each language.
     pub(in crate::engine) fn runtime_notice(&self, ctx: &TurnCtx) {
-        if ctx.turn_no != 1 || ctx.read_only {
+        if ctx.turn_no != 1 || ctx.access.read_only() {
             return;
         }
         let gaps = self.runtime_gaps(ctx);
@@ -258,7 +258,7 @@ impl Engine {
     /// Tell the person, when a task's first turn starts, that nobody has said how much agents decide on their own:
     /// the organization's notes the task took have no such paragraph. Once an organization; not in a quick chat.
     pub(in crate::engine) fn initiative_notice(&self, ctx: &TurnCtx) {
-        if ctx.turn_no != 1 || ctx.read_only || self.is_chat(ctx.task_id) {
+        if ctx.turn_no != 1 || ctx.access.read_only() || self.is_chat(ctx.task_id) {
             return;
         }
         let Ok(task) = self.task(ctx.task_id) else {
@@ -294,9 +294,11 @@ impl Engine {
     }
 
     /// Tell the person, when a task's first turn starts, that nothing will check its work: its git project has no
-    /// check. Once a project; not in a quick chat or a plain folder.
+    /// check. Once a project; not in a quick chat or a plain folder. Nor of a turn that tries things in a copy, though
+    /// the two notices above are for it as well: what they tell of (the languages its sandbox lacks, how much it
+    /// decides alone) holds while it works, but this one is about the work that is kept, and it keeps none.
     pub(in crate::engine) fn no_check_notice(&self, ctx: &TurnCtx) {
-        if ctx.turn_no != 1 || ctx.read_only || self.is_chat(ctx.task_id) {
+        if ctx.turn_no != 1 || ctx.access.keeps_nothing() || self.is_chat(ctx.task_id) {
             return;
         }
         let Ok(task) = self.task(ctx.task_id) else {

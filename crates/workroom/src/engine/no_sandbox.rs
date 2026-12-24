@@ -99,6 +99,16 @@ pub(super) fn reads_only(open: bool) -> &'static str {
     }
 }
 
+/// What follows the note of where it runs, for the agent of a turn that does not change the work. One that tries things
+/// always has a sandbox.
+pub(super) fn may_do(access: Access, open: bool) -> String {
+    match access {
+        Access::Writes => String::new(),
+        Access::Reads => reads_only(open).to_string(),
+        Access::Tries => format!("\n\n{}", access::TOLD_TRIES),
+    }
+}
+
 /// The address the agent's program finds the account's model server at: the bridge's for one that is reached through it,
 /// and the server's own where there is no sandbox.
 pub(super) fn server_at(server: &agent::server::ModelServer, open: bool) -> String {

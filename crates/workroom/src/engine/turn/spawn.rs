@@ -207,9 +207,7 @@ impl Engine {
             ),
             self.chat_note(ctx.task_id)
         );
-        if ctx.read_only {
-            system.push_str(reads_only(ctx.open.is_some()));
-        }
+        system.push_str(&may_do(ctx.access, ctx.open.is_some()));
         system.push_str(&self.guidance_note(ctx));
         if let Some(text) = self.org_note(ctx) {
             system.push_str(&text);
@@ -322,12 +320,12 @@ impl Engine {
     /// said with its file's name, together no longer than [`MAX_PROJECT_NOTES`]; empty when it has none. Claude Code
     /// is given them in its system prompt, an ACP agent ahead of its conversation's first prompt.
     ///
-    /// Each file is read as the task's worktree has it, a plain file and not a link. A turn that only reads the work
-    /// gets them as they were at the task's base commit, before the task's own changes: an agent that changed the
-    /// work could otherwise write the instructions of the agent that reads it. So does an agent of a team chat, whose
+    /// Each file is read as the task's worktree has it, a plain file and not a link. A turn that only reads the work, or
+    /// tries things in a copy of it, gets them as they were at the task's base commit, before the task's own changes: an
+    /// agent that changed the work could otherwise write the instructions of the agent that judges it. So does an agent of a team chat, whose
     /// folder holds what its teammates wrote.
     pub(in crate::engine) fn project_notes(&self, ctx: &TurnCtx) -> String {
-        let base = if ctx.read_only || self.in_a_team(ctx.task_id) {
+        let base = if ctx.access.keeps_nothing() || self.in_a_team(ctx.task_id) {
             let Some(base) = self
                 .task(ctx.task_id)
                 .ok()
@@ -915,12 +913,13 @@ impl Engine {
                 let minutes = quiet / 60;
                 let said = format!(
                     "the agent sent nothing for {} and waited for no answer of yours, so Workroom ended the turn \
-                     (agent.quiet_minutes). Its work so far is kept. Send a message to go on.",
+                     (agent.quiet_minutes). {} Send a message to go on.",
                     if quiet.is_multiple_of(60) {
                         format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
                     } else {
                         format!("{quiet} seconds")
-                    }
+                    },
+                    ctx.access.so_far()
                 );
                 end.error = Some(match end.error.take() {
                     Some(other) => format!("{said} ({other})"),
@@ -948,8 +947,9 @@ impl Engine {
         }
         if let Some(why) = program.scratch.as_ref().and_then(|w| w.ended()) {
             let said = format!(
-                "Workroom stopped the agent: {why}. Its work so far is kept. Free some space on the disk, then send a \
-                 message to go on."
+                "Workroom stopped the agent: {why}. {} Free some space on the disk, then send a \
+                 message to go on.",
+                ctx.access.so_far()
             );
             end.error = Some(match end.error.take() {
                 Some(other) => format!("{said} ({other})"),

@@ -19,15 +19,15 @@ use super::*;
 
 /// What the agent is told when the turn a restart of Workroom cut starts again.
 #[cfg(test)]
-pub fn restart_prompt(request: &str, read_only: bool, committed: bool) -> String {
-    prompt_again(request, read_only, committed, &[], &[])
+pub(super) fn restart_prompt(request: &str, access: Access, committed: bool) -> String {
+    prompt_again(request, access, committed, &[], &[])
 }
 
 /// What the agent is told when the turn a restart of Workroom cut starts again. `asked`: the questions it had asked
 /// the person that nobody had answered. `runs`: the checks it had asked for that ended with the restart.
 fn prompt_again(
     request: &str,
-    read_only: bool,
+    access: Access,
     committed: bool,
     asked: &[String],
     runs: &[cut_runs::CutRun],
@@ -35,12 +35,18 @@ fn prompt_again(
     if super::rest::is_agent_command(request) {
         return request.trim().to_string();
     }
-    let kept = if read_only {
-        ""
-    } else if committed {
-        " What you had written so far was kept and committed."
+    let kept = match access {
+        Access::Reads => "",
+        Access::Tries => {
+            " What you had tried in your working folder is gone with that copy: the folder is made anew from the item's work."
+        }
+        Access::Writes if committed => " What you had written so far was kept and committed.",
+        Access::Writes => " What you had written so far was kept.",
+    };
+    let go_on = if access.tries() {
+        "Go on from what you had found, and try again only what you still need."
     } else {
-        " What you had written so far was kept."
+        "Go on from where you were: look at what is already done before you do a step again."
     };
     let asked = if asked.is_empty() {
         String::new()
@@ -51,7 +57,22 @@ fn prompt_again(
         )
     };
     let runs = cut_runs::told(runs);
-    format!("Workroom was restarted while you worked on your last turn, so that turn was cut off.{kept}{asked}{runs} Go on from where you were: look at what is already done before you do a step again. The request was:\n\n{request}")
+    format!("Workroom was restarted while you worked on your last turn, so that turn was cut off.{kept}{asked}{runs} {go_on} The request was:\n\n{request}")
+}
+
+/// What the person is told of a cut turn that tried things in a copy: each says that what it tried is gone.
+fn said_of_tried(again: bool, asked: bool, stopped: bool, given_up: bool) -> &'static str {
+    if again && asked {
+        "Workroom was restarted while this turn waited for your answer, and the question went with it. What the agent had tried in its copy is gone, as at any end of such a turn. The agent goes on with the turn by itself, and asks again if it still needs the answer."
+    } else if again {
+        "Workroom was restarted while this turn ran. What the agent had tried in its copy is gone, as at any end of such a turn; it goes on with the turn by itself, in a new copy."
+    } else if stopped {
+        "Workroom was restarted while this turn ran, and a person stopped it before the agent went on. What the agent had tried in its copy is gone; the item's work is as it was. Send a follow-up to go on."
+    } else if given_up {
+        "This needs you: Workroom stopped at least three times while this work ran, and nobody had asked it to. The work may be the cause, so Workroom does not start it again by itself. The turn tried things in a copy, and nothing of that is kept. Send a follow-up to go on."
+    } else {
+        "Workroom was stopped while this turn ran. The agent's processes are gone, and so is what it had tried in its copy. Send a follow-up to resume the conversation."
+    }
 }
 
 /// The questions of a request to the person, from its row.
@@ -78,7 +99,7 @@ pub(super) struct CutTurn {
     turn: i64,
     sid: i64,
     unit: String,
-    read_only: bool,
+    access: Access,
     /// Not one of a review that an earlier version ran in a sandbox of its own: that wrote nothing to bring back,
     /// and its session is closed.
     author: bool,
@@ -121,7 +142,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running' ORDER BY t.id",
+                    "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, t.tries, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running' ORDER BY t.id",
                     [],
                 )
             })
@@ -147,7 +168,7 @@ impl Engine {
                 turn: r["turn"].as_i64().unwrap_or(0),
                 sid: r["session_id"].as_i64().unwrap_or(0),
                 unit: r["unit"].as_str().unwrap_or("").to_string(),
-                read_only: r["read_only"].as_i64().unwrap_or(0) != 0,
+                access: Access::of_row(&r),
                 author: r["role"] == "author",
             };
             match cut.iter_mut().find(|(t, _)| *t == task_id) {
@@ -357,14 +378,14 @@ impl Engine {
     }
 
     /// One turn that was running when the last Workroom ended: end what is left of it, bring back what the agent had
-    /// written (not for a turn that only read the work), and mark it. The session stays; the next prompt resumes the
+    /// written (not for a turn that only read the work or tried things), and mark it. The session stays; the next prompt resumes the
     /// agent's conversation.
     fn bring_back_turn(&self, task_id: i64, cut: &CutTurn) {
         let CutTurn {
             turn,
             sid,
             ref unit,
-            read_only,
+            access,
             author,
             ref asked,
         } = *cut;
@@ -381,13 +402,17 @@ impl Engine {
             forget_unit(unit);
         }
         test_slow(task_id);
-        // A turn that only read the work (`access: read`) promised that nothing of it reaches the worktree or
-        // the branch: its work copy is emptied, and nothing is copied out or committed, as at its end.
+        // A turn that only read the work (`access: read`), or tried things in its copy (`access: try`), promised that
+        // nothing of it reaches the worktree or the branch: its work copy is emptied, and nothing is copied out or
+        // committed, as at its end.
         let mut commit = String::new();
-        if author && read_only {
+        if author && access.keeps_nothing() {
             let dir = self.home.join("sessions").join(format!("s{sid}"));
             if let Ok(top) = fence::sys::open_dir_readable(&dir) {
                 let _ = fence::remove::empty_dir(&top);
+            }
+            if access.tries() {
+                self.keep_tried_in(task_id, sid);
             }
         } else if author {
             commit = self.recover_work(sid, task_id).unwrap_or_default();
@@ -399,7 +424,7 @@ impl Engine {
                 params![commit, now(), turn],
             )
         });
-        if author && !read_only {
+        if author && !access.keeps_nothing() {
             self.keep_writer(task_id, turn, !commit.is_empty());
         }
         let stopped = {
@@ -449,21 +474,23 @@ impl Engine {
         });
         let text = if asks_again {
             "Workroom was restarted while this turn ran. Its team chat asks the agent again by itself."
+        } else if author && access.tries() {
+            said_of_tried(again, !asked.is_empty(), stopped, given_up)
         } else if author && again && !asked.is_empty() {
             "Workroom was restarted while this turn waited for your answer, and the question went with it. What the agent had written was kept. The agent goes on with the turn by itself, and asks again if it still needs the answer."
         } else if author && again {
-            if read_only {
+            if access.read_only() {
                 "Workroom was restarted while this turn ran. The turn only read the work, so nothing of it was brought back; the agent goes on with it by itself."
             } else {
                 "Workroom was restarted while this turn ran. What the agent had written was brought back, and the agent goes on with the turn by itself."
             }
         } else if author && stopped {
             "Workroom was restarted while this turn ran, and a person stopped it before the agent went on. Send a follow-up to go on."
-        } else if author && given_up && read_only {
+        } else if author && given_up && access.read_only() {
             "This needs you: Workroom stopped at least three times while this work ran, and nobody had asked it to. The work may be the cause, so Workroom does not start it again by itself. The turn only read the work, so nothing of it was brought back. Send a follow-up to go on."
         } else if author && given_up {
             "This needs you: Workroom stopped at least three times while this work ran, and nobody had asked it to. The work may be the cause, so Workroom does not start it again by itself. What the agent had written was brought back. Send a follow-up to go on."
-        } else if author && read_only {
+        } else if author && access.read_only() {
             "Workroom was stopped while this turn ran. The agent's processes are gone; the turn only read the work, so nothing of it was brought back or committed. Send a follow-up to resume the conversation."
         } else if author {
             "Workroom was stopped while this turn ran. The agent's processes are gone; what it had written was brought back. Send a follow-up to resume the conversation."
@@ -480,7 +507,7 @@ impl Engine {
             "workroom",
             "workroom.recover",
             json!({"session": sid, "turn": turn, "unit": unit, "unit_was_running": unit_stopped, "recovered_commit": commit,
-                "read_only": read_only, "starts_again": again, "on_purpose": on_purpose, "cuts": cuts.all,
+                "read_only": access.read_only(), "tries": access.tries(), "starts_again": again, "on_purpose": on_purpose, "cuts": cuts.all,
                 "cuts_unasked": cuts.unasked, "usage": usage.json()}),
         );
         self.set_task(task_id, TaskState::Idle, &outcome);
@@ -488,7 +515,7 @@ impl Engine {
         // one whose turn ended. One that goes on by itself, or that the person stopped, needs nobody told. A team
         // chat's agent tells nothing of its own (its room does).
         if author && !again && !stopped {
-            self.notice_interrupted(task_id, turn, given_up, read_only);
+            self.notice_interrupted(task_id, turn, given_up, access);
         }
     }
 
@@ -530,7 +557,7 @@ impl Engine {
         // Read before the database is taken for the row: the checks of the agent's that ended with the stop.
         let prompt = prompt_again(
             &request,
-            cut.read_only,
+            cut.access,
             committed,
             &cut.asked,
             &self.runs_cut(task_id),
@@ -624,5 +651,29 @@ impl Engine {
             });
         }
         commit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whatever_follows_a_cut_turn_that_tried_things_the_person_hears_that_it_is_gone() {
+        for n in 0..16 {
+            let is = |bit: i32| n & bit != 0;
+            let (again, asked, stopped, given_up) = (is(1), is(2), is(4), is(8));
+            // One that starts again was neither stopped nor given up.
+            if again && (stopped || given_up) {
+                continue;
+            }
+            let said = said_of_tried(again, asked, stopped, given_up);
+            assert!(
+                (said.contains("copy") && said.contains("gone"))
+                    || said.contains("nothing of that is kept"),
+                "{said}"
+            );
+            assert_eq!(said.contains("a person stopped it"), stopped, "{said}");
+        }
     }
 }

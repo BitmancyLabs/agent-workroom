@@ -401,6 +401,13 @@ impl Engine {
                 })
             }
             "project_file_save" => {
+                if self.access_of(turn_id).tries() {
+                    return Err(no(
+                        409,
+                        "this turn tries things in a copy, and nothing of it is kept: no file is saved to the project from \
+                         it. Say in your last message what the next step needs to know",
+                    ));
+                }
                 if !SAVES.one_more(turn_id) {
                     return Err(no(
                         429,

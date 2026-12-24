@@ -574,6 +574,14 @@ impl Engine {
         // A test holds the view here, between this read and what is said of it, until a workflow's move has ended.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_VIEW_HOLD"));
         let mut task = task.ok_or_else(|| not_found("task", task_id))?;
+        // What each turn might do with the work, in the word a workflow's file has for it.
+        let turns = turns
+            .into_iter()
+            .map(|mut t| {
+                t["access"] = json!(Access::of_row(&t).word());
+                t
+            })
+            .collect::<Vec<_>>();
         // A turn that was cut or kept starts by itself; the page says that and what it waits for, not "failed".
         let all = waits::HoldsAll::default();
         say_resumes(&mut task, to_start.first());

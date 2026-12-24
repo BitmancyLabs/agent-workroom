@@ -71,6 +71,15 @@ export const saidLine = (s: Said) => [s.line ? `line ${s.line}` : "", s.step ? `
 export const CATEGORY_WORDS: Record<string, string> = {
   backlog: "Not started", active: "Being worked on", waiting: "Waiting", done: "Done (final)", stopped: "Stopped (final)",
 };
+// What a step lets its agent do with the work (`access`), as the person picks it: in words that fit any kind of work. A
+// step that does not say changes it.
+export type Access = "write" | "read" | "try";
+export const ACCESS_WORDS: Record<Access, { pick: string; about: string; turn: string }> = {
+  write: { pick: "Changes the work", about: "What it does goes into the item, and stays there.", turn: "In this turn the agent changes the work." },
+  read: { pick: "Only reads it", about: "It says what it found, and changes nothing. For a review, say.", turn: "In this turn the agent only reads the work." },
+  try: { pick: "Tries things in a copy, keeps nothing", about: "It may change anything there to try it out, and says what it found. The copy is thrown away when it is done.", turn: "In this turn the agent tries things in a copy, and nothing of it is kept." },
+};
+export const accessOf = (word: string | undefined | null): Access => (word === "read" || word === "try" ? word : "write");
 // Who has the next move on an item in a step, as the program works it out from what the step does (docs/workflows.md,
 // Who has the next move). The agent's own name is put in where the step has one.
 export function nextMoveWords(next: string | undefined | null, agentName?: string): string {

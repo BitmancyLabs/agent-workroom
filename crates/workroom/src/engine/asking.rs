@@ -156,7 +156,7 @@ impl Engine {
             return Err(no(403, why));
         }
         let task = self.task(task_id)?;
-        let read_only = self.turn(turn_id).is_ok_and(|t| t.read_only != 0);
+        let read_only = self.access_of(turn_id).read_only();
         let rules = self
             .agent_in_turn(task_id, &live)
             .map(|a| a.rules)

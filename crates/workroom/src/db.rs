@@ -719,9 +719,14 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("tasks", "step_ts", "INTEGER NOT NULL DEFAULT 0"),
         // when an "always allow" for a project lapses (`rules.project_allow_days`, `engine/lapses.rs`); 0 for never
         ("project_rules", "until_ts", "INTEGER NOT NULL DEFAULT 0"),
-        // 1 for a turn that only read the work (`access: read` on its step): nothing of it is brought back or
-        // committed, also when Workroom stopped while it ran
+        // `read_only` 1: nothing of the turn is brought back or committed, also when Workroom stopped while it ran. Its
+        // step let the agent only read the work (`access: read`), or, where `tries` is 1 as well, try things in a copy
+        // that is thrown away (`access: try`). `tries` without `read_only` says nothing: an older Workroom, which knows
+        // only `read_only`, may have left it in a row it wrote again. Read together in `engine/access.rs` alone; the
+        // same two are in the line of turns that wait
         ("turns", "read_only", "INTEGER NOT NULL DEFAULT 0"),
+        ("turns", "tries", "INTEGER NOT NULL DEFAULT 0"),
+        ("turn_line", "tries", "INTEGER NOT NULL DEFAULT 0"),
         // the chain of messages between agents the cut turn was on and how far along (0 when none), and how often
         // its start again was refused
         ("resume_after_limit", "chain", "INTEGER NOT NULL DEFAULT 0"),

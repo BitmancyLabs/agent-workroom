@@ -802,6 +802,22 @@ pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
     Ok(Parsed { workflow, warnings })
 }
 
+/// What a reader that knows the words `known` for a key says of another one: what an older Workroom's does of a word
+/// that came after it.
+#[cfg(test)]
+pub(super) fn word_refused(key: &str, word: &str, known: &[&str]) -> Option<String> {
+    let mut r = Reader {
+        wrong: Vec::new(),
+        step: String::new(),
+    };
+    let doc = load(&format!("{key}: {word}\n")).ok()?;
+    let said = r
+        .map(&doc, "a step")
+        .map(|entries| r.one_of(&entries[0].value, key, known));
+    assert_eq!(said, Some(r.wrong.is_empty().then(|| word.to_string())));
+    r.wrong.pop().map(|s| s.text)
+}
+
 /// Something wrong that is of no step.
 fn of_file(line: usize, text: impl Into<String>) -> Said {
     Said {
