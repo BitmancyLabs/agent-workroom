@@ -64,6 +64,10 @@ if args[:3] == ["api", "-X", "POST"] and re.match(r"repos/acme/widget/actions/ru
     sys.exit(0)
 if path == "repos/acme/widget/actions/jobs/21/logs":
     print("2026-12-21T00:20:22.0000000Z FAILED tests/test_lint.py::test_style - line too long")
+    print("2026-12-21T00:20:22.1000000Z ##[error]Process completed with exit code 1.")
+    for i in range(30):
+        print(f"2026-12-21T00:20:23.{i:07d}Z [command]/usr/bin/git config --local --unset-all part.{i}")
+    print("2026-12-21T00:20:24.0000000Z Cleaning up orphan processes")
     sys.exit(0)
 if path == "repos/acme/widget/actions/jobs/12/logs":
     print("2026-12-21T00:20:21.0252745Z ok     the menu opens")
@@ -172,7 +176,12 @@ def check_ci(base, others):
           "a failed job ends the check at once, with its log, and the commit's runs that still go are stopped",
           json.dumps(end)[:700])
     # The failure goes back to the agent, whose turn changes nothing here, so nothing is checked again.
-    h.wait(t4, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
+    v = h.wait(t4, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
+    told = fixes(v)[0]["text"]
+    check(all("The last lines up to the end of the step that failed:" in s and "##[error]Process completed with exit code 1." in s
+              and "unset-all" not in s and "orphan processes" not in s for s in (end["output"], told)),
+          "what is kept of a failed job, and what its agent is sent, ends where the failed step ended, not with the "
+          "clean-up after it", json.dumps([end["output"], told])[:1500])
 
     # A commit that changes .github/ (what the CI runs, and gives a run) is never pushed.
     before = len(calls.read_text().splitlines())
