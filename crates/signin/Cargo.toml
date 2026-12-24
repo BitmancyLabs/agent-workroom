@@ -1,6 +1,6 @@
 [package]
 name = "signin"
-description = "Signing in to the page: the password, the kept sign-ins, the limit on wrong guesses, the setup code."
+description = "Signing in to the page: the password and whose it is, the kept sign-ins, the limit on wrong guesses, the setup code."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

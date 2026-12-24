@@ -157,6 +157,21 @@ try {
     "while Workroom restarts the page says it is offline, asks for no password, and goes on by itself");
   await follows("and follows what happens after the restart");
 
+  // Nor is a moment in which Workroom cannot read who the person is: the sign-in holds, and a call says to try again.
+  // Longer than the stream goes without asking for its sign-in.
+  const people = (from, to) => execFileSync("python3", ["-c",
+    "import sqlite3, sys; c = sqlite3.connect(sys.argv[1], timeout=20); c.execute(f'ALTER TABLE {sys.argv[2]} RENAME TO {sys.argv[3]}'); c.commit()",
+    `${base}/data/workroom.db`, from, to]);
+  const asked = () => b.evaluate("fetch('/api/signin').then(async (r) => `${r.status} ${await r.text()}`)");
+  people("people", "aside");
+  try {
+    const said = await asked();
+    ok(/^503 .*try again/.test(said), "while it cannot be told who the person is, a call is told to try again", said);
+    await sleep(3000);
+  } finally { people("aside", "people"); }
+  ok(/^200 .*"signed_in":true/.test(await asked()) && await b.evaluate("window.__covers") === 0, "the page asks for no password, and the sign-in still holds");
+  await follows("and the page follows what happens as before");
+
   // Hours later, by the page's clock, with nobody at it: it reads what agents do, and scrolls by itself. None of that
   // is use. A press of a key is, and is told once for the hour, not once for each key.
   await b.evaluate(`(() => {

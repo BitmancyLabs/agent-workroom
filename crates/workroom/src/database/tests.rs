@@ -1198,6 +1198,76 @@ fn people_stay_who_they_are_when_another_part_of_the_database_is_damaged() {
     }
 }
 
+/// There are never two of one person: the page's account is not in the database and outlives it. Whoever it names runs the
+/// computer again from the next start, whether an older copy was put back or the database was made anew.
+#[test]
+fn the_accounts_person_comes_back_when_the_database_no_longer_knows_them() {
+    for way in ["damaged", "made anew"] {
+        let t = TestDir::new("wr-database", &format!("account-{}", way.replace(' ', "-")));
+        let home = data(&t);
+        let settings = t.join("page").join("config.toml");
+        let made_up = crate::password::random_hex::<16>().unwrap(); // leak-gate: allow password module call, no secret
+        crate::password::choose(Some(&settings), &made_up).unwrap(); // leak-gate: allow password module call, no secret
+                                                                     // As a start does it (`api/mod.rs`).
+        let start = || {
+            drop(open(&home).unwrap());
+            let named = signin::account::named(Some(&settings)).unwrap();
+            let file = crate::paths::db_file(&home);
+            let own = crate::people::at_start(&file, named.as_deref()).unwrap();
+            let sign_ins = signin::SignIns::new(Some(settings.clone()));
+            sign_ins.belongs_to(&own);
+            (own, sign_ins.account().unwrap().unwrap().person)
+        };
+        let (id, account) = start();
+        assert_eq!(id, account);
+
+        if way == "damaged" {
+            let conn = raw(&home);
+            conn.execute_batch("ALTER TABLE people RENAME TO kept_aside")
+                .unwrap();
+            let version = db::version(&conn).unwrap();
+            let copy = copies::make(&conn, &home, version, 1_800_000_000).unwrap();
+            conn.execute_batch("ALTER TABLE kept_aside RENAME TO people")
+                .unwrap();
+            let page: i64 = conn
+                .query_row(
+                    "SELECT rootpage FROM sqlite_master WHERE name = 'people'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            drop(conn);
+            let mut whole = bytes(&home);
+            let at = (page as usize - 1) * 4096;
+            whole[at..at + 4096].fill(0xff);
+            std::fs::write(crate::paths::db_file(&home), &whole).unwrap();
+            put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+        } else {
+            for end in ["", "-wal", "-shm"] {
+                let mut file = crate::paths::db_file(&home).into_os_string();
+                file.push(end);
+                let _ = std::fs::remove_file(file);
+            }
+        }
+        drop(open(&home).unwrap());
+        let just_made = crate::people::own(&raw(&home)).unwrap();
+        assert_ne!(just_made, id, "{way}: another is made meanwhile");
+        for _ in 0..2 {
+            assert_eq!(start(), (id.clone(), id.clone()), "{way}");
+            let mut people = all(&home, "SELECT id, name, computer FROM people");
+            people.sort_by_key(|p| p["computer"].as_i64());
+            assert_eq!(
+                people,
+                [
+                    json!({"id": just_made, "name": "", "computer": 0}),
+                    json!({"id": id, "name": "", "computer": 1})
+                ],
+                "{way}"
+            );
+        }
+    }
+}
+
 #[test]
 fn work_from_before_people_were_kept_names_nobody_and_the_record_still_holds() {
     let t = TestDir::new("wr-database", "before-people");

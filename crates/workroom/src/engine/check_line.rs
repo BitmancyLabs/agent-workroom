@@ -58,6 +58,16 @@ const LITTLE: u64 = turn_line::GB;
 
 /// The most runs of one task that may wait behind the one that goes.
 pub(super) const MOST_WAITING: usize = 4;
+
+/// The heavy line's three states ([`Lines::shut`]): open; a restart waits, and only a command it does not hold back
+/// starts; the restart is being made, and none starts.
+const OPEN: u8 = 0;
+const WAITS: u8 = 1;
+const GOES: u8 = 2;
+
+/// Why a heavy command does not start while a restart waits.
+pub(super) const SHUT_WORDS: &str =
+    "Workroom is about to restart, and starts no command that takes long until it has";
 /// How many ended runs of a task keep their result for `wait_for`.
 const KEPT: usize = 8;
 /// How often a waiting call looks whether its program still waits.
@@ -133,6 +143,9 @@ pub(super) struct Lines {
     heavy: Mutex<Vec<Heavy>>,
     freed: Condvar,
     needs: Needs,
+    /// No heavy command starts: Workroom waits to restart (`restart.rs`). One that asks for its place waits for it in
+    /// its order, as it waits for room, and goes when the restart is called off.
+    shut: std::sync::atomic::AtomicU8,
 }
 
 /// A heavy command that goes or waits, in the order they were asked for.
@@ -153,6 +166,8 @@ struct Heavy {
     small: Option<u64>,
     /// The most memory it held, once that was looked at.
     most: Option<u64>,
+    /// It starts also while a restart waits, and the restart waits for it ([`Lines::place_through`]).
+    through: bool,
 }
 
 /// What the machine has for heavy commands: the person's limits, 0 for none, and the memory that is free now, where
@@ -199,12 +214,23 @@ pub(super) enum Short {
     Settling,
 }
 
+/// A heavy command that a restart waits for ([`Lines::tasks`]): whose it is, whether it has its place and runs, and
+/// whether it begins again by itself after a restart that cut it (a workflow's command does not).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Waited {
+    pub what: &'static str,
+    pub runs: bool,
+    pub again: bool,
+}
+
 /// A heavy command that waits, as it is shown: `ahead` wait before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Waits {
     pub task: i64,
     pub what: &'static str,
     pub asked: i64,
+    /// A restart that waits does not hold it back.
+    pub through: bool,
     pub ahead: usize,
     pub short: Option<Short>,
     /// How much memory must be free for it, and whether it is known to be small.
@@ -271,13 +297,14 @@ fn passes(small: Option<u64>, before: Option<u64>) -> bool {
 }
 
 /// Whether the command at `at` may go now: the first that waits when there is room for it; and while there is none for
-/// those before it, the first there is room for that [`passes`] them.
-fn may_go(has: &Has, heavy: &[Heavy], at: usize) -> bool {
+/// those before it, the first there is room for that [`passes`] them. `shut`: a restart waits, and those it holds back
+/// are passed by one it does not.
+fn may_go(has: &Has, heavy: &[Heavy], at: usize, shut: bool) -> bool {
     let (goes, small) = (going(heavy), heavy[at].small);
     short(has, &goes, small).is_none()
         && heavy[..at]
             .iter()
-            .filter(|h| h.went.is_none())
+            .filter(|h| h.went.is_none() && (!shut || h.through))
             .all(|h| passes(small, h.small) && short(has, &goes, h.small).is_some())
 }
 
@@ -553,7 +580,20 @@ impl Lines {
         gone: &dyn Fn() -> bool,
         waits: &dyn Fn(),
     ) -> Option<Place<'_>> {
-        self.place_in(task, what, (None, None), has, gone, waits)
+        self.place_in(task, what, (None, None, false), has, gone, waits)
+    }
+
+    /// The same for a command that nothing asks for again after a restart (a workflow's): it starts also while a
+    /// restart waits, in its order among such commands, and the restart waits for it from when it is asked for.
+    pub(super) fn place_through(
+        &self,
+        task: i64,
+        what: &'static str,
+        has: &dyn Fn() -> Has,
+        gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
+    ) -> Option<Place<'_>> {
+        self.place_in(task, what, (None, None, true), has, gone, waits)
     }
 
     /// The same for a command that lets every other go first: it stands behind all that wait, whenever they came. After
@@ -565,7 +605,7 @@ impl Lines {
         has: &dyn Fn() -> Has,
         gone: &dyn Fn() -> bool,
     ) -> Option<Place<'_>> {
-        self.place_in(0, what, (Some(lets), None), has, gone, &|| {})
+        self.place_in(0, what, (Some(lets), None, false), has, gone, &|| {})
     }
 
     /// The same as [`Lines::place`] for `command` of `project`, which waits for little when its last runs were small.
@@ -580,7 +620,7 @@ impl Lines {
         waits: &dyn Fn(),
     ) -> Option<Place<'_>> {
         let small = self.needs.small((project, what), command);
-        self.place_in(task, what, (None, small), has, gone, waits)
+        self.place_in(task, what, (None, small, false), has, gone, waits)
     }
 
     /// The same for a program of Workroom's own that was measured to need no more than `most` bytes: it is taken for
@@ -595,7 +635,7 @@ impl Lines {
         waits: &dyn Fn(),
     ) -> Option<Place<'_>> {
         let small = self.needs.within((project, what), command, most);
-        let mut place = self.place_in(task, what, (None, small), has, gone, waits)?;
+        let mut place = self.place_in(task, what, (None, small, false), has, gone, waits)?;
         place.own = Some(Own {
             whose: (project, what),
             command: command.to_string(),
@@ -608,7 +648,7 @@ impl Lines {
         &self,
         task: i64,
         what: &'static str,
-        (lets, small): (Option<Duration>, Option<u64>),
+        (lets, small, through): (Option<Duration>, Option<u64>, bool),
         has: &dyn Fn() -> Has,
         gone: &dyn Fn() -> bool,
         waits: &dyn Fn(),
@@ -634,6 +674,7 @@ impl Lines {
                     by: std::thread::current().id(),
                     small,
                     most: None,
+                    through,
                 },
             );
             Place {
@@ -653,11 +694,17 @@ impl Lines {
                     h.last = false;
                 }
             }
-            // What is free is read while no other can start, and only for one that may be next.
-            let first = heavy.iter().position(|h| h.went.is_none());
+            // What is free is read while no other can start, and only for one that may be next. While a restart waits,
+            // only those go that it does not hold back, and they pass the others.
+            let level = self.shut.load(Ordering::SeqCst);
+            let shut = level != OPEN;
+            let may = |h: &Heavy| h.went.is_none() && (!shut || h.through && level == WAITS);
+            let first = heavy.iter().position(may);
             let me = heavy.iter().position(|h| h.id == place.id);
-            if let Some(at) = me.filter(|at| small.is_some() || first == Some(*at)) {
-                if may_go(&has(), &heavy, at) {
+            if let Some(at) =
+                me.filter(|at| may(&heavy[*at]) && (small.is_some() || first == Some(*at)))
+            {
+                if may_go(&has(), &heavy, at, shut) {
                     heavy[at].went = Some(Instant::now());
                     drop(heavy);
                     self.freed.notify_all();
@@ -672,6 +719,68 @@ impl Lines {
             }
             drop(self.freed.wait_timeout(heavy, LOOK));
         }
+    }
+
+    /// No heavy command starts from now on (`shut`) but one that a restart does not hold back
+    /// ([`Lines::place_through`]), or they start again: those that wait look at once.
+    pub(super) fn shut(&self, shut: bool) {
+        if shut {
+            // An ask that comes while the restart is being made lets nothing through again.
+            let _ = self
+                .shut
+                .compare_exchange(OPEN, WAITS, Ordering::SeqCst, Ordering::SeqCst);
+        } else {
+            self.shut.store(OPEN, Ordering::SeqCst);
+        }
+        self.freed.notify_all();
+    }
+
+    /// The restart that waited is being made: from now on none starts at all, until [`Lines::shut`] opens the line
+    /// again. One that started now would only be cut.
+    pub(super) fn shut_for_all(&self) {
+        // With the line held: whoever looks whether it may go has either gone before this, or sees it.
+        let _heavy = lock(&self.heavy);
+        self.shut.store(GOES, Ordering::SeqCst);
+    }
+
+    /// Whether no heavy command starts now ([`Lines::shut`]).
+    pub(super) fn is_shut(&self) -> bool {
+        self.shut.load(Ordering::SeqCst) != OPEN
+    }
+
+    /// Whether not even a command that a restart's wait lets through starts now ([`Lines::shut_for_all`]).
+    pub(super) fn holds_all(&self) -> bool {
+        self.shut.load(Ordering::SeqCst) == GOES
+    }
+
+    /// The tasks with a heavy command: those whose command a restart waits for, each with what is known of it, and
+    /// those whose command only stands in line. A restart waits for one that has its place and runs, and for one it
+    /// does not hold back ([`Lines::place_through`]) from when it is asked for. A task with both is in the first, and
+    /// of two commands it waits for, the one that runs is said.
+    /// A command of no task (a project's ready-made build, which gives up by itself) is in neither.
+    pub(super) fn tasks(&self) -> (HashMap<i64, Waited>, HashSet<i64>) {
+        let heavy = lock(&self.heavy);
+        let mut goes: HashMap<i64, Waited> = HashMap::new();
+        for h in heavy
+            .iter()
+            .filter(|h| h.task != 0 && (h.went.is_some() || h.through))
+        {
+            let one = Waited {
+                what: h.what,
+                runs: h.went.is_some(),
+                again: !h.through,
+            };
+            let known = goes.entry(h.task).or_insert(one);
+            if one.runs && !known.runs {
+                *known = one;
+            }
+        }
+        let waits = heavy
+            .iter()
+            .filter(|h| h.task != 0 && h.went.is_none() && !goes.contains_key(&h.task))
+            .map(|h| h.task)
+            .collect();
+        (goes, waits)
     }
 
     /// The heavy command that has its place through this thread: its task, and whose command it is.
@@ -699,6 +808,8 @@ impl Lines {
             return Vec::new();
         }
         let (has, goes) = (has(), going(&heavy));
+        // While a restart waits, one it does not hold back passes those it holds.
+        let passing = self.shut.load(Ordering::SeqCst) == WAITS;
         let waits: Vec<&Heavy> = heavy.iter().filter(|h| h.went.is_none()).collect();
         waits
             .iter()
@@ -713,7 +824,9 @@ impl Lines {
                     task: h.task,
                     what: h.what,
                     asked: h.asked,
+                    through: h.through,
                     ahead: before
+                        .filter(|b| !(passing && h.through && !b.through))
                         .filter(|b| !goes_past || !passes(h.small, b.small))
                         .count(),
                     short,
@@ -771,6 +884,8 @@ impl Lines {
             l.next();
         }
         self.moved.notify_all();
+        // One of them may stand in the machine's line too: it looks at once, and leaves it.
+        self.freed.notify_all();
         dropped
     }
 
@@ -903,6 +1018,25 @@ impl Engine {
         })
     }
 
+    /// The same for a command that nothing asks for again after a restart ([`Lines::place_through`]): a restart that
+    /// waits does not hold it back, and waits for it.
+    pub(super) fn heavy_place_through_restart(
+        &self,
+        task_id: i64,
+        what: &'static str,
+        gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
+    ) -> Option<Place<'_>> {
+        self.told_of_the_wait(|told| {
+            let waits = || {
+                waits();
+                told();
+            };
+            self.check_line
+                .place_through(task_id, what, &|| self.has_room(), gone, &waits)
+        })
+    }
+
     /// The same for `command` of a project, which waits for little when it is known to be small ([`Lines::place_of`]).
     pub(super) fn heavy_place_of(
         &self,
@@ -995,8 +1129,13 @@ impl Engine {
             return view;
         }
         let has = self.has_room();
+        let (shut, all) = (self.check_line.is_shut(), self.check_line.holds_all());
         for w in waiting {
             view.entry(w.task).or_insert_with(|| {
+                if shut && (all || !w.through) {
+                    return json!({"words": format!("{} does not start now: Workroom is about to restart. If the restart is called off, it starts by itself", w.what),
+                        "what": w.what, "ahead": w.ahead, "why": SHUT_WORDS, "since": w.asked});
+                }
                 json!({"words": format!("{} waits for room: {}", w.what, task_facts::place_words(w.ahead)),
                     "what": w.what, "ahead": w.ahead, "why": short_words(w.short, &has, w.must, w.small), "since": w.asked})
             });
@@ -1130,6 +1269,7 @@ mod tests {
             by: std::thread::current().id(),
             small,
             most: None,
+            through: false,
         };
         let small = Some(GB);
         let lines = Lines::default();
@@ -1141,7 +1281,7 @@ mod tests {
         ]);
         let may = |has: Has| {
             (1..4)
-                .map(|at| may_go(&has, &lock(&lines.heavy), at))
+                .map(|at| may_go(&has, &lock(&lines.heavy), at, false))
                 .collect::<Vec<_>>()
         };
         assert_eq!(may(has(0, 3)), [false; 3]);
@@ -1171,7 +1311,7 @@ mod tests {
             heavy(3, false, None),
             heavy(4, false, None),
         ];
-        let big = [1, 2, 3].map(|at| may_go(&has(1, 60), &behind, at));
+        let big = [1, 2, 3].map(|at| may_go(&has(1, 60), &behind, at, false));
         assert_eq!(big, [false, true, false]);
         // One that needs very little goes past a small one there is no room for, and behind none that there is.
         let less = [
@@ -1182,7 +1322,7 @@ mod tests {
         let little = |free| {
             let mut has = has(0, 0);
             has.free = Some(free);
-            [1, 2].map(|at| may_go(&has, &less, at))
+            [1, 2].map(|at| may_go(&has, &less, at, false))
         };
         assert_eq!(little(3 * GB + GB / 2), [false, true]);
         assert_eq!(little(4 * GB), [true, false]);

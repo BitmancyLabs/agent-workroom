@@ -31,18 +31,42 @@ fn pause(looks: u32) -> i64 {
     }
 }
 
-/// The servers that are off, by their address: two accounts on one server find it off together.
 #[derive(Default)]
-pub(super) struct ServersOff(Mutex<HashMap<String, Gone>>);
+struct Known {
+    /// The servers that are off, by their address: two accounts on one server find it off together.
+    off: HashMap<String, Gone>,
+    /// How many turns are about to start ([`ServersOff::about_to_start`]).
+    starts: usize,
+}
+
+#[derive(Default)]
+pub(super) struct ServersOff(Mutex<Known>);
+
+/// A turn is about to start: what is known of the servers stays until this is dropped.
+pub(super) struct AboutToStart<'a>(&'a ServersOff);
+
+impl Drop for AboutToStart<'_> {
+    fn drop(&mut self) {
+        lock(&self.0 .0).starts -= 1;
+    }
+}
 
 impl ServersOff {
     pub(super) fn of(&self, server: &str) -> Option<Gone> {
-        lock(&self.0).get(server).cloned()
+        lock(&self.0).off.get(server).cloned()
+    }
+
+    /// Take this before a turn's server is asked, and keep it until the turn runs or stands in line. Between the two
+    /// nothing waits for the server yet, and the clock would forget that it was just found off: the turn would start on
+    /// it and fail.
+    pub(super) fn about_to_start(&self) -> AboutToStart<'_> {
+        lock(&self.0).starts += 1;
+        AboutToStart(self)
     }
 
     /// Keep how the server stands, as it was found at `now`. Whether it is off. A silent one stays as it was.
     pub(super) fn found(&self, server: &str, stands: Stands, now: i64) -> bool {
-        let mut off = lock(&self.0);
+        let off = &mut lock(&self.0).off;
         let loading = match stands {
             Stands::Answers => {
                 off.remove(server);
@@ -70,12 +94,13 @@ impl ServersOff {
     }
 
     /// The servers to ask now, each marked as being asked. One of which `waited_for` says that nothing waits for it is
-    /// forgotten: the next start asks it anyway.
+    /// not asked, and forgotten unless a turn is about to start: the next start asks it anyway.
     pub(super) fn due(&self, now: i64, waited_for: impl Fn(&str) -> bool) -> Vec<String> {
-        let mut off = lock(&self.0);
-        off.retain(|server, gone| gone.asked || waited_for(server));
+        let mut known = lock(&self.0);
+        let Known { off, starts } = &mut *known;
+        off.retain(|server, gone| *starts > 0 || gone.asked || waited_for(server));
         off.iter_mut()
-            .filter(|(_, gone)| !gone.asked && gone.next <= now)
+            .filter(|(server, gone)| !gone.asked && gone.next <= now && waited_for(server))
             .map(|(server, gone)| {
                 gone.looks += 1;
                 gone.next = now + pause(gone.looks);
@@ -135,7 +160,12 @@ mod tests {
         assert_eq!(asked, [15, 45, 105, 165, 225, 285]);
         // How long it is off counts from the first time.
         assert_eq!(off.of(a).map(|g| (g.since, g.loading)), Some((100, true)));
-        // Nothing waits for it any more: it is asked no more, and forgotten.
+        // Nothing waits for it any more: it is asked no more, and forgotten, but not while a turn that has just asked it
+        // is about to wait for it.
+        let (one, other) = (off.about_to_start(), off.about_to_start());
+        drop(one);
+        assert!(off.due(10_000, |_| false).is_empty() && off.of(a).is_some());
+        drop(other);
         assert!(off.due(10_000, |_| false).is_empty() && off.of(a).is_none());
         // Back: nothing is kept of it.
         off.found(a, Stands::Loading, 5);

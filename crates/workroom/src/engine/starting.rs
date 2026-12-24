@@ -12,7 +12,7 @@
 //!
 //! Until the turn is written, the mark is all that says it is there. So whoever asks what runs reads the marks too,
 //! without waiting at the gate: a Stop is kept in the mark, and the turn ends as soon as it is there
-//! ([`Gate::ask_stop`]); a restart that waits for running work counts it ([`Gate::under_way`], `restart.rs`).
+//! ([`Gate::ask_stop`]); a restart that waits counts it as work it waits for ([`Gate::under_way`], `restart.rs`).
 
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, MutexGuard};

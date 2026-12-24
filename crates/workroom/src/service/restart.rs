@@ -1,6 +1,6 @@
 //! `workroom service restart`, and `install` over a service that runs: the Workroom that runs is asked to restart
-//! (`/api/restart`), so that running turns and checks come to their end first, and this command says what it waits
-//! for until the new one answers. systemd is asked here only where that cannot be: the service does not run, it runs a
+//! (`/api/restart`), so that running checks and other long commands come to their end first, and this command says
+//! what it waits for until the new one answers. systemd is asked here only where that cannot be: the service does not run, it runs a
 //! version that knows no such request, or `--now` was given and it does not do it.
 
 use std::time::Duration;
@@ -55,20 +55,20 @@ pub(super) enum Next {
 pub(super) struct Wait {
     /// Not at all.
     pub now: bool,
-    /// The most minutes in which no new turn starts, in place of the setting.
+    /// The most minutes it waits for running commands, in place of the setting.
     pub minutes: Option<u64>,
-    /// The most minutes in all, also for a turn that a restart already cut.
+    /// No longer than this, whatever the setting says.
     pub at_most: Option<u64>,
 }
 
-/// Restart the Workroom that the service `name` runs: at once, or when running work has ended, within the minutes of
+/// Restart the Workroom that the service `name` runs: at once, or when the commands that run have ended, within the minutes of
 /// `wait` (none: its own settings; `default` where it is too old to have them).
 pub(super) fn ask(page: &dyn Page, name: &str, wait: Wait, default: u64) -> Result<Next, String> {
     let now = wait.now;
     let hint = |why: String| {
         format!(
-            "{why}\n  Nothing was restarted, because running agents could not be waited for. To restart all the same, \
-             which cuts them: workroom service restart{} --now",
+            "{why}\n  Nothing was restarted, because what runs could not be waited for. To restart all the same, \
+             which cuts it: workroom service restart{} --now",
             super::name_flag(name)
         )
     };
@@ -183,10 +183,16 @@ fn in_minutes(secs: u64) -> String {
     }
 }
 
-/// Whether no new turn starts any more. A version from before a restart had two parts does not say: it held them back
-/// from the start.
+/// Whether no new turn starts any more. Only a version whose restart had two parts says that they still do: it waited
+/// longer for a turn that had been cut before.
 fn closes(waiting: &Value) -> bool {
     waiting["closing"] != false
+}
+
+/// Whether the Workroom that runs waits for commands and not for turns, as it says itself. An earlier version waited
+/// for all that ran.
+fn for_commands(waiting: &Value) -> bool {
+    waiting["for"] == "commands"
 }
 
 /// Until when it waits at most, and what of new turns.
@@ -194,6 +200,14 @@ fn at_the_latest(waiting: &Value) -> String {
     let until = waiting["until"].as_i64().unwrap_or(0);
     let left = in_minutes((until - crate::clock::now()).max(0) as u64);
     let until = crate::engine::rest::when(until);
+    if for_commands(waiting) {
+        return format!(
+            "Workroom restarts once the checks and other long commands that run now have ended, in {left} at the \
+             latest ({until}). It does not wait for turns: one that still runs then is cut, and goes on by itself \
+             after the restart. No new turn and no new long command starts until then; only a command that a \
+             workflow runs still does."
+        );
+    }
     if closes(waiting) {
         return format!(
             "Workroom restarts once running work has ended, in {left} at the latest ({until}). No new turn starts \
@@ -214,32 +228,66 @@ fn ways_out(name: &str) -> String {
     )
 }
 
-/// What a restart waits for, in one line; empty when for nothing. Before its closing part that is only the turns it
-/// waits longer for.
+/// "The project's check" inside a sentence: "the project's check".
+fn lower_first(words: &str) -> String {
+    let mut rest = words.chars();
+    rest.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(rest).collect()
+    })
+}
+
+/// One item that a restart would cut something of, with what goes on in it.
+fn item(w: &Value) -> String {
+    let runs = w["runs"].as_str().unwrap_or("");
+    let what = match w["what"].as_str() {
+        _ if !runs.is_empty() => format!("{} runs", lower_first(runs)),
+        Some("check") if w["waited"] == false => "its check stands in line".into(),
+        Some("check") => "its check runs".into(),
+        Some("workflow") => "its workflow runs".into(),
+        _ if w["asks"] == true => "it waits for your answer on the page".into(),
+        _ if w["waited"] == true => "Workroom is at work on it".into(),
+        _ => "its agent works".into(),
+    };
+    let cut = match w["cuts"].as_i64().unwrap_or(0) {
+        0 => String::new(),
+        n => format!("; cut {} before", crate::engine::cuts::times(n)),
+    };
+    format!(
+        "#{} {} ({what}{cut})",
+        w["task"],
+        w["title"].as_str().unwrap_or("")
+    )
+}
+
+/// What a restart waits for, in one line; empty when for nothing. One that waits for commands also says which turns
+/// it does not wait for. From an earlier version: all that runs, and before its closing part only the turns it waits
+/// longer for.
 fn waits_for(waiting: &Value) -> String {
+    let work = || waiting["at_work"].as_array().into_iter().flatten();
+    if for_commands(waiting) {
+        let of = |waited: bool| -> Vec<String> {
+            work()
+                .filter(|w| (w["waited"] == true) == waited)
+                .map(item)
+                .collect()
+        };
+        let (waited, cut) = (of(true), of(false));
+        if waited.is_empty() {
+            return String::new();
+        }
+        let cut = match cut.len() {
+            0 => String::new(),
+            _ => format!(
+                ". Not waited for, to go on after the restart: {}",
+                cut.join(", ")
+            ),
+        };
+        return format!("Waiting for {}{cut}", waited.join(", "));
+    }
     let closing = closes(waiting);
-    let items: Vec<String> = waiting["at_work"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let items: Vec<String> = work()
         .filter(|w| closing || w["longer"] == true)
-        .map(|w| {
-            let what = match w["what"].as_str() {
-                Some("check") => "its check runs",
-                Some("workflow") => "its workflow runs",
-                _ if w["asks"] == true => "it waits for your answer on the page",
-                _ => "its agent works",
-            };
-            let cut = match w["cuts"].as_i64().unwrap_or(0) {
-                0 => String::new(),
-                n => format!("; cut {} before", crate::engine::cuts::times(n)),
-            };
-            format!(
-                "#{} {} ({what}{cut})",
-                w["task"],
-                w["title"].as_str().unwrap_or("")
-            )
-        })
+        .map(item)
         .collect();
     if items.is_empty() {
         return String::new();
@@ -385,6 +433,44 @@ mod tests {
             said[4],
             "Waiting for #7 Slow (its agent works; cut twice before), #8 New (its agent works)"
         );
+    }
+
+    #[test]
+    fn one_that_waits_for_commands_says_which_and_which_turns_it_does_not_wait_for() {
+        let until = crate::clock::now() + 600;
+        let work = json!([
+            {"task": 7, "title": "Slow", "what": "turn", "asks": false, "cuts": 0, "runs": "The agent's check", "waited": true},
+            {"task": 8, "title": "New", "what": "turn", "asks": false, "cuts": 2, "runs": "", "waited": false},
+            {"task": 9, "title": "Next", "what": "check", "asks": false, "cuts": 0, "runs": "", "waited": false},
+        ]);
+        let part = |work: &Value| {
+            Ok(
+                json!({"run": "a", "failed": "", "waiting": {"until": until, "for": "commands", "at_work": work}}),
+            )
+        };
+        let page = Stub::of(vec![
+            idle("a", ""),
+            Ok(json!({})),
+            part(&work),
+            part(&work),
+            idle("b", ""),
+        ]);
+        assert_eq!(ask(&page, "workroom", Wait::default(), 10), Ok(Next::Done));
+        let said = page.said.borrow();
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(
+            said[0].contains("once the checks and other long commands that run now have ended, in 10 minutes at the latest")
+                && said[0].contains("It does not wait for turns"),
+            "{said:?}"
+        );
+        assert_eq!(
+            said[2],
+            "Waiting for #7 Slow (the agent's check runs). Not waited for, to go on after the restart: \
+             #8 New (its agent works; cut twice before), #9 Next (its check stands in line)"
+        );
+        // With nothing to wait for it says nothing of what it cuts: it restarts at once.
+        let turns = json!([{"task": 8, "title": "New", "what": "turn", "waited": false}]);
+        assert_eq!(waits_for(&part(&turns).unwrap()["waiting"]), "");
     }
 
     #[test]

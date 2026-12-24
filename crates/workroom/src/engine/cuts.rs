@@ -8,7 +8,8 @@
 //!   beforehand wrote its reason on each turn it cut (`turns.cut_why`): a restart that was asked for (`restart.rs`), or
 //!   the system's word to stop (`stopping.rs`). It says nothing about the turn: it neither counts, nor begins the
 //!   count again.
-//! - **A turn that was cut on purpose once is waited for longer** by the next restart (`restart.rs`).
+//! - **How often a turn was cut before is said** where a restart waits (`restart.rs`), so that a person who is about to
+//!   cut it once more knows.
 
 use super::*;
 
@@ -22,13 +23,6 @@ pub(super) struct Cuts {
     pub all: i64,
     /// Those with no reason written: nobody asked for that end.
     pub unasked: i64,
-}
-
-impl Cuts {
-    /// Whether one of them was on purpose.
-    pub(super) fn on_purpose(self) -> bool {
-        self.all > self.unasked
-    }
 }
 
 /// "once", "twice", "5 times".
@@ -144,7 +138,6 @@ mod tests {
         assert_eq!(cuts("iidi"), of(1, 1));
         assert_eq!(cuts("dpppp"), of(4, 0));
         assert_eq!(cuts("ipipi"), of(5, 3));
-        assert!(cuts("ip").on_purpose() && !cuts("iii").on_purpose());
     }
 
     #[test]

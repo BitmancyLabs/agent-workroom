@@ -49,7 +49,6 @@ ce5e79720290b4b2d5e76eb36b57aaf569eddd3f5c0944c65e53f5290088340d tests/checks/te
 c1280b0d015ea47764c0cd27819459ab9d7f17e08c06d79f44e492e3a26293eb crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 1668e150237779e09376ce8760b39111f8a1738c59d314c56b3023071de3fb6b crates/signin/src/sign_ins.rs [credential] a comment that names a function, no secret
 74acb7fbeecc0326fe1eabf1a20448c60a7f8e6fd84f5a650987d38023cd3463 crates/workroom/src/api/tests.rs [credential] a call that takes a fingerprint in a test, no secret
-01aa0a33f4c27d4c248c4ffdc8fa91941088d3833b13240d084861442d86948f crates/workroom/src/api/tests.rs [credential] a call that takes a fingerprint in a test, no secret
 1a0c1f564ff67bcdc30fbff1593cac1324ae54f3994f3ceb7cdccba8f4f6674d crates/workroom/src/backup.rs [credential] a code name, no secret
 2c141f81f89cf1bcce05b63d5f23248db21338c964f24224c64fc0006bc29bdb crates/workroom/src/backup/secrets.rs [credential] a code name of the files a backup leaves out, no secret
 50a9adf5348011989370ea533c553d43da2cf40cc538da8478cebcc905ebeb66 crates/workroom/src/backup/secrets.rs [credential] a code name of the files a backup leaves out, no secret
@@ -74,8 +73,6 @@ f90b0aa22fa00ec3e42fdc224d1840946e276fde8ce1343195c5613bb1368cc0 crates/proxy/sr
 bf4c61eb551daab887d6143f2a58b960d5a490ad68969a17849b4c3cd120b60c crates/settings/src/tests/table.rs [user-at-host] a made-up name and password in a web address a test expects to be refused, no secret
 81e4196631c9a4cf7eef78968c7f822937528f115e99c7b905252a94839b6e5b crates/settings/src/web_search.rs [user-at-host] a made-up name and password in a web address a test expects to be refused, no secret
 6b9f0700ebb85473774d9f7f451f0528afc112df52981b651083489943d393fd crates/agent/src/guards.rs [credential] a web address a test builds around a made-up token, no secret
-6e0f45c12e33c6236b98d906c4d818b62bbdf39b136c34814385ef99716c90a0 crates/signin/src/lib.rs [credential] a doc comment that names a constant of the password module, no secret
-e0c5b005b115649487948040f57c8e2f547011ede5ccfe3d64a18b4e0723c91a crates/workroom/src/api/tests.rs [credential] a made-up password's hash in a test, no secret
 b841adc06786692391350d9da603a977597b49c6ea7fb08ab2d07968f6f136e1 crates/workroom/src/budgets/count.rs [credential] a type or call named for counted tokens, no secret
 7101a5af4f87b827c06c08aa93fad1e88f55361ea62aa8a7f9f807a6b15587ff crates/workroom/src/budgets/count.rs [credential] a type or call named for counted tokens, no secret
 86fe7b0e570a96cb60ca5bc87c6725aff9ce5f686e0e437cdda134884d23b5af crates/workroom/src/budgets/meter.rs [credential] a type or call named for counted tokens, no secret

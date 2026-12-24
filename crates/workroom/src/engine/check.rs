@@ -1718,13 +1718,13 @@ impl Engine {
                     task_id,
                     0,
                     "note",
-                    json!({"text": "Workroom was restarted while the check ran: it runs again."}),
+                    json!({"text": "Workroom was restarted before the check had ended: it runs again."}),
                 ),
                 Err(e) => self.emit(
                     task_id,
                     0,
                     "note",
-                    json!({"text": format!("Workroom was restarted while the check ran, and it could not run again: {}. Run the check to go on.", e.text), "error": true}),
+                    json!({"text": format!("Workroom was restarted before the check had ended, and it could not run again: {}. Run the check to go on.", e.text), "error": true}),
                 ),
             };
         }

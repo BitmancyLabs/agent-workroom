@@ -174,11 +174,21 @@ try {
   ok(true, "and shows them when asked");
   await b.click("#settings-changes-scope"); await b.until("!/quokka/.test(document.querySelector('#settings-changes').innerText)", "its own changes again", 10000);
 
-  // A restart that waits for work in both, by the open one's titles and the other's number.
+  // A restart that waits for a check in both, by the open one's title and the other's number. Of the tasks at work that
+  // it does not wait for it says only how many, whichever organization they are in.
+  const letters = [OF.default, OF[LAB]].map((o) => o.has.letter);
+  for (const o of [OF.default, OF[LAB]]) await post(`/api/projects/${o.project}/check-command`, { command: w.GATE });
+  // Each answer comes when its check has ended.
+  const checked = letters.map((t) => post(`/api/tasks/${t}/check`).catch((e) => e));
+  for (const t of letters) await w.atGate(t);
   await post("/api/restart"); await b.wait("#restart-for", 15000); await b.evaluate("document.querySelector('#settings-close')?.click()"); await b.settle();
-  ok(/Garden asks/.test(await b.text("#restart-for")) && /1 task in another organization \(1 waits for your answer\)/.test(await b.text("#restart-for")), "a restart that waits names the open organization's task and counts the other's", await b.text("#restart-for"));
+  ok(/Garden letter \(the project's check runs\), and 1 task in another organization\./.test(await b.text("#restart-for")), "a restart that waits names the open organization's task and counts the other's", await b.text("#restart-for"));
+  ok(/It does not wait for \d+ other tasks that are at work/.test(await b.text("#restart-cuts")), "and counts the tasks at work that it does not wait for", await b.text("#restart-cuts"));
   await clean("the line of a restart that waits");
   await post("/api/restart/cancel"); await b.gone("#restart-for", 10000);
+  for (const t of letters) await w.openGate(t);
+  await Promise.all(checked);
+  for (const o of [OF.default, OF[LAB]]) await post(`/api/projects/${o.project}/check-command`, { command: "" });
 
   // A team chat of the other, opened by its address: its organization opens first, and it never shows inside this one.
   await b.evaluate(`(() => { window.__wrong = 0; new MutationObserver(() => { const s = document.querySelector('#org-switch')?.innerText ?? ''; if (document.querySelector('#room') && /Default/.test(s)) window.__wrong++; }).observe(document.body, { subtree: true, childList: true, characterData: true }); location.hash = 'team/${OF[LAB].has.room}'; })()`);

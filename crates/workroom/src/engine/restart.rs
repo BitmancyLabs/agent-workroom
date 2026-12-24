@@ -1,18 +1,18 @@
 //! A restart of Workroom that is kind to running work: an update, or saved settings that are used from the next start.
 //!
 //! Asked for (`POST /api/restart`: the page's Restart Workroom, or `workroom service restart`), it does not happen at
-//! once. It has a closing part: no new turn starts; what runs (turns, what follows them, checks, a workflow's
-//! commands) comes to its end; and Workroom starts again as soon as nothing is left, or when the time set for it is up
-//! (`restart.wait_minutes`). Only then is a turn cut. "Now" skips the wait, for when something is broken.
+//! once. Until it does, no new turn starts and no new command that takes long (`check_line.rs`); the turns that run go
+//! on. It waits for what a cut would cost the most: the commands that take long and run now (a check, an agent's
+//! `run_check`, a workflow's command, a project's setup), and Workroom's own work between two things (a turn that is
+//! being started, what follows one that has ended). Workroom starts again as soon as none of that is left, or when the
+//! time set for it is up (`restart.wait_minutes`, counted from the ask). "Now" skips the wait, for when something is
+//! broken.
 //!
-//! - **A turn that was cut on purpose already is waited for longer** (`cuts.rs`), or updates close together would cut
-//!   one long turn again and again. While one runs, the restart has an open part before the closing one: new turns
-//!   start as usual, so that the longer wait holds nobody back. The closing part begins when no such turn runs any
-//!   more, or when just enough is left for it of `restart.wait_longer_minutes`, which is the most that both take
-//!   together. Once it has begun it is not undone, but by calling the restart off. A turn that has waited
-//!   [`ANSWER_GRACE`] for the person's answer is not waited for longer: that has no end in sight.
-//! - New turns start in the open part although an update's files may be in place already, so it needs the programs
-//!   this Workroom started with (`programs.rs`). Without them there is no open part.
+//! - **A turn is not waited for.** One that runs then is cut, and goes on by itself after the start: it costs little
+//!   (its conversation is still there), where a command that was cut begins again from its start. A turn may take
+//!   hours, a command takes minutes, so waiting for commands has an end in sight and waiting for turns has none.
+//! - **A command that would have started meanwhile waits in its line**, as it waits for room, and so does not begin
+//!   only to be cut: it starts when the restart is called off, and is asked for again after the start.
 //! - **A turn that would have started meanwhile is not lost.** A person's message waits in its item's line, another
 //!   agent's message waits as it does for a busy agent, a team chat keeps its line, and any other turn (a workflow's
 //!   step, a failed check sent back, a task's start) is kept in `resume_after_limit` with `held` set
@@ -20,7 +20,8 @@
 //! - **A turn that is cut stays marked as running**, as after a crash: the next start brings its work back and goes on
 //!   with it (`recover.rs`). That it was cut on purpose, and why, is in a field of its own (`turns.cut_why`), which
 //!   its agent, the item's conversation and the page say.
-//! - A second ask while one waits joins it, so several updates in a row make one restart. It does not move the time.
+//! - A second ask while one waits joins it, so several updates in a row make one restart. It does not move the time,
+//!   unless it asks for sooner.
 //! - It can be called off, until it happens. What was held then starts at once.
 //!
 //! The start again is the same program in the same process (`exec`), with the same command line and environment: what
@@ -46,43 +47,25 @@ pub enum How {
     Service(String),
 }
 
-/// How long a turn may wait for the person's answer, in seconds, and still be waited for longer: an answer given at
-/// once ends no wait, and one that does not come holds no update up.
-const ANSWER_GRACE: u64 = 120;
-
 /// How long a restart is to wait, as whoever asks for it says: at once, or with minutes in place of the settings'.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Ask {
     pub now: bool,
-    /// The closing part, in place of `restart.wait_minutes`.
+    /// The minutes it waits for running commands, in place of `restart.wait_minutes`.
     pub wait: Option<u64>,
-    /// The most for all of it, however often a turn was cut.
+    /// No longer than this, whatever `wait` or the settings say.
     pub at_most: Option<u64>,
 }
 
-/// The seconds a restart may take: its closing part, and all of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Times {
-    closing: i64,
-    all: i64,
-}
-
 impl Ask {
-    /// `wait` and `longer` are the settings' minutes. A closing part of 0 is no wait at all.
-    fn times(self, wait: u64, longer: u64) -> Times {
-        let most = if self.now { Some(0) } else { self.at_most };
-        let cap = |m: u64| most.map_or(m, |most| m.min(most));
-        let closing = cap(self.wait.unwrap_or(wait));
-        let all = if closing == 0 {
-            0
-        } else {
-            cap(longer).max(closing)
-        };
-        let secs = |m: u64| minutes_waited(m * 60) as i64;
-        Times {
-            closing: secs(closing),
-            all: secs(all),
+    /// The seconds the restart waits at most. `wait` is the settings' minutes; 0 is no wait at all.
+    fn secs(self, wait: u64) -> i64 {
+        if self.now {
+            return 0;
         }
+        let minutes = self.wait.unwrap_or(wait);
+        let minutes = self.at_most.map_or(minutes, |most| minutes.min(most));
+        minutes_waited(minutes * 60) as i64
     }
 }
 
@@ -92,47 +75,25 @@ pub(super) struct Waiting {
     since: i64,
     /// When it happens whatever still runs.
     until: i64,
-    /// How long its closing part takes at most.
-    closing_secs: i64,
-    /// Its closing part has begun: no turn starts.
-    pub(super) closing: bool,
     how: How,
     /// The port the page is on after it.
     port: u16,
     /// Who asked for it first.
     person: String,
+    /// Asked for with no wait at all, at first or while it waited.
+    now: bool,
 }
 
 impl Waiting {
-    /// When its closing part begins at the latest.
-    fn closes(&self) -> i64 {
-        self.until - self.closing_secs
-    }
-
     /// Asked for again: the time that was said first holds, unless this ask is for sooner.
-    fn sooner(&mut self, at: i64, t: Times) {
-        if self.closing {
-            self.until = self.until.min(at + t.closing);
-        } else {
-            self.closing_secs = self.closing_secs.min(t.closing);
-            self.until = self.until.min(at + t.all);
-        }
+    fn sooner(&mut self, at: i64, secs: i64) {
+        self.until = self.until.min(at + secs);
+        self.now |= secs == 0;
     }
 
-    /// Begin the closing part when it is due: no turn runs that is waited for longer (`longer`), or its time has
-    /// come. Whether it began now.
-    fn close_when_due(&mut self, at: i64, longer: bool) -> bool {
-        if self.closing || longer && at < self.closes() {
-            return false;
-        }
-        self.closing = true;
-        self.until = self.until.min(at + self.closing_secs);
-        true
-    }
-
-    /// The minutes from the ask to the end of the wait, as the settings count them.
-    fn minutes(&self) -> u64 {
-        (self.until - self.since).max(0) as u64 / minutes_waited(60).max(1)
+    /// Whether it was asked for with no wait at all.
+    fn at_once(&self) -> bool {
+        self.now
     }
 }
 
@@ -142,17 +103,18 @@ struct AtWork {
     since: i64,
     asks: bool,
     cuts: i64,
-    longer: bool,
+    /// Whether the restart waits for it.
+    waited: bool,
 }
 
 impl AtWork {
-    fn of(what: &'static str) -> AtWork {
+    fn of(what: &'static str, waited: bool) -> AtWork {
         AtWork {
             what,
             since: 0,
             asks: false,
             cuts: 0,
-            longer: false,
+            waited,
         }
     }
 }
@@ -189,31 +151,22 @@ fn program_replaced() -> bool {
     std::fs::read_link("/proc/self/exe").is_ok_and(|p| p.to_string_lossy().ends_with(" (deleted)"))
 }
 
-/// Why a turn was cut, as its agent and the person are told: after `minutes` of waiting, or at once.
-pub(super) fn cut_words(update: bool, minutes: u64) -> String {
+/// Why a turn was cut, as its agent and the person are told: at once, or by a restart that waited for commands.
+pub(super) fn cut_words(update: bool, at_once: bool) -> String {
     let why = if update { "to update it" } else { "on purpose" };
-    match minutes {
-        0 => format!("Workroom was restarted {why}, without waiting for running turns"),
-        1 => format!("Workroom was restarted {why}, after it had waited 1 minute for running turns to end"),
-        n => format!("Workroom was restarted {why}, after it had waited {n} minutes for running turns to end"),
+    if at_once {
+        format!("Workroom was restarted {why}, without waiting for anything that ran")
+    } else {
+        format!("Workroom was restarted {why}. A restart waits for commands that take long, not for turns")
     }
 }
 
 impl Engine {
-    /// A restart is asked for by the person: at once, or once what runs has ended, within the minutes that `ask` or
-    /// the settings say. True when it is the first ask, whose caller then waits with [`Engine::restart_due`]; one that
-    /// waits already takes this ask in.
+    /// A restart is asked for by the person: at once, or once the commands that run have ended, within the minutes
+    /// that `ask` or the settings say. True when it is the first ask, whose caller then waits with
+    /// [`Engine::restart_due`]; one that waits already takes this ask in.
     pub fn restart_ask(&self, ask: Ask, how: How, port: u16) -> R<bool> {
-        let agents = self.agents();
-        // With no programs of its own kept, no turn may start once an update's are in place.
-        let longer = if crate::programs::kept() {
-            agents.restart_longer_secs / 60
-        } else {
-            0
-        };
-        let times = ask.times(agents.restart_wait_secs / 60, longer);
-        let work = self.still_at_work();
-        let waits_longer = work.iter().any(|w| w["longer"] == true);
+        let secs = ask.secs(self.agents().restart_wait_secs / 60);
         let at = now();
         let first = {
             let mut r = lock(&self.restarting);
@@ -221,23 +174,25 @@ impl Engine {
             let first = r.waiting.is_none();
             let w = r.waiting.get_or_insert_with(|| Waiting {
                 since: at,
-                until: at + times.all,
-                closing_secs: times.closing,
-                closing: false,
+                until: at + secs,
                 how: how.clone(),
                 port,
                 person: people::at_hand(),
+                now: secs == 0,
             });
             if !first {
-                w.sooner(at, times);
+                w.sooner(at, secs);
                 if how != How::InPlace {
                     w.how = how.clone();
                 }
                 w.port = port;
             }
-            w.close_when_due(at, waits_longer);
+            // From here on no heavy command starts: one that started now would only be cut.
+            self.check_line.shut(true);
             first
         };
+        let work = self.still_at_work();
+        let waited = work.iter().filter(|w| w["waited"] == true).count();
         let via = match &how {
             How::InPlace => "page",
             How::Service(_) => "service",
@@ -246,12 +201,11 @@ impl Engine {
             "person",
             "workroom.restart_asked",
             "workroom",
-            json!({"via": via, "now": ask.now, "wait_minutes": times.closing / minutes_waited(60).max(1) as i64,
-                "wait_longer_minutes": times.all / minutes_waited(60).max(1) as i64, "waits_longer": waits_longer,
-                "update": program_replaced(), "at_work": work.len(), "joins": !first}),
+            json!({"via": via, "now": ask.now, "wait_minutes": secs / minutes_waited(60).max(1) as i64,
+                "update": program_replaced(), "at_work": work.len(), "waits_for": waited, "joins": !first}),
         ) {
             if first {
-                lock(&self.restarting).waiting = None;
+                self.restart_dropped("");
             }
             return Err(no(
                 500,
@@ -262,9 +216,19 @@ impl Engine {
         Ok(first)
     }
 
-    /// The person calls the restart off: turns start again, those held first.
+    /// No restart waits any more: heavy commands start again. `failed` is why, when it could not be made. Whether one
+    /// waited.
+    fn restart_dropped(&self, failed: &str) -> bool {
+        let mut r = lock(&self.restarting);
+        r.failed = failed.to_string();
+        let waited = r.waiting.take().is_some();
+        self.check_line.shut(false);
+        waited
+    }
+
+    /// The person calls the restart off: turns and commands start again, those held first.
     pub fn restart_call_off(self: &Arc<Self>) -> R<Value> {
-        if lock(&self.restarting).waiting.take().is_none() {
+        if !self.restart_dropped("") {
             return Err(no(409, "no restart of Workroom is waiting"));
         }
         self.happened("person", "workroom.restart_off", "workroom", json!({}));
@@ -275,11 +239,7 @@ impl Engine {
     /// The restart that waited cannot be made (the settings were changed into something no start would take): it is
     /// called off, and the page says why.
     pub fn restart_failed(self: &Arc<Self>, why: &str) {
-        {
-            let mut r = lock(&self.restarting);
-            r.waiting = None;
-            r.failed = why.to_string();
-        }
+        self.restart_dropped(why);
         eprintln!("workroom: {why}");
         self.start_what_was_held();
     }
@@ -304,15 +264,16 @@ impl Engine {
     }
 
     /// `GET /api/restart`, and `restart` in the state: which run of the program this is, and the restart that waits:
-    /// since when, until when at most, whether its closing part has begun and when it does at the latest (`closes`),
-    /// whether it is an update, and what it waits for.
+    /// since when, until when at most, that it waits for commands and not for turns (`for`, which an earlier version
+    /// did not say), whether it is an update, and what a restart now would cut (`at_work`), each with whether it is
+    /// waited for (`waited`).
     pub fn restart_view(&self) -> Value {
         let (waiting, failed) = {
             let r = lock(&self.restarting);
             (r.waiting.clone(), r.failed.clone())
         };
         let waiting = waiting.map(|w| {
-            json!({"since": w.since, "until": w.until, "closing": w.closing, "closes": w.closes(),
+            json!({"since": w.since, "until": w.until, "for": "commands",
                 "update": program_replaced(), "port": w.port,
                 "at_work": self.still_at_work()})
         });
@@ -321,8 +282,10 @@ impl Engine {
 
     /// The items a restart now would cut something of: a turn that runs or starts, or what follows one (`turn`), a check
     /// (`check`), or what a workflow does (`workflow`). Each once, with since when its turn runs, whether that turn
-    /// waits for the person's answer, how often in a row it was cut before (`cuts`), and whether a restart waits for it
-    /// longer (`longer`).
+    /// waits for the person's answer, how often in a row it was cut before (`cuts`), the command of its that takes
+    /// long and runs now (`runs`, in the page's words), and whether a restart waits for it (`waited`): it does for such
+    /// a command and for Workroom's own work between two things, not for a turn, nor for a command that only waits
+    /// in line.
     pub(super) fn still_at_work(&self) -> Vec<Value> {
         // Before the turns that are written: one that is written between the two looks is then seen by the second.
         let starting = self.starting.under_way();
@@ -337,21 +300,15 @@ impl Engine {
                 )
             })
             .unwrap_or_default();
-        let answer_by = now() - minutes_waited(ANSWER_GRACE) as i64;
         let n = |r: &Value, k: &str| r[k].as_i64().unwrap_or(0);
         let mut found: std::collections::BTreeMap<i64, AtWork> = turns
             .iter()
             .map(|t| {
-                let cuts = self.cuts_before(n(t, "session_id"), n(t, "turn"));
-                let asked = t["asked"].as_i64();
                 let at_work = AtWork {
-                    what: "turn",
                     since: n(t, "since"),
-                    asks: asked.is_some(),
-                    cuts: cuts.all,
-                    longer: cuts.on_purpose()
-                        && asked.is_none_or(|at| at > answer_by)
-                        && !self.bringing_back(n(t, "task_id")),
+                    asks: t["asked"].as_i64().is_some(),
+                    cuts: self.cuts_before(n(t, "session_id"), n(t, "turn")).all,
+                    ..AtWork::of("turn", false)
                 };
                 (n(t, "task_id"), at_work)
             })
@@ -360,59 +317,76 @@ impl Engine {
         let commands: Vec<i64> = lock(&self.commands).keys().copied().collect();
         let flowing: Vec<i64> = lock(&self.flowing).iter().copied().collect();
         let following: Vec<i64> = lock(&self.following).keys().copied().collect();
+        // After the lists above: a command that got its place since is then seen as one that runs.
+        let (runs, in_line) = self.check_line.tasks();
         for (id, since) in starting {
-            // Its turn is not written yet: the last one that is says whether this one goes on with a cut one.
-            found.entry(id).or_insert_with(|| {
-                let cuts = self.cuts_of_task(id);
-                AtWork {
-                    since,
-                    cuts: cuts.all,
-                    longer: cuts.on_purpose(),
-                    ..AtWork::of("turn")
-                }
+            // Its turn is not written yet. It is waited for whatever the time ([`Engine::restart_due`]).
+            found.entry(id).or_insert_with(|| AtWork {
+                since,
+                cuts: self.cuts_of_task(id).all,
+                ..AtWork::of("turn", true)
             });
         }
-        for (ids, what) in [
-            (checking, "check"),
-            (commands, "workflow"),
-            (flowing, "workflow"),
-            (following, "turn"),
-        ] {
+        for (ids, what) in [(checking, "check"), (commands, "workflow")] {
             for id in ids {
-                found.entry(id).or_insert_with(|| AtWork::of(what));
+                // A check or a workflow's command of the task, beside a turn of it or alone. It is waited for, unless
+                // it only stands in line for its place, which it does not get before the restart, or is a check that
+                // runs in the project's CI: its runs go on there, and the check that begins again after the restart
+                // reads them (`check_ci.rs`), so a cut costs it nothing.
+                let here = what != "check" || !self.checks_in_ci(id);
+                found
+                    .entry(id)
+                    .or_insert_with(|| AtWork::of(what, false))
+                    .waited |= here && !in_line.contains(&id);
             }
+        }
+        for (ids, what) in [(flowing, "workflow"), (following, "turn")] {
+            for id in ids {
+                // With no turn that runs, it is Workroom's own work between two things, which is short.
+                found
+                    .entry(id)
+                    .or_insert_with(|| AtWork::of(what, !in_line.contains(&id)));
+            }
+        }
+        for id in runs.keys() {
+            found
+                .entry(*id)
+                .or_insert_with(|| AtWork::of("check", true))
+                .waited = true;
         }
         found
             .into_iter()
             .map(|(id, w)| {
                 let title = self.task(id).map(|t| t.title).unwrap_or_default();
+                // `runs`: the command of its that has its place and runs, in words. `again`: false for one that
+                // nothing runs again after a restart that cut it (a workflow's command).
+                let own = runs.get(&id);
                 json!({"task": id, "title": title, "what": w.what, "since": w.since, "asks": w.asks,
-                    "cuts": w.cuts, "longer": w.longer})
+                    "cuts": w.cuts, "runs": own.filter(|o| o.runs).map_or("", |o| o.what),
+                    "again": own.is_none_or(|o| o.again), "waited": w.waited})
             })
             .collect()
     }
 
-    /// Whether the restart that waits is to be made now: nothing runs any more, or its time is up. Then what is left
-    /// is cut ([`Engine::cut_for_restart`]) while the lock a turn starts under is held.
+    /// Whether the task's project runs its check in its CI, and not on this machine.
+    fn checks_in_ci(&self, task_id: i64) -> bool {
+        let project = |task: Value| self.row("projects", task["project_id"].as_i64()?).ok();
+        self.row("tasks", task_id)
+            .ok()
+            .and_then(project)
+            .is_some_and(|p| check_ci::in_ci(&p))
+    }
+
+    /// Whether the restart that waits is to be made now: nothing it waits for runs any more, or its time is up. Then
+    /// what is left is cut ([`Engine::cut_for_restart`]) while the lock a turn starts under is held.
     pub fn restart_due(&self) -> Due<'_> {
         // A turn whose files are still being copied is waited for whatever the time: nothing says yet that it is there,
         // so cut now it would be lost, and written, a moment later, it goes on after the restart as any cut turn.
         let waits = |w: &Waiting| {
             !self.starting.under_way().is_empty()
-                || now() < w.until && !self.still_at_work().is_empty()
+                || now() < w.until && self.still_at_work().iter().any(|x| x["waited"] == true)
         };
         let waiting = |e: &Engine| lock(&e.restarting).waiting.clone();
-        if waiting(self).is_some_and(|w| !w.closing) {
-            let longer = self.still_at_work().iter().any(|w| w["longer"] == true);
-            let began = match lock(&self.restarting).waiting.as_mut() {
-                None => return Due::CalledOff,
-                Some(w) => w.close_when_due(now(), longer),
-            };
-            if !began {
-                return Due::Wait;
-            }
-            self.restart_changed();
-        }
         match waiting(self) {
             None => return Due::CalledOff,
             Some(w) if waits(&w) => return Due::Wait,
@@ -424,7 +398,12 @@ impl Engine {
         match waiting(self) {
             None => Due::CalledOff,
             Some(w) if waits(&w) => Due::Wait,
-            Some(w) => Due::Go(w.how, guard),
+            Some(w) => {
+                // From here on no command starts at all, also none that the wait did not hold back: it would only
+                // be cut. A restart that cannot be made opens the line again ([`Engine::restart_failed`]).
+                self.check_line.shut_for_all();
+                Due::Go(w.how, guard)
+            }
         }
     }
 
@@ -440,13 +419,21 @@ impl Engine {
             .db(|c| db::rows(c, "SELECT id FROM turns WHERE state = 'running'", []))
             .unwrap_or_default();
         let cut: Vec<i64> = cut.iter().filter_map(|r| r["id"].as_i64()).collect();
+        let (runs, _) = self.check_line.tasks();
+        let mut commands: Vec<i64> = runs
+            .iter()
+            .filter(|(_, c)| c.runs)
+            .map(|(id, _)| *id)
+            .collect();
+        commands.sort_unstable();
         people::by(&w.person, || {
             self.rec(
             "person",
             "workroom.restart",
             "workroom",
             json!({"via": if w.how == How::InPlace { "page" } else { "service" }, "update": update,
-                "waited_s": now() - w.since, "running_turns": cut.len(), "cut_turns": cut}),
+                "waited_s": now() - w.since, "running_turns": cut.len(), "cut_turns": cut,
+                "cut_commands": commands}),
         )
         })
         .map_err(|e| {
@@ -455,7 +442,7 @@ impl Engine {
                 format!("Not restarted: the record could not be written ({e})"),
             )
         })?;
-        let why = cut_words(update, w.minutes());
+        let why = cut_words(update, w.at_once());
         let running = self.cut_on_purpose(&why);
         for r in &running {
             // `warn`: a line of its own in the conversation, never folded into those of the sandbox's setup.
@@ -585,13 +572,9 @@ pub(super) fn told_cut_on_purpose(why: &str, request: &str, prompt: String) -> S
 mod tests {
     use super::*;
 
-    fn times(ask: Ask) -> (i64, i64) {
-        let t = ask.times(15, 60);
-        (t.closing / 60, t.all / 60)
-    }
-
     #[test]
-    fn the_closing_part_and_the_most_in_all_are_two_things() {
+    fn the_wait_is_one_time_and_the_least_of_what_is_said() {
+        let minutes = |ask: Ask, set| ask.secs(set) / 60;
         let wait = |m| Ask {
             wait: Some(m),
             ..Ask::default()
@@ -600,80 +583,60 @@ mod tests {
             at_most: Some(m),
             ..Ask::default()
         };
-        assert_eq!(times(Ask::default()), (15, 60));
-        // `--wait 15`, as every script says it, takes nothing from the longer wait; one past it is all of it.
-        assert_eq!(times(wait(15)), (15, 60));
-        assert_eq!(times(wait(5)), (5, 60));
-        assert_eq!(times(wait(90)), (90, 90));
-        assert_eq!(times(at_most(20)), (15, 20));
-        assert_eq!(times(at_most(10)), (10, 10));
+        assert_eq!(minutes(Ask::default(), 10), 10);
+        assert_eq!((minutes(wait(15), 10), minutes(wait(5), 10)), (15, 5));
+        // "At most" never makes it longer, with the settings' minutes or with the ask's.
+        assert_eq!((minutes(at_most(20), 10), minutes(at_most(4), 10)), (10, 4));
+        let both = Ask {
+            at_most: Some(40),
+            ..wait(15)
+        };
+        assert_eq!(minutes(both, 10), 15);
         // No wait is no wait, whoever says it.
         let now = Ask {
             now: true,
             ..wait(15)
         };
-        assert_eq!((times(now), times(wait(0))), ((0, 0), (0, 0)));
-        assert_eq!(Ask::default().times(0, 60).all, 0);
-        // The longer wait off.
-        let off = Ask::default().times(15, 0);
-        assert_eq!(off.all, off.closing);
+        assert_eq!(
+            (
+                minutes(now, 10),
+                minutes(wait(0), 10),
+                minutes(Ask::default(), 0)
+            ),
+            (0, 0, 0)
+        );
     }
 
-    fn asked_at(at: i64, closing: i64, all: i64) -> Waiting {
+    fn asked_at(at: i64, secs: i64) -> Waiting {
         Waiting {
             since: at,
-            until: at + all,
-            closing_secs: closing,
-            closing: false,
+            until: at + secs,
             how: How::InPlace,
             port: 1,
             person: String::new(),
+            now: secs == 0,
         }
     }
 
     #[test]
-    fn it_closes_when_the_long_turn_ends_or_in_time_for_the_last_moment_said() {
-        // None to wait longer for: closed from the ask on, for as long as ever.
-        let mut w = asked_at(1000, 900, 3600);
-        assert!(w.close_when_due(1000, false));
-        assert_eq!((w.closing, w.until, w.minutes()), (true, 1900, 15));
-        // The long turn ends early: the closing part follows then.
-        let mut w = asked_at(1000, 900, 3600);
-        assert!(!w.close_when_due(1000, true) && !w.close_when_due(2000, true));
-        assert!(w.close_when_due(2200, false));
-        assert_eq!((w.until, w.minutes()), (3100, 35));
-        // It does not end: closed in time, and never past what was said.
-        let mut w = asked_at(1000, 900, 3600);
-        assert!(!w.close_when_due(3699, true));
-        assert!(w.close_when_due(3700, true));
-        assert_eq!((w.until, w.minutes()), (4600, 60));
-        // Once closed, a turn to wait longer for opens nothing again.
-        assert!(!w.close_when_due(3800, true) && w.closing);
-    }
-
-    #[test]
     fn asked_again_it_happens_no_later_and_sooner_when_that_is_asked() {
-        let t = |closing, all| Times { closing, all };
-        let mut w = asked_at(1000, 900, 3600);
-        w.sooner(1600, t(900, 3600));
-        assert_eq!((w.until, w.closing_secs), (4600, 900));
-        w.sooner(1600, t(300, 600));
-        assert_eq!((w.until, w.closing_secs), (2200, 300));
-        // Now: closed and due in the same moment.
-        w.sooner(1700, t(0, 0));
-        assert!(w.close_when_due(1700, true) && w.until == 1700);
-        let mut w = asked_at(1000, 900, 900);
-        w.close_when_due(1000, false);
-        w.sooner(1100, t(900, 3600));
-        assert_eq!(w.until, 1900);
+        let mut w = asked_at(1000, 600);
+        w.sooner(1300, 600);
+        assert_eq!((w.until, w.at_once()), (1600, false));
+        w.sooner(1300, 120);
+        assert_eq!(w.until, 1420);
+        assert!(!w.at_once());
+        // Asked for with no wait, at first or while it waited, it says afterwards that it waited for nothing.
+        w.sooner(1350, 0);
+        assert_eq!((w.until, w.at_once()), (1350, true));
+        assert!(asked_at(1000, 0).at_once());
     }
 
     #[test]
     fn a_turn_cut_on_purpose_is_told_why_and_a_command_goes_bare() {
-        let why = cut_words(true, 15);
-        assert_eq!(why, "Workroom was restarted to update it, after it had waited 15 minutes for running turns to end");
-        assert!(cut_words(false, 0).contains("without waiting"));
-        assert!(cut_words(false, 1).contains("1 minute for"));
+        let why = cut_words(true, false);
+        assert_eq!(why, "Workroom was restarted to update it. A restart waits for commands that take long, not for turns");
+        assert!(cut_words(false, true).contains("on purpose, without waiting"));
         let told = told_cut_on_purpose(&why, "fix it", "Go on: fix it".into());
         assert!(
             told.starts_with(&why) && told.ends_with("\n\nGo on: fix it"),

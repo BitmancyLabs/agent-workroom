@@ -531,6 +531,32 @@ fn answer(
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// How long a stream of a signed-in browser waits for an event before its sign-in is asked for again.
 const STILL_EVERY: Duration = Duration::from_secs(1);
+/// How soon it is asked for again while it cannot be told.
+const TELL_AGAIN: Duration = Duration::from_millis(250);
+
+/// Does the sign-in that opened a stream hold?
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Still {
+    Holds,
+    Ended,
+    /// It could not be read just now, which is no end.
+    CannotTell,
+}
+
+/// Has the sign-in that opened a stream ended (`still` as in [`events`])? While that cannot be told the answer waits, and
+/// the stream with it: it stays open and nothing is sent.
+fn ended(still: Option<&dyn Fn() -> Still>) -> bool {
+    let Some(still) = still else {
+        return false;
+    };
+    loop {
+        match still() {
+            Still::Holds => return false,
+            Still::Ended => return true,
+            Still::CannotTell => std::thread::sleep(TELL_AGAIN),
+        }
+    }
+}
 
 /// The live stream: every event after `after`, then each new one as it happens, as server-sent events. `still` says
 /// whether the sign-in that opened it holds (None: this user's own browser, which needs none); the stream ends when
@@ -539,7 +565,7 @@ pub(super) fn events(
     engine: &Arc<Engine>,
     req: &Request,
     stream: &mut Conn,
-    still: Option<&dyn Fn() -> bool>,
+    still: Option<&dyn Fn() -> Still>,
 ) {
     let Ok(open) = place::open_at(req) else {
         return respond_json(stream, 400, &json!({"error": place::TWO}));
@@ -564,7 +590,7 @@ pub(super) fn events(
     let mut last = after;
     // What is stored comes in batches; every one of them is sent, not the first alone.
     loop {
-        if still.is_some_and(|holds| !holds()) {
+        if ended(still) {
             return;
         }
         let batch = engine.events_after(last);
@@ -604,7 +630,7 @@ pub(super) fn follow(
     live: &Receiver<(i64, String)>,
     stream: &mut Conn,
     mut last: i64,
-    still: Option<&dyn Fn() -> bool>,
+    still: Option<&dyn Fn() -> Still>,
     told: &dyn Fn(String) -> Option<String>,
 ) {
     let wait = if still.is_some() {
@@ -615,7 +641,7 @@ pub(super) fn follow(
     let mut wrote = Instant::now();
     loop {
         let got = live.recv_timeout(wait);
-        if still.is_some_and(|holds| !holds()) {
+        if ended(still) {
             return;
         }
         match got {

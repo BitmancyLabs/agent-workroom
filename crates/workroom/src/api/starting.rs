@@ -192,10 +192,8 @@ fn answer(
             }
         }
     }
-    let may_know = own(peer, &req, port)
-        || gate
-            .password_hash()
-            .is_some_and(|hash| gate.signed_in(&req, &hash, now()));
+    // Whether the person was removed cannot be asked: the database is what is not ready.
+    let may_know = own(peer, &req, port) || gate.who(&req.headers, now()).is_some();
     let said = if may_know || said == BUSY {
         said
     } else {

@@ -1,24 +1,25 @@
 """The flow check's `restart_cuts` part, in a Workroom of its own: `flow.py WORKROOM --only restart_cuts` runs it alone.
 What the parts share is in flowlib.py."""
 import http.client, pathlib, shutil, signal, subprocess, time
-from flowlib import check, CONSENT, idle, new_repo, says, until, Workroom, WORKROOM
+from flowlib import at_gate, check, CONSENT, GATE, idle, new_repo, open_gate, says, until, Workroom, WORKROOM
 
-# Seconds each minute of the settings lasts in this part's Workroom, and its minutes: the last part of a restart's wait,
-# in which nothing starts, and all of it for a turn that was cut before.
-MINUTE, WAIT, LONGER = 2, 2, 10
+# Seconds each minute of the settings lasts in this part's Workroom, and the minutes a restart waits for commands.
+MINUTE, WAIT = 2, 2
 
 
 # fits: crates/workroom/src/engine/cuts.rs crates/workroom/src/engine/stopping.rs crates/workroom/src/programs.rs
-# seconds: 75
+# seconds: 70
 def restart_cuts(base, others):
-    """One long turn over many restarts: each asked for cuts it and it goes on by itself each time; the next one waits
-    longer for it, and meanwhile new work starts as usual, with the programs this Workroom started with although an
-    update's are in place. A stop Workroom is told of is no fault of the turn's. A question nobody answers holds no
-    restart up. (Three crashes in a row, which leave the turn to the person, are in flow_walk.py.)"""
+    """One long turn over many restarts: each asked for cuts it and it goes on by itself each time; the next one says
+    how often it was cut and waits for a check that runs, not for the turn. Until the restart, what starts uses the
+    programs this Workroom started with although an update's are in place. A stop Workroom is told of is no fault of
+    the turn's. A question a restart cut is asked again. (Three crashes in a row, which leave the turn to the person,
+    are in flow_walk.py.)"""
     try:
         cfg = base / "rc-settings" / "config.toml"
         cfg.parent.mkdir(parents=True)
-        cfg.write_text(f"[restart]\nwait_minutes = {WAIT}\nwait_longer_minutes = {LONGER}\n")
+        # The second line is a setting an earlier version had: a file that still holds it is read, and it does nothing.
+        cfg.write_text(f"[restart]\nwait_minutes = {WAIT}\nwait_longer_minutes = 10\n")
         # The programs in a folder of their own, so that an update can replace them under the running Workroom.
         there = base / "rc-program"; there.mkdir()
         from_ = pathlib.Path(WORKROOM).parent
@@ -76,50 +77,58 @@ def restart_cuts(base, others):
         said = shown(long)
         check("working" in said and "3 times in a row now; it goes on by itself" in said, "workroom task show says how often it was cut, and that it goes on", said)
 
-        # ------------------------------------------------------------------ the next one waits longer, and holds nobody up
-        # An update has put its files in place, and its sandbox program cannot even run: a turn that starts now must
-        # not use it.
+        # ------------------------------------------------------------------ the next one waits for a check, not for the turn
+        # An update has put its files in place, and its sandbox program cannot even run: what starts before the restart
+        # must not use it.
         for name in ("workroom", "workroom-fence"):
             (there / f"{name}.new").write_text("#!/bin/sh\nexit 9\n"); (there / f"{name}.new").chmod(0o755)
             (there / f"{name}.new").rename(there / name)
-        w = h.ok("POST", "/api/restart")["restart"]["waiting"]
-        one = {x["task"]: x for x in w["at_work"]}[long]
-        check(w["until"] - w["since"] == LONGER * MINUTE and w["until"] - w["closes"] == WAIT * MINUTE and w["closing"] is False
-              and w["update"] is True and one["cuts"] == 3 and one["longer"] is True,
-              "the next restart waits longer for the turn, and says for which, how often it was cut and until when", str(w))
-        said = shown(long)
-        check("waits for this task until" in said and "goes on by itself after the restart" in said and "waited for longer" in said,
-              "workroom task show says until when, and that the turn goes on by itself if it is cut", said)
+        h.ok("POST", f"/api/projects/{p}/check-command", {"command": f"{GATE}; echo checked"})
         new = h.new_task(p, "writenow new.txt x\nsay started meanwhile", title="New", mode="accept-edits", start=True)
         v = h.wait(new, lambda v: idle(v) and v["turns"], secs=10)
-        now = view()["waiting"]
-        check(states(v) == ["done"] and "started meanwhile" in says(v) and now and now["closing"] is False,
-              "meanwhile new work starts as usual, in a sandbox of the program this Workroom started with", str(v["turns"])[:300] + str(now))
-        for name in ("workroom", "workroom-fence"):
-            shutil.copy2(from_ / name, there / f"{name}.new"); (there / f"{name}.new").rename(there / name)
-        run = now["since"] and view()["run"]
-        until(lambda: (view()["waiting"] or {}).get("closing"), "the last part of the wait", 20, 0.1)
-        now = view()["waiting"]
+        until(lambda: (h.task(new)["check"] or {}).get("state") == "running", "the check to run after the turn", 60, 0.05)
+        gate = f"c{h.task(new)['check']['id']}"
+        at_gate(h, gate)
+        check(states(v) == ["done"] and "started meanwhile" in says(v),
+              "before the restart is asked for, a turn and a check start in sandboxes of the program this Workroom started with", str(v["turns"])[:300])
+        w = h.ok("POST", "/api/restart", {"wait_minutes": 30})["restart"]["waiting"]
+        work = {x["task"]: x for x in w["at_work"]}
+        check(w["until"] - w["since"] == 30 * MINUTE and w["update"] is True and work[long]["cuts"] == 3 and work[long]["waited"] is False
+              and work[new]["waited"] is True and work[new]["runs"] == "The project's check",
+              "the next restart says how often the turn was cut, and that it waits for the check that runs and not for the turn", str(w))
+        said = shown(long)
+        check("It waits for commands that run, not for turns" in said and "goes on by itself after the restart" in said and "It was cut 3 times before." in said,
+              "workroom task show says that the turn is not waited for, how often it was cut, and that it goes on by itself", said)
+        said = shown(new)
+        check("for what this task runs now" in said, "and of the task with the check, that it is waited for", said)
         late = h.new_task(p, "say started after it", title="Late", start=True)
-        check(h.task(late)["turns"] == [] and now["until"] == w["until"], "in the last part no new turn starts, and the time that was said holds", str(now))
-        back(run)
-        cut = h.entries("workroom.restart")[-1]["detail"]
-        v = at_work(long, 5)
-        check(cut["waited_s"] >= LONGER * MINUTE - 1 and states(v) == ["interrupted"] * 4 + ["running"],
-              "when the time is up the turn is cut all the same, and goes on after it", str(cut) + str(states(v)))
-        h.wait(late, lambda v: idle(v) and "started after it" in says(v))
+        check(h.task(late)["turns"] == [], "while it waits no new turn starts")
 
         # ------------------------------------------------------------------ minutes for this one restart
-        w = h.ok("POST", "/api/restart", {"wait_minutes": 1})["restart"]["waiting"]
-        check(w["until"] - w["since"] == LONGER * MINUTE and w["until"] - w["closes"] == MINUTE, "minutes to wait are those in which nothing starts, not all of it", str(w))
-        w = h.ok("POST", "/api/restart", {"at_most_minutes": 5})["restart"]["waiting"]
-        check(w["until"] - w["since"] <= 5 * MINUTE + 2, "at most so many minutes in all holds whatever runs", str(w))
+        same = h.ok("POST", "/api/restart", {"wait_minutes": 45})["restart"]["waiting"]
+        check(same["until"] == w["until"], "asked for again with more minutes, the time that was said first holds", str(same))
+        sooner = h.ok("POST", "/api/restart", {"wait_minutes": 20})["restart"]["waiting"]
+        check(sooner["since"] == w["since"] and sooner["until"] < w["until"], "asked for again with fewer, it is sooner", str(sooner))
         h.ok("POST", "/api/restart/cancel")
-        w = h.ok("POST", "/api/restart", {"at_most_minutes": 1})["restart"]["waiting"]
-        check(w["until"] - w["since"] == MINUTE and w["closing"] is True, "and less than the last part is that part alone", str(w))
+        h.wait(late, lambda v: idle(v) and "started after it" in says(v))
+        w = h.ok("POST", "/api/restart", {"wait_minutes": 20, "at_most_minutes": 15})["restart"]["waiting"]
+        check(w["until"] - w["since"] == 15 * MINUTE, "at most so many minutes holds whatever else is said", str(w))
         h.ok("POST", "/api/restart/cancel")
         got = [h.call("POST", "/api/restart", {"at_most_minutes": m})[0] for m in ("5", 1441)]
         check(got == [400, 400] and view()["waiting"] is None, "what is no number of minutes is refused", str(got))
+
+        # ------------------------------------------------------------------ the check ends, and the turn is cut once more
+        for name in ("workroom", "workroom-fence"):
+            shutil.copy2(from_ / name, there / f"{name}.new"); (there / f"{name}.new").rename(there / name)
+        run = view()["run"]
+        h.ok("POST", "/api/restart", {"wait_minutes": 30})
+        open_gate(h, gate)
+        back(run)
+        cut = h.entries("workroom.restart")[-1]["detail"]
+        v = at_work(long, 5)
+        check(cut["waited_s"] < 30 * MINUTE and cut["cut_commands"] == [] and states(v) == ["interrupted"] * 4 + ["running"] and h.task(new)["check"]["state"] == "passed",
+              "when the check has ended Workroom restarts, long before its time is up: the turn is cut once more, and goes on after it", str(cut) + str(states(v)))
+        h.ok("POST", f"/api/projects/{p}/check-command", {"command": ""})
 
         # ------------------------------------------------------------------ told to stop, which is no fault of the turn's
         for n in (6, 7, 8):
@@ -139,12 +148,24 @@ def restart_cuts(base, others):
         check('You had asked the person this' in v["turns"][1]["prompt"] and '"Which one?"' in v["turns"][1]["prompt"]
               and any("waited for your answer, and the question went with it" in n for n in notes(v)),
               "a question a restart cut is asked again, and the agent is told that it went unanswered", v["turns"][1]["prompt"][:500])
-        time.sleep(2 * MINUTE + 1)  # the two minutes a person has to answer at once
-        w = h.ok("POST", "/api/restart")["restart"]["waiting"]
-        check(w["closing"] is True and w["until"] - w["since"] <= WAIT * MINUTE and [(x["asks"], x["longer"]) for x in w["at_work"]] == [(True, False)],
-              "a turn cut before that waits for an answer is not waited for longer", str(w))
-        h.ok("POST", "/api/restart/cancel")
         h.ok("POST", f"/api/tasks/{asks}/stop"); h.wait(asks, idle)
+
+        # ------------------------------------------------------------------ a check's result the agent had not read yet
+        # An agent's own check ended, and Workroom restarted before the agent asked for the result. The line of runs is
+        # gone with the restart; `wait_for` still gives the result, from what the conversation kept of it.
+        h.ok("POST", f"/api/projects/{p}/check-command", {"command": "echo checked"})
+        reads = h.new_task(p, 'say on it\nwrs [["run_check", {"command": "echo kept-result"}]]\nwaitfor go\nsay never', title="Reads later", start=True)
+        ended = lambda v: [e["data"]["check_try"] for e in v["events"] if e["kind"] == "note" and e["data"].get("check_try") in ("passed", "failed", "unsure", "error")]
+        h.wait(reads, ended)
+        again({"now": True})
+        h.wait(reads, lambda v: len(v["turns"]) == 2)
+        h.ok("POST", f"/api/tasks/{reads}/stop"); h.wait(reads, idle)
+        h.prompt(reads, 'wrs [["wait_for", {"run": 1, "seconds": 5}]]\nsay read it')
+        v = h.wait(reads, lambda v: "read it" in says(v))
+        told = [s for s in says(v) if "Run 1 ended a while ago, or before Workroom was started again" in s]
+        check(ended(v) == ["passed"] and told and "kept-result" in told[-1] and "there is no run 1" not in str(says(v)),
+              "a check of the agent's that ended before a restart still gives its result to wait_for afterwards", str(says(v))[-900:])
+        h.ok("POST", f"/api/projects/{p}/check-command", {"command": ""})
 
         # ------------------------------------------------------------------ an agent that answers its team chat
         for name in ("Alpha", "Beta"):

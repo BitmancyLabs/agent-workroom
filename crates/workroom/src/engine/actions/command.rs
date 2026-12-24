@@ -76,8 +76,10 @@ impl Engine {
                 json!({"action": "run_command", "step": step_id, "run": run, "since": now()});
         });
         // A place on this machine, waited for before its time begins. A stop ends the wait as it ends the command.
+        // A restart that waits does not hold it back, and waits for it: nothing asks for it again after a restart.
         let gone = || stop.load(Ordering::SeqCst);
-        let place = self.heavy_place(task_id, "The workflow's command", &gone, &|| {});
+        let place =
+            self.heavy_place_through_restart(task_id, "The workflow's command", &gone, &|| {});
         if place.is_some() {
             self.emit(
                 task_id,

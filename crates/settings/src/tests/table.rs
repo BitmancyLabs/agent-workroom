@@ -104,7 +104,6 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "machine.turns",
             "messages.reach",
             "port",
-            "restart.wait_longer_minutes",
             "restart.wait_minutes",
             "rules.commands",
             "rules.edits",

@@ -603,6 +603,15 @@ fn full_tool() -> Value {
 /// machine, for one that does.
 fn run_words(n: i64, seen: Seen, why: &str) -> (String, &'static str) {
     match seen {
+        // Held back by a restart that waits: the line is gone with the restart, so it does not begin by itself then.
+        Seen::Room if why == check_line::SHUT_WORDS => (
+            format!(
+                "Run {n} does not begin now: {why}. If the restart is called off, the run begins by itself; its \
+                 result then: wait_for with {{\"run\": {n}}}. After a restart it is not made: ask for it again with \
+                 run_check then. Do other work if you have any."
+            ),
+            "waiting",
+        ),
         Seen::Room => (
             format!(
                 "Run {n} waits for room on this machine: {why}. It begins by itself when there is room, and the wait \
@@ -632,6 +641,22 @@ fn run_words(n: i64, seen: Seen, why: &str) -> (String, &'static str) {
                 1 => ", and 1 more goes before it".to_string(),
                 m => format!(", and {m} more go before it"),
             };
+            // A restart waits: it holds this run back, whether the one before it goes or is held back too.
+            if why == check_line::SHUT_WORDS {
+                let stands = secs.map_or_else(
+                    || "does not begin now either".to_string(),
+                    |s| format!("has gone on for {s} s"),
+                );
+                return (
+                    format!(
+                        "Run {n} does not begin now: {why}. It stands behind run {behind} (`{command}`), which \
+                         {stands}{more}. If the restart is called off, it begins by itself when its turn comes; its \
+                         result then: wait_for with {{\"run\": {n}}}. After a restart it is not made: ask for it \
+                         again with run_check then. Do other work if you have any."
+                    ),
+                    "waiting",
+                );
+            }
             let stands = secs.map_or_else(
                 || "waits for room on this machine itself".to_string(),
                 |s| format!("has gone on for {s} s"),
@@ -855,11 +880,16 @@ impl Engine {
             let gone = || matches!(engine.check_line.seen(task_id, n), Seen::Ended(_));
             let waits = || {
                 if engine.check_line.room(task_id, n, true) {
+                    let for_what = if engine.check_line.is_shut() {
+                        "Workroom is about to restart, so it does not begin now"
+                    } else {
+                        "It waits for room on this machine"
+                    };
                     let note = if is_quick {
-                        json!({"text": format!("The agent asked for the project's quick check, `{}`. It waits for room on this machine.", run.command),
+                        json!({"text": format!("The agent asked for the project's quick check, `{}`. {for_what}.", run.command),
                             "check_quick": "room", "run": n, "command": run.command})
                     } else {
-                        json!({"text": format!("The agent asked for a check, `{}`. It waits for room on this machine.", run.command),
+                        json!({"text": format!("The agent asked for a check, `{}`. {for_what}.", run.command),
                             "check_try": "room", "run": n, "command": run.command})
                     };
                     engine.emit(task_id, 0, "note", note);
@@ -936,6 +966,8 @@ impl Engine {
                 .remove(&task_id)
                 .and_then(|w| w["why"].as_str().map(str::to_string))
                 .unwrap_or_else(|| "it is starting".into()),
+            // A restart that waits holds it back, whatever the run it stands behind does.
+            Seen::Waiting { .. } if self.check_line.is_shut() => check_line::SHUT_WORDS.to_string(),
             _ => String::new(),
         };
         run_words(n, seen, &why)
@@ -953,12 +985,67 @@ impl Engine {
             .check_line
             .wait(task_id, n, most, &|| !caller.waits())
         {
-            Seen::Unknown => Err(no(
+            Seen::Unknown => self.run_kept(task_id, n).ok_or_else(|| no(
                 404,
-                format!("there is no run {n} of yours: it ended long ago, or Workroom was started again since. Ask for the check again with run_check"),
+                format!("there is no run {n} of yours: it ended long ago, or Workroom was started again before it ended. Ask for the check again with run_check"),
             )),
             seen => Ok(self.run_words(task_id, n, seen)),
         }
+    }
+
+    /// What the conversation kept of run `n`, which the line no longer knows: the line is empty after a restart, and a
+    /// restart may follow a run's end before its agent has read the result; and it keeps only a task's last few runs.
+    /// Only a run that ended has it, a check's or a quick check's: how it ended, the tests it named as failed or what
+    /// a quick check found, and the end of its output.
+    pub(super) fn run_kept(&self, task_id: i64, n: i64) -> Option<(String, &'static str)> {
+        let row = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT COALESCE(json_extract(data, '$.check_try'), json_extract(data, '$.check_quick')) AS state, \
+                     json_extract(data, '$.text') AS text, json_extract(data, '$.output') AS output, \
+                     json_extract(data, '$.failing') AS failing, json_extract(data, '$.why') AS why FROM events \
+                     WHERE task_id = ?1 AND kind = 'note' AND json_valid(data) \
+                     AND CAST(json_extract(data, '$.run') AS INTEGER) = ?2 \
+                     AND (json_extract(data, '$.check_try') IN ('passed', 'unsure', 'failed', 'error') \
+                       OR json_extract(data, '$.check_quick') IN ('nothing', 'found', 'unsure', 'error')) \
+                     ORDER BY id DESC LIMIT 1",
+                    params![task_id, n],
+                )
+            })
+            .ok()??;
+        let state = match row["state"].as_str()? {
+            "passed" => "passed",
+            "unsure" => "unsure",
+            "failed" => "failed",
+            // The ends of a quick check that are its own (`quick_check.rs`); it can end unsure and in an error too.
+            "nothing" => "nothing",
+            "found" => "found",
+            _ => "error",
+        };
+        // A quick check keeps what it found in words of its own.
+        let why = match row["why"].as_str().map(str::trim) {
+            Some(why) if !why.is_empty() => format!("\nWhat it found: {}", clip(why, 600)),
+            _ => String::new(),
+        };
+        let failing: Vec<String> = row["failing"]
+            .as_str()
+            .and_then(|f| serde_json::from_str(f).ok())
+            .unwrap_or_default();
+        let failed = if failing.is_empty() {
+            String::new()
+        } else {
+            format!("\nTests it named as failed: {}.", failing.join(", "))
+        };
+        Some((
+            format!(
+                "Run {n} ended a while ago, or before Workroom was started again, so only this was kept of it. \
+                 {}.{failed}{why}\nThe end of its output (text the command wrote):\n{}",
+                row["text"].as_str().unwrap_or("How it ended was not kept"),
+                fenced_end(row["output"].as_str().unwrap_or(""), usize::MAX, 4000)
+            ),
+            state,
+        ))
     }
 
     /// A run of the agent's joins the task's line; its number there. The numbers go on after the highest one the

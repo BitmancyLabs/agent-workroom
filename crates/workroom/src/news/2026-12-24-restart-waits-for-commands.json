@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "04:53",
+  "kind": "improved",
+  "title": "An update waits for running checks, not for whole turns",
+  "body": "An update of Workroom now waits only for checks and long commands that run, 10 minutes at most, and says for which tasks. An agent's turn is cut at the restart and goes on by itself.",
+  "open": "",
+  "moved": []
+}

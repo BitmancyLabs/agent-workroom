@@ -415,8 +415,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent's code runs outside the sandbox, with the network and whatever the CI gives a push to the branch, so the
    setting says to give those branches no secret, and a commit that changes `.github/` is not pushed. A failed run is
    the check's failure, kept, shown and sent back as a local one is; a run the code cannot have caused to end so
-   (cancelled, waiting for approval, not started, out of time) is an error, for you. Your CI must run on pushes to
-   `workroom-check/*`; when no check starts within 4 minutes, the check could not run.
+   (cancelled, waiting for approval, not started, out of time) is an error, for you. So is a job that only reports
+   whether the others passed and failed because one of them was cancelled: one that began when a cancelled job and
+   all else of the same run of the workflow was over, and failed within two minutes, is taken for that. Nothing is
+   sent to the agent, and its page is shown to you. A failure of the code's own beside it goes back as ever, with its
+   own log only. Your CI must run on pushes to `workroom-check/*`; when no check starts within 4 minutes, the check
+   could not run.
    What else a check may use is yours to turn on, for each project: sandboxes of its own (the calls
    that takes are open in the check's sandbox, which has no relay to the network; of the agents, they are open to Claude
    Code alone, for the sandbox it puts each command in:
@@ -862,10 +866,34 @@ in with the page password, or is refused when there is none. What holds the door
   hold it.
 - **The sign-in is checked from outside, by another project's rules.** `scripts/sign_in_check.py`, an unchanged copy
   of Latchwise's own check, drives a running Workroom as a stranger would (`crates/workroom/tests/sign_in_rules.rs`,
-  in `cargo test`, so on every pull request). Where it cannot run, the test fails and says NOT RUN. One
-  difference is chosen, and the test gives the check Workroom's own number: Latchwise says a body is at most 2 MB, and
-  a signed-in person's may be 12 MB here, for attached files. Three more differences that its check does not ask about
-  are written at the top of `crates/signin/src/lib.rs`.
+  in `cargo test`, so on every pull request). Where it cannot run, the test fails and says NOT RUN. Where Workroom
+  differs from the rules is written at the top of `crates/signin/src/lib.rs` and in the README, the same in both. The check
+  is given Workroom's own number for one of them: Latchwise says a body is at most 2 MB, and a signed-in person's may be
+  12 MB here, for attached files. It does not ask about the others.
+- **A sign-in is a person's** (`crates/signin/src/account.rs`). The account is a person's id and their password, nothing
+  else. The password stays in `page-password`; `page-account` beside it says whose it is, so an older Workroom still opens
+  with the same files. There is one account and no way to add another. A password from before is the one person's from the
+  first start on. A request with a sign-in is that person's, one from this user's own browser or a command here is the
+  person's who runs the computer, and one that is only signing in, or choosing the first password, is nobody's until it
+  succeeded. A person who was removed is let in no more, and their sign-ins end at their next request or the next start.
+  Each kept sign-in says whose it is, when it began and was last used, and the kind of device in words of Workroom's own,
+  never a browser's text. At most 100 are kept; one more ends the one not used for the longest time.
+  What a missing or damaged file does: `page-account` missing while the password is there is as at the first start, the
+  password is the one person's; `page-password` missing, or either file unreadable or damaged, lets nobody in from
+  elsewhere, and the page says why. This user's own browser goes on in every case.
+  The account is in no backup and outlives the database, which can be put back or made anew. When it names somebody the
+  database does not know, a start makes them again with the same id and has them run the computer in the place of the one
+  just made (`people::at_start`), so there are never two of one person. That is only for somebody just made, who has
+  nothing: where the person who runs the computer has a name, or anything in the database is kept with their id, the
+  account is another data folder's, started with the same settings. Nobody and no file changes then, nobody is let in from
+  elsewhere, and the page, the start's log and `workroom password status` say to delete `page-account` if this is the
+  right data folder: the password is then the person's here, at once.
+  Whether a person is known and not removed is read for every request with a sign-in. When that read fails, the request is
+  answered 503 "try again" and lets nobody in, the sign-in stays, and an open live stream sends nothing and asks again
+  until it can tell: a read that failed is never shown as a sign-in that ended.
+  What this does not hold: with `page-account` deleted and the database made anew, nothing says who the person was. They
+  get a new id, and browsers that were signed in must sign in again. Tests in `crates/signin/src/tests.rs`, `people.rs`,
+  `api/tests.rs`, `database/tests.rs`, `pages-sign-in.mjs` and the flow parts `harder` and `whose_password` hold it.
 - **No one address holds every connection.** At most 256 connections are served at once; one more is closed
   unanswered. An address other than this user's own programs on this machine holds at most 32 of them (an IPv6
   address is counted by its /64, the block one network is given), and all such addresses together at most 224, so
@@ -978,7 +1006,7 @@ the record's lock keeps appends out, and the database after, without the lock, w
 rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
 moment, and appends are not held up for the database's copy. With them goes the settings folder; keys stay out, as each
 is promised to be in one file only, and so does what is secret in the settings folder (`backup/secrets.rs`): the local
-authority's folder `https/`, `page-password` and `page-sessions`, the file `https.key` names, agents' sign-in files and
+authority's folder `https/`, `page-password`, `page-account` and `page-sessions`, the file `https.key` names, agents' sign-in files and
 accounts' login folders, all known by their real paths wherever in the folder they are; and any other file that is a
 private key or a sign-in by its name (`.pem`, `.key`, `.env`, `credentials.json` and the like) or by what it holds (a
 PEM or PGP private key, a password's hash). When the settings file cannot be read, so that what it names is not known,
@@ -1142,7 +1170,8 @@ new word of that file is read one version before anything writes it: this one is
 
 A person (`people.rs`, [record.md](record.md#which-person)) is a row of the table `people`: an id no other Workroom gives,
 and a name that may be empty. The first start makes one, for whoever runs the computer, and asks nobody for a name. Which
-person a request is from is answered in one place, `person_of` in `api/mod.rs`: today it is always that one. From there the
+person a request is from is answered in one place, `person_of` in `api/mod.rs`: whose sign-in it came with, and without one,
+from this computer, whoever runs it. Today that is one and the same person. From there the
 person goes along with the thread (`people::by`), as what set a workflow's run off does (`engine/acting.rs`), and whoever
 writes an entry or a row takes it from there. Tasks (whose it is, and who made it), turns, waiting messages, messages between
 agents, answers, rules, shared folders, checks and places in a line keep the id in `person_id`. What happens later (a message
@@ -1261,29 +1290,39 @@ it was before. What is promised of them:
   stop Workroom is told of (SIGTERM, SIGINT, SIGHUP: its service stopped, a reboot, Ctrl+C), which it writes on the
   turns that run in the moment before it ends (`engine/stopping.rs`, two seconds at most). A check a restart cuts runs
   again, for whoever asked for it.
-- **A restart waits for running work, up to a limit.** This reverses an earlier choice, that an update never waits
-  because a cut turn goes on by itself: it does, but each cut costs a fresh start and a half-done test run, and
-  updates close together cut a slow turn again and again. A restart asked for (`POST /api/restart`: the page, or
-  `workroom service restart`) starts no new turn from then on, and happens when no turn, check or workflow command
-  runs any more, or after `restart.wait_minutes` (15 unless changed; `{"now": true}` does not wait). What would have
-  started is kept: a message in its line, any other turn in the store (`resume_after_limit`, `held`), and starts after
-  the restart, or at once when the person calls it off (`POST /api/restart/cancel`). `GET /api/restart` says what is
-  waited for. A turn whose files are still being copied into its sandbox counts as running and is waited for even past
-  the limit, since nothing in the store says yet that it is there; a Stop finds it too. A turn cut in the end stays marked as running, so the start treats it as any cut turn; that it was cut on
-  purpose is in a field of its own (`turns.cut_why`), which its agent, the task's conversation and the page say. For a
-  service, systemd restarts it once the wait is over, so a new unit file is used. A plain `systemctl restart` or
-  `stop`, a signal and the machine going down end Workroom at once, as before: systemd's own stop has 30 seconds, and
-  a longer one would hold up a shutdown.
-- **A turn that was cut on purpose is waited for longer, and holds nobody up.** While such a turn runs, a restart takes
-  up to `restart.wait_longer_minutes` in all (60 unless changed; 0: no longer than for any other). It then has two
-  parts: an open one, in which new turns start as usual, and the closing one described above, in which none does. The
-  closing part begins when no such turn runs any more, or when `restart.wait_minutes` are left of the whole; so a
-  restart always has an end, and new work is never held longer than before. `wait_minutes` in the request (`--wait`) is
-  the closing part of this one restart, `at_most_minutes` (`--at-most`) the most for all of it. A turn that has waited
-  two minutes for the person's answer is not waited for longer.
+- **A restart waits for running commands, not for turns.** A restart asked for (`POST /api/restart`: the page, or
+  `workroom service restart`) happens when no command that takes long runs any more (a check, a build or test command
+  an agent's turn runs in the heavy line, a workflow's command; `engine/check_line.rs`), or after
+  `restart.wait_minutes` (10 unless changed; 0 and `{"now": true}` do not wait). The time is one, counted from the
+  ask: `wait_minutes` in the request (`--wait`) sets it for this one restart, `at_most_minutes` (`--at-most`) is a cap
+  on it, and an ask that comes while it waits can only make it sooner. From the ask on no new turn starts and no new
+  command that takes long (none that goes through that line, also one known to be small): a turn that asks for one
+  stands in line and is told why; what an agent runs itself in its sandbox, such as git or reading files, goes on. A
+  check that runs in the project's CI is not waited for: its runs go on there while Workroom restarts, and the check
+  that begins again afterwards reads them, so a cut costs it nothing. The one
+  exception is a workflow's own command: nothing of a workflow is run again after a restart, so one that comes due
+  during the wait still starts, and is waited for from when it is asked for, also while it waits for room on the
+  machine. Once the wait is over and the restart is being made, none starts at all: it would only be cut. A workflow's
+  command that is cut in the end is not run again, and its task says so (`GET /api/restart` marks it `again: false`).
+  What would have started is kept: a message in its line, any other turn in the store (`resume_after_limit`, `held`), and
+  starts after the restart, or at once when the person calls it off (`POST /api/restart/cancel`). `GET /api/restart`
+  says what is at work and, for each, whether the restart waits for it (`waited`). A turn whose files are still being
+  copied into its sandbox is waited for even past the limit, since nothing in the store says yet that it is there; a
+  Stop finds it too. A turn cut in the end stays marked as running, so the start treats it as any cut turn; that it
+  was cut on purpose is in a field of its own (`turns.cut_why`), which its agent, the task's conversation and the page
+  say. For a service, systemd restarts it once the wait is over, so a new unit file is used. A plain
+  `systemctl restart` or `stop`, a signal and the machine going down end Workroom at once, as before: systemd's own
+  stop has 30 seconds, and a longer one would hold up a shutdown.
+- **Why not for turns.** This reverses two earlier choices: that a restart waits for running turns to end, and that a
+  turn cut before is waited for longer (`restart.wait_longer_minutes`, which is retired: a settings file that still
+  has it is read, and it does nothing). Measured on a busy install, turns ran for one to three hours, so a wait of 40
+  minutes spared almost none of them, held every update back by that long, and still cut the commands inside them. A
+  cut turn costs little: its conversation is kept, and it goes on within a minute or two. A cut command costs its
+  whole run so far, often many minutes. So the wait is spent where the loss is. How often a turn was cut before is
+  still said where a restart waits, and three stops in a row that nobody asked for still leave a turn to the person.
 - **A Workroom that runs keeps the two programs it started with** (`programs.rs`). An update puts its files in place
-  before it asks for the restart, and the open part lets turns start after that; they would run the old Workroom with
-  the next version's `workroom-fence`. So each start copies `workroom` and `workroom-fence` into `programs/PID/` of the
+  before it asks for the restart, and until the ask turns and commands start as usual, and a check that runs when it is
+  asked starts its next step after that; they would run the old Workroom with the next version's `workroom-fence`. So each start copies `workroom` and `workroom-fence` into `programs/PID/` of the
   data folder, checks that both run there, and starts every sandbox from that copy; the start's own sandbox trial uses
   it too. Where a sandbox is shown `workroom` itself (read-only, as before), it is shown the copy. This loosens nothing:
   the copies are the files that were installed, byte for byte; the folder is the person's alone (0700, the files 0500),
@@ -1294,7 +1333,7 @@ it was before. What is promised of them:
   A debug build that is asked to (`WORKROOM_TEST_PROGRAMS_LINKED`, for the tests, which start a Workroom several hundred
   times a run) gives the two files a second name there instead of a copy, with the installed files' own rights; no
   release build reads that. Where they cannot be made, the
-  installed programs are used as before, the start says so, and there is no open part. The test is `flow_restart_cuts.py`:
+  installed programs are used as before, and the start says so. The test is `flow_restart_cuts.py`:
   a task starts while the installed sandbox program is one that cannot run.
 - **Work that a restart cut comes back beside the page.**
   The page does not wait for that work either: it opens first, and each task's work comes back beside it, four tasks

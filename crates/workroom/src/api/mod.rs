@@ -29,6 +29,7 @@ use crate::checks;
 use crate::engine::{lock, no, now, Afresh, Config, Engine, Refusal, R};
 use crate::machine_checks;
 use crate::password;
+use crate::people::Standing;
 use crate::settings::{self, Settings};
 
 // The parts of the module, whose items are named as the module's own.
@@ -277,10 +278,7 @@ fn body_limit(
     port: u16,
     at: i64,
 ) -> usize {
-    let trusted = own_head(peer, headers, port)
-        || gate
-            .password_hash()
-            .is_some_and(|hash| gate.signed_in_with(headers, &hash, at));
+    let trusted = own_head(peer, headers, port) || gate.who(headers, at).is_some();
     if trusted {
         MAX_BODY
     } else {
@@ -316,16 +314,17 @@ fn handle(
     // Another account on this machine is refused before it says anything, as it always was, unless a password lets
     // it sign in. Where there are hooks its request is read first: a sender on this
     // machine (a tunnel's program, under an account of its own) reaches a hook and nothing else.
-    if peer == Peer::Here
-        && gate.password_hash().is_none()
-        && !gate.in_setup()
-        && !engine.has_hooks()
-    {
-        return respond_json(
-            &mut stream,
-            403,
-            &json!({"error": without_password(peer, &Request::empty(), port)}),
-        );
+    if peer == Peer::Here && !gate.in_setup() && !engine.has_hooks() {
+        let why = match account_here(&engine, &gate) {
+            Ok(Some(_)) => None,
+            Ok(None) => Some(without_password(peer, &Request::empty(), port).to_string()),
+            Err(why) => Some(why),
+        };
+        if let Some(why) = why {
+            respond_json(&mut stream, 403, &json!({"error": why}));
+            // Or the sender may be reset before it reads why.
+            return close_unread(&mut stream);
+        }
     }
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let most = |path: &str, headers: &HashMap<String, String>| match hook_of(path) {
@@ -405,49 +404,70 @@ fn handle(
     }
     // Let in by its sign-in, not as this user's own.
     let by_sign_in = !own(peer, &req, port);
-    let person = person_of(&engine, &req);
+    let Ok(person) = person_of(&engine, &gate, &req, by_sign_in) else {
+        return cannot_tell(&req, &mut stream);
+    };
     crate::people::by(&person, || {
-        answer(&engine, &gate, &req, &mut stream, peer, port, by_sign_in);
+        if person.is_empty() {
+            return not_let_in(&engine, &gate, &req, &mut stream, peer, port);
+        }
+        answer(&engine, &gate, &req, &mut stream, by_sign_in);
     });
 }
 
-/// Which person a request is from, for all that is written down of it. The one place that says so, whoever is let in.
+/// Which person a request is from, for all that is written down of it. The one place that says so. Empty: nobody's, and
+/// it is not let in.
 ///
-/// Until people have an account each, everyone who is let in is the person who runs this computer: a browser here, one
-/// elsewhere that signed in with the page password, and the `workroom` commands, whose requests come from here too. With a
-/// second person, a request with a sign-in (`_req`) is from who signed in; the page on this computer, which needs none, has
-/// to ask who it is as well; and a command stays the person's who runs the computer (`Engine::own_person`).
-fn person_of(engine: &Engine, _req: &Request) -> String {
-    engine.own_person.clone()
+/// One that is let in by its sign-in is from who signed in, unless they were removed: their sign-ins then end here. One
+/// that needs none (`by_sign_in` false: a browser on this computer, and the `workroom` commands, whose requests come from
+/// here too) is from the person who runs the computer. A request that is only signing in, or choosing the first password,
+/// is nobody's; what it did is written down as the account's person's once it succeeded (`gate.rs`).
+///
+/// An error: the sign-in holds, and it could not be read just now whether its person was removed. The request is not let in
+/// either, but the sign-in stays: whoever asks says "try again", never that it ended.
+fn person_of(
+    engine: &Engine,
+    gate: &Gate,
+    req: &Request,
+    by_sign_in: bool,
+) -> Result<String, String> {
+    if !by_sign_in {
+        return Ok(engine.own_person.clone());
+    }
+    let Some(person) = gate.who(&req.headers, now()) else {
+        return Ok(String::new());
+    };
+    Ok(match engine.person_standing(&person)? {
+        Standing::Here => person,
+        Standing::Removed => {
+            gate.end_all(&person);
+            String::new()
+        }
+        // Another data folder's person (`account_here` says so). Their sign-ins are not this one's to end.
+        Standing::Unknown => String::new(),
+    })
 }
 
-/// Answer a request that may be a person's: what is written down of it is theirs.
-fn answer(
+/// Answer a request that is nobody's: what there is to sign in with, or why there is nothing.
+fn not_let_in(
     engine: &Arc<Engine>,
     gate: &Gate,
     req: &Request,
     stream: &mut Conn,
     peer: Peer,
     port: u16,
-    by_sign_in: bool,
 ) {
-    if by_sign_in {
-        let Some(hash) = gate.password_hash() else {
-            if gate.in_setup() {
-                let from = stream_peer(stream);
-                return setting_up(engine, gate, req, stream, &from);
-            }
-            return respond_json(
-                stream,
-                403,
-                &json!({"error": without_password(peer, req, port)}),
-            );
-        };
-        if !gate.signed_in(req, &hash, now()) {
-            let from = stream_peer(stream);
-            return signed_out(engine, gate, req, stream, &hash, &from);
-        }
+    let from = stream_peer(stream);
+    match account_here(engine, gate) {
+        Ok(Some(account)) => signed_out(engine, gate, req, stream, &account, &from),
+        Ok(None) if gate.in_setup() => setting_up(engine, gate, req, stream, &from),
+        Ok(None) => refused(req, stream, without_password(peer, req, port)),
+        Err(why) => refused(req, stream, &why),
     }
+}
+
+/// Answer a person's request: what is written down of it is theirs.
+fn answer(engine: &Arc<Engine>, gate: &Gate, req: &Request, stream: &mut Conn, by_sign_in: bool) {
     if let Err((status, why)) = admit(req) {
         return respond_json(stream, status, &json!({"error": why}));
     }
@@ -462,8 +482,8 @@ fn answer(
         return respond_with(stream, 200, kind, b"{\"ok\":true}", &cookie);
     }
     if req.method == "GET" && req.path == "/api/signin" {
-        // An open page asks this to tell a sign-in that ended (`signed_out`, `setting_up` and the refusal above answer
-        // it then) from a server that is only out of reach.
+        // An open page asks this to tell a sign-in that ended (`not_let_in` answers it then) from a server that is only
+        // out of reach.
         return respond_json(stream, 200, &json!({"signed_in": true}));
     }
     if req.method == "POST" && req.path == "/api/signout" {
@@ -485,11 +505,12 @@ fn answer(
     if req.method == "GET" && req.path == "/api/events" {
         let _ = stream.set_read_timeout(None);
         // A stream outlives the request that opened it, so its sign-in is asked for again while it runs.
-        let still = || {
-            gate.password_hash()
-                .is_some_and(|hash| gate.signed_in(req, &hash, now()))
+        let still = || match person_of(engine, gate, req, by_sign_in) {
+            Ok(person) if person.is_empty() => Still::Ended,
+            Ok(_) => Still::Holds,
+            Err(_) => Still::CannotTell,
         };
-        let still: Option<&dyn Fn() -> bool> = if by_sign_in { Some(&still) } else { None };
+        let still: Option<&dyn Fn() -> Still> = if by_sign_in { Some(&still) } else { None };
         return events(engine, req, stream, still);
     }
     if req.method == "GET" && req.path == "/api/health" {
@@ -541,6 +562,7 @@ impl Request {
         }
     }
 
+    #[cfg(test)]
     fn with_cookie(token: &str) -> Request {
         let mut r = Request::empty();
         r.headers
@@ -679,6 +701,12 @@ fn start(words: &[String]) -> Result<(), String> {
             gate: gate.clone(),
         },
     )?;
+    // Whose the page password is, settled before anything asks who runs this computer. Where the account's file cannot be
+    // read, or names another data folder's person, nobody signs in, which is said below, and the person here goes on as
+    // they are.
+    let named = signin::account::named(settings.path.as_deref()).unwrap_or_default();
+    let own = crate::people::at_start(&crate::paths::db_file(&home), named.as_deref())?;
+    gate.belongs_to(&own);
     let engine = Engine::open(
         home.clone(),
         Config {
@@ -702,12 +730,21 @@ fn start(words: &[String]) -> Result<(), String> {
     );
     let scheme = if https.is_some() { "https" } else { "http" };
     let at = outward(host).map_or("THIS-MACHINE".to_string(), |ip| shown_at(ip, port));
+    let account = account_here(&engine, &gate);
+    match &account {
+        Err(why) => eprintln!("workroom: warning: {why}"),
+        // Removed while Workroom was stopped: their sign-ins end now, not at their next request.
+        Ok(Some(a)) if engine.person_standing(&a.person)? == Standing::Removed => {
+            gate.end_all(&a.person)
+        }
+        Ok(_) => {}
+    }
     if !host.is_loopback() {
         println!(
             "  open to other machines on {}: a browser there signs in with the page password",
             shown_at(host, port)
         );
-        if gate.password_hash().is_none() {
+        if matches!(account, Ok(None)) {
             let code = gate.open_setup()?;
             println!("  no page password yet: open this link once, in the browser you will use, to choose one");
             println!(

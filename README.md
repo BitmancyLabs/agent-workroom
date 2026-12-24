@@ -143,23 +143,22 @@ sudo loginctl enable-linger $USER
 |---|---|
 | `workroom service status` | Whether it runs, is started at login, lingers, and whether the page answers |
 | `workroom service logs [-f]` | What it printed (from the journal) |
-| `workroom service restart` | After an update. It waits for running agents and checks first (below) |
+| `workroom service restart` | After an update. It waits for running checks and other long commands first (below) |
 | `workroom service restart --now` | Restart at once and cut what runs, for when something is broken |
-| `workroom service stop` / `start` | Stop it or start it, until the next login. A stop does not wait for agents |
+| `workroom service stop` / `start` | Stop it or start it, until the next login. A stop does not wait for anything |
 | `workroom service uninstall` | Stop it and remove the unit; your data and settings stay |
 | `workroom service install --dry-run` | Print the unit it would write, and do nothing |
 
-**A restart waits for running work.** After `workroom service restart` (or `service install` over a service that runs,
-or **Restart Workroom** on the page) no new turn starts, running turns and checks come to their end, and Workroom
-restarts as soon as nothing is left, or after 15 minutes at most (`restart.wait_minutes`, or `--wait MINUTES` for one
-restart). What would have started meanwhile is kept and starts after it. The command and the page say what is waited
-for; the page also has **Restart now** and **Don't restart**. A turn still running when the time is up is cut: the task
-and its agent are told so, its work so far is kept, and it goes on by itself after the restart, however often that
-happens. `systemctl --user restart workroom` does not wait: use the command above.
-
-**A turn that a restart already cut is waited for longer:** an hour at most in all (`restart.wait_longer_minutes`; 0
-turns it off). New turns start as usual meanwhile, until the last 15 minutes. `--at-most MINUTES` says how long one
-restart may take whatever runs. A turn that waits for your answer is not waited for longer.
+**A restart waits for running commands, not for turns.** After `workroom service restart` (or `service install` over a
+service that runs, or **Restart Workroom** on the page) no new turn starts and no new command that takes long. Checks
+and other long commands that run then come to their end, and Workroom restarts as soon as none is left, or after 10
+minutes at most (`restart.wait_minutes`; `--wait MINUTES` or `--at-most MINUTES` for one restart). A turn is not
+waited for: one that still runs is cut, the task and its agent are told so, its work so far is kept, and it goes on by
+itself after the restart, however often that happens. A command that was cut would begin again from its start, which
+is why those are waited for. What would have started meanwhile is kept and starts after it, except a check that an
+agent asked for itself: its agent is told, and asks again. The command and the page say what is waited for; the page
+also has **Restart now** and **Don't restart**. `systemctl --user restart workroom` does not wait: use the command
+above.
 
 With `host` set to an address other machines reach, choose the page password first (`workroom password set`):
 `service install` refuses until there is one, since a service would print the one-time setup link into the journal,
@@ -203,7 +202,15 @@ Open it on your phone or laptop, choose a password, and that browser is signed i
 sign-in page; your own browser on the machine still does not. `workroom password set` chooses or changes it from the
 terminal instead, `workroom password clear` removes it and signs every browser out, and `workroom password status` says
 whether one is set. `workroom config set host 0.0.0.0` keeps the address for every start. The password is kept as a
-hash in `page-password`, beside the settings file. A sign-in ends after a week in which nobody used the page in
+hash in `page-password`, beside the settings file, and a new one has at least 15 characters (a shorter one from before works
+until it is changed). `page-account`, beside it, says whose it is: yours, the person who runs the computer. There is one
+account for now, and no way to add another. When either file is damaged or cannot be read, nobody signs in and the page
+says why; your own browser on the machine goes on. When `page-account` alone is missing, the password is yours again. When it
+is missing and the database is new too, nothing says who you were: you get a new id, and browsers that were signed in must
+sign in again. When another data folder was started with the same settings first, the password is its person's, and yours
+says so and lets nobody in from elsewhere: delete `page-account`, and the password is yours. A
+sign-in is kept with whose it is, when it began and was last used, and the kind of device ("Chrome on Windows"), never what the
+browser said of itself. A sign-in ends after a week in which nobody used the page in
 that browser (opened it, or pressed, typed or scrolled in it; a tab only left open does not count), and at the latest
 90 days after signing in. It outlives a restart of Workroom (an update or a deploy): `page-sessions`, beside it, keeps a
 SHA-256 of each session's token, never the token itself. Setting or clearing the password signs every browser out. A
@@ -215,8 +222,19 @@ carry at most 16 KB, and the page serves at most 256 connections at once. Behind
 proxy's address, so they share one count.
 
 The sign-in is checked against the rules of [Latchwise](https://github.com/Ait0u5hi/latchwise) (a project of its own)
-on every pull request (`crates/workroom/tests/sign_in_rules.rs`). One difference is chosen: Latchwise says a
-request may carry at most 2 MB, and here a signed-in person's may carry 12 MB, because people attach files.
+on every pull request (`crates/workroom/tests/sign_in_rules.rs`). What differs from its rules, and is known (the top of
+`crates/signin/src/lib.rs` has the same list):
+
+- Wrong guesses are limited for each address they come from, with a total for all addresses beside it. The rules count
+  them for the whole app (SI-7).
+- A password is taken as it was typed. The rules bring it to one Unicode form first (SI-5); an older Workroom would then
+  refuse the same password.
+- A signed-in person's request may carry 12 MB, because people attach files. The rules say 2 MB (SI-12).
+- A change sent with `Sec-Fetch-Site: none` is taken, and so is one from the page's own address over plain HTTP when the
+  page is served over HTTPS. The rules refuse both (SI-12).
+- A wrong password or setup code is not written to the record. The rules want failures there too (SI-22).
+- Left out for now: roles (SI-21), backup codes (SI-19), and deleting an account or exporting a person's data from the
+  page (SI-23). A person marked as removed is let in no more, and their sign-ins end.
 
 **HTTPS, served by Workroom itself.** A page that listens beyond this machine is served over HTTPS on the same port
 (`https.serve`: `auto`, the default, `on` or `off`). Browsers give the microphone and the clipboard only to a secure
@@ -263,8 +281,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `https.cert` | `WORKROOM_HTTPS_CERT` | A certificate of your own for HTTPS, a PEM file with its chain (with https.key); empty: one signed by Workroom's local authority | |
 | `https.key` | `WORKROOM_HTTPS_KEY` | The private key of https.cert, a PEM file | |
 | `https.names` | `WORKROOM_HTTPS_NAMES` | More names the local authority's certificate for this machine covers, split at commas, such as a name your router gives it (default: localhost, the host name and .local, its addresses) | |
-| `restart.wait_minutes` | `WORKROOM_RESTART_WAIT_MINUTES` | How many minutes a restart of Workroom, such as for an update, waits at most for running turns and checks to end before it cuts them; no new turn starts meanwhile (default 15; 0: do not wait) | |
-| `restart.wait_longer_minutes` | `WORKROOM_RESTART_WAIT_LONGER_MINUTES` | How many minutes a restart of Workroom takes at most in all when a turn runs that a restart already cut; new turns start as usual until the last restart.wait_minutes of them (default 60; 0: no longer than for any other) | |
+| `restart.wait_minutes` | `WORKROOM_RESTART_WAIT_MINUTES` | How many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile, except a command that a workflow runs (default 10; 0: do not wait) | |
 | `agent.kind` | `WORKROOM_AGENT_KIND` | The agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default: the first of claude, copilot and antigravity found on PATH, one signed in first) | yes |
 | `agent.kinds` | `WORKROOM_AGENT_KINDS` | More agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none) | |
 | `agent.default` | `WORKROOM_AGENT_DEFAULT` | What new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's) | |

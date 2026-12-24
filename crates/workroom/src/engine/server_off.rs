@@ -134,7 +134,7 @@ impl Engine {
                  the server, then send a message to go on, or give the task another account."
             );
             self.tell_failed(task_id, sid, &said);
-            self.set_task(task_id, TaskState::Idle, &clip_ends(&said, 300));
+            self.set_task_for_sure(task_id, TaskState::Idle, &clip_ends(&said, 300));
             return TurnAfter::Done;
         }
         self.tell(

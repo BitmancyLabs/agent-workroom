@@ -19,7 +19,9 @@ A step that no person took (`workroom`, an agent, a schedule, a webhook) has the
 One that a workflow took because a person set it off (`principal` is `person`) has that person's. An entry without the
 field is from before Workroom kept this, or about nobody's work, such as a start of Workroom: nothing is filled in afterwards.
 
-There is one person so far, the one who runs this computer, and everyone who is let in to the page is taken for them. Nobody
+There is one person so far, the one who runs this computer, and the page's password is theirs. A step taken with a sign-in has
+the id of the person whose sign-in it is, and so has the sign-in itself (`page.sign_in`) and choosing the password
+(`page.password_chosen`), once it succeeded: before that a request is nobody's. Wrong passwords are not in the record. Nobody
 can say who a person is in a request or in an agent's tool call: a `person_id` there is refused.
 
 ## Which task or project

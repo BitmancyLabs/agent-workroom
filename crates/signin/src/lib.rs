@@ -1,5 +1,6 @@
-//! Signing in to the page: the password and how it is stored (`password.rs`), the kept sign-ins, the limit on wrong
-//! guesses and the first-time setup code (`sign_ins.rs`).
+//! Signing in to the page: the password and how it is stored (`password.rs`), whose it is (`account.rs`), the kept
+//! sign-ins, the limit on wrong guesses and the first-time setup code (`sign_ins.rs`), and what kind of device a sign-in
+//! was made on (`device.rs`).
 //!
 //! It knows nothing of tasks, projects or the engine, nor of the web server's requests and answers. The server takes
 //! what a browser sent out of the request (the token in its cookie, the password, the address it comes from), asks
@@ -7,7 +8,7 @@
 //!
 //! What stays with the server (`crates/workroom/src/api/`): who needs no password at all (this user's own browser on
 //! this machine), the cookie and its flags, which requests are use by a person, which requests are taken as the page's
-//! own, what a browser that has not signed in may reach, and writing to the record.
+//! own, what a browser that has not signed in may reach, whether a person was removed, and writing to the record.
 //!
 //! What it promises:
 //! - The password is kept only as an Argon2id hash, and a sign-in only as the SHA-256 of its token, each in a file its
@@ -15,24 +16,36 @@
 //! - A changed or cleared password ends every sign-in at once. A sign-in also ends after a week without use, and 90
 //!   days after it was made, however much it is used.
 //! - No guess is checked past the limits, however many arrive together.
-//!
-//! What it does not do: tell one person from another. There is one password, and whoever has it is the person.
+//! - A password or an account whose file is there but damaged or unreadable lets nobody in, and says why.
+//! - A sign-in is a person's: the account's ([`Account`]). There is one account, and no way to add another. An account
+//!   keeps the id it has. Of a person this crate knows the id alone, as plain text.
 //!
 //! # Where it differs from Latchwise's rules
 //!
 //! The sign-in is checked against the rules of [Latchwise](https://github.com/Ait0u5hi/latchwise)
-//! (`crates/workroom/tests/sign_in_rules.rs`). Three things differ from what the rules say, and are known:
-//! - A password has at least 12 characters ([`password::MIN_LEN`]). The rules say 15.
+//! (`crates/workroom/tests/sign_in_rules.rs`). What differs from them, and is known; the README has the same list. Those of
+//! the server are named here too, so that all stand in one place:
 //! - Wrong guesses are limited for each address they come from, with a total for all addresses beside it
-//!   ([`TRIES_PER_MINUTE`], [`TRIES_PER_HOUR_ALL`]). The rules count them for the whole app.
-//! - A POST with `Sec-Fetch-Site: none` is taken. This one is the server's (`admit` in
-//!   `crates/workroom/src/api/mod.rs`), named here so that all three stand in one place.
+//!   ([`TRIES_PER_MINUTE`], [`TRIES_PER_HOUR_ALL`]). The rules count them for the whole app (SI-7).
+//! - A password is taken as it was typed. The rules bring it to one Unicode form first, NFKC (SI-5); a Workroom from
+//!   before that would then refuse the same password.
+//! - A signed-in person's request may carry 12 MB, because people attach files. The rules say 2 MB (SI-12; the server's).
+//! - A POST with `Sec-Fetch-Site: none` is taken, and so is one from the page's own address over plain HTTP when the page
+//!   is served over HTTPS. The rules refuse both (SI-12; the server's: `admit` in `crates/workroom/src/api/mod.rs`).
+//! - A wrong password or setup code is not written to the record. The rules want failures there too (SI-22; the server's).
+//! - Left out for now: roles (SI-21), backup codes (SI-19), and deleting an account or exporting a person's data from the
+//!   page (SI-23). A person marked as removed is let in no more, and their sign-ins end.
 
+pub mod account;
+mod device;
 pub mod password;
 mod sign_ins;
 
+pub use account::Account;
+pub use device::Device;
 pub use sign_ins::{
-    address_key, SignIns, SESSION_KEEP_SECS, SESSION_SECS, TRIES_PER_HOUR_ALL, TRIES_PER_MINUTE,
+    address_key, Right, SignIns, SESSION_KEEP_SECS, SESSION_SECS, TRIES_PER_HOUR_ALL,
+    TRIES_PER_MINUTE,
 };
 
 #[cfg(test)]

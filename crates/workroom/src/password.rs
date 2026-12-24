@@ -58,12 +58,60 @@ fn set(settings: &Settings) -> Result<String, String> {
     }
     choose(settings.path.as_deref(), &first)?;
     forget_sessions(settings.path.as_deref());
-    Ok(format!(
-        "page password saved in {}. Every browser that was signed in must sign in again.\n\
-         To let other machines reach the page: `workroom start --host 0.0.0.0`, or `workroom config set host 0.0.0.0` \
-         and start Workroom again.",
+    let saved = format!(
+        "page password saved in {}. Every browser that was signed in must sign in again.",
         path.display()
+    );
+    // The password is right now; whose it is may not be, and then it opens nothing.
+    if let Err(why) = whose_is_known(settings) {
+        return Ok(format!("{saved}\nBut {why}."));
+    }
+    Ok(format!(
+        "{saved}\n\
+         To let other machines reach the page: `workroom start --host 0.0.0.0`, or `workroom config set host 0.0.0.0` \
+         and start Workroom again."
     ))
+}
+
+/// Can the person whose password it is sign in? An error, in words for the person, when `page-account` is damaged or names
+/// somebody the data folder of these settings does not know. One that has no database yet knows nobody, and the first
+/// start makes them.
+fn whose_is_known(settings: &Settings) -> Result<(), String> {
+    let Some(id) = signin::account::named(settings.path.as_deref())? else {
+        return Ok(());
+    };
+    let Some(home) = settings::home_folder(None, settings) else {
+        return Ok(());
+    };
+    let file = crate::paths::db_file(&home);
+    if !file.exists() {
+        return Ok(());
+    }
+    let strange = crate::page_reads::open_to_read(&file)
+        .and_then(|conn| crate::people::is_strange(&conn, &id))
+        .map_err(|e| {
+            let home = home.display();
+            format!("whose the page password is could not be looked up in {home}: {e}")
+        })?;
+    match strange {
+        true => Err(format!(
+            "{} (looked up in the data folder {})",
+            crate::people::STRANGE,
+            home.display()
+        )),
+        false => Ok(()),
+    }
+}
+
+/// `workroom password status`.
+fn status(settings: &Settings) -> Result<String, String> {
+    // Whose it is is asked too: nobody signs in where that is not known.
+    whose_is_known(settings)?;
+    let set = stored(settings.path.as_deref())?.is_some();
+    Ok(match file_for(settings.path.as_deref()) {
+        Some(at) if set => format!("a page password is set ({})", at.display()),
+        _ => "no page password is set: the page answers only this machine's own user".into(),
+    })
 }
 
 fn clear(settings: &Settings) -> Result<String, String> {
@@ -105,15 +153,7 @@ pub fn main(args: &[String]) -> ExitCode {
     {
         ["set"] => set(&settings),
         ["clear"] => clear(&settings),
-        ["status"] => {
-            let at = file_for(settings.path.as_deref());
-            Ok(match (is_set(settings.path.as_deref()), at) {
-                (true, Some(p)) => format!("a page password is set ({})", p.display()),
-                _ => {
-                    "no page password is set: the page answers only this machine's own user".into()
-                }
-            })
-        }
+        ["status"] => status(&settings),
         _ => return crate::cmdline::usage("usage: workroom password set | clear | status"),
     };
     match done {

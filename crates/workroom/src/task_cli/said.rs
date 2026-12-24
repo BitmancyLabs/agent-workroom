@@ -294,23 +294,48 @@ pub fn show(status: &Value, page: &str) -> String {
     out
 }
 
-/// What a restart of Workroom that waits means for a task it would cut ([`of_restart`]).
+/// What a restart of Workroom that waits means for a task it would cut ([`of_restart`]): whether it is waited for
+/// (a command of its that takes long runs) or not (a turn is not). A Workroom from before that says neither, and
+/// waited for all that ran, longer for a turn it had cut before.
 fn may_be_cut(restart: &Value) -> String {
     let Some(until) = restart["until"].as_i64() else {
         return String::new();
     };
     let until = crate::engine::rest::when(until);
-    let longer = match restart["cuts"].as_i64().unwrap_or(0) {
-        n if n > 0 && restart["longer"] == true => {
-            let times = crate::engine::cuts::times(n);
-            format!(" It was cut {times} before, so it is waited for longer.")
-        }
-        _ => String::new(),
+    let cuts = restart["cuts"].as_i64().unwrap_or(0);
+    let times = crate::engine::cuts::times(cuts);
+    let before = match cuts {
+        0 => String::new(),
+        _ => format!(" It was cut {times} before."),
     };
-    format!(
-        "  Restart: Workroom is about to restart and waits for this task until {until} at the latest. What still runs \
-         then is cut, and goes on by itself after the restart.{longer}\n"
-    )
+    match restart["waited"].as_bool() {
+        // A workflow's command: nothing runs it again.
+        Some(true) if restart["again"] == false => format!(
+            "  Restart: Workroom is about to restart, and waits until {until} at the latest for the workflow's command \
+             of this task. If it still runs then it is cut and is not run again by itself: the task says so, and \
+             waits for a person.{before}\n"
+        ),
+        Some(true) => format!(
+            "  Restart: Workroom is about to restart, and waits until {until} at the latest for what this task runs \
+             now. What still runs then is cut, and the task goes on by itself after the restart.{before}\n"
+        ),
+        Some(false) => format!(
+            "  Restart: Workroom is about to restart, at {until} at the latest. It waits for commands that run, not \
+             for turns: what this task still runs then is cut, and goes on by itself after the restart.{before}\n"
+        ),
+        None => {
+            let longer = match cuts {
+                n if n > 0 && restart["longer"] == true => {
+                    format!(" It was cut {times} before, so it is waited for longer.")
+                }
+                _ => String::new(),
+            };
+            format!(
+                "  Restart: Workroom is about to restart and waits for this task until {until} at the latest. What \
+                 still runs then is cut, and goes on by itself after the restart.{longer}\n"
+            )
+        }
+    }
 }
 
 /// What `GET /api/restart` says of the task `id`: until when it is waited for, and how often it was cut. Null when no
@@ -531,6 +556,38 @@ mod tests {
         assert!(said(5).contains("cut twice before, so it is waited for longer"));
         assert!(said(5).contains("Cut:     A restart cut it, twice in a row now"));
         assert!(!said(6).contains("Cut:") && !said(6).contains("longer"));
+        // A Workroom that waits for commands says which of the two a task is.
+        let view = json!({"waiting": {"until": 1_800_000_000, "for": "commands", "at_work": [
+            {"task": 5, "cuts": 2, "waited": false}, {"task": 6, "cuts": 0, "waited": true, "again": true},
+            {"task": 7, "cuts": 0, "waited": true, "again": false}]}});
+        let now = |id: i64| {
+            show(
+                &json!({"id": id, "standing": "working", "restart": of_restart(&view, id)}),
+                "PAGE",
+            )
+        };
+        assert!(
+            now(5).contains(&format!(
+                "at {until} at the latest. It waits for commands that run, not for turns"
+            )) && now(5).contains("It was cut twice before."),
+            "{}",
+            now(5)
+        );
+        assert!(
+            now(6).contains("for what this task runs now")
+                && now(6).contains("goes on by itself after the restart")
+                && !now(6).contains("before."),
+            "{}",
+            now(6)
+        );
+        // A workflow's command is not run again, and is not said to go on.
+        assert!(
+            now(7).contains("for the workflow's command of this task")
+                && now(7).contains("is not run again by itself")
+                && !now(7).contains("goes on by itself"),
+            "{}",
+            now(7)
+        );
         assert!(
             !said(7).contains("Restart:"),
             "a task with nothing that runs"
