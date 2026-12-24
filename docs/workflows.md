@@ -259,6 +259,7 @@ A step's keys:
 | `agent` | | a named agent of the same organization, by its file's name. It must be there |
 | `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder. In the built-in organization, whose folder holds `orgs/`, nothing under `orgs/`, by its name or through a link |
 | `access` | | `read` or `write`: what an agent that starts while an item is in this step may do with the item's work. `write` when not said. See [A step that only reads](#a-step-that-only-reads) |
+| `conversation` | | `own` or `new`: whether an agent that comes back to an item it wrote goes on in its own conversation about it. `own` when not said. See [An agent that comes back](#an-agent-that-comes-back) |
 | `stall_after` | | the longest an item may stay in this step with nothing running: a whole number of minutes, hours or days, `45m`, `2h`, `3d`, from 1m to 30d. Goes with `on_stall`. See [A step's time limit](#a-steps-time-limit) |
 | `on_stall` | | the step an item goes to when it has stayed here longer than `stall_after`. Not the step itself, and not on a final step |
 | `show` | | a list of `diff`, `last_message`, `command_output`, `check` and `notes`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
@@ -350,7 +351,7 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   database, and in full in the record as `workflow.prompt`), and each start names that hash, so the record shows
   what an agent was told even after the file changed. A step with no `agent` runs as the agent the item was made
   to run as: its project's, unless you chose another when you made it. An agent other than the one that ran last
-  starts a conversation of its own; the work is in the item's worktree either way. **If a turn is already running
+  starts a conversation of its own, unless it [comes back to work it wrote](#an-agent-that-comes-back); the work is in the item's worktree either way. **If a turn is already running
   in the item, no second one is started**: the action is refused and the item waits for you. A start that fails
   (the prompt file cannot be read, "Before you start" is not accepted, the turn is refused) leaves the item with
   the agent, model and conversation it had. `start_agent` ends
@@ -494,7 +495,8 @@ is one answer for a step, whoever starts the turn. What follows from it:
 
 - The agent of a step the item has left never takes your message. After a review step has moved the item on to
   a step that waits for you, a message goes to the item's own agent, not to the reviewer. When that is another
-  agent than the one that ran last, it starts a conversation of its own and is told first what the item is and
+  agent than the one that ran last, it starts a conversation of its own (or
+  [goes on in the one it wrote the work in](#an-agent-that-comes-back)) and is told first what the item is and
   that another agent worked on it; the record has it as `task.agent`, with what it was told.
 - What the turn may do with the work is the step's `access`, as for every turn that starts in the step. An
   agent that only read in its own step does not get the work to change in the next one, because it is not the
@@ -528,6 +530,20 @@ check that you send back from the item's page.
   and in the line of finished work. `GET /api/tasks/N` has it as `combines` in `workflow`: `agent`, `name`, `of` (`writer`,
   `step` or `item`), and `instead_of` and `why` where another one stands in. It is null for an item on `simple`, which has
   one agent.
+
+<a id="an-agent-that-comes-back"></a>**An agent that comes back.** A review sends the item back, and the agent that wrote
+the work gets it again. It goes on in the conversation it wrote the work in, so it still knows what it read and why it
+did what it did. It is told that the work may have changed since, and what `show`, the outcome's reason and your message
+add. The same holds for a message of yours that goes to it after another agent's turn.
+
+It starts a new conversation, and is told the item from the beginning, where
+
+- its last turn ended more than an hour ago: by then a model service has let go of what it kept of the conversation, and
+  all of it would be read and paid for again;
+- it runs with another account or another program now, or that conversation is gone;
+- the step only reads (`access: read`): a reader looks at the work afresh each time another agent worked in between;
+- the step says `conversation: new`. Then every start of its agent is a new conversation, also when the same agent worked
+  in the step before. For a step that should judge or write without what came earlier.
 
 <a id="a-step-someone-else-must-do"></a>**A step someone else must do.** With `independent_of: [build]` on a step, the
 agent that would take a turn in it is compared with the one whose turn last ended in `build` on this item. It is
@@ -563,7 +579,8 @@ step that should not hold work for long. On the board every card that is not run
 step, and on a step with a time limit, its words say where the item goes after it.
 
 <a id="what-a-step-shows-its-agent"></a>**What a step shows its agent.** An agent of a step starts in a
-conversation of its own when another agent worked before it, and knows only what it is told and what it reads.
+conversation of its own when another agent worked before it (one that [comes back](#an-agent-that-comes-back) to its own
+work goes on in its old one), and knows only what it is told and what it reads.
 `show` on the step adds to what `start_agent` tells it, in the order the list names them:
 
 | `show:` | What is added |

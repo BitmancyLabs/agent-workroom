@@ -75,7 +75,7 @@ pub const SCHEDULE_KEYS: [&str; 9] = [
 pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
 pub const MAX_SCHEDULES: usize = 20;
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 20] = [
+pub const STEP_KEYS: [&str; 21] = [
     "id",
     "name",
     "about",
@@ -83,6 +83,7 @@ pub const STEP_KEYS: [&str; 20] = [
     "agent",
     "prompt",
     "access",
+    "conversation",
     "show",
     "beside",
     "stop_rest_on",
@@ -101,6 +102,10 @@ pub const STEP_KEYS: [&str; 20] = [
 /// or only read it (`read`).
 pub const ACCESS: [&str; 2] = ["write", "read"];
 pub const ACCESS_READ: &str = "read";
+/// How an agent that is started in a step begins: in its own conversation about the item where it has one still
+/// (`own`), or in a new one each time (`new`).
+pub const CONVERSATIONS: [&str; 2] = ["own", CONVERSATION_NEW];
+pub const CONVERSATION_NEW: &str = "new";
 /// What a step can have added to what its agent is told: the change on the item's branch against its base, the
 /// last message of the agent that worked on the item before, the end of the last command's output, how the project's
 /// check stands for the work as it is, and the last note of each step.
@@ -289,6 +294,9 @@ pub struct Step {
     pub prompt: String,
     /// One of `ACCESS`: may an agent that is started here change the item's work? `write` when not said.
     pub access: String,
+    /// One of `CONVERSATIONS`: does an agent that is started here go on in its own conversation about the item? Empty:
+    /// not said, which is `own`.
+    pub conversation: String,
     /// Words of `SHOWS`, in the file's order: what is added to what the step's agent is told.
     pub show: Vec<String>,
     /// Words of `BESIDE`: what goes on at the same time as the step's agent, which only reads. The item goes on once
@@ -456,6 +464,7 @@ impl Workflow {
                     ("about", &s.about),
                     ("agent", &s.agent),
                     ("prompt", &s.prompt),
+                    ("conversation", &s.conversation),
                     ("on_cap", &s.on_cap),
                     ("stall_after", &s.stall_after),
                     ("on_stall", &s.on_stall),

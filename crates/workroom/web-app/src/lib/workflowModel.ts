@@ -2,7 +2,7 @@
 // does to the file's text is in workflowEdits.ts, under the same name; workflowText.ts puts the two side by side.
 
 export type Step = {
-  id: string; name: string; about?: string; category: string; next_move?: string; agent?: string; prompt?: string; access?: string; show?: string[]; beside?: string[]; stop_rest_on?: string[]; independent_of?: string[];
+  id: string; name: string; about?: string; category: string; next_move?: string; agent?: string; prompt?: string; access?: string; conversation?: string; show?: string[]; beside?: string[]; stop_rest_on?: string[]; independent_of?: string[];
   max_visits?: number; on_cap?: string; stall_after?: string; on_stall?: string; max_items?: number; manual?: boolean; on?: Record<string, unknown[]>; outcomes?: Record<string, string>;
 };
 export type Model = { name: string; about: string; start: string; stop_new_when_waiting?: number; steps: Step[] };

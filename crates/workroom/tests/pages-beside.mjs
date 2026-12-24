@@ -65,6 +65,11 @@ try {
   await b.wait("#wf-beside");
   ok(/^The same agent works in “Building”, so here it reads its own work, in the same conversation\. Pick another agent for a fresh look\.$/.test((await b.text("#wf-reads-own")).trim()),
     "a reading step says so when its agent wrote the work it reads", await b.text("#wf-reads-own"));
+  await b.click("#wf-anew");
+  await b.until("document.querySelector('#wf-anew').checked", "the switch for a new conversation");
+  ok(/here it reads its own work\. Pick another agent/.test(await b.text("#wf-reads-own")), "with a new conversation each time it is not said to be the same one", await b.text("#wf-reads-own"));
+  await b.click("#wf-anew");
+  await b.until("!document.querySelector('#wf-anew').checked", "the switch off again");
   await b.click("#wf-beside");
   await b.until("document.querySelector('#wf-beside').checked", "the switch");
   ok((await b.evaluate("[...document.querySelectorAll('[data-settles]')].map((x) => `${x.dataset.settles} ${x.ariaPressed}`).join()")) === "approve false,failed false", "each outcome may stop the other one, and none does until it is picked");

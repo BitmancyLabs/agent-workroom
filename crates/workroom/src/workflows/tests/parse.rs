@@ -333,6 +333,32 @@ fn a_step_says_what_its_agent_may_do_with_the_work() {
 }
 
 #[test]
+fn a_step_can_want_a_new_conversation_each_time() {
+    let with = |line: &str| {
+        let text = PLAIN.replacen(
+            "    category: active\n",
+            &format!("    category: active\n{line}"),
+            1,
+        );
+        assert_ne!(text, PLAIN);
+        parse("plain", &text)
+    };
+    let plain = parse("plain", PLAIN).unwrap().workflow;
+    assert!(
+        plain.json()["steps"][1]["conversation"].is_null(),
+        "a step that does not say is as before"
+    );
+    let fresh = with("    conversation: new\n").unwrap();
+    assert_eq!(fresh.warnings, []);
+    assert_eq!(
+        fresh.workflow.json()["steps"][1]["conversation"],
+        CONVERSATION_NEW
+    );
+    let said = with("    conversation: fresh\n").unwrap_err();
+    assert!(said[0].text.contains("own, new"), "{}", said[0].text);
+}
+
+#[test]
 fn a_step_says_what_its_agent_is_shown() {
     let p = parse("plain", PLAIN).unwrap();
     assert!(
@@ -1076,7 +1102,7 @@ fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
             ("", "name must be text, not a number: put it in quotes"),
             ("", "about must be text, not a number: put it in quotes"),
             // Each step: its keys in the file's order, then the keys it lacks.
-            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, beside, stop_rest_on, independent_of, max_items, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
+            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, conversation, show, beside, stop_rest_on, independent_of, max_items, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
             ("a", "the outcome word \"No\" must be a lower-case letter, then lower-case letters, digits and dashes"),
             ("a", "\"push\" is not a trigger (enter, turn_end, comment, children_done, unblocked)"),
             ("a", "\"merge\" is not an action (start_agent, use_outcome, wait_for_person, run_check, move_to, run_command, create_items)"),
@@ -1314,6 +1340,14 @@ fn the_published_schema_names_the_same_words_as_the_reader() {
     assert_eq!(words(&step["properties"]["category"]["enum"]), CATEGORIES);
     assert_eq!(words(&step["properties"]["access"]["enum"]), ACCESS);
     assert_eq!(step["properties"]["access"]["default"], ACCESS[0]);
+    assert_eq!(
+        words(&step["properties"]["conversation"]["enum"]),
+        CONVERSATIONS
+    );
+    assert_eq!(
+        step["properties"]["conversation"]["default"],
+        CONVERSATIONS[0]
+    );
     assert_eq!(words(&step["properties"]["show"]["items"]["enum"]), SHOWS);
     assert_eq!(step["properties"]["show"]["uniqueItems"], true);
     assert_eq!(

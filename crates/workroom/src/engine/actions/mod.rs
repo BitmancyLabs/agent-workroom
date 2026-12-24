@@ -350,16 +350,16 @@ pub(super) struct AgentSwitch {
     goes_on: bool,
 }
 
+/// What an agent is told that goes on in the conversation it wrote the item's work in.
+pub(super) const WROTE_IT: &str = "You wrote this item's work, in an earlier step of its workflow. It may have changed since: read a file again before you change it.";
+
 impl AgentSwitch {
     /// What the agent is told before `message` when that is what the turn sends after all: a waiting message is
     /// sent as it is when it leaves the line, which the person may have changed since it was picked to go.
     pub(super) fn told_before(&mut self, title: &str, prompt: &str, message: &str) {
         self.told = if self.goes_on {
             // With the item all the same: a program that cannot find that conversation starts a new one.
-            format!(
-                "You wrote this item's work, in an earlier step of its workflow. It may have changed since: read a file again before you change it. {}",
-                item_told(title, prompt, message)
-            )
+            format!("{WROTE_IT} {}", item_told(title, prompt, message))
         } else {
             switch_told(title, prompt, message, self.earlier)
         };
@@ -370,10 +370,13 @@ impl AgentSwitch {
     pub(super) fn goes_on(&mut self) {
         self.goes_on = true;
         self.recorded["new_conversation"] = json!(false);
-        self.shown = self.shown.replace(
-            "in a conversation of its own",
-            "in the conversation it wrote it in",
-        );
+        // Where it takes the turn because it wrote the work, the line says so already.
+        let there = if self.recorded["of"] == "writer" {
+            "in the conversation it wrote it in"
+        } else {
+            "in the conversation it wrote the work in"
+        };
+        self.shown = self.shown.replace("in a conversation of its own", there);
     }
 }
 

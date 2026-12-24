@@ -338,8 +338,12 @@ impl Engine {
             (session, task) = self.session_and_task(asked)?;
         }
         // The account is settled: where it is the one the work was written with, its conversation is there still.
-        if let (Some(sw), true) = (&mut switch, ask.as_ref().is_some_and(|a| a.writer)) {
-            if self.writer_goes_on(task_id, asked.sid)? {
+        if let Some(sw) = &mut switch {
+            let goes_on = match &ask {
+                Some(a) => a.writer && self.writer_goes_on(task_id, asked.sid)?,
+                None => self.comes_back(task_id, asked.sid)?,
+            };
+            if goes_on {
                 sw.goes_on();
                 (session, task) = self.session_and_task(asked)?;
             }

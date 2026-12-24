@@ -424,6 +424,11 @@ impl Reader {
                     step.access = access;
                 }
             }
+            "conversation" => {
+                step.conversation = self
+                    .one_of(v, "conversation", &CONVERSATIONS)
+                    .unwrap_or_default()
+            }
             "show" => step.show = self.words(v, "show", &SHOWS),
             "beside" => step.beside = self.words(v, "beside", &BESIDE),
             "stop_rest_on" => step.stop_rest_on = self.names(v, "stop_rest_on", "word"),

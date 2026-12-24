@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "11:20",
+  "kind": "improved",
+  "title": "An agent remembers its work after a review",
+  "body": "When a review sends work back, the agent that wrote it goes on where it was instead of reading everything again. After an hour it starts fresh, as before. **Start a new conversation each time** in the step turns this off.",
+  "open": "",
+  "moved": []
+}
