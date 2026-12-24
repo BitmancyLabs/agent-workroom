@@ -131,8 +131,8 @@ try {
   await w.answer("Not yet");
   fs.rmSync(`${wt}/by-hand.md`);
 
-  // Push branch: the command first, run only when pressed, recorded. The agent's commits go out in the person's own
-  // name (their git settings), the agent named in each message; the task's branch here is not changed.
+  // Push branch: the command first, run only when pressed, recorded. The work goes out as one commit in the
+  // person's own name (their git settings), the agent named in its message; the task's branch here is not changed.
   git(w.repo, "config", "user.name", "Pat Person");
   git(w.repo, "config", "user.email", "pat@example.invalid");
   await b.reload();
@@ -147,16 +147,17 @@ try {
   const target = `:refs/heads/${branch}`;
   const sent = shown.startsWith("git push origin ") && shown.endsWith(target) ? shown.slice("git push origin ".length, -target.length) : "";
   ok(/^[0-9a-f]{40,64}$/.test(sent), "the commit shown is one commit's name", shown);
-  ok(!!sent && sent !== local, "Push branch shows the exact command before it runs: the commit made in the person's name, to the task's branch", shown);
-  ok(/go out in your name, Pat Person <pat@example\.invalid>/.test(await b.text("#publish-as")), "the confirm says the commits go out in the person's name", await b.text("[data-slot=alert-dialog-content]"));
+  ok(!!sent && sent !== local, "Push branch shows the exact command before it runs: the commit made for it, to the task's branch", shown);
+  ok(/goes out as one commit in your name, Pat Person <pat@example\.invalid>.*took out again on the way stays here/.test(await b.text("#publish-what")), "the confirm says what is sent: one commit in the person's name, without what was taken out again", await b.text("[data-slot=alert-dialog-content]"));
+  ok(/never looked at from here: earlier changes of main .* go along/.test(await b.text("#publish-along")), "with nothing known of the remote, the confirm says that main's own changes go along", await b.text("[data-slot=alert-dialog-content]"));
   ok(!git(remote, "branch", "--list").includes(branch), "nothing is pushed before the person presses Push");
   await w.answer("Push");
   await waitFor(async () => git(remote, "branch", "--list").includes(branch), "the branch on the remote", 30000);
   ok(true, "pressed, the branch is pushed to origin");
   const who = git(remote, "log", "--format=%an <%ae>|%cn <%ce>|%B%x00", branch, "--not", git(w.repo, "rev-parse", "main").trim()).split("\0").map((x) => x.trim()).filter(Boolean);
-  ok(who.length > 0 && who.every((c) => c.startsWith("Pat Person <pat@example.invalid>|Pat Person <pat@example.invalid>|") && /Assisted-by: .+ \(Workroom\)/.test(c))
+  ok(who.length === 1 && who[0].startsWith("Pat Person <pat@example.invalid>|Pat Person <pat@example.invalid>|Draft the summary") && /Assisted-by: .+ \(Workroom\)/.test(who[0])
     && git(remote, "rev-parse", branch).trim() === sent && git(w.repo, "rev-parse", branch).trim() === local,
-    "what was pushed is the commit shown, each commit by the person with the agent named; the task's own branch is as it was", JSON.stringify(who).slice(0, 600));
+    "what was pushed is the commit shown, one for all of the work, by the person with the agent named; the task's own branch is as it was", JSON.stringify(who).slice(0, 600));
   await b.until(`[...document.querySelectorAll('#stream')].some((e) => /Pushed ${branch} to origin/.test(e.innerText))`, "the push's note", 20000).catch(() => {});
   ok(/Pushed .* to origin/.test(await b.text("#stream")) || /Pushed/.test(JSON.stringify((await get(`/api/tasks/${t}`)).events.filter((e) => e.kind === "note"))), "the conversation says it was pushed");
   const pushed = (await get(`/api/record?task=${t}`)).entries.filter((e) => e.action === "task.push");
@@ -169,6 +170,7 @@ try {
   const lines = await b.text("#publish-commands");
   ok(lines.split("\n")[1] === `gh pr create --draft --base main --head ${branch} --title 'Draft the summary' --body 'Opened from Workroom task T${t}, as a draft. Read the change, then mark it ready for review.'`,
     "Open draft PR shows gh's command word for word", lines);
+  ok((await b.evaluate("!document.querySelector('#publish-along')")), "after the push nothing of main goes along any more");
   await w.answer("Push and open");
   const args = await waitFor(async () => fs.existsSync(`${tools}/gh-args`) && fs.readFileSync(`${tools}/gh-args`, "utf8"), "gh to be run", 30000);
   ok(args.split("\n")[0] === w.repo && args.includes("--draft") && args.includes(branch), "gh ran in the project folder with the words shown", args);

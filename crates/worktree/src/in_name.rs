@@ -1,205 +1,210 @@
-//! A task's commits in the person's own name, for sending them somewhere (Push branch, Open draft PR). In the task's
-//! branch they are by this program, for the agent that made them (`commit_all`), which a person's pre-push check may
-//! refuse for a public remote: its list of addresses is the person's own. What goes out is the same history with the
-//! person as author and committer, the agent named in an `Assisted-by:` line, and nothing else changed: the same files,
-//! messages, dates and shape. The branch itself is not touched.
+//! A task's work as the one commit that is sent somewhere (Push branch, Open draft PR), in the person's own name.
 //!
-//! It is the same every time for the same commits (the dates are the commits' own), so the commit a person was shown
-//! before a push is the one that goes, and a later push of more work goes on top of the earlier one.
-
-use std::collections::HashMap;
+//! **One commit, never the task's own.** The task's branch holds a commit for each turn of its agent, and what one turn
+//! wrote and a later one took away (a scratch folder, a file with a secret in it) stands in them for good, though the
+//! change the person read no longer has it. A Finish makes one commit for the same reason ([`merge`]). What was
+//! there before the task began goes along as it is: the base's own commits, where they are not online yet.
+//!
+//! **In the person's name**, with their address: a pre-push check for a public remote allows their own. The agent that
+//! wrote it is named in an `Assisted-by:` line. The task's branch is not touched.
+//!
+//! **The same every time** for the same work, its date being that of the work's newest commit: the commit a person was
+//! shown before a push is the one that goes. A later push of more work goes on top of the last one sent
+//! ([`last_sent`]), so it needs no force.
 
 use super::*;
 
-/// One commit as git keeps it: what `commit-tree` needs to make it again.
-struct Raw {
-    tree: String,
-    parents: Vec<String>,
-    author: (String, String, String),
-    committer: (String, String, String),
-    message: String,
-}
+/// Where the commit that was last sent of a branch is kept: a remote-tracking ref is there only where the person's
+/// settings have git write one.
+const SENT: &str = "refs/workroom/sent";
 
-/// `Name <mail> 1700000000 +0000` as its three parts.
-fn who(line: &str) -> Option<(String, String, String)> {
-    let (name, rest) = line.split_once(" <")?;
-    let (mail, date) = rest.split_once("> ")?;
-    Some((name.to_string(), mail.to_string(), date.trim().to_string()))
-}
-
-fn read(repo: &Path, sha: &str) -> Result<Raw, String> {
-    let text = git(repo, &["cat-file", "commit", sha])?;
-    let (head, message) = text.split_once("\n\n").unwrap_or((text.as_str(), ""));
-    let mut raw = Raw {
-        tree: String::new(),
-        parents: Vec::new(),
-        author: Default::default(),
-        committer: Default::default(),
-        message: message.to_string(),
-    };
-    for line in head.lines() {
-        if let Some(t) = line.strip_prefix("tree ") {
-            raw.tree = t.to_string();
-        } else if let Some(p) = line.strip_prefix("parent ") {
-            raw.parents.push(p.to_string());
-        } else if let Some(a) = line.strip_prefix("author ") {
-            raw.author =
-                who(a).ok_or_else(|| format!("commit {sha} has an author git did not write"))?;
-        } else if let Some(c) = line.strip_prefix("committer ") {
-            raw.committer =
-                who(c).ok_or_else(|| format!("commit {sha} has a committer git did not write"))?;
+/// The commits the work at `tip` stands on: `was`, which the change the person reads is counted from, and where it parted
+/// from each of `refs` (the base, the base online). Those that another one of them has already are left out, and so is a
+/// ref that is not there.
+pub fn stands_on(
+    repo: &Path,
+    tip: &str,
+    was: &str,
+    refs: &[String],
+) -> Result<Vec<String>, String> {
+    let mut on: Vec<String> = Vec::new();
+    if !was.is_empty() && is_ancestor(repo, was, tip).unwrap_or(false) {
+        on.push(rev_parse(repo, was)?);
+    }
+    for name in refs {
+        if let Ok(there) = rev_parse(repo, name) {
+            on.extend(parted_at(repo, tip, &there));
         }
     }
-    if raw.tree.is_empty() {
-        return Err(format!("commit {sha} could not be read"));
+    if on.is_empty() {
+        return Err("its work shares no commit with the project's branch".into());
     }
-    Ok(raw)
+    newest_of(repo, &on)
 }
 
-/// The commit to send instead of `head`: the commits of `head` that none of `not` (refs, such as the base and the
-/// remote's base) has, made again in the name of `person` (name, mail) where this program committed them; the others
-/// as they are, on what was made again. `head` itself when nothing is this program's, or `person` is this program.
-pub fn in_name_of(
+/// Those of `commits` that no other of them has in its history, each once.
+fn newest_of(repo: &Path, commits: &[String]) -> Result<Vec<String>, String> {
+    let mut args = vec!["merge-base", "--independent"];
+    args.extend(commits.iter().map(String::as_str));
+    Ok(git(repo, &args)?.lines().map(str::to_string).collect())
+}
+
+fn tree_of(repo: &Path, commit: &str) -> Result<String, String> {
+    one_line(
+        repo,
+        &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+    )
+}
+
+/// Keep that `commit` was sent as `branch`.
+pub fn keep_sent(repo: &Path, branch: &str, commit: &str) -> Result<(), String> {
+    git(repo, &["update-ref", &format!("{SENT}/{branch}"), commit]).map(|_| ())
+}
+
+/// What was sent last of `branch`, whose work is at `tip` and stands `on` these commits. The branch as it was last seen
+/// at `remote` counts only while it is the task's own: its files are those of one of the task's commits, also where an
+/// earlier version sent each of them. After anybody else's commit there it is not, and none is made on top of theirs,
+/// which would undo it: git refuses the push then.
+pub fn last_sent(
     repo: &Path,
-    head: &str,
-    not: &[String],
+    remote: &str,
+    branch: &str,
+    tip: &str,
+    on: &[String],
+) -> Option<String> {
+    let there = rev_parse(repo, &format!("refs/remotes/{remote}/{branch}")).ok();
+    let there = there.filter(|there| {
+        let mut args = vec!["log", "--format=%T", tip, "--not"];
+        args.extend(on.iter().map(String::as_str));
+        match (tree_of(repo, there), git(repo, &args)) {
+            (Ok(tree), Ok(own)) => own.lines().any(|t| t == tree),
+            _ => false,
+        }
+    });
+    there.or_else(|| rev_parse(repo, &format!("{SENT}/{branch}")).ok())
+}
+
+/// Who made the commits of `tip` that none of `on` has, as lines for a message: each agent as `Assisted-by:`, anybody
+/// else but the person and this program as `Co-Authored-By:`.
+fn made_by(repo: &Path, tip: &str, on: &[String], person: &str) -> Result<Vec<String>, String> {
+    let mut args = vec!["log", "--reverse", "--format=%an%x00%ae", tip, "--not"];
+    args.extend(on.iter().map(String::as_str));
+    let mut lines: Vec<String> = Vec::new();
+    for who in git(repo, &args)?.lines() {
+        let Some((name, mail)) = who.split_once('\0') else {
+            continue;
+        };
+        let name = name.trim();
+        let line = match mail {
+            _ if name.is_empty() => continue,
+            AGENT_EMAIL => format!("Assisted-by: {name} (Workroom)"),
+            EMAIL => continue,
+            mail if mail.eq_ignore_ascii_case(person) => continue,
+            mail => format!("Co-Authored-By: {name} <{mail}>"),
+        };
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    Ok(lines)
+}
+
+/// The commit to send for the work at `tip`: its files, as one commit by `person` (name, mail) that follows `on`, and
+/// `last`, the one sent before. `last` itself where it has all of that already; `tip` where nothing in it is new.
+/// `tip` has to have each of `on`: what one of them has besides would be undone.
+pub fn one_commit_by(
+    repo: &Path,
+    tip: &str,
+    on: &[String],
+    last: Option<&str>,
+    message: &str,
     person: (&str, &str),
 ) -> Result<String, String> {
-    if person.1 == EMAIL {
-        return Ok(head.to_string());
-    }
-    let mut args = vec!["rev-list", "--reverse", "--topo-order", head];
-    let known: Vec<String> = not
-        .iter()
-        .filter(|r| {
-            one_line(
-                repo,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    &format!("{r}^{{commit}}"),
-                ],
-            )
-            .is_ok()
-        })
-        .cloned()
-        .collect();
-    if !known.is_empty() {
-        args.push("--not");
-        args.extend(known.iter().map(String::as_str));
-    }
-    let mut made: HashMap<String, String> = HashMap::new();
-    let mut last = head.to_string();
-    for sha in git(repo, &args)?
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-    {
-        let raw = read(repo, sha)?;
-        let parents: Vec<String> = raw
-            .parents
-            .iter()
-            .map(|p| made.get(p).cloned().unwrap_or_else(|| p.clone()))
-            .collect();
-        let ours = raw.committer.1 == EMAIL;
-        if !ours && parents == raw.parents {
-            last = sha.to_string();
-            continue;
+    for commit in on {
+        if !is_ancestor(repo, commit, tip)? {
+            return Err(format!("the work does not have {commit} in it"));
         }
-        let mut message = raw.message.clone();
-        let (author, committer) = if ours {
-            // The agent that made it stays named in the message.
-            if raw.author.1 == AGENT_EMAIL && !raw.author.0.trim().is_empty() {
-                let line = format!("Assisted-by: {} (Workroom)", raw.author.0.trim());
-                if !message.contains(&line) {
-                    message = format!("{}\n\n{line}\n", message.trim_end());
-                }
-            }
-            (
-                (
-                    person.0.to_string(),
-                    person.1.to_string(),
-                    raw.author.2.clone(),
-                ),
-                (
-                    person.0.to_string(),
-                    person.1.to_string(),
-                    raw.committer.2.clone(),
-                ),
-            )
-        } else {
-            (raw.author.clone(), raw.committer.clone())
-        };
-        let mut tree_args = vec!["commit-tree".to_string(), raw.tree.clone()];
-        for p in &parents {
-            tree_args.push("-p".into());
-            tree_args.push(p.clone());
-        }
-        tree_args.push("-F".into());
-        tree_args.push("-".into());
-        let tree_args: Vec<&str> = tree_args.iter().map(String::as_str).collect();
-        let new = commit_tree(repo, &tree_args, &message, &author, &committer)?;
-        made.insert(sha.to_string(), new.clone());
-        last = new;
     }
-    // rev-list's last commit is `head` whenever `head` is not already in one of `not`.
-    Ok(made.get(head).cloned().unwrap_or(last).trim().to_string())
-}
-
-/// The commit to send instead of `head`, in the person's own name as their git settings give it (`person_identity`).
-pub fn in_persons_name(repo: &Path, head: &str, not: &[String]) -> Result<String, String> {
-    let (name, mail) = person_identity(repo);
-    in_name_of(repo, head, not, (&name, &mail))
-}
-
-/// `commit-tree` with the author and committer given, dates included, and the message on its standard input.
-fn commit_tree(
-    repo: &Path,
-    args: &[&str],
-    message: &str,
-    author: &(String, String, String),
-    committer: &(String, String, String),
-) -> Result<String, String> {
-    use std::io::Write;
-    let at = |d: &str| {
-        if d.starts_with('@') {
-            d.to_string()
-        } else {
-            format!("@{d}")
+    let mut own = vec!["rev-list", "--count", tip, "--not"];
+    own.extend(on.iter().map(String::as_str));
+    if one_line(repo, &own)? == "0" {
+        return Ok(tip.to_string());
+    }
+    let tree = tree_of(repo, tip)?;
+    let mut parents = on.to_vec();
+    if let Some(last) = last {
+        parents.insert(0, last.to_string());
+        parents = newest_of(repo, &parents)?;
+        if parents == [last] && tree_of(repo, last)? == tree {
+            return Ok(last.to_string());
         }
+        // The one sent before comes first: what is new since then is what the commit shows.
+        parents.sort_by_key(|p| p != last);
+    }
+    let lines = made_by(repo, tip, on, person.1)?;
+    let message = match lines.is_empty() {
+        true => format!("{}\n", message.trim_end()),
+        false => format!("{}\n\n{}\n", message.trim_end(), lines.join("\n")),
     };
-    let mut child = command(repo, args)
-        .env("GIT_AUTHOR_NAME", &author.0)
-        .env("GIT_AUTHOR_EMAIL", &author.1)
-        .env("GIT_AUTHOR_DATE", at(&author.2))
-        .env("GIT_COMMITTER_NAME", &committer.0)
-        .env("GIT_COMMITTER_EMAIL", &committer.1)
-        .env("GIT_COMMITTER_DATE", at(&committer.2))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("git could not be started: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(message.as_bytes());
+    let date = one_line(repo, &["log", "-1", "--format=@%ct %ci", tip])?;
+    // The seconds, and the zone they were written in.
+    let date = match (date.split(' ').next(), date.rsplit(' ').next()) {
+        (Some(at), Some(zone)) => format!("{at} {zone}"),
+        _ => date,
+    };
+    let mut args = vec!["commit-tree", tree.as_str()];
+    for p in &parents {
+        args.extend(["-p", p.as_str()]);
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("git could not be started: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    } else {
-        Err(format!(
-            "git commit-tree failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
+    args.extend(["-F", "-"]);
+    let mut c = command(repo, &args);
+    for who in ["AUTHOR", "COMMITTER"] {
+        c.env(format!("GIT_{who}_NAME"), person.0)
+            .env(format!("GIT_{who}_EMAIL"), person.1)
+            .env(format!("GIT_{who}_DATE"), &date);
     }
+    Ok(git_fed(c, &args, message)?.trim().to_string())
 }
 
-/// The person's own name and mail for git, as their settings give them (this program's when they give none).
-pub fn person_name(repo: &Path) -> (String, String) {
-    person_identity(repo)
+/// [`one_commit_by`] the person, as their git settings name them (this program where they name nobody).
+pub fn one_commit(
+    repo: &Path,
+    tip: &str,
+    on: &[String],
+    last: Option<&str>,
+    message: &str,
+) -> Result<String, String> {
+    let (name, mail) = person_identity(repo);
+    one_commit_by(repo, tip, on, last, message, (&name, &mail))
+}
+
+/// The first lines of the commits that go along with one that follows `on`, newest first: those no branch of `remote` has
+/// as it was last seen, and that were not sent before. None where nothing of `remote` was ever seen.
+pub fn goes_along(
+    repo: &Path,
+    remote: &str,
+    on: &[String],
+    last: Option<&str>,
+) -> Option<Vec<String>> {
+    let seen = format!("refs/remotes/{remote}/");
+    if git(repo, &["for-each-ref", "--count=1", &seen])
+        .ok()?
+        .is_empty()
+    {
+        return None;
+    }
+    let theirs = format!("--remotes={remote}");
+    let mut args = vec!["log", "--first-parent", "--format=%s"];
+    args.extend(on.iter().map(String::as_str));
+    args.extend(["--not", &theirs]);
+    args.extend(last);
+    Some(git(repo, &args).ok()?.lines().map(str::to_string).collect())
+}
+
+/// The person's own name and mail for git, as their settings give them. None where they give no address: this program
+/// is named then.
+pub fn person_name(repo: &Path) -> Option<(String, String)> {
+    Some(person_identity(repo)).filter(|(_, mail)| mail != EMAIL)
 }
 
 /// The commit a ref names.

@@ -12,10 +12,12 @@
 //! - **Written to the record**, with the command, how it ended and the end of what it printed (`task.push`,
 //!   `task.draft_pr`).
 //!
-//! - **In the person's name.** The task's commits are by Workroom for the agent; what is pushed is the same history
-//!   made again with the person's own git name and address as author and committer, the agent named in an
-//!   `Assisted-by:` line of each message (`worktree::in_persons_name`). The person's pre-push check judges their own
-//!   address, as for a commit they made. The task's branch here is not changed, and the commit is the same each time.
+//! - **One commit, in the person's name** (`worktree::one_commit`). What goes out is the task's work as it stands: the
+//!   commits of its turns stay here, since a file with a secret that one turn wrote and a later one took out would go
+//!   online with them, unseen by the person. The person is its author and committer, and the agent is named in an
+//!   `Assisted-by:` line, so their pre-push check judges their own address. A later push goes on top of the last one.
+//!   The task's branch here is not changed, and the commit is the same each time. The page says so, and which commits of
+//!   the base go along because they are not online yet.
 //!
 //! They run in the project folder, as the person would type them there: git and gh with the person's own sign-in
 //! (their settings, SSH agent, credential helper, gh's login) and the person's own git hooks, since a hook that checks
@@ -27,6 +29,10 @@ use super::*;
 
 /// How long a push (with the person's pre-push hooks) or `gh pr create` may run before it is ended.
 const RUN_TIME: Duration = Duration::from_secs(600);
+/// The longest first line of the commit that is sent.
+const SUBJECT_LONG: usize = 72;
+/// How many of the base's commits that go along the page names.
+const ALONG_NAMED: usize = 3;
 
 /// The tasks whose push or pull request is under way: one at a time for a task.
 fn busy() -> &'static Mutex<HashSet<i64>> {
@@ -43,8 +49,12 @@ struct Plan {
     base: String,
     push: Vec<String>,
     pr: Option<Vec<String>>,
-    /// Whose name the commits go out in, when they are made again in the person's name.
+    /// The commit that is sent.
+    sent: String,
+    /// The person as the commit names them; None where their git settings name nobody.
     as_person: Option<String>,
+    /// The commits of the base that go along, by their first lines; None where nothing of the remote was ever seen here.
+    along: Option<Vec<String>>,
 }
 
 /// A command as the page shows it and the person reads it: each word quoted for a shell where it needs to be.
@@ -59,6 +69,18 @@ fn line(words: &[String]) -> String {
 /// A branch or base name that git or gh could take for something else.
 pub(super) fn plain(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && !name.chars().any(char::is_control)
+}
+
+/// The message of the commit that is sent: the task's title, whole below where the first line cuts it.
+fn commit_words(task_id: i64, title: &str) -> String {
+    let title = title.lines().next().unwrap_or("").trim();
+    let first = subject_line(title, SUBJECT_LONG);
+    let whole = if first == title {
+        String::new()
+    } else {
+        format!("{title}\n\n")
+    };
+    format!("{first}\n\n{whole}Workroom item T{task_id}.")
 }
 
 /// The words of a draft pull request's body: where it came from.
@@ -97,24 +119,40 @@ impl Engine {
                 format!("this project has no remote to push to: its {base} follows none, and it has no origin"),
             ));
         };
-        // The agent's commits go out in the person's own name (the agent is named in each one's message): what a
-        // person's pre-push check allows for a public remote is their own address. The branch here is not changed;
-        // the same commits make the same commit every time, so what is shown is what is pushed.
+        // Never the commits of its turns (see the module's words). The branch here is not changed; the same work makes the
+        // same commit every time, so what is shown is what is pushed.
         let tip = worktree::rev_parse(&dir, &format!("refs/heads/{branch}"))
             .map_err(|e| no(409, format!("this task's branch could not be read: {e}")))?;
-        let mut not = vec![
+        let mut from = vec![
             format!("refs/heads/{base}"),
             format!("refs/remotes/{remote}/{base}"),
         ];
         if let Some(up) = worktree::upstream_of(&dir, &base) {
-            not.push(up.tracking);
+            from.push(up.tracking);
         }
-        let sent = worktree::in_persons_name(&dir, &tip, &not).map_err(|e| {
+        let title = task.title.trim();
+        let title = if title.is_empty() {
+            format!("Workroom task T{task_id}")
+        } else {
+            title.to_string()
+        };
+        let not_made = |e: String| {
             no(
                 409,
-                format!("the task's commits could not be put in your name for the push: {e}"),
+                format!("the task's work could not be made one commit for the push: {e}"),
             )
-        })?;
+        };
+        let on = worktree::stands_on(&dir, &tip, &task.base_sha, &from).map_err(not_made)?;
+        let last = worktree::last_sent(&dir, &remote, &branch, &tip, &on);
+        let sent = worktree::one_commit(
+            &dir,
+            &tip,
+            &on,
+            last.as_deref(),
+            &commit_words(task_id, &title),
+        )
+        .map_err(not_made)?;
+        let along = worktree::goes_along(&dir, &remote, &on, last.as_deref());
         let refspec = if sent == tip {
             branch.clone()
         } else {
@@ -124,16 +162,7 @@ impl Engine {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let as_person = (sent != tip).then(|| {
-            let (name, mail) = worktree::person_name(&dir);
-            format!("{name} <{mail}>")
-        });
-        let title = task.title.trim();
-        let title = if title.is_empty() {
-            format!("Workroom task T{task_id}")
-        } else {
-            title.to_string()
-        };
+        let as_person = worktree::person_name(&dir).map(|(name, mail)| format!("{name} <{mail}>"));
         let pr = entry::find_program("gh").map(|_| {
             [
                 "gh", "pr", "create", "--draft", "--base", &base, "--head", &branch, "--title",
@@ -152,7 +181,9 @@ impl Engine {
             base,
             push,
             pr,
+            sent,
             as_person,
+            along,
         })
     }
 
@@ -174,6 +205,10 @@ impl Engine {
             "base": p.base,
             "push": [line(&p.push)],
             "as_person": p.as_person,
+            "along": p.along.as_ref().map(|along| {
+                let named: Vec<String> = along.iter().take(ALONG_NAMED).map(|s| base_remote::work_name(s)).collect();
+                json!({"count": along.len(), "named": named})
+            }),
             "draft_pr": p.pr.as_ref().map(|pr| vec![line(&p.push), line(pr)]),
             "no_gh": p.pr.is_none().then_some("gh, GitHub's command-line program, is not on this machine's PATH: install it and sign in with gh auth login to open pull requests from here."),
         }))
@@ -268,6 +303,10 @@ impl Engine {
                         );
                         break;
                     }
+                    if c[0] == "git" {
+                        // Where it cannot be kept, the branch as git last saw it online says the same.
+                        let _ = worktree::keep_sent(&p.dir, &p.branch, &p.sent);
+                    }
                 }
                 Err(e) => {
                     ended = None;
@@ -354,3 +393,7 @@ mod tests {
         assert!(!plain("-x") && !plain("") && !plain("a\nb") && plain("wr/t5"));
     }
 }
+
+#[cfg(test)]
+#[path = "publish_tests.rs"]
+mod sent;

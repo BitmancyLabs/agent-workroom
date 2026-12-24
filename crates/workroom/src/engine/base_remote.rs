@@ -104,7 +104,7 @@ pub(super) fn some_of(files: &[String]) -> String {
 const OWN_NAMED: usize = 6;
 
 /// A commit's first line as the name of finished work: Workroom's own "Merge task T28: NAME (Workroom)" is NAME.
-fn work_name(subject: &str) -> String {
+pub(super) fn work_name(subject: &str) -> String {
     let name = subject
         .strip_prefix("Merge task T")
         .and_then(|rest| rest.split_once(": "))
