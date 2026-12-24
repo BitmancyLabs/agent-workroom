@@ -382,7 +382,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `run-check [--quick | COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
    the PATH, and asks the same tool on Workroom's own path through the sandbox's relay socket; it ends with 0 when the
    run passed, 1 when it failed, 2 when it could not run and 3 when it is not known to have passed. Claude Code's sandbox does not get it: it has the tool. The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
-   named, the errors, the last 30 lines; and the
+   named, the errors, the last 30 lines (of a check in CI, what its first failed job said, below); and the
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
    A project can also have a quick check (`engine/quick_check.rs`, [quick-check.md](quick-check.md)), with a check or
    without one: a command of yours that the agent asks `run_check` for, on the files its task has changed. It runs in the
@@ -435,7 +435,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
    for that commit's checks and check suites (`gh api` on the repository the push went to, 45 minutes at most), and
-   reads a failed GitHub Actions job's log for what failed. The commit is as public as the repository. In CI the
+   reads a failed GitHub Actions job's log for what failed. Handed over of it are the lines that said something
+   failed, the first of them with a few lines around (8 before and 5 after, so a deep traceback lacks its outer
+   frames), then the last 25 lines up to the end of the step that failed (the log's last
+   `##[error]Process completed with exit code N.`), not the clean-up after it. A log with no such line gives its own
+   last 25 lines instead. The agent is sent this of the first failed job only, at most 4500 bytes: where it is longer,
+   its middle is left out. The commit is as public as the repository. In CI the
    agent's code runs outside the sandbox, with the network and whatever the CI gives a push to the branch, so the
    setting says to give those branches no secret, and a commit that changes `.github/` is not pushed. A failed run is
    the check's failure, kept, shown and sent back as a local one is; a run the code cannot have caused to end so

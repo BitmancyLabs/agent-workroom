@@ -27,8 +27,8 @@ pub(super) const CHECK_NEEDS: [&str; 2] = ["nested", "browsers"];
 /// Most tests and errors named.
 const MAX_NAMED: usize = 20;
 /// How much of the end of the check's output the agent is sent: its last lines, and no more than so many bytes.
-pub(super) const TOLD_LINES: usize = 30;
-pub(super) const TOLD_OUTPUT: usize = 3000;
+const TOLD_LINES: usize = 30;
+const TOLD_OUTPUT: usize = 3000;
 /// How much of the end of that run's output the agent gets back.
 pub(super) const RUN_CHECK_OUTPUT: usize = 12000;
 /// What Workroom's server tells the agent of the tool, when the project has a check.
@@ -337,6 +337,19 @@ pub(super) fn fenced_end(output: &str, lines: usize, bytes: usize) -> String {
     format!("{fence}\n{printed}\n{fence}")
 }
 
+/// The end of a failed check's output as an agent is sent it. Of a check in CI it is what the first failed job's log
+/// said ([`check_ci::first_job`]), with half as many bytes more for the lines around its failure; where that is too
+/// long its middle is left out, as the first failure stands at its start and the step's end at its end.
+pub(super) fn told_end(output: &str) -> String {
+    match check_ci::first_job(output) {
+        Some(job) => {
+            let told = clip_ends(&job, TOLD_OUTPUT * 3 / 2);
+            fenced_end(&told, usize::MAX, usize::MAX)
+        }
+        None => fenced_end(output, TOLD_LINES, TOLD_OUTPUT),
+    }
+}
+
 /// The failures of an output in lists: the tests named as failed, then what it said went wrong.
 pub(super) fn failures_list(f: &Failures, output: &str) -> String {
     let mut out = String::new();
@@ -396,7 +409,7 @@ pub(super) fn fix_prompt(
          sandbox cannot do (it has no network and no sign-in), say exactly what and why, and end your turn. \
          (Workroom sends a failed check back by itself {rounds} times in a row; this is time {round}.)",
         failures_list(&f, output),
-        fenced_end(output, TOLD_LINES, TOLD_OUTPUT)
+        told_end(output)
     )
 }
 
