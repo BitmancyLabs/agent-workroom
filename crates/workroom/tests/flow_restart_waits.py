@@ -216,7 +216,7 @@ def restart_waits(base, others):
         said = h.restart_now({"now": True})
         another_run(run)
         v = h.wait(slow, lambda v: idle(v) and len(v["turns"]) == 2)
-        check((said is None or said["restarting"] is True) and states(v) == ["interrupted", "done"] and "without waiting" in v["turns"][0]["cut_why"],
+        check(said["restarting"] is True and states(v) == ["interrupted", "done"] and "without waiting" in v["turns"][0]["cut_why"],
               "now restarts at once, and the turn it cut says that nothing was waited for", str(said) + str(v["turns"])[:300])
 
         # ------------------------------------------------------------------ a turn whose files are still being copied

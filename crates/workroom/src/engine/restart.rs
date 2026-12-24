@@ -130,7 +130,8 @@ pub(super) struct Restarting {
 pub enum Due<'a> {
     Wait,
     CalledOff,
-    /// Restart: no turn starts while the guard is held, and it is held until the process is replaced.
+    /// Restart: no turn starts while the guard is held. Whoever makes the restart holds it until the process is
+    /// replaced; whoever waits first lets go of it and asks again.
     Go(How, MutexGuard<'a, starting::Closing>),
 }
 

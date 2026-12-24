@@ -521,8 +521,13 @@ fn answer(engine: &Arc<Engine>, gate: &Gate, req: &Request, stream: &mut Conn, b
         return respond_json(stream, status, &health);
     }
     if req.path.starts_with("/api/") {
+        // A restart that this request asks for is not made before its answer is written, end and all.
+        let answering = restart::answering(req);
         let carried = route(engine, req, &|| stream.gone());
-        return match carried {
+        if answering.is_some() {
+            restart::held_for_a_test(false);
+        }
+        match carried {
             Ok(v) => respond_json_to(stream, req, 200, &carried_out(&req.method, v)),
             Err(Refusal { status, text, api }) => {
                 let mut answer = json!({"error": text});
@@ -532,6 +537,11 @@ fn answer(engine: &Arc<Engine>, gate: &Gate, req: &Request, stream: &mut Conn, b
                 respond_json(stream, status, &answer)
             }
         };
+        if answering.is_some() {
+            stream.end_writing();
+            restart::held_for_a_test(true);
+        }
+        return;
     }
     match asset(&req.path).filter(|_| req.method == "GET") {
         Some(_) if matches!(req.path.as_str(), "/" | "/index.html") => {
