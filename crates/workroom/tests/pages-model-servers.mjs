@@ -160,7 +160,7 @@ try {
     "a server that only asks for a password is not called a model server", locked);
   ok(/^llama\.cpp/.test(lockedLlama) && /There is a server here, and it asks for a password\. Give it to see its models\./.test(lockedLlama), "one that says what it is is named", lockedLlama);
   ok(/It has a model, but Workroom can’t use its name/.test(unnameable) && /--alias/.test(unnameable) && !/no model yet/.test(unnameable), "a model whose name no account can hold is not told as no model", unnameable);
-  ok(/only make embeddings/.test(embeds) && !/no model yet/.test(embeds), "models that only make embeddings are told as that", embeds);
+  ok(/only help a search/.test(embeds) && !/no model yet/.test(embeds), "models that only make embeddings are told as that", embeds);
   await w.shot("servers-found.png");
 
   // A pick fills the form; the person can still change every value.
