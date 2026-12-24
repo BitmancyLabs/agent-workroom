@@ -1190,7 +1190,7 @@ the key `workspace` of its table. An earlier Workroom does not start with a sett
 new word of that file is read one version before anything writes it: this one is read, and written by hand only.
 
 A person (`people.rs`, [record.md](record.md#which-person)) is a row of the table `people`: an id no other Workroom gives,
-and a name that may be empty. The first start makes one, for whoever runs the computer, and asks nobody for a name. Which
+and a name that may be empty. The first start makes one, for whoever runs the computer, with no name: the page asks for that. Which
 person a request is from is answered in one place, `person_of` in `api/mod.rs`: whose sign-in it came with, and without one,
 from this computer, whoever runs it. Today that is one and the same person. From there the
 person goes along with the thread (`people::by`), as what set a workflow's run off does (`engine/acting.rs`), and whoever
@@ -1199,6 +1199,16 @@ agents, answers, rules, shared folders, checks and places in a line keep the id 
 that waited, a turn started again after a restart, a finish whose turn has come) is done as the person of its row; what
 happens by itself belongs to the person whose task it is, and what a schedule or a webhook makes to the one who runs the
 computer. No agent is told an id. `tests/checks/test_people.py` refuses a write of such a row that leaves the person out.
+
+What a person is called (`engine/me.rs`) is in their row alone. `GET /api/state` has it as `me`, for whoever asks: `name`,
+empty when not said, and `ask`, whether the page is to ask for it, which it does until they answer or choose Later
+(`name_asked_ts` in the row, so it holds in every browser of theirs). `POST /api/me` with `{"name"}` says it, and
+`POST /api/me/later` puts the question off. A name is one line of at most 80 characters in any script; signs that turn the
+direction of the text are taken out, and an empty one is "not said". In a new Workroom the page asks only once the setup
+steps and "Before you start" are done. The record has the step `person.name` without the name, and no agent is told it:
+agents read "the person". The page shows it only in Settings and in the menu beside it; who did a step or wrote a message
+is "You". For a step of somebody else who has said a name, `GET /api/state` has `others`, the names by the person's id, and
+the page puts the name to the step as it shows it. The flow part `people` and `pages-ask-name.mjs` hold it.
 
 A goal (`goals.rs`, `engine/goals.rs`, [goals.md](goals.md)) is a file in an organization's `goals/` folder: what work
 across its projects is for. It holds the same closed kind of header (`schema_version`, `name`, `about`, `status`) and

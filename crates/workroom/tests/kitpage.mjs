@@ -30,7 +30,8 @@ function below(pid) {
 // startWorkroom adds the browser.
 // `env` changes the program's environment: each name with its value, or with undefined to leave the name out (a
 // machine with no agent program, say).
-export async function bootWorkroom(name, { files = {}, accept = true, env: more = {} } = {}) {
+// The page's question for the person's name is put off, so no other test has its line over the page; `askName` leaves it.
+export async function bootWorkroom(name, { files = {}, accept = true, askName = false, env: more = {} } = {}) {
   let bin = process.argv[2];
   // Not under /tmp, which the sandbox replaces.
   const base = fs.mkdtempSync(`/var/tmp/workroom-${name}-`);
@@ -107,6 +108,7 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
     return id;
   };
   let project;
+  if (!askName) try { await post("/api/me/later"); } catch (e) { leave(); throw e; }
   if (accept) {
     try {
       await post("/api/consent", { hash: (await get("/api/consent")).hash });
@@ -233,13 +235,13 @@ export function kit(b) {
 
 // `browserArgs`: more switches for the browser (openBrowser), or a function of the program's folder that gives them,
 // for switches that name what the program made at its start.
-export async function startWorkroom(name, { browserArgs = [], env = {} } = {}) {
+export async function startWorkroom(name, { browserArgs = [], env = {}, askName = false } = {}) {
   if (!browser()) {
     console.log(`${name}: NOT RUN, there is no Chromium or Chrome on this machine`);
     process.exit(process.env.CI ? 1 : 0);
   }
   const pictures = process.argv[3];
-  const w = await bootWorkroom(name, { env });
+  const w = await bootWorkroom(name, { env, askName });
   const { url, base, ok } = w;
   let b;
   try {

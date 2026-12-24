@@ -3,6 +3,8 @@ import { useSyncExternalStore } from "react";
 import { hide, show } from "./overlay";
 
 export const setupDone = () => { try { return localStorage.getItem("workroom.setup") === "done"; } catch { return false; } };
+/** A first run: no project yet, and the steps neither done nor skipped in this browser. The page opens them then. */
+export const firstRun = (st: { projects: unknown[] } | null) => !!st && !st.projects.length && !setupDone();
 // Which step shows, and a count of the times a step was gone to, so going to the same one again reads it afresh.
 let at = { i: 0, n: 0 };
 const fns = new Set<() => void>();

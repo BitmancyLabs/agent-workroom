@@ -59,7 +59,8 @@ export function useSaver() {
 
 // A name or a number: saved when the box is left or Enter is pressed (the browser's own change event, which React's
 // onChange is not). An empty box takes the value out.
-function TextControl({ own, inherited, label, fid, save }: { own: string | null; inherited: string | null; label: string; fid: string; save: (v: string | null) => void }) {
+// `words`: a person's own words, in any script, not a value of the settings file.
+export function TextControl({ own, inherited, label, fid, words, save }: { own: string | null; inherited: string | null; label: string; fid: string; words?: boolean; save: (v: string | null) => void }) {
   const ref = useRef<HTMLInputElement>(null);
   const latest = useRef({ own, save });
   latest.current = { own, save };
@@ -70,7 +71,7 @@ function TextControl({ own, inherited, label, fid, save }: { own: string | null;
     el.addEventListener("change", commit);
     return () => el.removeEventListener("change", commit);
   }, []);
-  return <input ref={ref} type="text" className="mono" defaultValue={own ?? ""} placeholder={inherited ?? ""} aria-label={label} data-fid={fid} autoComplete="off" spellCheck={false}
+  return <input ref={ref} type="text" className={words ? undefined : "mono"} dir={words ? "auto" : undefined} defaultValue={own ?? ""} placeholder={inherited ?? ""} aria-label={label} data-fid={fid} autoComplete="off" spellCheck={false}
     onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />;
 }
 

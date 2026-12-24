@@ -236,7 +236,7 @@ function Happened({ st, here }: { st: any; here: Here | null }) {
     <div id="happened" className="happened">
       {!entries ? null : entries.length ? [...entries].reverse().map((e) => {
         const task = taskSubject(e);
-        const you = e.actor === "person";
+        const you = e.actor === "person" && whoWords(e) === "You";
         const title = task ? taskTitleOf(st, task) : "";
         const who = you ? "you" : whoWords(e);
         const words = local(actionWords(e));

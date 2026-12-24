@@ -28,6 +28,7 @@ import { SettingsChanges } from "../SettingsChanges";
 import { afterSave, closeSettings, Unusable } from "./bothWindows";
 import { defaultOf, SettingRow, useSaver, type Scope } from "./controls";
 import { COPIES_WORDS, DatabaseCopies } from "./DatabaseCopies";
+import { NAME_WORDS, NameRow } from "./NameRow";
 import { REACH_WORDS, reachLines, ReachRows } from "./Reach";
 
 // Start Workroom again from the page. While an agent or a check is at work the restart waits for them, and the line
@@ -156,9 +157,9 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const titleOf = (k: string) => (k === "changes" ? "Changes" : v.sections.find((x: [string, string]) => x[0] === k)?.[1] ?? k);
   const found = (k: string): any[] => rowsFound(words, v.settings.filter((r: any) => r.section === k), (r: any) => [r.label, r.help, r.key], [titleOf(k)]);
   const browserFound = browserKeys().filter((k) => finds(words, titleOf("general"), "This browser", k, ...BROWSER_SETTINGS[k]));
-  const orgsFound = finds(words, titleOf("general"), ...ORGS_WORDS);
+  const orgsFound = finds(words, titleOf("general"), ...ORGS_WORDS), nameFound = finds(words, titleOf("general"), ...NAME_WORDS);
   const reachFound = reachLines(st).length > 0 && finds(words, titleOf("network"), REACH_WORDS), changesFound = finds(words, "Changes history record of the settings"), extraFound = finds(words, titleOf("advanced"), "Settings file Projects of its own Decided by the environment", COPIES_WORDS);
-  const foundIn = (k: string): number => found(k).length + (k === "general" ? browserFound.length + (orgsFound ? 1 : 0) : 0)
+  const foundIn = (k: string): number => found(k).length + (k === "general" ? browserFound.length + (orgsFound ? 1 : 0) + (nameFound ? 1 : 0) : 0)
     + (k === "network" && reachFound ? 1 : 0) + (k === "changes" && changesFound ? 1 : 0) + (k === "advanced" && extraFound ? 1 : 0);
   const rows = (k: string) => found(k).map((r: any) => {
     const def = defaultOf(r);
@@ -211,7 +212,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
           {total === 0 ? <NothingFound id="settings-none" typed={typed} clear={() => setTyped("")} body="Try another word. What one project does its own way is in that project's settings." /> : null}
           {sections.map(([k, title]) => (
             <section key={k} className="settings-sec" data-section={k} hidden={!shows(k)}>
-              <h3 className="text-balance">{title}</h3>{rows(k)}{k === "general" && orgsFound ? <OrgsRow /> : null}{k === "general" ? <BrowserRows keys={browserFound} /> : null}{k === "network" && reachFound ? <ReachRows /> : null}
+              <h3 className="text-balance">{title}</h3>{k === "general" && nameFound ? <NameRow marks={marks} save={save} /> : null}{rows(k)}{k === "general" && orgsFound ? <OrgsRow /> : null}{k === "general" ? <BrowserRows keys={browserFound} /> : null}{k === "network" && reachFound ? <ReachRows /> : null}
               {k === "changes" && shows(k) ? <SettingsChanges labelOf={labelOf} n={n} /> : null}
               {k === "advanced" && extraFound ? <div className="setting-extra">
                 <div className="setting-label">Settings file</div>

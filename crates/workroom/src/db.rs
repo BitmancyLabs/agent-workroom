@@ -761,6 +761,11 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         .map_err(err)?;
     tx.execute_batch(TRACK).map_err(err)?;
     tx.execute_batch(crate::people::TABLE).map_err(err)?;
+    // The table came before the page asked for a name.
+    if !has_col(tx, "people", "name_asked_ts")? {
+        tx.execute_batch("ALTER TABLE people ADD COLUMN name_asked_ts INTEGER NOT NULL DEFAULT 0")
+            .map_err(err)?;
+    }
     crate::people::own(tx)?;
     retired_states(tx)?;
     workflows(tx)
@@ -1173,5 +1178,25 @@ mod tests {
         ] {
             assert!(have.contains(idx), "missing index {idx}");
         }
+    }
+
+    /// The person of a database from before the page asked for a name is asked, and stays who they are.
+    #[test]
+    fn a_person_from_before_names_were_asked_for_is_asked() {
+        use crate::people;
+        let dir = testdir::TestDir::new("wr", "db-people-before-names");
+        let path = dir.join("workroom.db");
+        let conn = open(&path).unwrap();
+        let id = people::own(&conn).unwrap();
+        people::keep_name(&conn, &id, None).unwrap();
+        conn.execute_batch("ALTER TABLE people DROP COLUMN name_asked_ts")
+            .unwrap();
+        drop(conn);
+        let conn = open(&path).unwrap();
+        assert_eq!(people::own(&conn).unwrap(), id);
+        assert_eq!(
+            people::name_of(&conn, &id).unwrap(),
+            Some((String::new(), true))
+        );
     }
 }
