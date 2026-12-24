@@ -273,8 +273,10 @@ function Tried({ b }: { b: Block & { t: "tried" } }) {
     : b.state === "failed" ? `checked its work: ${b.failing.length ? `${b.failing.length} failed` : "the check failed"}`
     : b.state === "unsure" ? "checked its work: not known whether it passed"
     : b.state === "dropped" ? "finished before its last check could begin, so that check was not run"
+    // Workroom was started again (an update, say) while the check went, or before it began: nothing the agent did.
+    : b.state === "cut" ? (b.began ? "was checking its work when Workroom restarted, so that check did not end" : "had asked for a check that had not begun when Workroom restarted, so it was not run")
     : "tried to check its work, and the check could not run";
-  const plain = ["waiting", "room", "running", "dropped"].includes(b.state);
+  const plain = ["waiting", "room", "running", "dropped", "cut"].includes(b.state);
   return <details className={`event tried ${b.state === "passed" ? "ok" : plain ? "" : b.state === "unsure" ? "ask" : "bad"}`} data-kind="note" data-state={b.state}>
     <summary>{`The agent ${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
     {b.failing.length ? <ul className="check-failing small">{b.failing.slice(0, 8).map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
@@ -292,12 +294,13 @@ function Quick({ b }: { b: Block & { t: "quick" } }) {
     : b.state === "room" ? `Quick check: it waits for ${b.copy ? "this task’s copy of the ready-made build" : "room on this machine"}`
     : b.state === "running" ? "Quick check: looking at what this task has changed…"
     : b.state === "dropped" ? "Quick check: not run, as the agent finished before it could begin"
+    : b.state === "cut" ? (b.began ? "Quick check: it did not end, as Workroom restarted before it was done" : "Quick check: not run, as Workroom restarted before it could begin")
     : b.state === "nothing" ? "Quick check: it found nothing in what it looked at"
     : b.state === "found" ? "Quick check: it found something"
     : b.state === "unsure" ? "Quick check: it is not known whether it looked at everything"
     : `Quick check: ${own ? "it did not look" : "it could not run to its end"}${b.why ? `: ${plainWhy(b.why).head}` : ""}`;
   return <details key={b.state} className={`event tried quick${["found", "unsure", "error"].includes(b.state) ? " ask" : ""}`} data-kind="note" data-state={b.state}
-    open={!["waiting", "room", "dropped", "nothing"].includes(b.state)}>
+    open={!["waiting", "room", "dropped", "cut", "nothing"].includes(b.state)}>
     <summary>{`${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
     {(b.state === "found" || b.state === "unsure") && b.why && !own ? <p className="check-why small">{b.why}</p> : null}
     {own ? <p className="own-said small whitespace-pre-wrap wrap-anywhere">{b.output}</p>

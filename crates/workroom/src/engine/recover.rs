@@ -20,12 +20,18 @@ use super::*;
 /// What the agent is told when the turn a restart of Workroom cut starts again.
 #[cfg(test)]
 pub fn restart_prompt(request: &str, read_only: bool, committed: bool) -> String {
-    prompt_again(request, read_only, committed, &[])
+    prompt_again(request, read_only, committed, &[], &[])
 }
 
 /// What the agent is told when the turn a restart of Workroom cut starts again. `asked`: the questions it had asked
-/// the person that nobody had answered.
-fn prompt_again(request: &str, read_only: bool, committed: bool, asked: &[String]) -> String {
+/// the person that nobody had answered. `runs`: the checks it had asked for that ended with the restart.
+fn prompt_again(
+    request: &str,
+    read_only: bool,
+    committed: bool,
+    asked: &[String],
+    runs: &[cut_runs::CutRun],
+) -> String {
     if super::rest::is_agent_command(request) {
         return request.trim().to_string();
     }
@@ -44,7 +50,8 @@ fn prompt_again(request: &str, read_only: bool, committed: bool, asked: &[String
             asked.join("\" and \"")
         )
     };
-    format!("Workroom was restarted while you worked on your last turn, so that turn was cut off.{kept}{asked} Go on from where you were: look at what is already done before you do a step again. The request was:\n\n{request}")
+    let runs = cut_runs::told(runs);
+    format!("Workroom was restarted while you worked on your last turn, so that turn was cut off.{kept}{asked}{runs} Go on from where you were: look at what is already done before you do a step again. The request was:\n\n{request}")
 }
 
 /// The questions of a request to the person, from its row.
@@ -520,12 +527,20 @@ impl Engine {
         let (chain, hop) = self.chain_of(turn_id);
         let ask = self.with_the_steps_behind(task_id, self.ask_of(task_id, turn_id).stored_ask());
         let at = now();
+        // Read before the database is taken for the row: the checks of the agent's that ended with the stop.
+        let prompt = prompt_again(
+            &request,
+            cut.read_only,
+            committed,
+            &cut.asked,
+            &self.runs_cut(task_id),
+        );
         self.db(|c| {
             db::exec(
                 c,
                 "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, extra, person_id) \
                  VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, 'restart', ?11, ?12)",
-                params![sid, task_id, at, prompt_again(&request, cut.read_only, committed, &cut.asked), request, by, text("principal"),
+                params![sid, task_id, at, prompt, request, by, text("principal"),
                     chain, hop, turn_id, ask, people::of(&t)],
             )
         })

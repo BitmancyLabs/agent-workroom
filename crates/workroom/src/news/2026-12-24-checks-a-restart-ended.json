@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "10:05",
+  "kind": "fixed",
+  "title": "A check that a restart ended says so",
+  "body": "When Workroom restarted while an agent was checking its work, the task went on showing that check as running. It now says that the restart ended it, and the agent is told which of its checks ended so, so that it can ask for them again.",
+  "open": "",
+  "moved": []
+}

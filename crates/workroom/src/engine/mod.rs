@@ -83,6 +83,7 @@ mod clock;
 mod command_memory;
 mod composer;
 mod copilot_login;
+mod cut_runs;
 pub mod cuts;
 mod disk_room;
 mod ended_early;

@@ -365,6 +365,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
    that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent, or finishes or
    discards the task, it is ended too.
+   A run lives in the running program, so a stop of Workroom (a restart, an update, a crash) ends those that go and
+   those that wait. The next start closes each of them in the conversation (`engine/cut_runs.rs`): the page says that
+   the restart ended the check, the turn that goes on is told at its start which of its runs ended so, and `wait_for`
+   answers the same for each. None of them is run again by itself: the agent asks again for what it still needs.
+   The first start of a Workroom that has this (an update that brings it) also closes what earlier programs left
+   open, among its newest 50,000 events: without a time, and without telling a turn, since nobody knows which stop ended them.
    Just before its sandbox starts, a run takes a place on the machine (`Lines::place`), and so do the project's check,
    its setup, the command that writes its made files and a workflow's command: with too little memory free for one more they wait, oldest first, before their
    time begins; a setup that took little the last times (`engine/command_memory.rs`), and Workroom's own

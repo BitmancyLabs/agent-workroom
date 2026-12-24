@@ -516,6 +516,115 @@ fn a_tasks_runs_go_on_counting_after_a_restart() {
     assert_eq!(join(9, false), Ok(1));
 }
 
+/// A start closes the runs that the conversations still show as waiting or going, once, and keeps how far it looked.
+/// At the first look they may be of any earlier life: closed with no time, and no turn that goes on is told of them.
+#[test]
+fn a_start_closes_the_runs_a_stop_ended_once_and_marks_how_far_it_looked() {
+    let dir = testdir::TestDir::new("wr", "runs-cut");
+    let (eng, _, _) = engine_with_two_projects(&dir);
+    let note = |task: i64, data: Value| eng.emit(task, 0, "note", data);
+    let cut = |task: i64| -> Vec<(i64, bool, bool)> {
+        eng.db(|c| {
+            db::rows(
+                c,
+                "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' AND data LIKE '%\"cut\"%' ORDER BY id",
+                params![task],
+            )
+        })
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_str::<Value>(r["data"].as_str().unwrap()).unwrap())
+        .map(|d| (d["run"].as_i64().unwrap(), d["began"] == true, d["earlier"] == true))
+        .collect()
+    };
+    let mark = || {
+        eng.db(|c| db::one(c, "SELECT lines FROM upkeep WHERE name = 'cut_runs'", []))
+            .unwrap()
+            .and_then(|r| r["lines"].as_i64())
+    };
+    let last = || {
+        eng.db(|c| db::one(c, "SELECT MAX(id) AS n FROM events", []))
+            .unwrap()
+            .and_then(|r| r["n"].as_i64())
+    };
+    // A new Workroom has its mark from its first start on, so its first stop is no first look.
+    assert!(mark().is_some());
+    // A database from before there was a mark: what stands open may have ended at any earlier stop.
+    eng.db(|c| db::exec(c, "DELETE FROM upkeep WHERE name = 'cut_runs'", []))
+        .unwrap();
+    note(
+        7,
+        json!({"check_try": "running", "run": 1, "command": "make a"}),
+    );
+    note(
+        7,
+        json!({"check_try": "waiting", "run": 2, "command": "make b"}),
+    );
+    note(
+        8,
+        json!({"check_try": "passed", "run": 1, "command": "make"}),
+    );
+    eng.close_open_runs();
+    assert_eq!(cut(7), vec![(1, true, true), (2, false, true)]);
+    assert_eq!(cut(8), vec![]);
+    assert_eq!(mark(), last());
+    assert!(
+        eng.runs_cut(7).is_empty(),
+        "no turn is told of a run of an earlier life"
+    );
+    let said = eng.run_cut(7, 1).unwrap();
+    assert!(
+        said.contains("run 1 (`make a`) had begun and was ended with it")
+            && !said.contains("minute"),
+        "{said}"
+    );
+    assert!(eng
+        .run_cut(7, 2)
+        .unwrap()
+        .contains("had not begun and was not made"));
+    assert!(eng.run_cut(8, 1).is_none() && eng.run_cut(7, 9).is_none());
+
+    // The next life: two more of the same task, and a quick check of another.
+    note(
+        7,
+        json!({"check_try": "running", "run": 3, "command": "make c"}),
+    );
+    note(
+        7,
+        json!({"check_try": "waiting", "run": 4, "command": "make d"}),
+    );
+    note(
+        8,
+        json!({"check_quick": "running", "run": 2, "command": "lint"}),
+    );
+    let before = mark();
+    eng.close_open_runs();
+    assert_eq!(cut(7)[2..], [(3, true, false), (4, false, false)]);
+    assert_eq!(cut(8), vec![(2, true, false)]);
+    assert!(mark() > before && mark() == last());
+    let told: Vec<String> = eng.runs_cut(7).iter().map(|r| r.said()).collect();
+    assert_eq!(
+        told,
+        [
+            "run 3 (`make c`) had begun and was ended with it",
+            "run 4 (`make d`) had not begun and was not made"
+        ]
+    );
+    assert_eq!(eng.runs_cut(8).len(), 1);
+    // A start with nothing open closes nothing again, and what the agent was told once is not told again.
+    eng.close_open_runs();
+    eng.close_open_runs();
+    assert_eq!(cut(7).len(), 4);
+    eng.emit(7, 0, "prompt", json!({"text": "go on"}));
+    assert!(eng.runs_cut(7).is_empty());
+    // A result that was kept is the answer, not the stop.
+    note(
+        7,
+        json!({"check_try": "passed", "run": 5, "text": "passed", "output": "ok"}),
+    );
+    assert_eq!(eng.run_cut(7, 5), None);
+}
+
 /// A run that ended just before a restart still gives its result afterwards, from what the conversation kept of it;
 /// one that the restart cut, or that never was, gives none.
 #[test]
