@@ -1346,8 +1346,17 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   the call is refused, and the next one asks with the old words beside the new. A look that is at most 10 seconds old
   counts as now. A tool switched off stays off. A service that is put at another address starts from nothing, and a
   database put back from a copy keeps what is chosen now, not what was chosen then.
-- **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
-  is written or recorded. The proxy still adds nothing.
+- **A service's key is outside the sandbox, bound to one address, one header and the organizations it was given in.** The
+  table names the header and the organizations, never the key, and a value shaped like one is refused before it is
+  written or recorded. The key is in `keys/tools/ID.json` (`keys.rs`, the same store and the same checks of file and
+  folder as an account's), and is given out only for the address and the header it was set for. `web/service.rs` adds it to
+  the call Workroom makes itself, so it passes no sandbox and no proxy of one. Whether a task may have the tool is asked
+  of the engine where the task's agent is put together, by the organization of the task's project (`Engine::task_agent_with`,
+  `services/key.rs`): with no organization named, nobody. The tool itself is the computer's, as an account is: another
+  organization's page does not list it, and the person may change it from there by its id. The first key, another header or another organization is another tool to "Before you
+  start" and to every "allow". The key is taken out of whatever the service answers, as it is and in the spellings JSON,
+  an address and base64 give it; a service that sends it back in another shape is not noticed.
+  `crates/workroom/tests/flow_tool_keys.py` holds it with two organizations and a service that repeats the key.
 - **A call is asked about like any other tool's.** It comes to the person's rules as one of the other tools, by its
   name; nothing about MCP is allowed by default. The one exception is Workroom's own server, `workroom`, below: its
   tools (`mcp__workroom__` and a name) are Workroom's, and a server of the settings cannot take that id.

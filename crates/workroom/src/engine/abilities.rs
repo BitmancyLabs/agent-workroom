@@ -94,7 +94,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
         Ability {
             id: "page",
             name: "Read a web page",
-            short: "Reads the text of one address",
+            short: "Reads the text of one web page",
             about: "Get the text of one public web page.",
             stands: by_rule(set.others),
             differs: if refused { REFUSED.into() } else { String::new() },

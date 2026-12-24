@@ -153,7 +153,7 @@ fn set(place: &Place, whose: Owner) -> Result<String, String> {
     keys::acceptable(key)?;
     let held = set_recorded(data, whose, key, bound, "terminal", |detail| match whose {
         Owner::Account(_) => place.append("account.key.set", detail),
-        Owner::Tool(_) => place.append("mcp.key.set", detail),
+        Owner::Tool(_) => place.append("tool.key.set", detail),
     })?;
     Ok(format!(
         "key kept for the {whose}{}, in {} (readable by you alone). It is sent only to {}, by Workroom itself; no \
@@ -185,7 +185,7 @@ fn remove(place: &Place, whose: Owner) -> Result<String, String> {
         |last4| detail(whose, bound, last4, "terminal"),
         |detail| match whose {
             Owner::Account(_) => place.append("account.key.remove", detail),
-            Owner::Tool(_) => place.append("mcp.key.remove", detail),
+            Owner::Tool(_) => place.append("tool.key.remove", detail),
         },
     )?;
     if !removed {

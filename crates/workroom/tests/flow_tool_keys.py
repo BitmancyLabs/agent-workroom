@@ -137,9 +137,9 @@ def tool_keys(base, others):
         on_disk = sorted(str(p.relative_to(h.home)) if p.is_relative_to(h.home) else p.name for top in (h.home, base / "tool-keys-settings", base / "repo-tool-keys") for p in top.rglob("*")
                          if p.is_file() and not p.is_symlink() and holds(p.read_bytes().decode(errors="replace")))
         check(not holds(api) and on_disk == ["keys/tools/notes.json"], "no answer holds a key, and on disk it is in its own file and nowhere else", str(on_disk))
-        entries = [(e["action"], e["detail"]["tool"], e["detail"]["last4"], e["detail"]["via"], e["detail"].get("orgs")) for e in h.entries(prefix="mcp.key.")]
-        check(entries == [("mcp.key.set", "notes", "Wx9z", "page", ["default"]), ("mcp.key.set", "notes", "Qr7s", "page", ["default"]),
-                          ("mcp.key.remove", "notes", "Qr7s", "page", ["default"]), ("mcp.key.set", "notes", "Qr7s", "terminal", ["default"])],
+        entries = [(e["action"], e["detail"]["tool"], e["detail"]["last4"], e["detail"]["via"], e["detail"].get("orgs")) for e in h.entries(prefix="tool.key.")]
+        check(entries == [("tool.key.set", "notes", "Wx9z", "page", ["default"]), ("tool.key.set", "notes", "Qr7s", "page", ["default"]),
+                          ("tool.key.remove", "notes", "Qr7s", "page", ["default"]), ("tool.key.set", "notes", "Qr7s", "terminal", ["default"])],
               "the record says when a key was given and taken away, for which organizations", str(entries))
 
         # An organization that is taken away has no key any more, also when one is made again under its name.

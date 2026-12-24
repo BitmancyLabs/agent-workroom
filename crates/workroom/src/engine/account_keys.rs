@@ -1,5 +1,6 @@
-//! The keys people give Workroom for an account: kept, taken away, and what is told of one, never the key. The key
-//! file is `keys.rs`, and the accounts themselves are in `accounts.rs`.
+//! The keys people give Workroom for an account: kept, taken away, and what is told of one, never the key. Of a tool's
+//! key, which `services/key.rs` keeps, what is told, and whose agents it is for. The key file is `keys.rs`, and the
+//! accounts themselves are in `accounts.rs`.
 
 use super::accounts::Row;
 use super::settings_page::SAVING_SETTINGS;
@@ -7,11 +8,24 @@ use super::*;
 use crate::keys::{self, Owner};
 use crate::keys_cli;
 use crate::settings::Settings;
+use crate::web::Keyed;
+use agent::mcp::McpServer;
 
 /// What is told of a key account's key: never the key. None for an account with no key.
 pub(super) fn key_told(home: &Path, row: &Row) -> Option<Value> {
     let bound = row.server.as_ref().and_then(keys::Bound::of)?;
     Some(told(home, Owner::Account(&row.id), &bound))
+}
+
+/// How the key of a service is read for each request to it. None for one that wants no key.
+pub(super) fn keyed(home: &Path, tool: &McpServer) -> Option<Keyed> {
+    let bound = keys::Bound::of_tool(tool)?;
+    let header = tool.key()?.header.clone();
+    let (home, id) = (home.to_path_buf(), tool.id.clone());
+    Some(Keyed {
+        header,
+        key: Arc::new(move || keys::for_place(&home, Owner::Tool(&id), &bound)),
+    })
 }
 
 /// What is told of a key that is wanted for `bound`: whether there is one, and whether it can be used.
@@ -123,4 +137,63 @@ impl Engine {
             ),
         }))
     }
+}
+
+impl Engine {
+    /// The tools of `ids` whose key is not for the organization the task is in now. No file and no table is read
+    /// where no tool has a key.
+    pub(in crate::engine) fn tools_of_others(
+        &self,
+        task_id: i64,
+        ids: &[String],
+    ) -> R<Vec<String>> {
+        let here = self.agents();
+        let with_key: Vec<&McpServer> = here
+            .mcp
+            .iter()
+            .filter(|m| m.key().is_some() && ids.contains(&m.id))
+            .collect();
+        if with_key.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Where it is now, wherever it was made: the project may have moved.
+        let is_in = |org: &String| self.is_open_in(&Thing::Task(task_id), org);
+        let may = |m: &McpServer| m.key().is_some_and(|k| k.orgs.iter().any(is_in));
+        Ok(with_key
+            .into_iter()
+            .filter(|m| !may(m))
+            .map(|m| m.id.clone())
+            .collect())
+    }
+
+    /// Refused when one of these tools has a key that is not for the organization the task is in.
+    pub(in crate::engine) fn may_have_tools(&self, task_id: i64, ids: &[String]) -> R<()> {
+        match self.tools_of_others(task_id, ids)?.first() {
+            Some(id) => Err(not_for_here(id)),
+            None => Ok(()),
+        }
+    }
+
+    /// The same for the agents of an organization, before there is a task.
+    pub(in crate::engine) fn may_have_tools_in(&self, org: &str, ids: &[String]) -> R<()> {
+        let here = self.agents();
+        match here
+            .mcp
+            .iter()
+            .find(|m| ids.contains(&m.id) && !m.works_in(org))
+        {
+            Some(m) => Err(not_for_here(&m.id)),
+            None => Ok(()),
+        }
+    }
+}
+
+fn not_for_here(id: &str) -> Refusal {
+    no(
+        409,
+        format!(
+            "the tool {id} has a key that is not for this organization, so its agents do not get it: take the tool \
+             back from the agent, or give the key for this organization too, under Tools"
+        ),
+    )
 }

@@ -329,8 +329,8 @@ impl Engine {
     /// is no refusal, for that is what there is to show.
     pub fn look_at_service(&self, id: &str) -> R<Value> {
         let (tool, url) = self.service_now(id)?;
-        let service =
-            ToolService::at(&url, key::keyed(&self.home, &tool)).map_err(|e| no(400, e))?;
+        let service = ToolService::at(&url, account_keys::keyed(&self.home, &tool))
+            .map_err(|e| no(400, e))?;
         let web = web::web();
         let gave = service.list(&Way {
             web: &web,

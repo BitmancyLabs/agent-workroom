@@ -339,23 +339,9 @@ impl Engine {
 
     /// An organization taken away: its `org.md` and its named agents' files are removed, and the record keeps
     /// what each said. Refused while a project is in it. Anything else a person keeps in the folder (workflows,
-    /// notes of their own, a `.git`) is left, and the answer says so; the folder goes only when it is empty. No tool's
-    /// key is for it any more.
-    pub fn remove_org(self: &Arc<Self>, id: &str) -> R<Value> {
-        let mut gone = self.remove_org_files(id)?;
-        if let Err(e) = self.no_keys_for(id) {
-            let said = gone["said"].as_str().unwrap_or("");
-            gone["said"] = json!(format!(
-                "{said} A tool's key may still be given for it: {}. Take it off under Tools before you make another \
-                 organization with this name.",
-                e.text
-            )
-            .trim());
-        }
-        Ok(gone)
-    }
-
-    fn remove_org_files(&self, id: &str) -> R<Value> {
+    /// notes of their own, a `.git`) is left, and the answer says so; the folder goes only when it is empty.
+    /// The tools' keys that were for it: `services/key.rs`, which calls this.
+    pub(super) fn remove_org_files(&self, id: &str) -> R<Value> {
         let root = root()?;
         if id == DEFAULT {
             return Err(no(

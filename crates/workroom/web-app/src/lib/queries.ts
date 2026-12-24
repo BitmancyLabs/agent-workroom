@@ -141,6 +141,9 @@ export type Tool = {
   every: boolean; agents: { org: string; id: string; name: string }[];
   /** How many agents of other organizations have it too, where only the open one's are listed. */
   elsewhere?: number;
+  /** Of a service that wants a key: the header it goes in, the organizations whose agents may use it, and what is told
+   *  of the key itself. */
+  key_header?: string; orgs?: string[]; key?: { set: boolean; usable: boolean; why?: string; set_at?: number; last4?: string };
   /** Of a service: its tools as it said when Workroom last asked it, and how that went (null: never asked). */
   offers?: { tools: ServiceTool[]; look: { ts: number; problem: string; details: string } | null } | null;
 };

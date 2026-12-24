@@ -1,10 +1,10 @@
 // The tools a person added (MCP servers, GET /api/mcp), as the Tools page shows them: the list, the form that adds or
 // changes one, and who may use it. A tool is for every agent, or for the named agents picked here or on their own pages:
-// both write the same (POST /api/mcp/ID/users). A tool has no place for a key, and a value that looks like one is
-// refused by the server.
+// both write the same (POST /api/mcp/ID/users). The key of a service has a form of its own (tool-key.tsx); a value that
+// looks like one anywhere else is refused by the server.
 import { useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChevronDown, CircleAlert, CircleCheck, Globe, Pencil, Terminal, Trash2, Users } from "lucide-react";
+import { ChevronDown, CircleAlert, CircleCheck, Globe, KeyRound, Pencil, ShieldOff, Terminal, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Switch } from "@/components/ui/switch";
@@ -20,6 +20,7 @@ import { useOrgs } from "@/lib/org";
 import { useAgentsOf, type LedTo, type Tool, type Tools } from "@/lib/queries";
 import { go } from "@/lib/route";
 import { ListCard, RowMenu } from "./accounts-shared";
+import { giveKey, KeyFields, KeyLine, orgsMissing, removeKey, ToolKeyDialog, useKeyForm, useOrgNames, type KeyForm } from "./tool-key";
 import { lookAt, offersWords, serviceNote, ServiceTools } from "./service-tools";
 
 export const LINK = "rounded text-left font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -52,6 +53,7 @@ type Saved = { said?: string; consent_needed?: boolean; tool?: { id: string } };
 export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tools: Tool[]; scope: Scope }) {
   const [editing, setEditing] = useState<Tool | null>(null);
   const [choosing, setChoosing] = useState<Tool | null>(null);
+  const [keying, setKeying] = useState<Tool | null>(null);
   const [dialog, confirm] = useConfirm();
   const remove = async (t: Tool) => {
     const yes = await confirm({
@@ -61,6 +63,13 @@ export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tool
         : t.every ? "Every agent has it now. Tasks go on without it from their next turn." : "No agent may use it, so nothing else changes.",
     });
     if (yes) await send(`${mcpPath(t.id)}/remove`, {}, KEYS);
+  };
+  const takeKey = async (t: Tool) => {
+    const yes = await confirm({
+      name: "tool-key-remove", danger: true, yes: "Remove key", title: `Remove the key of ${toolName(t)}?`,
+      body: "It is deleted from this computer, and nothing is sent to the service until you give it one again. To end the key itself, revoke it where it was made.",
+    });
+    if (yes) await removeKey(t.id);
   };
   return (
     <ListCard id="tool-list" title="Added by you" count={tools.length || undefined}>
@@ -75,19 +84,30 @@ export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tool
         ) : (
           <>
             <ul className="divide-y border-t">
-              {tools.map((t) => <ToolRow key={t.id} t={t} scope={scope} onWho={() => setChoosing(t)} onEdit={() => setEditing(t)} onRemove={() => void remove(t)} />)}
+              {tools.map((t) => <ToolRow key={t.id} t={t} scope={scope} onWho={() => setChoosing(t)} onEdit={() => setEditing(t)} onRemove={() => void remove(t)}
+                onKey={() => setKeying(t)} onTakeKey={() => void takeKey(t)} />)}
             </ul>
             <p className="border-t px-5 py-3 text-xs text-muted-foreground">Every call of a tool goes by your rule for other tools, which asks you first unless you changed it. For a service you can choose for each of its tools: open its row.</p>
           </>
         )}
       {editing && <ToolDialog tool={editing} scope={scope} onClose={() => setEditing(null)} />}
+      {keying && <KeyThenRead tool={keying} onClose={() => setKeying(null)} />}
       {choosing && <WhoDialog tool={choosing} scope={scope} onClose={() => setChoosing(null)} />}
       {dialog}
     </ListCard>
   );
 }
 
-function ToolRow({ t, scope, onWho, onEdit, onRemove }: { t: Tool; scope: Scope; onWho: () => void; onEdit: () => void; onRemove: () => void }) {
+/** The form of a tool's key, and after it "Before you start" when that has to be read again. */
+function KeyThenRead({ onClose, ...form }: { tool: Tool; start?: KeyForm; refused?: string | null; onClose: () => void }) {
+  const [consent, setConsent] = useState(false);
+  if (consent) return <ReadAgain onClose={onClose} />;
+  return <ToolKeyDialog {...form} name={toolName(form.tool)} onClose={onClose} onSaved={(needed) => (needed ? setConsent(true) : onClose())} />;
+}
+
+function ToolRow({ t, scope, onWho, onEdit, onRemove, onKey, onTakeKey }: {
+  t: Tool; scope: Scope; onWho: () => void; onEdit: () => void; onRemove: () => void; onKey: () => void; onTakeKey: () => void;
+}) {
   const remote = t.kind === "http";
   const Icon = remote ? Globe : Terminal;
   const what = remote ? t.url ?? "" : [t.command, ...(t.args ?? []).map((a) => (/\s/.test(a) ? JSON.stringify(a) : a))].join(" ");
@@ -125,13 +145,15 @@ function ToolRow({ t, scope, onWho, onEdit, onRemove }: { t: Tool; scope: Scope;
               {env.map(([k, v]) => <span key={k} className="max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{k}={v}</span>)}
             </div>
           )}
-          {remote ? <><RemoteNote /><ServiceTools t={t} /></> : <ProgramNote />}
+          {remote ? <><RemoteNote /><KeyLine t={t} onKey={onKey} /><ServiceTools t={t} /></> : <ProgramNote />}
         </CollapsibleContent>
       </Collapsible>
       <div className="absolute right-3 top-3">
         <RowMenu label={`More for the tool ${toolName(t)}`} actions={[
           { label: "Who may use it", icon: Users, run: onWho, id: `tool-who-${t.id}` },
           { label: "Edit", icon: Pencil, run: onEdit, id: `tool-edit-${t.id}` },
+          ...(remote ? [{ label: t.key?.set ? "Change its key" : "Give it a key", icon: KeyRound, run: onKey, id: `tool-key-${t.id}` }] : []),
+          ...(t.key?.set ? [{ label: "Remove key", icon: ShieldOff, run: onTakeKey, danger: true, id: `tool-key-remove-${t.id}` }] : []),
           { label: "Remove", icon: Trash2, run: onRemove, danger: true, id: `tool-remove-${t.id}` },
         ]} />
       </div>
@@ -142,7 +164,7 @@ function ToolRow({ t, scope, onWho, onEdit, onRemove }: { t: Tool; scope: Scope;
 function RemoteNote() {
   return (
     <p data-remote-note className="text-pretty text-xs text-muted-foreground">
-      Workroom calls it for your agents, whichever kind they are, and hands them the answer. An agent itself never reaches it.
+      Every kind of agent can use it: Workroom calls it for them and hands them the answer.
     </p>
   );
 }
@@ -168,8 +190,9 @@ const whoBody = (w: Who) => (w.every ? { every: true } : { agents: w.picked.map(
 const SHOWN = 5;
 
 // The agents of the shown organizations to pick from. Those picked in another one stay picked, and are said by number.
-function WhoPicker({ who, scope, elsewhere = 0, onChange }: { who: Who; scope: Scope; elsewhere?: number; onChange: (w: Who) => void }) {
-  const orgs = (useOrgs().data?.orgs ?? []).filter((o) => scope.shows(o.id));
+function WhoPicker({ who, scope, elsewhere = 0, within, onChange }: { who: Who; scope: Scope; elsewhere?: number; within?: string[]; onChange: (w: Who) => void }) {
+  const names = useOrgNames();
+  const orgs = (useOrgs().data?.orgs ?? []).filter((o) => scope.shows(o.id) && (!within || within.includes(o.id)));
   const agents = useAgentsOf(orgs.map((o) => o.id), { staleTime: 10_000 }).filter((a) => a.name);
   const nobody = !who.every && who.picked.length + elsewhere === 0;
   return (
@@ -177,7 +200,7 @@ function WhoPicker({ who, scope, elsewhere = 0, onChange }: { who: Who; scope: S
       <span className="text-sm font-semibold">Who may use it</span>
       <Segmented name="tool-who" label="Who may use it" value={who.every ? "every" : "picked"} onChange={(v) => onChange({ ...who, every: v === "every" })}
         options={[{ value: "picked", label: "The agents I pick" }, { value: "every", label: "Every agent" }]} />
-      {who.every ? <p className="text-pretty text-xs text-muted-foreground">Every task gets it, in any project, and every quick chat. A step that only reads the work does not.</p>
+      {who.every ? <p className="text-pretty text-xs text-muted-foreground">{within ? `Every task and quick chat of ${names(within)} gets it.` : "Every task gets it, in any project, and every quick chat."} A step that only reads the work does not.</p>
         : agents.length === 0 ? (
           <p className="text-pretty text-xs text-muted-foreground">You have no agents of your own yet. <button type="button" className={LINK} onClick={() => go("agents")}>Make one</button>, or give it to every agent.</p>
         ) : (
@@ -222,7 +245,7 @@ function WhoDialog({ tool, scope, onClose }: { tool: Tool; scope: Scope; onClose
   return (
     <FormDialog id="tool-who-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} submit="Save"
       title={`Who may use ${toolName(tool)}?`} description="Taking it back holds from a task’s next turn. Giving it to more agents asks “Before you start” again.">
-      <WhoPicker who={who} scope={scope} elsewhere={tool.elsewhere} onChange={setWho} />
+      <WhoPicker who={who} scope={scope} elsewhere={tool.elsewhere} within={tool.key ? tool.orgs : undefined} onChange={setWho} />
       <Refusal text={refused} />
     </FormDialog>
   );
@@ -255,6 +278,9 @@ export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope:
   const start = useMemo(() => formOf(tool), [tool]);
   const [f, setF] = useState<TForm>(start);
   const [who, setWho] = useState<Who>(() => whoStart(null));
+  const [k, setK] = useKeyForm(null);
+  // The tool that was added, whose key was not taken: only that is left to do.
+  const [keyless, setKeyless] = useState<{ tool: Tool; refused: string | null } | null>(null);
   const [more, setMore] = useState(editing && (!!start.args || !!start.env));
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -267,12 +293,15 @@ export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope:
     name: tried && !editing && !f.name.trim() ? NAME_FIRST : null,
     command: tried && program && !f.command.trim() ? "Say which program: its full path, or its name when agents can find it." : null,
     url: tried && !program && !f.url.trim() ? "Give the service’s address, such as https://mcp.example.com/mcp." : null,
+    orgs: tried && !program && !editing && k.key.trim() ? orgsMissing(k) : null,
     env: program && badEnv ? `Each line is NAME=value (not: ${badEnv}).` : null,
   };
   const save = async () => {
     setTried(true); setRefused(null);
     if ((!editing && !f.name.trim()) || (program ? !f.command.trim() : !f.url.trim())) return;
     if (program && badEnv) { setMore(true); return; }
+    const withKey = !program && !editing && !!k.key.trim();
+    if (withKey && orgsMissing(k)) return;
     setBusy(true);
     const body: Record<string, unknown> = { name: f.name.trim(), ...(program ? { command: f.command.trim(), args: argsOf(f.args), env: envOf(f.env) } : { url: f.url.trim() }) };
     // An edit sends only what was changed, as the other forms do: a field left alone is kept by the server as it is in
@@ -286,13 +315,21 @@ export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope:
     const { r, error } = editing
       ? await send<Saved>(mcpPath(tool.id), body, KEYS)
       : await send<Saved>("/api/mcp", { ...(f.id.trim() ? { id: f.id.trim() } : {}), ...body, users: whoBody(who) }, KEYS);
+    if (!r) { setBusy(false); setRefused(error); return; }
+    if (withKey && r.tool) {
+      const given = await giveKey(r.tool.id, k);
+      setBusy(false);
+      if (given.r) setConsent(true);
+      else setKeyless({ tool: { name: f.name.trim(), ...r.tool } as Tool, refused: `The tool is added, but its key was not kept: ${given.error}` });
+      return;
+    }
     setBusy(false);
-    if (!r) { setRefused(error); return; }
     // A service is asked at once what it offers: the row shows it, or why there was no answer.
     if (!program && r.tool) void lookAt(r.tool.id);
     if (r.consent_needed) setConsent(true); else onClose();
   };
   if (consent) return <ReadAgain onClose={onClose} />;
+  if (keyless) return <KeyThenRead tool={keyless.tool} start={k} refused={keyless.refused} onClose={onClose} />;
   return (
     <FormDialog id="tool-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} wide
       title={editing ? `Edit ${toolName(tool)}` : "Add a tool"} submit={editing ? "Save" : "Add tool"}
@@ -311,6 +348,7 @@ export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope:
             {(p) => <TextInput {...p} name="command" mono autoComplete="off" spellCheck={false} placeholder="/opt/mcp/docs-server" value={f.command} onChange={(e) => set("command", e.target.value)} />}
           </Field>
           <ProgramNote />
+          <p id="tool-no-key" className="text-pretty text-xs text-muted-foreground">A program that needs a key or a password does not work yet. Don’t type one in here: it would be refused.</p>
         </div>
       ) : (
         <div className="grid gap-2">
@@ -320,8 +358,10 @@ export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope:
           <RemoteNote />
         </div>
       )}
-      <p id="tool-no-key" className="text-pretty text-xs text-muted-foreground">For now only tools that need no sign-in, key or password work. Don’t type one in here: it would be refused.</p>
-      {!editing && <WhoPicker who={who} scope={scope} onChange={setWho} />}
+      {!program && !editing && <KeyFields f={k} set={setK} optional orgsError={missing.orgs}
+        hint="Only if the service wants one: it gives you one, often under Settings or API. Workroom keeps it away from every agent. A service that wants you to sign in on its own page does not work yet." />}
+      {!program && editing && tool.key && <p id="tool-key-moves" className="text-pretty text-xs text-muted-foreground">Its key is for this address alone: at another one, you give it one again.</p>}
+      {!editing && <WhoPicker who={who} scope={scope} within={!program && k.key.trim() ? k.orgs : undefined} onChange={setWho} />}
       {(program || !editing) && (
         <Collapsible open={more} onOpenChange={setMore}>
           <CollapsibleTrigger id="tool-more" className="group flex min-h-10 items-center gap-1.5 rounded text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
