@@ -2,7 +2,7 @@
 What the parts share is in flowlib.py.
 
 The clock by which Workroom asks a server again is moved, never waited out."""
-import json, pathlib, signal, time
+import json, pathlib, signal, threading, time
 from flow_account_limits import Clocked
 from flowlib import check, git, idle, ModelServer, record_of, says, until
 
@@ -15,8 +15,10 @@ def server_off(base, others):
     """A model server of the person's own is off: what needs it waits in line, says so, and goes on by itself once the
     server answers; a turn that it cut starts again; a request that brings it down each time is left to the person."""
     server, spare = ModelServer(), ModelServer()
+    # While this file is there, a start stops right after it has asked its server.
+    hold = base / "server-off-hold"
     try:
-        w = Clocked(base, others, "server-off")
+        w = Clocked(base, others, "server-off", {"WORKROOM_TEST_SERVER_HOLD": str(hold)})
         h, project = w.h, w.project
         accept = lambda: h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         h.ok("POST", "/api/accounts", {"id": "mine", "kind": "claude", "label": "Mine", "base_url": f"http://127.0.0.1:{server.port}", "model": "stand-in-qwen", "offer": True})
@@ -30,9 +32,18 @@ def server_off(base, others):
         rested = h.wait(started("model hi", "Was there"), lambda v: idle(v) and v["turns"])["task"]["id"]
 
         # Off before anything starts: a new task, a message and a quick chat wait, and none of them fails.
+        # The first start stands still between its look at the server and its place in line, where nothing waits for the
+        # server yet, while the clock looks at what waits.
         server.down()
         a = new("model hello", "Waits from the start")
-        status, said = h.call("POST", f"/api/tasks/{a}/start")
+        hold.write_text("")
+        got = []
+        starts = threading.Thread(target=lambda: got.append(h.call("POST", f"/api/tasks/{a}/start")), daemon=True)
+        starts.start()
+        until(lambda: hold.read_text() == "waits", "the start to have asked its server")
+        time.sleep(2.5)  # two looks of the clock, one each second
+        hold.unlink(); starts.join(30)
+        status, said = got[0]
         l = waits(a)
         check(status == 200 and l["words"] == "Waiting for its model server" and "the model server of Mine doesn't answer (since " in l["why"] and not h.task(a)["turns"],
               "a task whose model server is off waits, and says for what", f"{status} {json.dumps(l)}")

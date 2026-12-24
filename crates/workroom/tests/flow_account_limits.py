@@ -12,10 +12,10 @@ MARGIN = 15
 
 class Clocked:
     """A Workroom with a project, whose clock for rests can be moved (WORKROOM_TEST_CLOCK_FILE)."""
-    def __init__(self, base, others, name):
+    def __init__(self, base, others, name, hooks=None):
         self.file, self.ahead = base / f"{name}-clock", 0
         self.file.write_text("0")
-        self.h = Workroom(base / f"h-{name}", {"WORKROOM_TEST_CLOCK_FILE": str(self.file)}).start(); others.append(self.h)
+        self.h = Workroom(base / f"h-{name}", {"WORKROOM_TEST_CLOCK_FILE": str(self.file), **(hooks or {})}).start(); others.append(self.h)
         self.project = self.h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"repo-{name}"))})["id"]
 
     def move_to(self, when):
