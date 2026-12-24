@@ -76,7 +76,9 @@ try {
   await w.shot?.("project-team-chats.png");
   await b.click("#pp-team-chats .pp-edit"); await b.wait("#team-about", 10000);
   const offered = await text("#team-about");
-  await b.key("Escape"); await b.gone("#team-form", 5000); await b.click("#team-new"); await b.wait("#team-about", 10000);
+  await b.key("Escape"); await b.gone("#team-form", 5000); await b.wait(`#pp-team-chats [data-room="${id}"]`, 10000);
+  ok(await b.evaluate("location.hash") === `#project/${about}`, "closed with nothing made, it leads back to the project", await b.evaluate("location.hash"));
+  await b.goto(`${w.url}#team`); await b.wait("#team-new", 15000); await b.click("#team-new"); await b.wait("#team-about", 10000);
   ok(/Refill launch/.test(offered) && /No project/.test(await text("#team-about")), "a new team chat from the project's page has that project chosen, and one from the list has none", offered);
   await b.key("Escape"); await b.gone("#team-form", 5000);
   const other = (await get("/api/state")).projects.find((p) => p.name === "Another shop").id;

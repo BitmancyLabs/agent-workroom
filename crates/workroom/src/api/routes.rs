@@ -146,6 +146,9 @@ fn answer(
         ("GET", ["api", "projects", id, "folder-files", name]) => {
             engine.folder_file(id_of(id)?, &http::percent_decode(name))
         }
+        ("GET", ["api", "projects", id, "folder-files", name, "shown"]) => {
+            engine.folder_file_shown(id_of(id)?, &http::percent_decode(name))
+        }
         // Files a chat's agents made go into a plain folder, and out again (`engine::chat_files`).
         ("POST", ["api", "projects", id, "folder-files"]) => {
             engine.put_in_folder(id_of(id)?, &body)
@@ -161,6 +164,9 @@ fn answer(
         // A file's name may hold spaces, sent as %20.
         ("GET", ["api", "projects", id, "files", name]) => {
             engine.project_file(id_of(id)?, &http::percent_decode(name))
+        }
+        ("GET", ["api", "projects", id, "files", name, "shown"]) => {
+            engine.project_file_shown(id_of(id)?, &http::percent_decode(name))
         }
         ("GET", ["api", "projects", id, "memory", name]) => {
             engine.project_memory_file(id_of(id)?, name)

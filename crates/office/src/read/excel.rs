@@ -1,6 +1,6 @@
 //! What an Excel workbook holds: its sheets, each row by row, as the text its cells show.
 
-use super::formats::{looks, shown, Stands};
+use super::formats::{dressed, looks, Look};
 use super::xml::{attr, unescape, Piece, Pieces};
 use super::{clip, zip::Package, Unread};
 
@@ -24,7 +24,7 @@ pub struct Book<'a> {
     package: Package<'a>,
     pub sheets: Vec<About>,
     strings: Vec<String>,
-    looks: Vec<Stands>,
+    looks: Vec<Look>,
     from_1904: bool,
 }
 
@@ -202,8 +202,9 @@ impl<'a> Book<'a> {
             }
             "b" => Some(if value.trim() == "1" { "TRUE" } else { "FALSE" }.to_string()),
             "" | "n" if !value.is_empty() => {
-                let stands = self.looks.get(look).copied().unwrap_or_default();
-                Some(shown(&value, stands, self.from_1904))
+                let plain = Look::default();
+                let look = self.looks.get(look).unwrap_or(&plain);
+                Some(dressed(&value, look, self.from_1904))
             }
             _ => Some(value),
         };

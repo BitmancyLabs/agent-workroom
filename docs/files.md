@@ -95,6 +95,8 @@ Workroom makes the file in the agent's work copy. No program is written for it, 
   when a big folder was not looked through in time. `kept` is false for a git project of your own.
 - `GET /api/projects/N/folder-files/PATH`: one of them, its bytes as base64 in `data`, at most 8 MB. PATH is one part, its
   own `/` written `%2F`. Only a plain file inside the folder that is on the list: never a link.
+- `GET /api/projects/N/files/NAME/shown` and `GET /api/projects/N/folder-files/PATH/shown`: what one of them says, as the page
+  shows it: `text`, `paragraphs` of a Word document, `sheets` of an Excel workbook, or a picture.
 - `POST /api/projects/N/folder-files` with `{"room": N}` or `{"task": N}` (a team chat or a quick chat) and
   `{"files": ["PATH", ...]}`: puts copies of that chat's files into a plain folder, at most 200 and 100 MB at once, 25 MB
   each; `"head"` names the commit they are taken from (the one you looked at). `put` names where each is now and `commit` is what
