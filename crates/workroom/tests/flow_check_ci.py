@@ -1,7 +1,7 @@
 """The flow check's `check_ci` part, in a Workroom of its own: `flow.py WORKROOM --only check_ci` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, re, subprocess
-from flowlib import check, git, idle, new_repo, record_of, step_yaml, workflow_yaml, Workroom
+import json, os, pathlib, re, shutil, subprocess
+from flowlib import check, git, idle, new_repo, record_of, step_yaml, until, workflow_yaml, Workroom
 
 # A stand-in for gh, for the repository acme/widget only: the checks of a commit pushed to the remote, read from the
 # remote itself (a "page" job that fails while calc.txt says "bug", is cancelled while it says "cancel"). At the first
@@ -32,6 +32,10 @@ if m and args[3:4] == ["--jq"]:
         else:
             print("in_progress")
         sys.exit(0)
+    if "endless" in calc:
+        # page runs on, never ending by itself: a job of run 88.
+        print("in_progress" if what == "suites" else "31\tpage\tin_progress\t\thttps://github.com/acme/widget/actions/runs/88/job/31\t100\t0\t5")
+        sys.exit(0)
     page = "failure" if "bug" in calc else "cancelled" if "cancel" in calc else "success"
     runs = [(11, "lint", "completed", "success", 100)] + ([(12, "page", "completed", page, 100)] if looks >= 2 else [])
     if "cancelecho" in calc and looks >= 2:
@@ -44,6 +48,18 @@ if m and args[3:4] == ["--jq"]:
         print("completed" if looks >= 2 else "in_progress")
     sys.exit(0)
 if args == ["api", "-X", "POST", "repos/acme/widget/actions/runs/77/cancel"]:
+    print("{}")
+    sys.exit(0)
+if re.match(r"repos/acme/widget/actions/runs\?head_sha=[0-9a-f]+&per_page=100$", path):
+    # Run 88 goes on, and 89, another workflow's, waits for its first job; 87 has ended. With a file "late" there, as
+    # right after a push: no run yet at the first look, only 88 at the second.
+    late = os.path.join(state, "late")
+    looks = int(open(late).read()) if os.path.exists(late) else 2
+    if looks < 2:
+        open(late, "w").write(str(looks + 1))
+    print(["", "88\tqueued", "87\tcompleted\n88\tin_progress\n89\tqueued"][looks])
+    sys.exit(0)
+if args[:3] == ["api", "-X", "POST"] and re.match(r"repos/acme/widget/actions/runs/8[89]/cancel$", args[3]):
     print("{}")
     sys.exit(0)
 if path == "repos/acme/widget/actions/jobs/21/logs":
@@ -250,3 +266,70 @@ def check_ci(base, others):
           "the runs of a cut-off check of the same files are read on, not started again",
           json.dumps([end["state"], end["why"], left, end["output"][:300], branches()]))
     hook.unlink()
+
+    # A check in CI is stopped as one here is: by the step it runs in, whose agent wants changes, and by the person. What
+    # still runs of the commit is cancelled, here page, which would never end by itself.
+    for name, says in (("build", "outcome done"), ("read", "md The end is weak.\noutcome changes"), ("look", "md Fine.\noutcome approve")):
+        h.ok("POST", "/api/orgs/default/prompts", {"path": f"prompts/ci-{name}.md", "text": says + "\n"})
+    reads = lambda id, name, **more: step_yaml(id, name, "active", prompt=f"prompts/ci-{id}.md", access="read", beside="[run_check]",
+        on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"approve": "ready", "changes": "ready", "failed": "ready"}, **more)
+    for id, step in (("ci-read", reads("read", "Reading", stop_rest_on="[changes]")), ("ci-look", reads("look", "Looking"))):
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml(id, "todo", step_yaml("todo", "To do", "backlog"),
+            step_yaml("build", "Building", "active", prompt="prompts/ci-build.md", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]},
+                      outcomes={"done": id[3:]}), step,
+            step_yaml("ready", "Ready", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"done": "end"}), step_yaml("end", "End", "done"))})
+    cancels = lambda since: sorted(a[3].split("/")[-2] for a in map(json.loads, calls.read_text().splitlines()[since:]) if a[:3] == ["api", "-X", "POST"])
+
+    def stopped(title, flow, stop=None):
+        since = len(calls.read_text().splitlines())
+        t = h.new_task(project, "writenow calc.txt endless", title=title, workflow=flow)
+        h.move(t, "build")
+        if stop:
+            h.wait(t, stop, secs=60)
+            h.ok("POST", f"/api/tasks/{t}/check/stop")
+        v = h.wait(t, lambda v: checks(v), secs=60)
+        return v, checks(v)[-1], since
+    v, end, since = stopped("The reader wants changes", "ci-read")
+    check(end["state"] == "stopped" and cancels(since) == ["88", "89"] and "with it what still ran of this commit" in end["output"]
+          and v["task"]["step"] == "ready" and branches() == "",
+          "a reader who wants changes ends the check beside it in the project's CI too: the commit's runs that still go are cancelled",
+          json.dumps([end, cancels(since), v["task"]["step"], branches()])[:900])
+    v, end, since = stopped("The person stops it", "ci-look", lambda v: (v["workflow"]["running"] or {}).get("said") and v["workflow"]["can_stop_check"])
+    check(end["state"] == "error" and end["why"] == "a person stopped it" and cancels(since) == ["88", "89"] and branches() == "",
+          "Stop the check ends one in the project's CI", json.dumps([end, cancels(since), branches()])[:900])
+
+    # Stopped right after the push, when the commit's runs are not all there yet: the one that shows up later is
+    # cancelled too.
+    (state / "late").write_text("0")
+    since = len(calls.read_text().splitlines())
+    t = h.new_task(project, "writenow calc.txt endless", title="Stopped right after the push", mode="accept-edits", start=True)
+    until(branches, "the check's branch on the remote", secs=60, every=0.02)
+    h.ok("POST", f"/api/tasks/{t}/check/stop")
+    v = h.wait(t, lambda v: checks(v), secs=60)
+    end = checks(v)[-1]
+    check(end["why"] == "a person stopped it" and cancels(since) == ["88", "89"] and branches() == "",
+          "a run that shows up only after the stop is cancelled as well", json.dumps([end, cancels(since), branches()])[:900])
+    (state / "late").unlink()
+
+    # A cut-off check left its branch, and the next one is stopped before it comes to push: the runs left there are
+    # that check's own, so they are cancelled and the branch goes. git is held in its fetch meanwhile.
+    left = git(repo, "commit-tree", f"{v['task']['branch']}^{{tree}}", "-p", remote_main, "-m", "a check cut off").strip()
+    git(repo, "push", "-q", "origin", f"{left}:refs/heads/workroom-check/t{t}")
+    held, there = state / "hold-fetch", state / "in-fetch"
+    held.write_text("")
+    (fake / "git").write_text(f"""#!/bin/sh
+if [ "$1" = fetch ]; then : > '{there}'; while [ -e '{held}' ]; do sleep 0.1; done; fi
+exec '{shutil.which("git")}' "$@"
+"""); (fake / "git").chmod(0o755)
+    before, since = len(checks(v)), len(calls.read_text().splitlines())
+    h.ok("POST", f"/api/tasks/{t}/check")
+    until(there.exists, "the check to fetch", secs=30)
+    h.ok("POST", f"/api/tasks/{t}/check/stop")
+    held.unlink()
+    v = h.wait(t, lambda v: len(checks(v)) > before, secs=60)
+    (fake / "git").unlink()
+    end = checks(v)[-1]
+    check(end["why"] == "a person stopped it" and cancels(since) == ["88", "89"] and branches() == ""
+          and "with it what still ran of this commit" in end["output"],
+          "stopped before it pushes, a check ends the runs that a cut-off one left, and their branch",
+          json.dumps([end, cancels(since), branches()])[:900])
