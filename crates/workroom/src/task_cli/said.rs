@@ -174,14 +174,12 @@ pub fn list(tasks: &[Value]) -> String {
 pub fn waiting(status: &Value, page: &str) -> String {
     let id = &status["id"];
     let list = status["waiting"].as_array().map_or(&[][..], Vec::as_slice);
-    // More than one request: which one is answered must be said.
-    let many = list.iter().filter(|w| w["request"].is_i64()).count() > 1;
     let mut out = String::new();
     for w in list {
-        let which = if many {
-            format!(" --request {}", w["request"])
-        } else {
-            String::new()
+        // Always with its number: the task may ask something else before the answer is given.
+        let which = match w["request"].as_i64() {
+            Some(n) => format!(" --request {n}"),
+            None => String::new(),
         };
         match text(w, "kind") {
             "question" => {
@@ -221,6 +219,33 @@ pub fn waiting(status: &Value, page: &str) -> String {
         }
     }
     out
+}
+
+/// What an answer was given to, and what it was: `body` is the answer as Workroom got it.
+pub fn answered(id: i64, one: &Value, body: &Value) -> String {
+    let allowed = body["decision"] == "allow";
+    if text(one, "kind") == "question" && allowed {
+        let given: String = body["answers"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(asked, said)| {
+                let said = plain(said.as_str().unwrap_or("")).replace('\n', " ");
+                format!("{}    {said}\n", indented(asked, "  "))
+            })
+            .collect();
+        return format!("Task {id} has your answer:\n{given}");
+    }
+    let word = if allowed { "Allowed" } else { "Refused" };
+    match text(one, "kind") {
+        "question" => format!("Refused to answer task {id}.\n"),
+        "plan" => format!("{word} the plan of task {id}.\n"),
+        _ => format!(
+            "{word} for task {id}, {}:\n{}",
+            plain(text(one, "tool")),
+            indented(text(one, "what"), "  ")
+        ),
+    }
 }
 
 /// Everything `workroom task show` says of a task.
@@ -575,7 +600,10 @@ mod tests {
             "PAGE",
         );
         assert!(!said.contains(['\x1b', '\r']) && said.contains("rm -rf /"));
-        assert!(said.contains("workroom task answer 5 --allow"), "{said}");
+        assert!(
+            said.contains("workroom task answer 5 --request 9 --allow"),
+            "{said}"
+        );
     }
 
     #[test]
@@ -584,6 +612,35 @@ mod tests {
             |n: i64| json!({"request": n, "kind": "permission", "tool": "Bash", "what": "ls"});
         let said = waiting(&json!({"id": 5, "waiting": [ask(9), ask(10)]}), "PAGE");
         assert!(said.contains("--request 9 --allow") && said.contains("--request 10 --allow"));
+    }
+
+    #[test]
+    fn an_answer_says_what_it_was_given_to() {
+        let bash =
+            json!({"request": 9, "kind": "permission", "tool": "Bash", "what": "ls\x1b[2K\nrm x"});
+        let said = |one: &Value, body: Value| answered(5, one, &body);
+        assert_eq!(
+            said(&bash, json!({"decision": "allow"})),
+            "Allowed for task 5, Bash:\n  ls[2K\n  rm x\n"
+        );
+        assert!(said(&bash, json!({"decision": "deny"})).starts_with("Refused for task 5, Bash:"));
+        let plan = json!({"request": 9, "kind": "plan", "what": "First this"});
+        assert_eq!(
+            said(&plan, json!({"decision": "allow"})),
+            "Allowed the plan of task 5.\n"
+        );
+        let question = json!({"request": 9, "kind": "question"});
+        assert_eq!(
+            said(
+                &question,
+                json!({"decision": "allow", "answers": {"Which colour?": "Blue"}})
+            ),
+            "Task 5 has your answer:\n  Which colour?\n    Blue\n"
+        );
+        assert_eq!(
+            said(&question, json!({"decision": "deny"})),
+            "Refused to answer task 5.\n"
+        );
     }
 
     #[test]

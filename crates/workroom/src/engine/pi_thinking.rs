@@ -103,8 +103,19 @@ impl PiThinks {
             (_, true) => "the model server does not take it for the model it serves now",
             (_, false) => "the agent does not offer it",
         };
+        let mut offered = offer.clone();
+        self.pin(&mut offered);
+        let next = match (&self.found, offered["efforts"].as_array()) {
+            // The next turn asks the server again.
+            (Thinks::Unknown, _) if self.reads_list(offer) => "",
+            (_, Some(others)) if !others.is_empty() => {
+                " You can choose another under “Thinking”, for the task or for its agent."
+            }
+            // The menu still lets a level go that was chosen earlier.
+            _ => " There is no other level to choose here. Choose the default under “Thinking”, for the task or for its agent, and this is not said again.",
+        };
         Some(format!(
-            "The task names the thinking level {}, and {why}: this turn goes without it.",
+            "This turn runs without the thinking level {}: {why}. The model thinks as much as it does by itself.{next}",
             self.asked_for
         ))
     }
@@ -280,17 +291,27 @@ mod tests {
         let offer = said(OURS, &["off", "low", "high"]);
         let it = thinks(low_and_high(Some("low")), true, true, "xhigh");
         assert_eq!(it.level(&offer), "low");
-        assert!(it.left_out(&offer).unwrap().contains("xhigh"));
+        let told = it.left_out(&offer).unwrap();
+        assert!(told.contains("level xhigh: the model server does not take it"));
+        assert!(told.contains("choose another under “Thinking”"), "{told}");
         assert_eq!(
             thinks(low_and_high(None), true, true, "high").left_out(&offer),
             None
         );
         let unknown = thinks(Thinks::Unknown, false, true, "high").left_out(&offer);
-        assert!(unknown.unwrap().contains("could not be asked"));
+        let unknown = unknown.unwrap();
+        assert!(unknown.contains("could not be asked") && !unknown.contains("choose"));
+        // Nobody is sent to a menu that is empty.
         let own = said("mine/m", &["off"]);
-        assert!(thinks(Thinks::Always, false, false, "high")
-            .left_out(&own)
-            .is_some());
+        let told = thinks(Thinks::Always, false, false, "high").left_out(&own);
+        let told = told.unwrap();
+        assert!(told.contains("no other level to choose here. Choose the default"));
+        // A launcher with a provider of its own offers its own levels, whether or not the server could be asked.
+        let own = said("mine/m", &["off", "low"]);
+        let told = thinks(Thinks::Unknown, false, false, "high").left_out(&own);
+        assert!(told
+            .unwrap()
+            .contains("You can choose another under “Thinking”"));
     }
 
     #[test]

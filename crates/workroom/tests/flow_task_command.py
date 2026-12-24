@@ -1,6 +1,6 @@
 """The flow check's `task_command` part, in a Workroom of its own: `flow.py WORKROOM --only task_command` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, subprocess, time, urllib.error, urllib.request
+import json, os, pathlib, re, subprocess, time, urllib.error, urllib.request
 from flowlib import check, git, new_repo, step_yaml, workflow_yaml, Workroom, WORKROOM
 
 DOCS = pathlib.Path(__file__).resolve().parents[3] / "docs"
@@ -62,7 +62,7 @@ def task_command(base, others):
           and one["runs_as"] == "claude" and one["page"] == f"{h.url}/#task-{t}",
           "a task starts in the project of the folder the command runs in, with the agent and model named", json.dumps(one)[:500])
     code, out, _ = run("wait", t)
-    check(code == 3 and "It wants to use Bash:\n  echo ran > ran.txt" in out and f"workroom task answer {t} --allow" in out,
+    check(code == 3 and "It wants to use Bash:\n  echo ran > ran.txt" in out and re.search(rf"workroom task answer {t} --request \d+ --allow", out),
           "a wait on a task that asks ends with 3 and says what it asks", out)
     check(run("answer", t, "yes")[0] == 2 and run("finish", t)[0] == 1 and js("show", t)[1]["standing"] == "asks",
           "a permission is not answered with words, and a task that asks is not finished")
@@ -82,14 +82,16 @@ def task_command(base, others):
     code, q = js("start", "-", "--title", "Asks", "--project", project["name"], cwd=base, text="ask Which colour?|Red|Blue\nsay thanks\n")
     code, out, _ = run("wait", q["id"])
     check(code == 3 and "Which colour?" in out and "- Red" in out and "- Blue" in out, "a question is told with its options", out)
-    check(run("answer", q["id"], "--allow")[0] == 2 and run("answer", q["id"], "Blue")[0] == 0 and run("wait", q["id"])[0] == 0,
-          "a question is answered in words")
+    wrong, given = run("answer", q["id"], "--allow"), run("answer", q["id"], "Blue")
+    check(wrong[0] == 2 and given[0] == 0 and run("wait", q["id"])[0] == 0, "a question is answered in words")
+    check(given[1].startswith(f"Task {q['id']} has your answer:\n  Which colour?\n    Blue\n"), "an answer says which question it was given to", given[1])
     stored = [e["detail"]["answers"] for e in h.entries("permission.answer", task=q["id"])]
     check(stored == [{"Which colour?": "Blue"}], "the answer is in the record as the person's", str(stored))
     (base / "more.txt").write_text("bash echo no > no.txt\n")
     code, _ = js("send", q["id"], "--file", base / "more.txt")
-    check(code == 0 and run("wait", q["id"])[0] == 3 and run("answer", q["id"], "--deny", "--message", "not that")[0] == 0
-          and run("wait", q["id"])[0] == 0, "a message starts its next turn, and what it asks can be refused")
+    asks, no = run("wait", q["id"])[0], run("answer", q["id"], "--deny", "--message", "not that")
+    check(code == 0 and asks == 3 and no[0] == 0 and run("wait", q["id"])[0] == 0, "a message starts its next turn, and what it asks can be refused")
+    check(no[1].startswith(f"Refused for task {q['id']}, Bash:\n  echo no > no.txt\n"), "a refusal says what it refused", no[1])
 
     # Called wrongly, or for what is not there: 2 or 1, words or JSON, and nothing is made.
     before = len(h.ok("GET", "/api/tasks?all=1")["tasks"])
