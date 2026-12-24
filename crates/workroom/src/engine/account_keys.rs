@@ -14,7 +14,7 @@ use agent::mcp::McpServer;
 /// What is told of a key account's key: never the key. None for an account with no key.
 pub(super) fn key_told(home: &Path, row: &Row) -> Option<Value> {
     let bound = row.server.as_ref().and_then(keys::Bound::of)?;
-    Some(told(home, Owner::Account(&row.id), &bound))
+    Some(told(home, Owner::Login(&row.id), &bound))
 }
 
 /// How the key of a service is read for each request to it. None for one that wants no key.
@@ -78,7 +78,7 @@ impl Engine {
         keys::acceptable(key).map_err(|why| no(400, why))?;
         let held = keys_cli::set_recorded(
             &self.home,
-            Owner::Account(id),
+            Owner::Login(id),
             key,
             &bound,
             "page",
@@ -103,7 +103,7 @@ impl Engine {
         // A key left from when the account was a key account can be taken away too.
         let bound = match self.key_place(id) {
             Ok(bound) => Some(bound),
-            Err(why) => match keys::status(&self.home, Owner::Account(id)) {
+            Err(why) => match keys::status(&self.home, Owner::Login(id)) {
                 Ok(None) => return Err(why),
                 Ok(Some(held)) => Some(held.bound),
                 Err(_) => None,
@@ -111,9 +111,9 @@ impl Engine {
         };
         let removed = keys_cli::remove_recorded(
             &self.home,
-            Owner::Account(id),
+            Owner::Login(id),
             |last4| match &bound {
-                Some(bound) => keys_cli::detail(Owner::Account(id), bound, last4, "page"),
+                Some(bound) => keys_cli::detail(Owner::Login(id), bound, last4, "page"),
                 None => json!({"account": id, "via": "page"}),
             },
             // The key is gone by then: what is left to do is to say so.

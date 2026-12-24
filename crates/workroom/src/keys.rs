@@ -31,24 +31,25 @@ pub const LAST_SHOWN_FROM: usize = 20;
 /// The most a key file can hold.
 const MAX_FILE: u64 = 4096;
 
-/// Whose key it is: an account's, or a tool's (an MCP server at a `url`). One of each may have the same id.
+/// Whose key it is: an account's (a login that agents run as), or a tool's (an MCP server at a `url`). One of each may
+/// have the same id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner<'a> {
-    Account(&'a str),
+    Login(&'a str),
     Tool(&'a str),
 }
 
 impl Owner<'_> {
     pub fn id(&self) -> &str {
         match self {
-            Owner::Account(id) | Owner::Tool(id) => id,
+            Owner::Login(id) | Owner::Tool(id) => id,
         }
     }
 
     /// The kind of it, in a sentence and in the record.
     pub fn word(&self) -> &'static str {
         match self {
-            Owner::Account(_) => "account",
+            Owner::Login(_) => "account",
             Owner::Tool(_) => "tool",
         }
     }
@@ -56,7 +57,7 @@ impl Owner<'_> {
     /// The command that sets its key.
     pub fn command(&self) -> String {
         match self {
-            Owner::Account(id) => format!("workroom config account {id} key"),
+            Owner::Login(id) => format!("workroom config account {id} key"),
             Owner::Tool(id) => format!("workroom config mcp {id} key"),
         }
     }
@@ -144,7 +145,7 @@ pub fn dir(home: &Path) -> PathBuf {
 /// The folder the file of this one's key is in: the keys' own, or the one for tools in it.
 fn folder(home: &Path, whose: Owner) -> PathBuf {
     match whose {
-        Owner::Account(_) => dir(home),
+        Owner::Login(_) => dir(home),
         Owner::Tool(_) => dir(home).join("tools"),
     }
 }
@@ -152,7 +153,7 @@ fn folder(home: &Path, whose: Owner) -> PathBuf {
 fn file(home: &Path, whose: Owner) -> Result<PathBuf, String> {
     // The id becomes a file's name: only an account's or a tool's id is one.
     match whose {
-        Owner::Account(id) => agent::accounts::id_ok(id)?,
+        Owner::Login(id) => agent::accounts::id_ok(id)?,
         Owner::Tool(id) => agent::mcp::id_ok(id)?,
     }
     Ok(folder(home, whose).join(format!("{}.json", whose.id())))
@@ -406,7 +407,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     const KEY: &str = "made-up-key-0123456789-wxyz";
-    const WORK: Owner = Owner::Account("work");
+    const WORK: Owner = Owner::Login("work");
 
     fn home(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("workroom-keys-{}-{name}", std::process::id()));
@@ -447,7 +448,7 @@ mod tests {
         let again = "another-made-up-key-000000-abcd";
         set(&home, WORK, again, &bound(), 1_700_000_001).unwrap();
         assert_eq!(for_place(&home, WORK, &bound()).as_deref(), Ok(again));
-        assert_eq!(status(&home, Owner::Account("other")), Ok(None));
+        assert_eq!(status(&home, Owner::Login("other")), Ok(None));
         assert_eq!(remove(&home, WORK), Ok(true));
         assert_eq!(remove(&home, WORK), Ok(false));
         assert_eq!(status(&home, WORK), Ok(None));
@@ -614,7 +615,7 @@ mod tests {
         let home = home("damaged");
         assert!(set(&home, WORK, "two words", &bound(), 1).is_err());
         assert!(
-            set(&home, Owner::Account("../work"), KEY, &bound(), 1).is_err(),
+            set(&home, Owner::Login("../work"), KEY, &bound(), 1).is_err(),
             "an id is no path"
         );
         set(&home, WORK, KEY, &bound(), 1).unwrap();

@@ -398,7 +398,7 @@ fn kept_keys(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<
         .collect();
     let of_accounts = accounts
         .iter()
-        .filter_map(|a| Some((Owner::Account(&a.id), Bound::of(a.server.as_ref()?)?)));
+        .filter_map(|a| Some((Owner::Login(&a.id), Bound::of(a.server.as_ref()?)?)));
     let of_tools = tools
         .iter()
         .filter_map(|t| Some((Owner::Tool(&t.id), Bound::of_tool(t)?)));
@@ -417,7 +417,7 @@ fn kept_keys(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<
     for (whose, bound) in &keyed {
         let (id, set) = (whose.id(), format!("Set it: {}", whose.command()));
         let (what, without) = match whose {
-            Owner::Account(_) => ("account key", "a task of it does not start"),
+            Owner::Login(_) => ("account key", "a task of it does not start"),
             Owner::Tool(_) => ("tool key", "nothing is sent to it"),
         };
         let (status, said, then) = match crate::keys::status(data, *whose) {

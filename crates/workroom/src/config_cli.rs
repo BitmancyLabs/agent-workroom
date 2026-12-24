@@ -105,7 +105,7 @@ pub fn main(args: &[String]) -> ExitCode {
         ["project", dir, rest @ ..] => project_main(&mut settings, dir, rest),
         ["account", id, rest @ ..] => match account_field(&mut settings, id, rest) {
             Some(code) => code,
-            None => match crate::keys_cli::main(&settings, Owner::Account(id), rest) {
+            None => match crate::keys_cli::main(&settings, Owner::Login(id), rest) {
                 Some(code) => code,
                 None => usage(),
             },

@@ -49,7 +49,7 @@ fn place_of(settings: &Settings, home: Option<String>, whose: Owner) -> Result<P
     let data = settings::home_folder(home, settings).ok_or(crate::paths::NO_DATA_FOLDER)?;
     let mut orgs = None;
     let bound = match whose {
-        Owner::Account(id) => {
+        Owner::Login(id) => {
             let user_home = crate::paths::user_home();
             let accounts = settings::accounts_of(settings, user_home.as_deref(), &data, &[])?;
             let account = accounts
@@ -152,7 +152,7 @@ fn set(place: &Place, whose: Owner) -> Result<String, String> {
     let key = key.trim();
     keys::acceptable(key)?;
     let held = set_recorded(data, whose, key, bound, "terminal", |detail| match whose {
-        Owner::Account(_) => place.append("account.key.set", detail),
+        Owner::Login(_) => place.append("account.key.set", detail),
         Owner::Tool(_) => place.append("tool.key.set", detail),
     })?;
     Ok(format!(
@@ -172,7 +172,7 @@ fn set(place: &Place, whose: Owner) -> Result<String, String> {
 /// From when on a change of a key counts in a Workroom that runs.
 fn next(whose: Owner) -> &'static str {
     match whose {
-        Owner::Account(_) => "connection",
+        Owner::Login(_) => "connection",
         Owner::Tool(_) => "request",
     }
 }
@@ -184,7 +184,7 @@ fn remove(place: &Place, whose: Owner) -> Result<String, String> {
         whose,
         |last4| detail(whose, bound, last4, "terminal"),
         |detail| match whose {
-            Owner::Account(_) => place.append("account.key.remove", detail),
+            Owner::Login(_) => place.append("account.key.remove", detail),
             Owner::Tool(_) => place.append("tool.key.remove", detail),
         },
     )?;

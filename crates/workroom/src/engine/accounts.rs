@@ -698,7 +698,7 @@ impl Engine {
             said.push(words.clone());
         }
         if let Some(bound) = account.server.as_ref().and_then(keys::Bound::of) {
-            if keys::status(&self.home, keys::Owner::Account(id))
+            if keys::status(&self.home, keys::Owner::Login(id))
                 .is_ok_and(|held| held.is_some_and(|h| h.bound != bound))
             {
                 said.push(format!(
@@ -857,7 +857,7 @@ impl Engine {
             self.save_accounts(&before, &after, "settings.account.remove", detail, Some(id))?;
         let stopped = self.stop_working(&users);
         // A key goes with its account: one left behind would be given to an account of the same name made later.
-        let key_said = match keys::remove(&self.home, keys::Owner::Account(id)) {
+        let key_said = match keys::remove(&self.home, keys::Owner::Login(id)) {
             Ok(true) => {
                 self.happened(
                     "person",
