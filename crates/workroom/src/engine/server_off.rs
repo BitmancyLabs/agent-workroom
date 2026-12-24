@@ -21,8 +21,8 @@
 //! Off is: nothing listens at its address, it ends the connection without an answer (a tunnel whose other end is gone),
 //! or it says that it can't serve yet (502, 503 while it loads its model, 504). Any other answer is a server that is
 //! there, also one that refuses the password or doesn't know the model: waiting helps with neither. One that says
-//! nothing at all in time counts as off only where a turn has just failed on it, or where it was off already: it may
-//! only be busy.
+//! nothing at all in time counts as off only where the request's last turn failed on it, or where it was off already: it
+//! may only be busy.
 //!
 //! Which servers are off is kept in `own_servers.rs`.
 
@@ -57,7 +57,11 @@ impl Engine {
         else {
             return;
         };
-        let stands = model_server::stands(&server);
+        let stands = match model_server::stands(&server) {
+            // The last turn failed on it, and it says nothing still.
+            Stands::Silent if extra.server_cuts > 0 => Stands::Off,
+            stands => stands,
+        };
         self.server_found(&server, stands);
     }
 
