@@ -458,10 +458,14 @@ impl Engine {
             },
         )?;
         drop((one, files));
+        // Read again here: that is where what it leaves behind is taken back ([`Engine::projects_moved`]).
+        self.agents();
         self.emit(0, 0, "state", json!({"project": project_id}));
         let mut view = self.project_settings_view(project_id)?;
         view["said"] = json!(format!(
-            "This project is in the organization {org:?} from its next task. Tasks made before keep the one they were made in."
+            "This project is in the organization {org:?} from its next task. Tasks made before keep the one they were made in. \
+             What you always allowed in it is asked again, and folders are no longer shared between it and projects of \
+             another organization."
         ));
         Ok(view)
     }

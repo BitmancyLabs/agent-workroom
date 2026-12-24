@@ -265,7 +265,8 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
         <h2 className="text-balance font-display text-xl font-bold tracking-tight">Projects</h2>
         <p className="max-w-prose text-sm text-muted-foreground">
           Each project is in one organization. Its new tasks are made there and can be started as that organization's agents;
-          tasks made before keep the one they were made in.
+          tasks made before keep the one they were made in. When a project moves, what you always allowed in it is asked
+          again, and folders are no longer shared between it and projects of another organization.
         </p>
       </div>
       <div className="wb-lift rounded-2xl border bg-card">
