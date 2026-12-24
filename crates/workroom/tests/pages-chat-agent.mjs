@@ -93,6 +93,12 @@ try {
   ok(may === "accept-edits" && left[0] === "ask" && left[1] !== "opus", "its leave to edit without asking and its model go with it", JSON.stringify([may, left]));
   await w.pick("#task-project", "Spring shop"); await b.until("document.querySelector('#task-named')?.dataset.value === 'copywriter'", "the agent again", 10000);
   ok(!seen[0] && /Copilot/.test(seen[1]) && !seen[2], "a project that can't run the chat's agent gets the one it offers, and the agent is back in one that can", JSON.stringify(seen));
+  await w.pick("#task-named", "None"); await b.settle();
+  ok(await value("#task-mode") === "ask", "nor does it stay when the person takes the agent out", await value("#task-mode"));
+  await w.pick("#task-named", "Copywriter"); await b.settle();
+  ok(await value("#task-mode") === "accept-edits", "it is there with the agent", await value("#task-mode"));
+  await w.pick("#task-mode", "Ask me each time"); await w.pick("#task-project", w.project.name); await b.settle(); await w.pick("#task-project", "Spring shop"); await b.until("document.querySelector('#task-named')?.dataset.value === 'copywriter'", "the agent once more", 10000);
+  ok(await value("#task-mode") === "ask", "and what the person chose for file edits stays theirs", await value("#task-mode"));
   await w.pick("#task-project", w.project.name); await w.pick("#task-named", "Planner"); await w.pick("#task-project", "Spring shop"); await b.settle();
   ok(await value("#task-named") === "planner", "an agent the person picked instead is not replaced by the chat's", await value("#task-named"));
   await b.click("#task-cancel");

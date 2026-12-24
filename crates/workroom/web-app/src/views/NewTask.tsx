@@ -185,6 +185,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [project, setProject] = useState("");
   const [model, setModel] = useState("");
   const [kind, setKind] = useState("");
+  // What the person chose under File edits themselves; "" while they have not. An agent's own is never put in here, so
+  // that its leave to edit without asking goes when the agent does.
   const [mode, setMode] = useState("");
   const [named, setNamed] = useState("");
   const [goal, setGoal] = useState("");
@@ -214,19 +216,18 @@ export function NewTask({ el }: { el: HTMLElement }) {
   // What the menus stood on before is there again when the form opens afresh: the person chose the agent, not these. What
   // they choose in them after that is theirs, and stays.
   const before = useRef<{ kind: string; model: string } | null>(null);
-  // What the person set by hand since the form opened: an agent that is picked for them later leaves it as it is.
-  const mine = useRef({ model: false, mode: false });
+  // Whether the person set the model by hand since the form opened: an agent that is picked for them later leaves it.
+  const mine = useRef(false);
   const pickNamed = (id: string, forThem = false) => {
     setNamed(id);
     const a = agents.find((x) => x.id === id);
     if (!a) return;
     before.current ??= { kind, model };
-    if (!forThem) mine.current = { model: false, mode: false };
+    if (!forThem) { mine.current = false; setMode(""); }
     // The agent menu shows what it runs as: its account where it names one (a model server, a second plan), else its
     // program's own login.
     setKind(a.account || a.kind);
-    if (!(forThem && mine.current.model)) setModel(a.model ?? "");
-    if (!(forThem && mine.current.mode)) setMode(a.mode ?? "");
+    if (!mine.current) setModel(a.model ?? "");
   };
   // A named agent asked for (from the Agents page, or the one a chat was held with) is picked once its file has been read.
   // A chat's is, where the project's tasks can run what it runs as: elsewhere the form keeps what the project offers.
@@ -236,14 +237,12 @@ export function NewTask({ el }: { el: HTMLElement }) {
     if (!a || (carry?.agent === pending && !kindsOf(st, chosen).some((k) => k.word === (a.account || a.kind)))) return;
     pickNamed(pending, true); setPending("");
   }, [pending, agents, reading]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A chat's agent that the project picked can't run is none there, and all it brought goes with it (above all leave to
-  // edit without asking); it is the agent again in a project that can.
+  // A chat's agent is picked anew in another project, with all it brings: one that can't run it goes on without.
   const pickProject = (p: string) => {
     setProject(p); if (p) setNoProject(false);
-    if (namedNow && carry?.agent === named && !kindsOf(st, p).some((k) => k.word === (namedNow.account || namedNow.kind))) {
+    if (named && carry?.agent === named) {
       setNamed(""); setPending(named);
-      if (before.current) { setKind(before.current.kind); if (!mine.current.model) setModel(before.current.model); }
-      if (!mine.current.mode) setMode("");
+      if (before.current) { setKind(before.current.kind); if (!mine.current) setModel(before.current.model); }
     }
   };
   const seen = useRef(-1);
@@ -271,7 +270,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
       if (asked.n !== seen.current) {
         seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); setNoProject(false); setPending(asked.carry?.agent ?? ""); held.clear();
         if (!asked.project) setProject(asked.carry?.from ? "" : stood.current);
-        mine.current = { model: false, mode: false };
+        mine.current = false;
         if (before.current) { now.current = { ...now.current, ...before.current }; setKind(before.current.kind); setModel(before.current.model); before.current = null; }
         putBack();
         if (asked.carry) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, chat: !!asked.carry.from, was: now.current };
@@ -286,7 +285,9 @@ export function NewTask({ el }: { el: HTMLElement }) {
     askFns.add(take);
     return () => { askFns.delete(take); };
   }, []);
-  const modeNow = modeOf(edits, mode);
+  const modeNow = modeOf(edits, mode || (namedNow?.mode ?? ""));
+  // The program a choice in the agent menu stands for: the empty one is the project's own.
+  const program = (k: string) => k || (kindsOf(st, like)[0]?.word ?? "");
   const images = takesImages(st, like, namedNow ? (namedNow.account || namedNow.kind) : kind);
   // Files and pictures attached to the prompt: from the file chooser, a paste, a drop or a screenshot.
   const held = useHeld("A task's prompt");
@@ -347,8 +348,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
             title="A goal from the Goals page: the task counts toward it, and its agent is told the goal's notes" /> : null}
           {agents.length ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={namedNow ? named : ""} onChange={(id) => { setPending(""); pickNamed(id); }} options={namedOptions(agents)}
             title="A named agent from the Agents page: its program, model, mode and instructions" /> : null}
-          <AgentModel idPrefix="task" st={st} projectId={like} borrowed={unsaid} kind={kind} model={model} onKind={(k) => { setKind(k); setPending(""); if (before.current) before.current.kind = k; if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={(m) => { setModel(m); mine.current.model = true; if (before.current && modelOptionsFor(st, like, before.current.kind).some(([v]) => v === m)) before.current.model = m; }} />
-          <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={(m) => { setMode(m); mine.current.mode = true; }} options={edits} />
+          <AgentModel idPrefix="task" st={st} projectId={like} borrowed={unsaid} kind={kind} model={model} onKind={(k) => { setKind(k); setPending(""); if (before.current) before.current.kind = k; if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={(m) => { setModel(m); mine.current = true; if (before.current && program(kind) === program(before.current.kind)) before.current.model = m; }} />
+          <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={setMode} options={edits} />
         </div>
         {noProject ? <p id="task-project-missing" role="alert" className="text-xs font-medium text-destructive">Choose the project this task is for.</p> : null}
         {here?.many && !here.projects.length ? <p id="task-no-project" className="dim small">{`${noProjectYet(here)}, so this is a quick chat. `}
