@@ -14,6 +14,7 @@ import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
 import { act, api, at } from "../lib/api";
+import { LoginsField, useLogins } from "./org-logins";
 import { reloadSoon, useStateOfAll } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { setOrg, useEveryOrg, useOrg, type Org } from "../lib/org";
@@ -134,6 +135,8 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
   // A new one may start from an example organization: its words fill the form, and its example workflows come along.
   const [example, setExample] = useState("");
   const starts = useWorkflowExamples().data?.orgs ?? [];
+  // The logins a new one may use, picked here rather than all of them.
+  const logins = useLogins(draft !== null && !draft.id);
   if (draft !== seen) { setSeen(draft); setD(draft ?? { name: "", about: "", notes: "" }); setMissing(false); setExample(""); }
   const startFrom = (id: string) => {
     const x = starts.find((e) => e.id === id);
@@ -146,14 +149,14 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
     setBusy(true);
     // Every limit goes, an empty word taking one out, so the file says what the form shows.
     const limits = Object.fromEntries(LIMIT_KEYS.map((k) => [k, d.limits?.[k] ?? ""]));
-    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, limits, ...(example && !d.id ? { example } : {}) };
+    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, limits, ...(example && !d.id ? { example } : {}), ...logins.body };
     const r = await act(() => api("POST", d.id ? `/api/orgs/${d.id}` : "/api/orgs", body),
       d.id ? `Saved ${body.name}.` : example ? `Made ${body.name}, with example workflows to start from.` : `Made ${body.name}.`);
     setBusy(false);
     if (r) { again(); onClose(); }
   };
   return (
-    <FormDialog id="org-form" submitId="org-save" open={draft !== null} onOpenChange={(open) => { if (!open) onClose(); }} busy={busy} onSubmit={() => void save()}
+    <FormDialog id="org-form" submitId="org-save" open={draft !== null} onOpenChange={(open) => { if (!open) onClose(); }} busy={busy || logins.loading} busyText={logins.loading ? "Reading your accounts…" : undefined} onSubmit={() => void save()}
       title={d.id ? `Edit ${draft?.name || d.id}` : "New organization"} submit={d.id ? "Save" : "Make it"}
       description={<>A folder for a set of agents and the notes they all work by: a studio, a newsroom, a research desk. You decide
         how its work goes{example ? ": it starts with the example's workflows, yours to change." : "; it starts with no workflow of its own."}</>}>
@@ -178,6 +181,7 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
         {(p) => <MarkdownArea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
           placeholder="Told to every agent at work in it, before its own instructions. Your rules still decide what any agent may do." />}
       </Field>
+      <LoginsField logins={logins} />
       <fieldset id="org-limits" className="flex flex-col gap-2">
         <legend className="text-sm font-medium">Limits for every project in it</legend>
         <p className="text-xs text-muted-foreground">The most its agents may do, whatever a project or this computer allows. A limit only makes things stricter: a project set to ask stays at ask.</p>
@@ -198,6 +202,12 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
 // a move to one that has no such workflow, as no task of it could be made there. The move asks which of that
 // organization's workflows its new tasks get, or none (that organization's default), and names it around the move: the
 // workflow is unset, the project moved, then the one picked named (the one it had is named again if the move is refused).
+// A folder of another organization that the project's own settings show its agents stays shown: a setting is the person's
+// to change, so it is said.
+type Moved = { still_shown?: string[] };
+const stays = (r: Moved | null | undefined) => {
+  if (r?.still_shown?.length) toast(`Its own settings (agent.extra_ro) still show its agents ${r.still_shown.join(", ")}, which holds another organization's project. Take it out in the project's settings if they should not read it.`, true);
+};
 type Moving = { id: number; name: string; from: string; to: string; toName: string; workflow: string };
 function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () => void }) {
   const q = useQuery<{ default: string; workflows: Listed[] }>({ queryKey: ["workflows", moving?.to ?? ""], enabled: !!moving,
@@ -218,12 +228,14 @@ function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () =>
     setBusy(true);
     try {
       await settings(moving.from, { key: "workflow", unset: true });
-      try { await settings(moving.from, { key: "org", value: moving.to }); } catch (e) {
+      let moved: Moved;
+      try { moved = await settings(moving.from, { key: "org", value: moving.to }) as Moved; } catch (e) {
         await settings(moving.from, { key: "workflow", value: moving.workflow }).catch(() => {});
         throw e;
       }
       if (pick) await settings(moving.to, { key: "workflow", value: pick });
       toast(`Its next tasks are made in ${moving.toName}, with ${pick ? named(pick) : `its default workflow`}.`);
+      stays(moved);
       onClose();
     } catch (e) { toast((e as Error).message, true); } finally {
       setBusy(false);
@@ -256,7 +268,8 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
     // A workflow the project names goes with it only where that organization has it: the move asks which instead.
     const own = await api("GET", at(orgOf(id), `/api/projects/${id}/settings`)).then((s) => (s.workflow as string | null) ?? "").catch(() => "");
     if (own) return setMoving({ id, name: projects.find((p) => p.id === id)?.name ?? "", from: orgOf(id), to: org, toName: name, workflow: own });
-    if (await act(() => api("POST", at(orgOf(id), `/api/projects/${id}/settings`), { key: "org", value: org }), `Its next tasks are made in ${name}.`)) again();
+    const r = await act(() => api<Moved>("POST", at(orgOf(id), `/api/projects/${id}/settings`), { key: "org", value: org }), `Its next tasks are made in ${name}.`);
+    if (r) { again(); stays(r); }
   };
   return (
     <section id="org-projects" className="flex flex-col gap-3">

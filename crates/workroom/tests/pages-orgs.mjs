@@ -38,6 +38,35 @@ try {
   await b.wait(`[data-org=${ORG}]`, 10000);
   const made = await orgOf(ORG);
   ok(made?.name === "Field notes desk" && made.about === "Keeps the notes of each visit" && made.notes === "Write the date first.", "the new organization is in GET /api/orgs, with its line and notes", JSON.stringify(made));
+  // With accounts added, the form asks which of them the new organization may use.
+  ok(!(await b.evaluate("!!document.querySelector('#org-logins')")), "with no account added there is none to pick");
+  for (const id of ["studio", "press"]) await post("/api/accounts", { id, kind: "claude", label: `The ${id} plan`, login_dir: `~/logins/${id}` });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  await w.open("orgs"); await b.wait("#org-new", 10000);
+  await b.click("#org-new"); await b.wait("#org-logins [data-account=press]", 20000);
+  ok(/None picked/.test(await b.text("#org-logins")) && await b.evaluate("[...document.querySelectorAll('#org-logins button')].every((x) => x.getAttribute('aria-pressed') === 'false')"),
+    "a new organization is given no account that was not picked for it, and the form says so", await b.text("#org-logins"));
+  await b.click("#org-logins [data-account=press]"); await b.type("#org-name", "Picked desk"); await b.click("#org-save");
+  await b.wait("[data-org=picked-desk]", 10000);
+  const orgsOf = Object.fromEntries((await get("/api/accounts")).accounts.map((a) => [a.id, (a.orgs ?? []).join()]));
+  ok(orgsOf.press === "" && orgsOf.studio === `default,${ORG}`, "the one picked is its too, and the other stays with the organizations there were", JSON.stringify(orgsOf));
+  await post("/api/orgs/picked-desk/remove");
+  // The only account there is, for some organizations: given to a new one only when it is picked.
+  await post("/api/accounts/press/remove");
+  await b.click("#org-new"); await b.wait("#org-logins [data-account=studio]", 20000);
+  ok(!(await b.evaluate("!!document.querySelector('#org-logins [data-account=press]')")) && /None picked/.test(await b.text("#org-logins")),
+    "the only account comes picked when every organization may use it, not when it is for some", await b.text("#org-logins"));
+  await b.key("Escape"); await b.until("!document.querySelector('#org-form')", "the form to close");
+  // Added since the list was read, and slow to be told: the form waits for it, rather than make one with every account.
+  await post("/api/accounts", { id: "late", kind: "claude", label: "The late plan", login_dir: "~/logins/late" });
+  await b.evaluate("(() => { const real = window.fetch; window.fetch = async (u, o) => { if (/api\\/accounts(\\?|$)/.test(String(u?.url ?? u))) await new Promise((r) => setTimeout(r, 2500)); return real(u, o); }; })()");
+  await b.click("#org-new"); await b.wait("#org-form", 5000);
+  ok(/Reading your accounts/.test(await b.text("#org-save")), "until the accounts are read the form says so and makes nothing", await b.text("#org-save"));
+  await b.wait("#org-logins [data-account=late]", 20000);
+  ok(/Make it/.test(await b.text("#org-save")), "then it asks for them all, the one just added too", await b.text("#org-logins"));
+  for (const id of ["studio", "late"]) await post(`/api/accounts/${id}/remove`);
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  await w.open("orgs"); await b.wait(`[data-org=${ORG}]`, 10000);
   ok(/0\s*agents/.test(await b.text(`[data-org=${ORG}]`)), "its card counts its agents", await b.text(`[data-org=${ORG}]`));
 
   // Edit it.

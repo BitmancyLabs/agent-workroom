@@ -293,6 +293,7 @@ prints it as it is. Another document that names an action names one of these.
 | `room.stop` | stopped the team chat | Workroom |
 | `room.turn` | an agent answered in the team chat | Workroom |
 | `org.add` | added the organization {org} | Workroom |
+| `org.accounts` | picked the accounts the new organization {org} may use: {accounts} | Workroom |
 | `org.change` | changed the organization {org} | Workroom |
 | `org.remove` | removed the organization {org} | Workroom |
 | `workflow.add` | added the workflow {id} | Workroom |

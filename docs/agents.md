@@ -870,7 +870,9 @@ another one later changes the next task, not this one.
 A project that goes to another organization leaves behind what you allowed for good in the one it was in. Its "always
 allow" answers and those of its tasks are taken out, so each is asked again; a folder shared between it and a project of
 another organization is shared no more, from a task's next turn; and its tasks no longer reach the others of their goal,
-nor these them. The record says what was taken back. It happens whoever moves it, on the page, with `workroom config` or
+nor these them. The record says what was taken back. A request between two tasks that are in different organizations when it ends is
+closed without its answer. A folder that the project's own settings show its agents (`agent.extra_ro`) stays: the page
+and the record name it when it holds a project of another organization. It happens whoever moves it, on the page, with `workroom config` or
 in a text editor, when Workroom next reads the settings file. A move made while Workroom is not running is not noticed:
 take the answers back on the project's page then.
 
@@ -926,7 +928,7 @@ Over the API, each change in the record, by the person:
 | Request | What it does |
 |---|---|
 | `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), its `workspaces` (`id`, `name`, `about` and `projects`, or `ok: false` with the `problem`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
-| `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
+| `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits", "accounts"}`. Without an id it is named after its name. `accounts` lists the ids of the accounts it may use: every other account that all organizations may use is then for the ones there are now (its `orgs`), and a picked one that only some may use is for this one too. Without `accounts` it may use every account that names no organization. The computer's own logins are everyone's. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about`, `notes` or `limits`; a key left out stays. In `limits` a key with an empty word (or `null`) takes that limit out, and one not named stays; a key that is not a limit, or a word its setting does not know, is refused (400). For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/initiative` | Setup's question, how much its agents decide on their own: `{"choice": "finish" | "ask" | ""}` writes that answer as the first paragraph of its notes ("How much agents decide on their own: ..."), replacing the one there, or takes it out; the record has it as a change of the notes. `GET /api/orgs` gives each organization's `initiative`: the choice, `own` for a paragraph the person reworded, or empty. Workroom has no answer of its own |
 | `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |

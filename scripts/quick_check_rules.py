@@ -284,6 +284,7 @@ RULES = [
     (APP + "pages/Usage.tsx", "page:accounts"),
     (APP + "pages/Tools.tsx", "page:accounts"),
     (APP + "pages/Agents.tsx", "page:orgs page:first-install"),
+    (APP + "pages/org-logins.tsx", "page:orgs page:words"),
     (APP + "pages/OtherOrgs.tsx", "page:org-switch page:words"),
     (APP + "components/app/scope.tsx", "page:org-apart"),
     (APP + "shell/OrgMenu.tsx", "page:org-switch"),
