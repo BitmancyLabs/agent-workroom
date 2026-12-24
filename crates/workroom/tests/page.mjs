@@ -960,6 +960,8 @@ try {
   await b.type("#task-title", "Planned"); await b.type("#task-prompt", "say planned"); await b.click("#task-create");
   await b.until("document.querySelector('#t-title').textContent === 'Planned' && /Started as\\s*Planner/.test(document.querySelector('#d-facts').textContent)", "the task started as the named agent");
   ok(true, "the task's details name the named agent it was started as");
+  const planned = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.tasks.find((t) => t.title === 'Planned').id).then((id) => fetch('/api/tasks/' + id)).then((r) => r.json()).then((v) => v.task.mode)");
+  ok(planned === "plan", "and it plans first, as the form said", planned);
   // "Always allow" for every task of a project: offered on the request, listed in the project's settings, taken back there.
   const first = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].name)");
   await b.click("#task-new"); await b.type("#task-title", "Three"); await b.type("#task-prompt", 'write b.txt three\nsay Done.\nsay DECISION: {"area": "naming", "options": ["call it b.txt", "call it three.txt"], "choice": "call it b.txt", "reason": "short", "reversible": true}\nsay DECISION: {"area": "data", "options": ["remove the old file", "keep it"], "choice": "remove the old file", "reason": "unused", "reversible": false}'); await pick("#task-project", first); await b.click("#task-create");
