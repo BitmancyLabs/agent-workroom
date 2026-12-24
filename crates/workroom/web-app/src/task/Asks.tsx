@@ -9,6 +9,7 @@ import { agentName, capital, local, ordinal } from "../lib/words";
 import { toast } from "../lib/toast";
 import { ago, useNow } from "../lib/time";
 import { sentWords, ServiceAsk } from "./ServiceAsk";
+import { Exactly, Fold } from "./WaitCard";
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const COMMAND_TOOLS = ["Bash", "acp:execute"];
@@ -82,6 +83,19 @@ const changesWhere = (place: Place) => (place.open ? "The sandbox is off: the fi
   : place.room ? "Only the agent's own folder of this team chat changes: your projects' files stay as they are."
   : place.chat ? "Only this chat's own scratch folder changes: a chat has no project of yours to change."
   : "Only this task's own copy of the project changes. Your project changes when you finish the task.");
+// Where what is asked for happens and what it can reach, as Workroom made it: said by Workroom, never by the agent. A
+// place that is not known yet (the task is still being read) says nothing rather than guess.
+export function askWhere(p: any, place: Place): string {
+  if (!COMMAND_TOOLS.includes(p.tool)) return CHANGE_TOOLS.includes(p.tool) ? changesWhere(place) : webAsk(p)?.note ?? "";
+  if (place.open) return `The sandbox is off: it runs as you, ${workIn(place)}, and can reach whatever you can.`;
+  return `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.${place.chat || place.room ? "" : " Your project changes when you finish the task."}`;
+}
+// What a request is for, in the agent's own words where it gave some. The card says whose words they are: Workroom does
+// not check them, and what exactly would run stands under them.
+export function AskWhy({ p }: { p: any }) {
+  const said = COMMAND_TOOLS.includes(p.tool) && p.input?.description ? String(p.input.description) : p.description && p.description !== p.tool ? String(p.description) : "";
+  return said.trim() ? <Fold><div className="ask-why"><span className="ask-says">The agent says: </span>{capital(said.trim())}</div></Fold> : null;
+}
 // The turn a request came from only reads the work (`access: read` on its step when it started).
 export const askedReading = (v: any, p: any) => !!(v?.turns ?? []).find((t: any) => t.id === p.turn_id)?.read_only;
 
@@ -104,8 +118,8 @@ export function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body:
     <button className="link ask-use-edit" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: USE_EDIT })}>Ask it to use its edit tool</button></div>;
 }
 
-// One request, one card: what the agent wants and why (its own words, when it gave some), what exactly would run or
-// change, and three answers. "Always allow…" opens the standing answers; "Say no, and why" opens a note for the agent.
+// One request, one card: what the agent wants and why (its own words, when it gave some), what that can touch, what
+// exactly would run or change (its first lines, and Show all), and three answers. "Always allow…" opens the standing answers; "Say no, and why" opens a note for the agent.
 export function PermissionCard({ p, projectName, speaker, place }: { p: any; projectName: string; speaker?: string | null; place: Place }) {
   const [open, setOpen] = useState<"" | "always" | "deny">("");
   const [note, setNote] = useState("");
@@ -126,19 +140,16 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
     if (typeof i.old_string === "string") lines.push("", ...diffLines("-", i.old_string), ...diffLines("+", String(i.new_string ?? "")));
   } else lines.push(web ? web.text : sentWords(p) ?? JSON.stringify(i, null, 2));
   const [title] = askTitle(p);
-  const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";
-  const where = command && place.open ? `The sandbox is off: it runs as you, ${workIn(place)}, and can reach whatever you can.`
-    : command ? `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.`
-    : CHANGE_TOOLS.includes(p.tool) ? changesWhere(place) : web?.note ?? "";
+  const where = askWhere(p, place);
   return (
     <div className="ask-card perm" data-perm={p.id}>
       <div className="head"><h4>{`${agentName("author", speaker)} ${title}`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
       <AskNew p={p} />
-      {why ? <div className="ask-why">{why}</div> : null}
-      <pre>{lines.join("\n")}</pre>
+      <AskWhy p={p} />
+      {where ? <div className="note">{where}</div> : null}
+      <Exactly text={lines.join("\n")} tall={!command} />
       <ServiceAsk s={p.service} />
       <AskWrites p={p} busy={busy} ans={ans} />
-      {where ? <div className="note">{where}</div> : null}
       <div className="row ask-buttons">
         <button className="primary perm-allow" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Allow</button>
         <button className="perm-more" type="button" disabled={busy} aria-expanded={open === "always"} onClick={() => setOpen(open === "always" ? "" : "always")}>Always allow…</button>

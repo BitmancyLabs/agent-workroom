@@ -50,6 +50,9 @@ try {
     ok(/The sandbox is off: it runs as you/.test(await b.text("#asks")), `${width} wide: so does what it asks`, await b.text("#asks"));
     await w.shot(`no-sandbox-task-${width}.png`);
   }
+  await b.goto(`${w.url}#overview`); await b.wait(`.need[data-task="${id}"] .need-allow`, 20000);
+  ok(/The sandbox is off: it runs as you/.test(await b.text(`.need[data-task="${id}"]`)), "so does its card on the Overview, beside Allow", await b.text(`.need[data-task="${id}"]`));
+  await b.goto(`${w.url}#task-${id}`); await b.wait("#asks .note", 20000);
   await b.viewport(1280, 900, false); await b.reload(); await b.wait("#d-wall", 20000);
   const wall = await b.text("#d-wall");
   ok(/off: its agent runs as you/.test(wall) && /it can connect anywhere/.test(wall), "the task's details claim no wall", wall);
