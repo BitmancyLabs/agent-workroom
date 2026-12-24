@@ -58,8 +58,14 @@ impl Engine {
     }
 
     /// Its wait is over, and its first step begins as it would have when the item was made. False when that starts
-    /// nothing by itself (or there is no workflow to begin): the item is then started as by hand.
-    pub(in crate::engine) fn flow_begins_after(&self, task_id: i64, cause: Cause) -> R<bool> {
+    /// nothing by itself (or there is no workflow to begin): the item is then started as by hand, by `by`. Where it has to
+    /// wait for room to begin (`room.rs`), it begins by itself from there.
+    pub(in crate::engine) fn flow_begins_after(
+        &self,
+        task_id: i64,
+        by: &str,
+        cause: Cause,
+    ) -> R<bool> {
         if !Flow::of(&self.row("tasks", task_id)?).starts_after() {
             return Ok(false);
         }
@@ -68,8 +74,12 @@ impl Engine {
         if TaskState::is_closed(&task) {
             return Err(no(409, "this task has ended"));
         }
-        self.flow_put(task_id, |f| f["after"] = Value::Null);
-        if !self.step_listens(&task, "enter") && !self.step_listens(&task, "unblocked") {
+        let by_itself = self.step_listens(&task, "enter") || self.step_listens(&task, "unblocked");
+        let trigger = if by_itself { "enter" } else { "start" };
+        if !self.room_to_begin(task_id, trigger, &cause, by, false) {
+            return Ok(true);
+        }
+        if !by_itself {
             return Ok(false);
         }
         self.flow_arrived(claim, cause);
@@ -164,7 +174,10 @@ impl Engine {
             return false;
         }
         let flow = Flow::of(&task);
-        if !flow.waiting_for_person().is_empty() || flow.starts_after() {
+        if !flow.waiting_for_person().is_empty()
+            || flow.starts_after()
+            || task_facts::waits_for_room(&task)
+        {
             return false;
         }
         if !matches!(self.running_session(task_id), Ok(None)) {
@@ -187,6 +200,20 @@ impl Engine {
         let Some(claim) = self.flow_claim_wait(task_id) else {
             return;
         };
+        // An item that has not begun begins with this list: new work, which may have to wait for room.
+        let cause = Cause::event("links".into(), "unblocked");
+        if self.unblocked_due(task_id)
+            && !self.room_to_begin(task_id, "unblocked", &cause, "workroom", true)
+        {
+            self.flow_done(claim);
+            return;
+        }
+        self.unblocked_run(claim);
+    }
+
+    /// The same, for an item its caller holds, once it may begin.
+    pub(super) fn unblocked_run(self: &Arc<Self>, claim: Claim) {
+        let task_id = claim.task_id;
         if self.unblocked_due(task_id) {
             let set = Self::blocker_set(&self.blockers_of(task_id));
             self.flow_put(task_id, |f| f["unblocked"] = json!(set));

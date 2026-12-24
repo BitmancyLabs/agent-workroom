@@ -41,7 +41,7 @@ def imports_in(code: str) -> list[str]:
 
 
 def file_of(name: str, by: str, files: set[str]) -> str | None:
-    """The file of the page that `by` means by `name`; None for a package or a style sheet."""
+    """The file of the page that `by` means by `name`; None for a package, a style sheet or data."""
     if name in ALIASES:
         path = ALIASES[name]
     elif name.startswith("@/"):
@@ -50,7 +50,7 @@ def file_of(name: str, by: str, files: set[str]) -> str | None:
         path = posixpath.normpath(posixpath.join(posixpath.dirname(by), name))
     else:
         return None
-    if path.endswith(".css"):
+    if path.endswith((".css", ".json")):
         return None
     for end in ("", ".ts", ".tsx", "/index.ts", "/index.tsx"):
         if path + end in files:

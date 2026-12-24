@@ -35,7 +35,7 @@ type Card = {
   };
 };
 type Column = { id: string; name: string; category: string; final: boolean; manual: boolean; agent: string | null; about?: string | null; next_move?: string;
-  stall_after?: string; on_stall?: string; tasks: Card[] };
+  stall_after?: string; on_stall?: string; max_items?: number; in_step?: number; tasks: Card[] };
 type Board = {
   project: number; org: string; default: string; problem: string | null;
   workflow: { id: string; name: string; about: string; builtin: boolean; default: boolean };
@@ -277,7 +277,9 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
                           className="rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lane.name}</a>
                       )}
                     </h2>
-                    <span className="wb-num text-xs text-muted-foreground">{lane.tasks.length}</span>
+                    {lane.max_items
+                      ? <span data-lane-room className="wb-num shrink-0 whitespace-nowrap text-xs text-muted-foreground" title={`At most ${lane.max_items} ${lane.max_items === 1 ? "item" : "items"} at once, for the workflow's own moves. Items that have not begun are not counted.`}>{`${lane.in_step ?? 0} of ${lane.max_items}`}</span>
+                      : <span className="wb-num text-xs text-muted-foreground">{lane.tasks.length}</span>}
                     {!lane.manual && lane.id !== "strays" && <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="Only the workflow moves items here" />}
                     {lane.agent && <span className="ml-auto" title={`This step's agent: ${agentName(lane.agent)}`}><AgentAvatar name={agentName(lane.agent)} className="size-5 text-[9px]" /></span>}
                     {lane.tasks.length === 0 && open[lane.id] && (

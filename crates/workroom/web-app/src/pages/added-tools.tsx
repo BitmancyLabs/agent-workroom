@@ -21,6 +21,7 @@ import { useAgentsOf, type LedTo, type Tool, type Tools } from "@/lib/queries";
 import { go } from "@/lib/route";
 import { ListCard, RowMenu } from "./accounts-shared";
 import { giveKey, KeyFields, KeyLine, orgsMissing, removeKey, ToolKeyDialog, useKeyForm, useOrgNames, type KeyForm } from "./tool-key";
+import type { KnownService } from "./known-services";
 import { lookAt, offersWords, serviceNote, ServiceTools } from "./service-tools";
 
 export const LINK = "rounded text-left font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -96,6 +97,14 @@ export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tool
       {dialog}
     </ListCard>
   );
+}
+
+/** Bring a tool's row into view, opened. */
+export function openTool(t: Tool) {
+  const row = document.querySelector(`#tool-list [data-tool="${t.id}"]`), head = row?.querySelector<HTMLElement>("button");
+  if (head?.getAttribute("aria-expanded") === "false") head.click();
+  row?.scrollIntoView({ block: "center" });
+  head?.focus({ preventScroll: true });
 }
 
 /** The form of a tool's key, and after it "Before you start" when that has to be read again. */
@@ -264,18 +273,23 @@ function ReadAgain({ onClose }: { onClose: () => void }) {
 // ------------------------------------------------------------------ adding and changing one
 
 type TForm = { name: string; id: string; kind: "stdio" | "http"; command: string; args: string; env: string; url: string };
-const formOf = (t: Tool | null): TForm => (t
+const formOf = (t: Tool | null, known?: KnownService): TForm => (t
   ? { name: t.name ?? "", id: t.id, kind: t.kind, command: t.command ?? "", args: (t.args ?? []).join("\n"), env: Object.entries(t.env ?? {}).map(([k, v]) => `${k}=${v}`).join("\n"), url: t.url ?? "" }
-  : { name: "", id: "", kind: "http", command: "", args: "", env: "", url: "" });
+  : { name: known?.name ?? "", id: "", kind: "http", command: "", args: "", env: "", url: known?.url ?? "" });
 // Arguments are each line as written: a space or an empty line is part of what the program is given.
 const argsOf = (text: string) => (text === "" ? [] : text.split("\n"));
 // Variables are NAME=value lines; a blank line between them is none, and a value keeps its spaces.
 const envLines = (text: string) => text.split("\n").filter((l) => l.trim() !== "");
 const envOf = (text: string) => Object.fromEntries(envLines(text).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
 
-export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope: Scope; onClose: () => void }) {
+function KnownSaid({ s }: { s: KnownService }) {
+  return <>With it, your agents can {s.can.charAt(0).toLowerCase() + s.can.slice(1)}. <a href={s.page} target="_blank" rel="noopener noreferrer" className={LINK}>Its own help page</a></>;
+}
+
+/** `known`: the service of the short list that is added, which fills in what is known of it. */
+export function ToolDialog({ tool, known, scope, onClose }: { tool: Tool | null; known?: KnownService; scope: Scope; onClose: () => void }) {
   const editing = tool !== null;
-  const start = useMemo(() => formOf(tool), [tool]);
+  const start = useMemo(() => formOf(tool, known), [tool, known]);
   const [f, setF] = useState<TForm>(start);
   const [who, setWho] = useState<Who>(() => whoStart(null));
   const [k, setK] = useKeyForm(null);
@@ -287,6 +301,8 @@ export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope:
   const [refused, setRefused] = useState<string | null>(null);
   const [consent, setConsent] = useState(false);
   const set = <K extends keyof TForm>(k: K, v: TForm[K]) => setF((s) => ({ ...s, [k]: v }));
+  // At another address than the listed one it is another service, of which nothing is known.
+  const listed = known && f.url.trim() === known.url ? known : undefined;
   const badEnv = envLines(f.env).find((l) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(l));
   const program = f.kind === "stdio";
   const missing = {
@@ -332,16 +348,16 @@ export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope:
   if (keyless) return <KeyThenRead tool={keyless.tool} start={k} refused={keyless.refused} onClose={onClose} />;
   return (
     <FormDialog id="tool-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} wide
-      title={editing ? `Edit ${toolName(tool)}` : "Add a tool"} submit={editing ? "Save" : "Add tool"}
-      description={editing ? undefined : "A tool lets agents use something outside Workroom, such as your documents or a tracker. Whoever makes it says how to add it: an address, or a program to run."}>
+      title={editing ? `Edit ${toolName(tool)}` : known ? `Add ${known.name}` : "Add a tool"} submit={editing ? "Save" : "Add tool"}
+      description={editing ? undefined : known ? <KnownSaid s={known} /> : "A tool lets agents use something outside Workroom, such as your documents or a tracker. Whoever makes it says how to add it: an address, or a program to run."}>
       <Field label="Name" error={missing.name} hint="What you call it, such as Company documents.">
         {(p) => <TextInput {...p} name="name" autoComplete="off" maxLength={60} value={f.name} onChange={(e) => set("name", e.target.value)} />}
       </Field>
-      <div className="grid gap-1.5">
+      {!known && <div className="grid gap-1.5">
         <span className="text-sm font-semibold">Where it runs</span>
         <Segmented name="tool-kind" label="Where it runs" value={f.kind} onChange={(v) => set("kind", v)}
           options={[{ value: "http", label: "On the internet" }, { value: "stdio", label: "On this computer" }]} />
-      </div>
+      </div>}
       {program ? (
         <div className="grid gap-2">
           <Field label="Program" error={missing.command} hint="Where it is on this computer, or just its name when agents can find it.">
@@ -352,14 +368,14 @@ export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope:
         </div>
       ) : (
         <div className="grid gap-2">
-          <Field label="Address" error={missing.url} hint="The service’s help pages give it: look for “MCP server”. It starts with https://.">
+          <Field label="Address" error={missing.url} hint={known ? "From the service’s own help page." : "The service’s help pages give it: look for “MCP server”. It starts with https://."}>
             {(p) => <TextInput {...p} name="url" mono autoComplete="off" spellCheck={false} placeholder="https://mcp.example.com/mcp" value={f.url} onChange={(e) => set("url", e.target.value)} />}
           </Field>
           <RemoteNote />
         </div>
       )}
-      {!program && !editing && <KeyFields f={k} set={setK} optional orgsError={missing.orgs}
-        hint="Only if the service wants one: it gives you one, often under Settings or API. Workroom keeps it away from every agent. A service that wants you to sign in on its own page does not work yet." />}
+      {!program && !editing && listed?.needs !== "nothing" && <KeyFields f={k} set={setK} optional orgsError={missing.orgs}
+        hint={listed ? `${listed.key} You can also give it later. Workroom keeps it away from every agent.` : "Only if the service wants one: it gives you one, often under Settings or API. Workroom keeps it away from every agent. A service that wants you to sign in on its own page does not work yet."} />}
       {!program && editing && tool.key && <p id="tool-key-moves" className="text-pretty text-xs text-muted-foreground">Its key is for this address alone: at another one, you give it one again.</p>}
       {!editing && <WhoPicker who={who} scope={scope} within={!program && k.key.trim() ? k.orgs : undefined} onChange={setWho} />}
       {(program || !editing) && (

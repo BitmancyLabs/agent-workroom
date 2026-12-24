@@ -99,6 +99,7 @@ impl Engine {
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),
             flow_changes: AtomicUsize::new(0),
+            step_room: Mutex::new(()),
             commands: Mutex::new(HashMap::new()),
             making: Mutex::new(HashSet::new()),
             intake: Mutex::new(intake::Intake::default()),

@@ -26,6 +26,7 @@ const GOES_ON: &[&str] = &[
     "restarting",
     "starts_later",
     "in_line",
+    "waits_for_room",
     "waits_for_tasks",
     "waits_for_items",
     "line_to_finish",
@@ -180,7 +181,7 @@ impl Engine {
         // One that is being started is in the line still, and not in its view.
         let in_line = self.in_line(task_id);
         let line = if in_line {
-            self.say_line(task_id, all.line_of(self, task_id), all)
+            self.say_line(task_id, all.line_of(self, task_id), &waits, all)
         } else {
             Value::Null
         };
@@ -202,6 +203,14 @@ impl Engine {
         // Its agent combined it for the line, which has not looked at it yet, or its check runs.
         if self.finish_combining(task_id) {
             return Ok("line_to_finish");
+        }
+        // One that the person finished and that did not go in is theirs, whatever its workflow waits for.
+        if task_facts::waits_for_room(task) && !self.left_finish_line(task_id) {
+            task["line"] = self
+                .room_waits_view()
+                .remove(&task_id)
+                .unwrap_or(Value::Null);
+            return Ok("waits_for_room");
         }
         if task["state"] == TaskState::New && self.waits_for_tasks(task_id) {
             task["line"] = self.waits_view().remove(&task_id).unwrap_or(Value::Null);

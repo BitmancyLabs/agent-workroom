@@ -14,18 +14,21 @@ import type { OpOf } from "./workflowModel";
 
 export const setTopKey = (lines: string[], o: OpOf<"top">) => setTop(lines, o.key, o.value);
 
-function setTop(lines: string[], key: string, value: string) {
+// The keys a file may leave out: emptied, they go.
+const MAY_GO = ["about", "start", "stop_new_when_waiting"];
+
+function setTop(lines: string[], key: string, value: string | number) {
   const line = topLine(lines, key);
   if (line < 0) { if (value !== "") addTop(lines, key, value); return; }
   const kv = splitKey(lines[line], 0);
   if (!kv) return;
   const entry = { key, line, end: endUnder(lines, line, 0, lines.length), kv };
-  if (value === "" && (key === "about" || key === "start")) removeEntry(lines, entry);
+  if (value === "" && MAY_GO.includes(key)) removeEntry(lines, entry);
   else replaceValue(lines, entry, scalar(value));
 }
 
 // A new key goes under `name`, or the first of the others that is there.
-function addTop(lines: string[], key: string, value: string) {
+function addTop(lines: string[], key: string, value: string | number) {
   const above = ["name", "id", "schema"].map((k) => topLine(lines, k)).find((line) => line >= 0);
   insertLines(lines, above === undefined ? 0 : endUnder(lines, above, 0, lines.length), `${key}: ${scalar(value)}`);
 }
