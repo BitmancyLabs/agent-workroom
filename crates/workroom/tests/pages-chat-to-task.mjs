@@ -25,18 +25,19 @@ try {
   await answered(chat.id);
   await w.open("overview"); await b.goto(`${w.url}#task-${chat.id}`); await b.wait("#act-carry:not([hidden])", 20000);
   await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
-  await w.pick("#task-project", "Spring shop"); await b.click("#task-cancel");
+  await w.pick("#task-project", "Spring shop"); await b.type("#task-prompt", "my own draft"); await b.click("#task-cancel");
   await b.click("#act-carry"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 15000);
   await b.until("document.querySelectorAll('#task-chips .cm-chip').length === 6", "the chat's files", 10000).catch(() => {});
   const all = await chips();
   ok(all.length === 6 && all.includes("notes-1.md") && /prices\.csv does not go along/.test(await b.text("#task-dialog-help")),
     "Make it a task attaches the files the chat's agent made, as many as a message takes, and names what stays behind", `${all} | ${await b.text("#task-dialog-help")}`);
-  // Closed as it was, it leaves nothing of the chat in the next new task, which stands on the project chosen last.
+  // Closed, it leaves nothing of the chat in the next new task, which stands on the project chosen last.
   const form = () => b.evaluate("({ prompt: document.querySelector('#task-prompt').value, title: document.querySelector('#task-title').value, project: document.querySelector('#task-project').dataset.value })");
   const text = (await form()).prompt;
+  await b.type("#task-prompt", `${text}half a thought`); await b.type("#task-title", "Changed");
   await b.click("#task-cancel"); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
   const after = await form();
-  ok(after.prompt === "" && after.title === "" && after.project === String(second), "a chat's form closed with nothing changed is not in the next new task", JSON.stringify(after));
+  ok(after.prompt === "my own draft" && after.title === "" && after.project === String(second), "a chat's form that was closed, written in or not, is not in the next new task: what the person had begun there is", JSON.stringify(after));
   await b.click("#task-cancel"); await b.click("#act-carry"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 15000);
   ok(/\n\nAgent: What does a pot cost\?\n\nMe: 36 dollars\n\nAgent: /.test(text), "what the agent asked and the person's answer are in the prompt", text);
   const tasks = async () => (await get("/api/state")).tasks.length;
@@ -65,7 +66,7 @@ try {
 
   // Made and left for later.
   await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
-  ok((await chips()).length === 0, "the next new task starts with no file of that chat", String(await chips()));
+  ok((await chips()).length === 0 && (await form()).prompt === "my own draft", "the next new task starts with no file of that chat, and with what was begun before it", `${await chips()} | ${(await form()).prompt}`);
   await b.type("#task-prompt", "say later"); await b.click("#task-create");
   const later = await opened();
   await b.wait("#act-start", 10000);

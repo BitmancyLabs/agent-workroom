@@ -220,17 +220,19 @@ export function NewTask({ el }: { el: HTMLElement }) {
   }, [pending, agents]); // eslint-disable-line react-hooks/exhaustive-deps
   const seen = useRef(-1);
   // What the person had written when a task Workroom offers, or a chat, was put into the form, and what was put there. An
-  // offer they left as it was and did not create is not there the next time the form opens: their own words are.
-  const now = useRef({ prompt: "", title: "" });
-  now.current = { prompt, title };
+  // offer they left as it was and did not create is not there the next time the form opens: their own words are. Nor is a
+  // chat's, also when they wrote in it: that form knows nothing of the chat, and may be another organization's.
+  const now = useRef({ prompt: "", title: "", kind: "" });
+  now.current = { prompt, title, kind };
   // The project the form stood on, for the time a chat's task has none.
   const stood = useRef("");
   if (project) stood.current = project;
-  const offer = useRef<{ prompt: string; title: string; was: { prompt: string; title: string } } | null>(null);
+  const offer = useRef<{ prompt: string; title: string; chat: boolean; was: { prompt: string; title: string; kind: string } } | null>(null);
   const putBack = () => {
     const o = offer.current;
     offer.current = null;
-    if (o && now.current.prompt === o.prompt && now.current.title === o.title) { now.current = o.was; setPrompt(o.was.prompt); setTitle(o.was.title); }
+    if (!o || !(o.chat || (now.current.prompt === o.prompt && now.current.title === o.title))) return;
+    now.current = o.was; setPrompt(o.was.prompt); setTitle(o.was.title); setKind(o.was.kind);
   };
   const rule = editsRuleOf(st, chosen);
   const edits = namedNow?.mode === "plan" && !chat ? [PLAN, ...editsOptions(rule)] : editsOptions(rule);
@@ -242,7 +244,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
         seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); setNoProject(false); held.clear();
         if (!asked.project) setProject(asked.carry?.from ? "" : stood.current);
         putBack();
-        if (asked.carry) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, was: now.current };
+        if (asked.carry) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, chat: !!asked.carry.from, was: now.current };
         // A chat carried into a task keeps the agent it ran as, where the project offers it. A task Workroom offers is one
         // like any other from here on.
         if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); setKind(asked.carry.kind ?? ""); }

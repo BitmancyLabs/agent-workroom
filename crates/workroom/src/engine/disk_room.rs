@@ -782,7 +782,7 @@ impl Engine {
             if free >= floor / 2 && (elsewhere || now() - told < DAY) {
                 return;
             }
-            // Words with no button are not what is told once a day.
+            // Told only that another organization holds something, this one is still told once it holds something itself.
             if !elsewhere {
                 seen.told.insert(org.to_string(), now());
             }
