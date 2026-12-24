@@ -906,7 +906,12 @@ impl Engine {
                     wait["actor"].as_str().unwrap_or("person")
                 };
                 let principal = cause.principal.clone();
-                with_principal(&principal, || self.begin_task_as(task_id, by))?;
+                with_principal(&principal, || -> R<()> {
+                    if cause.by == starts::HERE || !self.flow_begins(task_id, by)? {
+                        self.begin_task_as(task_id, by)?;
+                    }
+                    Ok(())
+                })?;
             }
             Some("unblocked") => {
                 let me = self.clone();
@@ -941,12 +946,14 @@ impl Engine {
     }
 
     /// A task is started. One that waits to begin does so now, when it is the person who starts it (`by`), and goes on
-    /// waiting for anyone else; for anyone else, new work waits where its workflow says so. None: nothing of this holds
+    /// waiting for anyone else; for anyone else, new work waits where its workflow says so. `how`: `start`, or
+    /// [`starts::HERE`]. None: nothing of this holds
     /// it, and it starts as any other.
     pub(in crate::engine) fn room_before_start(
         self: &Arc<Self>,
         task_id: i64,
         by: &str,
+        how: &str,
     ) -> Option<R<()>> {
         let task = self.row("tasks", task_id).ok()?;
         let waits = task_facts::room_wait(&task)["begins"] == json!(true);
@@ -977,7 +984,7 @@ impl Engine {
             if !task_facts::waits_for_room(&task) {
                 return Ok(());
             }
-            self.room_begin(claim, &task, Cause::person("start"), false)
+            self.room_begin(claim, &task, Cause::person(how), false)
         })())
     }
 

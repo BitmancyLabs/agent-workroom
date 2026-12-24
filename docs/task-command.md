@@ -37,7 +37,7 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 
 | Command | What it does |
 |---|---|
-| `start TEXT` | Makes a task and starts its agent. `--title`, `--agent` and `--model` are optional. With `--after 12,13` it starts by itself once those tasks of the project are finished ([links.md](links.md#starting-after-other-tasks)) |
+| `start TEXT` | Makes a task and starts its agent. `--title`, `--agent`, `--model` and `--workflow` are optional. With `--after 12,13` it starts by itself once those tasks of the project are finished ([links.md](links.md#starting-after-other-tasks)) |
 | `list` | The open tasks, newest first. `--all` adds the finished, discarded and archived ones |
 | `show TASK` | Where it stands, what waits for an answer, the check, what went wrong, the agent's last reply |
 | `wait TASK` | Returns when the task needs someone or is done. `--timeout SECONDS` limits it |
@@ -52,6 +52,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 - **The agent** is one the project offers, by id or name: an agent program or account (`claude`, `"Claude Code"`), or
   a named agent of its organization. Without it, the project's own agent runs the task. A wrong name lists the right
   ones.
+- **The workflow** is the one a new task of the project gets, or `--workflow` with the id or name of another of its
+  organization. The task begins in it as after [Start on the page](workflows.md#starting-an-item).
 - **The title** is the first line of the text when you give none.
 - **Which request is answered:** `show` and `wait` print the command with the request's number, `--request N`. With it,
   the answer goes to what you read, or to nothing when that was answered meanwhile. Without it, the answer goes to the
@@ -157,7 +159,7 @@ curl http://127.0.0.1:7480/api/tasks/12/start -H 'content-type: application/json
   says that it waits, and the page answers it. "Always allow" is on the page too.
 - **Show the diff:** `git diff` with the task's `branch`, or the page. For a plain folder, `finish` takes every
   changed file; choosing among them is on the page.
-- **Attach files, set a goal or pick a workflow at the start:** the project's workflow is used.
+- **Attach files or set a goal at the start:** on the page.
 - **Quick chats** are not in the list.
 - **Wait for several tasks at once:** run one `wait` for each.
 - **Another machine's Workroom:** that needs the page password, which the command does not take.

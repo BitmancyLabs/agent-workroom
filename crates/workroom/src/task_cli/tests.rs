@@ -65,6 +65,20 @@ fn a_task_is_titled_by_its_first_line() {
 }
 
 #[test]
+fn a_workflow_is_found_by_id_or_name_and_never_a_guess() {
+    let listed = [
+        json!({"id": "ship", "name": "Ship it"}),
+        json!({"id": "a", "name": "Twice"}),
+        json!({"id": "b", "name": "twice"}),
+    ];
+    let got = |want: &str| workflow_of(&listed, want);
+    assert_eq!(got("ship"), Ok("ship".to_string()));
+    assert_eq!(got("ship IT"), Ok("ship".to_string()));
+    assert!(got("twice").unwrap_err().contains("name its id"));
+    assert!(got("nope").unwrap_err().ends_with("ship, a, b"));
+}
+
+#[test]
 fn an_answer_fits_what_is_asked() {
     let ask = json!({"id": 5, "waiting": [{"kind": "permission", "request": 9}]});
     let q = |n: usize| {

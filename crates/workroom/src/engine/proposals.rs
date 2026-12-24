@@ -312,7 +312,7 @@ impl Engine {
             // It starts by itself after the tasks it names.
             json!("after")
         } else {
-            match self.start_task(task_id) {
+            match self.start_made(task_id, "person") {
                 Ok(_) => json!(true),
                 // Made, not started: the person starts it from the task, as any task that could not start.
                 Err(e) => json!(e.text),

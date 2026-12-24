@@ -520,14 +520,23 @@ impl Engine {
                 waits["words"].as_str().unwrap_or("What it waited for is finished")
             ));
         }
-        let started = acting::with_principal(&principal, || self.start_task_as(id, &actor));
+        let started = acting::with_principal(&principal, || self.start_made(id, &actor));
         // Its workflow has no room for it yet, or begins nothing new (`actions/room.rs`).
         let held = self
             .row("tasks", id)
             .is_ok_and(|t| task_facts::waits_for_room(&t));
+        // The workflow's first step does something else first (it asks the person, say), and no agent runs yet.
+        let agent_later = started.as_ref().is_ok_and(|v| {
+            v["workflow"]["step"]["starts"] == false
+                && v["turns"].as_array().is_some_and(Vec::is_empty)
+                && !v["task"]["line"].is_object()
+                && v["task"]["starts_after_restart"] != true
+        });
         let project = project["name"].as_str().unwrap_or("");
         let said = if held {
             format!("Made the task “{title}” in {project}. It starts by itself when its workflow has room.")
+        } else if agent_later {
+            format!("Made the task “{title}” in {project}. Its workflow has begun.")
         } else {
             format!("Started the task “{title}” in {project}.")
         };
@@ -540,6 +549,10 @@ impl Engine {
             ),
             Ok(view) if view["task"]["starts_after_restart"] == true => format!(
                 "Made task {id} \u{201c}{title}\u{201d}. Workroom waits to restart: the task starts by itself once it has, so do not start it again. You hear when its turn ends."
+            ),
+            Ok(view) if agent_later => format!(
+                "Made task {id} \u{201c}{title}\u{201d}. Its workflow has begun in the step “{}”, which starts no agent. Its agent starts in a later step, so do not start it again. You hear when its turn ends.",
+                view["workflow"]["step"]["name"].as_str().unwrap_or("")
             ),
             Ok(_) => format!("Made task {id} \u{201c}{title}\u{201d} and started it. You hear when its turn ends."),
             Err(e) => format!("Made task {id} \u{201c}{title}\u{201d}, but it could not start: {}. The person can start it from the task.", e.text),

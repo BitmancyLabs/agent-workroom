@@ -1022,6 +1022,24 @@ started with, and a file that is edited into something wrong, or deleted, does n
 
 Tasks from before workflows are on `simple`, in the step their state gives them.
 
+## Starting an item
+
+An item begins its workflow when it is started, whoever starts it: you with Start, `workroom task start`, a project's
+coordinator, the Start of a proposed task, or the end of a task it waited for.
+
+- When the workflow's first step does something as an item comes in (it has an `enter` list), the item has begun as soon
+  as it is made.
+- When it does nothing (a `To do` column, say), the item goes to the first step, in the file's order, that has
+  `start_agent` under `enter` and takes items by hand. For whoever is not you, a step that is full lets it wait for room
+  ([How much is under way](#how-much-is-under-way)).
+- When the item is in a step for work (an `active` one, or one with an `agent` or a `turn_end` list) that starts nothing by
+  itself, or when no step has `start_agent` under `enter`, the agent runs on the item's text in the step the item is in.
+- While its project is paused, the start is refused and the item stays in its step.
+- When the item came to its step and the agent could not start there, your Start runs that step again, with its prompt.
+
+**Run the agent here** on the item's page runs the agent on the item's text where the item is, and leaves the workflow
+aside. A program asks for that with `{"here": true}` in `POST /api/tasks/N/start`.
+
 ## Moving a task by hand
 
 `POST /api/tasks/N/move {"step": "ID"}` moves a task to a step of its own workflow, as dragging its card on a board

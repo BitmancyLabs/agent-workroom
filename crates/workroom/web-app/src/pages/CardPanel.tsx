@@ -191,7 +191,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
                 ) : (
                   <Button id="cp-here" variant="outline" className="wb-press h-9 rounded-full"
                     title="Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent."
-                    onClick={() => void act(() => api("POST", `/api/tasks/${card.id}/start`), "The agent is starting in its sandbox, outside the workflow's steps.")}>
+                    onClick={() => void act(() => api("POST", `/api/tasks/${card.id}/start`, { here: true }), "The agent is starting in its sandbox, outside the workflow's steps.")}>
                     <Play />Run the agent here
                   </Button>
                 ))}
