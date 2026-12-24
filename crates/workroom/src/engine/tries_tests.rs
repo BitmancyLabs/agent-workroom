@@ -48,10 +48,11 @@ fn unbegun(p: &Place) -> i64 {
 fn refused<T>(said: R<T>, with: &str) {
     match said {
         Ok(_) => panic!("not refused; expected: {with}"),
-        Err(e) => {
-            assert_eq!(e.status, 409, "{}", e.text);
-            assert!(e.text.contains(with), "{}", e.text);
-        }
+        // The words of the refusal are not printed: they can name an account.
+        Err(e) => assert!(
+            e.status == 409 && e.text.contains(with),
+            "refused with other words than: {with}"
+        ),
     }
 }
 
