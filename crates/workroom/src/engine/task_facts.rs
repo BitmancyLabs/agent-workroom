@@ -260,14 +260,25 @@ impl Engine {
     /// Whether a task (a row with its `state`, `step` and `workflow_sha`) has ended: it is in a final step of its
     /// workflow, or was merged or discarded.
     pub(super) fn has_ended(&self, t: &Value) -> bool {
-        TaskState::is_closed(t)
-            || self
-                .version(t["workflow_sha"].as_str().unwrap_or(""))
-                .ok()
-                .and_then(|p| {
-                    step_of(&p, t["step"].as_str().unwrap_or("")).map(|s| s["final"] == json!(true))
-                })
-                .unwrap_or(false)
+        self.has_ended_in(t, &mut HashMap::new())
+    }
+
+    /// The same, for a caller that asks about many tasks: `versions` keeps the parsed versions read.
+    pub(super) fn has_ended_in(
+        &self,
+        t: &Value,
+        versions: &mut HashMap<String, Option<Value>>,
+    ) -> bool {
+        if TaskState::is_closed(t) {
+            return true;
+        }
+        let sha = t["workflow_sha"].as_str().unwrap_or("");
+        versions
+            .entry(sha.to_string())
+            .or_insert_with(|| self.version(sha).ok())
+            .as_ref()
+            .and_then(|p| step_of(p, t["step"].as_str().unwrap_or("")))
+            .is_some_and(|s| s["final"] == json!(true))
     }
 
     /// The final step a task on a workflow of the person's own has come to while its work is neither merged nor
@@ -280,8 +291,7 @@ impl Engine {
         task: &Value,
         versions: &mut HashMap<String, Option<Value>>,
     ) -> Value {
-        let open = !["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
-        if !open || !Self::on_own_workflow(task) {
+        if TaskState::is_closed(task) || !Self::on_own_workflow(task) {
             return Value::Null;
         }
         let sha = task["workflow_sha"].as_str().unwrap_or("").to_string();

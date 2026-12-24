@@ -112,6 +112,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         quiet_secs: 30 * 60,
         warm_secs: 0,
         restart_wait_secs: 10 * 60,
+        maker_quiet_secs: 4 * 3600,
         backup_keep: 7,
         project_allow_secs: 0,
         fallback: Vec::new(),

@@ -20,7 +20,9 @@ import { namesTask, readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
 import { mayBeCut } from "../lib/restart";
 import { restEnds, spentWords, timeSpent, useNow } from "../lib/time";
-import { agentName, checkWaits, choiceWaits, choiceWords, combiner, combinesOf, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { moveOf } from "../lib/move";
+import { CLOSE_TITLE, closeTask } from "./done";
+import { agentName, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -318,13 +320,15 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const combines = combinesOf(v);
   const show = {
     start: task.state === "new" && !own && !line, here: task.state === "new" && own && !v.workflow.held && !line && !commandAwaited(v.workflow), stop: running, retry: failed,
+    // It changed no file: ending it is offered in Finish's place.
+    done: !chat && ready && !line && ["answer", "ended"].includes(moveOf(task).why),
     // One that waits in the line of finished work is finished already.
     merge: !chat && ready && !unchanged && !finishWaits({ finish_line: place }),
     // It left that line because newer work changed the same: this is what to do next, and Finish would meet it again.
     combine: !chat && finishClash({ ...task, line, finish_line: place }),
-    check: !chat && !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
+    check: !chat && !!project.check_command && !!task.worktree && !isClosed(task) && check?.state !== "running",
     // While a turn runs, Update waits for it to end and happens then: no need to stop the agent or start a new task.
-    update: !chat && !!task.worktree && (ready || running), discard: !running && !["merged", "discarded"].includes(task.state),
+    update: !chat && !!task.worktree && (ready || running), discard: !running && !isClosed(task),
     carry: chat && task.state !== "new",
     // Archive only takes the task out of the side column's list: offered whatever it is doing, a turn running too.
     archive: !chat && task.state !== "discarded",
@@ -354,7 +358,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     start: () => begin(taskAct("start", {}, null), v.no_sandbox ? "The agent is starting." : "The agent is starting in its sandbox.", turnBusy),
     here: () => begin(taskAct("start", { here: true }, null), v.no_sandbox ? "The agent is starting, outside the workflow's steps." : "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
     stop: () => taskAct("stop", {}, "Stopped."),
-    retry, merge,
+    retry, merge, done: () => closeTask(id),
     combine: () => letAgentCombine(id, combines?.name).then(readAgain),
     check: () => begin(taskAct("check", {}, null), "The check runs.", (x) => x.check?.state === "running"),
     // An update is done when its answer comes: the conversation says what it brought, or that the agent resolves what
@@ -537,6 +541,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         primary={<>
           {button("start", "primary", "Start the agent")}
           {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
+          {button("done", "", CLOSE_WORDS, CLOSE_TITLE)}
           {button("combine", "primary", `Let ${combiner(combines?.name)} combine them`, `Brings the newer work into the task, and ${combines?.name ?? "its agent"} brings the two together. Finish it again after that.`)}
           {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept ? KEEP_TITLE : finishTitle(project.base_branch))}
           {button("retry", "primary", "Retry the turn", RETRY_TITLE)}

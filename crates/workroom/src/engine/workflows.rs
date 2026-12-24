@@ -701,7 +701,7 @@ impl Engine {
             db::one(
                 c,
                 "SELECT COUNT(*) AS n FROM tasks WHERE workflow = ?1 AND (org = ?2 OR (?2 = 'default' AND org = '')) \
-                 AND state NOT IN ('merged', 'discarded')",
+                 AND state NOT IN ('merged', 'done', 'discarded')",
                 params![id, org],
             )
         })?;

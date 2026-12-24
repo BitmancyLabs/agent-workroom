@@ -574,7 +574,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`engine/turn_line.rs`). Only the page's requests and `workroom task finish` put work in it or move it (`POST
    /api/tasks/N/finish-line/first|out|take-back|go-on|run-again`), and only the page's request sets what becomes of combined work (`POST
    /api/projects/N/after-combine`): no agent tool and no workflow action does, which a test in
-   `engine/finish_line_tests.rs` holds. While something stands in the way, a look only asks whether it still does.
+   `engine/finish_line_tests.rs` holds. A Finish of a task that changed no file closes it at once and takes no place.
+   Closing (`engine/done.rs`) is another act: the person, the coordinator for an unchanged task it started, or a
+   workflow's last step may do it, it is refused for a task that holds work, and it has no call that brings work in,
+   which tests there hold too. While something stands in the way, a look only asks whether it still does.
    After a restart, and after any error of a finish, the commit in the project is the proof of what went in: it is
    looked for among the commits made since the place kept just before, so nothing goes in twice and what follows a
    finish happens once. What follows and cannot be written to the database is tried again until it is done; the command
@@ -1774,7 +1777,15 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   summaries starts in no other project (`engine/proposals.rs`). It has
   no tool that answers a request, merges, finishes, discards or changes a setting, and news starts it at most the
   day's limit, never when nothing changed. `crates/workroom/tests/flow_leads.py` and
-  `flow_lead_choices.py` hold it.
+  `flow_lead_choices.py` hold it. It can end one kind of task: `end_task` closes a task it started itself that changed
+  no file (`engine/done.rs`). Before, it could end none. Workroom looks at the files itself, in the branch and in the
+  work copy, and refuses when any differs; the record names the coordinator, and a message opens the task again. It
+  refuses too once the person has written to the task or was given it, and while a message waits for the task.
+  `flow_whose_move.py` and `engine/finish_line_tests.rs` hold that it cannot close a task of the person's.
+- **Who drives a task is a word, not a key.** `workroom task --as NAME` says who has the next move, so that Needs you
+  can leave out what waits for a script (`engine/whose_move.rs`). It gives no right that the command does not have
+  without it, and hides nothing that stops work: a permission request, a question or a workflow's ask is always the
+  person's, whoever drives the task, and what a driver leaves alone for too long becomes the person's.
 - **The tools are not asked about**, but for the two that reach the web ([below](#web-search-and-web-pages)), whose
   every call is put to the person's rules by Workroom itself. The others' calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only

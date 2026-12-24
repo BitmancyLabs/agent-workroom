@@ -396,7 +396,7 @@ impl Engine {
                 &format!("SELECT t.id, t.project_id, t.kind, t.model, t.effort, t.runs_program, t.own_agent, p.path, \
                  (SELECT COUNT(*) FROM sessions s WHERE s.task_id = t.id AND s.agent_session != '') AS talks \
                  FROM tasks t JOIN {projects} p ON p.id = t.project_id \
-                 WHERE CASE WHEN ?1 = 0 THEN t.state NOT IN ('merged', 'discarded') ELSE t.id = ?1 END \
+                 WHERE CASE WHEN ?1 = 0 THEN t.state NOT IN ('merged', 'done', 'discarded') ELSE t.id = ?1 END \
                  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = t.id AND s.state = 'running')"),
                 params![only.unwrap_or(0)],
             )

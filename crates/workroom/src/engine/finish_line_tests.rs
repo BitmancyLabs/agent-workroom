@@ -1061,6 +1061,10 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "engine.merge(",
         "self.merge(",
         "engine.set_after_combine(",
+        // Closing a task that changed nothing (`done.rs`).
+        "nothing_to_finish(",
+        "end_unchanged(",
+        "mark_done(",
     ];
     let mut callers = BTreeSet::new();
     let mut look = vec![src.clone()];
@@ -1092,6 +1096,7 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
     ];
     callers.retain(|c| !tests.iter().any(|t| c.contains(t)));
     let want = [
+        "api/routes.rs end_unchanged(",
         "api/routes.rs engine.merge(",
         "api/routes.rs engine.set_after_combine(",
         "api/routes.rs finish_first(",
@@ -1099,7 +1104,284 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "api/routes.rs finish_out(",
         "api/routes.rs finish_run_again(",
         "api/routes.rs finish_take_back(",
+        "api/routes.rs nothing_to_finish(",
+        // Their workflow's last step, the person's request, and the coordinator's `end_task`. They close, and
+        // `closing_a_task_has_no_call_that_brings_work_in` holds that closing never brings work in.
+        "engine/actions/closing.rs mark_done(",
+        "engine/done.rs mark_done(",
+        "engine/leads.rs mark_done(",
         "engine/tasks.rs finish_or_wait(",
     ];
     assert_eq!(callers.iter().map(String::as_str).collect::<Vec<_>>(), want);
+}
+
+/// Closing a task that changed nothing is another act than finishing one: no line of it calls what brings work into the
+/// project, or has the line of finished work looked along, which would bring in the next one's.
+#[test]
+fn closing_a_task_has_no_call_that_brings_work_in() {
+    let read = |f: &str| {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/engine");
+        std::fs::read_to_string(src.join(f)).unwrap()
+    };
+    let part = |code: &str, from: &str| {
+        let at = code.find(from).unwrap_or_else(|| panic!("no {from}"));
+        let rest = &code[at..];
+        rest[..rest.find("\n    }\n").unwrap()].to_string()
+    };
+    let closing = [
+        read("done.rs"),
+        read("actions/closing.rs"),
+        part(&read("finish_line.rs"), "fn finish_closed("),
+        part(&read("leads.rs"), "fn lead_end("),
+    ]
+    .concat();
+    for call in [
+        ".merge(",
+        "worktree::merge(",
+        "keep_work(",
+        "merge_seen(",
+        "merge_repo(",
+        "went_in(",
+        "finish_or_wait(",
+        "finish_goes(",
+        "finish_walk(",
+        "finish_soon(",
+        "finish_let_go(",
+    ] {
+        let found = closing
+            .lines()
+            .find(|l| l.contains(call) && !l.trim_start().starts_with("//"));
+        assert_eq!(found, None, "closing a task calls {call}");
+    }
+}
+
+/// Of several attempts at the same work the person chooses one first: until then none is closed, as none is finished.
+#[test]
+fn an_attempt_is_not_closed_before_the_choice() {
+    let p = place("fl-close-attempt", false);
+    let t = p.task("a.txt", "one\n");
+    p.set("UPDATE tasks SET head_sha = base_sha WHERE id = ?1", t);
+    p.e.db(|c| {
+        let made = db::insert(
+            c,
+            "INSERT INTO tries (project_id, title, base_sha, created_ts) VALUES (?1, 't', '', 1)",
+            params![p.project],
+        )?;
+        db::exec(
+            c,
+            "INSERT INTO attempts (task_id, try_id, place) VALUES (?1, ?2, 1)",
+            params![t, made],
+        )
+    })
+    .unwrap();
+    let close = || p.e.end_unchanged(t, &whose_move::Driver::Person);
+    let no = close().unwrap_err();
+    assert!(
+        no.status == 409 && no.text.contains("Choose the one to keep first"),
+        "{}",
+        no.text
+    );
+    assert_eq!(p.state(t), "idle");
+    p.set(
+        "UPDATE tries SET state = 'kept', kept_task = ?1 WHERE state = 'open'",
+        t,
+    );
+    close().unwrap();
+    assert_eq!(p.state(t), "done");
+}
+
+/// A closed task is given no message any more, and what follows a turn would find it closed: neither is lost by closing.
+#[test]
+fn closing_waits_for_messages_and_for_what_follows_a_turn() {
+    in_both("fl-close-waits", |p| {
+        let t = p.task("a.txt", "one\n");
+        p.set("UPDATE tasks SET head_sha = base_sha WHERE id = ?1", t);
+        let sender = p.task("b.txt", "one\n");
+        let close = || p.e.end_unchanged(t, &whose_move::Driver::Person);
+        let row = json!({"from_task": sender, "from_turn": 0, "from_actor": "agent:x", "from_name": "X", "to_task": t,
+            "text": "Which port?", "needs_reply": 1, "reply_to": 0, "chain": 0, "hop": 0, "state": "waiting", "why": ""});
+        let (m, _) = p.e.db(|c| messages::write_message(c, &row)).unwrap();
+        for (state, word) in [
+            ("waiting", "would be lost"),
+            ("held", "let it go or drop it"),
+        ] {
+            p.set(
+                &format!("UPDATE messages SET state = '{state}' WHERE id = ?1"),
+                m,
+            );
+            let no = close().unwrap_err();
+            assert!(no.status == 409 && no.text.contains(word), "{}", no.text);
+            assert_eq!(text(&p.e.row("messages", m).unwrap(), "state"), state);
+            assert_eq!(p.state(t), "idle");
+        }
+        p.set(
+            "UPDATE messages SET state = 'delivered', delivered_turn = 1 WHERE id = ?1",
+            m,
+        );
+        // The turn has ended and the row says idle; its check or its workflow's step is still to come.
+        let follows = p.e.following(t);
+        let no = close().unwrap_err();
+        assert!(
+            no.status == 409 && no.text.contains("what follows it"),
+            "{}",
+            no.text
+        );
+        assert_eq!(p.state(t), "idle");
+        drop(follows);
+        close().unwrap();
+        assert_eq!(p.state(t), "done");
+        // Said for someone who never used git.
+        let said = p.now();
+        let note = &said[said.find("Closed: this task").unwrap()..];
+        let note = &note[..note.find("\"}").unwrap_or(note.len())];
+        assert!(
+            note.contains("own copy of the project's files is removed"),
+            "{note}"
+        );
+        for word in ["worktree", "branch", "commit", "main"] {
+            assert!(!note.contains(word), "{word}: {note}");
+        }
+    });
+}
+
+/// `end_task` is for a task the coordinator started and still drives.
+#[test]
+fn a_coordinator_closes_no_task_that_is_not_its_own_any_more() {
+    in_both("fl-lead-own", |p| {
+        let lead = p.task("a.txt", "one\n");
+        p.set(
+            &format!("UPDATE tasks SET lead_of = {} WHERE id = ?1", p.project),
+            lead,
+        );
+        p.set(
+            &format!("UPDATE projects SET lead_on = 1, lead_task = {lead} WHERE id = ?1"),
+            p.project,
+        );
+        let end = |t: i64| p.e.lead_call(lead, 0, "end_task", &json!({"task": t}));
+        let refused = |t: i64, word: &str| {
+            let no = end(t).unwrap_err();
+            assert!(no.status == 403 && no.text.contains(word), "{}", no.text);
+            assert_eq!(p.state(t), "idle");
+        };
+        // The person's own, which it never started.
+        refused(p.task("b.txt", "one\n"), "you did not start this task");
+        let its = || {
+            let t = p.task("c.txt", "one\n");
+            p.set(
+                &format!(
+                    "UPDATE tasks SET source = 'lead:{lead}', head_sha = base_sha WHERE id = ?1"
+                ),
+                t,
+            );
+            t
+        };
+        // Written to by the person, given to them, and written to by somebody's script.
+        let (taken, given, driven) = (its(), its(), its());
+        p.e.driven_by(taken, &whose_move::Driver::Person);
+        p.e.hand_over(given, &whose_move::Driver::Script, "")
+            .unwrap();
+        p.e.driven_by(driven, &whose_move::Driver::Script);
+        for t in [taken, given, driven] {
+            refused(t, "taken this task up");
+        }
+        // A message to one of its own waits: it is told what an agent can do, not what the person sees on the page.
+        let told = its();
+        let row = json!({"from_task": given, "from_turn": 0, "from_actor": "agent:x", "from_name": "X", "to_task": told,
+            "text": "Which port?", "needs_reply": 1, "reply_to": 0, "chain": 0, "hop": 0, "state": "waiting", "why": ""});
+        let (m, _) = p.e.db(|c| messages::write_message(c, &row)).unwrap();
+        for (state, word) in [
+            ("waiting", "(send_message)"),
+            ("held", "only the person can"),
+        ] {
+            p.set(
+                &format!("UPDATE messages SET state = '{state}' WHERE id = ?1"),
+                m,
+            );
+            let no = end(told).unwrap_err();
+            assert!(no.status == 409 && no.text.contains(word), "{}", no.text);
+            for page in ["Needs you", "waits for you"] {
+                assert!(!no.text.contains(page), "{page}: {}", no.text);
+            }
+            assert_eq!(p.state(told), "idle");
+        }
+        // The coordinator's own message takes it back.
+        p.e.maker_wrote(lead, taken);
+        for t in [taken, its()] {
+            end(t).unwrap();
+            assert_eq!(p.state(t), "done");
+        }
+    });
+}
+
+/// A coordinator may close a task it started that changed nothing. One that holds work it can neither close nor finish
+/// that way, whatever the task's row says of it, and nothing of any task goes into the project by it.
+#[test]
+fn a_coordinator_closes_its_unchanged_task_and_never_one_that_holds_work() {
+    in_both("fl-lead", |p| {
+        let lead = p.task("a.txt", "one\n");
+        p.set(
+            &format!("UPDATE tasks SET lead_of = {} WHERE id = ?1", p.project),
+            lead,
+        );
+        p.set(
+            &format!("UPDATE projects SET lead_on = 1, lead_task = {lead} WHERE id = ?1"),
+            p.project,
+        );
+        let its = |file: &str, text: &str| {
+            let t = p.task(file, text);
+            p.set(
+                &format!(
+                    "UPDATE tasks SET source = 'lead:{lead}', head_sha = base_sha WHERE id = ?1"
+                ),
+                t,
+            );
+            t
+        };
+        let end = |t: i64| p.e.lead_call(lead, 0, "end_task", &json!({"task": t}));
+        let before = git(&p, &["rev-parse", "main"]);
+
+        // Work in a commit, which the row does not know of; the same known to the row; a file in no commit.
+        let hidden = its("a.txt", "two\n");
+        let known = its("b.txt", "two\n");
+        let tip = worktree::head(&p.dir.join(format!("home/worktrees/t{known}"))).unwrap();
+        p.set(
+            &format!("UPDATE tasks SET head_sha = '{tip}' WHERE id = ?1"),
+            known,
+        );
+        let loose = its("c.txt", "one\n");
+        std::fs::write(
+            p.dir.join(format!("home/worktrees/t{loose}/c.txt")),
+            "two\n",
+        )
+        .unwrap();
+        for t in [hidden, known, loose] {
+            let no = end(t).unwrap_err();
+            assert_eq!(no.status, 409, "{}", no.text);
+            assert_eq!(p.state(t), "idle");
+        }
+
+        // One that waits in the line of finished work stays there, and closing another does not move it.
+        p.check(known, "running");
+        p.finish(known).unwrap();
+        assert_eq!(p.view(known)["state"], "waits");
+        let no = end(known).unwrap_err();
+        assert!(no.text.contains("take it out of the line"), "{}", no.text);
+        p.set(
+            "UPDATE checks SET state = 'passed' WHERE task_id = ?1",
+            known,
+        );
+        let unchanged = its("c.txt", "one\n");
+        // Not in the middle of a move of its workflow, when its row reads as at rest.
+        let moving = p.e.flow_claim(unchanged).ok().unwrap();
+        let no = end(unchanged).unwrap_err();
+        assert!(no.text.contains("workflow is acting on it"), "{}", no.text);
+        drop(moving);
+        end(unchanged).unwrap();
+        assert_eq!(p.state(unchanged), "done");
+        assert_eq!(p.view(known)["state"], "waits");
+        assert_eq!(git(&p, &["rev-parse", "main"]), before);
+        for t in [hidden, known, loose, unchanged] {
+            assert_eq!(p.went_in(t), 0);
+        }
+    });
 }

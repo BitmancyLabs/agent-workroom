@@ -102,7 +102,8 @@ def workflows(base, others):
 
         # A text that cannot be a workflow is refused, with what is wrong and where, and nothing is written.
         (root / "prompts").mkdir()
-        (root / "prompts" / "make.md").write_text("Make it.\n")
+        # It changes a file, so its item can leave the last step again: one that changed nothing is ended there.
+        (root / "prompts" / "make.md").write_text("Make it.\nwritenow made.txt 1\n")
         outside = base / "wf-outside.md"
         outside.write_text("not the organization's\n")
         (root / "prompts" / "link.md").symlink_to(outside)

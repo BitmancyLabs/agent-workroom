@@ -72,7 +72,7 @@ impl Engine {
                 .entry(r["goal"].as_str().unwrap_or("").to_string())
                 .or_default();
             match r["state"].as_str().unwrap_or("") {
-                "merged" => e.1 += 1,
+                "merged" | "done" => e.1 += 1,
                 "discarded" => {}
                 _ => e.0 += 1,
             }

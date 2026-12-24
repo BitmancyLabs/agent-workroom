@@ -47,6 +47,7 @@ try {
     "with whom it is for, the task it came from, why, and what happened", said.slice(0, 900));
   const count = () => b.evaluate("[document.querySelector('#needs-h-n').textContent, document.querySelector('#needs-count').textContent, document.querySelector('[data-group=notes] .need-group-n').textContent].join(' ')");
   ok((await count()) === "4 4 3", "three suggestions and the task's own reply are counted", await count());
+  ok(await b.evaluate("document.title.startsWith('(4) ')"), "and the page's title says the same number", await b.evaluate("document.title"));
   await w.shot("card.png");
   await b.click(`${c} .suggestion-approve`);
   await gone(c);

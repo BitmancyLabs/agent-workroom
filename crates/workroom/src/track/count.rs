@@ -167,7 +167,7 @@ pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
         let workflow: String = r.get(5).map_err(err)?;
         let key = (r.get(6).map_err(err)?, r.get(7).map_err(err)?);
         let outcome = match state.as_str() {
-            "merged" => Outcome::Finished,
+            "merged" | "done" => Outcome::Finished,
             "discarded" => Outcome::Dropped,
             _ => match ends.get(&key) {
                 Some(end) => *end,
