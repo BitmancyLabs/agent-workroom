@@ -100,6 +100,16 @@ fn further_folders_go_in_and_come_back_each_by_itself_with_no_fence() {
 }
 
 #[test]
+fn the_first_folder_is_held_apart_from_a_further_one_handed_in_before_it() {
+    let place = Place::new("more-first");
+    let mut session = Session::start(place.start(Backend::Bwrap)).expect("starts");
+    session
+        .hand_in_more("site", &place.host())
+        .expect("handed in");
+    assert!(refusal(session.hand_in(&place.host())).contains("inside one another"));
+}
+
+#[test]
 fn further_work_copies_are_held_as_the_work_copy_is() {
     // Each line of the script tries one thing and says what came of it.
     let tries = "

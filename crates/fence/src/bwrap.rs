@@ -1182,8 +1182,13 @@ fn check_more_work(spec: &Spec) -> Result<Option<(PathBuf, Vec<PathBuf>)>, Error
     let copies = (spec.more_work.iter())
         .map(|dir| validate_real_dir(dir, MORE_WORK))
         .collect::<Result<Vec<_>, _>>()?;
-    let Some(folder) = copies.first().and_then(|copy| copy.parent()) else {
+    let Some(first) = copies.first() else {
         return Ok(None);
+    };
+    let Some(folder) = first.parent() else {
+        return refused(
+            "a further work copy must be a folder in another one, and `/` is in none".into(),
+        );
     };
     for (at, copy) in copies.iter().enumerate() {
         if copy.parent() != Some(folder) || copies[..at].contains(copy) {
@@ -1942,6 +1947,11 @@ mod tests {
             assert!(said.contains("a folder of its own in"), "{bad}: {said}");
         }
         assert!(refusal(&|s| s.more_work.push(base.join("link"))).contains("link"));
+        let top = Spec {
+            more_work: vec!["/".into()],
+            ..fine.clone()
+        };
+        assert!(list(&top, &["/bin/true"], &fds(), &none).is_err());
         // The folder they are in is covered, so neither the work copy nor the login folder lies in it.
         for bad in ["work", "login", "work/in"] {
             let said = refusal(&|s| s.more_work = vec![base.join(bad)]);

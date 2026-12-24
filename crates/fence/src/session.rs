@@ -492,6 +492,7 @@ impl Session {
         if self.host.is_some() {
             return refused("this session's work copy has been filled already");
         }
+        self.host_of_its_own(host)?;
         let report = fill(host, &self.work, &self.list_path(), &self.limits)?;
         self.host = Some(host.to_path_buf());
         Ok(report)
@@ -508,6 +509,7 @@ impl Session {
         if self.more.contains_key(name) {
             return refused(format!("a further work copy is called {name:?} already"));
         }
+        self.host_of_its_own(host)?;
         let dir = sys::open_dir_readable(&self.dir)
             .and_then(|top| {
                 match sys::mkdir_at(&top, MORE.as_ref(), 0o700) {
@@ -523,6 +525,26 @@ impl Session {
         self.more.insert(name.to_string(), host.to_path_buf());
         self.spec.more_work.push(dir);
         Ok(report)
+    }
+
+    /// Refuse a host folder that is one handed in already, or lies in one, or holds one: the same files would come back
+    /// from two work copies, and the later would undo the earlier.
+    fn host_of_its_own(&self, host: &Path) -> Result<(), Error> {
+        let real = |path: &Path| {
+            std::fs::canonicalize(path)
+                .map_err(|e| Error::Refused(format!("the host folder {}: {e}", path.display())))
+        };
+        for other in self.host.iter().chain(self.more.values()) {
+            let (new, old) = (real(host)?, real(other)?);
+            if new.starts_with(&old) || old.starts_with(&new) {
+                return refused(format!(
+                    "{} and {} must not be inside one another: each work copy is of a folder of its own",
+                    host.display(),
+                    other.display()
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn more_list_path(&self, name: &str) -> PathBuf {

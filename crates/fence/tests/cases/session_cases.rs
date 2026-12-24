@@ -188,6 +188,24 @@ pub fn further_folders_go_in_and_come_back_each_by_itself(rig: &dyn Rig) {
         assert!(said.contains("plain name"), "{bad:?}: {said}");
     }
     assert!(refusal(session.hand_in_more("site", &host("docs"))).contains("already"));
+    // No folder comes back from two copies: not one that is in already, nor what holds one or lies in one.
+    std::fs::create_dir(host("docs").join("part")).expect("a folder");
+    std::os::unix::fs::symlink(host("docs"), host("same-docs")).expect("a link");
+    for twice in [
+        host("site"),
+        place.host(),
+        place.base.clone(),
+        host("docs/part"),
+        host("same-docs"),
+    ] {
+        let said = refusal(session.hand_in_more("again", &twice));
+        assert!(said.contains("inside one another"), "{twice:?}: {said}");
+    }
+    std::fs::remove_dir(host("docs").join("part")).expect("removed");
+    assert!(
+        !place.session().join("more/again").exists(),
+        "nothing is left of it"
+    );
     let said = session.describe().expect("describes").lines.join("\n");
     for name in ["site", "docs"] {
         let copy = session.more_copy(name).expect("its work copy");
