@@ -58,12 +58,14 @@ impl Engine {
         self.end_runs(task_id);
         let mut stopped = live.stop_asked.load(Ordering::SeqCst);
         let lingered = live.lingered.load(Ordering::SeqCst);
-        let _ = self.db(|c| {
+        let ending = format!("the end of a turn of task {task_id}");
+        self.save(&ending, |c| {
             db::exec(
                 c,
                 "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE turn_id = ?2 AND state = 'pending'",
                 params![now(), ctx.turn_id],
             )
+            .map(|_| ())
         });
         // The agent stopped on a rule's refusal and is told why in a turn of its own (`acp.rs`, `after_refusal`); any
         // other end starts the count again.
@@ -164,7 +166,13 @@ impl Engine {
         } else {
             reported.no_cost.as_str()
         };
-        let _ = self.db(|c| {
+        let metered = if never_started {
+            crate::budgets::NOT_STARTED
+        } else {
+            state
+        };
+        // In one go: from here on a person can send the next message or discard the task.
+        self.save(&ending, |c| {
             crate::budgets::turn_costs(c, ctx.turn_id, sid, cost)?;
             db::exec(
                 c,
@@ -183,17 +191,8 @@ impl Engine {
             if lost {
                 db::exec(c, "UPDATE sessions SET agent_session = '', agent_cost = '' WHERE id = ?1", params![sid])?;
             }
-            Ok(())
+            crate::budgets::meter_end(c, ctx.turn_id, metered, &reported, now())
         });
-        self.meter_finish(
-            ctx.turn_id,
-            if never_started {
-                crate::budgets::NOT_STARTED
-            } else {
-                state
-            },
-            &reported,
-        );
         if never_started {
             self.budget_give_back(task_id, ctx.turn_id, &ctx.allowed);
         }
@@ -268,19 +267,23 @@ impl Engine {
             *lock(&live.handed_from) = own.unwrap_or_default();
         }
         if !head_end.is_empty() {
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
-                    params![head_end, ctx.task_id],
-                )?;
-                // Where the turn left the branch: what the turn said at its end is about this commit.
-                db::exec(
-                    c,
-                    "UPDATE turns SET head_end = ?1 WHERE id = ?2",
-                    params![head_end, ctx.turn_id],
-                )
-            });
+            self.save(
+                &format!("where turn {} left the branch", ctx.turn_id),
+                |c| {
+                    db::exec(
+                        c,
+                        "UPDATE tasks SET head_sha = ?1 WHERE id = ?2",
+                        params![head_end, ctx.task_id],
+                    )?;
+                    // Where the turn left the branch: what the turn said at its end is about this commit.
+                    db::exec(
+                        c,
+                        "UPDATE turns SET head_end = ?1 WHERE id = ?2",
+                        params![head_end, ctx.turn_id],
+                    )
+                    .map(|_| ())
+                },
+            );
         }
         head_end
     }
@@ -351,7 +354,7 @@ impl Engine {
             self.stays_finished(ctx);
             return TurnAfter::Done;
         }
-        self.set_task(task_id, TaskState::Idle, &clip_ends(&outcome, 300));
+        self.set_task_for_sure(task_id, TaskState::Idle, &clip_ends(&outcome, 300));
         TurnAfter::Done
     }
 
@@ -371,18 +374,25 @@ impl Engine {
                 };
             }
             self.emit(task_id, sid, "note", json!({"text": said, "error": true}));
-            self.set_task(task_id, TaskState::Idle, &clip_ends(&said, 300));
+            self.set_task_for_sure(task_id, TaskState::Idle, &clip_ends(&said, 300));
             return TurnAfter::WaitsForReset;
         }
         // Started again once already, and cut again: a failed turn, which the person goes on from.
         self.emit(task_id, sid, "note", json!({"text": said, "error": true}));
-        self.set_task(task_id, TaskState::Idle, &clip_ends(&said, 300));
+        self.set_task_for_sure(task_id, TaskState::Idle, &clip_ends(&said, 300));
         TurnAfter::Done
     }
 
     /// A finished task whose turn changed nothing goes back to finished.
     fn stays_finished(&self, ctx: &TurnCtx) {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
+        // A message sent since this turn was saved has reopened it, and its turn uses the sandbox and the copy.
+        if self
+            .db(|c| super::super::as_its_turn_left_it(c, task_id))
+            .is_ok_and(|left| !left)
+        {
+            return;
+        }
         self.emit(
             task_id,
             sid,
@@ -398,9 +408,10 @@ impl Engine {
                 json!({"text": format!("It stays in its step: {}", e.text), "error": true}),
             );
         }
-        self.set_task(task_id, TaskState::Merged, "merged");
-        self.drop_live(sid, true);
-        self.drop_task_copies(task_id);
+        if self.set_task_for_sure(task_id, TaskState::Merged, "merged") {
+            self.drop_live(sid, true);
+            self.drop_task_copies(task_id);
+        }
     }
 
     /// Whether a task that was merged and reopened holds nothing beyond what was merged: no commit since it started again

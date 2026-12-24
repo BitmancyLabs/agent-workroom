@@ -9,13 +9,14 @@
 //! appended to the record. Nothing here reviews a change: a second agent that reads one is a step of a workflow the
 //! person wrote (`actions/`).
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -159,6 +160,7 @@ mod rooms;
 mod runs_as;
 mod said;
 mod same_files;
+mod saved;
 mod scratch;
 mod server_off;
 mod services;
@@ -404,6 +406,13 @@ pub fn named_in_body(r: Refusal) -> Refusal {
         404 => Refusal { status: 400, ..r },
         _ => r,
     }
+}
+
+/// Whether a task whose turn has ended is still as that turn left it: working, with no other turn of it running.
+fn as_its_turn_left_it(c: &Connection, task_id: i64) -> Result<bool, String> {
+    let sql = "SELECT 1 AS n FROM tasks t WHERE t.id = ?1 AND t.state = 'working' AND NOT EXISTS \
+         (SELECT 1 FROM turns u JOIN sessions s ON s.id = u.session_id WHERE s.task_id = t.id AND u.state = 'running')";
+    Ok(db::one(c, sql, params![task_id])?.is_some())
 }
 
 /// A task's state and note, written: the step a task on the built-in workflow is in follows its state.
@@ -1098,6 +1107,8 @@ pub struct Engine {
     clock_seen: health::ClockSeen,
     /// Which of the parts that are held for a moment only could not be had at the last looks of the thread that watches them (`health.rs`).
     held_seen: health::HeldSeen,
+    /// What happened and could not be saved yet (`saved.rs`).
+    unsaved: saved::Unsaved,
     /// When this engine started.
     started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
@@ -1270,7 +1281,36 @@ impl Engine {
     }
 
     fn set_task(&self, task_id: i64, state: TaskState, note: &str) {
-        let _ = self.db(|c| task_state(c, task_id, state, note));
+        if let Err(e) = self.db(|c| task_state(c, task_id, state, note)) {
+            eprintln!(
+                "workroom: that task {task_id} is {} now could not be saved: {}",
+                state.as_str(),
+                e.text
+            );
+        }
+        self.task_is(task_id, state, note);
+    }
+
+    /// The same where a turn has ended: tried again until it is saved (`saved.rs`). What a person did meanwhile
+    /// stands: one that was discarded since the turn itself was saved, or whose next turn began, is not what it left.
+    /// Gives whether the task is what the turn left: what else is only right then must not be done otherwise.
+    fn set_task_for_sure(&self, task_id: i64, state: TaskState, note: &str) -> bool {
+        let set = Cell::new(true);
+        self.save(&format!("the end of a turn of task {task_id}"), |c| {
+            if !as_its_turn_left_it(c, task_id)? {
+                set.set(false);
+                return Ok(());
+            }
+            task_state(c, task_id, state, note)
+        });
+        if set.get() {
+            self.task_is(task_id, state, note);
+        }
+        set.get()
+    }
+
+    /// Say that a task's state is another one now, to the open pages and to who waits for it.
+    fn task_is(&self, task_id: i64, state: TaskState, note: &str) {
         self.emit(
             task_id,
             0,
@@ -1301,7 +1341,11 @@ impl Engine {
                     params![ts, task_id, session_id, kind, text],
                 )
             })
-            .unwrap_or(0);
+            .unwrap_or_else(|e| {
+                let what = format!("a line of the conversation of task {task_id}");
+                self.unsaved.lost(&what, &e.text);
+                0
+            });
         let line = json!({"id": id, "ts": ts, "task_id": task_id, "session_id": session_id, "kind": kind, "data": data})
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.

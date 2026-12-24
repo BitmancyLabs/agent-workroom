@@ -255,8 +255,14 @@ impl Engine {
     }
 
     /// A turn that cannot go on for a reason of Workroom's own: its program is ended and the session is left in a
-    /// state the person can go on from.
-    pub(super) fn abandon_turn(&self, live: &Arc<Live>, ctx: &TurnCtx, why: &str) {
+    /// state the person can go on from. Its end is tried until it is saved, or once where somebody waits (`waited_for`).
+    pub(super) fn abandon_turn(
+        &self,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        why: &str,
+        waited_for: bool,
+    ) {
         self.take_sign_in_out(live, ctx);
         if let Some(h) = lock(&live.turn).take() {
             live.end_program(&h.child);
@@ -265,7 +271,7 @@ impl Engine {
             }
         }
         lock(&live.fence).stop();
-        let _ = self.db(|c| {
+        let end = |c: &Connection| {
             db::exec(
                 c,
                 "UPDATE turns SET state = 'failed', outcome = ?1, ended_ts = ?2 WHERE id = ?3 AND state = 'running'",
@@ -280,15 +286,19 @@ impl Engine {
                 c,
                 "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE turn_id = ?2 AND state = 'pending'",
                 params![now(), ctx.turn_id],
-            )
-        });
+            )?;
+            // What was counted while it ran stands.
+            crate::budgets::meter_cut_in(c, ctx.turn_id, "failed", now())
+        };
+        let what = format!("the end of a turn of task {}", ctx.task_id);
+        if waited_for {
+            self.save_once(&what, end);
+        } else {
+            self.save(&what, end);
+        }
         self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn failed: {why}. The agent's processes were ended; send a follow-up to go on."), "error": true}));
-        // What was counted while it ran stands.
         let reported = self
-            .db(|c| {
-                crate::budgets::meter_cut(c, ctx.turn_id, "failed", now())?;
-                crate::budgets::meter_of(c, ctx.turn_id)
-            })
+            .db(|c| crate::budgets::meter_of(c, ctx.turn_id))
             .unwrap_or_default();
         self.note(
             ctx.task_id,
@@ -297,7 +307,11 @@ impl Engine {
             json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "state": "failed", "outcome": why,
                 "usage": reported.json()}),
         );
-        self.set_task(ctx.task_id, TaskState::Idle, why);
+        if waited_for {
+            self.set_task(ctx.task_id, TaskState::Idle, why);
+        } else {
+            self.set_task_for_sure(ctx.task_id, TaskState::Idle, why);
+        }
         // What waited for this turn to end (`children_done`, which does not run over a turn) looks again: no turn's end
         // (`flow_turn_end`) will.
         self.children_soon(ctx.task_id);

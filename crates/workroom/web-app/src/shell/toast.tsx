@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CircleAlert, CircleCheck } from "lucide-react";
+import { CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
 import { useRoute } from "../lib/route";
 import { putAway, shown, useShown, whereOf, type Shown } from "../lib/toast";
 import { toastPlaced } from "./viewport";
 
 // The strip at the bottom of the window (#toast, a row of the frame) that shows what the program says back
 // (lib/toast.ts, which says what a note is about and when it no longer is), and pushes the page up instead of covering
-// it. A note goes after 4 seconds, a refusal or an error, which says what to do next, after 15; either waits while the
-// pointer or focus is on it. The strip drawn again does not bring back a note put away, and each note slides in once.
+// it. A note goes after 4 seconds (one that says that an action is still not answered, with the answer), a refusal or
+// an error, which says what to do next, after 15; either waits while the pointer or focus is on it. The strip drawn again does not bring back a note put away, and each note slides in once.
 // An action ({ label, run }) adds one button, such as Open, Undo or Try again. Each one slides in (unless motion is
 // reduced) and is read out by a screen reader: a note politely, a refusal at once.
 
@@ -61,7 +61,7 @@ export function Toast({ el }: { el: HTMLElement }) {
     return () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerleave", off); el.removeEventListener("focusin", focusOn); el.removeEventListener("focusout", focusOff); };
   }, [el]);
   useEffect(() => {
-    if (!t || t.gone || held) return;
+    if (!t || t.gone || t.stays || held) return;
     const timer = setTimeout(() => putAway(el), t.bad ? BAD_MS : NOTE_MS);
     return () => clearTimeout(timer);
   }, [el, t, held]);
@@ -84,7 +84,7 @@ export function Toast({ el }: { el: HTMLElement }) {
     return () => { node.remove(); };
   }, []);
   if (!t) return said ? createPortal(<Say t={null} />, said) : null;
-  const Ico = t.bad ? CircleAlert : CircleCheck;
+  const Ico = t.bad ? CircleAlert : t.stays ? LoaderCircle : CircleCheck;
   return (
     <>
       <Ico className="t-ico" aria-hidden="true" />

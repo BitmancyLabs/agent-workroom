@@ -12,7 +12,7 @@ import { getRoute } from "./route";
 // note does, and also as soon as what it reports is over (`settle`).
 type ToastAction = { label: string; run: () => void } | null;
 // `where`: the view it was said in, which it is about (`carry` makes it the next one, as the route names it).
-export type Shown = { n: number; text: string; bad: boolean; action: ToastAction; at: number; progress: boolean; gone: boolean; where: string };
+export type Shown = { n: number; text: string; bad: boolean; action: ToastAction; at: number; progress: boolean; stays: boolean; gone: boolean; where: string };
 export let shown: Shown | null = null;
 let n = 0;
 const fns = new Set<() => void>();
@@ -25,11 +25,11 @@ export const whereNow = () => whereOf(getRoute());
 export function toast(text: string, bad = false, action: ToastAction = null, from?: string): number {
   const where = whereNow();
   if (!bad && from !== undefined && from !== where) return ++n;
-  return say({ n: ++n, text, bad, action, at: Date.now(), progress: false, gone: false, where });
+  return say({ n: ++n, text, bad, action, at: Date.now(), progress: false, stays: false, gone: false, where });
 }
-/** Show a progress note: what is under way. Its number is what `settle` takes. */
-export function progress(text: string): number {
-  return say({ n: ++n, text, bad: false, action: null, at: Date.now(), progress: true, gone: false, where: whereNow() });
+/** Show a progress note: what is under way. Its number is what `settle` takes. One that `stays` is there until then. */
+export function progress(text: string, stays = false): number {
+  return say({ n: ++n, text, bad: false, action: null, at: Date.now(), progress: true, stays, gone: false, where: whereNow() });
 }
 /** The note shown now is about the view the page goes to next, `to` (as the address names it), by the action that said
  *  it (Discard, then the Overview): it stays there. Called just before that action moves the page. */

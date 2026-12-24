@@ -13,7 +13,8 @@
 //! Each check is quick and changes nothing: the database answers a question, the record checks out (the same check as
 //! the page's, which goes on from the last one), the data folder has room to write, the thread that looks at the
 //! clock (schedules, usage-limit resets, the daily look at merged work) has looked lately, no part of the engine that
-//! new work needs has been stuck for a minute (`work:starting`: a hang the pages do not show), and "Before you start" is
+//! new work needs has been stuck for a minute (`work:starting`: a hang the pages do not show), what happened is saved
+//! (`work:saved`, `saved.rs`), and "Before you start" is
 //! accepted (no agent starts until it is), a backup was made in the last two days (`backup.rs`), and how many tasks'
 //! work the last stop cut is still being brought back (`recover.rs`; it holds up nothing else). It says nothing of the agents' sign-ins: the Agents page asks the programs.
 
@@ -298,6 +299,8 @@ impl Engine {
     pub fn health(&self) -> Value {
         let now = now();
         let started = self.started_ts;
+        // Held for all that is read of the record here, so that a step on its way into it is waited for once.
+        let _record = ledger::record::read_lock(&crate::paths::record_file(&self.home));
         let mut checks = serde_json::Map::new();
         let mut add = |c: Check, value: Value, unit: &str| {
             checks.insert(c.name.into(), entry(&c, value, unit, now));
@@ -317,7 +320,7 @@ impl Engine {
         const DB: &str = "database:responsive";
         match db {
             Ok(_) => add(
-                check(DB, Status::Pass, "the database answers", vec![]),
+                check(DB, Status::Pass, "the database can be read", vec![]),
                 json!(true),
                 "",
             ),
@@ -385,6 +388,9 @@ impl Engine {
 
         let (starting, held) = self.held_seen.check(now);
         add(starting, json!(held), "s");
+
+        let (saved, unsaved) = self.unsaved.check(now);
+        add(saved, json!(unsaved), "steps");
 
         let left = self.bringing_back_count();
         let words = match left {

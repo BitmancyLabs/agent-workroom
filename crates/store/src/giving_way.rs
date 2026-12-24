@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, InterruptHandle};
 
-/// How long a connection waits for a busy database before it gives up.
-pub const WAIT: Duration = Duration::from_secs(5);
+/// How long a connection waits for a busy database before it gives up. A write holds the database until the disk has it:
+/// where something else had just filled the disk's queue with gigabytes, that took up to ten seconds, and several such
+/// writes one after the other longer. Waiting is better then than refusing what a person asked for.
+pub const WAIT: Duration = Duration::from_secs(30);
 /// How long a write waits before it asks long work to stop.
 const PATIENCE: Duration = Duration::from_millis(50);
 
