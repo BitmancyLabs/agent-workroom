@@ -744,9 +744,9 @@ that takes too long is ended with all it started, so it never keeps Workroom fro
 
 NOT TO BE CHOSEN YET: the settings are refused until every part is there, and only a debug build's test hook turns it on.
 
-`settings/sandbox_off.rs` gives the one answer to how something runs, from this computer's switch (`sandbox.off`), the
-project's choice (`agent.sandbox`) and the strictest organization of the whole computer. The engine asks it before each
-turn (`engine/no_sandbox.rs`), and a clock asks it again for each turn that runs so and ends one that may no longer. A
+`settings/sandbox_off.rs` gives the one answer to how something runs, from this computer's switch, the project's
+choice and the strictest organization of the whole computer. The engine asks it before each turn
+(`engine/no_sandbox.rs`), and a clock asks it again for each turn that runs so and ends one that may no longer. A
 sandbox that cannot be made still refuses the start: it is never a reason to do without.
 
 - **What reverses an earlier rule.** `fence::none` used to want a written allowance with a date, at most 30 days ahead.
