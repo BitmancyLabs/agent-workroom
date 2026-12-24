@@ -51,6 +51,7 @@ use crate::workflows::{
 };
 
 mod agents;
+mod beside;
 mod blocked;
 mod children;
 mod command;
@@ -168,6 +169,8 @@ pub(super) struct Chain {
     command: Option<String>,
     /// `command` is what the project's check said: `show: [check]` does not tell it a second time.
     told_check: bool,
+    /// What the turn that ended kept of the project's check beside it (`beside.rs`); null for one with none.
+    beside: Value,
     /// The next move is no try of the step it leads to: the project's check could not run, which is not the work's doing.
     no_try: bool,
     /// The next move goes into a full step all the same (`room.rs`).
@@ -188,6 +191,7 @@ impl Chain {
             capped: None,
             command: None,
             told_check: false,
+            beside: Value::Null,
             no_try: false,
             over: false,
         }
@@ -502,7 +506,7 @@ impl Engine {
         let step_id = at.step_id().to_string();
         let allowed = at.step["ask_again"].as_i64().unwrap_or(DEFAULT_ASK_AGAIN);
         let times = Self::asked_again(&task, &step_id);
-        let words = words_of(&at.step);
+        let words = beside::agents_words(&at.step);
         if times >= allowed || words.is_empty() {
             return AskedAgain::Before(times);
         }
@@ -520,7 +524,7 @@ impl Engine {
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("");
             f["why"] = json!("");
-            f["running"] = json!({"action": "start_agent", "step": step_id, "since": now(), "head": head, "asks_again": true});
+            f["running"] = json!({"action": "start_agent", "step": step_id, "since": now(), "head": head, "asks_again": true, "beside": chain.beside});
             f["asked_again"] = json!({"step": step_id, "visit": visit, "times": times + 1, "turn": 0});
         });
         match self.begin_turn_with(sid, &told, &at.actor, composer::Extra::default()) {
@@ -1173,6 +1177,11 @@ impl Engine {
                     Some(r) => r,
                 };
                 let led = reported.and_then(|r| {
+                    if let Some(why) =
+                        beside::not_the_agents(&at.step, &r.word).filter(|_| r.from == "message")
+                    {
+                        return Err(why);
+                    }
                     follow(&at.step, &r.word)
                         .map(|to| (to, r.clone()))
                         .map_err(|why| match r.from {
@@ -1183,6 +1192,10 @@ impl Engine {
                         })
                 });
                 match led {
+                    Ok((_, r)) if r.from == "message" && beside::has_check(&at.step) => {
+                        self.beside_waits(at, chain, &r.word, about.as_deref());
+                        Did::Rest
+                    }
                     Ok((to, r)) => {
                         self.flow_log(
                             at,

@@ -2,14 +2,14 @@
 // does to the file's text is in workflowEdits.ts, under the same name; workflowText.ts puts the two side by side.
 
 export type Step = {
-  id: string; name: string; about?: string; category: string; next_move?: string; agent?: string; prompt?: string; access?: string; show?: string[]; independent_of?: string[];
+  id: string; name: string; about?: string; category: string; next_move?: string; agent?: string; prompt?: string; access?: string; show?: string[]; beside?: string[]; independent_of?: string[];
   max_visits?: number; on_cap?: string; stall_after?: string; on_stall?: string; max_items?: number; manual?: boolean; on?: Record<string, unknown[]>; outcomes?: Record<string, string>;
 };
 export type Model = { name: string; about: string; start: string; stop_new_when_waiting?: number; steps: Step[] };
 
 export type Op =
   | { op: "top"; key: "name" | "about" | "start" | "id" | "stop_new_when_waiting"; value: string | number }
-  | { op: "key"; step: string; key: string; value: string | number | boolean | undefined }
+  | { op: "key"; step: string; key: string; value: string | number | boolean | string[] | undefined }
   | { op: "add"; step: string; name: string; category: string }
   | { op: "remove"; step: string }
   | { op: "outcome"; step: string; word: string; to: string }

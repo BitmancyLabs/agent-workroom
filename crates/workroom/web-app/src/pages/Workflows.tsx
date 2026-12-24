@@ -490,9 +490,11 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   // An agent or a prompt given to a step that has no actions yet: the agent starts when an item comes in and its
   // outcome is followed, which is what a box with an agent and arrows out of it is drawn to do. The switches in the
   // panel show it, and turn either off.
-  const keyed = (s: Step, k: string, val: string | number | boolean | undefined) => {
+  const keyed = (s: Step, k: string, val: string | number | boolean | string[] | undefined) => {
     const set: Op = { op: "key", step: s.id, key: k, value: val };
     const first = (k === "agent" || k === "prompt") && !!val && !Object.keys(s.on ?? {}).length;
+    // Only a step that reads has the check beside its agent.
+    if (k === "access" && val !== "read" && s.beside) { change([set, { op: "key", step: s.id, key: "beside", value: undefined }]); return; }
     change(first ? [set, { op: "action", step: s.id, ...STARTS, on: true }, { op: "action", step: s.id, ...FOLLOWS, on: true }] : set);
   };
 
@@ -508,7 +510,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       problems={problems.filter((p) => p.step === step.id)}
       warnings={runsCheck(step) ? warnings.filter((p) => p.step === step.id) : []}
       onName={(n) => n && named(step, n)}
-      onKey={(k, val) => keyed(step, k, val as string | number | boolean | undefined)}
+      onKey={(k, val) => keyed(step, k, val as string | number | boolean | string[] | undefined)}
       onAction={(a, on) => change({ op: "action", step: step.id, ...a, on })}
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
