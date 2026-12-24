@@ -7,6 +7,7 @@
 //!   llama.cpp's `GET /props`, or the size vLLM and SGLang give in their list of models. [`props_lately`] asks it only
 //!   when it was not asked lately, and [`known_props`] never asks: the answer is kept once, here ([`KNOWN`]), for
 //!   everything that reads it.
+//! - [`thinking`]: which levels of thinking its model takes, kept beside that answer.
 //! - [`find`]: which model servers run on this machine, with what each says of its models, for the form that adds an
 //!   account. [`try_it`]: one short question with one tool in it, for the same form.
 //! - [`key_usage`]: an account with a provider's key is not asked, and says why.
@@ -31,7 +32,11 @@ use super::*;
 use crate::keys;
 
 mod find;
+mod thinking;
 mod try_it;
+
+use thinking::Thought;
+pub(in crate::engine) use thinking::{thinking_lately, Thinks};
 
 /// How long a model server is given to answer.
 const SERVER_TIME: Duration = Duration::from_secs(3);
@@ -410,7 +415,7 @@ pub(super) fn server_answers(server: &ModelServer, asker: Asker) -> Value {
             }
             match said {
                 Some(said) => {
-                    keep_newer(server, asked_itself, Some(Arc::new(said)));
+                    keep_newer(server, asked_itself, Ok(said));
                 }
                 None => nothing_said(),
             }
@@ -432,24 +437,44 @@ fn is_llama(answer: &[u8]) -> bool {
 
 /// What a plain-HTTP model server of the person's own with no key says of the model it serves: what llama.cpp's server
 /// answers to `GET /props` ([`props_until`]), or, where a server has no such page or says nothing there, the size its
-/// list of models gives ([`listed_size`]). None: not known (it says neither, a key account, HTTPS, no answer, not JSON).
-pub(super) fn server_props(server: &ModelServer) -> Option<Value> {
+/// list of models gives ([`listed_size`]). [`Nothing`]: not known (it says neither, a key account, HTTPS, no answer, not JSON).
+fn server_props(server: &ModelServer) -> Result<Value, Nothing> {
     let until = Instant::now() + SERVER_TIME;
-    let password = Password::kept(server).ok()?;
+    let password = Password::kept(server).map_err(|_| Nothing::Now)?;
     let password = password.as_ref();
-    let (_, props) = props_until(server, password, until)?;
-    if props.as_ref().is_some_and(tells) {
-        return props;
+    let (status, props) = props_until(server, password, until).ok_or(Nothing::Now)?;
+    if let Some(props) = props.as_ref().filter(|props| tells(props)) {
+        return Ok(props.clone());
     }
+    // The size in the list, or that a list there gives none; None when no list was to be had.
     let listed = || {
         let conn = connect(server, password, until).ok()?;
         let ask = |s| s == 200;
-        let (status, answer) =
-            get_on(conn, password, &server.place(), "/v1/models", until, ask).ok()?;
-        let list = (status == 200).then(|| json_in(&answer)).flatten()?;
-        listed_size(&list, &server.model)
+        match get_on(conn, password, &server.place(), "/v1/models", until, ask).ok()? {
+            (200, answer) => Some(listed_size(&json_in(&answer)?, &server.model)),
+            (404, _) => Some(None),
+            _ => None,
+        }
     };
-    listed().or(props)
+    let listed = listed();
+    let why = match (status, &listed) {
+        (404, Some(_)) => Nothing::Other,
+        (404, None) => Nothing::NoProps,
+        _ => Nothing::Now,
+    };
+    listed.flatten().or(props).ok_or(why)
+}
+
+/// Why a server says nothing of the model it serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Nothing {
+    /// Not now: it is slow, off or still loading, or a router that has unloaded the model (a 400, at once). None of
+    /// that says that it serves another one.
+    Now,
+    /// It has no `/props`, and its list of models gave no answer.
+    NoProps,
+    /// It has no `/props`, and no list that gives this model's size: another program is there, or another model.
+    Other,
 }
 
 /// The size a server's `GET /v1/models` gives for this model, as vLLM and SGLang do: `max_model_len`, the most tokens
@@ -504,11 +529,21 @@ const KEPT: Duration = Duration::from_secs(600);
 /// model, is asked again soon.
 const NO_ANSWER_KEPT: Duration = Duration::from_secs(60);
 
-/// When a server was asked, and what it said.
-type Asked = (Instant, Option<Arc<Value>>);
+/// What is kept of a server.
+struct Kept {
+    /// When it was asked.
+    at: Instant,
+    /// What it said of itself.
+    said: Option<Arc<Value>>,
+    /// How much its model thinks, and when that was asked ([`thinking`]): only where somebody needed to know.
+    thinks: Option<Thought>,
+    /// What was last found of that, with what the server said of itself then: it counts on while the server is only slow
+    /// ([`thinking::same_model`]).
+    found: Option<(Arc<Value>, Thinks)>,
+}
 
 /// What each server answered to [`server_props`], by [`kept_as`].
-static KNOWN: Mutex<BTreeMap<String, Asked>> = Mutex::new(BTreeMap::new());
+static KNOWN: Mutex<BTreeMap<String, Kept>> = Mutex::new(BTreeMap::new());
 
 /// One name for a server and the model asked of it: two accounts with the same one share the server.
 pub(in crate::engine) fn server_key(server: &ModelServer) -> String {
@@ -527,9 +562,9 @@ fn kept_as(server: &ModelServer) -> String {
 
 /// Whether what a server said still counts. An answer is kept whole: one that says any of what Workroom reads is as
 /// good as it gets for [`KEPT`], since a server that leaves a part out leaves it out the next minute too.
-fn fresh((at, said): &Asked) -> bool {
-    let tells = said.as_deref().is_some_and(tells);
-    at.elapsed() < if tells { KEPT } else { NO_ANSWER_KEPT }
+fn fresh(kept: &Kept) -> bool {
+    let tells = kept.said.as_deref().is_some_and(tells);
+    kept.at.elapsed() < if tells { KEPT } else { NO_ANSWER_KEPT }
 }
 
 /// Whether an answer says any of what Workroom reads.
@@ -541,8 +576,8 @@ fn tells(said: &Value) -> bool {
 fn kept(server: &ModelServer) -> Option<Option<Arc<Value>>> {
     lock(&KNOWN)
         .get(&kept_as(server))
-        .filter(|asked| fresh(asked))
-        .map(|(_, said)| said.clone())
+        .filter(|kept| fresh(kept))
+        .map(|kept| kept.said.clone())
 }
 
 /// What the server last said of itself, when it was asked lately; nothing is asked.
@@ -557,22 +592,38 @@ pub(in crate::engine) fn props_lately(server: &ModelServer) -> Option<Arc<Value>
         return said;
     }
     let asked = Instant::now();
-    keep_newer(server, asked, server_props(server).map(Arc::new))
+    keep_newer(server, asked, server_props(server))
 }
 
 /// Keep what a server said when it was asked at `asked`, unless the answer to a later question is there already: two
-/// can be under way at once, and the slower one is not the newer one. Gives the one that counts now.
+/// can be under way at once, and the slower one is not the newer one. Gives the one that counts now. What was found of its
+/// thinking stays beside it when it says the same of itself, or nothing that tells of another model ([`Nothing`]).
 fn keep_newer(
     server: &ModelServer,
     asked: Instant,
-    said: Option<Arc<Value>>,
+    said: Result<Value, Nothing>,
 ) -> Option<Arc<Value>> {
     let mut known = lock(&KNOWN);
     let key = kept_as(server);
-    if let Some((_, newer)) = known.get(&key).filter(|(at, _)| *at > asked) {
-        return newer.clone();
+    if let Some(newer) = known.get(&key).filter(|kept| kept.at > asked) {
+        return newer.said.clone();
     }
-    known.insert(key, (asked, said.clone()));
+    let found = known.remove(&key).and_then(|kept| kept.found);
+    let found = found.filter(|(of, _)| match &said {
+        Ok(said) => thinking::same_model(of, said),
+        Err(Nothing::Now) => true,
+        // What was found by its list of models may still hold: such a server never had the page.
+        Err(Nothing::NoProps) => of.get(MAX_MODEL_LEN).is_some(),
+        Err(Nothing::Other) => false,
+    });
+    let said = said.ok().map(Arc::new);
+    let kept = Kept {
+        at: asked,
+        said: said.clone(),
+        thinks: None,
+        found,
+    };
+    known.insert(key, kept);
     said
 }
 
@@ -581,7 +632,7 @@ fn keep_newer(
 fn drop_kept(server: &ModelServer, asked: Instant) {
     let mut known = lock(&KNOWN);
     let key = kept_as(server);
-    if known.get(&key).is_some_and(|(at, _)| *at <= asked) {
+    if known.get(&key).is_some_and(|kept| kept.at <= asked) {
         known.remove(&key);
     }
 }
@@ -605,10 +656,13 @@ fn forget(server: &ModelServer) {
 /// Put an answer in the kept ones, as if the server had given it `ago`.
 #[cfg(test)]
 pub(in crate::engine) fn said_before(server: &ModelServer, ago: Duration, said: Option<Value>) {
-    lock(&KNOWN).insert(
-        server_key(server),
-        (Instant::now() - ago, said.map(Arc::new)),
-    );
+    let kept = Kept {
+        at: Instant::now() - ago,
+        said: said.map(Arc::new),
+        thinks: None,
+        found: None,
+    };
+    lock(&KNOWN).insert(server_key(server), kept);
 }
 
 /// Can the account's model read pictures, from what its server's `GET /props` said? llama.cpp says
@@ -772,7 +826,7 @@ pub(super) mod tests {
             std::thread::sleep(Duration::from_secs(1));
         });
         let server = ModelServer::parse(&format!("http://127.0.0.1:{port}"), "m").unwrap();
-        assert_eq!(server_props(&server), Some(json!({"n": 0})));
+        assert_eq!(server_props(&server), Ok(json!({"n": 0})));
     }
 
     #[test]
@@ -985,7 +1039,7 @@ pub(super) mod tests {
         let (mut conn, _) = far.accept().unwrap();
         let _ = conn.read(&mut [0u8; 1024]);
         let newer = json!({"total_slots": 4});
-        keep_newer(&server, Instant::now(), Some(Arc::new(newer.clone())));
+        keep_newer(&server, Instant::now(), Ok(newer.clone()));
         drop(conn);
         assert_eq!(slow.join().unwrap().as_deref(), Some(&newer));
         assert_eq!(known_props(&server).as_deref(), Some(&newer));
@@ -1121,7 +1175,7 @@ pub(super) mod tests {
     /// other answer, or none, says nothing.
     #[test]
     fn a_model_server_says_whether_its_model_reads_pictures() {
-        let server_vision = |server: &ModelServer| vision_of(&server_props(server)?);
+        let server_vision = |server: &ModelServer| vision_of(&server_props(server).ok()?);
         let props = |vision: &str| -> &'static str {
             let body = format!(
                 "{{\"model_alias\":\"m\",\"modalities\":{{\"vision\":{vision},\"audio\":false}}}}"
@@ -1289,7 +1343,7 @@ pub(super) mod tests {
             (&json!("wanted"), &json!(false)),
             "{v}"
         );
-        assert_eq!(server_props(&server), None);
+        assert_eq!(server_props(&server), Err(Nothing::Now));
         // One that names it and has none: the server is not asked.
         let ours = wants_password(&server, &home, "ours");
         let v = server_answers(&ours);
@@ -1314,7 +1368,7 @@ pub(super) mod tests {
             "{v}"
         );
         assert!(!v.to_string().contains(WORD), "{v}");
-        assert!(server_props(&ours).is_some());
+        assert!(server_props(&ours).is_ok());
         // What it said to one with the password is not what one without it hears, though both share the server.
         assert_eq!(server_key(&ours), server_key(&server));
         assert!(known_props(&ours).is_some() && known_props(&server).is_none());

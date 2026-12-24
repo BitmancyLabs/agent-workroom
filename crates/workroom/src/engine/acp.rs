@@ -738,7 +738,7 @@ impl Engine {
                 end.acp.session = ctx.resume.clone();
                 end.acp.preamble.clear();
                 self.work_note_again(ctx, end);
-                self.acp_offered(ctx, &v["result"], end);
+                self.acp_offered(live, ctx, &v["result"], end);
                 self.acp_open(live, ctx, end);
             }
             Some(NEW) => {
@@ -763,7 +763,7 @@ impl Engine {
                     )
                 });
                 end.acp.session = id;
-                self.acp_offered(ctx, &v["result"], end);
+                self.acp_offered(live, ctx, &v["result"], end);
                 self.acp_open(live, ctx, end);
             }
             Some(PROMPT) => {
@@ -914,7 +914,7 @@ impl Engine {
                         "The agent did not take the task's choice ({method} {params}): {}. It goes on with its own.",
                         clip(&said(e), 300))}));
                 } else if v["result"]["configOptions"].is_array() {
-                    let offer = offers::acp_offer(&v["result"]);
+                    let offer = Self::acp_offer_of(live, &v["result"]);
                     Self::acp_model(end, &offer["model_now"]);
                     self.refresh_offer(task_id, &offer);
                     self.report(task_id, offer);
@@ -929,9 +929,28 @@ impl Engine {
         }
     }
 
+    /// What the agent's program says it offers, with Pi's thinking levels as its model server takes them
+    /// (`pi_thinking.rs`).
+    fn acp_offer_of(live: &Live, said: &Value) -> Value {
+        let mut offer = offers::acp_offer(said);
+        if let Some(thinks) = lock(&live.pi_thinks).as_ref() {
+            thinks.pin(&mut offer);
+        }
+        offer
+    }
+
     /// What the agent offers, as its conversation opened: kept for the menus, and compared with the task's choices.
-    fn acp_offered(&self, ctx: &TurnCtx, result: &Value, end: &mut TurnEnd) {
+    fn acp_offered(&self, live: &Live, ctx: &TurnCtx, result: &Value, end: &mut TurnEnd) {
         let offer = offers::acp_offer(result);
+        // The level is looked for in what the program itself says: one that does nothing is not offered to the person,
+        // but may be what the turn needs.
+        let (effort, left_out) = match lock(&live.pi_thinks).as_ref() {
+            Some(thinks) => (thinks.level(&offer).to_string(), thinks.left_out(&offer)),
+            None => (ctx.effort.clone(), None),
+        };
+        if let Some(text) = left_out {
+            self.emit(ctx.task_id, ctx.sid, "note", json!({"text": text}));
+        }
         let model = if offer["models"].is_array() {
             ctx.model.as_str()
         } else {
@@ -959,8 +978,9 @@ impl Engine {
         }
         Self::acp_model(end, &offer["model_now"]);
         end.acp.mode_start = offer["mode_now"].as_str().map(str::to_string);
-        end.acp.choices = offers::acp_choices(&offer, &ctx.model, &ctx.effort, &ctx.mode);
+        end.acp.choices = offers::acp_choices(&offer, &ctx.model, &effort, &ctx.mode);
         end.acp.sent_choices = 0;
+        let offer = Self::acp_offer_of(live, result);
         self.refresh_offer(ctx.task_id, &offer);
         self.report(ctx.task_id, offer);
     }
@@ -1259,6 +1279,9 @@ impl Engine {
                 self.refresh_offer(task_id, &said);
                 self.report(task_id, said);
             }
+            // Pi's adapter says a thinking level so, beside its options.
+            "current_mode_update"
+                if pi_thinking::is_level(ctx.kind, u["currentModeId"].as_str().unwrap_or("")) => {}
             "current_mode_update" => {
                 self.report(task_id, json!({"mode_now": u["currentModeId"]}));
                 // The agent changed its own mode, to one Workroom did not choose: one that may act without asking,
@@ -1277,7 +1300,7 @@ impl Engine {
                 }
             }
             "config_option_update" => {
-                let offer = offers::acp_offer(u);
+                let offer = Self::acp_offer_of(live, u);
                 Self::acp_model(end, &offer["model_now"]);
                 self.refresh_offer(task_id, &offer);
                 self.report(task_id, offer);

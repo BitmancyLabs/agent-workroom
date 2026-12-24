@@ -1809,7 +1809,11 @@ Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adap
   folder, are written anew by Workroom before each turn, without following a link the agent left on the way or in
   their place, so what the agent wrote in them in one turn is gone in the next; a program kept ready between turns
   that may have read what it wrote ends, and the turn starts it afresh. They name the server as the sandbox reaches
-  it and nothing else; the program can reach no other place, whatever they say.
+  it and nothing else; the program can reach no other place, whatever they say. The levels of thinking they list are what
+  the server said when Workroom asked it, from outside the sandbox (`engine/model_server/thinking.rs`).
+- **A thinking level is no mode.** pi-acp says a conversation's level as its mode too. A turn ends at once when an agent
+  changes its own mode to one Workroom does not choose; for Pi, which has no modes, a mode with the name of one of its
+  levels is passed over, and any other still ends the turn (`is_level` in `engine/pi_thinking.rs`, and its test).
 - **A launcher's questions are judged as the calls they are about.** A confirm of a launcher's extension, which the
   adapter sends as a permission request of kind `other`, is read as a command when it says `Allow: COMMAND?` and as
   a write when it says `Allow write|edit on PATH?`, and the person's rules decide it as they decide that call

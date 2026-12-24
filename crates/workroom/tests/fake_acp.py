@@ -18,6 +18,9 @@ What it does is written in the prompt, one command a line; other lines are ignor
   pibash COMMAND           run COMMAND without asking, sent as Pi's adapter (pi-acp 0.0.36) sends it: the call first
                            named `bash` with no input and a terminal, the command only in its title in later updates,
                            and what it printed only in the updates' `_meta.terminal_output`, ending with no text
+  piask                    ask the model server one thing as Pi does, by the model list and the settings Workroom wrote
+                           and at the conversation's thinking level (`pi_model`), and say what it answered
+  pilevel                  say the conversation's thinking level, and the ones that were set in it
   piread PATH              read PATH without asking, sent as Pi's adapter sends it: named `read` with no input, the
                            input in updates (first a part of it, `partialArgs`), the first line as the answer
   pisay TEXT               say TEXT as Pi says a message with Workroom's extension: the extension's two marked lines
@@ -223,7 +226,85 @@ def options():
             sel("mode", "Mode", "mode", ["default", "plan", "never-ask"])]
 
 
+PI_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+
+def pi_model():
+    """As Pi with its adapter from 0.0.33: the model it runs on, by what Workroom wrote in its list and settings, with
+    `levels`, the ones Pi offers for it. A file `own-provider.json` beside the adapter's package stands for a launcher that
+    brings its own provider and reads no list. None for a stand-in that is no such Pi: its adapter says no version."""
+    package = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "package.json")
+    if not (os.environ.get("PI_ACP_PI_COMMAND") and os.path.exists(package)):
+        return None
+    own = os.path.join(os.path.dirname(package), "own-provider.json")
+    if os.path.exists(own):
+        with open(own) as f:
+            return {"start": "medium", **json.load(f)}
+    with open(os.path.join(home, ".pi", "agent", "models.json")) as f:
+        provider = json.load(f)["providers"]["workroom"]
+    with open(os.path.join(home, ".pi", "agent", "settings.json")) as f:
+        start = json.load(f).get("defaultThinkingLevel", "medium")
+    model, words = provider["models"][0], provider["models"][0].get("thinkingLevelMap", {})
+    # Null hides a level, and the last two are there only when the list names them.
+    levels = [l for l in PI_LEVELS if words.get(l, None if l in ("xhigh", "max") else l) is not None] if model.get("reasoning") else ["off"]
+    return {"id": "workroom/" + model["id"], "levels": levels, "start": start, "model": model, "url": provider["baseUrl"], "key": provider["apiKey"]}
+
+
+def pi_level(pi):
+    """The conversation's level: the one it was last at, also in a later run, else the settings'; the nearest one offered."""
+    level = conversation.setdefault("level", pi["start"])
+    if level not in pi["levels"]:
+        at = PI_LEVELS.index(level)
+        level = conversation["level"] = next((l for l in PI_LEVELS[at:] if l in pi["levels"]), None) or next(l for l in reversed(PI_LEVELS[:at]) if l in pi["levels"])
+    save()
+    return level
+
+
+def pi_options(pi):
+    return [{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": pi["id"], "options": [{"value": pi["id"], "name": pi["id"]}]},
+            {"id": "thought_level", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": pi_level(pi),
+             "options": [{"value": l, "name": f"Thinking: {l}"} for l in pi["levels"]]}]
+
+
+def pi_kwargs(model, level):
+    """What Pi puts into `chat_template_kwargs` at this level (buildChatTemplateKwargs in Pi's openai-completions.ts)."""
+    out, thinks, words = {}, level != "off", model.get("thinkingLevelMap", {})
+    if model.get("compat", {}).get("thinkingFormat") != "chat-template":
+        return out
+    for name, value in model["compat"].get("chatTemplateKwargs", {}).items():
+        if isinstance(value, dict):
+            if not thinks and value.get("omitWhenOff"):
+                continue
+            value = thinks if value["$var"] == "thinking.enabled" else words.get(level, level if thinks else None)
+        if value is not None:
+            out[name] = value
+    return out
+
+
+def pi_ask():
+    """One request to the model as Pi sends it, at the conversation's level."""
+    import urllib.request
+    pi = pi_model()
+    model, level = pi["model"], pi_level(pi)
+    compat, thinks = model.get("compat", {}), model.get("reasoning")
+    body = {"model": model["id"], "messages": [{"role": "developer" if thinks and compat.get("supportsDeveloperRole") is not False else "system", "content": "s"},
+                                               {"role": "user", "content": "hi"}]}
+    if thinks and level != "off" and compat.get("supportsReasoningEffort") is not False:
+        body["reasoning_effort"] = level
+    kwargs = pi_kwargs(model, level)
+    if kwargs:
+        body["chat_template_kwargs"] = kwargs
+    request = urllib.request.Request(pi["url"] + "/chat/completions", json.dumps(body).encode(),
+                                     {"content-type": "application/json", "authorization": "Bearer " + pi["key"]})
+    with urllib.request.urlopen(request, timeout=10) as r:
+        return json.load(r)["choices"][0]["message"]["content"]
+
+
 def offer():
+    pi = pi_model()
+    if pi:
+        # The levels a second time, as modes, as pi-acp does.
+        return {"configOptions": pi_options(pi), "modes": {"currentModeId": pi_level(pi), "availableModes": [{"id": l, "name": f"Thinking: {l}"} for l in pi["levels"]]}}
     if old_lists:
         return {"models": {"currentModelId": config["model"], "availableModels": [{"modelId": m, "name": m.capitalize()} for m in ("fast", "smart")]},
                 "modes": {"currentModeId": config["mode"], "availableModes": [{"id": m, "name": m} for m in ("default", "plan", "never-ask")]}}
@@ -393,6 +474,10 @@ def run_prompt(msg):
         elif verb == "pisay":
             half = len(rest) // 2
             pi_message(sid, rest[:half], rest[half:])
+        elif verb == "piask":
+            say(sid, "the model said: " + pi_ask())
+        elif verb == "pilevel":
+            say(sid, f"level {pi_level(pi_model())}, set: {conversation.get('set', [])}")
         elif verb == "pisilent":
             pi_message(sid)
         elif verb == "pinote":
@@ -713,6 +798,17 @@ def handle(msg):
             read()
         out({"jsonrpc": "2.0", "id": mid, "result": offer()})
         commands()
+    elif method == "session/set_config_option" and pi_model():
+        pi, p = pi_model(), msg["params"]
+        if p["configId"] != "thought_level" or p["value"] not in pi["levels"]:
+            out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"no such value {p['value']}"}})
+            return
+        conversation["level"] = p["value"]
+        conversation.setdefault("set", []).append(p["value"])
+        save()
+        update(conversation["id"], {"sessionUpdate": "current_mode_update", "currentModeId": p["value"]})
+        update(conversation["id"], {"sessionUpdate": "config_option_update", "configOptions": pi_options(pi)})
+        out({"jsonrpc": "2.0", "id": mid, "result": {"configOptions": pi_options(pi)}})
     elif method == "session/set_config_option":
         p = msg["params"]
         if p["configId"] not in config or p["value"] not in [o["value"] for o in next(x for x in options() if x["id"] == p["configId"])["options"]]:

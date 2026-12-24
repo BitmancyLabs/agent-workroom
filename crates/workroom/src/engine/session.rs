@@ -479,6 +479,14 @@ impl Engine {
         if is_open {
             built_for.push_str(" with no sandbox");
         }
+        // Which levels of thinking the model takes, for Pi: the server is asked, unless it was lately. A launcher of the
+        // person's is told them in a variable, which a sandbox has from its start: a change is a new one.
+        let pi_thinks =
+            pi_thinking::PiThinks::of(&agent, task["effort"].as_str().unwrap_or_default());
+        let pi_told = pi_thinks.as_ref().and_then(|t| t.told_launcher());
+        if let (Some(told), false) = (&pi_told, pi_thinks.as_ref().is_none_or(|t| t.is_pi)) {
+            built_for.push_str(&format!(" with the model's thinking {told:?}"));
+        }
         let kept = lock(&self.live).get(&sid).cloned();
         if let Some(live) = kept {
             let at = task["worktree"]
@@ -488,6 +496,7 @@ impl Engine {
                 .unwrap_or_default();
             let holds = *lock(&live.handed_from) == at && !live.remake.load(Ordering::SeqCst);
             if live.built_for == built_for && !read_only && holds {
+                *lock(&live.pi_thinks) = pi_thinks;
                 return Ok(live);
             }
             // The settings changed what this sandbox is made of since it was made (the program, its network, its
@@ -1020,7 +1029,7 @@ impl Engine {
             for (name, value) in install.env(pi_tools) {
                 env.insert(name.to_string(), value);
             }
-            for (name, value) in agent::pi::server_env(server, base_url) {
+            for (name, value) in agent::pi::server_env(server, base_url, pi_told.as_ref()) {
                 env.insert(name.to_string(), value);
             }
         }
@@ -1359,6 +1368,7 @@ impl Engine {
             ended_early: Mutex::new(None),
             egress,
             started: super::launchers::Started::of(&agent),
+            pi_thinks: Mutex::new(pi_thinks),
             turn: Mutex::new(None),
             stop_asked: AtomicBool::new(false),
             lingered: AtomicBool::new(false),
@@ -1493,10 +1503,10 @@ impl Engine {
 
     /// Pi's model list and settings for the session ([`agent::pi`]), written in its own folder before each turn in
     /// place of any the agent wrote there, without following a link it left on the way or in their place. They name
-    /// the account's model at the address the sandbox reaches its server by.
+    /// the account's model at the address the sandbox reaches its server by, and how much it thinks (`pi_thinking.rs`).
     ///
-    /// Says whether a file the agent had changed was put back: a program kept ready since the last turn (`warm.rs`)
-    /// may have read it, so it is not kept on.
+    /// Says whether a file was not as it is to be now: the agent had changed it, or something else is said of the model
+    /// than at the last turn. A program kept ready since then (`warm.rs`) may have read it, so it is not kept on.
     pub(super) fn write_pi_files(
         &self,
         login: &Path,
@@ -1510,16 +1520,26 @@ impl Engine {
         // Pi's folder was there before this turn: a file missing from it now, or a link on the way, was the agent's.
         let had = std::fs::symlink_metadata(login.join(".pi")).is_ok();
         let mut changed = false;
+        let (told, level) = match lock(&live.pi_thinks).as_ref() {
+            Some(thinks) => (thinks.told.clone(), thinks.settings_level()),
+            None => (None, None),
+        };
         for (rel, text) in [
             (
                 agent::pi::MODELS_FILE,
-                agent::pi::models_json(server, &base_url),
+                agent::pi::models_json(server, &base_url, told.as_ref()),
             ),
-            (agent::pi::SETTINGS_FILE, agent::pi::settings_json(server)),
+            (
+                agent::pi::SETTINGS_FILE,
+                agent::pi::settings_json(server, level),
+            ),
         ] {
+            let place = login.join(rel);
+            let wrote = lock(&PI_WROTE).get(&place).cloned();
+            let most = text.len().max(wrote.as_ref().map_or(0, String::len));
             let was = match login_place(login, rel, false) {
                 Ok(Some((dir, last))) => match fence::sys::meta_at(&dir, &last) {
-                    Ok(Some(meta)) => Some(read_plain(&dir, &last, &meta, text.len() as u64)),
+                    Ok(Some(meta)) => Some(read_plain(&dir, &last, &meta, most as u64)),
                     _ => None,
                 },
                 _ => None,
@@ -1528,10 +1548,18 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|held| held.as_deref() == Some(text.as_bytes()))
             {
+                lock(&PI_WROTE).insert(place, text);
                 continue;
             }
             write_login_file(login, rel, &text)?;
-            if was.is_some() || had {
+            // Only now: had the write failed, the file would still hold what was written before.
+            lock(&PI_WROTE).insert(place, text);
+            // As Workroom left it, and something else to say now: no work of the agent's.
+            let ours = was.as_ref().zip(wrote).is_some_and(|(held, wrote)| {
+                held.as_deref().is_some_and(|held| held == wrote.as_bytes())
+            });
+            changed |= ours;
+            if !ours && (was.is_some() || had) {
                 changed = true;
                 self.note(
                     live.task_id,
@@ -1544,6 +1572,10 @@ impl Engine {
         Ok(changed)
     }
 }
+
+/// What this Workroom last wrote in each file of [`Engine::write_pi_files`], by its path: a file that holds it still was
+/// not changed by the agent. After a restart nothing is known of it, and a file that differs is said to be the agent's.
+static PI_WROTE: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
 /// The file Claude Code keeps its sign-in in, in the folder named to it.
 const CLAUDE_SIGN_IN: &str = ".credentials.json";
