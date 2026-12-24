@@ -835,7 +835,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 @media (max-width: 640px) {
   /* What is left above the keyboard is short: the task's head keeps its title, and the tabs and the working row step
      aside (the box has its own Stop) until the box is left. */
-  body:has(#composer:focus-within) :is(#t-meta, #t-check, #working) { display:none !important; }
+  body:has(#composer:focus-within) :is(#t-under, #t-check, #working) { display:none !important; }
   body:has(#composer:focus-within) .task-head h2 { font-size:15px; }
   body:has(#composer:focus-within) .chat { min-height:48px; }
   body:has(#composer:focus-within) .queue-list { max-height:calc(var(--vvh, 100dvh) * 0.22); }

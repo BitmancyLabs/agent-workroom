@@ -62,7 +62,7 @@ const besideAsks = String((room) => {
     if (seen("#rooms-list").length + seen("#room-back").length !== 1) out.push("the open team chat has not one way to the other ones");
   }
   for (const head of seen(".task-head", document)) {
-    const [finish, panel] = ["#t-finish", "#t-panel"].map((css) => seen(css, head)[0]?.getBoundingClientRect()), end = head.getBoundingClientRect().right;
+    const [finish, panel] = ["#t-next", "#t-panel"].map((css) => seen(css, head)[0]?.getBoundingClientRect()), end = head.getBoundingClientRect().right;
     if (panel && Math.abs(panel.right - end) > 2) out.push(`the details' button is ${Math.round(end - panel.right)} px from the right end of the head`);
     if (finish && panel && Math.abs((finish.top + finish.bottom - panel.top - panel.bottom) / 2) > 2) out.push("Finish and the details' button are on two lines");
   }
