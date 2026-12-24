@@ -14,9 +14,9 @@ NPM = """#!/bin/sh
 echo "npm $*" >> "$CALLS"
 case "$1" in
   ci) rm -rf node_modules; mkdir node_modules ;;
-  run) cat src/*.ts > ../web/ui.js; echo graph > ../web/ui-graph.js; echo css > ../web/ui.css; echo licences > ../web/ui-licences.txt
+  run) cat src/*.ts > ../web/ui.js; echo pages > ../web/ui-pages.js; echo graph > ../web/ui-graph.js; echo css > ../web/ui.css; echo licences > ../web/ui-licences.txt
        if [ -n "$EXTRA" ]; then echo extra > "../web/$EXTRA"; fi
-       cd .. && find web-app web/design web/ui.js web/ui-graph.js web/ui.css web/ui-licences.txt -name node_modules -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > web/ui-source.txt ;;
+       cd .. && find web-app web/design web/ui.js web/ui-pages.js web/ui-graph.js web/ui.css web/ui-licences.txt -name node_modules -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > web/ui-source.txt ;;
 esac
 """
 NPX = '#!/bin/sh\necho "npx $*" >> "$CALLS"\n'

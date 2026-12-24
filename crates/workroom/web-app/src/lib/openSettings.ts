@@ -2,6 +2,7 @@
 // to it here, and the dialog is shown. The dialogs themselves are in views/settings/.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { api } from "./api";
+import { laterPages } from "./later";
 import { newest } from "./newest";
 import { byId, show } from "./overlay";
 import { toast } from "./toast";
@@ -16,6 +17,8 @@ export const settingsFns = new Set<() => void>();
 // `key`: one setting's row in that section, brought into view with the focus in it; else the focus is on Done.
 export async function openSettings(section?: string, key?: string) {
   try {
+    // The dialog itself, when it is not here yet; one that did not come says so in its place.
+    await laterPages.fetch();
     if (!await settingsReads.read(() => api("GET", "/api/settings"), (v) => { queueSettings = v; })) return;
     if (section) queueSection = section;
     settingsN++;
@@ -41,6 +44,7 @@ export const projectFns = new Set<() => void>();
 // setting's row, brought into view instead.
 export async function openProjectSettings(id: number, section?: "check" | "instructions" | "coordinator" | "shares" | "new-tasks" | "pause" | "after" | "setup" | "packages" | "levels" | string, key?: string) {
   try {
+    await laterPages.fetch();
     if (!await projectReads.read(() => api("GET", `/api/projects/${id}/settings`), (v) => { projectQueued = v; })) return;
     for (const fn of projectFns) fn();
     show("project-settings");

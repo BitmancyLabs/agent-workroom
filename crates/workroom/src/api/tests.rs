@@ -1188,7 +1188,7 @@ fn a_built_page_that_is_missing_or_older_than_its_source_is_told_from_a_fresh_on
 }
 
 #[test]
-fn the_workflow_graph_is_a_file_of_its_own_that_ui_js_fetches_by_its_name() {
+fn the_pages_and_the_graph_a_visit_does_not_start_with_are_files_of_their_own_fetched_by_name() {
     if !page_is_built() {
         return;
     }
@@ -1196,8 +1196,15 @@ fn the_workflow_graph_is_a_file_of_its_own_that_ui_js_fetches_by_its_name() {
         asset("/ui-graph.js"),
         Some(("text/javascript; charset=utf-8", UI_GRAPH_JS))
     );
-    // ui.js asks for it beside itself, and it takes what it shares from ui.js.
-    assert!(UI_JS.contains("import(`./ui-graph.js`)"));
+    assert_eq!(
+        asset("/ui-pages.js"),
+        Some(("text/javascript; charset=utf-8", UI_PAGES_JS))
+    );
+    // Each is asked for beside the file that shows it, and takes what it shares from ui.js.
+    assert!(UI_JS.contains("import(`./ui-pages.js`)"));
+    assert!(UI_PAGES_JS.contains("import(`./ui-graph.js`)"));
+    assert!(UI_PAGES_JS.contains("from\"./ui.js\""));
+    assert!(UI_PAGES_JS.contains("Add account") && !UI_JS.contains("Add account"));
     assert!(UI_GRAPH_JS.contains("from\"./ui.js\""));
     assert!(UI_GRAPH_JS.contains("ReactFlow") || UI_GRAPH_JS.contains("react-flow"));
     assert!(!UI_JS.contains("react-flow__renderer"));

@@ -388,6 +388,7 @@ pub(super) fn page_build() -> &'static str {
         for (name, built) in [
             ("index.html", INDEX_HTML),
             ("ui.js", UI_JS),
+            ("ui-pages.js", UI_PAGES_JS),
             ("ui-graph.js", UI_GRAPH_JS),
             ("ui.css", UI_CSS),
         ] {
