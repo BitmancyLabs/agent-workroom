@@ -5,7 +5,7 @@ import { live } from "../live";
 import { getAppState, goToState, isGoing, stay } from "./appState";
 import { at, callsFrom, EVERY } from "./call";
 import { queryClient } from "./query";
-import { getRoute, replace, useRoute, type View } from "./route";
+import { useNav, useRoute, type View } from "./route";
 import { toast } from "./toast";
 
 // Organizations: folders of agents and workflows that projects belong to (GET /api/orgs). The page shows one at a time
@@ -110,6 +110,7 @@ export function useOrgPlace(view: View): {
   org: string; orgs: Org[]; rest: string[]; query: Record<string, string>; placeHere: (org: string, where: string) => void;
 } {
   const route = useRoute();
+  const { getRoute, replace } = useNav();
   const { id, orgs } = useOrg();
   const here = route.view === view;
   const named = here ? route.path[0] : undefined;
@@ -119,7 +120,7 @@ export function useOrgPlace(view: View): {
     if (was.current === pick) return;
     was.current = pick;
     if (named && named !== current) replace(view);
-  }, [pick, named, view]);
+  }, [pick, named, view, replace]);
   const org = named ?? id;
   const shown = useRef({ org, mounted: true });
   shown.current.org = org;
@@ -127,6 +128,6 @@ export function useOrgPlace(view: View): {
   const placeHere = useCallback((o: string, where: string) => {
     if (!shown.current.mounted || getRoute().view !== view || shown.current.org !== o) return;
     replace(where);
-  }, [view]);
+  }, [view, getRoute, replace]);
   return { org, orgs, rest: here ? route.path.slice(1) : [], query: here ? route.query : {}, placeHere };
 }

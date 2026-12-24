@@ -21,7 +21,7 @@ import { placeName } from "../lib/chats";
 import { projectsIn } from "../lib/here";
 import { againGoals, goalsPath, rollUp, STATUS_WORDS, tasksOfGoal, useAllGoals, useGoalsLive, useOrgGoals, type Goal } from "../lib/goals";
 import { useOrgPlace } from "../lib/org";
-import { go } from "../lib/route";
+import { useNav } from "../lib/route";
 import { CHECK_WAIT, restWords, stageOf } from "../lib/words";
 import { newTask } from "../lib/newTask";
 import { OtherOrgs } from "./OtherOrgs";
@@ -47,6 +47,7 @@ function Figure({ n, words, tone, id }: { n: number; words: string; tone?: strin
 }
 
 function GoalCard({ g, org, st, delay, onEdit, onRemove }: { g: Goal; org: string; st: any; delay: number; onEdit: () => void; onRemove: () => void }) {
+  const { go } = useNav();
   const tasks = tasksOfGoal(st, org, g.id);
   const r = rollUp(tasks);
   const open = tasks.filter((t) => t.state !== "merged").sort((a, b) => (b.state_ts ?? 0) - (a.state_ts ?? 0));

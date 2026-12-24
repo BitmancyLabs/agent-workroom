@@ -20,7 +20,7 @@ import { isArchived } from "../lib/archive";
 import { loadState, useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { useRooms } from "../lib/rooms";
-import { go, place, useRoute } from "../lib/route";
+import { place, useNav, useRoute } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
 import { startMade } from "../lib/startTask";
 import { ago } from "../lib/time";
@@ -74,6 +74,7 @@ export function grouped(tasks: Task[]): Record<string, Task[]> {
 
 // One task's row: where it stands as a dot, its title, how long since it last moved.
 function TaskRow({ t }: { t: Task }) {
+  const { go } = useNav();
   const g = GROUPS.find((x) => x.id === groupOf(t))!;
   return (
     <li>
@@ -83,7 +84,7 @@ function TaskRow({ t }: { t: Task }) {
         <span className={cn("size-2 flex-none rounded-full", g.id === "you" ? "bg-wb-s-amber" : g.id === "finish" ? "bg-wb-s-green" : g.id === "working" ? "bg-wb-bright wb-live" : "bg-wb-dim")} aria-hidden />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{t.title}</span>
         {t.pending > 0 ? <Pill tone="amber">asks you</Pill> : stageOf(t) === "failed" ? <Pill tone="red">turn failed</Pill>
-          : t.line ? <span className="flex-none text-xs text-muted-foreground" title={t.line.why}>{t.line.words}</span>
+          : t.line ? <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground" title={[t.line.words, t.line.why].filter(Boolean).join(" · ")}>{t.line.words}</span>
           : isResting(t) ? <span className="flex-none text-xs text-muted-foreground" title={restWhy(t)}>{restWords(t)}</span>
           : t.finish_line ? <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground" title={[t.finish_line.words, t.finish_line.why].filter(Boolean).join(" · ")}>{t.finish_line.words}</span> : null}
         {isArchived(t) ? <span className="flex-none font-mono text-[11px] text-muted-foreground">archived</span> : null}
@@ -138,6 +139,7 @@ function Threads({ tasks }: { tasks: Task[] }) {
 // The box at the top: what the person says goes to the coordinator when the project has one, else it starts a task of
 // the project with what its settings run. Enter with Ctrl or Cmd sends; an empty send says what is missing.
 function SayBox({ p, st, lead }: { p: any; st: any; lead: Task | null }) {
+  const { go } = useNav();
   const [text, setText] = useState("");
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -171,7 +173,7 @@ function SayBox({ p, st, lead }: { p: any; st: any; lead: Task | null }) {
         placeholder={toLead ? "Tell the coordinator what needs doing. It starts or proposes tasks, or answers here." : "Describe the work. The first line becomes the task's title."}
         className="min-h-20 resize-none border-0 bg-transparent p-2 text-base shadow-none focus-visible:ring-0 dark:bg-transparent" />
       <div className="flex flex-wrap items-center gap-2 px-1 pt-1">
-        <span id="pp-say-help" className={cn("min-w-0 flex-1 text-xs", missing ? "text-destructive" : "text-muted-foreground")} role={missing ? "alert" : undefined}>
+        <span id="pp-say-help" className={cn("min-w-40 flex-1 text-xs", missing ? "text-destructive" : "text-muted-foreground")} role={missing ? "alert" : undefined}>
           {missing ? "Write what needs doing first." : toLead ? "Goes to the project's coordinator, and opens its conversation." : "Starts a task in this project with the agent its settings run."}
         </span>
         {!toLead ? <Button id="pp-say-more" variant="ghost" size="sm" className="wb-press rounded-full" title="The New task form: agent, model, goal and pictures" onClick={() => newTask(p.id)}>More choices</Button> : null}
@@ -257,6 +259,7 @@ function Side({ id, icon: Icon, title, edit, editWords = "Edit", children }: { i
 // The team chats that are about this project, newest first, and the way to a new one with the project chosen.
 const CHATS_SHOWN = 5;
 function TeamChatsCard({ p }: { p: any }) {
+  const { go } = useNav();
   useLiveReread([["rooms"]], (e) => e.kind === "room", { ms: 300, mode: "debounce" });
   const q = useRooms();
   const [all, setAll] = useState(false);
@@ -318,6 +321,7 @@ function LeftOut({ projectId }: { projectId: number }) {
 }
 
 export default function ProjectPage() {
+  const { go } = useNav();
   const st = useAppState();
   const route = useRoute();
   const id = Number(route.path[0] ?? 0);
@@ -419,6 +423,7 @@ export default function ProjectPage() {
 // Beside a coordinator's conversation: its project's tasks by where they stand, as Claude's Overview pane shows a
 // project's threads beside its conversation, and the way to the project's page.
 export function LeadOverview({ st, projectId }: { st: any; projectId: number }) {
+  const { go } = useNav();
   const p = st?.projects?.find((x: any) => x.id === projectId);
   const tasks: Task[] = (st?.tasks ?? []).filter((t: Task) => t.project_id === projectId && !isArchived(t));
   const by = grouped(tasks);

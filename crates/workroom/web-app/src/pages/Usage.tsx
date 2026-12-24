@@ -93,17 +93,19 @@ export default function UsagePage() {
     <Page
       title="Usage and budgets"
       purpose="What your agents have spent, and the limits that stop them before they spend more."
-      actions={<div className="md:ml-auto"><Segmented name="period" label="Period" value={period} onChange={setPeriod} options={PERIODS} /></div>}
+      actions={<Segmented name="period" label="Period" value={period} onChange={setPeriod} options={PERIODS} />}
     >
       <ScopeLine id="usage-scope" scope={scope} />
-      <StatGrid stats={[
+      {/* The kit's cards go by the window's width; here by the place's, with smaller figures and in two columns or one, so
+          that no figure is cut: a card has room for $12,345.67, and a longer one goes on in a second line. */}
+      <div className="[&_.wb-num]:whitespace-normal [&_.wb-num]:wrap-anywhere @max-[56rem]/main:[&_.wb-num]:text-3xl @max-[48rem]/main:[&>div]:grid-cols-2 @max-[35rem]/main:[&>div]:grid-cols-1"><StatGrid stats={[
         { label: "Spend", loading, error, value: cost === null ? undefined : dollars(cost), trend: period === "today" ? undefined : series((r) => r.cost_usd),
           detail: turns === 0 ? `No turns ${periodWords}` : noCost ? missingWords(noCost, cost) : "As the programs reported it" },
         { label: "Tokens", loading, error, value: tokens === null ? undefined : compact(tokens), trend: period === "today" ? undefined : series(tokensOf),
           detail: turns === 0 ? `No turns ${periodWords}` : [tokens === null ? "" : parts, noTokens ? missingWords(noTokens, tokens) : ""].filter(Boolean).join(". ") },
         { label: "Turns", loading, error, value: turns === 0 && !loading ? undefined : whole(turns), trend: period === "today" ? undefined : series((r) => r.turns),
           detail: turns === 0 ? "No agent has worked yet in this period" : `Of agents ${periodWords}` },
-      ]} />
+      ]} /></div>
 
       {period !== "today" && (
         <DayBars days={days} rows={rows} loading={loading} error={error} onRetry={() => void daily.refetch()} />

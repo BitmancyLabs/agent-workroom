@@ -14,7 +14,7 @@ import { fetchSoon, pagesFrom } from "./lib/later";
 import { openWhereTheWorkIs, readOrgs } from "./lib/org";
 import { queryClient } from "./lib/query";
 import { taskChanged, tasksNamingChanged } from "./lib/queries";
-import { getRoute } from "./lib/route";
+import { getBeside, getRoute } from "./lib/route";
 import { setTheme, themeChoice } from "./lib/theme";
 import { toast } from "./lib/toast";
 import { SignInAgain } from "./shell/SignIn";
@@ -50,7 +50,7 @@ function onEvent(e: LiveEvent) {
   // A message between agents sent, given, released or dropped: that item's messages are read again, now where they
   // show, and when they next show where they do not (task/Messages.tsx).
   if ((e.kind === "message" || e.kind === "message_state") && e.task_id) messagesChanged(e.task_id);
-  else if (["tool", "say"].includes(e.kind) && ["overview", "needs"].includes(getRoute().view)) reloadSoon();
+  else if (["tool", "say"].includes(e.kind) && [getRoute().view, getBeside()?.route.view].some((v) => v === "overview" || v === "needs")) reloadSoon();
 }
 
 async function boot() {

@@ -5,7 +5,7 @@ import { openProjectDialog } from "./AddProject";
 import { FolderGit2 } from "lucide-react";
 import { NothingYet } from "@/components/app/nothing-yet";
 import { openProjectSettings } from "../lib/openSettings";
-import { go, place } from "../lib/route";
+import { place, useNav } from "../lib/route";
 import type { Here } from "../lib/here";
 
 // What a list of projects says when the open organization has none, and that one added now is put in it.
@@ -28,6 +28,7 @@ function CheckSummary({ p }: { p: any }) {
 }
 
 export function ProjectTable({ here }: { here: Here | null }) {
+  const { go } = useNav();
   if (!here) return null;
   if (!here.projects.length) return <NothingYet icon={FolderGit2} title={noProjectYet(here)} body={`A project is a folder agents work in, on copies of their own.${addedHere(here)}`} label="Add a project" run={openProjectDialog} />;
   return (

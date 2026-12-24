@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ErrorState, LoadingRows } from "@/components/workbench";
 import { useAbilities, useTools, type Ability } from "@/lib/queries";
-import { go, place } from "@/lib/route";
+import { place, useNav } from "@/lib/route";
 import { Page } from "./Page";
 import { ListCard, ProblemNote } from "./accounts-shared";
 import { AddedTools, LINK, openTool, SettingLinks, ToolDialog } from "./added-tools";
@@ -75,6 +75,7 @@ function AbilityRow({ a }: { a: Ability }) {
 }
 
 export default function ToolsPage() {
+  const { go } = useNav();
   const scope = useScope();
   const q = useTools({ refetchOnMount: "always" }, scope.every);
   const [adding, setAdding] = useState<KnownService | true | null>(null);

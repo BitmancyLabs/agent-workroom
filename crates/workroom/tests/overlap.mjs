@@ -9,12 +9,12 @@
 // Two things overlap when the parts of them that show cross by more than 2 px each way, and neither holds the other.
 // What is meant to lie on top (a menu, a dialog, a sheet, a toast, a bar fixed to the window) is compared only with
 // what lies in the same layer. A box that hides what runs past its side, with no ellipsis, must hold all of it. An icon wholly inside a field's or a button's box is part of it. A part whose children are drawn over each other on purpose (a stack of avatars) says
-// so with data-may-overlap.
+// so with data-may-overlap. What cannot be used now (`inert`) is left out: a conversation under the sheet that lies over it.
 export const OVERLAPS = `(() => {
   const SLACK = 2;
   const vw = document.documentElement.clientWidth;
   const atoms = [];
-  const seen = (el) => el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : !!el.offsetParent;
+  const seen = (el) => !el.closest("[inert]") && (el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : !!el.offsetParent);
   const isControl = (el) => el.matches("button, input:not([type=hidden]), select, textarea, [role=switch], [role=checkbox], [role=button], [data-slot=switch]");
   const isPicture = (el) => el.matches("svg, img, canvas, video, [data-slot=avatar]") && !el.closest("svg svg");
   // The layer a thing is drawn in: the nearest fixed or sticky box, or the document.

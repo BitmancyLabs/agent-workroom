@@ -1,4 +1,4 @@
-import { go } from "./route";
+import { go, useNav } from "./route";
 
 // Opening a task, from any part of the page. The shell shows it (shell/Shell.tsx).
 
@@ -14,14 +14,20 @@ export type Place = { entry: number; words: string };
 export type Want = { tab: Tab; n: number; id: number; place?: Place };
 export let want: Want | undefined;
 let wantN = 0;
-export function openTask(id: number, tab?: Tab) {
+/** `to`: what goes there, the page itself when it is not said (`useOpenTask`; lib/beside.ts opens one beside). */
+export function openTask(id: number, tab?: Tab, to: (where: string) => void = go) {
   want = tab ? { tab, n: ++wantN, id } : undefined;
-  go(`task-${id}`);
+  to(`task-${id}`);
+}
+/** `openTask` for a part that may be drawn in the page beside a task: the task opens in the same place. */
+export function useOpenTask() {
+  const nav = useNav();
+  return (id: number, tab?: Tab) => openTask(id, tab, nav.go);
 }
 /** Opens the task's conversation at a place in it, which is shown for a moment. */
-export function openPlace(id: number, place: Place) {
+export function openPlace(id: number, place: Place, to: (where: string) => void = go) {
   want = { tab: "session", n: ++wantN, id, place };
-  go(`task-${id}`);
+  to(`task-${id}`);
 }
 /** The page went somewhere else: what was asked for is forgotten. */
 export function dropWant() { want = undefined; }

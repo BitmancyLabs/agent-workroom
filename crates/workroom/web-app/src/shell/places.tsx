@@ -2,9 +2,10 @@
 // added to lib/route.ts without a line here does not build, so a new page is in both or in neither.
 import type { ComponentType } from "react";
 import {
-  Bot, Building2, Columns3, Gauge, Inbox, KeyRound, LayoutDashboard, ListChecks, ScrollText, ShieldCheck, Target, Timer, Users, Workflow, Wrench,
+  Bot, Building2, Columns3, FolderGit2, Gauge, Inbox, KeyRound, LayoutDashboard, ListChecks, MessageSquare, ScrollText, ShieldCheck, Target, Timer, Users, Workflow, Wrench,
 } from "lucide-react";
-import type { View } from "../lib/route";
+import type { Here } from "../lib/here";
+import type { Route, View } from "../lib/route";
 
 export type Icon = ComponentType<{ className?: string }>;
 /** Where the side column has it: in a group of pages, in the menu at its foot (`corner`), or in a part of its own (the
@@ -31,6 +32,13 @@ const PAGES: Record<PageView, Page> = {
   orgs: { side: "own", icon: Building2, words: "Organizations", help: "Sets of projects and agents kept apart: add one, or put a project in another" },
   team: { side: "own", icon: Users, words: "Team chats", help: "Talk with several agents in one conversation" },
 };
+
+/** What the place a route names is called, and its icon: a page by its name, a task by its title. */
+export function nameOfPlace(route: Route, here: Here | null): { icon: Icon; words: string } {
+  if (route.view === "task") return { icon: MessageSquare, words: here?.tasks.find((t) => t.id === route.task)?.title ?? `Task ${route.task}` };
+  if (route.view === "project") return { icon: FolderGit2, words: here?.nameOf(Number(route.path[0])) || "Project" };
+  return PAGES[route.view];
+}
 
 /** The pages in the order of the list; of one part of the side column only, when it is named. */
 export const pages = (side?: Side) => (Object.entries(PAGES) as [PageView, Page][]).filter(([, p]) => !side || p.side === side);

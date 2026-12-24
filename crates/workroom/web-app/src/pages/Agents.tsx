@@ -34,7 +34,7 @@ import { useOrgPlace } from "../lib/org";
 import { OtherOrgs } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, agentsPath, checkAgain, useAccounts, useAgentPrograms, useBudgets, useOrgAgents, useTools, type NamedAgent } from "../lib/queries";
-import { go, place } from "../lib/route";
+import { place, useNav } from "../lib/route";
 import { toast } from "../lib/toast";
 import { newTask } from "../lib/newTask";
 import { shortLine, useTrackRecords, type Short, type Who } from "../lib/trackRecord";
@@ -171,7 +171,7 @@ function Section({ title, hint, icon: Ic, children, id }: { title: string; hint:
 }
 function Row({ label, htmlFor, help, children }: { label: string; htmlFor?: string; help?: ReactNode; children: ReactNode }) {
   return (
-    <div className="grid gap-1.5 px-4 py-3 min-[900px]:grid-cols-[9rem_minmax(0,1fr)] min-[900px]:items-start min-[900px]:gap-4">
+    <div className="grid gap-1.5 px-4 py-3 @min-[40rem]/main:grid-cols-[9rem_minmax(0,1fr)] @min-[40rem]/main:items-start @min-[40rem]/main:gap-4">
       {htmlFor ? <Label htmlFor={htmlFor} className="pt-2 text-sm font-semibold">{label}</Label> : <span className="pt-2 text-sm font-semibold">{label}</span>}
       <div className="flex min-w-0 flex-col gap-1.5">{children}{help ? <p className="text-xs text-muted-foreground">{help}</p> : null}</div>
     </div>
@@ -208,6 +208,7 @@ const changes = (from: Draft, to: Draft): Partial<Draft> =>
 function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClose, onSaved }: {
   org: string; orgName: string; start: Agent | null; kinds: any[]; choices: Choices; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
 }) {
+  const { go } = useNav();
   const st = useAppState();
   const programs: any[] = useAgentPrograms({ staleTime: 60_000 }).data?.agents ?? [];
   const accountsQ = useAccounts({ staleTime: 10_000 });

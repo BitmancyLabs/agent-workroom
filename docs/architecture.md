@@ -1925,6 +1925,30 @@ view without a line there does not build. The address says which view (`#overvie
 a view that was renamed keeps its old address too (`#cockpit` opens the Overview and puts the address right).
 A view with places of its own says them after its name: `#workflows/ORG/ID?step=STEP&view=text` and `#agents/ORG/ID`
 (`lib/route.ts`); a pick made inside the view replaces the address rather than adding to the history.
+
+Beside an open task or chat one more page can stand, or another task (`shell/Beside.tsx`): on its right where both have
+room, over it as a sheet on a narrow window or a phone. The task's address names it, `#task-7?beside=PLACE`, where PLACE
+is that page's own address, encoded; put aside, it is `?aside=PLACE`, and the page stays drawn out of sight until the
+button above the reply box brings it back. Opening, closing, putting aside and bringing back are each a step of the
+history. What is beside belongs to the open organization, as the task does, and closes when the person opens another
+(`useBesideFits`, `lib/here.ts`); the organizations' own page never stands there. It is not drawn while the task's
+organization is still being opened. A page of `ui-pages.js` waits there for that file, and says so when it does not come,
+as in the main place (`shell/PlaceView.tsx`).
+
+- To open something beside from any part of the page, call `openBeside(ADDRESS)` (`lib/beside.ts`) with an address as
+  `place(…)` makes one, such as `openBeside("board")` or `openBeside("task-7")`. With no task open it goes there instead.
+  A new page needs nothing for it but its line in `shell/places.tsx`: every view can stand beside.
+- A page does not know which of the two places it is in. It reads its route with `useRoute()`, and moves with what
+  `useNav()` gives (`go`, `replace`, `getRoute`) or with `useOpenTask()`, never with `go` of `lib/route.ts`: that one
+  moves the whole page, and is for what stands in neither place, such as the side column and the dialogs.
+- Each place is a container named `main`, so a page lays itself out by the width it has there (`@container main` in
+  `web-app/src/page.css`, `@…/main:` in classes), never by the window's (`md:`). What it draws only in a narrow place, or
+  not there, it asks `useNarrowPlace()` (`hooks/use-narrow.ts`): 640 px or less, as on a phone. A wide table has a box of
+  its own that scrolls sideways. `tests/pages-layout-beside.mjs` and `tests/pages-layout-beside-wide.mjs` look at every
+  page there at a few widths.
+- With a task beside a task, the ids inside a task's view are there twice, the open task's first. What looks for one of
+  its own parts looks inside its frame (`#task`, `#beside-task`).
+
 The Overview, Needs you, Tasks, the Record, the Sandbox page, Settings, a project's settings, Add a project,
 New task, "Before you start" and the setup steps are in `web-app/src/views`; a task's whole view (its head,
 conversation, requests, reply box, Review & finish, record and details) is in `web-app/src/task` and reads the task

@@ -6,13 +6,14 @@ import { Button } from "@/components/ui/button";
 import { useAccounts } from "../lib/queries";
 import { readiness } from "../lib/accounts";
 import { isChatProject } from "../lib/chats";
-import { go, place } from "../lib/route";
+import { place, useNav } from "../lib/route";
 import { openProjectDialog } from "./AddProject";
 import { newTask } from "../lib/newTask";
 
 const HIDDEN = "workroom.getting-started.hidden";
 
 export function GettingStarted({ st }: { st: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const { go } = useNav();
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(HIDDEN) === "1"; } catch { return false; } });
   const projects = (st?.projects ?? []).filter((p: { id: number }) => !isChatProject(st, p.id));
   const ran = (st?.tasks ?? []).some((t: { project_id: number; state: string }) => !isChatProject(st, t.project_id) && t.state !== "new");

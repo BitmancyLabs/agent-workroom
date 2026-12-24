@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { ConfirmAsk } from "@/components/workbench/confirm";
 import { Choose, type Option } from "@/lib/Choose";
 import { send } from "@/lib/api";
-import { go } from "@/lib/route";
+import { useNav } from "@/lib/route";
 import { hm } from "@/lib/time";
 import { CHAT } from "@/lib/newTask";
 import { newTaskAgentOptions, ownKindOf } from "@/views/NewTask";
@@ -75,6 +75,7 @@ export type AccountStopFacts = { why: "limit" | "sign_in" | "server"; account: s
 // box to write in, with the switch to another agent or account there.
 export function AccountStop({ stop, st, task, fixed }: { stop: AccountStopFacts; st: any; task: any; fixed: boolean }) {
   const here = useHere();
+  const { go } = useNav();
   const options = othersFor(task.chat ? here?.st ?? st : st, task);
   const limit = stop.why === "limit", server = stop.why === "server", waits = server && !!task.line;
   return (

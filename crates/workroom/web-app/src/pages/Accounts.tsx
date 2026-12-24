@@ -77,7 +77,7 @@ export default function AccountsPage() {
     <Page
       title="Accounts"
       purpose="The logins, API keys and model servers your agents run as, and how much of each is used."
-      actions={<Button id="account-add" className="wb-glow wb-press h-10 rounded-full px-5 md:ml-auto" onClick={() => setEditing({ account: null })}>{opening ? "Opening…" : <><Plus className="size-4" /> Add account</>}</Button>}
+      actions={<Button id="account-add" className="wb-glow wb-press h-10 rounded-full px-5" onClick={() => setEditing({ account: null })}>{opening ? "Opening…" : <><Plus className="size-4" /> Add account</>}</Button>}
     >
       <ConsentNote needed={q.data?.consent_needed} />
       <ProblemNote problem={q.data?.problem} />

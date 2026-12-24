@@ -13,7 +13,7 @@ import { isChatProject } from "@/lib/chats";
 import { orgName as nameOfOrg, useHere } from "@/lib/here";
 import { ScopeLine, useScope } from "@/components/app/scope";
 import { setOrg, useOrg } from "@/lib/org";
-import { go } from "@/lib/route";
+import { go as goThere, useNav } from "@/lib/route";
 import { cn } from "@/lib/utils";
 import { intakeReplaceAsk, useWorkflows, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/lib/toast";
@@ -59,6 +59,7 @@ const KEYS = [["hooks"]];
 const schedKey = (s: Schedule) => `${s.org}/${s.workflow}/${s.id}`;
 
 export default function TriggersPage() {
+  const { go } = useNav();
   const { id: org, orgs } = useOrg();
   const here = useHere();
   const scope = useScope();
@@ -114,7 +115,8 @@ export default function TriggersPage() {
     // No toast: the row itself changes, and says where its items are made now.
     await send(at(p.org, `/api/projects/${id}/settings`), { key: "intake", value: s.project }, [["schedules"]], null);
   };
-  const openWorkflow = async (s: Schedule) => { if (await setOrg(s.org)) go(workflowPlace(s.org, s.workflow)); };
+  // One of another organization cannot stand beside a task of this one: it opens in full.
+  const openWorkflow = async (s: Schedule) => { if (await setOrg(s.org)) (s.org === org ? go : goThere)(workflowPlace(s.org, s.workflow)); };
   const makeKey = async (h: Hook) => {
     if (h.has_key) {
       const yes = await confirm({
@@ -147,7 +149,7 @@ export default function TriggersPage() {
     <Page
       title="Schedules and webhooks"
       purpose="What starts work without you: a time of day, or a call from another program."
-      actions={<Button id="hook-add" className="wb-glow wb-press h-10 rounded-full px-5 md:ml-auto" onClick={() => setEditing({ hook: null })}><Plus className="size-4" /> New webhook</Button>}
+      actions={<Button id="hook-add" className="wb-glow wb-press h-10 rounded-full px-5" onClick={() => setEditing({ hook: null })}><Plus className="size-4" /> New webhook</Button>}
     >
       <ScopeLine id="triggers-scope" scope={scope} more={all ? undefined : elsewhere} />
 
