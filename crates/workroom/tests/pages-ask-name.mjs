@@ -21,7 +21,8 @@ const q = JSON.stringify;
 const value = (css) => b.evaluate(`document.querySelector(${q(css)})?.value`);
 // Words put in by the browser itself where the focus is, in place of what is there, and sent with Enter.
 const enter = async (css, text) => {
-  await b.evaluate(`(() => { const el = document.querySelector(${q(css)}); el.focus(); el.select(); })()`);
+  await b.evaluate(`document.querySelector(${q(css)}).focus()`);
+  await b.evaluate(`document.querySelector(${q(css)}).select()`);
   if (text) await b.send("Input.insertText", { text });
   else { await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 }); }
   await b.key("Enter");
@@ -38,7 +39,7 @@ const goesOnInMain = async () => {
   const next = await b.evaluate("(() => { const m = document.querySelector('#main'), e = document.activeElement; return e !== m && m.contains(e); })()");
   return { good: at.endsWith("#main") && next, at, then: await focus() };
 };
-const SETTING ="#settings-name input";
+const SETTING = "#settings-name input";
 const openSettings = async () => { await b.click("#settings-open"); await b.click("#settings-nav [data-section=general]", 10000); await b.wait(SETTING, 10000); };
 const noLine = async () => { await loaded(); return !(await b.visible(LINE)); };
 
