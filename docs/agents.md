@@ -1125,6 +1125,14 @@ agents = "every"
 
 A table has `command` or `url`, not both; `key_header` and `orgs` go with `url` only.
 
+**A short list to pick from.** The Tools page ends with a few services people use, each with what agents can do there and
+whether it needs a key. Pressing one opens the form of a new tool with its name and address filled in, and a link to the
+service's own help page. The list is a file of the page (`web-app/src/pages/known-services.json`): an entry goes in only
+when the service's own pages name the address, with the day that was read. Nothing on it is added or recommended by
+Workroom, and showing it sends nothing. `scripts/known_services.py` asks each address whether it still answers; no test
+runs it, because it goes out to the services themselves. A service that wants you to sign in on its own page is not on
+the list, since Workroom can't do that yet.
+
 **Who may use it** is one of two things. With `agents = "every"`, every task gets the tool, whatever project it is in and
 whichever program runs it, with a named agent or without, and so does every quick chat. A turn of a workflow's step
 that only reads the work ([`access: read`](workflows.md#a-step-that-only-reads)) does not: what a tool changes is outside what Workroom keeps read-only, and

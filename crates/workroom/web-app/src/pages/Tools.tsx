@@ -10,13 +10,14 @@ import { useAbilities, useTools, type Ability } from "@/lib/queries";
 import { go, place } from "@/lib/route";
 import { Page } from "./Page";
 import { ListCard, ProblemNote } from "./accounts-shared";
-import { AddedTools, LINK, SettingLinks, ToolDialog } from "./added-tools";
+import { AddedTools, LINK, openTool, SettingLinks, ToolDialog } from "./added-tools";
+import { KnownServices, type KnownService } from "./known-services";
 import { ConsentNote } from "@/components/app/consent";
 import { Pill, type Tone } from "@/components/app/pill";
 import { ScopeLine, useScope } from "@/components/app/scope";
 
 // Tools: first what every agent can already do with Workroom's own tools (GET /api/abilities: the rows and their words
-// are the server's, so they are what agents are given), then the tools a person added (added-tools.tsx, GET /api/mcp).
+// are the server's, so they are what agents are given), then the tools a person added (added-tools.tsx, GET /api/mcp), then well-known services to add (known-services.tsx).
 
 const ICONS: Record<string, LucideIcon> = {
   search: Search, page: BookOpen, question: MessageCircleQuestion, messages: MessagesSquare, conversations: History, notes: NotebookPen,
@@ -76,7 +77,7 @@ function AbilityRow({ a }: { a: Ability }) {
 export default function ToolsPage() {
   const scope = useScope();
   const q = useTools({ refetchOnMount: "always" }, scope.every);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<KnownService | true | null>(null);
   const problems = q.data?.problems ?? [];
   const unnamed = q.data?.problems_elsewhere ?? 0;
   // A tool that only agents of other organizations have is theirs: here it is counted, not named (`elsewhere`).
@@ -101,7 +102,8 @@ export default function ToolsPage() {
       <Abilities />
       {q.data && <ScopeLine id="tools-scope" scope={scope} more={scope.all ? undefined : q.data.elsewhere ?? 0} />}
       <AddedTools q={q} tools={tools} scope={scope} />
-      {adding && <ToolDialog tool={null} scope={scope} onClose={() => setAdding(false)} />}
+      {q.data && <KnownServices tools={tools} onPick={setAdding} onOpen={openTool} />}
+      {adding && <ToolDialog tool={null} known={adding === true ? undefined : adding} scope={scope} onClose={() => setAdding(null)} />}
     </Page>
   );
 }
