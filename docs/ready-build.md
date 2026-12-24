@@ -44,7 +44,9 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
   not used any more, and the conversation of the task that found it says so. That task's test run builds everything
   itself, and the next ready-made build is made from nothing. When that one is found damaged as well, no third is made
   from the same version of the project, as something else is wrong then: the conversation and the settings say so, and the
-  next is made when the base branch moves or the command changes.
+  next is made when the base branch moves or the command changes. One that was to take the damaged one's place and merely
+  failed (no room on the disk, a command that was stopped) does not count for that: as the project has none then, it is
+  made again from the same version an hour later, and so on until it is there.
 - **The project's check never uses any of it.** It starts from the commit, as before.
 
 ## The copy is made before it is needed
@@ -53,10 +55,10 @@ A copy of several gigabytes can take a minute or more, and an agent seldom runs 
 agent begins to work, Workroom begins the task's copy too:
 
 - It is made at the lowest priority for processor and disk, with a rest after each piece, so that it slows nobody else's
-  runs. The copies of several tasks take turns, a piece of one and then a piece of another. It takes no place in the line
-  of [heavy commands](agents.md#heavy-commands-wait-for-each-other).
+  runs. The copies of several tasks are made one after another, never side by side. It takes no place in the line of
+  [heavy commands](agents.md#heavy-commands-wait-for-each-other).
 - A test run that comes before the copy is whole waits for the rest of it, which is made at ordinary priority from then
-  on and takes no turns with other copies. It does not begin a second one. The run asks for its place among the heavy
+  on and does not wait for other copies. It does not begin a second one. The run asks for its place among the heavy
   commands only once the copy is there. After two seconds the conversation says that it waits, and the agent goes on.
 - A run that is stopped while it waits, or whose turn ends, begins no copy. When a copy cannot be made, the conversation
   says why.
@@ -65,9 +67,9 @@ agent begins to work, Workroom begins the task's copy too:
   memory, so they still take a place. A command that names a folder of the build (`ls target`) is as any other until the
   task has its copy, and so is every command of which it cannot be told.
 - Only a task that is likely to use it gets one ahead: its turn may change files, no test run of it has left a build to
-  go on from, fewer than two of its turns ended well, and at least one in three of the project's last ten tasks made a
-  test run (a command that only reads is none, nor is one that waited and was never run). In a
-  project with fewer than three tasks to go by it is made. A task that is passed over loses nothing but the head start:
+  go on from or still goes on from the turn before, fewer than two of its turns ended well, and at least one in three of
+  the project's last ten tasks made a test run (a command that only reads is none, nor is one that waited and was never
+  run). In a project with fewer than three tasks to go by it is made. A task that is passed over loses nothing but the head start:
   its first run makes the copy.
 - It goes when the turn ends without a test run, when the agent is stopped, and with the task. A copy that waits for a
   run that may never come would hold the disk for each open task; the next turn makes a new one while its agent reads.
@@ -81,6 +83,7 @@ agent begins to work, Workroom begins the task's copy too:
 - When a new ready-made build takes the place of the one that is being copied, the copy is still one whole build: the old
   one's files stay until they are copied.
 - After a restart of Workroom what was half copied is removed, and the turn that goes on begins a new copy.
+- A test run with no sandbox cannot use the ready-made build, so no copy is made for it, ahead or at the run.
 
 A copy has the files' content, times, permissions and links. Extended attributes are not copied.
 

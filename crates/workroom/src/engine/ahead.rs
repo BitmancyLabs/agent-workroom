@@ -7,9 +7,9 @@
 //! ([`Copying::hurry`]). It also ends with Workroom, however that ends, and with a word ([`Copying::stop`]).
 //!
 //! **At the lowest priority** ([`at_lowest_priority`]) is not enough where the disk's scheduler knows none. So the thread
-//! also rests after each piece for as long as the piece took, and of all the copies that no run waits for only one copies a
-//! piece at a time. One that a run waits for takes no turns: it goes on beside them. What is written is sent to the disk
-//! piece by piece: a heap of it in memory would hold up everybody else's forced writes later.
+//! also rests after each piece for as long as the piece took, and of all the copies that no run waits for only one copies at
+//! a time ([`ONE_AT_A_TIME`]). One that a run waits for does not wait for them: it goes on beside them. What is written is
+//! sent to the disk piece by piece: a heap of it in memory would hold up everybody else's forced writes later.
 //!
 //! **One whole build.** Both folders are held open and everything is found through these handles, never by a path again: a
 //! new ready-made build that takes the place of the one that is copied changes nothing here. That one's files stay until
@@ -20,8 +20,9 @@
 //! *damaged* ([`Copying::is_damaged`]): the copy is no use, and the kept build is not used again (`ready.rs`).
 //!
 //! What is copied is a folder of Workroom's own that nothing writes to: files, folders and links, with their times,
-//! permissions and several names, but without extended attributes. Anything else in it is an error, and the task's first
-//! run copies as it did before.
+//! permissions and several names, but without extended attributes. Anything else in it is an error, for a copy made ahead
+//! and for the one that the task's first run then begins alike: that run says why it has none and builds what it needs
+//! itself.
 //!
 //! Area: Checks.
 
@@ -47,9 +48,9 @@ const PIECE_FILES: usize = 64;
 /// The longest rest between two pieces.
 const LONGEST_REST: Duration = Duration::from_secs(2);
 
-/// Held for each piece at the lowest priority and the rest after it. However many tasks begin at once, their copies go on
-/// in turns, a piece of one and then a piece of another, and never two pieces side by side. A copy that a run waits for
-/// does not take it.
+/// Held for each piece at the lowest priority and the rest after it. However many tasks begin at once, there are never two
+/// pieces side by side: their copies are made one after another. The lock hands nothing on in turn, so the copy that has it
+/// mostly takes it again for its next piece, until it is whole. A copy that a run waits for does not take it.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// The path of `rel` below the open folder, whatever that folder is called by now.
