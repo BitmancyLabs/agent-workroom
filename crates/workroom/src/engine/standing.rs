@@ -8,6 +8,7 @@
 
 use std::time::Instant;
 
+use super::at_once::AtOnce;
 use super::*;
 
 /// The longest one request waits. A client that waits longer asks again, so a connection is never held for hours.
@@ -17,9 +18,8 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// How much of a failed check's output is told.
 const CHECK_END: usize = 4000;
 
-/// The words for where a task stands, each with whether it goes on by itself (`true`: a wait goes on too).
-/// Those that wait on the person are [`NEEDS_YOU`]; `not_started`, `ended`, `answered`, `finished` and `discarded` wait
-/// on nobody.
+/// The words for a task that goes on by itself: a wait for it goes on too. Whose move the others wait for is said in
+/// `whose_move.rs`.
 const GOES_ON: &[&str] = &[
     "working",
     "resting",
@@ -32,19 +32,6 @@ const GOES_ON: &[&str] = &[
     "line_to_finish",
     "finishing",
 ];
-const NEEDS_YOU: &[&str] = &[
-    "asks",
-    "before_you_start",
-    "held",
-    "decide",
-    "failed",
-    "stopped",
-    "interrupted",
-    "check_failed",
-    "check_unsure",
-    "sent_back",
-    "ready",
-];
 
 /// Held by a turn's thread from its start until what follows the turn has begun.
 pub(super) struct Following {
@@ -55,11 +42,17 @@ pub(super) struct Following {
 impl Drop for Following {
     fn drop(&mut self) {
         let mut following = lock(&self.engine.following);
+        let mut over = false;
         if let Some(n) = following.get_mut(&self.task_id) {
             *n -= 1;
             if *n == 0 {
                 following.remove(&self.task_id);
+                over = true;
             }
+        }
+        drop(following);
+        if over {
+            self.engine.at_rest_now(self.task_id);
         }
     }
 }
@@ -113,10 +106,10 @@ impl Engine {
         let mut before = "";
         loop {
             let all = waits::HoldsAll::default();
-            let (task, standing) = self.standing_when(task_id, &all, &row_read)?;
+            let (task, standing, own) = self.standing_when(task_id, &all, &row_read)?;
             let at_rest = !GOES_ON.contains(&standing);
             if standing == before && at_rest || !at_rest && Instant::now() >= until {
-                return self.status_of(task, standing);
+                return self.status_of(task, standing, &own);
             }
             before = standing;
             if !at_rest {
@@ -136,7 +129,7 @@ impl Engine {
                 c,
                 "SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.kind != ?1 \
                  AND (?2 = 0 OR t.project_id = ?2) \
-                 AND (?3 OR (t.state NOT IN ('merged', 'discarded') AND t.archived_ts = 0)) ORDER BY t.id DESC",
+                 AND (?3 OR (t.state NOT IN ('merged', 'done', 'discarded') AND t.archived_ts = 0)) ORDER BY t.id DESC",
                 params![chats::CHATS, project.unwrap_or(0), all],
             )
         })?;
@@ -144,13 +137,18 @@ impl Engine {
         let tasks: Vec<Value> = rows
             .iter()
             .filter_map(|r| self.standing(r["id"].as_i64()?, &all_held).ok())
-            .map(|(task, standing)| self.in_short(task, standing))
+            .map(|(task, standing, own)| self.in_short(task, standing, &own))
             .collect();
         Ok(json!({ "tasks": tasks }))
     }
 
-    /// The task's row, with what its next turn waits for (`waits`, or `line`), and the word for where it stands.
-    fn standing(&self, task_id: i64, all: &waits::HoldsAll) -> R<(Value, &'static str)> {
+    /// The task's row, with what its next turn waits for (`waits`, or `line`), the word for where it stands, and the
+    /// rows that say so, all read now as of one moment (`at_once.rs`).
+    pub(super) fn standing(
+        &self,
+        task_id: i64,
+        all: &waits::HoldsAll,
+    ) -> R<(Value, &'static str, AtOnce)> {
         self.standing_when(task_id, all, || ())
     }
 
@@ -159,21 +157,14 @@ impl Engine {
         task_id: i64,
         all: &waits::HoldsAll,
         row_read: impl Fn(),
-    ) -> R<(Value, &'static str)> {
-        // Asked before the row is read: what goes on now and ends meanwhile leaves its mark in the row.
-        let busy = lock(&self.following).contains_key(&task_id)
-            || lock(&self.checking).contains_key(&task_id);
-        // A run of its workflow's actions writes the row more than once, so one that begins meanwhile leaves a row
-        // of its middle, which reads as a task at rest: whether one holds the task is read with the row, as one
-        // moment. (A test holds this reader here, before the row.)
-        let (mut task, acted_on) = self.with_acted_on(|| {
-            crate::test_hooks::wait(test_hook!("WORKROOM_TEST_STANDING_HOLD"));
-            self.row("tasks", task_id)
+    ) -> R<(Value, &'static str, AtOnce)> {
+        let (task, own) = self.at_once(Some(task_id), |c| {
+            db::one(c, "SELECT * FROM tasks WHERE id = ?1", params![task_id])
         })?;
         row_read();
-        let busy = busy || acted_on.has(&task);
-        let word = self.word_for(task_id, &mut task, busy, all)?;
-        Ok((task, word))
+        let mut task = task.ok_or_else(|| not_found("task", task_id))?;
+        let word = self.word_for(&mut task, own.is_busy(task_id), all, &own)?;
+        Ok((task, word, own))
     }
 
     /// The word for where the task stands, its own row read now (`standing`'s second part).
@@ -184,15 +175,19 @@ impl Engine {
             .1
     }
 
-    fn word_for(
+    /// `standing`'s second part: the word for a row that is read. `busy`: something held the task as it was read.
+    /// `rows`: those read with it, of the task or of all. For a task at rest nothing else is read.
+    pub(super) fn word_for(
         &self,
-        task_id: i64,
         task: &mut Value,
         busy: bool,
         all: &waits::HoldsAll,
+        rows: &AtOnce,
     ) -> R<&'static str> {
+        let task_id = task["id"].as_i64().unwrap_or(0);
         match TaskState::of(task) {
             Some(TaskState::Discarded) => return Ok("discarded"),
+            Some(TaskState::Done) => return Ok("done"),
             Some(TaskState::Merged) if !busy => {
                 // Its work is in, and the start of the project's command after Finish is not written yet. Asked first:
                 // what goes on now and ends meanwhile has said it.
@@ -211,11 +206,13 @@ impl Engine {
             }
             _ => {}
         }
-        if self.waits(task_id, "permissions", "pending")? {
+        if rows.pending.contains_key(&task_id) {
             return Ok("asks");
         }
         // Its finished work waits to go into the project, for its check perhaps (`finish_line.rs`).
-        if self.in_finish_line(task_id) {
+        let finish = rows.finish(task_id);
+        let in_finish = finish["state"].as_str().unwrap_or("");
+        if ["waits", "going"].contains(&in_finish) {
             return Ok("line_to_finish");
         }
         if busy || task["state"] == TaskState::Working {
@@ -225,10 +222,18 @@ impl Engine {
         if flow.waiting_for_person() == "held" {
             return Ok("held");
         }
-        let waits = self.waits_now(task, all)?;
+        // A task of the state has both on it already: they are not worked out twice.
+        let said = task.get("waits").is_some();
+        let waits = if said {
+            task["waits"].clone()
+        } else {
+            self.waits_for(task, rows.to_start.get(&task_id), all)
+        };
         // One that is being started is in the line still, and not in its view.
-        let in_line = self.in_line(task_id);
-        let line = if in_line {
+        let in_line = rows.in_line.contains(&task_id);
+        let line = if in_line && said {
+            task["line"].clone()
+        } else if in_line {
             self.say_line(task_id, all.line_of(self, task_id), &waits, all)
         } else {
             Value::Null
@@ -249,18 +254,23 @@ impl Engine {
             return Ok(word);
         }
         // Its agent combined it for the line, which has not looked at it yet, or its check runs.
-        if self.finish_combining(task_id) {
+        if in_finish == "combines" {
             return Ok("line_to_finish");
         }
         // One that the person finished and that did not go in is theirs, whatever its workflow waits for.
-        if task_facts::waits_for_room(task) && !self.left_finish_line(task_id) {
-            task["line"] = self
-                .room_waits_view()
-                .remove(&task_id)
-                .unwrap_or(Value::Null);
+        if task_facts::waits_for_room(task) && in_finish != "left" {
+            if !said {
+                task["line"] = self
+                    .room_waits_view()
+                    .remove(&task_id)
+                    .unwrap_or(Value::Null);
+            }
             return Ok("waits_for_room");
         }
-        if task["state"] == TaskState::New && self.waits_for_tasks(task_id) {
+        if said && task["line"]["for"] == "after" {
+            return Ok("waits_for_tasks");
+        }
+        if !said && task["state"] == TaskState::New && self.waits_for_tasks(task_id) {
             task["line"] = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
             return Ok("waits_for_tasks");
         }
@@ -277,72 +287,64 @@ impl Engine {
             return Ok("not_started");
         }
         // The agent asked to read a folder and ended its turn: it goes on when it is answered.
-        if self.waits(task_id, "shares", "asked")? {
+        if rows.asked.contains(&task_id) {
             return Ok("asks");
         }
         // Its last turn was to combine it, and failed at that: why it did not go in says both.
-        if self.finish_not_combined_yet(task_id) {
+        if finish_combine::not_combined_yet(finish) {
             return Ok("sent_back");
         }
-        let turn = self.last_author_turn(task_id)?;
+        let turn = rows.last_turn(task_id);
         match turn["state"].as_str() {
             // Its step ended it, having its answer already: nothing was left undone.
-            Some("stopped") if ended_early::is_so(&turn) => {}
+            Some("stopped") if ended_early::is_so(turn) => {}
             Some("failed") => return Ok("failed"),
             Some("stopped") => return Ok("stopped"),
             Some("interrupted") => return Ok("interrupted"),
             _ => {}
         }
-        if self.is_chat(task_id) {
+        if rows.is_chat(task) {
             return Ok("answered");
         }
-        let check = self.last_check(task_id);
-        if check["current"] == json!(true) {
-            match check["state"].as_str() {
-                Some("failed" | "error") => return Ok("check_failed"),
-                Some("unsure") => return Ok("check_unsure"),
-                _ => {}
+        // On the commit the task is at, as the page says it of the check: git is not asked. Where that commit was never
+        // kept, the latest check is what is known of the work.
+        if let Some(check) = rows.checks.get(&task_id) {
+            if check["head"] != "" && [&check["head"], &json!("")].contains(&&task["head_sha"]) {
+                match check["state"].as_str() {
+                    Some("failed" | "error") => return Ok("check_failed"),
+                    Some("unsure") => return Ok("check_unsure"),
+                    _ => {}
+                }
             }
         }
         // Finished, and not in the project: also once its agent has put right what kept it out, until the person
         // finishes it again.
-        if self.left_finish_line(task_id) {
+        if in_finish == "left" {
             return Ok("sent_back");
         }
         // Its own workflow has ended, and there is nothing on its branch to merge.
-        let ended = self.ended_in_flow(task, &mut HashMap::new());
+        let ended = self.ended_in_flow(task, &mut rows.versions.borrow_mut());
         if ended["category"] == "done" && ended["changed"] == json!(false) {
             return Ok("ended");
         }
-        Ok("ready")
+        Ok(self.word_of_files(task, || rows.unfetched.contains(&task_id)))
     }
 
-    /// Whether a row of `table` in `state` is the task's.
-    fn waits(&self, task_id: i64, table: &str, state: &str) -> R<bool> {
-        let row = self.db(|c| {
-            db::one(
-                c,
-                &format!("SELECT 1 FROM {table} WHERE task_id = ?1 AND state = ?2"),
-                params![task_id, state],
-            )
-        })?;
-        Ok(row.is_some())
-    }
-
-    fn in_short(&self, mut task: Value, standing: &str) -> Value {
+    fn in_short(&self, mut task: Value, standing: &str, own: &AtOnce) -> Value {
+        let next = self.whose_move(&task, standing, own);
         self.say_runs_as(&mut task);
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .unwrap_or(Value::Null);
         json!({
             "id": task["id"], "title": task["title"], "project": project["name"], "project_id": task["project_id"],
-            "state": task["state"], "standing": standing, "needs_you": NEEDS_YOU.contains(&standing),
+            "state": task["state"], "standing": standing, "needs_you": next["who"] == "you", "move": next,
             "runs_as": task["runs_as"], "runs_as_name": task["runs_as_name"], "agent": actions::own_agent_of(&task)["agent_name"],
             "model": task["model"], "created_ts": task["created_ts"], "waits": task["waits"], "line": task["line"],
         })
     }
 
-    fn status_of(&self, task: Value, standing: &str) -> R<Value> {
+    fn status_of(&self, task: Value, standing: &str, own: &AtOnce) -> R<Value> {
         let id = task["id"].as_i64().unwrap_or(0);
         let check = match self.last_check(id) {
             Value::Null => Value::Null,
@@ -379,7 +381,7 @@ impl Engine {
             "after_finish": if after.is_null() { Value::Null } else { json!({"state": after["after_finish"], "text": after["text"]}) },
         });
         if let (Some(out), Value::Object(short)) =
-            (out.as_object_mut(), self.in_short(task, standing))
+            (out.as_object_mut(), self.in_short(task, standing, own))
         {
             out.extend(short);
         }
@@ -568,6 +570,7 @@ mod tests {
             ("idle", "stopped", "stopped"),
             ("idle", "interrupted", "interrupted"),
             ("merged", "done", "finished"),
+            ("done", "done", "done"),
             ("discarded", "done", "discarded"),
         ] {
             assert_eq!(word(task(&e, state, turn)), want, "{state} {turn}");
@@ -634,7 +637,7 @@ mod tests {
             set("DELETE FROM resume_after_limit WHERE task_id = ?1");
         };
         assert_eq!(
-            stands(e.task_status_when(id, 0, starts).unwrap()),
+            stands(e.task_status_when(id, 1, starts).unwrap()),
             "working"
         );
         // At rest for good, it is said without a wait, also to one who would wait.

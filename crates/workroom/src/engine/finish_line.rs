@@ -1165,6 +1165,18 @@ impl Engine {
         self.finish_let_go(task_id, "you wrote to it");
     }
 
+    /// The task is closed with nothing to bring in: what is kept of its being sent back goes. One that waits in the line
+    /// is never closed (`done.rs`), and nothing here has the line looked along: closing brings no work in, of any task.
+    pub(super) fn finish_closed(&self, task_id: i64) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "DELETE FROM finish_line WHERE task_id = ?1 AND state = 'left'",
+                params![task_id],
+            )
+        });
+    }
+
     /// The person had the task brought up to date: what it was sent back for is being seen to. One that waits is
     /// looked at for its work as always.
     pub(super) fn finish_updated(&self, task_id: i64) {

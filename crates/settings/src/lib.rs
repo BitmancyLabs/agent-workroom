@@ -187,6 +187,10 @@ pub(crate) const WARM_MINUTES: &str = "agent.warm_minutes";
 /// `engine::restart`).
 pub(crate) const RESTART_WAIT_MINUTES: &str = "restart.wait_minutes";
 
+/// How long whoever drives a task for the person may be quiet before the task is the person's
+/// ([`Settings::maker_quiet_secs`], `engine::whose_move`). 0: it never becomes theirs that way.
+pub const MAKER_QUIET_HOURS: &str = "tasks.maker_quiet_hours";
+
 /// How many days an "always allow" given for a project holds before it lapses and Workroom asks again
 /// ([`Settings::project_allow_secs`], `engine::lapses`). 0, the default: until the person takes it back.
 pub const PROJECT_ALLOW_DAYS: &str = "rules.project_allow_days";
@@ -587,6 +591,12 @@ impl Settings {
     /// ([`RESTART_WAIT_MINUTES`]). A value the file check would refuse reads as the default.
     pub fn restart_wait_secs(&self) -> u64 {
         self.count(RESTART_WAIT_MINUTES) * 60
+    }
+
+    /// How many seconds a task's maker may be quiet before the task is the person's, 0 for as long as it likes
+    /// ([`MAKER_QUIET_HOURS`]). A value the file check would refuse reads as the default.
+    pub fn maker_quiet_secs(&self) -> u64 {
+        self.count(MAKER_QUIET_HOURS) * 3600
     }
 
     /// How many seconds an "always allow" given for a project holds, 0 for until it is taken back

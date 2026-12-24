@@ -61,7 +61,7 @@ try {
   await openPage();
   await b.wait(`#pp-threads [data-task="${tid}"]`, 15000);
   const group = await b.evaluate(`document.querySelector('#pp-threads [data-task="${tid}"]').dataset.group`);
-  ok(group === "you", "a task that answered and waits for the person is under Waiting on you", group);
+  ok(group === "answer", "a task that answered and changed no file is under Answers to read", group);
   ok(/1 waiting on you/.test(await b.text(page)), "the head counts what waits on the person");
   await w.shot("project-tasks.png");
   // The find box narrows the list by the tasks' words.

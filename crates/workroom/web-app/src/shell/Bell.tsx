@@ -26,6 +26,7 @@ import { go, useRoute } from "../lib/route";
 import { ago } from "../lib/time";
 import { toast } from "../lib/toast";
 import type { Notice } from "../lib/notices";
+import { STATE_WORDS } from "../lib/words";
 import { openNews } from "./WhatsNew";
 
 // The open organization's, and this computer's own (a new version); the server leaves the others' out.
@@ -114,7 +115,7 @@ function NoticeRow({ n, org, onOpen }: { n: Notice; org: string; onOpen: () => v
             {n.waiting === true && <span className="rounded-full bg-wb-s-amber-bg px-1.5 font-sans font-semibold text-wb-s-amber">waits for you</span>}
             {n.waiting === false && <span className="font-sans">{n.kind === "asks" ? "answered" : "no longer held"}</span>}
             {n.now === "finish" && <span data-now="finish" className="rounded-full bg-wb-s-green-bg px-1.5 font-sans font-semibold text-wb-s-green">{`finish it to merge into ${n.into || "the base branch"}`}</span>}
-            {(n.now === "merged" || n.now === "discarded") && <span data-now={n.now} className="font-sans">{n.now}</span>}
+            {n.now && n.now !== "finish" && <span data-now={n.now} className="font-sans">{STATE_WORDS[n.now][0]}</span>}
           </span>
         </span>
       </button>

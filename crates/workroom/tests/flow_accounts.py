@@ -201,8 +201,10 @@ def accounts(base, others):
         h.wait(tz["id"], lambda v: any("now runs" in (e["data"].get("text") or "") for e in v["events"] if e["kind"] == "note"))
         until(lambda: record_of(h, tz["id"], "session.started_afresh"), "the step in the record", 20, 0.05)
         vz = h.task(tz["id"])
+        # Workroom's own look at the settings may clear the conversation just before the answer: it tells the item after.
+        until(lambda: any("now runs" in (e["data"].get("text") or "") for e in h.task(tz["id"])["events"] if e["kind"] == "note"),
+              "the item to be told why its conversation starts anew", 10)
         check(old_session and vz["sessions"][0]["agent_session"] == "" and f"item {tz['id']} starts a new conversation" in moved["said"]
-              and any("now runs" in (e["data"].get("text") or "") for e in vz["events"] if e["kind"] == "note")
               and record_of(h, tz["id"], "session.started_afresh"),
               "switched anyway, the item forgets the old program's conversation, is told why, and the record has it", moved["said"])
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})

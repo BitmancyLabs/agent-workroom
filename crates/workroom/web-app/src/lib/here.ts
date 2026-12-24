@@ -15,9 +15,10 @@ import { isArchived } from "./archive";
 import { isChatProject, placeName } from "./chats";
 import { chooseOrg, setOrg, useOrg, useOrgs, type Org, type Orgs } from "./org";
 import { queryClient } from "./query";
+import { yoursOf } from "./move";
 import { dropBeside, getRoute, go, useRoute, type Beside, type Route, type View } from "./route";
 import { roomsNow, useRooms, type RoomRow } from "./rooms";
-import { isHeld, waitsOnYou } from "./words";
+import { isClosed, isHeld } from "./words";
 
 export type Elsewhere = { org: Org; open: number; waiting: number };
 export type Here = {
@@ -84,8 +85,8 @@ export const projectsIn = (st: any, org: string): any[] => {
   return (st?.projects ?? []).filter((p: any) => !orgs.length || orgOfProject(st, orgs, p.id) === org);
 };
 
-// What waits on the person, of a state or of one organization's part of it.
-const waitsIn = (st: any): any[] => [...(st.tasks ?? []).filter(waitsOnYou), ...(st.held_messages ?? []), ...(st.proposals ?? []), ...(st.shares ?? []), ...(st.suggestions ?? [])];
+// What waits on the person, of a state or of one organization's part of it. Which tasks do is the server's word.
+const waitsIn = (st: any): any[] => [...yoursOf(st), ...(st.held_messages ?? []), ...(st.proposals ?? []), ...(st.shares ?? []), ...(st.suggestions ?? [])];
 /** How many cards Needs you has. */
 export const needsCount = (here: Here | null): number => (here ? waitsIn(here.st).length : 0);
 
@@ -113,7 +114,7 @@ function hereOf(st: any, orgs: Org[], id: string): Here {
   const mine = part(id);
   const others = orgs.filter((o) => o.id !== id).map((org) => {
     const its = part(org.id);
-    return { org, waiting: waitsIn(its).length, open: its.tasks.filter((t: any) => !t.chat && !["merged", "discarded"].includes(t.state) && !isArchived(t)).length };
+    return { org, waiting: waitsIn({ ...st, ...its }).length, open: its.tasks.filter((t: any) => !t.chat && !isClosed(t) && !isArchived(t)).length };
   });
   const heldElsewhere = all.filter((t) => placed.get(t.id) !== id && isHeld(t)).length;
   const holds = (p: number | null | undefined) => !known || isChatProject(st, p as number) || (ofProject(p) ?? id) === id;

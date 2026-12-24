@@ -316,12 +316,13 @@ impl Reader<'_> {
     }
 
     fn reopened(&mut self, e: &Event) -> Result<Option<Said>, String> {
-        // Merged or discarded, as it was last closed: taking up again what was given up is not work that came back.
+        // Merged, closed with nothing to bring in, or discarded, as it was last closed: taking up again what was given up,
+        // or an answer to ask more about it, is not work that came back.
         let was: Option<String> = self
             .c
             .prepare_cached(
                 "SELECT json_extract(data, '$.state') FROM events WHERE kind = 'state' AND task_id = ?1 AND id < ?2 \
-                 AND json_extract(data, '$.state') IN ('merged', 'discarded') ORDER BY id DESC LIMIT 1",
+                 AND json_extract(data, '$.state') IN ('merged', 'done', 'discarded') ORDER BY id DESC LIMIT 1",
             )
             .map_err(err)?
             .query_row(params![e.task, e.id], |r| r.get(0))

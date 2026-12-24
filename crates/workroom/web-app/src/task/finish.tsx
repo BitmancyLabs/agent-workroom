@@ -10,6 +10,7 @@ import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
 import { combiner, doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
+import { CLOSE_TITLE, CLOSED } from "./done";
 import { StatePill } from "./pills";
 import { keepChoice, letAgentCombine, useChooseVersions, type Pick, type Versions } from "./versions";
 
@@ -21,6 +22,8 @@ const commandsAfter = (diff: any, folder: string) =>
 // What the confirm says a Finish does, from the task's diff: the branch at the commit read, into the base branch.
 export function finishAsk(diff: any, base: string): { title: string; body: string; yes: string } {
   const files = diff?.files?.length ?? 0;
+  // Finish of a task that changed no file closes it: nothing goes into the project, and nothing waits in line.
+  if (diff?.files && !files && !diff.uncommitted) return { title: "Close this task?", body: CLOSE_TITLE, yes: "Close it" };
   // A plain folder Workroom keeps the history of: said without git, to someone who need not know it is there.
   if (diff?.kept) {
     return {
@@ -91,7 +94,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
       throw e;
     }), null);
     // Others are ahead, or its check still runs: it has its place, and nothing went in yet.
-    const said = (done: any) => toast(done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}. It goes in by itself.`
+    const said = (done: any) => toast(done.closed ? CLOSED : done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}. It goes in by itself.`
       : done.changed === false ? "Finished. There was nothing new to add." : ok);
     if (merged) said(merged);
     // The base has newer work on the same files: the agent combines the two in the task, when the person says so.

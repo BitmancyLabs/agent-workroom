@@ -399,6 +399,8 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("task.push", "pushed {branch} to {remote}"),
     a("task.draft_pr", "opened a draft pull request of {branch} into {into}"),
+    a("task.done", "ended it: nothing had changed, so there was nothing to bring in"),
+    a("task.hand_over", "gave the next move to the person: {why}"),
     a("task.discard", "discarded"),
     a("try.make", "gave one task to {count} agents"),
     a("try.keep", "kept task {kept}, one of {count} attempts at the same work"),

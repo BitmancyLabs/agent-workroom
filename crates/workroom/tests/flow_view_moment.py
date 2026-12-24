@@ -63,14 +63,18 @@ def view_moment(base, others):
             return got[0] if got else ("", {"failed": "the read did not come back"})
 
         card = lambda task: [c for s in h.ok("GET", f"/api/board?project={pa}&workflow=ask")["steps"] for c in s["tasks"] if c["id"] == task][0]
-        for where, read in (("task's view", lambda t: (lambda v: (v["task"]["step"], v["workflow"]))(h.task(t))),
+        for where, read in (("task's view", lambda t: (lambda v: (v["task"]["step"], {**v["workflow"], "move": v["task"]["move"]}))(h.task(t))),
                             ("board's card", lambda t: (lambda c: (c["step"], c["status"]))(card(t)))):
             t = h.new_task(pa, "say hi", title=f"Read in a move by the {where}", workflow="ask")
             step, w = read_in_the_move(t, lambda: read(t))
             check(step == "mine" and w.get("busy") is True and not w.get("waiting"),
                   f"the {where} of a task read in the middle of a workflow's move says the workflow is acting on it, not that it is at rest in its new step",
                   f"step {step!r}, busy {w.get('busy')}, waiting {w.get('waiting')} {w.get('failed', '')}")
+            if where == "task's view":
+                check(w.get("move", {}).get("who") == "", "and it says that nobody has the next move, though the item waits for the person by then", str(w.get("move")))
             step, w = read(t)
+            if where == "task's view":
+                check(w["move"]["who"] == "you" and w["move"]["level"] == "stops", "read once the move has ended, the next move is the person's", str(w["move"]))
             check(step == "mine" and w["busy"] is False and w["waiting"] and (where != "task's view" or [o["word"] for o in w["offered"]] == ["go"]),
                   f"and read once the move has ended, the {where} says the item waits for the person", str(w)[:300])
 

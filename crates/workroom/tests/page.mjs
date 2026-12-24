@@ -27,7 +27,7 @@ const ED = "#followup [contenteditable]";
 try {
   const url = w.url;
   b = await openBrowser(`${base}/chrome`);
-  const ready = () => b.until("document.querySelector('#t-state').textContent === 'ready for you'", "the turn to end", 40000);
+  const ready = () => b.until("['ready for you', 'answer ready to read'].includes(document.querySelector('#t-state').textContent)","the turn to end", 40000);
   const shot = (name) => (pictures ? b.shot(path.join(pictures, name)) : null);
   const mode = () => b.evaluate("document.querySelector('#task-mode').dataset.value");
   // The page's one menu for a choice (the design kit's Picker), driven as a person does: its button, then the item with
@@ -353,8 +353,11 @@ try {
   await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
   await b.until("/the answer was: gamma/.test(document.querySelector('#stream').textContent)", "the answer to reach the agent");
   ok(true, "a question can be answered in the person's own words");
-  await b.until("document.title === 'Workroom'", "the title to have nothing waiting");
-  ok(true, "with nothing waiting the title is plain again");
+  // One again, and another one: the request and the question are answered, and the turn wrote a file, so to finish the
+  // task or to write on is the person's move. "One" was never started, which waits for nobody.
+  await b.until("document.title === '(1) Workroom'", "the title to follow");
+  const left = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => ({ ...s.needs_you, asks: s.waiting.length, why: s.tasks.find((t) => t.id === 2).move.why }))");
+  ok(left.count === 1 && JSON.stringify(left.tasks) === "[2]" && left.asks === 0 && left.why === "ready", "the turn over, the title counts the one task that is ready for the person, and no request any more", JSON.stringify(left));
   await b.until("/Goes ahead[\\s\\S]*Write/.test(document.querySelector('#d-facts').textContent)", "the details to follow");
   // The chip and the note in the conversation come from separate updates: both are waited for, not the chip alone.
   await b.until("/check passed/.test(document.querySelector('#t-check').textContent) && /test -f a\\.txt/.test(document.querySelector('#t-check .pill')?.title ?? '') && /The check passed/.test(document.querySelector('#stream').innerText)", "the check after the turn", 30000).catch(() => {});
@@ -413,7 +416,7 @@ try {
   await shot("finish-confirm.png");
   await confirmWith("Not yet");
   ok(!fs.existsSync(`${repo}/later.txt`), "Not yet merges nothing");
-  await b.click("#fin-merge"); await confirmWith("Add to main"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
+  await b.click("#fin-merge"); await confirmWith("Add to main"); await b.until("document.querySelector('#t-state').textContent === 'in the project'", "the finish");
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`) && fs.existsSync(`${repo}/other.txt`), "looked at again, it is merged, onto the base branch as it is now");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");

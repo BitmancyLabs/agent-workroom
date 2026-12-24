@@ -13,8 +13,8 @@ use crate::engine::{Placing, Thing};
 
 /// What stays of a project of another organization.
 const PROJECT: &[&str] = &["id", "org"];
-/// What stays of a task of another organization: where it is, and what says whether it waits on the person
-/// (`waitsOnYou` in the page's lib/words.ts). None of it is anyone's words.
+/// What stays of a task of another organization: where it is, and what says whether it waits on the person (whose move
+/// it is, beside this in [`bare_task`]: `isYours` in the page's lib/move.ts). None of it is anyone's words.
 const TASK: &[&str] = &[
     "id",
     "project_id",
@@ -52,6 +52,8 @@ fn bare_task(task: &Value) -> Value {
         ("last_turn", &["state"]),
         ("finish_line", &["state", "still", "kind"]),
         ("ended_in", &["category", "changed"]),
+        // Not its words, nor who drives the task: a script's name is somebody's.
+        ("move", &["who", "why", "level"]),
     ] {
         if task[part].is_object() {
             kept[part] = of_it(&task[part], fields);
@@ -481,14 +483,15 @@ mod tests {
     #[test]
     fn a_task_of_another_organization_keeps_where_it_is_and_whether_it_waits() {
         let task = json!({"id": 7, "project_id": 2, "state": "idle", "title": "Quokka", "branch": "quokka", "lead_of": 0,
-            "last_turn": {"state": "failed", "reason": "quokka"}, "line": null, "a_field_added_later": "quokka",
+            "last_turn": {"state": "failed", "reason": "quokka"}, "line": null,
+            "move": {"who": "maker", "why": "failed", "level": "", "maker": {"kind": "command", "id": 0, "name": "quokka"}, "words": "waiting for quokka"}, "a_field_added_later": "quokka",
             "flow": "{\"waiting\": true, \"step\": \"quokka\", \"running\": {\"action\": \"command\", \"said\": \"quokka\"}}"});
         let kept = bare_task(&task);
         assert!(!kept.to_string().contains("quokka") && !kept.to_string().contains("Quokka"));
         assert_eq!(
             kept,
             json!({"id": 7, "project_id": 2, "state": "idle", "lead_of": 0, "elsewhere": true,
-                "last_turn": {"state": "failed"}, "flow": {"waiting": true, "running": {"action": "command"}}})
+                "last_turn": {"state": "failed"}, "move": {"who": "maker", "why": "failed", "level": ""}, "flow": {"waiting": true, "running": {"action": "command"}}})
         );
         // What its workflow wrote cannot be read: nothing of it is passed on.
         let broken = bare_task(&json!({"id": 7, "flow": "quokka {"}));

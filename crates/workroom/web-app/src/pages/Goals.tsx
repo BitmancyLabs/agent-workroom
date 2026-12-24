@@ -22,7 +22,7 @@ import { projectsIn } from "../lib/here";
 import { againGoals, goalsPath, rollUp, STATUS_WORDS, tasksOfGoal, useAllGoals, useGoalsLive, useOrgGoals, type Goal } from "../lib/goals";
 import { useOrgPlace } from "../lib/org";
 import { useNav } from "../lib/route";
-import { CHECK_WAIT, COMMAND_WAIT, restWords, stageOf } from "../lib/words";
+import { CHECK_WAIT, COMMAND_WAIT, isClosed, restWords, stageOf } from "../lib/words";
 import { newTask } from "../lib/newTask";
 import { OtherOrgs } from "./OtherOrgs";
 import { Page } from "./Page";
@@ -36,6 +36,7 @@ const ICON: Record<string, typeof Flag> = { active: Flag, paused: CirclePause, d
 const STAGE_WORDS: Record<string, [string, Tone]> = {
   asks: ["asks you", "amber"], held: ["let it in?", "amber"], failed: ["turn failed", "red"], yours: ["your turn", "amber"],
   finish: ["finish it", "green"], running: ["running", "primary"], checking: [CHECK_WAIT, "primary"], command: [COMMAND_WAIT, "primary"], line: ["waits in line", "muted"], finishing: ["in line to finish", "muted"], new: ["not started", "muted"],
+  answer: ["answer to read", "primary"], maker: ["waits for someone else", "muted"], busy: ["finishing up", "muted"], rest: ["at rest", "muted"], ended: ["done in its workflow", "muted"],
 };
 
 function Figure({ n, words, tone, id }: { n: number; words: string; tone?: string; id: string }) {
@@ -50,7 +51,7 @@ function GoalCard({ g, org, st, delay, onEdit, onRemove }: { g: Goal; org: strin
   const { go } = useNav();
   const tasks = tasksOfGoal(st, org, g.id);
   const r = rollUp(tasks);
-  const open = tasks.filter((t) => t.state !== "merged").sort((a, b) => (b.state_ts ?? 0) - (a.state_ts ?? 0));
+  const open = tasks.filter((t) => !isClosed(t)).sort((a, b) => (b.state_ts ?? 0) - (a.state_ts ?? 0));
   const projects = projectsIn(st, org);
   const [label, about] = STATUS_WORDS[g.status] ?? [g.status, ""];
   const Ic = ICON[g.status] ?? Flag;

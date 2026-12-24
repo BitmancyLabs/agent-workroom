@@ -13,7 +13,7 @@ import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { Said } from "@/components/app/said";
 import { act, api } from "../lib/api";
-import { checkWaits, commandWaits, type CommandWaits } from "../lib/words";
+import { checkWaits, commandWaits, isClosed, type CommandWaits } from "../lib/words";
 import { awaited, CATEGORY_DOT, commandAwaited, workflowPlace } from "../lib/workflows";
 
 type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null; starts?: boolean };
@@ -98,7 +98,7 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   const there = `#${workflowPlace(org, flow.id, { step: flow.step?.id })}`;
   const steps: FlowStep[] = flow.steps ?? [];
   const name = (sid: string) => steps.find((s) => s.id === sid)?.name || sid;
-  const open = !["merged", "discarded"].includes(task.state);
+  const open = !isClosed(task);
   const working = task.state === "working";
   // While it waits for the project's check, or for its command's place, nothing acts on the item: it can be moved, and
   // the wait ended. A command that has not begun also gives way to an outcome.

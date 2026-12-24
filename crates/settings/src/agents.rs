@@ -532,6 +532,9 @@ pub struct Agents {
     pub warm_secs: u64,
     /// `restart.wait_minutes`, in seconds: how long a restart waits for running commands to end; 0 for not at all.
     pub restart_wait_secs: u64,
+    /// `tasks.maker_quiet_hours`, in seconds: how long a task's maker may be quiet before the task is the person's; 0
+    /// for as long as it likes.
+    pub maker_quiet_secs: u64,
     /// `backup.keep`: how many daily backups are kept; 0 makes none.
     pub backup_keep: usize,
     /// `rules.project_allow_days`, in seconds: how long an "always allow" for a project holds; 0 for until taken back.
@@ -630,6 +633,7 @@ impl Agents {
             quiet_secs: settings.quiet_secs(),
             warm_secs: settings.warm_secs(),
             restart_wait_secs: settings.restart_wait_secs(),
+            maker_quiet_secs: settings.maker_quiet_secs(),
             backup_keep: settings.backup_keep(),
             project_allow_secs: settings.project_allow_secs(),
             fallback: settings.fallback(),

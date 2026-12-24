@@ -249,7 +249,7 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT id, project_id, org, workflow, workflow_sha, step, visits, state, flow, parent_id, head_sha, \
-                 base_sha, archived_ts FROM tasks WHERE state NOT IN ('merged', 'discarded') \
+                 base_sha, archived_ts FROM tasks WHERE state NOT IN ('merged', 'done', 'discarded') \
                  AND workflow NOT IN ('', 'simple') ORDER BY id",
                 [],
             )
@@ -719,7 +719,7 @@ impl Engine {
                 db::rows(
                     c,
                     "SELECT id, state, workflow, flow FROM tasks WHERE flow LIKE '%\"room\":{%' \
-                     AND state NOT IN ('merged', 'discarded')",
+                     AND state NOT IN ('merged', 'done', 'discarded')",
                     [],
                 )
             })
