@@ -71,6 +71,13 @@ impl Engine {
     pub(super) fn update_parts(&self, task_id: i64, by: &str) -> R<PartsUpdated> {
         let mut updated = PartsUpdated::default();
         let copies = self.copies_of_parts(task_id)?;
+        let others = copies.iter().map(|c| {
+            let part = self.row("tasks", c.id)?;
+            self.row("projects", part["project_id"].as_i64().unwrap_or(0))
+        });
+        let others = others.collect::<R<Vec<Value>>>()?;
+        let project_id = self.task(task_id)?.project_id;
+        self.still_allowed(project_id, others.iter(), "Not updated")?;
         for copy in copies {
             let (part, wt) = (self.row("tasks", copy.id)?, copy.worktree.as_path());
             let other = self.row("projects", part["project_id"].as_i64().unwrap_or(0))?;

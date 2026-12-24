@@ -148,6 +148,33 @@ impl Engine {
         })
     }
 
+    /// Refuse, saying `not_done`, where one of the projects `others` may not be changed by this one's tasks any more.
+    pub(super) fn still_allowed<'a>(
+        &self,
+        project_id: i64,
+        others: impl Iterator<Item = &'a Value>,
+        not_done: &str,
+    ) -> R<()> {
+        let mut others = others.peekable();
+        if others.peek().is_none() {
+            return Ok(());
+        }
+        let may = self.may_also_change(project_id)?;
+        match others.find(|other| may.iter().all(|p| other["id"] != p.id)) {
+            Some(other) => {
+                let name = other["name"].as_str().unwrap_or("");
+                Err(no(
+                    409,
+                    format!(
+                        "{not_done}: this project's tasks may not change the project {name:?} any more. It is archived, \
+                         or this project's settings don't allow it."
+                    ),
+                ))
+            }
+            None => Ok(()),
+        }
+    }
+
     /// Refuse what would take the task's own project alone. `what`: what was asked for, to follow "Not".
     pub(super) fn not_with_parts(&self, task_id: i64, what: &str) -> R<()> {
         if self.parts_of(task_id)?.is_empty() {

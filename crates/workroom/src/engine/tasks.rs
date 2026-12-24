@@ -639,7 +639,9 @@ impl Engine {
                 "Not merged: the change is not the one you were looking at any more. Look at it again, then merge.",
             ));
         }
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let project_id = task["project_id"].as_i64().unwrap_or(0);
+        self.parts_still_allowed(task_id, project_id)?;
+        let project = self.row("projects", project_id)?;
         Ok((task, project))
     }
 

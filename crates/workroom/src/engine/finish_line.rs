@@ -1073,6 +1073,11 @@ impl Engine {
             self.finish_combined_is_shown(row, project);
             return true;
         }
+        // What a person took back does not come again by waiting.
+        if let Err(why) = self.parts_still_allowed(task_id, int(project, "id")) {
+            self.finish_leaves(row, &reason(&why.text), "refused");
+            return true;
+        }
         // Something of the task's own came between: it waits, and is looked at again with the next look.
         if self.ready_to_finish(task_id, seen).is_err() {
             self.finish_move(task_id, "going", "waits");

@@ -116,6 +116,21 @@ def together_finish(base, others):
     h.ok("POST", f"/api/projects/{login}/pause", {"paused": False}); h.wait(t, lambda v: v["task"]["state"] == "merged")
     check([file("app", "a.txt"), file("login", "src/c.txt"), (papers / "c.txt").read_text()] == ["both", "login", "papers\n"], "and goes in, everywhere, when that goes on")
 
+    # What a person took back since is asked again before anything goes in, in line too.
+    t = h.new_task(app, "writenow a.txt taken\nwritenow ../more/login/src/c.txt taken", title="Taken back", mode="accept-edits", also=[login, docs], start=True)
+    h.wait(t, checked); were = tip("app"), tip("login")
+    link = lambda *others: h.ok("POST", f"/api/projects/{app}/together", {"projects": list(others)})
+    link(docs)
+    s, said = h.finish(t); u, told = h.call("POST", f"/api/tasks/{t}/update", {})
+    check(s == 409 and "may not change the project \"login\" any more" in said["error"] and u == 409 and "Not updated" in told["error"] and (tip("app"), tip("login")) == were and state(t) == "idle",
+          "nothing goes into a project that may not be changed any more, nor into its own", str([s, said, u, told]))
+    link(login); h.ok("POST", f"/api/projects/{login}/pause", {"paused": True}); s, said = h.finish(t); link(docs)
+    h.ok("POST", f"/api/projects/{login}/pause", {"paused": False}); v = h.wait(t, lambda v: (v["task"].get("finish_line") or {}).get("state") == "left")
+    check(s == 200 and "any more" in line(t)["words"] and (tip("app"), tip("login")) == were, "one in line then leaves it, and says why", json.dumps(line(t)))
+    # A project in which it changed nothing does not hold it.
+    link(login); s, said = h.finish(t); link(login, docs)
+    check(s == 200 and state(t) == "merged" and file("login", "src/c.txt") == "taken", "allowed again, it goes in, whatever is said of a project it changed nothing in", json.dumps(said)[:300])
+
     # Two that each change the other's project, finished at once.
     h.ok("POST", f"/api/projects/{login}/together", {"projects": [app]})
     two = [h.new_task(p, f"writenow x-{p}.txt x\nwritenow ../more/{n}/y-{p}.txt y", title="Cross", mode="accept-edits", also=[o], start=True) for p, n, o in ((app, "login", login), (login, "app", app))]

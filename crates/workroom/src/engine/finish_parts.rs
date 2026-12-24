@@ -58,6 +58,13 @@ impl Engine {
             .collect()
     }
 
+    /// Refuse a Finish whose work goes into a project that this one's tasks may not change any more: what a person
+    /// allowed when the task was made is asked again at the last moment. What is in already stays.
+    pub(super) fn parts_still_allowed(&self, task_id: i64, project_id: i64) -> R<()> {
+        let along = self.along(task_id)?;
+        self.still_allowed(project_id, along.iter().map(|a| &a.other), "Not finished")
+    }
+
     /// Whose conversation something about this row of `tasks` is said in: a part's is its task's.
     pub(super) fn told_in(&self, task_id: i64) -> i64 {
         match self.task(task_id) {
