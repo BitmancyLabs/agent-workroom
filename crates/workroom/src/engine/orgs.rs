@@ -532,6 +532,7 @@ impl Engine {
              What you always allowed in it is asked again, and folders are no longer shared between it and projects of \
              another organization."
         ));
+        view["still_shown"] = json!(self.still_shown(&dir));
         Ok(view)
     }
 }

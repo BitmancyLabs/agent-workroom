@@ -870,7 +870,9 @@ another one later changes the next task, not this one.
 A project that goes to another organization leaves behind what you allowed for good in the one it was in. Its "always
 allow" answers and those of its tasks are taken out, so each is asked again; a folder shared between it and a project of
 another organization is shared no more, from a task's next turn; and its tasks no longer reach the others of their goal,
-nor these them. The record says what was taken back. It happens whoever moves it, on the page, with `workroom config` or
+nor these them. The record says what was taken back. A request between two tasks that are in different organizations when it ends is
+closed without its answer. A folder that the project's own settings show its agents (`agent.extra_ro`) stays: the page
+and the record name it when it holds a project of another organization. It happens whoever moves it, on the page, with `workroom config` or
 in a text editor, when Workroom next reads the settings file. A move made while Workroom is not running is not noticed:
 take the answers back on the project's page then.
 

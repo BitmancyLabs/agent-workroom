@@ -202,6 +202,12 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
 // a move to one that has no such workflow, as no task of it could be made there. The move asks which of that
 // organization's workflows its new tasks get, or none (that organization's default), and names it around the move: the
 // workflow is unset, the project moved, then the one picked named (the one it had is named again if the move is refused).
+// A folder of another organization that the project's own settings show its agents stays shown: a setting is the person's
+// to change, so it is said.
+type Moved = { still_shown?: string[] };
+const stays = (r: Moved | null | undefined) => {
+  if (r?.still_shown?.length) toast(`Its own settings (agent.extra_ro) still show its agents ${r.still_shown.join(", ")}, which holds another organization's project. Take it out in the project's settings if they should not read it.`, true);
+};
 type Moving = { id: number; name: string; from: string; to: string; toName: string; workflow: string };
 function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () => void }) {
   const q = useQuery<{ default: string; workflows: Listed[] }>({ queryKey: ["workflows", moving?.to ?? ""], enabled: !!moving,
@@ -222,12 +228,14 @@ function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () =>
     setBusy(true);
     try {
       await settings(moving.from, { key: "workflow", unset: true });
-      try { await settings(moving.from, { key: "org", value: moving.to }); } catch (e) {
+      let moved: Moved;
+      try { moved = await settings(moving.from, { key: "org", value: moving.to }) as Moved; } catch (e) {
         await settings(moving.from, { key: "workflow", value: moving.workflow }).catch(() => {});
         throw e;
       }
       if (pick) await settings(moving.to, { key: "workflow", value: pick });
       toast(`Its next tasks are made in ${moving.toName}, with ${pick ? named(pick) : `its default workflow`}.`);
+      stays(moved);
       onClose();
     } catch (e) { toast((e as Error).message, true); } finally {
       setBusy(false);
@@ -260,7 +268,8 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
     // A workflow the project names goes with it only where that organization has it: the move asks which instead.
     const own = await api("GET", at(orgOf(id), `/api/projects/${id}/settings`)).then((s) => (s.workflow as string | null) ?? "").catch(() => "");
     if (own) return setMoving({ id, name: projects.find((p) => p.id === id)?.name ?? "", from: orgOf(id), to: org, toName: name, workflow: own });
-    if (await act(() => api("POST", at(orgOf(id), `/api/projects/${id}/settings`), { key: "org", value: org }), `Its next tasks are made in ${name}.`)) again();
+    const r = await act(() => api<Moved>("POST", at(orgOf(id), `/api/projects/${id}/settings`), { key: "org", value: org }), `Its next tasks are made in ${name}.`);
+    if (r) { again(); stays(r); }
   };
   return (
     <section id="org-projects" className="flex flex-col gap-3">

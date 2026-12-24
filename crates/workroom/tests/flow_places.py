@@ -341,3 +341,9 @@ def left_behind(h, base):
     command("unset", "org")
     check(shared() == before and h.entries("project.left_behind")[-1]["detail"]["shares"] == [] and len(asks("one")) == 1,
           "moved to the organization the shared folders are of, it keeps them and asks again", str(h.entries("project.left_behind")[-1]))
+    # A folder its own settings show its agents is the person's setting: it stays, and is named.
+    h.ok("POST", f"/api/projects/{goes}/settings", {"key": "agent.extra_ro", "value": f"{folders['stays']}=/stays,{free}=/free"})
+    moved = h.ok("POST", f"/api/projects/{goes}/settings", {"key": "org", "value": "press"})
+    named = [str(folders["stays"])]
+    check(moved["still_shown"] == named and h.entries("project.left_behind")[-1]["detail"]["still_shown"] == named,
+          "a folder of another organization that its own settings show it is named, on the page and in the record", str(moved.get("still_shown")))

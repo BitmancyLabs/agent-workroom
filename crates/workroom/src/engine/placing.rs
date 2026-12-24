@@ -350,16 +350,34 @@ impl Engine {
                 )
             })?;
         }
-        if grants > 0 || !shares.is_empty() {
+        let still_shown = self.still_shown(folder);
+        if grants > 0 || !shares.is_empty() || !still_shown.is_empty() {
             self.happened(
                 "workroom",
                 "project.left_behind",
                 &format!("project/{id}"),
                 json!({"project": id, "org": self.org_of_project(&project), "grants_dropped": grants, "shares": shares,
+                    "still_shown": still_shown,
                     "why": "the project is in another organization now"}),
             );
         }
         Ok(())
+    }
+
+    /// The folders that the project in `folder` shows its agents by its own settings (`agent.extra_ro`) and that hold a
+    /// project of another organization. A setting is not taken back: it is said, for the person to change.
+    pub(super) fn still_shown(&self, folder: &str) -> Vec<String> {
+        let agents = self.agents();
+        let own = |(key, value): &(&str, String)| *key == "agent.extra_ro" && !value.is_empty();
+        if !agents.own.get(folder).is_some_and(|v| v.iter().any(own)) {
+            return Vec::new();
+        }
+        let org = listed(agents.org_of(folder));
+        let shown = agents.for_dir(folder).extra_ro.iter();
+        shown
+            .map(|(from, _)| from.to_string())
+            .filter(|from| self.holds_anothers(from, &org))
+            .collect()
     }
 
     /// The folders shared now between the project `id`, whose folder is `folder`, and another organization than its
