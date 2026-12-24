@@ -8,7 +8,7 @@ import fs from "node:fs";
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-online-clash");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, press } = w;
 const pid = w.project.id;
 const ASK = '[role="alertdialog"]', OFFER = ".behind .base-update";
 const task = async (title, prompt) => {
@@ -20,7 +20,6 @@ const task = async (title, prompt) => {
 const finish = async (id) => post(`/api/tasks/${id}/merge`, { head: (await get(`/api/tasks/${id}/diff`)).head });
 const open = async (id) => { await b.goto(`${w.url}#task-${id}`); await b.wait(`#t-key[data-id="${id}"]`, 20000); await b.settle(); };
 const answers = () => b.evaluate(`[...document.querySelectorAll('${ASK} button')].map((x) => x.textContent)`);
-const press = (words) => b.evaluate(`[...document.querySelectorAll('${ASK} button')].find((x) => x.textContent === ${JSON.stringify(words)}).click()`);
 
 try {
   const origin = `${w.base}/origin.git`, seed = `${w.base}/seed`;
