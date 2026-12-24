@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "10:00",
+  "kind": "improved",
+  "title": "A chat made into a task keeps your answers",
+  "body": "\"Make it a task\" now takes along what the agent asked you and what you answered; before, only the rest of the chat went with it. When you have more than one project, the form asks which one the task is for in place of picking one.",
+  "open": "",
+  "moved": []
+}

@@ -186,11 +186,16 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [goal, setGoal] = useState("");
   const [carry, setCarry] = useState<Carry | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
+  const [noProject, setNoProject] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   // A paused or archived project takes no new task: it is not offered (pages/ProjectControls.tsx).
   const projects: any[] = (here?.projects ?? [])
     .filter((p: any) => !(p.paused_ts > 0) && !(p.archived_ts > 0));
-  const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(projects, here?.nameOf)];
+  const listed: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(projects, here?.nameOf)];
+  // Nothing in a chat says which of several projects its task is for: the person does, and none is chosen for them. ""
+  // until then.
+  const unsaid = carry !== null && projects.length > 1 && !listed.some(([v]) => v === project);
+  const options: Option[] = unsaid ? [["", "Choose one"], ...listed] : listed;
   const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
   const chat = chosen === CHAT;
   // Another project may be in another organization, with other named agents.
@@ -214,10 +219,13 @@ export function NewTask({ el }: { el: HTMLElement }) {
     if (pending && agents.some((a) => a.id === pending)) { pickNamed(pending); setPending(""); }
   }, [pending, agents]); // eslint-disable-line react-hooks/exhaustive-deps
   const seen = useRef(-1);
-  // What the person had written when a task Workroom offers was put into the form, and the offer. An offer they left as it
-  // was and did not create is not there the next time the form opens: their own words are.
+  // What the person had written when a task Workroom offers, or a chat, was put into the form, and what was put there. An
+  // offer they left as it was and did not create is not there the next time the form opens: their own words are.
   const now = useRef({ prompt: "", title: "" });
   now.current = { prompt, title };
+  // The project the form stood on, for the time a chat's task has none.
+  const stood = useRef("");
+  if (project) stood.current = project;
   const offer = useRef<{ prompt: string; title: string; was: { prompt: string; title: string } } | null>(null);
   const putBack = () => {
     const o = offer.current;
@@ -231,9 +239,10 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const take = () => {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
-        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); held.clear();
+        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); setNoProject(false); held.clear();
+        if (!asked.project) setProject(asked.carry?.from ? "" : stood.current);
         putBack();
-        if (asked.carry && !asked.carry.from) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, was: now.current };
+        if (asked.carry) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, was: now.current };
         // A chat carried into a task keeps the agent it ran as, where the project offers it. A task Workroom offers is one
         // like any other from here on.
         if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); setKind(asked.carry.kind ?? ""); }
@@ -260,6 +269,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
       box?.focus(); box?.setSelectionRange(box.value.length, box.value.length);
       return;
     }
+    if (unsaid) { setNoProject(true); byId("task-project")?.querySelector("button")?.focus(); return; }
     // A quick chat is no project's, so it says which organization it is begun in: its notes, limits and list are that one's.
     const body = chat ? { title: title.trim(), prompt, ...(here ? { org: here.id } : {}), ...agentModelBody(st, chosen, kind, model), mode: modeNow }
       : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}) };
@@ -296,7 +306,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
         <Chips id="task-chips" files={held.files} onRemove={held.remove} off="the prompt" />
         <label className="field">{chat ? "Title (optional)" : "Title"}<input id="task-title" type="text" placeholder="A few words for the list" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row chips">
-          <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={setProject} options={options} />
+          <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={(p) => { setProject(p); if (p) setNoProject(false); }} options={options} />
           {goals.length && !chat ? <Choose id="task-goal" name="task-goal" label="Goal" icon={Target} value={goalNow} onChange={setGoal} options={goals}
             title="A goal from the Goals page: the task counts toward it, and its agent is told the goal's notes" /> : null}
           {agents.length && !chat ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={namedNow ? named : ""} onChange={pickNamed} options={namedOptions(agents)}
@@ -304,6 +314,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
           <AgentModel idPrefix="task" st={st} projectId={chosen} kind={kind} model={model} onKind={(k) => { setKind(k); if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={setModel} />
           <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={setMode} options={edits} />
         </div>
+        {noProject ? <p id="task-project-missing" role="alert" className="text-xs font-medium text-destructive">Choose the project this task is for.</p> : null}
         {here?.many && !here.projects.length ? <p id="task-no-project" className="dim small">{`${noProjectYet(here)}, so this is a quick chat. `}
           <button type="button" className="link" onClick={() => { hide("task-dialog"); openProjectDialog(); }}>Add a project to it</button></p> : null}
         {namedNow?.instructions && !chat ? <p id="task-named-note" className="dim small">The agent is told {namedNow.name}'s instructions, as they are now. Change them on the Agents page.</p> : null}

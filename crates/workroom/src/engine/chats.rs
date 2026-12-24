@@ -36,6 +36,29 @@ folder. The person sees the team's files beside the team chat, where they open t
 project; never ask them to copy a file out of your folder by hand. A file whose name begins with a dot, or that agent \
 programs read as instructions or settings (AGENTS.md, CLAUDE.md), stays with you and is not handed on.";
 
+/// One message of what was said in a chat.
+enum Said {
+    Me(String),
+    Agent(String),
+    /// A question the agent asked on a card, and the person's answer. The two are cut and left out together: an answer
+    /// says nothing without its question.
+    Answered(String, String),
+}
+
+impl Said {
+    /// As the new task's prompt has it.
+    fn words(&self) -> String {
+        let cut = |who: &str, text: &str| clip(&format!("{who}: {text}"), MAX_CARRY_MESSAGE);
+        match self {
+            Said::Me(text) => cut("Me", text),
+            Said::Agent(text) => cut("Agent", text),
+            Said::Answered(question, answer) => {
+                format!("{}\n\n{}", cut("Agent", question), cut("Me", answer))
+            }
+        }
+    }
+}
+
 impl Engine {
     /// The project that holds the quick chats, made the first time: Workroom's own repository in `HOME/chats`.
     pub(super) fn chats_project(&self) -> R<i64> {
@@ -151,34 +174,41 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT e.kind, e.data FROM events e LEFT JOIN sessions s ON s.id = e.session_id \
-                 WHERE e.task_id = ?1 AND e.kind IN ('prompt', 'say') AND (s.role IS NULL OR s.role = 'author') ORDER BY e.id",
+                 WHERE e.task_id = ?1 AND e.kind IN ('prompt', 'say', 'answer') AND (s.role IS NULL OR s.role = 'author') ORDER BY e.id",
                 params![task_id],
             )
         })?;
-        let mut said: Vec<String> = Vec::new();
+        let mut said: Vec<Said> = Vec::new();
         for e in &events {
             let data: Value = e["data"]
                 .as_str()
                 .and_then(|s| serde_json::from_str(s).ok())
                 .unwrap_or(Value::Null);
+            // A question on a card and what the person answered to it. One they did not answer has no answers.
+            if e["kind"] == "answer" {
+                for (question, answer) in data["answers"].as_object().into_iter().flatten() {
+                    said.push(Said::Answered(
+                        question.trim().to_string(),
+                        answer.as_str().unwrap_or("").trim().to_string(),
+                    ));
+                }
+                continue;
+            }
             let text = data["text"].as_str().unwrap_or("").trim();
             if text.is_empty() {
                 continue;
             }
-            let who = if e["kind"] == "prompt" { "Me" } else { "Agent" };
             // An agent's reply comes in parts (text between its tool calls): the parts of one reply are one message.
             match said.last_mut() {
-                Some(last) if who == "Agent" && last.starts_with("Agent:") => {
-                    last.push_str("\n\n");
-                    last.push_str(text);
+                _ if e["kind"] == "prompt" => said.push(Said::Me(text.to_string())),
+                Some(Said::Agent(reply)) => {
+                    reply.push_str("\n\n");
+                    reply.push_str(text);
                 }
-                _ => said.push(format!("{who}: {text}")),
+                _ => said.push(Said::Agent(text.to_string())),
             }
         }
-        let said: Vec<String> = said
-            .into_iter()
-            .map(|m| clip(&m, MAX_CARRY_MESSAGE))
-            .collect();
+        let said: Vec<String> = said.iter().map(Said::words).collect();
         let mut kept: Vec<&String> = Vec::new();
         let mut size = 0;
         for m in said.iter().rev() {
@@ -230,6 +260,47 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_the_person_answered_goes_along_and_one_they_did_not_does_not() {
+        let dir = testdir::TestDir::new("wr", "carry-answers");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let project = e.chats_project().map_err(|e| e.text).unwrap();
+        let chat = e
+            .db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 'Offer', 'p', 'idle', 1)",
+                    params![project],
+                )
+            })
+            .unwrap();
+        let question =
+            |q: &str| json!({"question": true, "input": {"questions": [{"question": q}]}});
+        for (kind, data) in [
+            ("prompt", json!({"text": "Write the offer"})),
+            ("say", json!({"text": "First, what I found. ".repeat(200)})),
+            ("ask", question("What does it cost?")),
+            (
+                "answer",
+                json!({"decision": "allow", "answers": {"What does it cost?": "$24, until Sunday"}}),
+            ),
+            (
+                "answer",
+                json!({"decision": "allow", "answers": {}, "tool": "Bash"}),
+            ),
+            ("ask", question("Which colour?")),
+            ("answer", json!({"decision": "deny", "message": "No"})),
+            ("say", json!({"text": "It is in offer.txt."})),
+        ] {
+            e.emit(chat, 0, kind, data);
+        }
+        let prompt = e.carry_chat(chat).map_err(|e| e.text).unwrap()["prompt"].clone();
+        // The question stands whole, however much its agent said before it.
+        let said = "not shown)\n\nAgent: What does it cost?\n\nMe: $24, until Sunday\n\n\
+                    Agent: It is in offer.txt.\n\nWhat to do now";
+        assert!(prompt.as_str().unwrap().contains(said), "{prompt}");
+    }
 
     #[test]
     fn first_quick_chats_begun_at_the_same_moment_all_get_the_one_project() {
