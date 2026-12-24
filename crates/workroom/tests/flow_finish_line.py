@@ -102,12 +102,13 @@ def finish_line(base, others):
               "after it each went in once, with one entry in the record", str((merges(a), merges(b), merges(c))))
         # Its agent is asked to combine the two first (`flow_finish_combine.py`); this one does not.
         until(lambda: line(b)["state"] == "left", "the one that clashes to leave")
+        # Its place says so first; the conversation follows.
+        until(lambda: any("Left the line" in e["data"].get("text", "") for e in h.task(b)["events"] if e["kind"] == "note"), "the conversation to say it")
         left = line(b)
         check(left["state"] == "left" and left["kind"] == "clash" and "a.txt" in left["words"] and state(b) == "idle"
               and (repo / "a.txt").read_text().strip() == "letters" and (repo / "c.txt").exists(),
               "the one that clashes left with the reason, and the next one passed it", json.dumps(left))
-        check(any("Left the line" in e["data"].get("text", "") for e in h.task(b)["events"] if e["kind"] == "note")
-              and h.ok("GET", f"/api/tasks/{b}/status?wait=20")["standing"] == "sent_back", "the task's conversation and its status say so")
+        check(h.ok("GET", f"/api/tasks/{b}/status?wait=20")["standing"] == "sent_back", "and its status says so too")
 
         # Sent back, it is the agent's to combine, with the button there is; then the person finishes it again.
         h.ok("POST", f"/api/projects/{p}/check-command", {"command": ""})

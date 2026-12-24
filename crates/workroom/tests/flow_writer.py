@@ -139,7 +139,8 @@ def writer(base, others):
           and v["task"]["step"] == "ready" and v["workflow"]["waiting"] is True,
           "in the line of finished work too it is combined by the agent that wrote it, and the item stays in its step",
           json.dumps([status, said, by(v), v["task"]["finish_line"], v["task"]["step"]]))
-    check(h.finish(t)[0] == 200 and (lrepo / "both.txt").read_text() == "both-sides\n", "finished again, both are in")
+    status, said = h.goes_in(t)
+    check(status == 200 and (lrepo / "both.txt").read_text() == "both-sides\n", "finished again, both are in", json.dumps([status, said])[:300])
 
     # The step the item rests in has an agent of its own that may write. It is not the writer, and stands in for it.
     q, qrepo = project("repo-wr-help")

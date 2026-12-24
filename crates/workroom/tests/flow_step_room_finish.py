@@ -69,5 +69,5 @@ def step_room_finish(base, others):
     made = until(lambda: next((t for t in h.ok("GET", "/api/state")["tasks"] if t["title"] == "Made"), None), "the item another workflow made")["id"]
     held = until(lambda: h.task(made)["turns"] or h.task(made)["task"]["line"], "it to begin or to wait")
     check("2 items wait for you" in json.dumps(held), "and counts as one that waits for the person where new work stops for those", json.dumps(held)[:300])
-    status, done = h.finish(second)
+    status, done = h.goes_in(second)
     check(status == 200 and h.task(second)["task"]["state"] == "merged", "and goes in once they finish it", json.dumps(done)[:300])
