@@ -479,8 +479,8 @@ class ModelServer:
     how many requests it answers at once and the room each gets, once `slots` is set (`total_slots` and
     `default_generation_settings.n_ctx`, `room`); those asks are kept apart, in `props_asked`. Once `password` is set, it
     answers 401 to every request without `Authorization: Bearer PASSWORD`, and what it serves is in `served`. It can be
-    turned off and on again at its port (`down`, `up`); while `loading` it answers 503 to everything; and the next
-    `falls` questions bring it down, unanswered."""
+    turned off and on again at its port (`down`, `up`); while `loading` it answers 503 to everything; the next `falls`
+    questions bring it down, unanswered; and while `hangs`, it hangs up on a question and says nothing to the rest."""
     def __init__(self):
         import http.server
         asked = self.asked = []
@@ -490,7 +490,8 @@ class ModelServer:
         self.slots, self.room = None, 131072
         self.password = None
         served = self.served = []
-        self.loading, self.falls = False, 0
+        self.loading, self.falls, self.hangs = False, 0, threading.Event()
+        self.goes_on, self.met = threading.Event(), 0
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -498,6 +499,12 @@ class ModelServer:
             def answer(self):
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
                 sent = json.loads(body) if body else {}
+                me.met += 1
+                if me.hangs.is_set():
+                    if self.command == "GET":
+                        me.goes_on.wait(30)
+                    self.close_connection = True
+                    return
                 if self.command == "POST" and me.falls:
                     me.falls -= 1
                     me.down()

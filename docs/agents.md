@@ -216,7 +216,8 @@ Playwright's browsers, a browser that is a snap and cannot start in the sandbox)
 with the exact `workroom config set` line that shows them read-only; adding a project names the ones for its kind. An account whose sign-in file is not there runs
 with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
 from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
-usage limit, or whose [model server is off](#when-your-model-server-is-off) (below). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
+usage limit (below), or, only from one model server of your own to another, one whose
+[server is off](#when-your-model-server-is-off). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
 `agent.kinds`, does not start, and its check does not run. An account takes its kind's network list, and the
 project's tool folders, other folders and rules.
 
@@ -242,7 +243,7 @@ resets; paid overage does not count). The turn ends, and Workroom:
   a team chat whose round was cut, and an agent another agent's message wakes.
 
 **Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
-An item whose account is in the list and rests, or whose model server is off, goes on, before its next turn, with the next account of the list that
+An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that
 does not rest, whose server is not known to be off, and that `agent.kinds` offers for its project, going round from its own. Its cut turn starts again at
 once, not at the reset. The move is in the record (`task.account_fallback`, from and to) and on the item once the
 turn on the new account has begun, and the item stays on the new account afterwards; when that turn is refused (the
@@ -442,7 +443,8 @@ only the connection is tried. A server that just says nothing for three seconds 
 after a failed turn it is asked three times.
 
 You can take the task out of the line, or give it another account: it goes on there at once. With `agent.fallback` it
-does that by itself, as [after a usage limit](#accounts). An account with a provider's key is not asked.
+goes on by itself with a listed account on another model server of your own. It never goes to a provider's account by
+itself for this: the list is for usage limits, and your work stays on your own servers until you move it. An account with a provider's key is not asked.
 
 ### How many turns run at once
 

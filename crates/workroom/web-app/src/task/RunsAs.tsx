@@ -76,16 +76,16 @@ export type AccountStopFacts = { why: "limit" | "sign_in" | "server"; account: s
 export function AccountStop({ stop, st, task, fixed }: { stop: AccountStopFacts; st: any; task: any; fixed: boolean }) {
   const here = useHere();
   const options = othersFor(task.chat ? here?.st ?? st : st, task);
-  const limit = stop.why === "limit", server = stop.why === "server";
+  const limit = stop.why === "limit", server = stop.why === "server", waits = server && !!task.line;
   return (
-    <div id="account-stop" className="banner bad" role="status" data-why={stop.why}>
-      <p><b>{server ? `The model server of ${stop.name} doesn’t answer, so this task ${task.line ? "waits" : "stopped"}.` : limit ? `${stop.name} has reached its usage limit, so this task stopped.` : `${stop.name} is not signed in, so this task stopped.`}</b>{" "}
-        {server && task.line ? "It goes on by itself once the server answers, or now with another agent or account." : task.resumes_at ? `It goes on by itself at ${hm(task.resumes_at)}, or sooner with another agent or account.` : ""}</p>
+    <div id="account-stop" className={`banner ${waits ? "info" : "bad"}`} role="status" data-why={stop.why}>
+      <p><b>{waits ? `The model server of ${stop.name} doesn’t answer, so this task waits.` : server ? `The model server of ${stop.name} stopped answering, so this task stopped.` : limit ? `${stop.name} has reached its usage limit, so this task stopped.` : `${stop.name} is not signed in, so this task stopped.`}</b>{" "}
+        {waits ? "It goes on by itself once the server answers, or now with another agent or account." : task.resumes_at ? `It goes on by itself at ${hm(task.resumes_at)}, or sooner with another agent or account.` : ""}</p>
       {fixed ? <p>This step has its own agent. Pick what that agent runs as on the Agents page.</p>
         : options.length ? <RunAsPick id="account-stop" options={options} taskId={task.id} goOn running={task.state === "working"} label="Switch and go on"
           after="It takes over the same work and your request." />
         : <p id="account-stop-none">No other agent is offered here. Add an account, or turn one on, then switch to it here.</p>}
-      <p className="text-xs">{server ? (task.line ? "" : "Or start the server again, then send a message.") : limit ? "Or wait for the limit to reset, then send a message." : "Or sign it in again, then send a message."}{" "}
+      <p className="text-xs">{waits ? "" : server ? "Or see that the server runs, then send a message." : limit ? "Or wait for the limit to reset, then send a message." : "Or sign it in again, then send a message."}{" "}
         <button id="account-stop-accounts" type="button" className="link" onClick={() => go("accounts")}>Open Accounts</button></p>
     </div>
   );

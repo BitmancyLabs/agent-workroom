@@ -22,6 +22,8 @@
 //! item on one of them whose account rests goes on with the next that does not rest and that the settings offer
 //! (`fall_back`, before each turn), in a new conversation in the same work; the cut turn then starts again at once
 //! instead of at the reset. With no list, or no account free, the item waits for its own account's reset.
+//! The same list serves an account whose model server is off, but then only from one server of the person's own to
+//! another (`fallback_from`).
 
 use super::*;
 
@@ -232,17 +234,15 @@ impl Engine {
         Some(Moved { from, to, until })
     }
 
-    /// Why an account can run no turn now, as what follows its name: it rests after its usage limit, or its model server
-    /// is off (`server_off.rs`). None for one that can.
-    pub(super) fn account_out(&self, account: &str) -> Option<String> {
-        if let Some((until, _)) = self.resting(account) {
-            return Some(format!("rests until {} after its usage limit", when(until)));
-        }
-        let off = self.server_off(account);
-        off.then(|| "waits for its model server, which doesn't answer".into())
+    /// Whether an account can run a turn now: it does not rest after its usage limit, and its model server is not off.
+    pub(super) fn can_run(&self, account: &str) -> bool {
+        self.resting(account).is_none() && !self.server_off(account)
     }
 
     /// The account of `agent.fallback` that takes over the item from the account `from`, which can run nothing now.
+    /// Where it is the model server of `from` that is off, only an account on a model server of the person's own does:
+    /// the list says where work goes on at a usage limit, which such a server has none of, so nothing in it says that
+    /// the work may leave the person's own servers, or cost anything.
     pub(super) fn fallback_from(&self, from: &str, task_id: i64) -> Option<String> {
         let task = self.task(task_id).ok()?;
         let project = self.project(task.project_id).ok()?;
@@ -251,10 +251,11 @@ impl Engine {
         };
         let order = self.agents().fallback.clone();
         let at = order.iter().position(|a| a == from)?;
+        let rests = self.resting(from).is_some();
         order[at + 1..]
             .iter()
             .chain(order[..at].iter())
-            .find(|a| self.account_out(a).is_none() && offered(a))
+            .find(|a| self.can_run(a) && (rests || self.own_server(a).is_some()) && offered(a))
             .cloned()
     }
 

@@ -283,15 +283,21 @@ impl Engine {
         let Some(account) = self.agent_of_kind(&dir, &kind) else {
             return Some("this project's tasks cannot run its account any more".into());
         };
-        if let Some(why) = self.account_out(&account.id) {
+        if let Some((until, _)) = self.resting(&account.id) {
             let moves = self
                 .fallback_from(&account.id, task["id"].as_i64().unwrap_or(0))
                 .is_some();
-            return (!moves)
-                .then(|| format!("its account {} {why}", self.account_name(&account.id)));
+            return (!moves).then(|| {
+                format!(
+                    "its account {} rests until {} after its usage limit",
+                    self.account_name(&account.id),
+                    rest::when(until)
+                )
+            });
         }
         self.account_stop(task["id"].as_i64().unwrap_or(0))
-            .filter(|stop| stop["account"] == account.id.as_str())
+            // While its model server is off it can still be asked: that waits for the server.
+            .filter(|stop| stop["account"] == account.id.as_str() && stop["why"] != "server")
             .map(|stop| {
                 format!(
                     "its account {} {}",

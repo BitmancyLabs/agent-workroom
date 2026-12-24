@@ -39,13 +39,18 @@ const SIGN_IN: [&str; 10] = [
     "bad credentials",
 ];
 
-/// Why a failed turn's outcome says its account could do no more: `limit`, `sign_in`, or None for any other failure.
+/// What Workroom adds to the outcome of a turn that its model server failed by being off (`server_off.rs`).
+pub(super) const SERVER_OFF: &str = "; its model server was off";
+
+/// Why a failed turn's outcome says its account could do no more: `limit`, `sign_in`, `server`, or None for any other failure.
 /// It only decides whether the page offers another agent, so any program's words are read, unlike a rest of the account
 /// (`rest::limit_in_words`), which holds turns back.
 pub(super) fn stopped_on(outcome: &str) -> Option<&'static str> {
     let low = outcome.to_lowercase().replace("disk quota", "");
     let says = |words: &[&str]| words.iter().any(|w| low.contains(w));
-    if says(&LIMIT) {
+    if outcome.contains(SERVER_OFF) {
+        Some("server")
+    } else if says(&LIMIT) {
         Some("limit")
     } else if says(&SIGN_IN) {
         Some("sign_in")
@@ -245,7 +250,7 @@ impl Engine {
     }
 
     /// The task stopped because the account it runs as can do no more by itself: its limit is used up (`limit`), it
-    /// is not signed in (`sign_in`), or its model server is off (`server`), which it waits for. The page offers the switch to another agent or account there. `until` is when the
+    /// is not signed in (`sign_in`), or its model server failed the turn by being off (`server`). The page offers the switch to another agent or account there. `until` is when the
     /// account's rest ends, where the program said. None once the task was moved, or while it can go on.
     pub(crate) fn account_stop(&self, task_id: i64) -> Option<Value> {
         let row = self.row("tasks", task_id).ok()?;
@@ -270,11 +275,13 @@ impl Engine {
         let rests = self.resting(&agent.id);
         let why = if rests.is_some() {
             "limit"
-        } else if self.server_off(&agent.id) {
-            "server"
         } else {
             stopped_on(last["outcome"].as_str().unwrap_or(""))?
         };
+        // Its server is back, and the turn only waits for room now: nothing holds the account any more.
+        if why == "server" && self.turn_in_line(task_id) && !self.server_off(&agent.id) {
+            return None;
+        }
         Some(
             json!({"why": why, "account": agent.id, "name": self.account_name(&agent.id), "until": rests.map(|r| r.0)}),
         )
@@ -315,6 +322,7 @@ mod tests {
             ("it reported: Error: context length limit reached", None),
             ("it wrote: write failed: Disk quota exceeded", None),
             ("the agent program ended with code 1", None),
+            ("the agent program ended with code 1; its model server was off", Some("server")),
         ] {
             assert_eq!(stopped_on(words), why, "{words}");
         }

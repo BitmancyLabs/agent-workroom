@@ -16,6 +16,8 @@ struct Settled {
     lost: bool,
     /// The account's usage limit refused the turn.
     limit: Option<super::rest::Limit>,
+    /// The account's model server is off, which is what failed the turn.
+    server_off: bool,
     /// What the agent is told in a turn of its own (`TurnEnd::follow_up`).
     follow_up: Option<String>,
 }
@@ -53,9 +55,8 @@ impl Engine {
         if live.open.is_none() {
             self.say_remote_settings(task_id, sid);
         }
-        lock(&live.turn).take();
         self.end_runs(task_id);
-        let stopped = live.stop_asked.load(Ordering::SeqCst);
+        let mut stopped = live.stop_asked.load(Ordering::SeqCst);
         let lingered = live.lingered.load(Ordering::SeqCst);
         let _ = self.db(|c| {
             db::exec(
@@ -108,6 +109,27 @@ impl Engine {
         if !retry {
             lock(&self.retried).remove(&sid);
         }
+        let lost = state == "failed"
+            && (end.stderr.contains("No conversation found")
+                || outcome.contains("No conversation found"));
+        // The model server of the person's own failed the turn: asked here, while the turn still runs for everybody
+        // else, as the answer can take a while. A stop is then a stop, a message waits, and a start of Workroom finds
+        // a turn that was cut.
+        let may_be_off = state == "failed"
+            && !(stopped || sign_in_lost || lost)
+            && limit.is_none()
+            && details.is_none()
+            && failed_itself(ctx, &end, lingered);
+        let mut server_off = may_be_off && self.its_server_is_off(live, ctx);
+        if may_be_off && live.stop_asked.load(Ordering::SeqCst) {
+            stopped = true;
+            server_off = false;
+            (state, outcome) = ended_as(ctx, &end, stopped, lingered);
+        }
+        if server_off {
+            outcome.push_str(super::runs_as::SERVER_OFF);
+        }
+        lock(&live.turn).take();
 
         let KeptWork {
             commit,
@@ -124,6 +146,8 @@ impl Engine {
                 live,
             );
         }
+        // Work that could not be kept is the person's to look at first, and a stop meanwhile stops what would follow.
+        server_off &= problem.is_none() && !live.stop_asked.load(Ordering::SeqCst);
         if let Some(text) = &problem {
             if state == "done" {
                 state = "failed";
@@ -134,9 +158,6 @@ impl Engine {
         }
 
         let network = network_of(live);
-        let lost = state == "failed"
-            && (end.stderr.contains("No conversation found")
-                || outcome.contains("No conversation found"));
         // A program that never started used nothing, which is known: the turn is not one whose cost is missing.
         let no_cost = if never_started {
             ""
@@ -226,6 +247,7 @@ impl Engine {
                 retry,
                 lost,
                 limit,
+                server_off,
                 follow_up: follow_up.or(made_told),
             },
         )
@@ -274,6 +296,7 @@ impl Engine {
             retry,
             lost,
             limit,
+            server_off,
             follow_up,
         } = settled;
         // What Workroom asked for itself is asked again at once where nobody is there to send it: once in a new
@@ -317,10 +340,8 @@ impl Engine {
         if let Some(limit) = &limit {
             return self.follows_limit(ctx, limit);
         }
-        if state == "failed" && !stopped && !sign_in_lost {
-            if let Some(after) = self.cut_by_its_server(ctx) {
-                return after;
-            }
+        if server_off {
+            return self.follows_server_off(ctx);
         }
         if sign_in_lost {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not sign in, twice. Run `claude` yourself once in a terminal to renew the sign-in, then send a follow-up.", "error": true}));
@@ -399,6 +420,16 @@ impl Engine {
             // A message that waits goes next, into a task that is open.
             && self.queued(task_id).is_ok_and(|q| q.is_empty())
     }
+}
+
+/// Whether a turn that failed did so by its agent's program, which ran, was asked, and ended by itself, with no answer
+/// of its model that ended it: only then can the model server be the reason.
+fn failed_itself(ctx: &TurnCtx, end: &TurnEnd, lingered: bool) -> bool {
+    // One that ran on after its result was ended by Workroom.
+    let ran = lingered || matches!(end.outcome, Some(Outcome::Program(_)));
+    ran && !end.answered
+        && !end.cut_off
+        && (ctx.kind.protocol() != Protocol::Acp || end.acp.has_prompted())
 }
 
 /// How the turn went, as its state and the words for it.

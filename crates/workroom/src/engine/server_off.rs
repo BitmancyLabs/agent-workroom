@@ -9,12 +9,14 @@
 //! - **Before a turn starts** on an account with such a server ([`Engine::ask_its_server`]): while it is off, the turn
 //!   takes no place and waits in the line of turns (`turn_line.rs`), which says why, survives a restart and is the
 //!   person's to change, as for any turn there.
-//! - **After a turn failed** on it ([`Engine::cut_by_its_server`]): when the server is off then, that is what cut the
-//!   turn. It starts again with the request as it first was, from the same line. One request runs [`MOST_RUNS`] times
-//!   at most: a request that itself brings the server down is then left to the person.
+//! - **After a turn failed** on it ([`Engine::its_server_is_off`]): when the server is off then, that is what cut the
+//!   turn. It is asked before the turn's end is written, and only where the agent's own program ran and failed. The
+//!   turn starts again with the request as it first was, from the same line. One request runs [`MOST_RUNS`] times at
+//!   most: a request that itself brings the server down is then left to the person.
 //! - **Until it is back** the clock asks it again, after 15 seconds, 30 seconds and then every minute, and only while a
-//!   turn waits for it ([`Engine::server_tick`]). A person who said where work may go on (`agent.fallback`) has it go on
-//!   there meanwhile, as after a usage limit.
+//!   turn waits for it ([`Engine::server_tick`]). Of the accounts where a person said work may go on
+//!   (`agent.fallback`) only those on a model server of their own take it meanwhile: a server that is off must not send
+//!   private work to a provider, or spend there.
 //!
 //! Off is: nothing listens at its address, it ends the connection without an answer (a tunnel whose other end is gone),
 //! or it says that it can't serve yet (502, 503 while it loads its model, 504). Any other answer is a server that is
@@ -91,28 +93,31 @@ impl Engine {
         ))
     }
 
-    /// A turn failed: whether its model server is off, so that this is what cut it, and what follows then. None when
-    /// the server is there: the turn failed for a reason of its own.
-    pub(super) fn cut_by_its_server(&self, ctx: &TurnCtx) -> Option<TurnAfter> {
-        let (task_id, sid) = (ctx.task_id, ctx.sid);
-        if self.in_a_team(task_id) {
-            return None;
+    /// Whether the model server of a turn that failed is off, so that this is what failed it. A server that says
+    /// nothing is asked [`SILENT_ASKS`] times, which takes some seconds; a stop meanwhile ends the asking.
+    pub(super) fn its_server_is_off(&self, live: &Live, ctx: &TurnCtx) -> bool {
+        if self.in_a_team(ctx.task_id) {
+            return false;
         }
-        let account = self.agent_id(task_id);
-        let server = self.own_server(&account)?;
-        let mut stands = model_server::stands(&server);
-        for _ in 1..SILENT_ASKS {
-            if stands != Stands::Silent {
-                break;
+        let Some(server) = self.own_server(&self.agent_id(ctx.task_id)) else {
+            return false;
+        };
+        for _ in 0..SILENT_ASKS {
+            if live.stop_asked.load(Ordering::SeqCst) {
+                return false;
             }
-            stands = model_server::stands(&server);
+            let stands = model_server::stands(&server);
+            if stands != Stands::Silent {
+                return self.server_found(&server, stands);
+            }
         }
-        if stands == Stands::Silent {
-            stands = Stands::Off;
-        }
-        if !self.server_found(&server, stands) {
-            return None;
-        }
+        self.server_found(&server, Stands::Off)
+    }
+
+    /// What follows a turn that its model server failed by being off, said on the task.
+    pub(super) fn follows_server_off(&self, ctx: &TurnCtx) -> TurnAfter {
+        let (task_id, sid) = (ctx.task_id, ctx.sid);
+        let account = self.agent_id(task_id);
         let runs = ctx.extra.server_cuts + 1;
         let again = runs < MOST_RUNS;
         self.note(
@@ -130,7 +135,7 @@ impl Engine {
             );
             self.tell_failed(task_id, sid, &said);
             self.set_task(task_id, TaskState::Idle, &clip_ends(&said, 300));
-            return Some(TurnAfter::Done);
+            return TurnAfter::Done;
         }
         self.tell(
             task_id,
@@ -156,11 +161,11 @@ impl Engine {
             extra.files = ctx.extra.files.clone();
             extra.docs = ctx.extra.docs.clone();
         }
-        Some(TurnAfter::Again {
+        TurnAfter::Again {
             prompt: again_prompt(rest::asked(ctx)),
             by: ctx.by.clone(),
             extra: Box::new(extra),
-        })
+        }
     }
 
     /// Ask the servers that are off again, those that are due, while a turn waits for them.

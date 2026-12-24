@@ -27,7 +27,7 @@ export function RoomLine({ id, line, onDone }: { id: number; line: TaskLine; onD
   const held = notForRoom(line);
   return (
     <PlaceInLine words={line.words} why={line.why}
-      onFirst={held || line.ahead > 0 ? () => say("first", "It goes first.") : undefined}
+      onFirst={line.for !== "server" && (held || line.ahead > 0) ? () => say("first", "It goes first.") : undefined}
       onOut={() => say("out", "Taken out of the line: it does not start by itself.")}>
       {held ? null : <Button size="sm" variant="outline" data-line="now" onClick={() => say("now", "Starting it now.")}>Start it now anyway</Button>}
       {line.for === "memory" ? <Button size="sm" variant="ghost" data-line="setting" onClick={() => void openSettings("agent", "machine.free_memory")}>Open the setting</Button> : null}

@@ -55,6 +55,8 @@ try {
   const stop = await b.text("#account-stop");
   ok(/The model server of Home server doesn’t answer, so this task waits\. It goes on by itself once the server answers/.test(stop) && !/not signed in|usage limit/.test(stop),
     "a task that its server cut says that it waits and goes on by itself, with the way to another account", stop);
+  ok(await b.evaluate("!!document.querySelector('#account-stop.info')") && !/Let it go first/.test(await b.text("body")),
+    "nothing is wrong, so it is not shown as an error, and nothing is offered that could not help");
   ok(!/turn failed/.test(await b.text("#task-head").catch(() => "")), "its head does not say that it failed");
   for (const [width, height, name] of [[1440, 900, "wide"], [390, 844, "phone"]]) {
     await b.viewport(width, height, width < 500);

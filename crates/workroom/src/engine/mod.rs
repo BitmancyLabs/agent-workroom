@@ -953,6 +953,8 @@ struct TurnEnd {
     follow_up: Option<String>,
     /// The reply was cut off at the model's length limit (the follow-up, if any, asks the agent to go on).
     cut_off: bool,
+    /// The agent's answer came, and failed the turn as it was: it stopped at its most steps, say.
+    answered: bool,
 }
 
 /// Shared state and locks for the running Workroom server.
@@ -1006,10 +1008,10 @@ pub struct Engine {
     connecting: services::Connecting,
     /// The places turns take on their account and on the machine while they start (`turn_line.rs`).
     room: Mutex<turn_line::Room>,
-    /// The order in which finished work goes into its project (`finish_line.rs`).
-    finish_line: finish_line::Line,
     /// The model servers of the person's own that were found off (`own_servers.rs`).
     servers_off: own_servers::ServersOff,
+    /// The order in which finished work goes into its project (`finish_line.rs`).
+    finish_line: finish_line::Line,
     /// The restart that was asked for and waits for running work to end; no turn starts meanwhile (`restart.rs`).
     restarting: Mutex<restart::Restarting>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.

@@ -97,9 +97,9 @@ impl Engine {
         let (until, _) = self.resting(&id)?;
         let order = self.agents().fallback.clone();
         let taken_over = order.contains(&id)
-            && order.iter().any(|o| {
-                *o != id && self.account_out(o).is_none() && self.agent_of_kind(dir, o).is_some()
-            });
+            && order
+                .iter()
+                .any(|o| *o != id && self.can_run(o) && self.agent_of_kind(dir, o).is_some());
         (!taken_over).then(|| {
             format!(
                 "its account has reached its usage limit, until {}",

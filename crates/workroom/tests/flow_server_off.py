@@ -2,19 +2,19 @@
 What the parts share is in flowlib.py.
 
 The clock by which Workroom asks a server again is moved, never waited out."""
-import json, signal, time
+import json, pathlib, signal, time
 from flow_account_limits import Clocked
-from flowlib import check, idle, ModelServer, record_of, says, until
+from flowlib import check, git, idle, ModelServer, record_of, says, until
 
 # Longer than any pause between two looks (`pause` in server_off.rs).
 LOOK = 61
 
 
-# seconds: 15
+# seconds: 40
 def server_off(base, others):
     """A model server of the person's own is off: what needs it waits in line, says so, and goes on by itself once the
     server answers; a turn that it cut starts again; a request that brings it down each time is left to the person."""
-    server = ModelServer()
+    server, spare = ModelServer(), ModelServer()
     try:
         w = Clocked(base, others, "server-off")
         h, project = w.h, w.project
@@ -100,12 +100,61 @@ def server_off(base, others):
         check([t["state"] for t in d["turns"]] == ["failed"] and d["task"]["line"] is None and not record_of(h, d["task"]["id"], "turn.server_off"),
               "a turn that failed for its own reason is not started again")
 
-        # Work may go on elsewhere where the person said so.
+        # A server that says nothing: it is asked for some seconds after the turn failed, and the turn runs until then for
+        # everybody else. A stop is a stop, a message waits its turn, and a start of Workroom finds a turn that was cut.
+        def hanging(title):
+            t = started("say begin\nsleep 1\nmodelorfail go on", title)
+            h.wait(t, lambda v: "begin" in says(v))
+            asked = server.met
+            server.goes_on.clear(); server.hangs.set()
+            until(lambda: server.met > asked + 1, "the server to be asked after the turn failed")
+            return t
+        def answers():
+            server.hangs.clear(); server.goes_on.set()
+        f = hanging("Stopped while the server is asked")
+        status, said = h.call("POST", f"/api/tasks/{f}/stop")
+        answers()
+        v = h.wait(f, idle)
+        time.sleep(2)  # give a start that must NOT come the time to show
+        v = h.task(f)
+        check(status == 200 and [t["state"] for t in v["turns"]] == ["stopped"] and v["task"]["line"] is None, "a stop while the server is asked ends the turn for good",
+              f"{status} {said} {[t['state'] for t in v['turns']]}")
+        f = hanging("Written to while the server is asked")
+        h.ok("POST", f"/api/tasks/{f}/prompt", {"text": "say after the cut"})
+        server.down(); answers(); waits(f); server.up(); look()
+        v = h.wait(f, lambda v: idle(v) and "after the cut" in says(v))
+        check(says(v).index("after the cut") > next(i for i, x in enumerate(says(v)) if x.startswith("model said: pong")),
+              "a message written meanwhile comes after the cut request", str(says(v)))
+        f = hanging("Workroom ends while the server is asked")
+        h.kill(signal.SIGKILL); answers(); h.start()
+        v = h.wait(f, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
+        check(v["turns"][-1]["state"] == "done" and says(v)[-1].startswith("model said: pong"), "a Workroom that ended meanwhile starts the turn again", str([t["state"] for t in v["turns"]]))
+
+        # Work that was done but could not be committed is the person's to look at: it is not done a second time.
+        f = started("say begin\nwritenow late.txt before\nsleep 2\nsay finished", "Could not be kept")
+        v = h.wait(f, lambda v: "begin" in says(v))
+        tree = h.task(f)["task"]["worktree"]
+        lock = pathlib.Path(git(tree, "rev-parse", "--absolute-git-dir").strip()) / "index.lock"
+        lock.write_text(""); server.down()
+        v = h.wait(f, lambda v: idle(v) and v["turns"][-1]["state"] == "failed")
+        time.sleep(1)
+        v = h.task(f)
+        check(len(v["turns"]) == 1 and v["task"]["line"] is None and not record_of(h, f, "turn.server_off") and "finished" in says(v),
+              "a turn whose work could not be committed is not started again because the server is off too", str([(t["state"], t["outcome"]) for t in v["turns"]]))
+        lock.unlink(missing_ok=True)
+
+        # A list of accounts to go on with at a usage limit doesn't send the work from the person's own server to a
+        # provider: only another server of their own takes it by itself. The person can still move it.
         h.ok("POST", "/api/settings", {"key": "agent.fallback", "value": "mine,claude"}); accept()
-        server.down()
-        e = h.wait(started("say went on", "Goes on elsewhere"), lambda v: idle(v) and v["turns"])
-        moved = [n for n in notes(e["task"]["id"]) if "agent.fallback" in n]
-        check(e["turns"][-1]["state"] == "done" and len(moved) == 1 and moved[0].startswith("The model server of Mine doesn't answer, so this item goes on as"),
-              "with other accounts named to go on with, the task goes on there at once", str(moved))
+        e = started("say went on", "Stays at home")
+        waits(e); look(); time.sleep(1)
+        check(line(e) and not h.task(e)["turns"] and h.task(e)["task"]["runs_as_name"] == "Mine", "with only a provider's account named to go on with, the task waits for its own server", json.dumps(line(e)))
+        h.ok("POST", "/api/accounts", {"id": "second", "kind": "claude", "label": "Second", "base_url": f"http://127.0.0.1:{spare.port}", "model": "stand-in-qwen", "offer": True})
+        h.ok("POST", "/api/settings", {"key": "agent.fallback", "value": "mine,claude,second"}); accept()
+        look()
+        v = h.wait(e, lambda v: idle(v) and v["turns"])
+        moved = [n for n in notes(e) if "agent.fallback" in n]
+        check(v["turns"][-1]["state"] == "done" and len(moved) == 1 and moved[0].startswith("The model server of Mine doesn't answer, so this item goes on as Second"),
+              "with another server of their own in the list, it goes on there", str(moved))
     finally:
-        server.close()
+        server.close(); spare.close()
