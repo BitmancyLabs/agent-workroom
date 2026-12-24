@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "21:00",
+  "kind": "fixed",
+  "title": "A second run in CI is not refused over an ordinary word",
+  "body": "With \"Run what failed in CI once more\" on, a task that changed a file such as docs/record.md was refused its second run when any test's line held the word \"record\". A changed file now counts as named by its whole name, a made-up name, or a name joined to another as in a path.",
+  "open": "",
+  "moved": []
+}
