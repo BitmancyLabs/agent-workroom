@@ -2,11 +2,11 @@
 // Setup's account step: it lists what agents can run as and says whether each can run a turn now, adds a model server
 // with Accounts' own form and makes new work run as it, gives new work back to the program's own login, offers an
 // account that was not offered when it is picked, and fits a phone. Setup's side panel shows the settings file as it
-// is, also while the add-account dialog is open, with a number as the file writes it. With new work on a model server,
-// the network step, "Before you start" and Settings name its server as the one place it reaches. The first task's model
-// menu offers the server's one model, with no price. "Start the task" starts the task, and its side panel names the
-// server. A note that comes in under a pointer at rest goes after its time. Settings names the program's row as the
-// default login's, and says what new work runs as there.
+// is, also while the add-account dialog is open, with a number as the file writes it. "Check again" asks now, not
+// what was said a moment ago. With new work on a model server, the network step, "Before you start" and Settings name
+// its server as the one place it reaches. The first task's model menu offers the server's one model, with no price.
+// "Start the task" starts the task, and its side panel names the server. A note that comes in under a
+// pointer at rest goes after its time. Settings names the program's row as the default login's, and says what new work runs as there.
 //   node pages-setup.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import fs from "node:fs";
@@ -16,7 +16,8 @@ const w = await startWorkroom("pages-setup");
 const { b, ok, get, post, press, dialogText, noDialog, fits } = w;
 // A model server of the person's own, as far as the account's check asks: GET /v1/models answers.
 // Two of them: two accounts may not be the same login.
-const servers = [0, 1].map(() => http.createServer((req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":[{"id":"qwen"}]}'); }));
+let up = true;
+const servers = [0, 1].map(() => http.createServer((req, res) => { if (!up) { res.writeHead(500); res.end(); return; } res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":[{"id":"qwen"}]}'); }));
 for (const s of servers) await new Promise((r) => s.listen(0, "127.0.0.1", r));
 const [server, other] = servers.map((s) => `http://127.0.0.1:${s.address().port}`);
 const close = () => { for (const s of servers) s.close(); };
@@ -68,6 +69,18 @@ try {
   await b.until(`/^port = ${port}$/m.test(document.querySelector('#su-file').innerText)`, "the side panel to show the port", 10000);
   ok(!/port = "/.test(await b.text("#su-file")) && new RegExp(`port = ${port}\\n`).test(file()), "the side panel shows the port as the file writes it, a number with no quotes", await b.text("#su-file"));
   await w.shot("setup-accounts-server.png");
+
+  // "Check again" asks now, and does not show what the server said a moment ago.
+  const answers = "/Server answers/.test(document.querySelector(\"#su-accounts li[data-account='qwen-here']\")?.innerText ?? '')";
+  up = false;
+  await b.click("#su-accounts-again");
+  await b.until(`!${answers}`, "the row to say that its server does not answer", 10000).catch(() => {});
+  ok(!await b.evaluate(answers) && await b.evaluate("document.querySelector('#su-accounts-now').dataset.ready") === "no",
+    "after Check again, a server that stopped answering is not shown as ready", await b.text(row("qwen-here")));
+  up = true;
+  await b.click("#su-accounts-again");
+  await b.until(answers, "the row to say that its server answers", 10000).catch(() => {});
+  ok(await b.evaluate(answers), "and once it answers, Check again says so", await b.text(row("qwen-here")));
 
   // New work given back to the program's own login: agent.default is taken out of the file, not set to it.
   await b.click("#su-use-claude");

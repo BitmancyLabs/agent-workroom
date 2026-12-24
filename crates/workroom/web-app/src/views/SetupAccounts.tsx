@@ -12,7 +12,7 @@ import { EmptyState, ErrorState, LoadingRows } from "@/components/workbench";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
 import { readiness, runNewWorkAs, wayOf, type Account } from "@/lib/accounts";
-import { useAccounts, useAgentPrograms } from "@/lib/queries";
+import { checkAgain, useAccounts, useAgentPrograms } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { AccountDialog, WAY } from "../pages/account-dialog";
 import { useProgramRun } from "../pages/program-run";
@@ -44,10 +44,12 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
     if (await runNewWorkAs(a)) onSaved?.();
     setBusy(null);
   };
-  const again = () => { void q.refetch(); void programs.refetch(); };
+  const reread = () => { void q.refetch(); void programs.refetch(); };
+  const [checking, setChecking] = useState(false);
+  const again = async () => { setChecking(true); await checkAgain(); setChecking(false); };
   // A program's own sign-in or install, run by Workroom as Accounts runs it, so nobody needs a terminal for it. Setup
   // asks for the accounts again when its dialog closes; Accounts does not.
-  const { runFor, runDialog } = useProgramRun(again);
+  const { runFor, runDialog } = useProgramRun(reread);
   // Each new reading of the accounts (an account added or changed, also while its dialog is still open) reads the
   // settings file again for setup's side panel, which shows the file as it is now.
   const seen = useRef(0);
@@ -59,7 +61,7 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
     seen.current = q.dataUpdatedAt;
   }, [q.dataUpdatedAt]);
 
-  if (q.isError) return <div className="kit"><ErrorState name="accounts" body={(q.error as Error).message} onRetry={again} /></div>;
+  if (q.isError) return <div className="kit"><ErrorState name="accounts" body={(q.error as Error).message} onRetry={reread} /></div>;
   if (q.isPending) return <div className="kit"><LoadingRows label="Asking each program for its sign-in" /></div>;
 
   return (
@@ -128,8 +130,8 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
 
       <div className="flex flex-wrap items-center gap-2">
         <Button id="su-account-add" variant="outline" className="h-10 rounded-full px-4" onClick={() => setAdding(true)}><Plus className="size-4" /> Add account</Button>
-        <Button id="su-accounts-again" variant="ghost" className="h-10 rounded-full px-4" disabled={q.isFetching} onClick={again}>
-          <RefreshCw className={cn("size-4", q.isFetching && "motion-safe:animate-spin")} /> {q.isFetching ? "Checking…" : "Check again"}</Button>
+        <Button id="su-accounts-again" variant="ghost" className="h-10 rounded-full px-4" disabled={checking || q.isFetching} onClick={() => void again()}>
+          <RefreshCw className={cn("size-4", (checking || q.isFetching) && "motion-safe:animate-spin")} /> {checking || q.isFetching ? "Checking…" : "Check again"}</Button>
       </div>
       {missing.length > 0 && (
         <div id="su-accounts-missing" className="grid gap-2 text-xs text-muted-foreground">
