@@ -7,14 +7,16 @@
 // or a list written in flow form (`{id: a}`, `outcomes: {a: b}`) is changed in the Text tab: `edit` says so.
 //
 // The parts: workflowEdits.ts has what each change does to the text, workflowModel.ts what it does to the model, and
-// workflowLines.ts how lines are read. The page's other files import from here.
+// workflowLines.ts how lines are read. The page's other files import from here. Only
+// the graph takes `final` from workflowModel.ts: its file has a copy of what it uses (COPIED in vite.config.ts).
 
 import * as inText from "./workflowEdits";
 import { FlowForm, indentOf, isQuiet, readFile, scalar, withoutQuietEnd, withoutQuotes, writeFile } from "./workflowLines";
 import * as inModel from "./workflowModel";
-import { actionsOn, moveTarget, type Model, type Op, type OpOf, type Step } from "./workflowModel";
+import { actionsOn, final, moveTarget, type Model, type Op, type OpOf, type Step } from "./workflowModel";
 
 export { FlowForm } from "./workflowLines";
+export { final } from "./workflowModel";
 export type { Model, Op, Step } from "./workflowModel";
 
 // ------------------------------------------------------------------------------------------------------------
@@ -79,7 +81,6 @@ export const FOLLOWS = { trigger: "turn_end", action: "use_outcome" } as const;
 export const has = (s: Step, a: { trigger: string; action: string }) => actionsOn(s, a.trigger).includes(a.action);
 // The list is the one action or nothing, so a switch says all there is of it.
 export const plain = (s: Step, a: { trigger: string; action: string }) => actionsOn(s, a.trigger).every((x) => x === a.action);
-export const final = (s: Step) => s.category === "done" || s.category === "stopped";
 // The changes that keep `stop_rest_on` true after others: it names outcomes of its step, where two things run at once.
 export const wordsGone = (m: Model): Op[] => m.steps.flatMap((s) => {
   const words = s.stop_rest_on ?? [], kept = s.beside?.length ? words.filter((w) => s.outcomes && w in s.outcomes) : [];

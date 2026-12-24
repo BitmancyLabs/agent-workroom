@@ -68,9 +68,39 @@ function lazyFile(c: { name: string }): string {
   throw new Error(`a lazy file the server does not serve: ${c.name}`);
 }
 
+// A file that failed to load is fetched again under another address (src/lib/later.ts). A late file that took something
+// from another late file would ask for that one by its plain address, which failed, or run it a second time. So each takes
+// what it shares from ui.js alone, which is always there: what the graph would share with the pages is in ui-graph.js
+// once more, as its own copy (`?graph`). Only for modules that keep nothing between calls: two copies must not matter.
+const COPIED = /\/(components\/workbench\/agent-avatar\.tsx|lib\/workflowModel\.ts|pages\/workflows\/layout\.ts|lucide-react\/dist\/esm\/(lucide-react|icons\/(lock|flag))\.m?js)$/;
+const GRAPHS = /\/pages\/workflows\/(Graph|Flowing|arrows|moving)\.tsx?$|\?graph$/;
+function alone(): Plugin {
+  return {
+    name: "workroom-late-files-alone",
+    enforce: "pre",
+    resolveId: {
+      filter: { id: /agent-avatar|workflowModel|layout|lucide-react|icons\/(lock|flag)\./ },
+      async handler(source, importer, options) {
+        if (!importer || !GRAPHS.test(importer)) return null;
+        const to = await this.resolve(source, importer.replace(/\?graph$/, ""), { ...options, skipSelf: true });
+        return to && !to.external && COPIED.test(to.id) ? { ...to, id: `${to.id}?graph` } : to;
+      },
+    },
+    generateBundle(_, bundle) {
+      for (const out of Object.values(bundle)) {
+        if (out.type !== "chunk" || out.isEntry) continue;
+        const from = out.imports.filter((f) => f !== "ui.js");
+        if (from.length) this.error(`${out.fileName} takes something from ${from.join(", ")}, and may take from ui.js alone: see COPIED in vite.config.ts`);
+        // Fetched again it is read by these names, with nothing of the build between (src/lib/later.ts).
+        if (!out.exports.includes("builtFrom")) this.error(`${out.fileName} does not say what it was built from (builtFrom)`);
+      }
+    },
+  };
+}
+
 export default defineConfig({
   define: { PAGE_SOURCE: JSON.stringify(createHash("sha256").update(read.join("\n")).digest("hex").slice(0, 16)) },
-  plugins: [react(), tailwindcss(), licences(), source()],
+  plugins: [alone(), react(), tailwindcss(), licences(), source()],
   // `@/` is the app's src, as shadcn/ui and the design kit write their imports. "sonner" is Workroom's own toast strip
   // (src/lib/sonner-shim.ts), so the kit's toasts and the page's are one.
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src"), sonner: path.resolve(import.meta.dirname, "src/lib/sonner-shim.ts"),

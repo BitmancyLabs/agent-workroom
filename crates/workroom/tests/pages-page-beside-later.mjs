@@ -47,7 +47,7 @@ try {
   const [fair, letter] = await Promise.all([make(w.project.id, "Plan the spring fair"), make(letters, "Write to the neighbours")]);
   await b.viewport(1440, 900, false);
   await b.evaluate("localStorage.setItem('workroom.org', 'default')");
-  await b.send("Fetch.enable", { patterns: [{ urlPattern: "*/ui-pages.js" }, { urlPattern: "*/api/state*" }] });
+  await b.send("Fetch.enable", { patterns: [{ urlPattern: "*/ui-pages.js*" }, { urlPattern: "*/api/state*" }] });
 
   // ------------------------------------------------------------------------------------- the part is on its way
   what = "/ui-pages.js"; how = "hold";
@@ -89,7 +89,7 @@ try {
   ok(/did not load/.test(words) && /Reload the page/.test(words) && await inBox() === REPLY, "a page that did not come says so beside the conversation, which stays", words);
   ok(await w.fits(), "nor does that run off the side");
   await w.shot("beside-lost.png");
-  // The part stays lost until the reload: a newer browser asks for it again and would find it.
+  // The part stays lost until the reload: each new try asks for it again and would find it.
   // It asks first, since the reply is not sent; Escape is that question's, not the page's beside.
   await b.click("#beside #part-reload"); await b.wait("[data-slot=alert-dialog-content]", 5000);
   await b.key("Escape"); await b.gone("[data-slot=alert-dialog-content]", 5000);
