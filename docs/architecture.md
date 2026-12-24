@@ -445,6 +445,22 @@ copy of your files. What it wrote comes back through one checked path, and you r
    sent to the agent, and its page is shown to you. A failure of the code's own beside it goes back as ever, with its
    own log only. Your CI must run on pushes to `workroom-check/*`; when no check starts within 4 minutes, the check
    could not run.
+   A project that checks in its CI can also have the CI run what failed once more, for tests that fail now and then
+   without a fault in the work (`check_ci_again` is `once`; `ci_again` in `POST /api/projects/N/check-command`; off
+   unless you turn it on). Then a failed job whose lines, those Workroom would hand to the agent, name a file the
+   commit changes is the check's failure at once, as ever, and so is one whose lines Workroom could not read (a
+   check of another CI among them). One that names none is not: Workroom waits for the
+   commit's other checks without stopping them, asks GitHub once to run the failed jobs of that run again
+   (`rerun-failed-jobs`), and reads on until the run says it is at its second time and has ended. A check that
+   passes then has passed, and its reason says so and names what failed the first time, with those lines kept in
+   its output, so a test that comes and goes stays in sight. One that fails again is the check's failure as soon
+   as it fails, says both times, and names the tests of the second time (a Workroom that restarted between the
+   two times knows only that a check that passed was run twice). Whether a file is named is a guess from
+   names, and most real faults name none (a changed file that breaks another file's test): they reach the agent
+   one run later. There is no third time: GitHub counts the times a run has run, so a Workroom that restarted
+   meanwhile waits for the run it finds and does not ask again. When GitHub refuses the ask, the first failure
+   stands and the output says why. The 45 minutes hold for both
+   times together: past them the check could not run, which goes to you and not to the agent.
    What else a check may use is yours to turn on, for each project: sandboxes of its own (the calls
    that takes are open in the check's sandbox, which has no relay to the network; of the agents, they are open to Claude
    Code alone, for the sandbox it puts each command in:

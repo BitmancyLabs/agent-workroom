@@ -110,7 +110,7 @@ export function ProjectSettingsDialog() {
         ))}
         {project ? <div hidden={!parts.setup}><ProjectSetup key={`setup:${project.id}\n${project.task_setup ?? ""}`} p={project} /></div> : null}
         {project ? <div hidden={!parts.packages}><ProjectPackages key={`packages:${project.id}`} p={project} tools={v.settings.find((r: any) => r.key === "agent.tools")} onSettings={(nv) => { setV(nv); afterSave(); }} /></div> : null}
-        {project ? <div hidden={!parts.check}><ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}\n${project.check_ci}\n${project.quick_check}`} p={project} /></div> : null}
+        {project ? <div hidden={!parts.check}><ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}\n${project.check_ci}\n${project.check_ci_again}\n${project.quick_check}`} p={project} /></div> : null}
         {project ? <div hidden={!parts["own-words"]}><ProjectOwnWords key={`own:${project.id}\n${ownWordsOf(project)?.task ?? ""}`} p={project} st={st} /></div> : null}
         {project ? <div hidden={!parts.made}><ProjectMadeFiles key={`made:${project.id}\n${project.made_files ?? ""}\n${project.made_command ?? ""}`} p={project} found={finding && parts.made} /></div> : null}
         {project ? <div hidden={!parts["same-files"]}><ProjectSameFiles key={`same:${project.id}\n${project.same_files}`} p={project} /></div> : null}

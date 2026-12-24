@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "17:32",
+  "kind": "new",
+  "title": "Let your CI run a failed check once more",
+  "body": "A project that checks in its CI on GitHub can have what failed run once more before the check counts as failed, for tests that fail now and then. Turn it on in the project's check settings. A check that passes the second time still says what failed the first time.",
+  "open": "",
+  "moved": []
+}

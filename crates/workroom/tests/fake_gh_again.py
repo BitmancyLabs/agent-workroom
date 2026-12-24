@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""A stand-in for gh, for the repository acme/widget only. Every pushed commit has one workflow run with two jobs, "lint"
+(passes) and "page", and what calc.txt says decides how "page" goes:
+  flaky         fails with a line that names a file the commit does not change; asked to run once more, it passes
+  flakytwice    the same, and it fails the second time too
+  named         fails with a line that names calc.txt, which the commit changes
+  refused       fails like flaky, and the ask to run it once more is refused
+  nolog         fails, and its log cannot be read
+  before        passed, and the run is at its second time already (asked before a restart of Workroom)
+  beforefailed  failed like flaky, and the run is at its second time already
+  gap           asked once more a moment ago (before a restart of Workroom): the run waits to begin, and the list
+                holds only what passed; then it goes as after any ask, and passes
+The second time it fails in another test than the first time.
+After the ask it goes as on GitHub, one step at each look at the commit's checks: first nothing has changed (the old
+list, the run ended at its first time); then the list is empty and the run waits, still at its first time; then the
+run goes on at its second time while the list is the old one once more, as a list that lags would be; then every job
+is there again under a new number, those that passed as ended from the start (a job that waits on "page" has no check
+yet); then that job, "all", is there and the run has ended.
+
+Used by flow_check_ci_again.py and pages-check-ci-again.mjs, each of which puts it on the PATH as `gh`."""
+import json, os, re, subprocess, sys
+remote, state = os.environ["FAKE_GH_REMOTE"], os.environ["FAKE_GH_STATE"]
+args = sys.argv[1:]
+with open(os.environ["FAKE_GH_LOG"], "a") as f:
+    f.write(json.dumps(args) + "\n")
+post = args[:3] == ["api", "-X", "POST"]
+path = args[3] if post else args[2] if args[:2] == ["api", "--paginate"] else args[1] if args[:1] == ["api"] else ""
+
+def kept(name, value=None):
+    file = os.path.join(state, name)
+    if value is not None:
+        open(file, "w").write(json.dumps(value))
+    return json.load(open(file)) if os.path.exists(file) else None
+
+def run_of(sha):
+    # The commit's workflow run: its number, what calc.txt says, and how many looks there were since the ask.
+    run = kept("sha-" + sha)
+    if run is None:
+        calc = subprocess.run(["git", "-C", remote, "show", sha + ":calc.txt"], capture_output=True, text=True).stdout.strip()
+        run = {"id": 500 + len(os.listdir(state)), "calc": calc, "asked": calc.startswith("before") or calc == "gap",
+               "looks": 9 if calc.startswith("before") else 1 if calc == "gap" else 0}
+        kept("sha-" + sha, run); kept("run-%d" % run["id"], sha)
+    return run
+
+m = re.match(r"repos/acme/widget/commits/([0-9a-f]+)/check-(runs|suites)\?per_page=100$", path)
+if m and args[3:4] == ["--jq"]:
+    sha, what = m.groups()
+    run = run_of(sha)
+    if run["asked"] and what == "runs":
+        run["looks"] += 1
+        kept("sha-" + sha, run)
+    calc, n, i = run["calc"], run["looks"], run["id"] * 100
+    page = lambda job: f"https://github.com/acme/widget/actions/runs/{run['id']}/job/{job}"
+    if not run["asked"] or n in (1, 3):
+        jobs = [(i + 1, "lint", "success"), (i + 2, "page", "failure")]
+    elif n == 2:
+        jobs = [(i + 1, "lint", "success")] if calc == "gap" else []
+    else:
+        again = "failure" if calc in ("flakytwice", "beforefailed") else "success"
+        jobs = [(i + 11, "lint", "success"), (i + 12, "page", again)] + ([(i + 13, "all", again)] if n >= 5 else [])
+    if what == "runs":
+        for job, name, end in jobs:
+            print(f"{job}\t{name}\tcompleted\t{end}\t{page(job)}\t100\t160\t5")
+    elif jobs:
+        print("completed")
+    sys.exit(0)
+m = re.match(r"repos/acme/widget/actions/runs/(\d+)(/rerun-failed-jobs)?$", path)
+if m:
+    sha = kept("run-" + m.group(1))
+    run = run_of(sha)
+    if m.group(2) and post:
+        if run["calc"] == "refused":
+            sys.stderr.write("gh: Resource not accessible by personal access token (HTTP 403)\n")
+            sys.exit(1)
+        run["asked"] = True
+        kept("sha-" + sha, run)
+        print("{}")
+    elif not run["asked"] or run["looks"] <= 2:
+        print("1\t" + ("queued" if run["looks"] == 2 else "completed"))
+    else:
+        print("2\t" + ("completed" if run["looks"] >= 5 else "in_progress"))
+    sys.exit(0)
+m = re.match(r"repos/acme/widget/actions/jobs/(\d+)/logs$", path)
+if m:
+    calc = run_of(kept("run-" + m.group(1)[:-2]))["calc"]
+    if calc == "nolog":
+        sys.stderr.write("gh: Not Found (HTTP 404)\n")
+        sys.exit(1)
+    print("2026-12-21T00:20:21.0252745Z ok     the menu opens")
+    if calc == "named":
+        print("2026-12-21T00:20:22.0000000Z FAILED tests/test_calc.py::test_add - calc.txt says named")
+    elif m.group(1).endswith("12") or m.group(1).endswith("13"):
+        print("2026-12-21T00:20:22.0000000Z FAILED tests/test_net.py::test_send - refused")
+    else:
+        print("2026-12-21T00:20:22.0000000Z FAILED tests/test_net.py::test_fetch - timed out")
+    sys.exit(0)
+sys.stderr.write("not faked: " + " ".join(args) + "\n")
+sys.exit(1)

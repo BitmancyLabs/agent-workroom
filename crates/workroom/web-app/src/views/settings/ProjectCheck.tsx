@@ -47,16 +47,19 @@ export function ProjectCheck({ p }: { p: any }) {
   const [browsers, setBrowsers] = useState(savedNeeds.includes("browsers"));
   const savedCi = p.check_ci === "github";
   const [inCi, setInCi] = useState(savedCi);
+  // Whether the project's CI runs what failed once more before the check counts as failed; only with the check in CI.
+  const savedAgain = p.check_ci_again === "once";
+  const [again, setAgain] = useState(savedAgain);
   const { why, edited, save } = useCardSave(`/api/projects/${p.id}/check-command`);
   const same = command.trim() === (p.check_command ?? "") && prepare.trim() === (p.check_prepare ?? "") && carry.trim() === (p.check_carry ?? "")
-    && asked === (p.check_when === "asked") && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers") && inCi === savedCi && sameQuick && sameReady;
+    && asked === (p.check_when === "asked") && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers") && inCi === savedCi && (!inCi || again === savedAgain) && sameQuick && sameReady;
   const onSave = () => {
     // The rounds and the needs go only when changed, so a save of the command alone records nothing more.
     const needsNow = [...(nested ? ["nested"] : []), ...(browsers ? ["browsers"] : [])];
     void save({ command, prepare, carry, when: asked ? "asked" : "turn",
       ...(rounds !== savedRounds ? { fix_rounds: Number(rounds) } : {}),
       ...(needsNow.join(",") !== savedNeeds.join(",") ? { needs: needsNow } : {}),
-      ...(inCi !== savedCi ? { in_ci: inCi } : {}), ...(sameQuick ? {} : { quick }), ...(sameReady ? {} : { ready }) }, {
+      ...(inCi !== savedCi ? { in_ci: inCi } : {}), ...(inCi && again !== savedAgain ? { ci_again: again } : {}), ...(sameQuick ? {} : { quick }), ...(sameReady ? {} : { ready }) }, {
       said: !command.trim() ? (quick.trim() ? "Saved: a quick check for the agent, and no check after its turns." : "Saved: no check.") : asked ? "Saved: Workroom runs it when you ask, with Run the check on a task."
         : "Saved: Workroom runs it after each turn of the agent.",
       // A task's page shows its project's check: the tasks are asked for again.
@@ -90,6 +93,9 @@ export function ProjectCheck({ p }: { p: any }) {
       <CardRow name="check.ci" label="Run it in the project's CI on GitHub" htmlFor="ps-check-ci" help="Instead of on this machine: Workroom pushes the files of each commit to check, as you, to the branch workroom-check/TASK of the project's GitHub remote, reads how its checks ended (with gh), then deletes the branch. The commit is as public as the repository. In CI the agent's code runs outside Workroom's sandbox, with the network and with any secret your CI gives a push to those branches: give them none. A commit that changes .github/ is not pushed; it can still change what the tests run (the Makefile, the tests themselves), so a passed check in CI is no more proof than one here. The project's CI must run on pushes to workroom-check/* branches. The agent's own runs of single tests (run_check) stay on this machine.">
         <Switch id="ps-check-ci" checked={inCi} onCheckedChange={(on) => { setInCi(on); edited(); }} aria-label="Run the check in the project's CI on GitHub" />
       </CardRow>
+      {inCi ? <CardRow name="check.ci-again" label="Run what failed in CI once more" htmlFor="ps-check-ci-again" help="For tests that fail now and then without a fault in the work. When a check in the project's CI fails and none of its lines names a file the task changed, Workroom asks GitHub to run what failed once more, and only the second time counts. A check that passes then has passed, and Workroom still says what failed the first time. A failure that names a changed file counts at once. What it costs: Workroom waits for all of the commit's checks before it asks, the second run takes its time, and a real fault that names no changed file reaches the agent only after it. Both runs together have 45 minutes. Off: every failure counts at once.">
+        <Switch id="ps-check-ci-again" checked={again} onCheckedChange={(on) => { setAgain(on); edited(); }} aria-label="Run what failed in the project's CI once more" />
+      </CardRow> : null}
       <CardRow name="check.browsers" label="It uses a browser" htmlFor="ps-check-browsers" help="Shows the check this machine's Playwright browsers, read-only (PLAYWRIGHT_BROWSERS_PATH), and its fonts, for page tests.">
         <Switch id="ps-check-browsers" checked={browsers} onCheckedChange={(on) => { setBrowsers(on); edited(); }} aria-label="The check uses a browser" />
       </CardRow>
