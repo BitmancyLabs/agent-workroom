@@ -7,7 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { agentsPath } from "../lib/queries";
 import { noteAct, notePath, notesPath, useAgentNotes, type AgentNote, type NoteChange } from "../lib/agentNotes";
-import { openTask } from "../lib/openTask";
+import { useOpenTask } from "../lib/openTask";
 import { dateTime } from "../lib/time";
 
 const day = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
@@ -41,6 +41,7 @@ function Writing({ label, first, most, save, onDone }: { label: string; first: s
 
 function Note({ n, org, agent, most }: { n: AgentNote; org: string; agent: string; most: number }) {
   const [writing, setWriting] = useState(false);
+  const openTask = useOpenTask();
   const path = notePath(org, agent, n.id);
   if (writing) {
     return <li data-note={n.id} className="px-4 py-3"><Writing label="The note" first={n.says} most={most} onDone={() => setWriting(false)}

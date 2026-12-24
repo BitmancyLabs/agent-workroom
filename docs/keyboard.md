@@ -6,7 +6,7 @@ its own. On a Mac, Ctrl is Cmd and Alt is Option.
 
 | Keys | What they do |
 | --- | --- |
-| F2 | The next one that needs you: opens what has waited longest on you, in any project of the open organization; again, the one after it. Suggested tasks come last |
+| F2 | The next one that needs you: opens what has waited longest on you, in any project of the open organization; again, the one after it. Suggested tasks and notes come last |
 | Shift F2 | Puts the cursor in the reply box |
 | Ctrl Shift F2 | New task |
 | Ctrl K | The box at the top: tasks, pages, commands, what was said |

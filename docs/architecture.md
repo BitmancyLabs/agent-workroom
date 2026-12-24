@@ -1744,14 +1744,16 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   card shows every word as plain text above its buttons, and a text with characters nobody sees is refused. What was
   approved is what is written, and a note that says something else by then than the card showed is not written over. The
   words of a suggestion that waits or was dismissed are told to no later task by themselves; an agent that looks into
-  another task's work ([messages.md](messages.md)) can read there what was suggested in it. No note is read or written
-  through a link. What is to change is kept in the database before the file is written, so an approval cut by a stop is
+  another task's work ([messages.md](messages.md)) can read there what was suggested in it (its record leaves that out
+  once its project is in another organization than the agent it was for). No note is read or written through a link.
+  What is to change is kept in the database before the file is written, so an approval cut by a stop is
   finished at the next start, and only there: one that fails is taken back at once, with an entry in the record
   (`agent_note.not_done`) where that had it already, and the card waits again. While a change is in place that the database could not take, or a
   cut one waits for its agent's file to be there, the suggestion is not decided against what the file says. A change is known in the record by a random
   mark, never by its number. Notes are told as words, after the agent's instructions: nothing reads them for a rule, a
-  tool, a place or a login. What this does not hold: approved words are followed as well as the model follows any, so a bad note the person approves does harm
-  until it is removed; and where the person made the settings folder itself a project, a task's work there can change
+  tool, a place or a login. What this does not hold: an agent that runs with the sandbox off can use the page as the
+  person does, so it could approve a suggestion of its own ([agents.md](agents.md#without-a-sandbox)); approved words
+  are followed as well as the model follows any, so a bad note the person approves does harm until it is removed; and where the person made the settings folder itself a project, a task's work there can change
   the notes, as it can the agents' files, once they press Finish. `crates/workroom/tests/flow_agent_notes.py`,
   `flow_agent_notes_whole.py`, `flow_agent_notes_cut.py` and `flow_agent_notes_unended.py` hold the rest.
 - **A project's coordinator starts only what the person let it.** It is off until the person turns it on in the

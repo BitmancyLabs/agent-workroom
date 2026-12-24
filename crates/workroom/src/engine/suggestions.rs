@@ -418,7 +418,11 @@ impl Engine {
                 task.agent_learned
             ));
         }
-        let Some(may) = self.may_suggest_for(task.id) else {
+        // An attempt suggests nothing before it is kept (`NOT_YET`, engine/attempts.rs).
+        let Some(may) = self
+            .may_suggest_for(task.id)
+            .filter(|_| !self.is_unkept_attempt(task.id))
+        else {
             return out;
         };
         out.push_str(

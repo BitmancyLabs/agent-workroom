@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "../lib/api";
 import { noteAct, suggestionsOf, type Suggestion } from "../lib/agentNotes";
 import { ELSEWHERE, useHere } from "../lib/here";
-import { go, place } from "../lib/route";
+import { place, useNav } from "../lib/route";
 import { CardButton, FromTask, WaitCard } from "./WaitCard";
 
 const MOST = 600;
@@ -32,6 +32,7 @@ const KINDS = { add: "Suggested note", change: "Suggested change of a note", rem
 
 export function SuggestionCard({ s }: { s: Suggestion }) {
   const here = useHere();
+  const { go } = useNav();
   const [busy, setBusy] = useState(false);
   const [mine, setMine] = useState<string | null>(null);
   const box = useId();

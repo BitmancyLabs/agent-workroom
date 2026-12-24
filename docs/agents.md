@@ -134,7 +134,7 @@ workflow.
 - **Before the choice** an attempt is not finished, updated, pushed, linked, written to or given to another agent or
   model, and it waits when its account rests instead of going on with another. Its questions are asked and answered as
   any task's. It is told of no other attempt; Workroom's tools show it none, nor it to other agents; and it cannot write
-  to the project's memory or files, message other agents or propose tasks.
+  to the project's memory or files, message other agents, propose tasks or suggest notes.
 - **Git keeps the attempts apart too**, until the choice: no agent's git and no check's shows an open attempt's branch,
   here or as a remote's, but the attempt's own. Every other task's git is without it from the next turn that task starts;
   a coordinator has no git of the project to read. After the choice the kept attempt's branch is seen like any task's,
@@ -1279,7 +1279,8 @@ suggests. Nothing about it changes until you say yes, and you can undo it.
 - **The card.** The suggestion waits in Needs you: which agent, the exact words, the reason and the task it came from;
   for a change, what the note says now and what it would say. The words are shown as plain text, whole, above the
   buttons: the agent may have read a page that told it to suggest something. **Approve** puts them in place, **Edit**
-  lets you approve your own words instead, **Dismiss** drops the suggestion.
+  lets you approve your own words instead, **Dismiss** drops the suggestion. An agent you let run
+  [without a sandbox](#without-a-sandbox) can use the page as you can, so for that one the card is no wall.
 - **Advice.** An agent can also say that a note would not help and something else would, such as a stronger model or a
   tool it lacks. The card opens the agent's settings; you change something there or not, and press Done.
 - **What it is told.** An approved note is told to that agent and no other, from its next task on; a task that is
