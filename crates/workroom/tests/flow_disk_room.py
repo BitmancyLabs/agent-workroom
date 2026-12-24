@@ -14,7 +14,7 @@ def cargo(at, mb):
 
 
 # fits: crates/workroom/src/engine/disk_room.rs crates/workroom/src/engine/disk_room/*
-# seconds: 25
+# seconds: 35
 def disk_room(base, others):
     """While the disk is short of room Workroom removes what it kept from the test runs of the task that has been still the
     longest, and no more than is missing; the next run there builds it again and passes. A finished task's copy that stays
