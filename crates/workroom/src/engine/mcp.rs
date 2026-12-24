@@ -281,7 +281,7 @@ impl Engine {
 
     /// A new tool: `{"name", "command", "args", "env"}` or `{"name", "url"}`, with its `id` or one made from the name,
     /// and `users` as [`Engine::set_mcp_users`] takes them. Without `users` it is for nobody yet.
-    pub fn add_mcp(self: &Arc<Self>, body: &Value) -> R<Value> {
+    pub fn add_mcp(self: &Arc<Self>, body: &Value, open: Option<&str>) -> R<Value> {
         let mut text = text_of(body, None)?;
         let users = match body.get("users") {
             None | Some(Value::Null) => None,
@@ -301,7 +301,7 @@ impl Engine {
         let changes = match &users {
             Some(wanted) => {
                 text.every = wanted.every;
-                self.agents_to_change(&id, wanted)?
+                self.agents_to_change(&id, wanted, open)?
             }
             None => Vec::new(),
         };
@@ -319,8 +319,20 @@ impl Engine {
         self.change_agents(&id, &changes)?;
         let consent_needed = self.require_consent().is_err();
         let mut said = format!("{} saved to {}.", called(&text, &id), file.display());
-        if !text.every && changes.is_empty() {
+        // An agent of another organization whose file named it before it was there: left as it is, and said.
+        let named = users_of(&id).filter(|u| open.is_some_and(|open| u.org != open));
+        let away = if text.every { 0 } else { named.count() };
+        if !text.every && changes.is_empty() && away == 0 {
             said.push_str(" No agent may use it yet: say who may, under Tools.");
+        }
+        match away {
+            0 => {}
+            1 => said.push_str(
+                " An agent of another organization has it too: its file named it before it was there.",
+            ),
+            n => said.push_str(&format!(
+                " {n} agents of other organizations have it too: their files named it before it was there."
+            )),
         }
         if consent_needed {
             said.push_str(" \"Before you start\" asks you again before the next agent starts.");
@@ -368,13 +380,14 @@ impl Engine {
     /// Who may use a tool: `{"every": true}` for every agent, else `{"agents": [{"org", "id"}, ...]}`, exactly these
     /// named agents (none: nobody). With `every` and no `agents`, the named agents' files stay as they are, so what was
     /// picked is there again when it is not for every agent any more. The same is written as an agent's own page
-    /// writes: each agent's file, by [`Engine::change_named_agent`], with its entry in the record.
-    pub fn set_mcp_users(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+    /// writes: each agent's file, by [`Engine::change_named_agent`], with its entry in the record. Asked from one
+    /// organization (`open`), which is shown its own agents only, those of the others keep it or not as they did.
+    pub fn set_mcp_users(self: &Arc<Self>, id: &str, body: &Value, open: Option<&str>) -> R<Value> {
         let wanted = Wanted::of(body)?;
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = before.mcp_text(id).ok_or_else(|| not_found("tool", id))?;
-        let changes = self.agents_to_change(id, &wanted)?;
+        let changes = self.agents_to_change(id, &wanted, open)?;
         if was.every != wanted.every {
             let mut after = before.clone();
             let text = McpText {
@@ -395,19 +408,21 @@ impl Engine {
     /// The named agents whose files are to change so that exactly the wanted ones name the tool `id`, each as its
     /// organization, its id and its file's new values. All are read here, before anything is written; one that
     /// cannot be read refuses the whole change.
-    fn agents_to_change(&self, id: &str, wanted: &Wanted) -> R<Vec<(String, String, Value)>> {
+    fn agents_to_change(
+        &self,
+        id: &str,
+        wanted: &Wanted,
+        open: Option<&str>,
+    ) -> R<Vec<(String, String, Value)>> {
         let Some(agents) = &wanted.agents else {
             return Ok(Vec::new());
         };
-        let has: Vec<(String, String)> = users()
-            .into_iter()
-            .filter(|u| u.tools.iter().any(|t| t == id))
-            .map(|u| (u.org, u.agent))
-            .collect();
+        let has: Vec<(String, String)> = users_of(id).map(|u| (u.org, u.agent)).collect();
         let gives = agents.iter().filter(|a| !has.contains(a));
         let takes = has.iter().filter(|a| !agents.contains(a));
         takes
             .chain(gives)
+            .filter(|(org, _)| open.is_none_or(|open| org == open))
             .map(|(org, agent)| {
                 let mut a = super::agents_page::named_agent(org, agent)?;
                 if a.tools.iter().any(|t| t == id) {
@@ -440,14 +455,15 @@ impl Engine {
     }
 
     /// A tool taken out of the file. Refused while a named agent's file names it: that agent would be left out, and
-    /// its tasks would not start.
-    pub fn remove_mcp(self: &Arc<Self>, id: &str) -> R<Value> {
+    /// its tasks would not start. Asked from one organization (`open`), those of the others are counted, not named.
+    pub fn remove_mcp(self: &Arc<Self>, id: &str, open: Option<&str>) -> R<Value> {
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = before.mcp_text(id).ok_or_else(|| not_found("tool", id))?;
-        let named: Vec<String> = users()
+        let (here, away): (Vec<ToolUser>, Vec<ToolUser>) =
+            users_of(id).partition(|u| open.is_none_or(|open| u.org == open));
+        let mut named: Vec<String> = here
             .into_iter()
-            .filter(|u| u.tools.iter().any(|t| t == id))
             .map(|u| {
                 if u.org == crate::orgs::DEFAULT {
                     u.agent
@@ -456,16 +472,21 @@ impl Engine {
                 }
             })
             .collect();
+        let agents = match named.len() {
+            0 => "",
+            1 => "the named agent ",
+            _ => "the named agents ",
+        };
+        match away.len() {
+            0 => {}
+            1 => named.push("an agent of another organization".into()),
+            n => named.push(format!("{n} agents of other organizations")),
+        }
         if !named.is_empty() {
             return Err(no(
                 409,
                 format!(
-                    "the tool {id} is named by {} {}: take it back first, under \"Who may use it\" on the Tools page",
-                    if named.len() == 1 {
-                        "the named agent"
-                    } else {
-                        "the named agents"
-                    },
+                    "the tool {id} is named by {agents}{}: take it back first, under \"Who may use it\" on the Tools page",
                     named.join(", "),
                 ),
             ));
@@ -481,6 +502,12 @@ impl Engine {
             "said": format!("{} taken out of {}.", called(&was, id), file.display()),
         }))
     }
+}
+
+/// The named agents whose files name a tool.
+fn users_of(id: &str) -> impl Iterator<Item = ToolUser> + '_ {
+    let all = users().into_iter();
+    all.filter(move |u| u.tools.iter().any(|t| t == id))
 }
 
 /// What a person calls a tool: its name, else its id.

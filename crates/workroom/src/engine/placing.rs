@@ -8,7 +8,7 @@
 use super::*;
 use crate::orgs::{self, DEFAULT};
 
-pub(super) struct Placing {
+pub(crate) struct Placing {
     known: HashSet<String>,
     projects: HashMap<i64, String>,
     /// The same by each project's folder.
@@ -91,12 +91,16 @@ impl Placing {
         }
     }
 
-    pub(super) fn of_task(&self, id: i64) -> Option<&str> {
+    pub(crate) fn of_task(&self, id: i64) -> Option<&str> {
         self.tasks.get(&id).map(String::as_str)
     }
 
-    pub(super) fn of_project(&self, id: i64) -> Option<&str> {
+    pub(crate) fn of_project(&self, id: i64) -> Option<&str> {
         self.projects.get(&id).map(String::as_str)
+    }
+
+    pub(crate) fn of_room(&self, id: i64) -> Option<&str> {
+        self.rooms.get(&id).map(String::as_str)
     }
 
     /// Where a notice is: at its task or its team chat. One about neither (a new version) is this computer's.
@@ -200,13 +204,21 @@ impl Engine {
 
     /// Where everything is now, for an answer about one organization. One that is not there is not found.
     pub(super) fn placing(&self, org: &str) -> R<Placing> {
-        let mut known: HashSet<String> = orgs::root()
-            .map(|root| orgs::list(&root).into_iter().map(|l| l.id).collect())
-            .unwrap_or_default();
-        known.insert(DEFAULT.to_string());
-        if !known.contains(org) {
+        let mut placing = self.placed()?;
+        if !placing.known.contains(org) {
             return Err(not_found("organization", org));
         }
+        placing.only = self.things_of_some(&placing);
+        Ok(placing)
+    }
+
+    /// Where every project, task and team chat is now. It does not say whose the computer's things are
+    /// ([`Placing::only`]), which are read from more files.
+    pub(crate) fn placed(&self) -> R<Placing> {
+        let mut known: HashSet<String> = orgs::root()
+            .map(|root| orgs::folders(&root).into_iter().collect())
+            .unwrap_or_default();
+        known.insert(DEFAULT.to_string());
         let (projects, tasks, rooms) = self.db(|c| {
             Ok((
                 project_folder::all(c)?,
@@ -244,8 +256,13 @@ impl Engine {
             let at = placing.listed(r["org"].as_str().unwrap_or(""));
             placing.rooms.insert(id(r, "id"), at);
         }
-        placing.only = self.things_of_some(&placing);
         Ok(placing)
+    }
+
+    /// The organizations each account is limited to; one that every organization may use is not here.
+    pub(crate) fn orgs_of_accounts(&self) -> HashMap<String, Vec<String>> {
+        let limited = self.agents().account_orgs.clone();
+        limited.into_iter().filter(|(_, o)| !o.is_empty()).collect()
     }
 
     /// Whether a thing belongs to the open organization, or to none. What is not there, or cannot be placed, does not.
@@ -391,7 +408,7 @@ impl Engine {
 
     /// Whether two tasks are in one organization, as the lists have it.
     pub(super) fn same_org(&self, a: i64, b: i64) -> R<bool> {
-        let placing = self.placing(DEFAULT)?;
+        let placing = self.placed()?;
         Ok(placing.of_task(a) == placing.of_task(b))
     }
 }

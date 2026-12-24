@@ -52,6 +52,8 @@ export type Account = {
   key_header: string | null; context_tokens: number | null;
   /** The organizations whose projects may use it; empty for every one. */
   orgs?: string[];
+  /** How many named agents of the other organizations run as it. */
+  used_elsewhere?: number;
   /** An open ACP agent's account (a named profile): the words that start its program and its network list. */
   args?: string; egress?: string; key: Key | null; usage: AccountUsage; sign_in_method: string | null;
   expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;
@@ -73,7 +75,7 @@ export type Account = {
   /** Its program only starts another one, which Workroom would not let connect: which one, and what to change. */
   launcher?: string | null;
 };
-export type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: KindFacts[]; apis?: ApiFacts[] };
+export type Accounts = { accounts: Account[]; elsewhere?: number; consent_needed: boolean; problem: string | null; kinds: KindFacts[]; apis?: ApiFacts[] };
 /** A provider a key account can name (`api`), as GET /api/accounts gives it: the program that speaks its API, and the
  *  page where a person makes a key. */
 export type ApiFacts = { word: string; name: string; short: string; host: string; kind: string; keys_page: string };

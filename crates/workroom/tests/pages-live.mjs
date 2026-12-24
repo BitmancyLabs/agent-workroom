@@ -53,7 +53,7 @@ try {
     const f = window.fetch; let first = true;
     window.__reads = 0; window.__held = ""; window.__given = false;
     window.fetch = async (u, o) => {
-      if (String(u) !== "/api/state") return f(u, o);
+      if (String(u).split("?")[0] !== "/api/state") return f(u, o);
       window.__reads++;
       if (!first) return f(u, o);
       first = false;

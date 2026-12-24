@@ -14,9 +14,9 @@ import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
 import { act, api, at } from "../lib/api";
-import { reloadSoon, useAppState } from "../lib/appState";
+import { reloadSoon, useStateOfAll } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
-import { setOrg, useOrg, useOrgs, type Org } from "../lib/org";
+import { setOrg, useEveryOrg, useOrg, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place } from "../lib/route";
 import { againWorkflows, useWorkflowExamples, type Listed } from "../lib/workflows";
@@ -67,7 +67,7 @@ function OrgCard({ o, current, onEdit, onRemove, delay }: { o: OrgRow; current: 
   const wf = useWorkflowCount(o);
   const name = o.name ?? o.id;
   const agents = o.agents.filter((a) => a.ok).length;
-  const open = () => { logAction("org.open", { id: o.id }); setOrg(o.id); go(place("agents", [o.id])); };
+  const open = () => { logAction("org.open", { id: o.id }); void setOrg(o.id).then((open) => open && go(place("agents", [o.id]))); };
   return (
     <article data-org={o.id} style={{ animationDelay: `${delay}ms` }}
       className={cn("wb-enter wb-lift flex min-w-0 flex-col gap-3 rounded-2xl border bg-card p-5", current && "border-primary/40")}>
@@ -245,7 +245,7 @@ function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () =>
 
 // Which organization each project is in: one menu per project.
 function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
-  const st = useAppState();
+  const st = useStateOfAll(true);
   const projects: { id: number; name: string; path: string; kind: string; org?: string }[] = (st?.projects ?? []).filter((p: { id: number }) => !isChatProject(st, p.id));
   const options = orgs.filter((o) => o.ok).map((o) => ({ value: o.id, label: o.name ?? o.id, description: o.about || undefined, icon: Building2 }));
   const orgOf = (id: number) => orgs.find((o) => o.projects.includes(id))?.id ?? "default";
@@ -296,7 +296,7 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
 
 export default function OrgsPage() {
   useSettingWords();
-  const q = useOrgs();
+  const q = useEveryOrg();
   const { id: currentId } = useOrg();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirmDialog, confirm] = useConfirm();
@@ -314,7 +314,7 @@ export default function OrgsPage() {
     if (!yes) return;
     const r = await act(() => api<{ said?: string }>("POST", `/api/orgs/${o.id}/remove`), `Removed ${name}.`);
     if (r) {
-      if (o.id === currentId) setOrg("default");
+      if (o.id === currentId) void setOrg("default");
       again();
     }
   };

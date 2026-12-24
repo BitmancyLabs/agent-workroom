@@ -16,7 +16,7 @@ import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/
 import { useAppState } from "../lib/appState";
 import { projectsIn } from "../lib/here";
 import { useOrgPlace, type Org } from "../lib/org";
-import { OtherOrgs, useOtherWorkflows } from "./OtherOrgs";
+import { OtherOrgs } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
 import { preferredLogin, readiness, signedIn, type Account } from "../lib/accounts";
@@ -74,7 +74,6 @@ export default function WorkflowsPage() {
 
 function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: string; orgs: Org[]; onOpen: (id: string) => void; onNew: (from: string) => void }) {
   const q = useWorkflows(org);
-  const elsewhere = useOtherWorkflows(org, orgs);
   const projects = useOrgProjects(org);
   const uses = useProjectWorkflows(org, projects);
   const [dialog, confirm] = useConfirm();
@@ -96,7 +95,7 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
       actions={<Button id="wf-new" className="wb-press wb-glow h-10 rounded-full px-4 md:ml-auto" onClick={() => onNew("")}><Plus />New workflow</Button>}
     >
       {dialog}
-      <OtherOrgs id="wf-elsewhere" org={org} orgs={orgs} count={elsewhere} />
+      <OtherOrgs id="wf-elsewhere" org={org} orgs={orgs} count={q.data?.elsewhere ?? 0} />
       <section className="overflow-hidden rounded-2xl border bg-card wb-lift" aria-label={`Workflows of ${orgName}`}>
         {q.isLoading ? <LoadingRows rows={3} label="Reading the workflows" />
           : q.isError ? <ErrorState name="workflows" title="The workflows didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} />

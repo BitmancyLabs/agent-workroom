@@ -5,8 +5,11 @@
 //! that is in another organization is refused with the words for one that does not exist ([`check`]): the answer does
 //! not tell the two apart.
 //!
+//! A list is answered with the open organization's part ([`super::apart`]), or with every one's where the page's "Show
+//! all" asks for that by name ([`EVERY`]).
+//!
 //! A request that names no organization has the whole computer, as a command of its own user does (`workroom task`, a
-//! script). The page always names one, but for its first reads. Both are counted ([`Counts`]).
+//! script). The page always names one. Both are counted ([`Counts`]).
 //!
 //! A new kind of request needs a line in [`about`]; one that has none is refused by the tests, not by the server.
 
@@ -17,6 +20,11 @@ use std::collections::BTreeMap;
 /// The header that names the organization open on the page. What cannot send a header (a picture, the live stream)
 /// names it in the query, `org=ID`.
 const OPEN: &str = "workroom-org";
+/// In place of an organization: a list with every one's things. A single thing is in none of that name.
+const EVERY: &str = "*";
+
+/// Why a request is refused whose header and query name one each.
+pub(super) const TWO: &str = "the request names two organizations";
 
 /// What a request is about.
 #[derive(Debug, PartialEq)]
@@ -227,7 +235,7 @@ fn sender(req: &Request) -> String {
 }
 
 /// The organization a request says is open. `Err`: its header and its query say two.
-fn open_at(req: &Request) -> Result<Option<&String>, ()> {
+pub(super) fn open_at(req: &Request) -> Result<Option<&String>, ()> {
     match (req.headers.get(OPEN), req.query.get("org")) {
         (Some(header), Some(query)) if header != query => Err(()),
         (header, query) => Ok(header.or(query)),
@@ -271,20 +279,35 @@ fn by_name(kind: &str, id: &str, parts: &[&str]) -> Refusal {
     }
 }
 
-/// Refuse a request about a thing of another organization than the one it names, and count where each belongs.
-pub(super) fn check(engine: &Engine, req: &Request, parts: &[&str], body: &Value) -> R<()> {
+/// The organization that the answers to a request are cut to. `None`: every one's things, as it names none or asks for
+/// all of them. One that was removed is the built-in one, which has what it left.
+pub(super) fn part(engine: &Engine, open: Option<&String>) -> Option<String> {
+    let open = open.filter(|open| *open != EVERY)?;
+    let there = engine.is_org(open);
+    Some(if there { open } else { crate::orgs::DEFAULT }.to_string())
+}
+
+/// Refuse a request about a thing of another organization than the one it names, and count where each belongs. The
+/// organization its answer is cut to ([`part`]).
+pub(super) fn check(
+    engine: &Engine,
+    req: &Request,
+    parts: &[&str],
+    body: &Value,
+) -> R<Option<String>> {
+    let open = open_at(req);
+    let cut_to = part(engine, open.unwrap_or_default());
     let Some(about) = about(&req.method, parts, &req.query, body) else {
-        return Ok(());
+        return Ok(cut_to);
     };
-    let (fit, answer) = match (open_at(req), &about) {
+    let (fit, answer) = match (open, &about) {
+        (Err(()), _) => (Fit::Elsewhere, Err(bad_input(TWO))),
         (_, About::Computer) => (Fit::Fits, Ok(())),
-        (Err(()), _) => (
-            Fit::Elsewhere,
-            Err(bad_input("the request names two organizations")),
-        ),
         (Ok(None), _) => (Fit::Unnamed, Ok(())),
         // A page left open on an organization that was removed asks for its lists before it knows.
-        (Ok(Some(open)), About::List) if !engine.is_org(open) => (Fit::Elsewhere, Ok(())),
+        (Ok(Some(open)), About::List) if open != EVERY && !engine.is_org(open) => {
+            (Fit::Elsewhere, Ok(()))
+        }
         (Ok(Some(_)), About::List) => (Fit::Fits, Ok(())),
         (Ok(Some(open)), About::Things(things)) => {
             match things.iter().find(|t| !engine.is_open_in(t, open)) {
@@ -305,7 +328,7 @@ pub(super) fn check(engine: &Engine, req: &Request, parts: &[&str], body: &Value
         }
     }
     counts().add(ask, sender(req), fit);
-    answer
+    answer.map(|()| cut_to)
 }
 
 /// The counts of this start.

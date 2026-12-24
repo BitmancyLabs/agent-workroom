@@ -2,6 +2,7 @@
 // the answer is only that it is planned, and the line under the top bar (shell/Restarting.tsx) says for what. Where it
 // happens right after the answer, the page waits here for the new start and loads again.
 import { api } from "./api";
+import { openNow } from "./call";
 
 // `cuts`: how often in a row a restart cut its turn before. `longer`: the restart waits longer for it, for that reason.
 export type AtWork = { task: number; title: string; what: "turn" | "check" | "workflow"; since: number; asks: boolean; cuts: number; longer: boolean };
@@ -44,7 +45,7 @@ export async function restartWorkroom(now = false): Promise<"planned" | "gone" |
   for (let i = 0; i < 120; i++) {
     await new Promise((ok) => setTimeout(ok, 500));
     // The run before may still answer: only another one is the new start. One that asks for the page password is it too.
-    const up = await fetch("/api/restart").then(async (x) => x.status === 401 || (x.ok && (await x.json()).run !== r.restart.run)).catch(() => false);
+    const up = await fetch("/api/restart", { headers: { "workroom-org": openNow() } }).then(async (x) => x.status === 401 || (x.ok && (await x.json()).run !== r.restart.run)).catch(() => false);
     if (up) { location.reload(); return "loading"; }
   }
   return "gone";

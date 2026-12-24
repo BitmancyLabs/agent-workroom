@@ -382,10 +382,8 @@ pub struct Listed {
     pub agents: Vec<agent_files::Listed>,
 }
 
-/// Every organization: the built-in one first, then each folder of `orgs/` by name. A folder whose name cannot be
-/// an organization's is listed with that said. Files that are not folders, and names that start with a dot, are
-/// not organizations.
-pub fn list(root: &Path) -> Vec<Listed> {
+/// The names of the folders that hold an organization each, the built-in one's aside.
+pub(crate) fn folders(root: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(root.join("orgs"))
         .map(|read| {
             read.flatten()
@@ -397,6 +395,14 @@ pub fn list(root: &Path) -> Vec<Listed> {
         .unwrap_or_default();
     names.sort();
     names.truncate(MAX_ORGS);
+    names
+}
+
+/// Every organization: the built-in one first, then each folder of `orgs/` by name. A folder whose name cannot be
+/// an organization's is listed with that said. Files that are not folders, and names that start with a dot, are
+/// not organizations.
+pub fn list(root: &Path) -> Vec<Listed> {
+    let names = folders(root);
     let one = |id: String, org: Result<Org, String>| Listed {
         folder: folder_of(root, &id),
         agents: agent_files::list(&agents_of(root, &id)),

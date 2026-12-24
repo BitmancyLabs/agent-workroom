@@ -96,7 +96,7 @@ export function Shell() {
   const here = useHere();
   const projectName = here?.nameOf ?? ((id: number) => placeName(st, id));
   useNewOrgs();
-  useOrgOfPlace();
+  const placed = useOrgOfPlace();
   const openId = route.view === "task" ? route.task : null;
   useNoticeWaiting(st, here, openId);
 
@@ -136,6 +136,7 @@ export function Shell() {
   // own, with its reply box docked under it and above the tab bar.
   const phone = useIsMobile();
   // One view at a time: the address says which. Until the state is read the first time, the Overview's place shows.
+  const isOpen = isReady && placed;
   const shows = (v: View) => (isReady ? route.view === v : v === "overview");
   const taskWant = want && route.view === "task" && route.task === want.id ? want : undefined;
   // An open team chat fills the frame, so its box stays docked under what was said (pages/Team.tsx): on a phone as a task
@@ -170,10 +171,10 @@ export function Shell() {
           <section id="view-sandbox" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
           {/* The pages built from the kit: styled by its classes, not page.css. */}
           {Object.entries(KIT_PAGES).map(([v, P]) => (
-            <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v as View)}>{isReady && route.view === v && <P key={route.n} />}</section>
+            <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v as View)}>{isOpen && route.view === v && <P key={route.n} />}</section>
           ))}
           <div id="task" ref={taskRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("task")}>
-            {task && isReady && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
+            {task && isOpen && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
           </div>
         </main>
         <div id="toast" ref={toastRef} className="legacy" hidden>{toast && <Toast el={toast} />}</div>

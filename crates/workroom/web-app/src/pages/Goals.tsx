@@ -161,7 +161,7 @@ export default function GoalsPage() {
   const { org, orgs } = useOrgPlace("goals");
   const orgName = orgs.find((o) => o.id === org)?.name ?? (org === "default" ? "Default" : org);
   const q = useOrgGoals(org);
-  const all = useAllGoals().data?.goals;
+  const elsewhere = useAllGoals().data?.elsewhere ?? 0;
   useGoalsLive();
   const st = useAppState();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -184,7 +184,7 @@ export default function GoalsPage() {
     <Page title="Goals"
       purpose={<>What tasks in <span className="font-semibold text-foreground">{orgName}</span> work toward, across its projects. Each goal says where its work stands: what waits on you, what runs, what is finished. Its notes are told to every agent of a task in it.</>}
       actions={<Button id="goal-new" className="wb-glow wb-press h-9 rounded-full px-4" onClick={add}><Plus />New goal</Button>}>
-      <OtherOrgs id="goal-elsewhere" org={org} orgs={orgs} count={(o) => all?.filter((g) => g.org === o.id).length} />
+      <OtherOrgs id="goal-elsewhere" org={org} orgs={orgs} count={elsewhere} />
       {q.isError ? (
         <div className="rounded-2xl border bg-card"><ErrorState name="goals" title="The goals didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>
       ) : !q.data ? (

@@ -766,7 +766,17 @@ a list of many organizations' things, or the whole computer. A new kind that has
 thing of another organization than the one named is refused as one that does not exist: the same words, 404 for one the
 path names, 400 for one the query or the body names. The one request meant to go across moves a project (its setting
 `org`): the project has to be in the organization named. A request that names none is not held to one: a command of the
-person's own (`workroom task`, a script with curl) works on the whole computer. `GET /api/places` counts, since the last
+person's own (`workroom task`, a script with curl) works on the whole computer. So does `*` for a list, which the page
+asks for "Show all"; a single thing is not to be had with it.
+
+A list for an organization that is named is cut to it on its way out, in `api/apart.rs`. It goes by what may stay: a task
+or a project of another organization keeps only the fields listed there, and a field added to them later is left out until
+it is listed too; what cannot be placed is left out. The live updates pass the same place: one about another
+organization's task is sent with its number, its time and its kind, so that a page can tell that it missed none, and counts
+anew. The page test `pages-org-apart` reads every answer and every live update the browser gets, and searches them for
+the other organization's words. What the organizations share (an account, a tool) can be used by all of them, so what a
+change of it says, refused or made, names who uses it here and only counts the others: `told` in `account_users.rs`,
+`agents_to_change` and the answers in `mcp.rs`; the flow part `places` asks for each. `GET /api/places` counts, since the last
 start, the requests that name none or were about another one, by their first word and by the program that sent them, and
 names no thing.
 
