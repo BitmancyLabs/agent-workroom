@@ -709,7 +709,9 @@ impl Engine {
             // in between has left its wait in the row.
             let turn_ended = lock(&self.following).contains_key(&task_id)
                 && matches!(self.running_session(task_id), Ok(None));
-            let acts = turn_ended || lock(&self.flowing).contains(&task_id);
+            let acts = turn_ended
+                || lock(&self.flowing).contains(&task_id)
+                || self.waits_for_command(task_id);
             if self.waits_for_check(task_id) || self.check_is_beside(task_id) {
                 return true;
             }

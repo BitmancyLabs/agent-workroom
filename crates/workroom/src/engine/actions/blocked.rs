@@ -177,6 +177,7 @@ impl Engine {
         let flow = Flow::of(&task);
         if !flow.waiting_for_person().is_empty()
             || flow.starts_after()
+            || flow.waits_for_command()
             || task_facts::waits_for_room(&task)
         {
             return false;

@@ -514,6 +514,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       onName={(n) => n && named(step, n)}
       onKey={(k, val) => keyed(step, k, val as string | number | boolean | string[] | undefined)}
       onAction={(a, on) => change({ op: "action", step: step.id, ...a, on })}
+      onAgain={(trigger, at, on) => change({ op: "again", step: step.id, trigger, at, on })}
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
       onRename={(w, to) => {

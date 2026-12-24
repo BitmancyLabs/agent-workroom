@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "16:30",
+  "kind": "improved",
+  "title": "A restart no longer loses a workflow's command",
+  "body": "A command that was still waiting for its place runs once after Workroom restarts. For one that was cut in the middle, a step's panel in Workflows has a new switch: Safe to run again if Workroom restarts in the middle. Leave it off for a command that sends, publishes or pays.",
+  "open": "workflows",
+  "moved": []
+}

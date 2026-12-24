@@ -22,7 +22,7 @@ import { projectsIn } from "../lib/here";
 import { againGoals, goalsPath, rollUp, STATUS_WORDS, tasksOfGoal, useAllGoals, useGoalsLive, useOrgGoals, type Goal } from "../lib/goals";
 import { useOrgPlace } from "../lib/org";
 import { useNav } from "../lib/route";
-import { CHECK_WAIT, isClosed, restWords, stageOf } from "../lib/words";
+import { CHECK_WAIT, COMMAND_WAIT, isClosed, restWords, stageOf } from "../lib/words";
 import { newTask } from "../lib/newTask";
 import { OtherOrgs } from "./OtherOrgs";
 import { Page } from "./Page";
@@ -35,7 +35,7 @@ const ICON: Record<string, typeof Flag> = { active: Flag, paused: CirclePause, d
 // Where an open task of a goal stands, in a word, as the Overview's board says it.
 const STAGE_WORDS: Record<string, [string, Tone]> = {
   asks: ["asks you", "amber"], held: ["let it in?", "amber"], failed: ["turn failed", "red"], yours: ["your turn", "amber"],
-  finish: ["finish it", "green"], running: ["running", "primary"], checking: [CHECK_WAIT, "primary"], line: ["waits in line", "muted"], finishing: ["in line to finish", "muted"], new: ["not started", "muted"],
+  finish: ["finish it", "green"], running: ["running", "primary"], checking: [CHECK_WAIT, "primary"], command: [COMMAND_WAIT, "primary"], line: ["waits in line", "muted"], finishing: ["in line to finish", "muted"], new: ["not started", "muted"],
   answer: ["answer to read", "primary"], maker: ["waits for someone else", "muted"], busy: ["finishing up", "muted"], rest: ["at rest", "muted"], ended: ["done in its workflow", "muted"],
 };
 

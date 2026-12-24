@@ -8,6 +8,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Params};
 use serde_json::{json, Map, Value};
 
+pub mod commands;
 pub mod folders;
 pub mod together;
 pub mod tries;

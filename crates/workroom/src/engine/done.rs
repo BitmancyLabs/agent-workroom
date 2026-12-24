@@ -121,7 +121,8 @@ impl Engine {
                 "this task's turn has just ended, and what follows it (its check, its workflow) is not over: try again in a moment",
             ));
         }
-        if acting {
+        // A command of its workflow that waits for its place holds nothing, and would be lost with the task's end.
+        if acting || self.waits_for_command(id) {
             return Err(no(
                 409,
                 "the task's workflow is acting on it now; wait for it, or stop it",

@@ -512,7 +512,8 @@ fn every_trigger_and_action_reads_and_the_arrows_come_from_the_steps() {
         [
             Action::RunCommand {
                 run: vec!["make".into(), "test".into()],
-                timeout: 600
+                timeout: 600,
+                again: false,
             },
             Action::UseOutcome
         ]
@@ -1301,9 +1302,36 @@ fn a_workflow_no_item_can_end_in_is_read_with_a_warning() {
         p.workflow.steps[1].on[0].1[1],
         Action::RunCommand {
             run: vec!["echo".into(), "{{item.title}}".into()],
-            timeout: DEFAULT_TIMEOUT
+            timeout: DEFAULT_TIMEOUT,
+            again: false,
         }
     );
+}
+
+#[test]
+fn a_command_says_whether_it_may_run_again_after_a_restart_with_true_or_false() {
+    let enter = |more: &str| {
+        let text = FULL.replace("timeout: 600 }", &format!("timeout: 600{more} }}"));
+        parse("build-and-check", &text)
+            .map(|p| p.workflow.json()["steps"][2]["on"]["enter"][0].clone())
+    };
+    let plain = json!({"run_command": {"run": ["make", "test"], "timeout": 600}});
+    // Not said, or said to be so: what is stored is as it was before there was the setting.
+    assert_eq!(enter("").unwrap(), plain);
+    assert_eq!(enter(", run_again_after_restart: false").unwrap(), plain);
+    assert_eq!(
+        enter(", run_again_after_restart: true").unwrap()["run_command"]["run_again_after_restart"],
+        true
+    );
+    for no in ["yes", "1", "\"true\"", "[true]"] {
+        let wrong = enter(&format!(", run_again_after_restart: {no}")).unwrap_err();
+        assert!(
+            wrong[0]
+                .text
+                .contains("run_again_after_restart must be true or false"),
+            "{no}: {wrong:?}"
+        );
+    }
 }
 
 #[test]
@@ -1424,6 +1452,8 @@ fn the_published_schema_names_the_same_words_as_the_reader() {
     let run = &action[2]["properties"]["run_command"];
     assert_eq!(run["properties"]["timeout"]["maximum"], MAX_TIMEOUT);
     assert_eq!(run["properties"]["run"]["type"], "array");
+    assert_eq!(run["properties"][RUN_AGAIN]["type"], "boolean");
+    assert_eq!(run["additionalProperties"], false);
     // The two examples of docs/workflows.md are read by this reader as they are printed there.
     let doc = include_str!("../../../../../docs/workflows.md");
     let mut found = 0;

@@ -289,7 +289,8 @@ impl Engine {
             .spawn(move || me.flow_check_look(task_id));
     }
 
-    /// Every item that waits for the project's check is looked at: at a start, and when a project goes on after a pause.
+    /// Every item that waits for the project's check is looked at, and every one whose command waits for its place asks for
+    /// it: at a start, when a restart is called off, and when a project goes on after a pause.
     /// With `only`, that one alone, once its cut turn's work is back.
     pub(in crate::engine) fn check_waits_again(&self, only: Option<i64>) {
         let rows = self
@@ -306,6 +307,7 @@ impl Engine {
                 self.check_look_soon(id);
             }
         }
+        self.commands_wait_again(only);
     }
 
     /// The item's newest check that could not run and that no person stopped (0: none): after a restart it is no answer.
@@ -359,26 +361,11 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
-        let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let waits = Flow::of(&task).0["running"].clone();
-        let (workflow, sha) = (text("workflow"), text("workflow_sha"));
-        let Ok(parsed) = self.version(&sha) else {
-            return self.flow_stuck(
-                task_id,
-                "the version of the workflow this task follows is not in the database",
-            );
-        };
-        let Some(step) = step_of(&parsed, &text("step")).cloned() else {
-            return;
-        };
-        let at = At {
-            task_id,
-            actor: actor_of(&self.org_of_task(task_id), &workflow),
-            workflow,
-            sha,
-            parsed,
-            step,
-            trigger: waits["trigger"].as_str().unwrap_or("enter").to_string(),
+        let at = match self.at_step(&task, waits["trigger"].as_str().unwrap_or("enter")) {
+            Ok(Some(at)) => at,
+            Ok(None) => return,
+            Err(why) => return self.flow_stuck(task_id, why),
         };
         let id = check["id"].as_i64().unwrap_or(0);
         let mut chain = Chain::new(Cause::event(format!("check:{id}"), "run_check"));

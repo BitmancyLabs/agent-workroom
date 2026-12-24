@@ -386,13 +386,15 @@ fn may_be_cut(restart: &Value) -> String {
         _ => format!(" It was cut {times} before."),
     };
     match restart["waited"].as_bool() {
-        // A workflow's command: nothing runs it again. It is waited for until the usual time, also where the
-        // restart waits longer for another command.
+        // A workflow's command that its step does not let run again. It is waited for until the usual time, also
+        // where the restart waits longer for another command.
         Some(true) if restart["again"] == false => format!(
             "  Restart: Workroom is about to restart, and waits until {} at the latest for the workflow's command \
              of this task. If it still runs when Workroom restarts it is cut and is not run again by itself: the \
              task says so, and waits for a person.{before}\n",
-            usual.map_or(until.clone(), crate::engine::rest::when)
+            usual
+                .filter(|_| restart["cut_before"] != true)
+                .map_or(until.clone(), crate::engine::rest::when)
         ),
         Some(true) if restart["cut_before"] == true => format!(
             "  Restart: Workroom is about to restart. An earlier restart ended a command like the one this task \
@@ -847,7 +849,7 @@ mod tests {
             "{}",
             now(6)
         );
-        // A workflow's command is not run again, and is not said to go on.
+        // A workflow's command is not run again unless its step allows it, and is not said to go on.
         assert!(
             now(7).contains("for the workflow's command of this task")
                 && now(7).contains("is not run again by itself")

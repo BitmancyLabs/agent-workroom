@@ -196,7 +196,8 @@ impl Reader {
             return None;
         }
         let entries = self.map(item, "run_command")?;
-        self.keys(entries, &["run", "timeout"], "run_command");
+        self.keys(entries, &["run", "timeout", RUN_AGAIN], "run_command");
+        let mut again = false;
         let mut run = None;
         let mut timeout = Some(DEFAULT_TIMEOUT);
         for e in entries {
@@ -235,6 +236,10 @@ impl Reader {
                     }
                 }
                 "timeout" => timeout = self.whole(&e.value, "timeout", 1, MAX_TIMEOUT),
+                RUN_AGAIN => match e.value.node {
+                    Node::Bool(b) => again = b,
+                    _ => self.no(e.value.line, format!("{RUN_AGAIN} must be true or false")),
+                },
                 _ => {}
             }
         }
@@ -244,6 +249,7 @@ impl Reader {
         Some(Action::RunCommand {
             run: run?,
             timeout: timeout?,
+            again,
         })
     }
 

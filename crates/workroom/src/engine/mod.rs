@@ -203,6 +203,7 @@ use task_agent::*;
 mod tasks;
 mod tidy;
 pub mod together;
+mod told;
 pub mod track;
 pub mod tries;
 mod turn;
@@ -1126,6 +1127,9 @@ pub struct Engine {
     step_room: Mutex<()>,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    /// Tasks whose workflow's command waits for its place, each with the number of the wait that a thread asks for
+    /// (`actions/command_wait.rs`).
+    command_waiters: Mutex<HashMap<i64, i64>>,
     /// Tasks whose made files are written again now, at an update or a finish (`made.rs`): each is in `flowing` and in
     /// `commands` too, and this tells it from a workflow's.
     making: Mutex<HashSet<i64>>,

@@ -780,7 +780,7 @@ fn nothing_goes_on(conn: &Connection, then: &str, now: i64) -> Result<(), String
             .replace("{now}", &now.to_string());
         conn.execute(&sql, []).map_err(err)?;
     }
-    Ok(())
+    db::commands::stop_in_copy(conn, then)
 }
 
 /// Take over what the record is checked against, row for row.

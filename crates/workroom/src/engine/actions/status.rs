@@ -10,7 +10,7 @@ pub(in crate::engine) const WAITING_FOR_ITEMS: &str = "SELECT id FROM seen_tasks
 
 impl Engine {
     /// At a start: a task whose row says its workflow was doing something when the last Workroom ended is left
-    /// where it is, waiting for the person. Nothing of the workflow is run again. A turn the workflow had started
+    /// where it is, waiting for the person, but for a command that had not begun or may run again (`command_wait.rs`). A turn the workflow had started
     /// that the restart cut goes on by itself (`recover.rs`, after which this runs): the workflow waits for its end
     /// as it did, and carries out what follows it then. With `only`, that task alone, once its cut turn's work is
     /// back; without, every task but those whose work is still to come.
@@ -51,13 +51,20 @@ impl Engine {
                 self.check_wait_kept(task_id);
                 continue;
             }
+            // A command that had not begun goes on too (`commands_wait_again`), and one that ran is seen to.
+            if flow.waits_for_command() {
+                continue;
+            }
+            if running["action"] == "run_command" {
+                self.command_cut(task_id, &task["step"], &running);
+                continue;
+            }
             let what = match running["action"].as_str().unwrap_or("") {
                 "start_agent" => "a turn the workflow had started".to_string(),
-                "run_command" => "a command of the workflow".to_string(),
                 other => format!("the workflow's {other}"),
             };
             let why = format!(
-                "Workroom was restarted while {what} ran. It was not run again: nothing of a workflow is, after a restart. Move the item, choose an outcome or write to it to go on"
+                "Workroom was restarted while {what} ran. It was not run again. Move the item, choose an outcome or write to it to go on"
             );
             self.flow_put(task_id, |f| {
                 f["waiting"] = json!("flagged");

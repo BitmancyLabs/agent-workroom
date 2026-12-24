@@ -50,7 +50,7 @@ import { AsideButton } from "../shell/AsideButton";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
 import { CHAT_WORDS } from "../lib/chats";
 import { carryChat } from "./carryChat";
-import { ACCESS_WORDS, accessOf, checkAwaited } from "../lib/workflows";
+import { ACCESS_WORDS, accessOf, awaited, commandAwaited } from "../lib/workflows";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { Button } from "@/components/ui/button";
@@ -71,7 +71,7 @@ function useTask(id: number) {
   const q = useQuery({
     queryKey: ["task", id], queryFn: () => readTask(id),
     // A wait for the project's check can last long and ends with an event: it is not asked for each second.
-    refetchInterval: (query) => { const flow = (query.state.data as any)?.workflow; return flow?.busy ? (checkAwaited(flow) ? 10_000 : 1000) : false; }, // eslint-disable-line @typescript-eslint/no-explicit-any -- the task's shape is untyped here
+    refetchInterval: (query) => { const flow = (query.state.data as any)?.workflow; return flow?.busy ? (awaited(flow) ? 10_000 : 1000) : false; }, // eslint-disable-line @typescript-eslint/no-explicit-any -- the task's shape is untyped here
   });
   const [extra, setExtra] = useState<Ev[]>([]);
   const [textBack, setTextBack] = useState<View["textBack"]>(null);
@@ -320,7 +320,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Who combines its work with newer work, where the item goes through several agents.
   const combines = combinesOf(v);
   const show = {
-    start: task.state === "new" && !own && !line, here: task.state === "new" && own && !v.workflow.held && !line, stop: running, retry: failed,
+    start: task.state === "new" && !own && !line, here: task.state === "new" && own && !v.workflow.held && !line && !commandAwaited(v.workflow), stop: running, retry: failed,
     // It changed no file: ending it is offered in Finish's place.
     done: !chat && ready && !line && ["answer", "ended"].includes(moveOf(task).why),
     // One that waits in the line of finished work is finished already.
@@ -570,6 +570,7 @@ function waitsWords(flow: any): string {
   const step: FlowStepSeen = flow.step ?? { id: "" };
   const here = step.name || step.id || "its first step";
   const who = flow.reply_to?.name || step.agent || "";
+  if (commandAwaited(flow)) return `It is in ${here}, where a command comes first. It starts by itself.`;
   if (step.starts) return flow.busy ? `It is in ${here}, and its agent is starting.` : `It waits in ${here}, and its agent has not started: run the step again, or move it.`;
   if (step.agent) {
     return `It waits in ${here}. That step names ${who}, but its workflow does not start ${who} when an item comes in, so nothing runs here by itself. `

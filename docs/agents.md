@@ -577,8 +577,8 @@ the cut one had run does not make Workroom forget the long one. When a check as 
 its end, or a restart waited that long and had to cut it all the same, the next restart waits its usual time
 again: a check that hangs is cut by the restart that waited for it, and the one after that does not wait for it.
 While a restart waits, no new turn and no new check starts, so the longer wait is also a longer pause for
-everyone: "Restart now" still restarts now. A workflow's own command is not remembered, since
-nothing runs it again by itself, and after a stop that Workroom was not asked for nothing is remembered.
+everyone: "Restart now" still restarts now. After a stop that Workroom was not asked for nothing is
+remembered.
 
 What an agent runs in its own shell does not wait. Workroom sees such a command only when the agent program asks to run
 it, as a line of text that does not say whether it is heavy, and many commands are never asked about. The memory it

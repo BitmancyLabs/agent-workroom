@@ -190,19 +190,28 @@ def main():
         first = (api("GET", f"/api/tasks/{checked}")["check"] or {}).get("id")
         task = at_work()
         before = main_pid()
+        asked = subprocess.Popen([str(program), "service", "restart", "--name", name], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         said = []
-        asked = threading.Thread(target=lambda: said.append(run("restart")))
-        asked.start()
+        reads = threading.Thread(target=lambda: said.extend(iter(asked.stdout.readline, "")))
+        reads.start()
         waits = until(lambda: api("GET", "/api/restart")["waiting"], "the restart to wait")
         if not waits or sorted((w["task"], w["waited"]) for w in waits["at_work"]) != [(checked, True), (task, False)] or main_pid() != before:
             failures.append(f"service restart waits for the check that runs and not for the turn, and nothing is restarted meanwhile: {waits}")
+        # Not before the command has said so too: it looks by itself, and a restart that is over by then leaves it nothing
+        # to say.
+        until(lambda: any(line.startswith("Waiting for ") for line in said), "service restart to say what it waits for")
         if at_gate:
             (at_gate[0].parent / "go").write_text("")
-        asked.join(120)
-        r, after = (said or [None])[0], main_pid()
+        try:
+            ended = asked.wait(120)
+        except subprocess.TimeoutExpired:
+            asked.kill()
+            ended = "nothing after 120 seconds"
+        reads.join(10)
+        text, after = "".join(said), main_pid()
         words = f"Waiting for #{checked} Checked (the project's check runs). Not waited for, to go on after the restart: #{task} At work"
-        if r is None or words not in r.stdout or after in ("", "0", before):
-            failures.append(f"service restart says what it waits for and what not, and systemd has started the program anew once the check ended:\n{r and r.stdout}{r and r.stderr}{seen(name, before, after)}")
+        if ended != 0 or words not in text or after in ("", "0", before):
+            failures.append(f"service restart says what it waits for and what not, and systemd has started the program anew once the check ended (it ended with {ended}):\n{text}{seen(name, before, after)}")
         check = until(lambda: (api("GET", f"/api/tasks/{checked}")["check"] or {}).get("state") == "passed" and api("GET", f"/api/tasks/{checked}")["check"], "the check to have passed")
         if not check or check.get("id") != first:
             failures.append(f"the check that was waited for passed, and was not run again: first {first}, now {check}")

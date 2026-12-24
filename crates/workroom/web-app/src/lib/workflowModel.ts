@@ -16,7 +16,8 @@ export type Op =
   | { op: "drop-outcome"; step: string; word: string }
   | { op: "rename-outcome"; step: string; word: string; to: string }
   | { op: "rename-step"; step: string; to: string }
-  | { op: "action"; step: string; trigger: "enter" | "turn_end"; action: "start_agent" | "use_outcome"; on: boolean };
+  | { op: "action"; step: string; trigger: "enter" | "turn_end"; action: "start_agent" | "use_outcome"; on: boolean }
+  | { op: "again"; step: string; trigger: string; at: number; on: boolean };
 // The change of one kind: OpOf<"remove"> is what a step's removal says.
 export type OpOf<K extends Op["op"]> = Extract<Op, { op: K }>;
 
@@ -26,6 +27,13 @@ export const actionsOn = (s: Step, trigger: string): unknown[] => (Array.isArray
 export const moveTarget = (action: unknown): unknown => (action && typeof action === "object" ? (action as Record<string, unknown>).move_to : undefined);
 // A step that ends the workflow.
 export const final = (s: Step) => s.category === "done" || s.category === "stopped";
+
+// The command of a `run_command` action, and the word that lets it run again after a restart that cut it.
+export const RUN_AGAIN = "run_again_after_restart";
+export const commandOf = (action: unknown): Record<string, unknown> | undefined => {
+  const command = action && typeof action === "object" ? (action as Record<string, unknown>).run_command : undefined;
+  return command && typeof command === "object" ? (command as Record<string, unknown>) : undefined;
+};
 
 // ------------------------------------------------------------------------------------------------------------
 // What the changes share. The model given is never changed: each change works on copies of the steps.
@@ -120,4 +128,16 @@ export const setAction = (m: Model, o: OpOf<"action">): Model =>
     const on: Record<string, unknown[]> = { ...s.on };
     if (list.length) on[o.trigger] = list; else delete on[o.trigger];
     s.on = orNone(on);
+  });
+
+// The command at place `at` of a trigger's list may run again, or no more.
+export const setAgain = (m: Model, o: OpOf<"again">): Model =>
+  changeStep(m, o.step, (s) => {
+    const list = actionsOn(s, o.trigger).map((a, n) => {
+      const command = n === o.at ? commandOf(a) : undefined;
+      if (!command) return a;
+      const { [RUN_AGAIN]: _was, ...rest } = command;
+      return { ...(a as object), run_command: o.on ? { ...rest, [RUN_AGAIN]: true } : rest };
+    });
+    s.on = { ...s.on, [o.trigger]: list };
   });

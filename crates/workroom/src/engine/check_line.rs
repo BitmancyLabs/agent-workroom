@@ -78,8 +78,7 @@ const LITTLE: u64 = turn_line::GB;
 /// The most runs of one task that may wait behind the one that goes.
 pub(super) const MOST_WAITING: usize = 4;
 
-/// The heavy line's three states ([`Lines::shut`]): open; a restart waits, and only a command it does not hold back
-/// starts; the restart is being made, and none starts.
+/// The heavy line's three states ([`Lines::shut`]): open; a restart waits, and none starts; the restart is being made.
 const OPEN: u8 = 0;
 const WAITS: u8 = 1;
 const GOES: u8 = 2;
@@ -222,8 +221,6 @@ struct Heavy {
     small: Option<u64>,
     /// The most memory it held, once that was looked at.
     most: Option<u64>,
-    /// It starts also while a restart waits, and the restart waits for it ([`Lines::place_through`]).
-    through: bool,
     /// No command, only a mark: the place a command of its task had before the restart, kept until then for the next
     /// one of the kind named ([`Lines::keep`]). It neither goes nor waits, and nothing stands behind it: only the
     /// command that takes it does.
@@ -283,13 +280,11 @@ pub(super) enum Short {
     Settling,
 }
 
-/// A heavy command that a restart waits for ([`Lines::tasks`]): whose it is, whether it has its place and runs, and
-/// whether it begins again by itself after a restart that cut it (a workflow's command does not).
+/// A heavy command that a restart waits for ([`Lines::tasks`]): it has its place and runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Waited {
     pub what: &'static str,
     pub runs: bool,
-    pub again: bool,
     /// A restart cut a command of the task before, and one of that kind runs, this one or another of the task: for
     /// how long from now a restart still waits for it, whatever its own time ([`waited_longer`]). None when there
     /// is none, and once it has run for the longest a check may.
@@ -304,8 +299,6 @@ pub(super) struct Waits {
     pub task: i64,
     pub what: &'static str,
     pub asked: i64,
-    /// A restart that waits does not hold it back.
-    pub through: bool,
     pub ahead: usize,
     pub short: Option<Short>,
     /// How much memory must be free for it, and whether it is known to be small.
@@ -372,14 +365,13 @@ fn passes(small: Option<u64>, before: Option<u64>) -> bool {
 }
 
 /// Whether the command at `at` may go now: the first that waits when there is room for it; and while there is none for
-/// those before it, the first there is room for that [`passes`] them. `shut`: a restart waits, and those it holds back
-/// are passed by one it does not.
-fn may_go(has: &Has, heavy: &[Heavy], at: usize, shut: bool) -> bool {
+/// those before it, the first there is room for that [`passes`] them.
+fn may_go(has: &Has, heavy: &[Heavy], at: usize) -> bool {
     let (goes, small) = (going(heavy), heavy[at].small);
     short(has, &goes, small).is_none()
         && heavy[..at]
             .iter()
-            .filter(|h| h.went.is_none() && h.kept.is_none() && (!shut || h.through))
+            .filter(|h| h.went.is_none() && h.kept.is_none())
             .all(|h| passes(small, h.small) && short(has, &goes, h.small).is_some())
 }
 
@@ -672,20 +664,7 @@ impl Lines {
         gone: &dyn Fn() -> bool,
         waits: &dyn Fn(),
     ) -> Option<Place<'_>> {
-        self.place_in(task, what, (None, None, false), has, gone, waits)
-    }
-
-    /// The same for a command that nothing asks for again after a restart (a workflow's): it starts also while a
-    /// restart waits, in its order among such commands, and the restart waits for it from when it is asked for.
-    pub(super) fn place_through(
-        &self,
-        task: i64,
-        what: &'static str,
-        has: &dyn Fn() -> Has,
-        gone: &dyn Fn() -> bool,
-        waits: &dyn Fn(),
-    ) -> Option<Place<'_>> {
-        self.place_in(task, what, (None, None, true), has, gone, waits)
+        self.place_in(task, what, (None, None), has, gone, waits)
     }
 
     /// The same for a command that lets every other go first: it stands behind all that wait, whenever they came. After
@@ -697,7 +676,7 @@ impl Lines {
         has: &dyn Fn() -> Has,
         gone: &dyn Fn() -> bool,
     ) -> Option<Place<'_>> {
-        self.place_in(0, what, (Some(lets), None, false), has, gone, &|| {})
+        self.place_in(0, what, (Some(lets), None), has, gone, &|| {})
     }
 
     /// The same as [`Lines::place`] for `command` of `project`, which waits for little when its last runs were small.
@@ -712,7 +691,7 @@ impl Lines {
         waits: &dyn Fn(),
     ) -> Option<Place<'_>> {
         let small = self.needs.small((project, what), command);
-        self.place_in(task, what, (None, small, false), has, gone, waits)
+        self.place_in(task, what, (None, small), has, gone, waits)
     }
 
     /// The same for a program of Workroom's own that was measured to need no more than `most` bytes: it is taken for
@@ -727,7 +706,7 @@ impl Lines {
         waits: &dyn Fn(),
     ) -> Option<Place<'_>> {
         let small = self.needs.within((project, what), command, most);
-        let mut place = self.place_in(task, what, (None, small, false), has, gone, waits)?;
+        let mut place = self.place_in(task, what, (None, small), has, gone, waits)?;
         place.own = Some(Own {
             whose: (project, what),
             command: command.to_string(),
@@ -740,7 +719,7 @@ impl Lines {
         &self,
         task: i64,
         what: &'static str,
-        (lets, small, through): (Option<Duration>, Option<u64>, bool),
+        (lets, small): (Option<Duration>, Option<u64>),
         has: &dyn Fn() -> Has,
         gone: &dyn Fn() -> bool,
         waits: &dyn Fn(),
@@ -760,13 +739,12 @@ impl Lines {
                 by: std::thread::current().id(),
                 small,
                 most: None,
-                through,
                 kept: None,
             };
             // The place a command of this kind of its task had before the restart is its place now, with the time it
-            // has waited since then. Not for one a restart does not hold back: none of those leaves a mark.
+            // has waited since then.
             let kind = |h: &Heavy| h.kept.as_ref().is_some_and(|(_, kind)| kind == what);
-            let mine = |h: &Heavy| task != 0 && !through && h.task == task && kind(h);
+            let mine = |h: &Heavy| task != 0 && h.task == task && kind(h);
             if let Some(at) = heavy.iter().position(mine) {
                 one.asked = heavy[at].asked;
                 heavy[at] = one;
@@ -797,18 +775,15 @@ impl Lines {
                 }
             }
             // What is free is read while no other can start, and only for one that may be next. While a restart waits,
-            // only those go that it does not hold back, and they pass the others.
-            let level = self.shut.load(Ordering::SeqCst);
-            let shut = level != OPEN;
-            let may = |h: &Heavy| {
-                h.went.is_none() && h.kept.is_none() && (!shut || h.through && level == WAITS)
-            };
+            // none goes.
+            let shut = self.is_shut();
+            let may = |h: &Heavy| !shut && h.went.is_none() && h.kept.is_none();
             let first = heavy.iter().position(may);
             let me = heavy.iter().position(|h| h.id == place.id);
             if let Some(at) =
                 me.filter(|at| may(&heavy[*at]) && (small.is_some() || first == Some(*at)))
             {
-                if may_go(&has(), &heavy, at, shut) {
+                if may_go(&has(), &heavy, at) {
                     heavy[at].went = Some(Instant::now());
                     drop(heavy);
                     self.freed.notify_all();
@@ -825,11 +800,10 @@ impl Lines {
         }
     }
 
-    /// No heavy command starts from now on (`shut`) but one that a restart does not hold back
-    /// ([`Lines::place_through`]), or they start again: those that wait look at once.
+    /// No heavy command starts from now on (`shut`), or they start again: those that wait look at once.
     pub(super) fn shut(&self, shut: bool) {
         if shut {
-            // An ask that comes while the restart is being made lets nothing through again.
+            // An ask that comes while the restart is being made leaves it at that.
             let _ = self
                 .shut
                 .compare_exchange(OPEN, WAITS, Ordering::SeqCst, Ordering::SeqCst);
@@ -839,10 +813,9 @@ impl Lines {
         self.freed.notify_all();
     }
 
-    /// The restart that waited is being made: from now on none starts at all, until [`Lines::shut`] opens the line
-    /// again. One that started now would only be cut.
+    /// The restart that waited is being made: what ends from now on, until [`Lines::shut`] opens the line again, was cut.
     pub(super) fn shut_for_all(&self) {
-        // With the line held: whoever looks whether it may go has either gone before this, or sees it.
+        // With the line held, as whoever gives a place back has it ([`Place`]'s drop).
         let _heavy = lock(&self.heavy);
         self.shut.store(GOES, Ordering::SeqCst);
     }
@@ -852,51 +825,38 @@ impl Lines {
         self.shut.load(Ordering::SeqCst) != OPEN
     }
 
-    /// Whether not even a command that a restart's wait lets through starts now ([`Lines::shut_for_all`]).
+    /// Whether a restart is being made ([`Lines::shut_for_all`]).
     pub(super) fn holds_all(&self) -> bool {
         self.shut.load(Ordering::SeqCst) == GOES
     }
 
     /// The tasks with a heavy command: those whose command a restart waits for, each with what is known of it, and
-    /// those whose command only stands in line. A restart waits for one that has its place and runs, and for one it
-    /// does not hold back ([`Lines::place_through`]) from when it is asked for. A task with both is in the first, and
-    /// of two commands it waits for, the one that runs is said.
+    /// those whose command only stands in line. A task with both is in the first.
     /// A command of no task (a project's ready-made build, which gives up by itself) is in neither, and neither is a
     /// place kept from before a restart, which no command has taken.
     pub(super) fn tasks(&self) -> (HashMap<i64, Waited>, HashSet<i64>) {
         let (cut, at) = (lock(&self.cut).clone(), now());
         let most = waited_at_most();
         let longer = |h: &Heavy| {
-            let ran = h.went.filter(|_| !h.through)?.elapsed();
+            let ran = h.went?.elapsed();
             let known = |c: &Cut| cut_of(c, h.task, h.what) && at - c.2 <= CUT_KNOWN_FOR;
             waited_longer(most, ran, cut.iter().any(known))
         };
         let heavy = lock(&self.heavy);
         let heavy: Vec<&Heavy> = heavy.iter().filter(|h| h.kept.is_none()).collect();
         let mut goes: HashMap<i64, Waited> = HashMap::new();
-        for h in heavy
-            .iter()
-            .filter(|h| h.task != 0 && (h.went.is_some() || h.through))
-        {
+        for h in heavy.iter().filter(|h| h.task != 0 && h.went.is_some()) {
             let one = Waited {
                 what: h.what,
                 runs: h.went.is_some(),
-                again: !h.through,
                 longer: longer(h),
                 known: longer(h).is_some(),
             };
-            // Of two commands of a task the one that runs is said; of two that run, the one nothing runs again,
-            // else the one a restart waits longer for. How long it waits for either is kept in any case; that it
-            // is the named one is said only of that one.
+            // Of two commands of a task the one a restart waits longer for is said.
             let known = goes.entry(h.task).or_insert(one);
-            let longer = known.longer.max(one.longer);
-            let rather = !known.runs
-                || (known.again && !one.again)
-                || (known.again == one.again && one.longer > known.longer);
-            if one.runs && rather {
+            if one.longer > known.longer {
                 *known = one;
             }
-            known.longer = longer;
         }
         let waits = heavy
             .iter()
@@ -914,8 +874,7 @@ impl Lines {
 
     /// What a restart made at `now` cuts, for the start after it: each command that has its place and runs, with how
     /// long it has run (or how long the one cut before it had, when that is more), and what was cut before and is
-    /// still known, each kind of command of a task once. Not a command that nothing asks for again after a restart
-    /// (a workflow's), not one of no task, and nothing known for longer than [`CUT_KNOWN_FOR`]. A command that was
+    /// still known, each kind of command of a task once. Not one of no task, and nothing known for longer than [`CUT_KNOWN_FOR`]. A command that was
     /// cut before and has now run for the longest a restart waits for one ([`waited_at_most`]) is cut all the same,
     /// and is not known any more: it had its longer wait, and no command gets it at every restart.
     pub(super) fn cut_now(&self, now: i64) -> Vec<Cut> {
@@ -934,7 +893,7 @@ impl Lines {
         let mut over: HashSet<(i64, String)> = HashSet::new();
         for h in lock(&self.heavy)
             .iter()
-            .filter(|h| h.task != 0 && !h.through && h.kept.is_none())
+            .filter(|h| h.task != 0 && h.kept.is_none())
         {
             let Some(ran) = h.went.map(|went| went.elapsed()) else {
                 continue;
@@ -957,13 +916,12 @@ impl Lines {
 
     /// The order of the line now, for the next start ([`Lines::keep`]): each kind of command of a task once (task,
     /// when it was asked for, whose command it is), those that go and those that wait alike, and a place still kept
-    /// from the restart before. Not a command that nothing asks for again after a restart (a workflow's): no command
-    /// would come for its place.
+    /// from the restart before.
     pub(super) fn order(&self) -> Vec<Kept> {
         let mut seen = HashSet::new();
         lock(&self.heavy)
             .iter()
-            .filter(|h| h.task != 0 && !h.through && !h.lapsed())
+            .filter(|h| h.task != 0 && !h.lapsed())
             .map(|h| {
                 let kind = h.kept.as_ref().map_or(h.what, |(_, kind)| kind.as_str());
                 (h.task, h.asked, kind.to_string())
@@ -1001,7 +959,6 @@ impl Lines {
                 by: std::thread::current().id(),
                 small: None,
                 most: None,
-                through: false,
                 kept: Some((until, kind.clone())),
             })
             .collect();
@@ -1035,8 +992,6 @@ impl Lines {
             return Vec::new();
         }
         let (has, goes) = (has(), going(&heavy));
-        // While a restart waits, one it does not hold back passes those it holds.
-        let passing = self.shut.load(Ordering::SeqCst) == WAITS;
         let waits: Vec<&Heavy> = heavy
             .iter()
             .filter(|h| h.went.is_none() && h.kept.is_none())
@@ -1054,9 +1009,7 @@ impl Lines {
                     task: h.task,
                     what: h.what,
                     asked: h.asked,
-                    through: h.through,
                     ahead: before
-                        .filter(|b| !(passing && h.through && !b.through))
                         .filter(|b| !goes_past || !passes(h.small, b.small))
                         .count(),
                     short,
@@ -1248,25 +1201,6 @@ impl Engine {
         })
     }
 
-    /// The same for a command that nothing asks for again after a restart ([`Lines::place_through`]): a restart that
-    /// waits does not hold it back, and waits for it.
-    pub(super) fn heavy_place_through_restart(
-        &self,
-        task_id: i64,
-        what: &'static str,
-        gone: &dyn Fn() -> bool,
-        waits: &dyn Fn(),
-    ) -> Option<Place<'_>> {
-        self.told_of_the_wait(|told| {
-            let waits = || {
-                waits();
-                told();
-            };
-            self.check_line
-                .place_through(task_id, what, &|| self.has_room(), gone, &waits)
-        })
-    }
-
     /// The same for `command` of a project, which waits for little when it is known to be small ([`Lines::place_of`]).
     pub(super) fn heavy_place_of(
         &self,
@@ -1359,10 +1293,10 @@ impl Engine {
             return view;
         }
         let has = self.has_room();
-        let (shut, all) = (self.check_line.is_shut(), self.check_line.holds_all());
+        let shut = self.check_line.is_shut();
         for w in waiting {
             view.entry(w.task).or_insert_with(|| {
-                if shut && (all || !w.through) {
+                if shut {
                     return json!({"words": format!("{} does not start now: Workroom is about to restart. If the restart is called off, it starts by itself", w.what),
                         "what": w.what, "ahead": w.ahead, "why": SHUT_WORDS, "since": w.asked});
                 }
@@ -1499,7 +1433,6 @@ mod tests {
             by: std::thread::current().id(),
             small,
             most: None,
-            through: false,
             kept: None,
         };
         let small = Some(GB);
@@ -1512,7 +1445,7 @@ mod tests {
         ]);
         let may = |has: Has| {
             (1..4)
-                .map(|at| may_go(&has, &lock(&lines.heavy), at, false))
+                .map(|at| may_go(&has, &lock(&lines.heavy), at))
                 .collect::<Vec<_>>()
         };
         assert_eq!(may(has(0, 3)), [false; 3]);
@@ -1542,7 +1475,7 @@ mod tests {
             heavy(3, false, None),
             heavy(4, false, None),
         ];
-        let big = [1, 2, 3].map(|at| may_go(&has(1, 60), &behind, at, false));
+        let big = [1, 2, 3].map(|at| may_go(&has(1, 60), &behind, at));
         assert_eq!(big, [false, true, false]);
         // One that needs very little goes past a small one there is no room for, and behind none that there is.
         let less = [
@@ -1553,7 +1486,7 @@ mod tests {
         let little = |free| {
             let mut has = has(0, 0);
             has.free = Some(free);
-            [1, 2].map(|at| may_go(&has, &less, at, false))
+            [1, 2].map(|at| may_go(&has, &less, at))
         };
         assert_eq!(little(3 * GB + GB / 2), [false, true]);
         assert_eq!(little(4 * GB), [true, false]);
@@ -1705,8 +1638,7 @@ mod tests {
         // Nothing runs: nothing is waited for longer.
         assert_eq!(lines.tasks(), (HashMap::new(), HashSet::new()));
         // 7's setup is another kind of command; its check, and 3's and 4's, are waited for longer, for no longer than
-        // a check may run. 5's check was not cut, and what is known of 6's is too old. A workflow's command is run
-        // again by nothing, so it is never such a one.
+        // a check may run. 5's check was not cut, and what is known of 6's is too old.
         let setup_7 = lines.place(7, setup, &room, &never, &|| {}).unwrap();
         assert_eq!(longer(7), None);
         let check_7 = lines.place(7, check, &room, &never, &|| {}).unwrap();
@@ -1714,39 +1646,26 @@ mod tests {
         let check_4 = lines.place(4, check, &room, &never, &|| {}).unwrap();
         let check_5 = lines.place(5, check, &room, &never, &|| {}).unwrap();
         let check_6 = lines.place(6, check, &room, &never, &|| {}).unwrap();
-        let through = lines
-            .place_through(9, check, &room, &never, &|| {})
-            .unwrap();
         let most = waited_at_most();
         assert!(longer(7).is_some_and(|left| left <= most && left + Duration::from_secs(5) > most));
         assert!(longer(3).is_some() && longer(4).is_some());
-        assert_eq!((longer(5), longer(6), longer(9)), (None, None, None));
+        assert_eq!((longer(5), longer(6)), (None, None));
         assert_eq!(lines.tasks().0[&7].what, check);
         assert!(lines.tasks().0[&7].known && !lines.tasks().0[&5].known);
-        // A task whose workflow's command runs beside a check that was cut before: the workflow's command is the
-        // one named, since nothing runs it again, and it is not said to have been cut, though the restart waits
-        // longer for the check.
-        lines.cut_before(vec![
-            cut(7, check, at, 0),
-            cut(3, check, at, 0),
-            cut(4, check, at, 1200),
-            cut(9, check, at - 100, 0),
-            cut(6, check, at - 2 * CUT_KNOWN_FOR, 0),
-            cut(2, check, at, 0),
-        ]);
+        // Of a task's two commands the one a restart cut before is named, since the restart waits longer for that.
+        let known = lock(&lines.cut).clone();
+        lines.cut_before(vec![cut(2, check, at, 0)]);
         let flow_2 = lines
-            .place_through(2, "The workflow's command", &room, &never, &|| {})
+            .place(2, "The workflow's command", &room, &never, &|| {})
             .unwrap();
         let check_2 = lines.place(2, check, &room, &never, &|| {}).unwrap();
         let two = lines.tasks().0[&2];
-        assert_eq!(
-            (two.what, two.again, two.known),
-            ("The workflow's command", false, false)
-        );
+        assert_eq!((two.what, two.known), (check, true));
         assert!(two.longer.is_some());
         drop((flow_2, check_2));
+        lines.cut_before(known);
         // A restart made now cuts what runs, each kind of a task once, and still knows what it knew, with the longer
-        // of the two times a command of the kind had run: not the workflow's command, and nothing that is too old.
+        // of the two times a command of the kind had run: nothing that is too old.
         // (How long each had run is counted in whole seconds, and a moment is none or one.)
         let seen = |cut: Vec<Cut>| {
             let mut cut: Vec<Cut> = cut
@@ -1813,7 +1732,7 @@ mod tests {
             lines.freed.notify_all();
         });
         assert_eq!(lines.cut_now(at).iter().filter(|c| c.0 == 8).count(), 1);
-        drop((check_7, check_3, check_4, check_5, check_6, through));
+        drop((check_7, check_3, check_4, check_5, check_6));
     }
 
     #[test]
@@ -1927,7 +1846,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mark_that_nobody_takes_is_forgotten_and_a_workflows_command_keeps_and_takes_none() {
+    fn a_mark_that_nobody_takes_is_forgotten() {
         let lines = Lines::default();
         let one = || Has {
             most: 1,
@@ -1938,11 +1857,6 @@ mod tests {
         lines.keep(&[kept(9, 100), kept(9, 120)], Duration::from_secs(600));
         lines.keep(&[kept(9, 100)], Duration::from_secs(600));
         assert_eq!(lines.order(), [kept(9, 100)]);
-        // What nothing asks for again after a restart is not written down: no command would come for its place. And
-        // it takes no mark, whatever it is called.
-        let through = lines.place_through(9, "The agent's check", &one, &never, &|| {});
-        assert_eq!(lines.order(), [kept(9, 100)]);
-        drop(through);
         // One whose time is over is no place any more: not written down again, and gone at the next look at the line.
         let lines = Lines::default();
         lines.keep(&[kept(9, 100)], Duration::ZERO);

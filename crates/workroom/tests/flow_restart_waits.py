@@ -151,7 +151,7 @@ def restart_waits(base, others):
 
         # ------------------------------------------------------------------ what comes due while it waits
         # An agent's own check that is asked for meanwhile does not begin, its agent is told why, and it begins when the
-        # restart is called off. A workflow's command starts all the same: nothing would ask for it again afterwards.
+        # restart is called off. A workflow's command is held back too (after a restart: flow_command_waits.py).
         h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml(
             "commands", "one", step_yaml("one", "One", "active", on={"enter": ["start_agent"], "turn_end": ["move_to: two"]}),
             step_yaml("two", "Two", "active", on={"enter": [f"run_command: {{ run: {json.dumps(['echo', 'stepped'])}, timeout: 60 }}"]}, outcomes={"ok": "end", "failed": "end"}),
@@ -177,11 +177,16 @@ def restart_waits(base, others):
               and "begins by itself once run 1" not in second,
               "a second check behind it is told the same, and not that it begins when the first is over", second)
         h.go(steps)
-        until(lambda: [e["detail"]["result"] for e in h.acted(steps, "run_command")] == ["ok"], "the workflow's command to run", 60, 0.05)
+        words = lambda: (h.task(steps)["task"]["command_waits"] or {}).get("words", "")
+        until(words, "the workflow's command to wait", 60, 0.05)
+        time.sleep(1.5)  # one that would start has the time to
         w = view()
-        check(w["run"] == run and w["waiting"] is not None and h.wait(steps, lambda v: v["task"]["step"] == "end")["task"]["step"] == "end",
-              "a workflow's command that comes due while a restart waits runs all the same, and its workflow goes on", str(w)[:300])
+        check(w["run"] == run and w["waiting"] is not None and words().startswith("The workflow's command does not start now: Workroom is about to restart")
+              and not h.acted(steps, "run_command") and h.task(steps)["task"]["step"] == "two",
+              "a workflow's command that comes due while a restart waits does not start, and says why", words() + str(w)[:300])
         h.ok("POST", "/api/restart/cancel")
+        h.wait(steps, lambda v: v["task"]["step"] == "end", secs=60)
+        check([e["detail"]["result"] for e in h.acted(steps, "run_command")] == ["ok"], "called off, it runs, and its workflow goes on", str(h.acted(steps, "run_command"))[:300])
         v = h.wait(own, lambda v: idle(v) and "had its checks" in says(v), secs=60)
         check(tries() == ["room", "running", "passed"] and len(h.entries("check.tried", task=own)) == 2 and any("`touch one.txt` passed" in s for s in says(v)),
               "called off, the agent's check begins by itself, and its agent has the result", str(tries()) + str(says(v))[-400:])
