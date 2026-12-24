@@ -55,7 +55,8 @@ pub mod tries;
 /// the entries of What's new already told (`engine::news`). `upkeep` holds work done once on an installation's data, how
 /// far it is and how much it cleared (`engine::repeats`: 'clearing', 'cleared', 'done'). It also holds what one start
 /// leaves for the next to read: how far the conversations were looked through for checks a stop ended
-/// (`engine::cut_runs`), and the order of the line for heavy commands at a restart (`engine::kept_places`). `database_log` holds what was
+/// (`engine::cut_runs`), and the order of the line for heavy commands at a restart with the commands that restart
+/// cut (`engine::kept_places`). `database_log` holds what was
 /// done to the database itself (`crate::database`) until the record has it: written in the same step as the change.
 /// `people` holds the people of this Workroom (`crate::people`, which makes the table).
 ///

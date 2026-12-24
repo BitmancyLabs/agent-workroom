@@ -617,9 +617,27 @@ try {
     assert.match(may(7), /^Workroom is about to restart, at T60 at the latest\. It waits for commands that run, not for turns: .+ goes on by itself after the restart\. It was cut once before\.$/);
     assert.match(may(8), /waits until T60 at the latest for what runs here now\. What still runs then is cut, and the task goes on by itself after the restart\.$/);
     // A workflow's command is not run again after a restart that cut it, and is not said to go on.
-    assert.match(may(9), /waits until T60 at the latest for the workflow's command here\. A workflow's command that still runs then is cut and is not run again by itself: its task says so, and waits for you\.$/);
+    assert.match(may(9), /waits until T60 at the latest for the workflow's command here\. A workflow's command that still runs when Workroom restarts is cut and is not run again by itself: its task says so, and waits for you\.$/);
     assert.doesNotMatch(may(9), /goes on by itself/);
     assert.equal(may(10) + restart.mayBeCut(null, 7, String), "");
+  });
+  check("a command that an earlier restart ended is said to be waited for longer, and another task's command is not", () => {
+    const at_work = [{ task: 8, what: "check", cuts: 0, runs: "The agent's check", waited: true, cut_before: true },
+      { task: 9, what: "turn", cuts: 2, runs: "", waited: false, cut_before: true }];
+    at_work.push({ task: 10, what: "check", cuts: 0, runs: "The project's check", waited: true, cut_before: false });
+    const open = { until: 90, usual: 60, at_work };
+    assert.deepEqual(at_work.map(restart.workWords), ["the agent's check runs: an earlier restart ended one like it, so this one waits longer for it", "its agent works; cut twice before", "the project's check runs"]);
+    const may = (task) => restart.mayBeCut(open, task, (ts) => `T${ts}`);
+    assert.equal(may(8), "Workroom is about to restart. An earlier restart ended a command like the one that runs here now, so this one waits longer for it: until T90 at the latest. What still runs then is cut, and the task goes on by itself after the restart.");
+    assert.match(may(9), /^Workroom is about to restart, at T90 at the latest\. It waits for commands that run, not for turns/);
+    // A task whose own command was not cut before is told the usual time for it, and why the restart may come later.
+    assert.equal(may(10), "Workroom is about to restart. It waits for what runs here now until T60. Past that time it waits only for a command like one that an earlier restart ended, or for what follows that command's end: it restarts at T90 at the latest. What still runs here then is cut, and the task goes on by itself after the restart.");
+    // A workflow's command is waited for until the usual time, also where the restart waits longer for another.
+    at_work.push({ task: 11, what: "workflow", cuts: 0, runs: "The workflow's command", waited: true, again: false, cut_before: false });
+    assert.match(may(11), /^Workroom is about to restart, and waits until T60 at the latest for the workflow's command here\. A workflow's command that still runs when Workroom restarts is cut/);
+    assert.equal(restart.workWords(at_work[3]), "the workflow's command runs");
+    // With no longer wait, as before.
+    assert.match(restart.mayBeCut({ until: 60, usual: 60, at_work }, 10, (ts) => `T${ts}`), /waits until T60 at the latest for what runs here now\./);
   });
   // What comes late, after another organization was opened or the person stayed. Each read waits in `asked` until the
   // test answers it.

@@ -1336,7 +1336,25 @@ it was before. What is promised of them:
   an agent's turn runs in the heavy line, a workflow's command; `engine/check_line.rs`), or after
   `restart.wait_minutes` (10 unless changed; 0 and `{"now": true}` do not wait). The time is one, counted from the
   ask: `wait_minutes` in the request (`--wait`) sets it for this one restart, `at_most_minutes` (`--at-most`) is a cap
-  on it, and an ask that comes while it waits can only make it sooner. From the ask on no new turn starts and no new
+  on it, and an ask that comes while it waits can only make it sooner. A command that a restart cut before is
+  waited for past that time: the commands a restart cuts are written down with the order of the line, each with how
+  long it had run (one row of `upkeep`, `engine/kept_places.rs`), and the start after it knows them by task and kind
+  of command (every `run_check` of a task's agent is one kind). While the task's next command of that kind runs, a
+  restart waits until it has ended by itself and what follows its end is done (a check's result is written), at
+  most until the command has run for as long as a check may (45 minutes from its start); not when it was asked for
+  "now", and never past a cap. The other commands that run are not waited for longer: they are cut when that one has
+  ended and what follows its end is done, half a minute after its end at the most. `until` in `GET /api/restart` is the later time, `usual` the time that was set, and the item says
+  `cut_before` where the restart does wait longer for it; the record's `workroom.restart` names in
+  `waited_longer_for` the tasks it waited for past its time (a new field of that entry; the record's form is as it
+  was). It is forgotten once a
+  command of that kind has run at least as long as the cut one and ended with no restart cutting it (a shorter one
+  says nothing of the long one), after a restart that waited the longest for it and cut it all the same, after a
+  day, and after a stop nobody asked for. So the restart after one that cut a long command waits for that command when it runs again, and a
+  command that hangs holds up one restart, not every one. (An entry whose command never runs as long again stays for
+  its day: a restart then waits for the task's commands of that kind until they end by themselves.) A workflow's command and a project's ready-made
+  build are not remembered: nothing runs the first again, and the second gives way by itself. The price: while such
+  a restart waits, no new turn and no new long command starts for anyone, for up to 45 minutes in place of ten;
+  "Restart now" ends that. From the ask on no new turn starts and no new
   command that takes long (none that goes through that line, also one known to be small): a turn that asks for one
   stands in line and is told why; what an agent runs itself in its sandbox, such as git or reading files, goes on. A
   check that runs in the project's CI is not waited for: its runs go on there while Workroom restarts, and the check

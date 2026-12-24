@@ -152,7 +152,10 @@ sudo loginctl enable-linger $USER
 **A restart waits for running commands, not for turns.** After `workroom service restart` (or `service install` over a
 service that runs, or **Restart Workroom** on the page) no new turn starts and no new command that takes long. Checks
 and other long commands that run then come to their end, and Workroom restarts as soon as none is left, or after 10
-minutes at most (`restart.wait_minutes`; `--wait MINUTES` or `--at-most MINUTES` for one restart). A turn is not
+minutes at most (`restart.wait_minutes`; `--wait MINUTES` or `--at-most MINUTES` for one restart). A command that
+an earlier restart cut is waited for longer the next time, until it has ended by itself (45 minutes from its start at
+the most), so that a check longer than the wait still comes to an end where updates are frequent. No new turn or long
+command starts in that time either; `--at-most` and `--now` hold all the same. A turn is not
 waited for: one that still runs is cut, the task and its agent are told so, its work so far is kept, and it goes on by
 itself after the restart, however often that happens. A command that was cut would begin again from its start, which
 is why those are waited for. What would have started meanwhile is kept and starts after it, except a check that an
@@ -281,7 +284,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `https.cert` | `WORKROOM_HTTPS_CERT` | A certificate of your own for HTTPS, a PEM file with its chain (with https.key); empty: one signed by Workroom's local authority | |
 | `https.key` | `WORKROOM_HTTPS_KEY` | The private key of https.cert, a PEM file | |
 | `https.names` | `WORKROOM_HTTPS_NAMES` | More names the local authority's certificate for this machine covers, split at commas, such as a name your router gives it (default: localhost, the host name and .local, its addresses) | |
-| `restart.wait_minutes` | `WORKROOM_RESTART_WAIT_MINUTES` | How many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile, except a command that a workflow runs (default 10; 0: do not wait) | |
+| `restart.wait_minutes` | `WORKROOM_RESTART_WAIT_MINUTES` | How many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile, except a command that a workflow runs. A command that an earlier restart cut is waited for past this time, until it ends by itself, 45 minutes from its start at the most (default 10; 0: do not wait) | |
 | `agent.kind` | `WORKROOM_AGENT_KIND` | The agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default: the first of claude, copilot and antigravity found on PATH, one signed in first) | yes |
 | `agent.kinds` | `WORKROOM_AGENT_KINDS` | More agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none) | |
 | `agent.default` | `WORKROOM_AGENT_DEFAULT` | What new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's) | |

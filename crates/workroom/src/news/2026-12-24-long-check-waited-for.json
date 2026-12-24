@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "12:22",
+  "kind": "improved",
+  "title": "A long check is not cut by every restart",
+  "body": "A restart waits some minutes for running checks, then ends what still runs. A check longer than that was ended by each restart and began again. Now the next restart waits for such a check until it is through, up to 45 minutes. Restart now still restarts at once.",
+  "open": "",
+  "moved": []
+}
