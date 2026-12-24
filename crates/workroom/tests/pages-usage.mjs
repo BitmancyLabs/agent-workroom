@@ -47,6 +47,8 @@ try {
     await b.goto(`${w.url}#usage`); await b.reload();
     const row = "#budget-list li[data-budget=team-month]";
     await b.until(`!!document.querySelector("${row} [data-not-known=quiet]") && /quiet/.test(document.querySelector("#usage-breakdown")?.innerText ?? "")`, "the budget and the breakdown", 20000);
+    // The sums above them are an answer of their own, which may come after both.
+    await b.until("!/Loading/.test(document.querySelector('#view-usage').innerText)", "the sums", 20000);
     const page = await b.text("#view-usage"), budget = await b.text(row), table = await b.text("#usage-breakdown");
     ok(/\$2\.50/.test(page) && /1 turn not known, so more was used/.test(page), `at ${width} wide, the spend has the cut turn in it, and says that one turn is not known`, page.slice(0, 500));
     ok(/\$2\.50 of \$10\.00/.test(budget) && /What 1 turn of quiet used is not known, so more was used than this shows/.test(budget),
