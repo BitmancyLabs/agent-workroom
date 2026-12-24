@@ -30,13 +30,28 @@ impl Engine {
     pub(super) fn git_view_to(&self, sid: i64, task: &Value, live: &Live, head: &str) {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let work = lock(&live.fence).work_copy().to_path_buf();
+        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+        let branch = task["branch"].as_str().unwrap_or("");
+        let dir = self.git_view_place(task_id, sid).map(|(dir, _)| dir);
+        self.view_of_copy(sid, task_id, dir, (wt, branch, head), &work);
+    }
+
+    /// The view at `dir` of one work copy, `work`, of the worktree, branch and commit of `from`; no view where `dir` is
+    /// none. Said in the record as about `task_id`.
+    pub(super) fn view_of_copy(
+        &self,
+        sid: i64,
+        task_id: i64,
+        dir: Option<PathBuf>,
+        from: (&Path, &str, &str),
+        work: &Path,
+    ) {
+        let (wt, branch, head) = from;
         let mut named = None;
-        if let (Some((dir, _)), false) = (self.git_view_place(task_id, sid), head.is_empty()) {
-            let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
-            let branch = task["branch"].as_str().unwrap_or("");
+        if let (Some(dir), false) = (dir, head.is_empty()) {
             let made = self
                 .branches_apart(branch)
-                .and_then(|apart| worktree::view(&dir, wt, &work, branch, head, &apart));
+                .and_then(|apart| worktree::view(&dir, wt, work, branch, head, &apart));
             match made {
                 Ok(_) => named = Some(dir),
                 Err(why) => self.note(
@@ -48,7 +63,7 @@ impl Engine {
             }
         }
         let gitdir = named.unwrap_or_else(|| PathBuf::from(wall::NO_GIT_DIR));
-        if let Err(e) = name_git_dir(&work, &gitdir) {
+        if let Err(e) = name_git_dir(work, &gitdir) {
             self.note(
                 task_id,
                 "workroom",
@@ -74,6 +89,12 @@ impl Engine {
             );
         }
     }
+}
+
+/// The folder, beside a session's own view, that holds those of the other projects its task changes, each by its copy's
+/// name (`turn/keep_parts.rs`).
+pub(super) fn of_parts(sid: i64) -> String {
+    format!("parts-s{sid}")
 }
 
 /// Write a `.git` file at the top of `work` that names `gitdir`. The agent has written in the work copy, so nothing on

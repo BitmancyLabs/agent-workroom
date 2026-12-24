@@ -8,7 +8,7 @@
 //! again each time it is used ([`Engine::may_also_change`]), and a project that goes to another organization takes none
 //! along, in either direction (`placing.rs`, `leave_behind`).
 //!
-//! Nothing uses it yet: a task still works in its own project alone, and the page does not show it.
+//! The page does not show it yet, and no task can be given a part but in a test ([`in_use`]).
 //!
 //! Area: Accounts and agents.
 
@@ -32,8 +32,16 @@ pub fn not_yet() -> Refusal {
 }
 
 /// Two projects of one organization. One that cannot be placed is in none.
-fn one_org(at: &placing::Placing, a: i64, b: i64) -> bool {
+pub(super) fn one_org(at: &placing::Placing, a: i64, b: i64) -> bool {
     at.of_project(a).is_some() && at.of_project(a) == at.of_project(b)
+}
+
+/// Whose parts in other projects a task works with: its own, and a side question those of the task it is about.
+pub(super) fn whose_parts(task: &rows::Task) -> i64 {
+    match task.side_of {
+        0 => task.id,
+        of => of,
+    }
 }
 
 impl Engine {
@@ -144,28 +152,40 @@ impl Engine {
         self.linked("project_id", "also_id", project_id)
     }
 
-    /// Refuse an agent that the other project's own settings don't offer: what holds for its tasks holds for a part there.
-    pub(super) fn other_allows(&self, other: &rows::Project, agent: &AgentEntry) -> R<()> {
-        if self.agent_of_kind(other.folder(), &agent.id).is_some() {
-            return Ok(());
-        }
-        Err(no(
-            409,
-            format!(
-                "{} can't work in the project {:?}: its own settings don't offer it there",
-                self.account_name(&agent.id),
-                other.name
-            ),
-        ))
+    /// The agent as the other project's own settings have it. Refused where they don't offer it: what holds for that
+    /// project's tasks holds for a part there.
+    pub(super) fn other_allows(&self, other: &rows::Project, agent: &AgentEntry) -> R<AgentEntry> {
+        self.agent_of_kind(other.folder(), &agent.id)
+            .ok_or_else(|| {
+                no(
+                    409,
+                    format!(
+                        "{} can't work in the project {:?}: its own settings don't offer it there",
+                        self.account_name(&agent.id),
+                        other.name
+                    ),
+                )
+            })
     }
 
     /// The same, for every project that this task changes beside its own.
     pub(super) fn parts_allow(&self, task_id: i64, agent: &AgentEntry) -> R<()> {
+        self.held_to_parts(task_id, agent.clone()).map(|_| ())
+    }
+
+    /// The task's agent held to what each other project it changes lets its own agents do: the stricter answer of both
+    /// to every request, and only the places on the network that both name.
+    pub(super) fn held_to_parts(&self, task_id: i64, mut agent: AgentEntry) -> R<AgentEntry> {
         for part in self.parts_of(task_id)? {
             let other = self.project(part["project_id"].as_i64().unwrap_or(0))?;
-            self.other_allows(&other, agent)?;
+            let there = self.other_allows(&other, &agent)?;
+            agent.rules = agent.rules.stricter(&there.rules);
+            agent.egress.retain(|place| there.egress.contains(place));
+            agent
+                .commands_egress
+                .retain(|place| there.commands_egress.contains(place));
         }
-        Ok(())
+        Ok(agent)
     }
 
     /// A task's parts in other projects that were not discarded, in the order of the projects' numbers.

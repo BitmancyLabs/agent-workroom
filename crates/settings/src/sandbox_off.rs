@@ -87,6 +87,8 @@ pub enum Held {
     /// Its account has an API key, or a model server's password, which is kept from the agent only by the sandbox. Said
     /// by whoever starts an agent.
     Key,
+    /// Its task changes other projects too, which made no such choice for their files. Said by whoever starts an agent.
+    Several,
 }
 
 impl Held {
@@ -105,6 +107,9 @@ impl Held {
             Held::Key => {
                 "the project asks for no sandbox, but this account uses an API key or a password, and only the sandbox \
                  keeps it from the agent"
+            }
+            Held::Several => {
+                "the project asks for no sandbox, but this task changes other projects too, and such a task always works in one"
             }
         }
     }

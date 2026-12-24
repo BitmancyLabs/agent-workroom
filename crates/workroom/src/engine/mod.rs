@@ -148,6 +148,7 @@ mod own_servers;
 mod own_words;
 mod packages;
 mod parts;
+mod parts_worktrees;
 mod per_turn;
 mod pi_thinking;
 mod placing;
@@ -827,6 +828,9 @@ pub struct Live {
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
     /// since is made anew before the next turn.
     handed_from: Mutex<String>,
+    /// The copies of the other projects the task changes too (`turn/keep_parts.rs`), each with the commit it holds, as
+    /// `handed_from` says it of the work copy.
+    parts: Mutex<Vec<turn::PartCopy>>,
     /// The next turn gets a new sandbox: this one's work copy holds a file a turn was refused for (`own_lists.rs`),
     /// which the person puts right in the task's worktree.
     remake: AtomicBool,
@@ -887,6 +891,8 @@ struct TurnCtx {
     open: Option<no_sandbox::Open>,
     /// The person's folders the turn's sandbox shows (`Live::shares`).
     shares: Vec<Value>,
+    /// The other projects' copies the turn can change (`Live::parts`).
+    parts: Vec<turn::PartCopy>,
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
     /// program never starts.
     allowed: Vec<i64>,
@@ -928,6 +934,7 @@ impl TurnCtx {
             extra: composer::Extra::default(),
             open: None,
             shares: Vec::new(),
+            parts: Vec::new(),
             allowed: Vec::new(),
             switch_told: String::new(),
             by: "person".into(),

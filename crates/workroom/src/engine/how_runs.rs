@@ -47,7 +47,8 @@ impl Engine {
 
     /// How the agent of a task runs.
     pub(super) fn agent_runs(&self, task_id: i64, agent: &AgentEntry, began: Began) -> R<Runs> {
-        let project = self.project(self.task(task_id)?.project_id)?;
+        let task = self.task(task_id)?;
+        let project = self.project(task.project_id)?;
         Ok(match self.sandbox_off().answer(project.folder(), began) {
             Runs::Open
                 if agent
@@ -56,6 +57,9 @@ impl Engine {
                     .is_some_and(|s| s.secret_header().is_some()) =>
             {
                 Runs::Held(Held::Key)
+            }
+            Runs::Open if !self.parts_of(together::whose_parts(&task))?.is_empty() => {
+                Runs::Held(Held::Several)
             }
             how => how,
         })

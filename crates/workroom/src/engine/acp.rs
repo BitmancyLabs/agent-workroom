@@ -530,6 +530,7 @@ impl Engine {
             end.acp.told = Some(ledger::hex::sha256_hex(text.as_bytes()));
         }
         preamble.push_str(&self.project_notes(ctx));
+        preamble.push_str(&self.parts_note(ctx));
         end.acp.preamble = preamble;
     }
 

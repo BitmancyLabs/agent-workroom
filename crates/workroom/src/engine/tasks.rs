@@ -275,14 +275,32 @@ impl Engine {
         }
         let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
+        let mut newer = Vec::new();
+        for row in std::iter::once(task).chain(self.parts_of(task_id)?) {
+            newer.extend(self.start_over(&row)?);
+        }
+        if newer.is_empty() {
+            return Ok(());
+        }
+        self.drop_task_lives(task_id);
+        for text in newer {
+            self.emit(task_id, 0, "note", json!({ "text": text }));
+        }
+        Ok(())
+    }
+
+    /// Bring the worktree of a task that holds no work yet, or of its part in another project, up to that project as it
+    /// is now. Gives what to say, or nothing where it was so already.
+    fn start_over(&self, task: &Value) -> R<Option<String>> {
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let of = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_string();
-        let (wt, base) = (of(&task, "worktree"), project.base_branch().to_string());
+        let (wt, base) = (of(task, "worktree"), project.base_branch().to_string());
+        let task_id = task["id"].as_i64().unwrap_or(0);
         self.save_kept(&project, &format!("task {task_id} started"))?;
-        let Some(tip) = worktree::start_over_at_base(Path::new(&wt), &of(&task, "base_sha"), &base)
+        let Some(tip) = worktree::start_over_at_base(Path::new(&wt), &of(task, "base_sha"), &base)
             .map_err(|e| no(409, e))?
         else {
-            return Ok(());
+            return Ok(None);
         };
         self.db(|c| {
             db::exec(
@@ -291,14 +309,17 @@ impl Engine {
                 params![tip, task_id],
             )
         })?;
-        self.drop_task_lives(task_id);
-        let text = if kept::is_kept(&project) {
+        if task["part_of"] != 0 {
+            let name = project["name"].as_str().unwrap_or("");
+            return Ok(Some(format!(
+                "The task's copy of {name} has that project's files as they are now."
+            )));
+        }
+        Ok(Some(if kept::is_kept(&project) {
             "The task's copy has your folder's files as they are now.".to_string()
         } else {
             format!("The task starts from {base} as it is now.")
-        };
-        self.emit(task_id, 0, "note", json!({ "text": text }));
-        Ok(())
+        }))
     }
 
     /// A task's first start failed: the person can press Start again.
@@ -345,45 +366,23 @@ impl Engine {
     /// person, or the task's workflow), and found again afterwards. Returns the session.
     pub(super) fn worktree_and_session(&self, task_id: i64, actor: &str) -> R<i64> {
         let task = self.row("tasks", task_id)?;
-        let made = task["worktree"]
-            .as_str()
-            .is_some_and(|w| !w.is_empty() && Path::new(w).is_dir());
-        if made {
+        self.parts_worktrees(task_id, actor)?;
+        if has_worktree(&task) {
             return Ok(self.author_session(task_id)?["id"].as_i64().unwrap_or(0));
         }
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let repo = Path::new(project.folder());
-        let stem = branch_name(task_id, task["title"].as_str().unwrap_or(""));
-        // Another Workroom (another home folder) may have used the name in this repository already.
-        let branch = (1..=50)
-            .map(|n| {
-                if n == 1 {
-                    stem.clone()
-                } else {
-                    format!("{stem}-{n}")
-                }
-            })
-            .find(|b| !worktree::branch_exists(repo, b))
-            .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
-        let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
+        let NewWorktree {
+            branch,
+            shown,
+            base_sha,
+            first,
+        } = self.make_worktree(&task, &project)?;
         let base = project.base_branch();
-        let (first, base_sha) = self.starts_from(task_id, repo, || {
-            // With base.check_remote = "update", the base is brought up to date with its remote branch first.
-            let first = self.base_up_first(task_id, &project, base_remote::Look::Start);
-            // A plain folder: the task starts from the person's newest files.
-            self.save_kept(&project, &format!("task {task_id} started"))?;
-            Ok((
-                first,
-                worktree::base_tip(repo, base).map_err(|e| no(409, e))?,
-            ))
-        })?;
-        worktree::worktree_add_at(repo, &worktree, &branch, &base_sha).map_err(|e| no(409, e))?;
-        let shown = worktree.to_string_lossy().into_owned();
         let agent_id = self.agent_id(task_id);
         let sid = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET branch = ?1, worktree = ?2, base_sha = ?3, head_sha = ?3 WHERE id = ?4",
+                WORKTREE_MADE,
                 params![branch, shown, base_sha, task_id],
             )?;
             db::insert(
@@ -421,6 +420,45 @@ impl Engine {
             None => self.look_at_base_remote(task_id, sid, base_remote::Look::Start),
         }
         Ok(sid)
+    }
+
+    /// Make the worktree of a task, or of its part in another project, on a branch of its own from that project's newest
+    /// files. The caller writes it down ([`WORKTREE_MADE`]).
+    pub(super) fn make_worktree(&self, task: &Value, project: &Value) -> R<NewWorktree> {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let repo = Path::new(project.folder());
+        let stem = branch_name(task_id, task["title"].as_str().unwrap_or(""));
+        // Another Workroom (another home folder) may have used the name in this repository already.
+        let branch = (1..=50)
+            .map(|n| {
+                if n == 1 {
+                    stem.clone()
+                } else {
+                    format!("{stem}-{n}")
+                }
+            })
+            .find(|b| !worktree::branch_exists(repo, b))
+            .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
+        let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
+        let base = project.base_branch();
+        let (first, base_sha) = self.starts_from(task_id, repo, || {
+            // With base.check_remote = "update", the base is brought up to date with its remote branch first.
+            let first = self.base_up_first(task_id, project, base_remote::Look::Start);
+            // A plain folder: the task starts from the person's newest files.
+            self.save_kept(project, &format!("task {task_id} started"))?;
+            Ok((
+                first,
+                worktree::base_tip(repo, base).map_err(|e| no(409, e))?,
+            ))
+        })?;
+        worktree::worktree_add_at(repo, &worktree, &branch, &base_sha).map_err(|e| no(409, e))?;
+        let shown = worktree.to_string_lossy().into_owned();
+        Ok(NewWorktree {
+            branch,
+            shown,
+            base_sha,
+            first,
+        })
     }
 
     /// The person's Stop. Finished work that waits to go into the project leaves its line, whether anything runs or not.
@@ -1225,6 +1263,7 @@ impl Engine {
         }
         // Sandboxes made before this hold the files as they were.
         self.drop_task_lives(task_id);
+        self.parts_back(task_id)?;
         // A folder that is there but no working worktree (a removal left it half done: its `.git` is gone or points
         // nowhere) is as good as none: it is moved aside and deleted, and the worktree made again in its place.
         if wt.is_dir() && !worktree::is_worktree(&wt) {
@@ -1369,21 +1408,9 @@ impl Engine {
         Ok(done)
     }
 
-    /// The task is discarded: its parts in other projects go with it, each as the task did. One whose worktree stays is
-    /// said in the task's conversation.
-    fn drop_parts(&self, task_id: i64) {
-        for part in self.parts_of(task_id).unwrap_or_default() {
-            let id = part["id"].as_i64().unwrap_or(0);
-            if let Err(e) = self.take_worktree(&part) {
-                self.emit(task_id, 0, "note", json!({"text": e.text, "error": true}));
-            }
-            self.set_task(id, TaskState::Discarded, "discarded");
-        }
-    }
-
     /// Remove a task's worktree from its project, with what was not committed yet kept on the branch. Whether there was
     /// one.
-    fn take_worktree(&self, task: &Value) -> R<bool> {
+    pub(super) fn take_worktree(&self, task: &Value) -> R<bool> {
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         if wt.as_os_str().is_empty() || !wt.exists() {
             return Ok(false);
@@ -1468,7 +1495,9 @@ impl Engine {
         }
         // The session's read-only view of the repository is made again before its next turn (`git_view_to`), so with
         // its sandbox gone it is of no use, and kept it was one folder more for every session there ever was.
-        let _ = std::fs::remove_dir_all(self.home.join("git-views").join(format!("s{sid}")));
+        for view in [format!("s{sid}"), git_view::of_parts(sid)] {
+            let _ = std::fs::remove_dir_all(self.home.join("git-views").join(view));
+        }
     }
 
     /// End the sandboxes of every session of a task. A work copy whose last way out failed is kept.
@@ -1486,6 +1515,27 @@ impl Engine {
             self.drop_live(s["id"].as_i64().unwrap_or(0), s["work_pending"] == "");
         }
     }
+}
+
+/// A worktree just made, not yet written down.
+pub(super) struct NewWorktree {
+    pub branch: String,
+    /// Where it is.
+    pub shown: String,
+    pub base_sha: String,
+    /// What bringing the base up to date first came to (`base_up_first`).
+    pub first: Option<Value>,
+}
+
+/// Writes down a task's new worktree: its branch, its place, the commit it starts from, and the task.
+pub(super) const WORKTREE_MADE: &str =
+    "UPDATE tasks SET branch = ?1, worktree = ?2, base_sha = ?3, head_sha = ?3 WHERE id = ?4";
+
+/// Does the task, or the part, have its worktree?
+pub(super) fn has_worktree(task: &Value) -> bool {
+    task["worktree"]
+        .as_str()
+        .is_some_and(|w| !w.is_empty() && Path::new(w).is_dir())
 }
 
 /// The files of a clash, to follow a sentence; nothing when they are not known.

@@ -1,6 +1,7 @@
 //! The work of a turn that ended: brought out of the sandbox, checked for sign-in tokens and conflict markers, and
 //! committed on the task's branch.
 
+use super::keep_parts::{KeptParts, Tree};
 use super::*;
 
 /// The largest file that is looked at for a sign-in token.
@@ -31,6 +32,21 @@ struct Taken {
     left_out: usize,
     /// Why the work could not be brought out.
     problem: Option<String>,
+}
+
+/// What went wrong with the task's own work, and then what did in the other projects' (`keep_parts.rs`). The files put
+/// back for a token are told as one list, which the agent's next turn reads (`tokens_note_of`).
+fn with_parts(own: Option<String>, parts: KeptParts) -> Option<String> {
+    let mut all: Vec<String> = own.into_iter().collect();
+    if !parts.tokens.is_empty() {
+        let files = parts.tokens.join(", ");
+        match all.iter_mut().find(|p| p.starts_with(TOKENS_NOT_KEPT)) {
+            Some(own) => own.push_str(&format!(", {files}")),
+            None => all.push(format!("{TOKENS_NOT_KEPT}: {files}")),
+        }
+    }
+    all.extend(parts.problems);
+    (!all.is_empty()).then(|| all.join("; "))
 }
 
 impl Engine {
@@ -67,12 +83,17 @@ impl Engine {
             left_out,
             mut problem,
         } = self.take_back(live, ctx);
+        let parts = self.keep_parts(live, ctx);
+        if let Some(why) = &parts.pending {
+            self.work_is_pending(sid, why);
+        }
+        let left_out = left_out + parts.left_out;
         let mut commit = String::new();
         // Whether a file was put back for holding a token (below).
-        let mut tokens_put_back = false;
+        let mut tokens_put_back = !parts.tokens.is_empty();
         // A file that holds something shaped like a sign-in token is not kept and not committed.
         let mut unchecked = None;
-        match self.drop_tokens(task_id, sid, &ctx.worktree, &brought) {
+        match self.drop_tokens(task_id, sid, &Tree::own(&ctx.worktree), &brought) {
             Ok(None) => {}
             Ok(Some(text)) => {
                 problem = Some(text);
@@ -148,7 +169,13 @@ impl Engine {
         // sandbox ends now and the next turn's is made from the worktree, where the agent finds the file as it
         // is; the next prompt says why (`tokens_note`). Anything else the take-back left out is set aside whole.
         if tokens_put_back {
-            if left_out > 0 {
+            let pending = self
+                .row("sessions", sid)
+                .map_or(true, |s| s["work_pending"] != "");
+            if pending {
+                // Work that did not come out, the task's own or another project's, is in the sandbox's folder still.
+                self.drop_live(sid, false);
+            } else if left_out > 0 {
                 let why = format!("{left_out} files were left out of a take-back in which files holding a sign-in token were put back");
                 let _ = self.db(|c| {
                     db::exec(
@@ -162,6 +189,7 @@ impl Engine {
                 self.drop_live(sid, true);
             }
         }
+        problem = with_parts(problem, parts);
         // The files a command writes, where the turn combined the others.
         let mut follow_up = None;
         if problem.is_none() {
@@ -218,25 +246,7 @@ impl Engine {
                         "kept_host": rep.kept_host.len(), "left_out": left_out, "bytes": rep.bytes}),
                 );
                 let _ = self.db(|c| db::exec(c, "UPDATE sessions SET work_pending = '' WHERE id = ?1 AND work_pending != ''", params![sid]));
-                let kind = self
-                    .agent_of_task(task_id)
-                    .map(|a| a.kind)
-                    .unwrap_or(AgentKind::Claude);
-                let settings: Vec<&String> = rep
-                    .written
-                    .iter()
-                    .filter(|p| kind.project_settings().iter().any(|s| p.starts_with(s)))
-                    .collect();
-                if !settings.is_empty() {
-                    let text = if kind == AgentKind::Claude {
-                        format!("The agent wrote Claude settings files into the work ({}). Workroom's sessions do not load them, but your own claude in this repository would. Look at them in the diff.",
-                            settings.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", "))
-                    } else {
-                        format!("The agent wrote settings files of {} into the work ({}). The program reads such files from its working folder, so they can change what it does in this task's next turns, and in your own runs of it in this repository. Look at them in the diff.",
-                            kind.name(), settings.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", "))
-                    };
-                    self.emit(task_id, sid, "note", json!({"text": text, "error": true}));
-                }
+                self.say_settings_written(task_id, sid, &rep.written, "this repository");
                 Taken {
                     brought: rep.written.clone(),
                     removed: if whole {
@@ -276,6 +286,36 @@ impl Engine {
         }
     }
 
+    /// Say that the agent wrote settings files of its own program into the work, `there`: they can change what that
+    /// program does.
+    pub(super) fn say_settings_written(
+        &self,
+        task_id: i64,
+        sid: i64,
+        written: &[String],
+        there: &str,
+    ) {
+        let kind = self
+            .agent_of_task(task_id)
+            .map(|a| a.kind)
+            .unwrap_or(AgentKind::Claude);
+        let settings: Vec<&str> = written
+            .iter()
+            .filter(|p| kind.project_settings().iter().any(|s| p.starts_with(s)))
+            .map(String::as_str)
+            .collect();
+        if settings.is_empty() {
+            return;
+        }
+        let files = settings.join(", ");
+        let text = if kind == AgentKind::Claude {
+            format!("The agent wrote Claude settings files into the work ({files}). Workroom's sessions do not load them, but your own claude in {there} would. Look at them in the diff.")
+        } else {
+            format!("The agent wrote settings files of {} into the work ({files}). The program reads such files from its working folder, so they can change what it does in this task's next turns, and in your own runs of it in {there}. Look at them in the diff.", kind.name())
+        };
+        self.emit(task_id, sid, "note", json!({"text": text, "error": true}));
+    }
+
     /// Commit the work in the task's worktree. Gives the commit, empty when nothing changed, or what to say when it
     /// could not be made. `merging` is the tip of the base branch whose merge this commit concludes.
     fn commit_turn(
@@ -293,7 +333,7 @@ impl Engine {
                 task_id,
                 sid,
                 ctx.turn_id,
-                &ctx.worktree,
+                &Tree::own(&ctx.worktree),
                 &c.left_out,
                 brought,
             );
@@ -355,7 +395,7 @@ impl Engine {
 
     /// The message of the turn's commit. It is named after the item, and the step of its workflow the turn ran in:
     /// not after the first line of what the agent was told, which is the same for every item that passes a step.
-    fn turn_commit_message(&self, ctx: &TurnCtx) -> String {
+    pub(super) fn turn_commit_message(&self, ctx: &TurnCtx) -> String {
         let task_id = ctx.task_id;
         let task = self.row("tasks", task_id).unwrap_or(Value::Null);
         let step = Some(&task)
@@ -396,9 +436,10 @@ impl Engine {
         &self,
         task_id: i64,
         sid: i64,
-        wt: &Path,
+        tree: &Tree,
         also: &[String],
     ) -> Result<Option<String>, String> {
+        let wt = tree.wt;
         let mut seen = worktree::Seen::default();
         let mut committed = worktree::changed(wt)?;
         committed.retain(|p| worktree::build_output_of(wt, p, &mut seen).is_none());
@@ -428,8 +469,8 @@ impl Engine {
             };
             if !found.is_empty() {
                 worktree::restore_path(wt, &path)?;
-                removed_where.push(say_where(&path, &found));
-                removed.push(path);
+                removed_where.push(say_where(&tree.named(&path), &found));
+                removed.push(tree.named(&path));
             }
         }
         if !removed.is_empty() {
@@ -458,11 +499,11 @@ impl Engine {
                 .unwrap_or_default();
             let (new, old) = tokens_in_file(&text, &before);
             if new.is_empty() {
-                were_there.push(say_where(&path, &old));
+                were_there.push(say_where(&tree.named(&path), &old));
             } else {
                 worktree::restore_path(wt, &path)?;
-                found_where.push(say_where(&path, &new));
-                found.push(path);
+                found_where.push(say_where(&tree.named(&path), &new));
+                found.push(tree.named(&path));
             }
         }
         if !were_there.is_empty() {
@@ -500,7 +541,7 @@ impl Engine {
         wt: &Path,
         what: &str,
     ) -> Result<Option<String>, String> {
-        self.drop_tokens(task_id, sid, wt, &[])?;
+        self.drop_tokens(task_id, sid, &Tree::own(wt), &[])?;
         let marked = worktree::still_marked(wt)?;
         if !marked.is_empty() {
             return Err(format!(
@@ -518,7 +559,7 @@ impl Engine {
         task_id: i64,
         sid: i64,
         turn_id: i64,
-        wt: &Path,
+        tree: &Tree,
         folders: &[String],
         brought: &[String],
     ) {
@@ -529,7 +570,7 @@ impl Engine {
             .filter(|f| {
                 brought.iter().any(|b| {
                     b.starts_with(&format!("{f}/"))
-                        && worktree::build_output_of(wt, b, &mut seen).is_some()
+                        && worktree::build_output_of(tree.wt, b, &mut seen).is_some()
                 })
             })
             .collect();
@@ -538,7 +579,7 @@ impl Engine {
         }
         let list = named
             .iter()
-            .map(|f| format!("{f}/"))
+            .map(|f| format!("{}/", tree.named(f)))
             .collect::<Vec<_>>()
             .join(", ");
         self.emit(
@@ -609,7 +650,7 @@ fn title_whole(title: &str) -> String {
 /// written or removed, then one line for each build-output folder (`worktree::BUILD_OUTPUT`), which is not
 /// committed and is said as a count, not file by file. A build writes hundreds of files there in every turn, and
 /// listed one by one they hid the file that was left out. At most 40 lines of each kind.
-fn takeback_lines(
+pub(super) fn takeback_lines(
     wt: &Path,
     written: &[String],
     removed: &[String],
@@ -660,6 +701,31 @@ fn takeback_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_went_wrong_in_other_projects_is_said_after_the_tasks_own() {
+        let parts = |tokens: &[&str], problems: &[&str]| KeptParts {
+            tokens: tokens.iter().map(|t| t.to_string()).collect(),
+            problems: problems.iter().map(|p| p.to_string()).collect(),
+            ..KeptParts::default()
+        };
+        assert_eq!(with_parts(None, KeptParts::default()), None);
+        let own = || Some("not combined yet".to_string());
+        assert_eq!(with_parts(own(), parts(&[], &[])), own());
+        assert_eq!(
+            with_parts(own(), parts(&["../more/a/k.txt"], &["b did not come"])).unwrap(),
+            format!("not combined yet; {TOKENS_NOT_KEPT}: ../more/a/k.txt; b did not come")
+        );
+        // One list, which is all that the next turn's agent is told of.
+        assert_eq!(
+            with_parts(
+                Some(format!("{TOKENS_NOT_KEPT}: k.txt")),
+                parts(&["../more/a/k.txt", "../more/b/k.txt"], &[])
+            )
+            .unwrap(),
+            format!("{TOKENS_NOT_KEPT}: k.txt, ../more/a/k.txt, ../more/b/k.txt")
+        );
+    }
 
     #[test]
     fn a_turns_commit_is_named_after_the_item_and_its_step() {

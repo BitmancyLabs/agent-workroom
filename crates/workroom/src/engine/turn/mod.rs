@@ -10,11 +10,13 @@ mod after;
 mod begin;
 mod count;
 mod finish;
+mod keep_parts;
 mod keep_work;
 mod spawn;
 mod stream;
 
 pub(super) use count::Asking;
+pub(super) use keep_parts::PartCopy;
 
 /// How often a running turn is looked at for `agent.quiet_minutes`.
 const QUIET_LOOK_MS: u64 = 2000;

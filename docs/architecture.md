@@ -688,6 +688,14 @@ it, in a project that they let this one's tasks change, that takes new work and 
 task is not finished, updated or pushed until that is done for all its projects together: the engine says so, and a
 trigger on `finish_line` refuses it to an earlier Workroom, which knows no parts. Discarding the task discards them.
 
+In a turn each of those projects has a work copy beside the task's, at `../more/NAME` (`engine/turn/keep_parts.rs`), with
+its own read-only view of git. The agent is told where each is, and each project's own instructions. After the turn each
+is brought back, looked at for sign-in tokens and committed by itself, on the part's branch: one that can't be fails the
+turn by its project's name, and the others are kept. So it is after a turn that a stop of Workroom cut. Each project
+holds the task as its own does: the stricter answer to every request, only the places on the network that all of them
+name, no turn while one is paused or may not be changed any more, and always a sandbox, also where the task's own project
+asks for none. The setup and the check of the other projects do not run yet.
+
 ## The parts
 
 | Where | What it does |

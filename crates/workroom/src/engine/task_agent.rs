@@ -212,7 +212,8 @@ impl Engine {
             task.org.clone()
         };
         agent.rules = agent.rules.stricter(&self.org_limits(&org).rules_cap());
-        Ok(agent)
+        // Other projects that the task changes too hold it as well, and with it a side question about it.
+        self.held_to_parts(together::whose_parts(&task), agent)
     }
 
     /// What a task's page shows when the settings no longer offer what it runs as, so it cannot take a turn: what it

@@ -467,6 +467,11 @@ impl Engine {
             Some(_) => built_for.push_str(" with web pages"),
             None => {}
         }
+        // The other projects the task changes, each in a copy of its own.
+        let parts = self.copies_of_parts(task_id)?;
+        for part in &parts {
+            built_for.push_str(&format!(" with {} for {}", part.here(), part.id));
+        }
         // A sandbox made before the project had a check has no way to Workroom's run_check: it is made again.
         if self.check_tool_for(task_id) {
             built_for.push_str(" with the check tool");
@@ -499,7 +504,9 @@ impl Engine {
                 .filter(|w| !w.is_empty())
                 .and_then(|w| worktree::head(Path::new(w)).ok())
                 .unwrap_or_default();
-            let holds = *lock(&live.handed_from) == at && !live.remake.load(Ordering::SeqCst);
+            let holds = *lock(&live.handed_from) == at
+                && Self::holds_parts(&live)
+                && !live.remake.load(Ordering::SeqCst);
             if live.built_for == built_for && !access.keeps_nothing() && holds {
                 *lock(&live.pi_thinks) = pi_thinks;
                 return Ok(live);
@@ -635,7 +642,12 @@ impl Engine {
                     params![sid],
                 )
             });
-            let shown = aside.join("work").to_string_lossy().into_owned();
+            // With the other projects' copies beside it, where the task has them: then the folder of them all.
+            let shown = match aside.join("more").is_dir() {
+                true => aside,
+                false => aside.join("work"),
+            };
+            let shown = shown.to_string_lossy().into_owned();
             self.emit(task_id, sid, "note", json!({"text": format!("Work that could not be brought out of the sandbox earlier ({pending}) is kept in {shown}. The new sandbox starts from the task's worktree."), "error": true}));
             self.note(task_id, "workroom", "work.problem", json!({"session": sid, "what": "kept aside", "folder": shown, "why": clip(&pending, 600)}));
         } else if dir.exists() {
@@ -983,7 +995,10 @@ impl Engine {
         // any computer. A quick chat gets none (its repository holds every other chat), nor does a worktree whose
         // objects cannot be found: their `.git` file names a place that is not there.
         let git_view = self.git_view_place(task_id, sid);
-        if let Some((view, objects)) = &git_view {
+        let of_parts = parts
+            .iter()
+            .filter_map(|part| self.view_place_of_part(sid, part));
+        for (view, objects) in git_view.iter().chain(&of_parts.collect::<Vec<_>>()) {
             crate::fsutil::private_dir(view).map_err(|e| no(500, e))?;
             for p in [view, objects] {
                 let p = p.to_string_lossy().into_owned();
@@ -1106,6 +1121,7 @@ impl Engine {
         let worktree_dir = Path::new(task["worktree"].as_str().unwrap_or(""));
         let handed_from = worktree::head(worktree_dir).unwrap_or_default();
         let handed = self.hand_in_or_clear(&mut fence, task, sid, worktree_dir)?;
+        let parts = self.hand_in_parts(&mut fence, &dir, parts)?;
         let egress = if is_open {
             match fence.sock_dir().map(|dir| dir.join("relay.sock")) {
                 Some(sock) => {
@@ -1176,6 +1192,13 @@ impl Engine {
             ),
             None => "git: none (a quick chat, or a repository whose objects were not found)".into(),
         });
+        lines.extend(parts.iter().map(|part| {
+            format!(
+                "other project: a copy of the task's work in {}, at {}, which comes back to its own branch there",
+                part.project,
+                part.here()
+            )
+        }));
         let tools: Vec<String> = tools
             .iter()
             .map(|(src, dst)| match is_open {
@@ -1385,6 +1408,7 @@ impl Engine {
             given: agent.mcp.iter().map(|m| m.server.clone()).collect(),
             services: services::OfSession::default(),
             handed_from: Mutex::new(handed_from),
+            parts: Mutex::new(parts),
             remake: AtomicBool::new(false),
             warm: Mutex::new(None),
             set_up: AtomicBool::new(false),

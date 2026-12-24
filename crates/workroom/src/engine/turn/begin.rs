@@ -454,6 +454,7 @@ impl Engine {
         let head = lock(&live.handed_from).clone();
         // The repository's view, at that commit, for git in the sandbox.
         self.git_view_to(sid, task, &live, &head);
+        self.git_views_of_parts(sid, &live);
         Ok((live, head))
     }
 
@@ -665,6 +666,7 @@ impl Engine {
             extra,
             open: live.open.clone(),
             shares: live.shares.clone(),
+            parts: lock(&live.parts).clone(),
             allowed: begun.allowed.clone(),
             switch_told: chosen
                 .switch

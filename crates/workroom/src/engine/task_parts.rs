@@ -82,15 +82,50 @@ impl Engine {
         })
     }
 
-    /// The other projects a task changes too, as the page is told: their numbers and names.
+    /// The other projects a task changes too, as the page is told: their numbers and names. One that went to another
+    /// organization since has no name here.
     pub(super) fn parts_view(&self, task_id: i64) -> R<Vec<Value>> {
-        self.parts_of(task_id)?
+        let parts = self.parts_of(task_id)?;
+        if parts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (own, at) = (self.task(task_id)?.project_id, self.placed()?);
+        parts
             .iter()
             .map(|part| {
                 let other = self.project(part["project_id"].as_i64().unwrap_or(0))?;
-                Ok(json!({"project_id": other.id, "project": other.name}))
+                let name = match together::one_org(&at, own, other.id) {
+                    true => other.name.as_str(),
+                    false => "",
+                };
+                Ok(json!({"project_id": other.id, "project": name}))
             })
             .collect()
+    }
+
+    /// Why nothing starts in a task for the sake of the other projects it changes: one is paused or archived, or this
+    /// project's tasks may not change it any more.
+    pub(super) fn parts_held(&self, task: &rows::Task) -> Option<String> {
+        let parts = match self.parts_of(together::whose_parts(task)) {
+            Ok(parts) if parts.is_empty() => return None,
+            Ok(parts) => parts,
+            Err(e) => return Some(e.text),
+        };
+        let may = match self.may_also_change(task.project_id) {
+            Ok(may) => may,
+            Err(e) => return Some(e.text),
+        };
+        parts.iter().find_map(|part| {
+            let id = part["project_id"].as_i64().unwrap_or(0);
+            if may.iter().any(|p| p.id == id) {
+                return self.project_held(id, 0);
+            }
+            Some(
+                "this task changes another project too, which this project's tasks may not change now: it is archived, or \
+                 the project's settings don't allow it any more"
+                    .to_string(),
+            )
+        })
     }
 
     /// Refuse what would take the task's own project alone. `what`: what was asked for, to follow "Not".
