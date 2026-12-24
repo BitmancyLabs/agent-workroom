@@ -52,7 +52,7 @@ struct Chosen {
     /// The agent took the item over from another.
     switch: Option<actions::AgentSwitch>,
     /// The item moved to another account, as [`Engine::fallback_to`] gives it, and whether that is of another kind.
-    moved: Option<(String, String, i64)>,
+    moved: Option<super::rest::Moved>,
     other_kind: bool,
     /// The turn is something Workroom asks of whoever wrote the work (`writer.rs`).
     ask: Option<writer::ForAsk>,
@@ -136,6 +136,8 @@ impl Engine {
             return self.hold_turn(sid, &task, text, by, &extra);
         }
         self.message_waits_still(task_id, extra.queued)?;
+        // A model server of the person's own that is off: the turn then waits in line for it, or goes on elsewhere.
+        start.apart(|| self.ask_its_server(task_id, &extra));
 
         // Who takes it. From here on, what is put on the item is given back on every way out without a turn.
         let mut put_on = self.before_the_choice(asked, &extra)?;
@@ -324,7 +326,7 @@ impl Engine {
         // The move is made here, and given back with the rest when no turn starts; it is said once the turn is there.
         let moved = self.fallback_to(task_id);
         let mut other_kind = false;
-        if let Some((_, to, _)) = &moved {
+        if let Some(super::rest::Moved { to, .. }) = &moved {
             put_on.changed = true;
             other_kind = self.fall_back(task_id, to)?;
             (session, task) = self.session_and_task(asked)?;
@@ -491,7 +493,7 @@ impl Engine {
         let taken_over = chosen
             .moved
             .as_ref()
-            .map(|(from, to, _)| Self::fallback_told(from, to))
+            .map(Self::fallback_told)
             .or_else(|| self.moved_told(task_id))
             .map(|told| {
                 if chosen.switch.is_some() {
@@ -641,7 +643,8 @@ impl Engine {
             "prompt.send",
             json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "resumes": ctx.resume, "text": clip(&ctx.prompt, 2000), "head": ctx.head,
                 "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode,
-                "after_limit": ctx.extra.after_limit.is_some(), "after_restart": ctx.extra.after_restart.is_some()}),
+                "after_limit": ctx.extra.after_limit.is_some(), "after_restart": ctx.extra.after_restart.is_some() && ctx.extra.server_cuts == 0,
+                "server_cuts": ctx.extra.server_cuts}),
         );
         // The task was set working with the turn (`begin_in_db`); pages hear it here, after the prompt.
         self.emit(

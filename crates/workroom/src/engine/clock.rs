@@ -33,6 +33,9 @@ impl Engine {
                     // A turn that its account's usage limit cut starts again once the limit has reset.
                     engine.resume_tick(clock());
                     seen.stamp(now());
+                    // Model servers that turns wait for: whether they answer again, on threads of their own.
+                    engine.server_tick(clock());
+                    seen.stamp(now());
                     // What else waited for the acceptance and has no look of its own: the team chats' lines, and the
                     // agents another agent's message wakes. After the cut turns, whose place they would take.
                     if accepted_now {

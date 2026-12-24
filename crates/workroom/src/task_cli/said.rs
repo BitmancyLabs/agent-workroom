@@ -25,6 +25,9 @@ pub fn standing(status: &Value) -> String {
             return format!("could not start yet, {}", plain(text(waits, "words")));
         }
         "in_line" if text(waits, "for") == "held" => return format!("waiting in line: {why}"),
+        "in_line" if text(waits, "for") == "server" => {
+            return format!("waiting for its model server: {why}")
+        }
         // The place, as the page says it.
         "waits_for_room" if !text(waits, "words").is_empty() => {
             return plain(text(waits, "words")).replacen('W', "w", 1)
@@ -61,7 +64,9 @@ pub fn standing(status: &Value) -> String {
 /// when it goes on after a usage limit.
 fn why(status: &Value) -> &str {
     match text(status, "standing") {
-        "in_line" if text(&status["line"], "for") != "held" => text(&status["line"], "why"),
+        "in_line" if !matches!(text(&status["line"], "for"), "held" | "server") => {
+            text(&status["line"], "why")
+        }
         "waits_for_tasks" | "waits_for_room" => text(&status["line"], "why"),
         "starts_later" | "resting" => text(&status["waits"], "why"),
         _ => "",

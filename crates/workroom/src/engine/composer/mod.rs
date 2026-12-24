@@ -63,6 +63,9 @@ pub(super) struct Extra {
     /// The turn is the start again of one a restart of Workroom cut (`recover.rs`): it goes on along the cut turn's
     /// chain of messages. Its account's usage limit may still start it again after it.
     pub after_restart: Option<super::rest::AfterLimit>,
+    /// How often this request was cut already because its model server was off (`server_off.rs`): the turn is then its
+    /// start again, and goes on along the cut turn's chain of messages as after a restart (`after_restart`).
+    pub server_cuts: u32,
     /// What was asked first, for a turn that starts a cut one again with words around it, kept with the turn so a
     /// later start again asks it and not those words; empty when the prompt is the request.
     pub request: String,

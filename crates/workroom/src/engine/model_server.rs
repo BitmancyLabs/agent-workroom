@@ -264,6 +264,46 @@ fn ask_on(
     Ok(Answer { status, text, cut })
 }
 
+/// How a model server of the person's own stands for a turn that wants it (`server_off.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stands {
+    /// It gives an answer, whatever that says. An HTTPS server takes a connection: this check speaks no TLS.
+    Answers,
+    /// Nothing listens at its address, or what does ends the connection without an answer.
+    Off,
+    /// It says itself that it can't serve yet.
+    Loading,
+    /// Nothing came in time: gone, or busy.
+    Silent,
+}
+
+/// Ask the server whether it is there: one `GET /v1/models` with the account's password, given [`SERVER_TIME`]. What it
+/// says of itself is not read, and the kept answer stays as it is.
+pub(super) fn stands(server: &ModelServer) -> Stands {
+    let until = Instant::now() + SERVER_TIME;
+    // One without its password starts no turn, and says why.
+    let Ok(password) = Password::kept(server) else {
+        return Stands::Answers;
+    };
+    let password = password.as_ref();
+    let conn = match connect(server, password, until) {
+        Ok(_) if server.scheme == Scheme::Https => return Stands::Answers,
+        Ok(conn) => conn,
+        Err(NoConn::Refused) => return Stands::Off,
+        Err(NoConn::Slow) => return Stands::Silent,
+    };
+    let (place, path, head) = (server.place(), "/v1/models", |_| false);
+    match ask_on(conn, password, &place, path, None, until, None, head) {
+        Ok(Answer { status: 503, .. }) => Stands::Loading,
+        Ok(Answer {
+            status: 502 | 504, ..
+        }) => Stands::Off,
+        Ok(_) => Stands::Answers,
+        Err(NoAnswer::Closed | NoAnswer::NoHttp) => Stands::Off,
+        Err(NoAnswer::Slow | NoAnswer::LetGo) => Stands::Silent,
+    }
+}
+
 /// Who has a server asked how it is. It decides what becomes of the kept answer when the server says nothing: a person
 /// asks because something changed, and Workroom asks by itself, also while the server is busy with a long answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -746,6 +786,37 @@ pub(super) mod tests {
             "a chunk cut short is not taken"
         );
         assert_eq!(unchunk(b"2\r\nab\r\n1\r\nc\r\n0\r\n\r\n"), b"abc");
+    }
+
+    #[test]
+    fn a_server_that_is_off_is_told_from_one_that_loads_one_that_is_silent_and_one_that_is_there() {
+        let (_held, port) = nobodys_port();
+        let nobody = ModelServer::parse(&format!("http://127.0.0.1:{port}"), "m").unwrap();
+        assert_eq!(stands(&nobody), Stands::Off);
+        // A tunnel whose other end is gone takes the connection and ends it.
+        let far = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = far.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut conn in far.incoming().flatten() {
+                let _ = conn.read(&mut [0u8; 1024]);
+            }
+        });
+        let tunnel = ModelServer::parse(&format!("http://127.0.0.1:{port}"), "m").unwrap();
+        assert_eq!(stands(&tunnel), Stands::Off);
+        assert_eq!(stands(&serve(None)), Stands::Silent);
+        for (status, want) in [
+            (503, Stands::Loading),
+            (502, Stands::Off),
+            (504, Stands::Off),
+            // Waiting helps with none of these.
+            (200, Stands::Answers),
+            (401, Stands::Answers),
+            (404, Stands::Answers),
+            (500, Stands::Answers),
+        ] {
+            let server = serve_pages(vec![("/v1/models", status, "", json!({}))]);
+            assert_eq!(stands(&server), want, "{status}");
+        }
     }
 
     /// A port of 127.0.0.1 that refuses every connection for as long as the socket beside it is held. The socket has
