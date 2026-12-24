@@ -23,6 +23,11 @@
 //!   that began only when a cancelled run and all else of the same run of the workflow was over, and then failed, is
 //!   taken for the cancelled one's echo (many projects have one job that only reports whether all the others
 //!   passed), and does not make the check a failed one ([`failed_apart`]).
+//! - **Once more, when the project says so** (`check_ci_again`, off unless the person turns it on). A failed check
+//!   whose lines name no file the commit changes is not the check's failure yet: when the commit's other checks have
+//!   ended, GitHub is asked once to run what failed again, and the second time decides. A check that passes then says
+//!   that it did, and what failed the first time. GitHub counts the times a workflow run has run, so a reading that
+//!   begins after the ask (Workroom restarted meanwhile) waits for that run and asks no second time.
 //! - **It can be stopped** as a local check can, by the person or by the step it runs in: the workflow runs of the
 //!   commit are cancelled, and the branch goes. So the next check of the task does not wait for one nobody needs.
 //!
@@ -72,6 +77,11 @@ const SUITES_JQ: &str = r#".check_suites[] | select(.latest_check_runs_count > 0
 /// Does the project run its check in its CI?
 pub(super) fn in_ci(project: &Value) -> bool {
     project["check_ci"].as_str() == Some("github")
+}
+
+/// Does the project have its CI run what failed once more, before the check counts as failed? Off unless it says so.
+fn again_once(project: &Value) -> bool {
+    in_ci(project) && project["check_ci_again"].as_str() == Some("once")
 }
 
 /// A GitHub repository's owner and name from a remote's address (`https://github.com/o/r.git`, or an ssh one, scp-like
@@ -289,21 +299,68 @@ fn echoes_words(echoes: &[&Run]) -> String {
         .collect()
 }
 
-/// The GitHub Actions workflow runs of check runs that have not ended, by the run's number in their pages
-/// (`.../actions/runs/N/job/M`), each once: a run of another CI has no such page and is left as it is.
-fn unfinished_runs(runs: &[Run]) -> Vec<String> {
+/// The GitHub Actions workflow run of a check run, by the run's number in its page (`.../actions/runs/N/job/M`): a
+/// run of another CI has no such page.
+fn workflow_run(run: &Run) -> Option<&str> {
+    let id = run.4.split_once("/actions/runs/")?.1.split('/').next()?;
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
+/// The workflow runs of these check runs, each once.
+fn workflow_runs<'a>(runs: impl Iterator<Item = &'a Run>) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
-    for r in runs.iter().filter(|r| !r.2) {
-        let id =
-            r.4.split_once("/actions/runs/")
-                .map(|(_, rest)| rest.split('/').next().unwrap_or(""))
-                .unwrap_or("");
-        if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && !ids.iter().any(|i| i == id)
-        {
+    for id in runs.filter_map(workflow_run) {
+        if !ids.iter().any(|i| i == id) {
             ids.push(id.to_string());
         }
     }
     ids
+}
+
+/// The workflow runs of check runs that have not ended: a run of another CI is left as it is.
+fn unfinished_runs(runs: &[Run]) -> Vec<String> {
+    workflow_runs(runs.iter().filter(|r| !r.2))
+}
+
+/// The first of the `files` a commit changed that the words of a failed job name: by its whole name (`flow_x.py`), or
+/// by its name without the ending when that has six letters or more (`check_ci` in `engine::check_ci::tests`), and
+/// never as a part of a longer name. This is how Workroom tells a failure the change may have caused from one it
+/// cannot have: a guess from names, so one that names no changed file can still be the change's.
+fn names_changed<'a>(words: &str, files: &'a [String]) -> Option<&'a str> {
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let whole = |name: &str| {
+        words.match_indices(name).any(|(at, _)| {
+            !words[..at].chars().next_back().is_some_and(part)
+                && !words[at + name.len()..].chars().next().is_some_and(part)
+        })
+    };
+    files.iter().map(String::as_str).find(|f| {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        let stem = name.split('.').next().unwrap_or(name);
+        (!name.is_empty() && whole(name)) || (stem.len() >= 6 && stem != name && whole(stem))
+    })
+}
+
+/// What the project's CI was asked to run once more: the workflow runs, and the check runs that had failed (which
+/// are read no more) with their names.
+struct Again {
+    runs: Vec<String>,
+    old: Vec<i64>,
+    failed: Vec<String>,
+}
+
+impl Again {
+    /// "1 check did not pass (flow)", for what failed the first time.
+    fn first_time(&self) -> String {
+        format!(
+            "{} did not pass ({})",
+            match self.failed.len() {
+                1 => "1 check".to_string(),
+                n => format!("{n} checks"),
+            },
+            self.failed.join(", ")
+        )
+    }
 }
 
 /// Waits as long as `wait`, or until the check is to stop: whether it is.
@@ -325,6 +382,67 @@ impl Engine {
         let args = ["api", "-X", "POST", &path];
         self.ci_run(dir, "gh", &args, crate::ask::MAX_ANSWER)
             .is_ok()
+    }
+
+    /// Which time a workflow run runs (1: the first) and whether it has ended; None when gh could not say.
+    fn ci_attempt(&self, dir: &Path, (owner, repo): (&str, &str), id: &str) -> Option<(u32, bool)> {
+        let path = format!("repos/{owner}/{repo}/actions/runs/{id}");
+        let args = ["api", &path, "--jq", "[.run_attempt, .status] | @tsv"];
+        let said = self.ci_run(dir, "gh", &args, crate::ask::MAX_ANSWER).ok()?;
+        let (n, status) = said.trim().split_once('\t')?;
+        Some((n.parse().ok()?, status == "completed"))
+    }
+
+    /// Ask GitHub to run once more what failed of a commit's checks, all of which have ended at their first time,
+    /// and what waits on it. Why not, in a line for the check's output, when a failed check is none of GitHub
+    /// Actions or GitHub did not take the ask.
+    fn ci_ask_again(
+        &self,
+        dir: &Path,
+        (owner, repo): (&str, &str),
+        runs: &[Run],
+    ) -> Result<Again, String> {
+        let failed: Vec<&Run> = runs
+            .iter()
+            .filter(|r| FAILED.contains(&r.3.as_str()))
+            .collect();
+        if let Some(other) = failed.iter().find(|r| workflow_run(r).is_none()) {
+            return Err(format!(
+                "Not run once more: {} is not a job of GitHub Actions, and only those can Workroom have run again.\n",
+                other.1
+            ));
+        }
+        let ids = workflow_runs(failed.iter().copied());
+        for id in &ids {
+            let path = format!("repos/{owner}/{repo}/actions/runs/{id}/rerun-failed-jobs");
+            self.ci_run(
+                dir,
+                "gh",
+                &["api", "-X", "POST", &path],
+                crate::ask::MAX_ANSWER,
+            )
+            .map_err(|e| format!("Not run once more: GitHub did not take the ask. {e}\n"))?;
+        }
+        Ok(Again {
+            runs: ids,
+            old: failed.iter().map(|r| r.0).collect(),
+            failed: failed.iter().map(|r| r.1.clone()).collect(),
+        })
+    }
+
+    /// A failed check's line for the check's output, and what its log says failed (None: the log could not be read).
+    fn ci_failed_words(
+        &self,
+        dir: &Path,
+        (owner, repo): (&str, &str),
+        (id, name, _, conclusion, page, _): &Run,
+    ) -> (String, Option<String>) {
+        let path = format!("repos/{owner}/{repo}/actions/jobs/{id}/logs");
+        let log = self.ci_run(dir, "gh", &["api", &path], MAX_LOG);
+        (
+            format!("\n== {name}: {conclusion} {page}\n"),
+            log.ok().map(|log| log_words(&log)),
+        )
     }
 
     /// The check was stopped: cancel every workflow run of its commit that has not ended, those whose jobs have not all
@@ -562,11 +680,18 @@ impl Engine {
                 why: push_refused_words(&said, &remote),
             };
         }
+        // What the commit changes, for a project that has its CI run a failure once more ([`again_once`]). Not
+        // known: nothing is run once more.
+        let changed: Option<Vec<String>> = again_once(project)
+            .then(|| git(&["diff", "--name-only", &format!("{commit}^"), &commit]).ok())
+            .flatten()
+            .map(|names| names.lines().map(str::to_string).collect());
         let mut end = self.ci_read(
             &dir,
             (&owner, &repo),
             &commit,
             &format!("to {branch} on {remote} ({url})"),
+            changed.as_deref(),
             stop,
         );
         // GitHub runs the workflows of the pushed commit itself: a task branched before its base's CI ran on these
@@ -617,12 +742,16 @@ impl Engine {
     }
 
     /// How the CI's checks of the pushed `commit` ended, read from `owner/repo` with gh; `pushed` says where it went.
+    /// With `again`, the files the commit changed, a failure that names none of them does not end the check: once
+    /// every check has ended, GitHub is asked to run what failed once more, and the second time decides. What failed
+    /// the first time stays in the check's reason, and its lines in the output of a check that passed then.
     fn ci_read(
         &self,
         dir: &Path,
         (owner, repo): (&str, &str),
         commit: &str,
         pushed: &str,
+        again: Option<&[String]>,
         stop: &AtomicBool,
     ) -> CheckEnd {
         let mut said = format!(
@@ -647,8 +776,19 @@ impl Engine {
         let started = std::time::Instant::now();
         let mut wait = Duration::from_secs(3);
         let mut refused = 0;
+        // With `again`: the failed checks whose logs are in `said` already and where those begin and end, the
+        // changed file one of them names, what was asked to run once more, and whether GitHub says that an earlier
+        // reading asked (Workroom restarted meanwhile).
+        let mut read: Vec<i64> = Vec::new();
+        let mut logs = (0, 0);
+        let mut named: Option<String> = None;
+        let mut once: Option<Again> = None;
+        let mut earlier = false;
+        // A test looks more often than every 3 to 20 seconds.
+        let most = crate::test_hooks::number(test_hook!("WORKROOM_TEST_CI_LOOK_MS"))
+            .map(Duration::from_millis);
         let runs = loop {
-            if stopped_within(stop, wait) {
+            if stopped_within(stop, most.map_or(wait, |m: Duration| wait.min(m))) {
                 said.push_str(&self.ci_stop_all(dir, (owner, repo), commit));
                 // Whoever stopped it says why (`check::Stop`).
                 return ended("error", "it was stopped".into(), &said);
@@ -677,7 +817,12 @@ impl Engine {
                     continue;
                 }
             };
-            if runs.is_empty() && started.elapsed() > CI_START {
+            let mut runs = runs;
+            if let Some(a) = &once {
+                // What failed the first time is read no more, should GitHub's list still hold it.
+                runs.retain(|r| !a.old.contains(&r.0));
+            }
+            if runs.is_empty() && once.is_none() && started.elapsed() > CI_START {
                 return ended(
                     "error",
                     format!(
@@ -690,7 +835,58 @@ impl Engine {
             // One run that failed decides the check: the agent hears now, not once the slowest job has ended too,
             // and what still runs of that commit is stopped.
             // A failure that only echoes a cancelled job decides nothing: the rest is waited for.
-            if failed_apart(&runs).0.iter().any(|r| r.2) {
+            let failed: Vec<Run> = failed_apart(&runs)
+                .0
+                .into_iter()
+                .filter(|r| r.2)
+                .cloned()
+                .collect();
+            // The first time, with `again`: a failure decides now when its lines name a file the commit changed, and
+            // when they could not be read (a check of another CI has no log here) or were not all read: then nothing
+            // says it is not the change's.
+            let mut decides = !failed.is_empty();
+            let mut unread = false;
+            if let (Some(files), None, true) = (again, &once, decides) {
+                let new: Vec<&Run> = failed
+                    .iter()
+                    .filter(|r| !read.contains(&r.0))
+                    .take(6)
+                    .collect();
+                for run in new {
+                    let (line, words) = self.ci_failed_words(dir, (owner, repo), run);
+                    if read.is_empty() {
+                        logs.0 = said.len();
+                    }
+                    said.push_str(&line);
+                    said.push_str(
+                        words
+                            .as_deref()
+                            .unwrap_or("(its log could not be read here; open its page)"),
+                    );
+                    said.push('\n');
+                    read.push(run.0);
+                    if words.is_none() && !unread {
+                        unread = true;
+                        said.push_str(&format!(
+                            "Not run once more: Workroom could not read what failed in {}.\n",
+                            run.1
+                        ));
+                    }
+                    if named.is_none() {
+                        named = words
+                            .and_then(|w| names_changed(&w, files).map(str::to_string))
+                            .map(|file| {
+                                said.push_str(&format!(
+                                    "Not run once more: the lines of {} name {file}, which this commit changes.\n",
+                                    run.1
+                                ));
+                                file
+                            });
+                    }
+                }
+                decides = named.is_some() || unread || failed.iter().any(|r| !read.contains(&r.0));
+            }
+            if decides {
                 let stopped = self.ci_stop_rest(dir, (owner, repo), &runs);
                 if !stopped.is_empty() {
                     said.push_str(&format!(
@@ -705,7 +901,59 @@ impl Engine {
                 && runs.iter().all(|r| r.2)
                 && suites.lines().all(|s| s.trim() == "completed")
             {
-                break runs;
+                // With `again` the list is not enough. GitHub takes the ask at once and begins a moment later, what
+                // passed the first time is in the list as ended from the start, and what waits on a job that runs
+                // once more has no run until that one ends. So each workflow run is asked which time it runs and
+                // whether it has ended.
+                let ids = match (&once, again) {
+                    (Some(a), _) => a.runs.clone(),
+                    (None, Some(_)) => workflow_runs(runs.iter()),
+                    (None, None) => Vec::new(),
+                };
+                let times: Vec<Option<(u32, bool)>> = ids
+                    .iter()
+                    .map(|id| self.ci_attempt(dir, (owner, repo), id))
+                    .collect();
+                let all = |want: fn((u32, bool)) -> bool| times.iter().all(|t| t.is_some_and(want));
+                if once.is_some() {
+                    // Asked in this reading: over when every run asked has ended at a later time than its first, and
+                    // what had failed is in the list again.
+                    let back = |a: &Again| a.failed.iter().all(|n| runs.iter().any(|r| &r.1 == n));
+                    if all(|(n, over)| n > 1 && over) && once.as_ref().is_some_and(back) {
+                        break runs;
+                    }
+                } else if times.iter().any(|t| t.is_some_and(|(_, over)| !over)) {
+                    // Asked by an earlier reading, and not begun or not over: the list is not the last word yet.
+                } else if failed.is_empty() {
+                    earlier = times.iter().any(|t| t.is_some_and(|(n, _)| n > 1));
+                    break runs;
+                } else if !all(|(n, _)| n == 1) {
+                    // No third time, and none where GitHub cannot say which time this was.
+                    said.push_str(
+                        "Not run once more: it had been run once more already, or GitHub did not say whether it had.\n",
+                    );
+                    break runs;
+                } else {
+                    // Failed the first time, and no line of it names a changed file: once more, when GitHub takes
+                    // the ask.
+                    match self.ci_ask_again(dir, (owner, repo), &runs) {
+                        Ok(a) => {
+                            logs.1 = said.len();
+                            let it = if a.failed.len() == 1 { "it" } else { "them" };
+                            said.push_str(&format!(
+                                "{}. No line of {it} names a file this commit changes, so the project's CI was asked to run {it} once more, as the project's settings say.\n",
+                                a.first_time(),
+                            ));
+                            once = Some(a);
+                            wait = Duration::from_secs(3);
+                            continue;
+                        }
+                        Err(why_not) => {
+                            said.push_str(&why_not);
+                            break runs;
+                        }
+                    }
+                }
             }
             if started.elapsed() > CI_WAIT {
                 let left: Vec<&str> = runs.iter().filter(|r| !r.2).map(|r| r.1.as_str()).collect();
@@ -744,6 +992,25 @@ impl Engine {
         ));
         let (state, why) = verdict(&runs);
         let (own, echoes) = failed_apart(&runs);
+        // Said in the check's reason, so a test that fails now and then stays in sight. A reading that began after
+        // the ask (Workroom restarted meanwhile) knows from GitHub that a passed check was run once more, not which
+        // of its checks they were.
+        let before = match &once {
+            Some(a) => Some(format!(
+                "{}, and the project's CI ran {} once more",
+                a.first_time(),
+                if a.failed.len() == 1 { "it" } else { "them" }
+            )),
+            None => earlier.then(|| {
+                "some checks did not pass and were run once more (which they were is on the run's page)"
+                    .to_string()
+            }),
+        };
+        let second_time = |why: String| match (&before, state) {
+            (Some(b), "passed") => format!("only the second time. The first time, {b}"),
+            (Some(b), _) => format!("{why}. That was the second time: the first time, {b}"),
+            (None, _) => why,
+        };
         if state != "failed" {
             // What was taken for a report of a cancelled check is shown, in case it failed for a reason of its own.
             said.push_str(&echoes_words(&echoes));
@@ -751,35 +1018,34 @@ impl Engine {
                 state,
                 exit_code: (state == "passed").then_some(0),
                 output: said,
-                why,
+                why: second_time(why),
             };
         }
         // Only the logs of what failed by itself: a report of a cancelled check has nothing for the agent.
-        for (id, name, _, conclusion, page, _) in own.iter().take(6) {
-            said.push_str(&format!("\n== {name}: {conclusion} {page}\n"));
-            let log = self.ci_run(
-                dir,
-                "gh",
-                &[
-                    "api",
-                    &format!("repos/{owner}/{repo}/actions/jobs/{id}/logs"),
-                ],
-                MAX_LOG,
+        // Failed the second time too: the first time's lines go, so that what failed is read from the second time's
+        // alone, in the reason and wherever the output is read for it.
+        if once.is_some() {
+            said.replace_range(logs.0..logs.1, "");
+        }
+        // Those read while the others still ran are in `said` already.
+        for run in own.iter().filter(|r| !read.contains(&r.0)).take(6) {
+            let (line, words) = self.ci_failed_words(dir, (owner, repo), run);
+            said.push_str(&line);
+            said.push_str(
+                words
+                    .as_deref()
+                    .unwrap_or("(its log could not be read here; open its page)"),
             );
-            match log {
-                Ok(log) => said.push_str(&log_words(&log)),
-                Err(_) => said.push_str("(its log could not be read here; open its page)"),
-            }
             said.push('\n');
         }
         said.push_str(&echoes_words(&echoes));
-        let why = format!(
+        let why = second_time(format!(
             "{why}{}",
             check_fix::failures_words(
                 &check_fix::failures(&said),
                 super::verdict::TestWords::read(&said, true).spoken
             )
-        );
+        ));
         ended("failed", why, &tail(&said, 30 * 1024))
     }
 }
@@ -1045,6 +1311,102 @@ mod tests {
             state == "failed" && why.contains("2 of 3 checks did not pass (lint, checks)"),
             "{why}"
         );
+    }
+
+    #[test]
+    fn a_failure_is_the_changes_when_its_lines_name_a_changed_file() {
+        let files: Vec<String> = [
+            "crates/workroom/src/engine/check_ci.rs",
+            "tests/flow_net.py",
+            "web/page.mjs",
+            "docs/a.md",
+        ]
+        .map(String::from)
+        .to_vec();
+        let named = |words: &str| names_changed(words, &files);
+        // By its whole name, with or without the folders before it.
+        assert_eq!(
+            named("  File \"/work/tests/flow_net.py\", line 12, in fetch"),
+            Some("tests/flow_net.py")
+        );
+        assert_eq!(named("at page.mjs:83:5"), Some("web/page.mjs"));
+        // By its name without the ending, when that is long enough to say something.
+        assert_eq!(
+            named("test engine::check_ci::tests::a_log ... FAILED"),
+            Some("crates/workroom/src/engine/check_ci.rs")
+        );
+        assert_eq!(named("the page did not open, see a and b"), None);
+        // Never as a part of a longer name.
+        assert_eq!(
+            named("FAILED tests/flow_net2.py and quick_check_ci.rs"),
+            None
+        );
+        assert_eq!(
+            named("engine::check_ci_again::tests and my-flow_net-x"),
+            None
+        );
+        assert_eq!(
+            named("FAILED tests/test_other.py::test_fetch - timed out"),
+            None
+        );
+        assert_eq!(names_changed("anything", &[]), None);
+    }
+
+    #[test]
+    fn only_a_job_of_github_actions_has_a_workflow_run() {
+        let run = |id: i64, ended: bool, page: &str| -> Run {
+            (
+                id,
+                "job".into(),
+                ended,
+                String::new(),
+                page.into(),
+                (0, 0, 0),
+            )
+        };
+        let runs = [
+            run(
+                1,
+                true,
+                "https://github.com/acme/widget/actions/runs/77/job/1",
+            ),
+            run(
+                2,
+                false,
+                "https://github.com/acme/widget/actions/runs/77/job/2",
+            ),
+            run(
+                3,
+                false,
+                "https://github.com/acme/widget/actions/runs/78/job/3",
+            ),
+            run(4, false, "https://ci.example/4"),
+            run(
+                5,
+                false,
+                "https://github.com/acme/widget/actions/runs/x/job/5",
+            ),
+        ];
+        assert_eq!(workflow_run(&runs[0]), Some("77"));
+        assert_eq!(workflow_run(&runs[3]), None);
+        assert_eq!(workflow_run(&runs[4]), None);
+        assert_eq!(workflow_runs(runs.iter()), ["77", "78"]);
+        assert_eq!(unfinished_runs(&runs), ["77", "78"]);
+        assert_eq!(unfinished_runs(&runs[..1]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn running_once_more_is_off_unless_the_project_says_so_and_checks_in_ci() {
+        assert!(!again_once(&json!({"check_ci": "github"})));
+        assert!(!again_once(
+            &json!({"check_ci": "github", "check_ci_again": ""})
+        ));
+        assert!(!again_once(
+            &json!({"check_ci": "", "check_ci_again": "once"})
+        ));
+        assert!(again_once(
+            &json!({"check_ci": "github", "check_ci_again": "once"})
+        ));
     }
 
     #[test]

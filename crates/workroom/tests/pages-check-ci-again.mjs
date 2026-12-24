@@ -1,0 +1,78 @@
+// seconds: 15
+// fits: crates/workroom/web-app/src/views/settings/ProjectCheck.tsx crates/workroom/src/engine/check_ci.rs
+// A project that checks in its CI on GitHub can have the CI run what failed once more, as a person sets and sees it:
+// the switch is in the project's check settings once the check runs in CI, off until they turn it on; and a check
+// that passed only the second time says so in the conversation, with what failed the first time.
+//   node pages-check-ci-again.mjs WORKROOM [PICTURE-FOLDER]
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { startWorkroom, waitFor } from "./kitpage.mjs";
+
+// gh is a stand-in on the PATH (fake_gh_again.py says what it does), and the project's remote on GitHub a
+// repository beside it.
+const side = fs.mkdtempSync(path.join(os.tmpdir(), "pages-check-ci-again-"));
+const remote = path.join(side, "remote.git"), bin = path.join(side, "bin"), state = path.join(side, "state");
+fs.mkdirSync(bin); fs.mkdirSync(state);
+fs.copyFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fake_gh_again.py"), path.join(bin, "gh"));
+fs.chmodSync(path.join(bin, "gh"), 0o755);
+const w = await startWorkroom("pages-check-ci-again", { env: { PATH: `${bin}:${process.env.PATH}`, FAKE_GH_REMOTE: remote,
+  FAKE_GH_LOG: path.join(side, "calls"), FAKE_GH_STATE: state, WORKROOM_MACHINE_COMMANDS: "1", WORKROOM_TEST_CI_LOOK_MS: "200" } });
+const { b, ok, get, post } = w;
+const pid = w.project.id, repo = w.project.path;
+const git = (...args) => execFileSync("git", ["-C", repo, ...args]);
+const url = "https://github.com/acme/widget.git";
+execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+git("config", "user.name", "The Person"); git("config", "user.email", "person@example.invalid");
+git("remote", "add", "origin", url); git("config", `url.${remote}.insteadOf`, url);
+git("push", "-q", "origin", "main"); git("branch", "--set-upstream-to=origin/main", "main");
+const project = async () => (await get("/api/state")).projects.find((x) => x.id === pid);
+const there = (css) => b.evaluate(`!!document.querySelector('${css}')`);
+const on = (css) => b.evaluate(`document.querySelector('${css}').checked`);
+
+try {
+  await w.open("tasks");
+  await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-check-command", 10000);
+  ok(!(await there("#ps-check-ci-again")), "a check that runs on this machine has no switch for running in CI once more");
+  await b.type("#ps-check-command", "sh check.sh");
+  await b.click("#ps-check-ci");
+  await b.wait("#ps-check-ci-again", 5000);
+  const row = await b.evaluate("document.querySelector('#ps-check-ci-again').closest('.setting').innerText");
+  ok(await on("#ps-check-ci-again") === false && /Run what failed in CI once more/.test(row) && /names a file the task changed/.test(row)
+    && /still says what failed the first time/.test(row) && /What it costs/.test(row) && /Both runs together have 45 minutes/.test(row),
+    "with the check in the project's CI, the settings offer to have what failed run once more: off, and they say what it does and what it costs", row);
+  await b.click("#ps-check-save");
+  await waitFor(async () => (await project())?.check_ci === "github", "the check in CI to be saved", 10000);
+  ok((await project()).check_ci_again === "", "saving the check in CI turns nothing more on");
+  // The saved settings are shown before the next click: one made before that would be lost.
+  await b.until("document.querySelector('#ps-check-save')?.disabled === true && document.querySelector('#ps-check-ci')?.checked === true", "the saved check to be shown", 10000);
+  await b.click("#ps-check-ci-again");
+  await b.click("#ps-check-save");
+  await waitFor(async () => (await project())?.check_ci_again === "once", "once more to be saved", 10000);
+  ok(await on("#ps-check-ci-again") === true, "the person turns it on, and it stays on in the settings");
+  for (const width of [1280, 390]) {
+    await b.viewport(width, 844, width < 641); await b.settle();
+    ok(await w.fits(), `the check's settings fit at ${width} px`);
+  }
+  await w.shot("check-ci-again-settings.png");
+  await b.viewport(1280, 844, false);
+
+  // A task whose check fails in CI with a line that names no file the task changed: it is run once more and passes.
+  const id = (await post("/api/tasks", { project_id: pid, title: "Calc", prompt: "writenow calc.txt flaky", mode: "accept-edits" })).id;
+  await post(`/api/tasks/${id}/start`);
+  await b.goto(`${w.url}#task-${id}`); await b.wait("#stream", 20000);
+  await b.until(`/The check passed/.test(document.querySelector('#stream')?.innerText ?? "")`, "the check's line in the conversation", 60000);
+  const line = await b.evaluate(`[...document.querySelectorAll('#stream *')].map((e) => e.innerText ?? "").filter((t) => /^✓ The check passed/.test(t)).sort((x, y) => x.length - y.length)[0] ?? ""`);
+  ok(/^✓ The check passed: only the second time\. The first time, 1 check did not pass \(page\), and the project's CI ran it once more/.test(line),
+    "a check that passed only when run once more says so in the conversation, and what failed the first time", line);
+  for (const width of [1280, 390]) {
+    await b.viewport(width, 844, width < 641); await b.settle();
+    ok(await w.fits(), `the task with that check fits at ${width} px`);
+  }
+  await w.shot("check-ci-again-task.png");
+} catch (e) { fs.rmSync(side, { recursive: true, force: true }); await w.done(e); }
+fs.rmSync(side, { recursive: true, force: true });
+await w.done();
