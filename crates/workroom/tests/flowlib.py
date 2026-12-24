@@ -482,6 +482,7 @@ class ModelServer:
         served = self.served = []
         self.loading, self.falls, self.hangs = False, 0, threading.Event()
         self.goes_on, self.met = threading.Event(), 0
+        self.template, self.levels, self.chats = None, None, []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -514,6 +515,13 @@ class ModelServer:
                     self.end_headers(); self.wfile.write(data)
                     return
                 served.append(f"{self.command} {self.path}")
+                thought = me.of_thinking(self.command, self.path.split("?")[0], sent)
+                if thought:
+                    data = json.dumps(thought[1]).encode()
+                    self.send_response(thought[0])
+                    self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data)))
+                    self.end_headers(); self.wfile.write(data)
+                    return
                 if self.command == "GET" and self.path.split("?")[0] == "/props":
                     props.append(self.path)
                     out = None
@@ -547,6 +555,34 @@ class ModelServer:
         self.at = lambda port: http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.httpd, self.port = None, 0
         self.up()
+
+    def of_thinking(self, method, path, sent):
+        """The status and the answer of a server whose model has a chat template that knows of thinking, or None. Once
+        `template` is set, a function of `enable_thinking` and `reasoning_effort` that gives the prompt, or raises
+        ValueError for a level it does not know, it puts prompts together and answers chats with the prompt, which it
+        keeps in `chats` with the request: as vLLM does, or as llama.cpp's once `levels` is a list, the one in its props."""
+        if not self.template:
+            return None
+        if method == "GET":
+            if path == "/v1/models" and self.levels is None:
+                return 200, {"data": [{"id": "stand-in-qwen", "max_model_len": 65536}]}
+            if path == "/props" and self.levels is not None:
+                return 200, {"total_slots": 1, "is_sleeping": False, "chat_template": "{{ enable_thinking }}",
+                             "chat_template_caps": {"reasoning_effort_levels": self.levels}}
+            return None
+        if path not in ("/tokenize" if self.levels is None else "/apply-template", "/v1/chat/completions"):
+            return None
+        kwargs = sent.get("chat_template_kwargs") or {}
+        try:
+            prompt = self.template(kwargs.get("enable_thinking"), kwargs.get("reasoning_effort"))
+        except ValueError as e:
+            return 400, {"error": {"message": str(e)}}
+        if path == "/tokenize":
+            return 200, {"count": len(prompt), "tokens": list(prompt.encode())}
+        if path == "/apply-template":
+            return 200, {"prompt": prompt}
+        self.chats.append({"prompt": prompt, "sent": sent})
+        return 200, {"choices": [{"message": {"role": "assistant", "content": prompt}, "finish_reason": "stop"}]}
 
     def up(self):
         self.httpd = self.at(self.port)

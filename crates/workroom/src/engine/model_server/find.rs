@@ -319,7 +319,7 @@ fn ask_llama(
                 .and_then(|p| size(&p["default_generation_settings"]["n_ctx"]));
         }
         if let Some(said) = said {
-            keep_newer(&one, asked, Some(Arc::new(said)));
+            keep_newer(&one, asked, Ok(said));
         }
     }
 }

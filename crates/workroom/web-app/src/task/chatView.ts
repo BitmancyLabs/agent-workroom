@@ -151,13 +151,15 @@ function modelButton(report: any, task: any, levels: Levels): View["model"] {
     title: levels.length ? "The model, from the next turn" : "The model and how hard it thinks, from the next turn",
   };
 }
-function effortButton(task: any, levels: Levels): View["effort"] {
-  if (!levels.length) return null;
+// With no level to choose and a reason known (`effort_why`), the button stays and its menu says why.
+function effortButton(report: any, task: any, levels: Levels): View["effort"] {
+  if (!levels.length) return report?.effort_why ? { main: "Thinking", title: report.effort_why, why: report.effort_why } : null;
   const name = levels.find(([value]) => value === task.effort)?.[1] ?? capital(task.effort);
   return { main: task.effort ? `Thinking: ${name}` : "Thinking", title: "How hard the model thinks, from the next turn" };
 }
-function effortChoices(task: any, levels: Levels): Choice[] {
-  if (!levels.length) return [];
+function effortChoices(report: any, task: any, levels: Levels): Choice[] {
+  // A level chosen while there were some can still be let go, in the menu that says why there are none now.
+  if (!levels.length && !(report?.effort_why && task.effort)) return [];
   return [{ value: "", name: "Default", sub: "What the agent uses when no level is named", on: !task.effort },
     ...levels.map(([value, name]) => ({ value, name, on: task.effort === value }))];
 }
@@ -168,7 +170,7 @@ function modelMenu(report: any, task: any, agent: string, levels: Levels): View[
     items: [{ value: "", name: dflt?.name ?? "Agent's default", sub: dflt?.description || "Whatever the agent program is set to use", on: !task.model },
       ...modelsOf(report).map((m: any) => ({ value: m.value, name: m.name ?? m.value, sub: m.description ?? "", on: task.model === m.value, inUse: report.model_now === m.value }))],
     note: report ? "" : "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn.",
-    efforts: effortChoices(task, levels),
+    efforts: effortChoices(report, task, levels),
     foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."],
   };
 }
@@ -274,7 +276,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"], agentPick:
     modeMenu: modeMenu(rules, task.mode),
     agent: agentPick,
     model: modelButton(report, task, levels),
-    effort: effortButton(task, levels),
+    effort: effortButton(report, task, levels),
     modelMenu: modelMenu(report, task, agent ?? "the agent", levels),
     ctx: contextRing(report, now.closed),
     plus: { attachSub: attachWords(readsPictures) },

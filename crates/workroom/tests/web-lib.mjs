@@ -1087,6 +1087,7 @@ try {
     assert.equal(thinks({ efforts: [{ value: "low" }] }), "|Thinking: High|2", "a level the agent no longer lists keeps its name");
     assert.equal(thinks({ efforts: [] }), "· high||0");
     assert.equal(thinks(undefined), "· high||0");
+    assert.equal(thinks({ efforts: [], effort_why: "None." }), "· high|Thinking|1", "with a reason, the menu says it and lets the level go");
   });
   const { ownWordsWaits } = await load("ownWords", { "./words": "export const lineOf = (t) => t.line ?? null, commandWaits = (t) => t.command_waits ?? null, isResting = (t) => !!t.waits, restWhy = (t) => t.waits.why;" });
   check("a quick check in own words: that it is tried is said only while it is, and else what is waited for", () => {

@@ -21,8 +21,13 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod thinking;
+
 /// The adapter's program, looked for on PATH.
 pub const ADAPTER: &str = "pi-acp";
+
+/// Pi's own package, as npm names it.
+const PI: &str = "@earendil-works/pi-coding-agent";
 
 /// The name of the provider in the model list Workroom writes for Pi.
 pub const PROVIDER: &str = "workroom";
@@ -110,25 +115,59 @@ impl Install {
     /// Whether the adapter marks what an extension says, by its version. One that does not say its version is taken
     /// for an older one.
     fn marks_notices(&self) -> bool {
+        self.adapter_version().is_some_and(|v| v >= MARKS_SINCE)
+    }
+
+    fn adapter_version(&self) -> Option<[u32; 3]> {
         let package = self
             .adapter
             .ancestors()
             .skip(1)
             .map(|dir| dir.join("package.json"))
             .find(|file| file.is_file());
-        let version = package
-            .and_then(|file| std::fs::read(file).ok())
-            .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
-            .filter(|json| json["name"] == ADAPTER)
-            .and_then(|json| json["version"].as_str().map(str::to_string));
-        version.is_some_and(|v| {
-            let numbers: Vec<u32> = v
-                .split(['.', '-', '+'])
-                .take(3)
-                .map_while(|n| n.parse().ok())
-                .collect();
-            numbers.len() == 3 && numbers[..] >= MARKS_SINCE[..]
-        })
+        version_in(&package?, ADAPTER)
+    }
+
+    /// The `package.json` of Pi itself, when the launcher is Pi's own program and not one of the person's.
+    fn pis_package(&self) -> Option<PathBuf> {
+        let named = self.launcher.ancestors().skip(1).find_map(|dir| {
+            let file = dir.join("package.json");
+            let json = json_in(&file)?;
+            json["name"].is_string().then(|| (json["name"] == PI, file))
+        });
+        named.and_then(|(is_pi, file)| is_pi.then_some(file))
+    }
+
+    /// Is the launcher Pi's own `pi`? One of the person's may bring a provider of its own, which reads neither the
+    /// model list nor what the settings say of it.
+    pub fn is_pi(&self) -> bool {
+        self.pis_package().is_some()
+    }
+
+    /// The version of the Pi that is started: the launcher's own package, or the one installed in the folder shown for
+    /// a launcher of the person's.
+    fn pi_version(&self) -> Option<[u32; 3]> {
+        if let Some(own) = self.pis_package() {
+            return version_in(&own, PI);
+        }
+        self.folders
+            .iter()
+            .filter(|dir| self.launcher.starts_with(dir))
+            .flat_map(|dir| [dir.join("node_modules"), dir.clone()])
+            .find_map(|dir| version_in(&dir.join(PI).join("package.json"), PI))
+    }
+
+    /// How the model's thinking can be told to this Pi in its model list, cut to the levels it knows. None for one that is
+    /// too old, or does not say its version: it would refuse the whole list, or its adapter could not set a level.
+    pub fn takes(&self, thinking: thinking::Thinking) -> Option<thinking::Thinking> {
+        let pi = self.pi_version().filter(|v| *v >= thinking::TOLD_SINCE)?;
+        self.adapter_version()
+            .filter(|v| *v >= thinking::SET_SINCE)?;
+        if pi >= thinking::MAX_SINCE {
+            Some(thinking)
+        } else {
+            thinking.without_max()
+        }
     }
 
     /// The files that give Pi the tools of `servers`, for the folder it finds at `dir` ([`FENCED_TOOLS_DIR`] in a
@@ -228,6 +267,22 @@ impl Install {
         }
         self.file_problem().map(unusable)
     }
+}
+
+fn json_in(file: &Path) -> Option<serde_json::Value> {
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+}
+
+/// The version a `package.json` gives, when it is the package of this name.
+fn version_in(file: &Path, name: &str) -> Option<[u32; 3]> {
+    let json = json_in(file).filter(|json| json["name"] == name)?;
+    let numbers: Vec<u32> = json["version"]
+        .as_str()?
+        .split(['.', '-', '+'])
+        .take(3)
+        .map_while(|n| n.parse().ok())
+        .collect();
+    numbers.try_into().ok()
 }
 
 /// The runtime a script's first line names (`#!/usr/bin/env node`, `#!/usr/bin/env bun`, or a path to either), or
@@ -405,12 +460,19 @@ pub fn find(
 /// (`base_url`, with `/v1`): the address, the model, a placeholder for a key, and, when the account says the model's
 /// size, that size and the longest reply to ask for ([`longest_reply`]). Pi itself reads the model list Workroom
 /// writes ([`models_json`]); these are for a launcher that brings a provider extension of its own in place of that
-/// list.
+/// list. `PI_LOCAL_MODEL_JSON` is the model's entry of that list, and beside what Pi reads there the level Pi starts with
+/// (`defaultThinkingLevel`), which the list itself has no place for. It holds no address and no password.
 pub fn server_env(
     server: &crate::server::ModelServer,
     base_url: &str,
+    told: Option<&thinking::Told>,
 ) -> Vec<(&'static str, String)> {
+    let mut entry = model_entry(server, told);
+    if let Some(told) = told {
+        entry["defaultThinkingLevel"] = serde_json::json!(told.level());
+    }
     let mut out = vec![
+        ("PI_LOCAL_MODEL_JSON", entry.to_string()),
         ("PI_LOCAL_BASE_URL", format!("{base_url}/v1")),
         ("PI_LOCAL_MODEL", server.model.clone()),
         ("PI_LOCAL_API_KEY", server.placeholder().to_string()),
@@ -438,12 +500,14 @@ fn longest_reply(context_tokens: u32) -> u32 {
 /// Pi's model list for the session (`~/.pi/agent/models.json`): one provider, [`PROVIDER`], at the account's server
 /// as the sandbox reaches it, with the account's model and its size when the account says it, over the OpenAI chat
 /// API that llama.cpp, vLLM, Ollama and LM Studio serve. The key is a placeholder, which makes the model one Pi can
-/// use; the server ignores it, or is sent the account's password in its place by the proxy.
-pub fn models_json(server: &crate::server::ModelServer, base_url: &str) -> String {
-    let mut model = serde_json::json!({"id": server.model});
-    if let Some(tokens) = server.context_tokens {
-        model["contextWindow"] = serde_json::json!(tokens.get());
-    }
+/// use; the server ignores it, or is sent the account's password in its place by the proxy. `told` is what Pi is told of
+/// the model's thinking ([`thinking`]), if anything.
+pub fn models_json(
+    server: &crate::server::ModelServer,
+    base_url: &str,
+    told: Option<&thinking::Told>,
+) -> String {
+    let model = model_entry(server, told);
     let list = serde_json::json!({"providers": {PROVIDER: {
         "baseUrl": format!("{base_url}/v1"),
         "api": "openai-completions",
@@ -453,14 +517,33 @@ pub fn models_json(server: &crate::server::ModelServer, base_url: &str) -> Strin
     serde_json::to_string_pretty(&list).unwrap_or_default() + "\n"
 }
 
+/// The account's model as Pi's model list has it.
+fn model_entry(
+    server: &crate::server::ModelServer,
+    told: Option<&thinking::Told>,
+) -> serde_json::Value {
+    let mut model = serde_json::json!({"id": server.model});
+    if let Some(tokens) = server.context_tokens {
+        model["contextWindow"] = serde_json::json!(tokens.get());
+    }
+    if let Some(told) = told {
+        told.put_in(&mut model);
+    }
+    model
+}
+
 /// Pi's settings for the session (`~/.pi/agent/settings.json`): the account's model as the default, and no start-up
-/// summary, which the adapter would otherwise send as the first words of the agent's reply.
-pub fn settings_json(server: &crate::server::ModelServer) -> String {
-    let settings = serde_json::json!({
+/// summary, which the adapter would otherwise send as the first words of the agent's reply. `level` is the thinking level
+/// Pi starts with, where the model list gives it some: left out, Pi takes "medium".
+pub fn settings_json(server: &crate::server::ModelServer, level: Option<&str>) -> String {
+    let mut settings = serde_json::json!({
         "defaultProvider": PROVIDER,
         "defaultModel": server.model,
         "quietStartup": true,
     });
+    if let Some(level) = level {
+        settings["defaultThinkingLevel"] = serde_json::json!(level);
+    }
     serde_json::to_string_pretty(&settings).unwrap_or_default() + "\n"
 }
 
@@ -929,32 +1012,127 @@ mod tests {
     fn pi_is_told_the_accounts_server_and_model_as_the_sandbox_reaches_it() {
         let s = server(Some(65536));
         let list: serde_json::Value =
-            serde_json::from_str(&models_json(&s, "http://127.0.0.1:8080")).unwrap();
+            serde_json::from_str(&models_json(&s, "http://127.0.0.1:8080", None)).unwrap();
         let p = &list["providers"][PROVIDER];
         assert_eq!(p["baseUrl"], "http://127.0.0.1:8080/v1");
         assert_eq!(p["api"], "openai-completions");
         assert_eq!(p["apiKey"], crate::server::PLACEHOLDER_TOKEN);
         assert_eq!(p["models"][0]["id"], "qwen-4");
         assert_eq!(p["models"][0]["contextWindow"], 65536);
-        let settings: serde_json::Value = serde_json::from_str(&settings_json(&s)).unwrap();
+        // Of a server that says nothing of its model's thinking, the list says nothing either.
+        assert_eq!(
+            p["models"],
+            serde_json::json!([{"id": "qwen-4", "contextWindow": 65536}])
+        );
+        let settings: serde_json::Value = serde_json::from_str(&settings_json(&s, None)).unwrap();
+        assert!(settings.get("defaultThinkingLevel").is_none());
         assert_eq!(settings["defaultProvider"], PROVIDER);
         assert_eq!(settings["defaultModel"], "qwen-4");
         assert_eq!(settings["quietStartup"], true);
-        let env = server_env(&s, "http://127.0.0.1:8080");
+        let env = server_env(&s, "http://127.0.0.1:8080", None);
+        assert!(env.contains(&(
+            "PI_LOCAL_MODEL_JSON",
+            r#"{"contextWindow":65536,"id":"qwen-4"}"#.into()
+        )));
         assert!(env.contains(&("PI_LOCAL_BASE_URL", "http://127.0.0.1:8080/v1".into())));
         assert!(env.contains(&("PI_LOCAL_MODEL", "qwen-4".into())));
         assert!(env.contains(&("PI_LOCAL_CTX", "65536".into())));
         assert!(env.contains(&("PI_LOCAL_MAX_TOKENS", "16384".into())));
         // A large model's reply is no longer than Pi's own; a small one's leaves room for the conversation.
         for (size, reply) in [(1_000_000, "16384"), (32_768, "8192"), (1024, "256")] {
-            let env = server_env(&server(Some(size)), "http://127.0.0.1:8080");
+            let env = server_env(&server(Some(size)), "http://127.0.0.1:8080", None);
             assert!(env.contains(&("PI_LOCAL_MAX_TOKENS", reply.into())));
         }
         // Without a size the program finds its own: none is made up.
         let s = server(None);
-        assert!(!models_json(&s, "http://127.0.0.1:8080").contains("contextWindow"));
-        assert!(!server_env(&s, "http://127.0.0.1:8080")
+        assert!(!models_json(&s, "http://127.0.0.1:8080", None).contains("contextWindow"));
+        assert!(!server_env(&s, "http://127.0.0.1:8080", None)
             .iter()
             .any(|(n, _)| ["PI_LOCAL_CTX", "PI_LOCAL_MAX_TOKENS"].contains(n)));
+    }
+
+    /// What a model takes stands in Pi's list and, for a launcher that reads no list, in the variable: the same entry,
+    /// and the level Pi starts with.
+    #[test]
+    fn the_levels_stand_in_the_list_the_settings_and_the_variable() {
+        let s = server(Some(65536));
+        let told = thinking::Told::new(
+            thinking::Thinking {
+                off: true,
+                efforts: vec!["low", "high"],
+                default: Some("low"),
+                ..Default::default()
+            },
+            "",
+        );
+        let at = "http://127.0.0.1:8080";
+        let list: serde_json::Value =
+            serde_json::from_str(&models_json(&s, at, Some(&told))).unwrap();
+        let mut entry = list["providers"][PROVIDER]["models"][0].clone();
+        assert_eq!(entry["reasoning"], true);
+        assert_eq!(entry["contextWindow"], 65536);
+        let settings = settings_json(&s, Some(told.level()));
+        assert!(settings.contains(r#""defaultThinkingLevel": "low""#));
+        let env = server_env(&s, at, Some(&told));
+        let given = env.iter().find(|(n, _)| *n == "PI_LOCAL_MODEL_JSON");
+        let given: serde_json::Value = serde_json::from_str(&given.unwrap().1).unwrap();
+        entry["defaultThinkingLevel"] = serde_json::json!("low");
+        assert_eq!(given, entry);
+    }
+
+    /// A Pi that would refuse the list, one that does not say its version, and an adapter that sets no level.
+    #[test]
+    fn only_a_pi_and_an_adapter_that_know_it_are_told_of_levels() {
+        let dir = testdir::TestDir::new("pi", "takes");
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        let (launcher, adapter, bun) = laid_out(&home);
+        let find_with = |launcher: &Path| {
+            find(launcher, Some(&adapter), &home.join("home"), &[], &|_| {
+                Some(bun.clone())
+            })
+            .unwrap()
+        };
+        let acp = home.join("home/npm/lib/node_modules/pi-acp/package.json");
+        let acp_is = |v: &str| write(&acp, &format!(r#"{{"name": "pi-acp", "version": "{v}"}}"#));
+        let pi_is = |file: &Path, v: &str| {
+            write(
+                file,
+                &format!(
+                    r#"{{"name": "@earendil-works/pi-coding-agent", "version": "{v}", "bin": {{"pi": "dist/cli.js"}}}}"#
+                ),
+            )
+        };
+        let cli = npm_pi(&home.join("home/npm/lib"), "dist/cli.js", true);
+        let own = home.join("home/npm/lib").join(PI).join("package.json");
+        acp_is("0.0.36");
+        let all = || thinking::Thinking {
+            efforts: vec!["low", "high", "max"],
+            ..Default::default()
+        };
+        for (version, levels) in [
+            ("1.11.0", Some(3)),
+            ("0.80.6", Some(3)),
+            ("0.79.9", Some(2)),
+            ("0.79.8", None),
+            ("next", None),
+        ] {
+            pi_is(&own, version);
+            let pi = find_with(&cli);
+            assert!(pi.is_pi());
+            let took = pi.takes(all()).map(|t| t.levels().len());
+            assert_eq!(took, levels, "{version}");
+        }
+        pi_is(&own, "1.11.0");
+        acp_is("0.0.32");
+        assert_eq!(find_with(&cli).takes(all()), None);
+        acp_is("0.0.33");
+        assert_eq!(find_with(&cli).takes(all()), Some(all()));
+        // A launcher of the person's: the Pi installed in its checkout, if there is one.
+        assert!(!find_with(&launcher).is_pi());
+        assert_eq!(find_with(&launcher).takes(all()), None);
+        let inside = home.join("home/src/launcher").join(PI);
+        pi_is(&inside.join("package.json"), "1.11.0");
+        assert!(!find_with(&launcher).is_pi());
+        assert_eq!(find_with(&launcher).takes(all()), Some(all()));
     }
 }

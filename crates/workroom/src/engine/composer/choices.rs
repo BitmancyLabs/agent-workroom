@@ -61,7 +61,7 @@ impl Engine {
                 "model" if value.is_empty() => "the model to the agent's default".to_string(),
                 "model" => format!("the model to {}", named("models", &value)),
                 "effort" if value.is_empty() => "thinking to the agent's default".to_string(),
-                "effort" => format!("thinking to {value}"),
+                "effort" => format!("thinking to {}", named("efforts", &value).to_lowercase()),
                 _ => format!(
                     "the mode to {}",
                     match value.as_str() {
