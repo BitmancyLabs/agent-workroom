@@ -269,13 +269,19 @@ def turn_line(base, others):
 
 
 # fits: crates/workroom/src/engine/turn_line.rs crates/workroom/src/engine/made.rs crates/workroom/src/engine/update_waits.rs
-# seconds: 18
+# seconds: 22
 def turn_line_held(base, others):
     """What Workroom starts itself waits in line as well: the turn that combines clashing files, and the one that sees to
     files a command writes. While Workroom waits to restart, or that command runs, the line starts nothing."""
     try:
         w = Bench(base, others, "th")
         h, pa, a, b, repo, limits, line, ahead, stop, act = w.h, w.pa, w.a, w.b, w.repo, w.limits, w.line, w.ahead, w.stop, w.act
+
+        # A check that runs until it is let go, for the restart below to wait for.
+        pc = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-th-checked"))})["id"]
+        h.ok("POST", f"/api/projects/{pc}/check-command", {"command": f"{GATE}; echo checked"})
+        checked = h.new_task(pc, "writenow c.txt c\nsay wrote", title="Checked", mode="accept-edits", start=True)
+        h.wait(checked, lambda v: idle(v) and v["turns"])
 
         # An update that has to combine clashing files waits like the rest, and its note says that it waits.
         e = h.new_task(pa, "onclash both.txt both-sides\nwritenow both.txt task-side", title="Clashes", start=True)
@@ -289,8 +295,10 @@ def turn_line_held(base, others):
         check(v["task"]["line"] and len(notes(e)) == 1 and "waits in line for room" in notes(e)[0] and "is combining" not in notes(e)[0],
               "the note of an update whose turn waits says that it waits", str(notes(e)))
 
-        # While Workroom waits to restart the line starts nothing, though there is room; called off, it goes on.
+        # While Workroom waits to restart the line starts nothing, though there is room; called off, it goes on. A
+        # restart waits for a check that runs, not for a turn: so another project's check stands at a gate meanwhile.
         restart = lambda what="": h.ok("POST", f"/api/restart{what}")
+        at_gate(h)
         h.prompt(b, "say b-called-off")
         turns = {t: len(h.task(t)["turns"]) for t in (b, e)}
         restart()
@@ -326,6 +334,8 @@ def turn_line_held(base, others):
         h.wait(b, said("b-once")); h.wait(held, said("held-ran"))
         time.sleep(2)
         check(says(h.task(b)).count("b-once") == 1 and len(h.task(held)["turns"]) == 1 and line(b) is None and line(held) is None, "each starts once")
+        open_gate(h)  # the check that the restart cut began again: it ends here
+        h.wait(checked, lambda v: (v["check"] or {}).get("state") == "passed")
 
         # Files a command writes: once the agent has combined the rest, the command fails, and the turn that is to see to
         # it waits in line. The next Update runs the command again: when it works, that turn is not needed and goes.
