@@ -202,7 +202,8 @@ impl Engine {
             Flow::of(&t).0["running"]["since"].as_i64().unwrap_or(0)
         });
         if self.check_followed(task_id) {
-            self.notice_after_check(task_id, format!("ready-check-{task_id}-{since}"));
+            let key = format!("ready-check-{task_id}-{since}");
+            self.notice_after_wait(task_id, key, "Its check has ended.");
         }
     }
 
@@ -224,7 +225,7 @@ impl Engine {
             .flatten()
             .and_then(|r| r["id"].as_i64())
             .unwrap_or(0);
-        self.notice_after_check(task_id, format!("ready-{turn}"));
+        self.notice_after_wait(task_id, format!("ready-{turn}"), "Its check has ended.");
     }
 
     /// Whether the look ended the wait.
@@ -395,10 +396,19 @@ impl Engine {
                 chain.told_check = true;
                 // What could not run is no try of the step the item goes to. The step it waits in counts its own.
                 chain.no_try = word == CHECK_NOT_RUN && to != at.step_id();
-                if let Err(why) = self.flow_enter(&at, &to, word, &mut chain) {
-                    return self.flow_flag(&at, &chain, &why);
+                // What it says is of the commit it looked at, should the item have to wait for room (`room.rs`).
+                chain.about = check["head"]
+                    .as_str()
+                    .filter(|_| word != CHECK_NOT_RUN)
+                    .map(|head| (head.to_string(), BY_CHECK));
+                match self.flow_enter(&at, &to, word, &mut chain) {
+                    Ok(true) => {
+                        chain.about = None;
+                        self.flow_chain(task_id, "enter", chain);
+                    }
+                    Ok(false) => {}
+                    Err(why) => self.flow_flag(&at, &chain, &why),
                 }
-                self.flow_chain(task_id, "enter", chain);
             }
             Err(_) if word == CHECK_NOT_RUN => self.flow_flag(&at, &chain, &whole),
             Err(no_way) => self.flow_flag(&at, &chain, &format!("{whole}, and {no_way}")),

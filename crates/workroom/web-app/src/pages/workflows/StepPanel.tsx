@@ -51,13 +51,24 @@ function Field({ label, htmlFor, children, hint }: { label: string; htmlFor?: st
 }
 
 // A text field that changes the text when the person leaves it or presses Enter, not with each letter.
-function Commit({ id, value, onCommit, label, mono, disabled }: { id: string; value: string; onCommit: (v: string) => void; label: string; mono?: boolean; disabled?: boolean }) {
+function Commit({ id, value, onCommit, label, mono, numeric, placeholder, disabled }: { id: string; value: string; onCommit: (v: string) => void; label: string; mono?: boolean; numeric?: boolean; placeholder?: string; disabled?: boolean }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   const done = () => { if (v.trim() !== value) onCommit(v.trim()); };
   return (
-    <Input id={id} aria-label={label} value={v} disabled={disabled} className={cn("h-9", mono && "font-mono text-xs")}
+    <Input id={id} aria-label={label} value={v} disabled={disabled} placeholder={placeholder} inputMode={numeric ? "numeric" : undefined} className={cn("h-9", mono && "font-mono text-xs")}
       onChange={(e) => setV(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); done(); } }} />
+  );
+}
+
+// A limit: a whole number, or empty for none. What is no such number goes into the text as it is, and the program says
+// what is wrong with it.
+function Limit({ id, label, hint, value, onCommit, disabled }: { id: string; label: string; hint: string; value: number | undefined; onCommit: (v: string | number) => void; disabled?: boolean }) {
+  return (
+    <Field label={label} htmlFor={id} hint={hint}>
+      <Commit id={id} label={label} value={value === undefined ? "" : String(value)} placeholder="No limit" numeric disabled={disabled}
+        onCommit={(v) => onCommit(/^\d{1,9}$/.test(v) ? Number(v) : v)} />
+    </Field>
   );
 }
 
@@ -151,6 +162,11 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
         <Switch id="wf-manual" checked={step.manual !== false} disabled={readOnly}
           onCheckedChange={(c: boolean) => onKey("manual", c ? undefined : false)} />
       </div>
+      {/* What has ended stays in a final step, so it has no limit; one a file gives it can be emptied here. */}
+      {(!final(step) || step.max_items !== undefined) && (
+        <Limit id="wf-max-items" label="Most items here at once" value={step.max_items} disabled={readOnly} onCommit={(v) => onKey("max_items", v)}
+          hint="With so many here, the workflow keeps the next ones where they are until there is room. What you move goes through. Empty: no limit." />
+      )}
       {step.next_move && (
         <p id="wf-next-move" data-next-move={step.next_move} className="text-sm">
           <span className="text-muted-foreground">Next move: </span>{nextMoveWords(step.next_move, agentName)}
@@ -217,9 +233,9 @@ function StepAbout({ value, readOnly, onCommit }: { value: string; readOnly: boo
   );
 }
 
-export function WorkflowPanel({ name, about, start, steps, readOnly, problems, warnings, onTop }: {
-  name: string; about: string; start: string; steps: Step[]; readOnly: boolean; problems: Said[]; warnings: Said[];
-  onTop: (key: string, v: string) => void;
+export function WorkflowPanel({ name, about, start, stopNew, steps, readOnly, problems, warnings, onTop }: {
+  name: string; about: string; start: string; stopNew?: number; steps: Step[]; readOnly: boolean; problems: Said[]; warnings: Said[];
+  onTop: (key: string, v: string | number) => void;
 }) {
   const [a, setA] = useState(about);
   useEffect(() => setA(about), [about]);
@@ -250,6 +266,8 @@ export function WorkflowPanel({ name, about, start, steps, readOnly, problems, w
           options={steps.map((s) => ({ value: s.id, label: s.name || s.id, description: s.id }))}
           onChange={(v) => !readOnly && onTop("start", v)} />
       </Field>
+      <Limit id="wf-stop-new" label="Start nothing new while this many wait for you" value={stopNew} disabled={readOnly} onCommit={(v) => onTop("stop_new_when_waiting", v)}
+        hint="Counted in each project. What has begun goes on, and what you start yourself starts. Empty: no limit." />
     </div>
   );
 }

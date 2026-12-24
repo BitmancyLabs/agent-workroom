@@ -103,6 +103,10 @@ impl Engine {
         if !actions::Flow::of(&task).waiting_for_person().is_empty() {
             return Err(format!("item {task_id} waits for the person"));
         }
+        // Its messages are given once it has gone on.
+        if task_facts::waits_for_room(&task) {
+            return Err(format!("item {task_id} waits for room in its workflow"));
+        }
         if self.not_while_flowing(task_id).is_err() {
             return Err(format!("item {task_id}'s workflow is acting on it"));
         }

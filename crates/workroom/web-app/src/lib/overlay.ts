@@ -4,15 +4,14 @@ import { useSyncExternalStore } from "react";
 // click outside it and the page's checks can close it the same way for every dialog, React's or not. React reads
 // whether it is open from the element itself.
 export function useOpen(el: HTMLElement | null): boolean {
-  return useSyncExternalStore(
-    (fn) => {
-      if (!el) return () => {};
-      const mo = new MutationObserver(fn);
-      mo.observe(el, { attributes: true, attributeFilter: ["hidden"] });
-      return () => mo.disconnect();
-    },
-    () => !!el && !el.hidden,
-  );
+  return useSyncExternalStore((fn) => onShown(el, fn), () => !!el && !el.hidden);
+}
+/** Calls `fn` when it opens and when it closes, until what this gives back is called. */
+export function onShown(el: HTMLElement | null, fn: () => void): () => void {
+  if (!el) return () => {};
+  const mo = new MutationObserver(fn);
+  mo.observe(el, { attributes: true, attributeFilter: ["hidden"] });
+  return () => mo.disconnect();
 }
 export const byId = (id: string) => document.getElementById(id);
 export function show(id: string) { const el = byId(id); if (el) el.hidden = false; }

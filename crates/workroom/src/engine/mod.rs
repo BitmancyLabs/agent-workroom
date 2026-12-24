@@ -62,6 +62,7 @@ mod agents_page;
 mod allowed;
 mod archive;
 mod asking;
+mod attached;
 mod backups;
 mod base_remote;
 mod before_start;
@@ -140,6 +141,7 @@ mod quick_check;
 mod reach;
 mod reading;
 mod ready;
+mod record_look;
 mod recover;
 mod referred;
 mod repeats;
@@ -1013,6 +1015,8 @@ pub struct Engine {
     /// How often a task was put into `flowing` or taken out of it, counted while `flowing` is held: a read that
     /// finds it unchanged afterwards knows that `flowing` stood still meanwhile ([`Engine::with_acted_on`]).
     flow_changes: AtomicUsize,
+    /// Held while it is decided whether a workflow has room for an item, until the item is there (`actions/room.rs`).
+    step_room: Mutex<()>,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// Tasks whose made files are written again now, at an update or a finish (`made.rs`): each is in `flowing` and in

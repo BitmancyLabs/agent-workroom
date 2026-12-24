@@ -80,6 +80,7 @@ impl Engine {
         )?;
         self.not_for_a_chat(task_id, "choose an outcome for")?;
         let claim = self.flow_claim(task_id)?;
+        let waited = self.room_message(&self.row("tasks", task_id)?);
         let moved = (|| {
             // The same lock a turn starts under: no turn of this task starts while it is being moved.
             let _one_at_a_time = self.starting.of(task_id);
@@ -166,7 +167,7 @@ impl Engine {
         })();
         match moved {
             Ok(mut v) => {
-                self.flow_arrived(claim, Cause::person("outcome"));
+                self.flow_put_by_hand(claim, "outcome", &v["step"], waited);
                 v["task"] = self.row("tasks", task_id)?;
                 Ok(v)
             }

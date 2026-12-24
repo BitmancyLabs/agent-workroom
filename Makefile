@@ -72,7 +72,9 @@ WEB = crates/workroom/web-app
 # from 600 for the workflow graph (React Flow, about 86 KB) on top of the new pages: 620 KB then. Raised from 700 when
 # the page had grown to it (goals, links, dictation, pictures, https) and requests between goals added 2 KB: 702 KB
 # then. The next raise should be a split of the page instead, so a first visit fetches less. Split: the workflow graph
-# (ui-graph.js, about 89 KB) is fetched only when a graph is shown, and is not counted here: 636 KB then.
+# (ui-graph.js, about 89 KB) is fetched only when a graph is shown, and is not counted here: 636 KB then. Split again at
+# 718: most pages of the left column, the settings and the setup steps (ui-pages.js, about 130 KB) are fetched a moment
+# after the page shows, and are not counted: 596 KB then. A new page goes there (web-app/src/pages/registry.tsx).
 WEB_BUDGET_KB = 720
 web-deps:
 	scripts/build_page.sh --packages
@@ -91,7 +93,7 @@ test-web:
 	@extra=$$(git ls-files --others --exclude-standard -- 'crates/workroom/web/*.js'); [ -z "$$extra" ] \
 	  || { echo "test-web: the build wrote a file the server does not serve: $$extra" >&2; exit 1; }
 	@kb=$$(( $$(cat crates/workroom/web/ui.js crates/workroom/web/ui.css | gzip -9 | wc -c) / 1024 )); \
-	  echo "test-web: ui.js and ui.css weigh $$kb KB gzipped (budget $(WEB_BUDGET_KB) KB)"; \
+	  echo "test-web: ui.js and ui.css weigh $$kb KB gzipped (budget $(WEB_BUDGET_KB) KB); fetched later: ui-pages.js $$(( $$(gzip -9c crates/workroom/web/ui-pages.js | wc -c) / 1024 )) KB, ui-graph.js $$(( $$(gzip -9c crates/workroom/web/ui-graph.js | wc -c) / 1024 )) KB"; \
 	  [ $$kb -le $(WEB_BUDGET_KB) ] || { echo "test-web: over the budget" >&2; exit 1; }
 
 rust:
