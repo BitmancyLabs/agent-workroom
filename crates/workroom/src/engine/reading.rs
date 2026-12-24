@@ -424,10 +424,9 @@ impl Engine {
         let mut together = self.together_now()?;
         for project in projects.iter_mut() {
             self.add_to_project(project, &agents, &granted);
-            // The other projects its tasks may change; nothing where no task can be given one.
-            if let (Some(now), Some(id)) = (&mut together, project["id"].as_i64()) {
-                project["together"] = json!(now.remove(&id).unwrap_or_default());
-            }
+            // The other projects its tasks may change.
+            let id = project["id"].as_i64().unwrap_or(0);
+            project["together"] = json!(together.remove(&id).unwrap_or_default());
         }
         let facts = TaskFacts::of(beside, &held);
         self.add_to_tasks(&mut tasks, &facts, &every, chats_id.as_ref());

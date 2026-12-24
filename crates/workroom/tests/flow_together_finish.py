@@ -14,7 +14,7 @@ def together_finish(base, others):
     # No project under git: a folder with a person's files.
     papers = base / "tf-papers"; papers.mkdir(); (papers / "list.txt").write_text("one\n")
     cut = base / "tf-cut"
-    h = Workroom(base / "h-together-finish", {"WORKROOM_TEST_TOGETHER": "1", "WORKROOM_TEST_FINISH_CUT_FILE": str(cut)}).start(); others.append(h)
+    h = Workroom(base / "h-together-finish", {"WORKROOM_TEST_FINISH_CUT_FILE": str(cut)}).start(); others.append(h)
     app, login, docs = (h.ok("POST", "/api/projects", {"path": str(p), "name": n, **more})["id"] for p, n, more in (
         (repos["app"], "app", {}), (repos["login"], "login", {}), (papers, "papers", {"keep_history": True})))
     h.ok("POST", f"/api/projects/{app}/together", {"projects": [login, docs]})

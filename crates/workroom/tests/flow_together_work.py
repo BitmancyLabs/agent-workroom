@@ -20,7 +20,7 @@ def together_work(base, others):
     # Every project asks for no sandbox, and this computer allows it: a task that changes several has one all the same.
     cfg.write_text('sandbox.off = "always"\nagent.sandbox = "off"\n' + "".join(f'[projects."{at}"]\nagent.egress = "{places}"\n' for at, places in (
         (repos["app"], "example.com:443, example.org:443"), (repos["login"], "example.org:443"), (papers, "example.net:443, example.org:443"))))
-    env = {"WORKROOM_TEST_TOGETHER": "1", "WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_COPY_BYTES": str(4 << 20)}
+    env = {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_COPY_BYTES": str(4 << 20)}
     h = Workroom(base / "h-together-work", env); h.env.pop("WORKROOM_AGENT_EGRESS"); h.start(); others.append(h)
     (repos["login"] / "CLAUDE.md").write_text("login-rule-one\n"); git(repos["login"], "add", "-A"); git(repos["login"], "commit", "-q", "-m", "rules")
     app, login, docs = (h.ok("POST", "/api/projects", {"path": str(p), "name": n, **more})["id"] for p, n, more in (

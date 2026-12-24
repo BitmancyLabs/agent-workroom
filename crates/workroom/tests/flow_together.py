@@ -8,7 +8,7 @@ from flowlib import check, idle, new_repo, Workroom
 def together(base, others):
     """A task that changes another project too: only where the person chose that before, and its part there is a task to
     nobody. What would take one of them alone is refused."""
-    h = Workroom(base / "h-together", {"WORKROOM_TEST_TOGETHER": "1"}).start(); others.append(h)
+    h = Workroom(base / "h-together").start(); others.append(h)
     app, login, docs = (h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"together-{n}")), "name": n})["id"] for n in ("app", "login", "docs"))
     ask = lambda *also, project=app: h.call("POST", "/api/tasks", {"project_id": project, "title": "Sign in", "prompt": "writenow a.txt one",
                                                                   "mode": "accept-edits", "also": list(also)})

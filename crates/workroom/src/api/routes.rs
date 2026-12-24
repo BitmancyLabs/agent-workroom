@@ -106,15 +106,6 @@ fn answer(
     {
         return Err(crate::engine::tries::not_yet());
     }
-    // Nor one that changes several projects.
-    let several = match parts {
-        [_, "projects", _, "together", ..] => true,
-        [_, "tasks"] => !body["also"].is_null(),
-        _ => false,
-    };
-    if several && !crate::engine::together::in_use() {
-        return Err(crate::engine::together::not_yet());
-    }
     match (req.method.as_str(), parts) {
         // Side questions (`engine::aside`): asked beside a task, which never sees them.
         ("GET", ["api", "tasks", id, "sides"]) => reading(|| engine.sides_view(id_of(id)?)),

@@ -14,7 +14,7 @@ from flowlib import check, idle, new_repo, Workroom
 def places(base, others):
     """A request about a thing of another organization than the one it names is refused as one about a thing that is not
     there, whatever kind of thing it is; one that names no organization, as a person's own command does, has them all."""
-    h = Workroom(base / "h-places", {"WORKROOM_TEST_TOGETHER": "1"}).start(); others.append(h)
+    h = Workroom(base / "h-places").start(); others.append(h)
     h.ok("POST", "/api/orgs", {"id": "press", "name": "Press"})
     for org in ("default", "press"):
         for name in ("Ann", "Ben"):

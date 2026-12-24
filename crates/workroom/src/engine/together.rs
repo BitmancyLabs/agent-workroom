@@ -8,28 +8,12 @@
 //! again each time it is used ([`Engine::may_also_change`]), and a project that goes to another organization takes none
 //! along, in either direction (`placing.rs`, `leave_behind`).
 //!
-//! The page does not show it yet, and no task can be given a part but in a test ([`in_use`]).
-//!
 //! Area: Accounts and agents.
 
 use super::*;
 
 /// How many other projects one project's tasks may change.
 const MOST: usize = 5;
-
-/// Whether the page's API takes these requests. Not yet: no task can be given a part in another project. A test switches
-/// them on; a release build cannot.
-pub fn in_use() -> bool {
-    test_hook!("WORKROOM_TEST_TOGETHER").is_some()
-}
-
-/// What such a request is told until then.
-pub fn not_yet() -> Refusal {
-    no(
-        409,
-        "A task that changes several projects can't be made yet: this version of Workroom has only a part of it.",
-    )
-}
 
 /// Two projects of one organization. One that cannot be placed is in none.
 pub(super) fn one_org(at: &placing::Placing, a: i64, b: i64) -> bool {
@@ -147,11 +131,8 @@ impl Engine {
         }))
     }
 
-    /// For the page's state: each project's others that its tasks may change now, by number. None while this can't be used.
-    pub(super) fn together_now(&self) -> R<Option<BTreeMap<i64, Vec<i64>>>> {
-        if !in_use() {
-            return Ok(None);
-        }
+    /// For the page's state: each project's others that its tasks may change now, by number.
+    pub(super) fn together_now(&self) -> R<BTreeMap<i64, Vec<i64>>> {
         let linked = self.db(|c| {
             db::rows(
                 c,
@@ -165,7 +146,7 @@ impl Engine {
             let others = self.may_also_change(id)?;
             now.insert(id, others.iter().map(|p| p.id).collect());
         }
-        Ok(Some(now))
+        Ok(now)
     }
 
     /// The other projects that this one's tasks may change now, by name.

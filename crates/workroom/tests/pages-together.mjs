@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import { FITS, git, startWorkroom, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-together", { env: { WORKROOM_TEST_TOGETHER: "1" } });
+const w = await startWorkroom("pages-together");
 const { b, ok, get, post } = w;
 const app = w.project.id;
 const task = (id) => get(`/api/tasks/${id}`);
