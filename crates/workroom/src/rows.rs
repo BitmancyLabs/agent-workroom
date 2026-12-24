@@ -122,6 +122,7 @@ row_struct! {
         after_finish_waits: String,
         after_group: String,
         after_group_wait: String,
+        after_group_waits: String,
         after_combine: String,
         task_setup: String,
         made_files: String,
@@ -153,10 +154,24 @@ row_struct! {
 /// The `kind` of the project that holds the quick chats.
 pub const CHATS: &str = "chats";
 
+/// What a project's `after_finish_waits` and `after_group_waits` say where nothing waits for that command's end; empty
+/// where it is waited for, as it is unless the person says otherwise.
+pub const NOT_WAITED_FOR: &str = "no";
+
 impl Project {
     /// The one project Workroom keeps for quick chats, not a project of the person's.
     pub fn is_chats(&self) -> bool {
         self.kind == CHATS
+    }
+
+    /// Whether the next finished task waits for the end of the command after Finish of the one before it.
+    pub fn waits_for_each(&self) -> bool {
+        self.after_finish_waits != NOT_WAITED_FOR
+    }
+
+    /// Whether finished tasks wait for the end of the command that runs once for several.
+    pub fn waits_for_group(&self) -> bool {
+        self.after_group_waits != NOT_WAITED_FOR
     }
 }
 

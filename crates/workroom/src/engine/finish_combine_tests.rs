@@ -181,8 +181,10 @@ fn its_check_decides_whether_it_goes_in_alone() {
             .set_after_combine(c.p.project, &json!({"goes_in": alone}))
             .unwrap();
         c.asked();
-        c.p.set("DELETE FROM checks WHERE task_id = ?1", c.two);
-        c.p.check(c.two, "failed");
+        c.p.held(|| {
+            c.p.set("DELETE FROM checks WHERE task_id = ?1", c.two);
+            c.p.check(c.two, "failed");
+        });
         c.p.walk();
         assert_eq!(c.at(), ("left".into(), "check".into()));
         assert!(c.words().contains("its check did not pass"));

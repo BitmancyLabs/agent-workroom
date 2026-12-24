@@ -283,13 +283,16 @@ impl Engine {
 
     /// The task's work is in, since now.
     fn finish_is_in(&self, task_id: i64, from: &str) {
-        let _ = self.db(|c| {
+        let is_in = self.db(|c| {
             db::exec(
                 c,
                 "UPDATE finish_line SET state = 'in', unread = 0, went = ?1 WHERE task_id = ?2 AND state = ?3",
                 params![now(), task_id, from],
             )
         });
+        if is_in.is_ok_and(|n| n > 0) {
+            self.finish_group_next_said(task_id);
+        }
     }
 
     // ------------------------------------------------------------------ Finish
@@ -660,7 +663,12 @@ impl Engine {
         if let Ok(project) = self.row("projects", project_id) {
             self.finish_combined(&project);
         }
-        while self.may_go_next(project_id) {
+        loop {
+            // The first of those that are in may have waited long enough by now, and the line may wait for that.
+            self.finish_group(project_id, &self.finish_rows(project_id));
+            if !self.may_go_next(project_id) {
+                break;
+            }
             let Some(row) = self.finish_next(project_id) else {
                 break;
             };
@@ -698,8 +706,6 @@ impl Engine {
             }
             self.run_over(project_id);
             self.line_changed();
-            // The first of them may have waited long enough by now.
-            self.finish_group(project_id, &self.finish_rows(project_id));
         }
         self.run_over(project_id);
         let rows = self.finish_rows(project_id);

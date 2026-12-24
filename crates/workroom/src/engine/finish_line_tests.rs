@@ -209,6 +209,19 @@ impl Place {
         self.e.finish_walk(self.project);
     }
 
+    /// `does` with nobody looking along the line meanwhile.
+    pub(in crate::engine) fn held(&self, does: impl FnOnce()) {
+        let since = std::time::Instant::now();
+        let _moving = loop {
+            if let Some(m) = self.e.finish_begin(self.project) {
+                break m;
+            }
+            assert!(since.elapsed() < SOON, "the line is never free");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        does();
+    }
+
     pub(in crate::engine) fn set(&self, sql: &str, id: i64) {
         self.e.db(|c| db::exec(c, sql, params![id])).unwrap();
     }
@@ -692,6 +705,11 @@ fn a_stop_with_the_projects_folder_away_at_the_next_start_leaves_out_nothing_tha
             let away = p.dir.join("away");
             std::fs::rename(p.folder(), &away).unwrap();
             p.e = open(&p.dir);
+            if at == "told" {
+                p.wait("the end of its command is kept", || {
+                    matches!(p.e.finish_command(p.project), Ok(None))
+                });
+            }
             for _ in 0..3 {
                 p.walk();
             }

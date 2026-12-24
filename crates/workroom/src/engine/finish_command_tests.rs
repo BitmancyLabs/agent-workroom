@@ -2,6 +2,7 @@
 //! folder.
 
 use super::*;
+use crate::engine::after_finish::OwnRun;
 use crate::engine::finish_line::tests::{in_both, open, place, Place};
 
 impl Place {
@@ -512,4 +513,332 @@ fn a_command_that_a_stop_kept_from_starting_is_told_of() {
     p.e.after_finish_resume();
     p.e.after_finish_resume();
     assert_eq!((told(&p, one), told(&p, two)), (2, 1));
+}
+
+/// Where the line does not wait for the command that runs once for several.
+impl Place {
+    fn sets_unwaited(&self, each: &str, group: &str) {
+        self.sets(
+            json!({"command": each, "next_waits": false, "group": group, "group_waits": false}),
+        );
+    }
+
+    /// The task's own command ended so many seconds ago.
+    fn ended_ago(&self, id: i64, seconds: u64) {
+        let run = self.e.after_finish_last(id, 0).unwrap();
+        let kept = std::fs::File::options()
+            .write(true)
+            .open(run.join("result"));
+        let then = std::time::SystemTime::now() - Duration::from_secs(seconds);
+        kept.unwrap().set_modified(then).unwrap();
+    }
+
+    fn group_failed(&self) -> bool {
+        let runs = self.e.finish_commands(self.project).unwrap();
+        runs.iter().any(|r| r.group && r.ended.is_some())
+    }
+
+    fn standings(&self, tasks: &[i64]) -> Vec<&'static str> {
+        tasks.iter().map(|t| self.standing(*t)).collect()
+    }
+}
+
+#[test]
+fn what_is_finished_while_the_one_for_several_runs_goes_in_and_has_one_more_run() {
+    in_both("fc-free", |p| {
+        let first = p.task("a.txt", "2\n");
+        let later = [
+            p.task("b.txt", "2\n"),
+            p.task("c.txt", "2\n"),
+            p.task("d.txt", "2\n"),
+        ];
+        p.sets_unwaited("", &p.once("go", "$WORKROOM_TASKS"));
+        p.finish(first).unwrap();
+        p.wait("it runs", || {
+            p.e.finish_group_runs(p.project).unwrap().is_some()
+        });
+        for t in later {
+            p.finish(t).unwrap();
+        }
+        p.wait("nobody waits for it", || {
+            later.iter().all(|t| p.state(*t) == "merged")
+        });
+        p.walk();
+        // Theirs is still to come, and they say so.
+        assert_eq!(p.standings(&later), ["finishing"; 3]);
+        let told = |id: i64| {
+            let sql = "SELECT id FROM events WHERE task_id = ?1 AND data LIKE '%runs once more afterwards%'";
+            p.e.db(|c| db::rows(c, sql, params![id])).unwrap().len()
+        };
+        assert_eq!(later.map(told), [1; 3]);
+        assert_eq!(told(first), 0);
+        // Nor does the person start a second one beside it.
+        let again = p.e.after_finish_again(first, &json!({"group": true}));
+        assert_eq!(again.unwrap_err().status, 409);
+        p.opens("go");
+        p.wait("two runs", || p.wrote().len() == 2);
+        let [a, b, c] = later;
+        assert_eq!(p.wrote(), [first.to_string(), format!("{a} {b} {c}")]);
+        p.wait("all are finished", || {
+            p.standings(&later) == ["finished"; 3] && p.e.finish_rows(p.project).is_empty()
+        });
+        p.walk();
+        assert_eq!(p.wrote().len(), 2, "nothing is left to run for");
+    });
+}
+
+#[test]
+fn one_whose_own_command_takes_long_or_fails_holds_up_no_other() {
+    let p = place("fc-slow", false);
+    let (slow, bad, quick) = (
+        p.task("a.txt", "2\n"),
+        p.task("b.txt", "2\n"),
+        p.task("c.txt", "2\n"),
+    );
+    let own = |id: i64, does: &str| format!("[ $WORKROOM_TASK != {id} ] || {{ {does}; }}");
+    p.sets_unwaited(
+        &format!(
+            "{}; {}",
+            own(slow, &p.once("slow", "sent $WORKROOM_TASK")),
+            own(bad, &format!("[ -e '{}' ]", p.dir.join("mended").display()))
+        ),
+        &p.once("go", "all $WORKROOM_TASKS"),
+    );
+    p.opens("go");
+    for t in [slow, bad, quick] {
+        p.finish(t).unwrap();
+    }
+    let own_ended = |id: i64| matches!(p.e.after_finish_end_of(id, 0), Some(OwnRun::Ended { .. }));
+    p.wait("two of their own ended", || {
+        own_ended(bad) && own_ended(quick)
+    });
+    p.walk();
+    assert!(
+        p.wrote().is_empty(),
+        "the slow one still comes: it is waited for"
+    );
+    // Not for longer than the person says, counted from when the first was ready and not from its Finish.
+    p.set(
+        "UPDATE finish_line SET went = went - 5000 WHERE task_id = ?1",
+        slow,
+    );
+    p.walk();
+    assert!(p.wrote().is_empty());
+    p.sets(json!({"command": p.e.project(p.project).unwrap().after_finish, "group": p.e.project(p.project).unwrap().after_group, "group_minutes": 1}));
+    p.ended_ago(quick, 61);
+    p.set(
+        "UPDATE finish_line SET went = went - 61 WHERE task_id = ?1",
+        quick,
+    );
+    p.wait("it ran for the one that was ready", || {
+        p.wrote() == [format!("all {quick}")]
+    });
+    p.wait("said", || p.standing(quick) == "finished");
+    assert_eq!(p.standings(&[slow, bad]), ["finishing", "finished"]);
+    // The slow one is in the next, and the one that failed once it was run again.
+    p.opens("slow");
+    p.wait("the slow one's", || p.wrote().len() == 3);
+    assert_eq!(
+        p.wrote()[1..],
+        [format!("sent {slow}"), format!("all {slow}")]
+    );
+    p.walk();
+    assert_eq!(p.wrote().len(), 3);
+    p.opens("mended");
+    p.wait("nothing runs", || {
+        p.e.finish_group_runs(p.project).unwrap().is_none()
+    });
+    p.e.after_finish_again(bad, &Value::Null).unwrap();
+    p.wait("the one that failed", || p.wrote().len() == 4);
+    assert_eq!(p.wrote()[3], format!("all {bad}"));
+}
+
+#[test]
+fn one_for_several_that_fails_stops_nobody_and_the_next_is_for_its_tasks_too() {
+    in_both("fc-owed", |p| {
+        let (one, two, three) = (
+            p.task("a.txt", "2\n"),
+            p.task("b.txt", "2\n"),
+            p.task("c.txt", "2\n"),
+        );
+        let mended = p.dir.join("mended");
+        let writes = p.once("go", "$WORKROOM_TASKS");
+        p.sets_unwaited(
+            "",
+            &format!("[ -e '{}' ] || exit 1; {writes}", mended.display()),
+        );
+        p.opens("go");
+        p.finish(one).unwrap();
+        p.wait("it failed", || p.group_failed());
+        p.walk();
+        p.walk();
+        let ends = || {
+            let said = p.e.record_entries(None, Some("project.after_group_end"), 9);
+            said.unwrap()["total"].as_i64()
+        };
+        assert_eq!(ends(), Some(1), "it is not tried again by itself");
+        assert!(matches!(p.e.finish_command(p.project), Ok(None)));
+        p.finish(two).unwrap();
+        p.wait("the second is in, and its run failed as well", || {
+            p.state(two) == "merged" && ends() == Some(2) && p.group_failed()
+        });
+        assert_eq!(p.e.finish_commands(p.project).unwrap().len(), 1);
+        p.opens("mended");
+        p.finish(three).unwrap();
+        p.wait("one ran well for all three", || {
+            p.wrote() == [format!("{one} {two} {three}")]
+        });
+        p.wait("all are finished", || {
+            p.standings(&[one, two, three]) == ["finished"; 3]
+        });
+        p.wait("nothing is owed", || {
+            p.e.finish_commands(p.project).unwrap().is_empty()
+        });
+    });
+}
+
+#[test]
+fn a_restart_between_two_for_several_loses_none_and_runs_none_twice() {
+    let mut p = place("fc-free-restart", false);
+    let (one, two) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+    p.sets_unwaited("", &p.once("go", "$WORKROOM_TASKS"));
+    p.finish(one).unwrap();
+    p.wait("it runs", || {
+        p.e.finish_group_runs(p.project).unwrap().is_some()
+    });
+    p.finish(two).unwrap();
+    p.wait("the second is in", || p.state(two) == "merged");
+    // The one that stops starts nothing any more.
+    let ask = crate::engine::restart::Ask {
+        now: true,
+        ..Default::default()
+    };
+    let how = crate::engine::restart::How::InPlace;
+    p.e.restart_ask(ask, how, 0).unwrap();
+    assert!(p.e.starts_no_turns());
+    let old = std::mem::replace(&mut p.e, open(&p.dir));
+    drop(old);
+    p.e.after_finish_resume();
+    p.walk();
+    assert_eq!(p.standings(&[one, two]), ["finishing"; 2]);
+    assert!(p.wrote().is_empty());
+    p.opens("go");
+    p.wait("each has its run", || p.wrote().len() == 2);
+    assert_eq!(p.wrote(), [one.to_string(), two.to_string()]);
+    p.wait("both are finished", || {
+        p.standings(&[one, two]) == ["finished"; 2]
+    });
+    p.walk();
+    assert_eq!(p.wrote().len(), 2);
+}
+
+#[test]
+fn a_full_line_does_not_keep_the_one_for_several_from_starting_in_time() {
+    let p = place("fc-full-line", false);
+    let (one, two) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+    p.sets(json!({"command": p.once("own", "own $WORKROOM_TASK"), "group": p.once("go", "all $WORKROOM_TASKS"), "group_minutes": 1}));
+    p.opens("go");
+    p.finish(one).unwrap();
+    p.finish(two).unwrap();
+    // The first waited its minute out by the time its own command ends; the second stands in line behind it.
+    p.wait("the first's own runs", || {
+        p.e.after_finish_runs().count() == 1
+    });
+    p.set(
+        "UPDATE finish_line SET went = went - 61 WHERE task_id = ?1",
+        one,
+    );
+    p.held(|| {
+        p.opens("own");
+        let since = std::time::Instant::now();
+        while !matches!(p.e.after_finish_end_of(one, 0), Some(OwnRun::Ended { .. })) {
+            assert!(since.elapsed() < Duration::from_secs(60), "it never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        p.ended_ago(one, 61);
+    });
+    p.wait("all of it ran", || p.wrote().len() == 4);
+    assert_eq!(
+        p.wrote(),
+        [
+            format!("own {one}"),
+            format!("all {one}"),
+            format!("own {two}"),
+            format!("all {two}")
+        ]
+    );
+}
+
+#[test]
+fn switching_the_wait_for_the_one_for_several_moves_the_line_and_forgets_nothing() {
+    let p = place("fc-switch", false);
+    let (one, two) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+    let mended = p.dir.join("mended");
+    let group = format!(
+        "[ -e '{}' ] || exit 1; {}",
+        mended.display(),
+        p.once("go", "$WORKROOM_TASKS")
+    );
+    p.opens("go");
+    p.sets(json!({"command": "", "group": group}));
+    p.finish(one).unwrap();
+    p.wait("it failed", || p.group_failed());
+    assert_eq!(p.finish(two).unwrap()["in_line"], true);
+    p.wait("the line says so", || p.view(two)["still"] == true);
+    p.opens("mended");
+    let bad = json!({"command": "", "group": group, "group_waits": 1});
+    assert_eq!(
+        p.e.set_after_finish(p.project, &bad).unwrap_err().status,
+        400
+    );
+    let kept = p.e.set_after_finish(
+        p.project,
+        &json!({"command": "", "group": group, "group_waits": false}),
+    );
+    assert_eq!(kept.unwrap()["after_group_waits"], "no");
+    p.wait("one run for both", || p.wrote() == [format!("{one} {two}")]);
+    // An older page says nothing of it: it stays.
+    p.sets(json!({"command": "", "group": group, "group_minutes": 3}));
+    assert!(!p.e.project(p.project).unwrap().waits_for_group());
+}
+
+/// Workroom was stopped after it said how a task's own command ended, and before it kept that.
+#[test]
+fn an_end_that_was_said_and_not_kept_is_known_after_a_restart() {
+    let p = place("fc-said-only", false);
+    let run = |name: &str, status: Option<&str>| {
+        let run = p.e.home.join("after-finish").join(name);
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(
+            run.join("about.json"),
+            json!({"command": "true"}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(run.join("told"), "").unwrap();
+        if let Some(status) = status {
+            std::fs::write(run.join("status"), status).unwrap();
+        }
+    };
+    run("t7-100", Some("0"));
+    run("t8-100", Some("3"));
+    run("t9-100", None);
+    // Of two in one second the later counts.
+    run("t7-100-1", Some("0"));
+    run("t7-90", Some("5"));
+    let well = |id: i64| match p.e.after_finish_end_of(id, 50) {
+        Some(OwnRun::Ended { well, .. }) => Some(well),
+        _ => None,
+    };
+    assert_eq!(
+        [well(7), well(8), well(9)],
+        [None; 3],
+        "as it ends, it runs still"
+    );
+    p.e.after_finish_resume();
+    assert_eq!(
+        [well(7), well(8), well(9)],
+        [Some(true), Some(false), Some(false)]
+    );
+    assert!(p.e.after_finish_last(7, 0).unwrap().ends_with("t7-100-1"));
+    assert!(p.e.after_finish_end_of(7, 101).is_none());
 }
