@@ -327,6 +327,7 @@ fn may_be_cut(restart: &Value) -> String {
     let Some(until) = restart["until"].as_i64() else {
         return String::new();
     };
+    let usual = restart["usual"].as_i64().filter(|usual| *usual < until);
     let until = crate::engine::rest::when(until);
     let cuts = restart["cuts"].as_i64().unwrap_or(0);
     let times = crate::engine::cuts::times(cuts);
@@ -335,11 +336,27 @@ fn may_be_cut(restart: &Value) -> String {
         _ => format!(" It was cut {times} before."),
     };
     match restart["waited"].as_bool() {
-        // A workflow's command: nothing runs it again.
+        // A workflow's command: nothing runs it again. It is waited for until the usual time, also where the
+        // restart waits longer for another command.
         Some(true) if restart["again"] == false => format!(
-            "  Restart: Workroom is about to restart, and waits until {until} at the latest for the workflow's command \
-             of this task. If it still runs then it is cut and is not run again by itself: the task says so, and \
-             waits for a person.{before}\n"
+            "  Restart: Workroom is about to restart, and waits until {} at the latest for the workflow's command \
+             of this task. If it still runs when Workroom restarts it is cut and is not run again by itself: the \
+             task says so, and waits for a person.{before}\n",
+            usual.map_or(until.clone(), crate::engine::rest::when)
+        ),
+        Some(true) if restart["cut_before"] == true => format!(
+            "  Restart: Workroom is about to restart. An earlier restart ended a command like the one this task \
+             runs now, so this one waits longer for it: until {until} at the latest. What still runs then is cut, \
+             and the task goes on by itself after the restart.{before}\n"
+        ),
+        // It waits longer, but not for this command, which is waited for until the usual time (said so that it is
+        // true past that time too, when only what follows the long command's end is left).
+        Some(true) if usual.is_some() => format!(
+            "  Restart: Workroom is about to restart. It waits for what this task runs now until {}. Past that time \
+             it waits only for a command like one that an earlier restart ended, or for what follows that \
+             command's end: it restarts at {until} at the latest. What still runs here then is cut, and the task \
+             goes on by itself after the restart.{before}\n",
+            crate::engine::rest::when(usual.unwrap_or(0))
         ),
         Some(true) => format!(
             "  Restart: Workroom is about to restart, and waits until {until} at the latest for what this task runs \
@@ -412,6 +429,7 @@ pub fn of_restart(view: &Value, id: i64) -> Value {
         .unwrap_or(Value::Null);
     if !own.is_null() {
         own["until"] = waiting["until"].clone();
+        own["usual"] = waiting["usual"].clone();
     }
     own
 }
@@ -463,6 +481,45 @@ mod tests {
         assert_eq!(
             check_words(&check(false), false),
             "Check passed, on an earlier version of the work: make check\n"
+        );
+    }
+
+    #[test]
+    fn a_task_whose_command_an_earlier_restart_ended_is_told_the_restart_waits_longer() {
+        let own = |waited: bool, before: bool| json!({"until": 0, "cuts": 0, "waited": waited, "cut_before": before});
+        let said = may_be_cut(&own(true, true));
+        assert!(
+            said.starts_with(
+                "  Restart: Workroom is about to restart. An earlier restart ended a command like the one this \
+                 task runs now, so this one waits longer for it: until "
+            ) && said.ends_with(
+                " at the latest. What still runs then is cut, and the task goes on by itself after the restart.\n"
+            ),
+            "{said}"
+        );
+        assert!(may_be_cut(&own(true, false)).contains("and waits until "));
+        // A task whose own command was not cut before is told the usual time for it, where the restart waits
+        // longer for another's.
+        let other = may_be_cut(
+            &json!({"until": 7200, "usual": 600, "cuts": 0, "waited": true, "cut_before": false}),
+        );
+        assert!(
+            other.contains("It waits for what this task runs now until ")
+                && other.contains("Past that time it waits only for a command like one that an earlier restart ended"),
+            "{other}"
+        );
+        // A workflow's command is waited for until the usual time, and is not said to go on.
+        let flow = may_be_cut(
+            &json!({"until": 7200, "usual": 600, "cuts": 0, "waited": true, "again": false}),
+        );
+        assert!(
+            flow.contains("for the workflow's command of this task. If it still runs when Workroom restarts it is cut")
+                && !flow.contains(&crate::engine::rest::when(7200)),
+            "{flow}"
+        );
+        // A task that is not waited for is told nothing of it.
+        assert!(
+            may_be_cut(&own(false, true)).contains("It waits for commands that run, not for turns")
         );
     }
 

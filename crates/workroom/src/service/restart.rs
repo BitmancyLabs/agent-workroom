@@ -199,7 +199,29 @@ fn for_commands(waiting: &Value) -> bool {
 fn at_the_latest(waiting: &Value) -> String {
     let until = waiting["until"].as_i64().unwrap_or(0);
     let left = in_minutes((until - crate::clock::now()).max(0) as u64);
+    // The time that was set, where it waits longer than that for a command that an earlier restart cut.
+    let usual = waiting["usual"].as_i64().filter(|usual| *usual < until);
     let until = crate::engine::rest::when(until);
+    // Its own time is up already, and it waits only for that command.
+    if usual.is_some_and(|usual| usual <= crate::clock::now()) && for_commands(waiting) {
+        return format!(
+            "Workroom restarts as soon as a command that it waits longer for, since an earlier restart ended one \
+             like it, has ended and what follows its end is done: in {left} at the latest ({until}). It does not \
+             wait for turns: what still runs then is cut, and a turn goes on by itself after the restart. No new \
+             turn and no new long command starts until then; only a command that a workflow runs still does."
+        );
+    }
+    if let Some(usual) = usual.filter(|_| for_commands(waiting)) {
+        let soon = in_minutes((usual - crate::clock::now()).max(0) as u64);
+        let usual = crate::engine::rest::when(usual);
+        return format!(
+            "Workroom restarts once the checks and other long commands that run now have ended, in {soon} at the \
+             latest ({usual}); only for a command like one that an earlier restart ended it waits longer, until \
+             it has ended, {until} at the latest. It does not wait for turns: one that still runs then is cut, and goes on by \
+             itself after the restart. No new turn and no new long command starts until then; only a command that a \
+             workflow runs still does."
+        );
+    }
     if for_commands(waiting) {
         return format!(
             "Workroom restarts once the checks and other long commands that run now have ended, in {left} at the \
@@ -247,6 +269,13 @@ fn item(w: &Value) -> String {
         _ if w["asks"] == true => "it waits for your answer on the page".into(),
         _ if w["waited"] == true => "Workroom is at work on it".into(),
         _ => "its agent works".into(),
+    };
+    // A command of a kind that an earlier restart cut for the task: this one waits for it past its usual time.
+    let what = match w["waited"] == true && w["cut_before"] == true {
+        true => {
+            format!("{what}: an earlier restart ended one like it, so this one waits longer for it")
+        }
+        false => what,
     };
     let cut = match w["cuts"].as_i64().unwrap_or(0) {
         0 => String::new(),
@@ -468,6 +497,45 @@ mod tests {
             "Waiting for #7 Slow (the agent's check runs). Not waited for, to go on after the restart: \
              #8 New (its agent works; cut twice before), #9 Next (its check stands in line)"
         );
+        // A command of a kind that an earlier restart cut for its task is said to be waited for longer: where it is
+        // waited for at all.
+        let before = |waited: bool| {
+            json!({"task": 7, "title": "Slow", "what": "turn", "asks": false, "cuts": 1, "runs": "The agent's check",
+                "waited": waited, "cut_before": true})
+        };
+        assert_eq!(
+            item(&before(true)),
+            "#7 Slow (the agent's check runs: an earlier restart ended one like it, so this one waits longer for it; cut once before)"
+        );
+        assert_eq!(
+            item(&before(false)),
+            "#7 Slow (the agent's check runs; cut once before)"
+        );
+        // Where it waits longer than its time for such a command, both times are said; and once its own time is
+        // up, only the one that is left.
+        let now = crate::clock::now();
+        let longer = |usual: i64| {
+            at_the_latest(&json!({"until": now + 1800, "usual": usual, "for": "commands"}))
+        };
+        assert!(
+            longer(now + 600).contains("in 10 minutes at the latest")
+                && longer(now + 600).contains(
+                    "only for a command like one that an earlier restart ended it waits longer"
+                )
+                && longer(now + 600).contains("at the latest. It does not wait for turns"),
+            "{}",
+            longer(now + 600)
+        );
+        assert!(
+            longer(now - 5).starts_with(
+                "Workroom restarts as soon as a command that it waits longer for, since an earlier restart \
+                 ended one like it, has ended"
+            ) && longer(now - 5).contains("in 30 minutes at the latest")
+                && !longer(now - 5).contains("in 0 minutes"),
+            "{}",
+            longer(now - 5)
+        );
+        assert!(!longer(now + 1800).contains("earlier restart"));
         // With nothing to wait for it says nothing of what it cuts: it restarts at once.
         let turns = json!([{"task": 8, "title": "New", "what": "turn", "waited": false}]);
         assert_eq!(waits_for(&part(&turns).unwrap()["waiting"]), "");

@@ -805,6 +805,8 @@ impl Engine {
         };
         let ms = clock.elapsed().as_millis() as i64;
         drop(place);
+        // For a test: the place is given back and the end is not written yet.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_CHECK_END_HOLD"));
         // Its workflow waits for it: what follows is the workflow's, and the page offers nothing beside it. Asked before
         // the end is written: whoever reads that end may move the item on at once, and it waits no more.
         let followed = end.state == NOT_NEEDED || self.check_is_followed(task_id);

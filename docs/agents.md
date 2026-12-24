@@ -565,6 +565,20 @@ A marked place holds nobody back: when the machine has room, whoever asks goes, 
 command that may not come. After a stop that Workroom was not asked for (a crash, the machine going down, a
 `systemctl restart` by hand) nothing is kept, and the line begins anew.
 
+**A command that a restart cut is waited for the next time.** A restart waits some minutes for the commands that run
+(ten unless you change it), then cuts what still runs. A check that takes longer than that would be cut by every
+restart, and where updates come often it would never end. So Workroom remembers which commands a restart cut, and the
+next restart waits for the task's next command of that kind until it has ended by itself: up to 45 minutes from
+when that command got its place on the machine, which is as long as a check may run, and half a minute more for
+what follows its end. The line under the top bar says so, and until when. Only that command is waited for longer;
+whatever else still runs when it has ended is cut, half a minute later at the most. A check that ends sooner than
+the cut one had run does not make Workroom forget the long one. When a check as long as the cut one has come to
+its end, or a restart waited that long and had to cut it all the same, the next restart waits its usual time
+again: a check that hangs is cut by the restart that waited for it, and the one after that does not wait for it.
+While a restart waits, no new turn and no new check starts, so the longer wait is also a longer pause for
+everyone: "Restart now" still restarts now. A workflow's own command is not remembered, since
+nothing runs it again by itself, and after a stop that Workroom was not asked for nothing is remembered.
+
 What an agent runs in its own shell does not wait. Workroom sees such a command only when the agent program asks to run
 it, as a line of text that does not say whether it is heavy, and many commands are never asked about. The memory it
 takes counts, so the next command of the line waits for it when another goes; and the agent is told to use `run_check`

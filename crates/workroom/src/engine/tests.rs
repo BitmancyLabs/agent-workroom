@@ -582,6 +582,97 @@ fn a_restart_writes_the_line_down_and_the_next_start_puts_it_back_once() {
     assert!(row().is_none());
 }
 
+/// A restart writes down which commands it cuts, the start that follows knows them, once, and waits longer for the
+/// task's next command of that kind; what a restart that was not made wrote is used by no start.
+#[test]
+fn a_restart_writes_down_what_it_cuts_and_the_start_after_it_knows_it() {
+    let dir = testdir::TestDir::new("wr", "cut-before");
+    let (eng, _, _) = engine_with_two_projects(&dir);
+    let row = || {
+        eng.db(|c| {
+            db::one(
+                c,
+                "SELECT stage, lines FROM upkeep WHERE name = 'cut_before'",
+                [],
+            )
+        })
+        .unwrap()
+    };
+    let room = || check_line::Has {
+        most: 4,
+        ..check_line::Has::default()
+    };
+    let check = "The agent's check";
+    let runs = || {
+        eng.check_line
+            .place(7, check, &room, &|| false, &|| {})
+            .unwrap()
+    };
+    let longer = || eng.check_line.tasks().0[&7].longer;
+    // 7's check runs when the restart is made: it is written down, and so is that nothing else was cut.
+    let place = runs();
+    assert_eq!(longer(), None);
+    let at = now();
+    eng.keep_cut(&eng.check_line.cut_now(at));
+    // (With how long it had run, in whole seconds: a moment, none or one.)
+    let written = row().unwrap();
+    let stage: Vec<check_line::Cut> =
+        serde_json::from_str(written["stage"].as_str().unwrap()).unwrap();
+    let of = |cut: &[check_line::Cut]| -> Vec<(i64, String, i64)> {
+        cut.iter().map(|c| (c.0, c.1.clone(), c.2)).collect()
+    };
+    assert_eq!(of(&stage), [(7, check.to_string(), at)]);
+    assert!(stage[0].3 <= 60);
+    assert_eq!(written["lines"], 1);
+    // A restart that cannot be made takes it away, and this run goes on knowing what it knew: nothing.
+    eng.restart_failed("on purpose");
+    assert!(row().is_none());
+    assert_eq!(longer(), None);
+    // The restart is made: the start that follows reads the row once, and waits longer for 7's next check.
+    eng.keep_cut(&eng.check_line.cut_now(at));
+    drop(place);
+    eng.places_kept();
+    assert!(row().is_none());
+    let place = runs();
+    assert!(longer().is_some());
+    // A second look finds no row, and leaves what is known as it is.
+    eng.places_kept();
+    assert!(longer().is_some());
+    // A restart asked for with a time of its own that is longer than a check may run does not wait longer for
+    // it, and does not say so.
+    let ask = restart::Ask {
+        wait: Some(120),
+        ..restart::Ask::default()
+    };
+    assert!(eng.restart_ask(ask, restart::How::InPlace, 0).unwrap());
+    let view = eng.restart_view()["waiting"].clone();
+    let own = view["at_work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["task"] == 7);
+    assert_eq!(view["until"], view["usual"], "{view}");
+    assert_eq!(
+        own.map(|o| (o["waited"] == true, o["cut_before"] == true)),
+        Some((true, false)),
+        "{view}"
+    );
+    eng.restart_call_off().unwrap();
+    // The restart after it would cut the check again and writes it again; once the check has ended by itself, a
+    // restart knows nothing of it any more.
+    assert_eq!(
+        of(&eng.check_line.cut_now(at + 5)),
+        [(7, check.to_string(), at + 5)]
+    );
+    // (The one that was cut is set to have run no time at all, so that any check that ends is as long.)
+    eng.check_line
+        .cut_before(vec![(7, check.to_string(), at, 0)]);
+    drop(place);
+    assert!(eng.check_line.cut_now(at + 5).is_empty());
+    let _place = runs();
+    assert_eq!(longer(), None);
+}
+
 /// A start closes the runs that the conversations still show as waiting or going, once, and keeps how far it looked.
 /// At the first look they may be of any earlier life: closed with no time, and no turn that goes on is told of them.
 #[test]

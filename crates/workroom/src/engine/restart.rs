@@ -11,6 +11,16 @@
 //! - **A turn is not waited for.** One that runs then is cut, and goes on by itself after the start: it costs little
 //!   (its conversation is still there), where a command that was cut begins again from its start. A turn may take
 //!   hours, a command takes minutes, so waiting for commands has an end in sight and waiting for turns has none.
+//! - **A command that a restart cut before is waited for past that time.** Else a command that takes longer than
+//!   the wait would be cut at every restart, and never end where updates come often. It is known by its task and
+//!   its kind (`check_line.rs`), and waited for until it ends by itself, for as long as Workroom lets a check run
+//!   at the most, counted from the command's start. Not when the restart was asked for "now", and never past a cap
+//!   set for that one restart (`at_most_minutes`). The other commands that run are not waited for longer: when
+//!   that one has ended, the restart is made as soon as what follows its end is done, and half a minute later at
+//!   the most whatever else runs ([`AFTER_LONGER`]). Once a command
+//!   as long as the cut one has ended with no restart cutting it, the next is cut at the time like any other, and
+//!   so is the next after a restart waited the longest and cut it all the same: no command holds every restart.
+//!   The price is that nothing new starts for longer while such a restart waits.
 //! - **A command that would have started meanwhile waits in its line**, as it waits for room, and so does not begin
 //!   only to be cut: it starts when the restart is called off, and is asked for again after the start.
 //! - **A turn that would have started meanwhile is not lost.** A person's message waits in its item's line, another
@@ -53,7 +63,7 @@ pub struct Ask {
     pub now: bool,
     /// The minutes it waits for running commands, in place of `restart.wait_minutes`.
     pub wait: Option<u64>,
-    /// No longer than this, whatever `wait` or the settings say.
+    /// No longer than this, whatever `wait` or the settings say, and whatever was cut before.
     pub at_most: Option<u64>,
 }
 
@@ -66,6 +76,11 @@ impl Ask {
         let minutes = self.wait.unwrap_or(wait);
         let minutes = self.at_most.map_or(minutes, |most| minutes.min(most));
         minutes_waited(minutes * 60) as i64
+    }
+
+    /// The seconds after which the restart is made whatever runs, when a cap was set.
+    fn most(self) -> Option<i64> {
+        self.at_most.map(|most| minutes_waited(most * 60) as i64)
     }
 }
 
@@ -82,13 +97,51 @@ pub(super) struct Waiting {
     person: String,
     /// Asked for with no wait at all, at first or while it waited.
     now: bool,
+    /// The latest it may happen when whoever asked set a cap (`at_most`): no longer wait goes past it.
+    most: Option<i64>,
+    /// When a command that a restart cut before was last seen running while this one waited
+    /// ([`Engine::restart_latest`]), and the tasks of all such commands, for the record.
+    longer_at: Option<i64>,
+    longer_for: Vec<i64>,
+}
+
+/// How long a restart still waits after the command it waited longer for is over, for what follows that end: a
+/// check gives its place back before its result is written, and what comes after a check comes later still. Cut
+/// then, the check would be taken for cut and begin again, which the longer wait was to spare. It waits only while
+/// something it waits for is left ([`Engine::restart_due`]), another task's command too: so this is the most it
+/// waits then, and with nothing left it is no time at all.
+const AFTER_LONGER: i64 = 30;
+
+/// [`AFTER_LONGER`] as it is counted: a debug build's test minutes shorten it too, to no less than ten seconds.
+fn after_longer() -> i64 {
+    (minutes_waited(AFTER_LONGER as u64) as i64).max(10)
 }
 
 impl Waiting {
     /// Asked for again: the time that was said first holds, unless this ask is for sooner.
-    fn sooner(&mut self, at: i64, secs: i64) {
+    fn sooner(&mut self, at: i64, secs: i64, most: Option<i64>) {
         self.until = self.until.min(at + secs);
         self.now |= secs == 0;
+        self.most = match (self.most, most) {
+            (Some(was), Some(new)) => Some(was.min(new)),
+            (was, new) => was.or(new),
+        };
+    }
+
+    /// Until when it waits at the most, at `now`: its own time, and past it for a command that runs and that a
+    /// restart cut before (`longer`: the seconds that one is still waited for, `check_line.rs`), then a moment more
+    /// for what follows that command's end ([`AFTER_LONGER`]). Not when it was asked for with no wait, and never
+    /// past a cap that was set for it.
+    fn latest(&self, now: i64, longer: Option<i64>) -> i64 {
+        let until = match (longer, self.longer_at) {
+            _ if self.now => self.until,
+            (Some(left), _) => self.until.max(now + left),
+            (None, Some(at)) => self.until.max(at + after_longer()),
+            (None, None) => self.until,
+        };
+        self.most
+            .map_or(until, |most| until.min(most))
+            .max(self.until)
     }
 
     /// Whether it was asked for with no wait at all.
@@ -180,9 +233,12 @@ impl Engine {
                 port,
                 person: people::at_hand(),
                 now: secs == 0,
+                most: ask.most().map(|most| at + most),
+                longer_at: None,
+                longer_for: vec![],
             });
             if !first {
-                w.sooner(at, secs);
+                w.sooner(at, secs, ask.most().map(|most| at + most));
                 if how != How::InPlace {
                     w.how = how.clone();
                 }
@@ -268,18 +324,56 @@ impl Engine {
     /// `GET /api/restart`, and `restart` in the state: which run of the program this is, and the restart that waits:
     /// since when, until when at most, that it waits for commands and not for turns (`for`, which an earlier version
     /// did not say), whether it is an update, and what a restart now would cut (`at_work`), each with whether it is
-    /// waited for (`waited`).
+    /// waited for (`waited`). `usual` is the time that was set for it. `until` is later than that while a command
+    /// runs that a restart cut before and it waits longer for (`cut_before` of its item), and falls back when that
+    /// command has ended: the restart is then made as soon as what follows that end is done, half a minute later
+    /// at the most, whatever else runs.
     pub fn restart_view(&self) -> Value {
         let (waiting, failed) = {
             let r = lock(&self.restarting);
             (r.waiting.clone(), r.failed.clone())
         };
         let waiting = waiting.map(|w| {
-            json!({"since": w.since, "until": w.until, "for": "commands",
-                "update": program_replaced(), "port": w.port,
-                "at_work": self.still_at_work()})
+            let until = self.restart_latest(&w);
+            let mut at_work = self.still_at_work();
+            // That a command was cut before is said only where this restart waits longer for it: not under a cap
+            // or a time that leave no longer wait.
+            for item in &mut at_work {
+                item["cut_before"] = json!(item["cut_before"] == true && until > w.until);
+            }
+            json!({"since": w.since, "until": until, "usual": w.until, "for": "commands",
+                "update": program_replaced(), "port": w.port, "at_work": at_work})
         });
         json!({"run": this_run(), "waiting": waiting, "failed": failed})
+    }
+
+    /// Until when the restart that waits does so at the most, as things are now ([`Waiting::latest`]). That a
+    /// command runs which a restart cut before is kept on the restart that waits: when, for the moment it waits
+    /// after that command's end, and whose, for the record.
+    fn restart_latest(&self, w: &Waiting) -> i64 {
+        let (runs, _) = self.check_line.tasks();
+        let longer: Vec<(i64, i64)> = runs
+            .iter()
+            .filter_map(|(task, r)| Some((*task, r.longer?.as_secs() as i64)))
+            .collect();
+        let (at, mut w) = (now(), w.clone());
+        let left = longer.iter().map(|(_, left)| *left).max();
+        // Only once it does wait longer: its own time is up, and it still waits. A command that is known but ends
+        // within the time, or is cut at a cap, was waited for no longer than any other.
+        if at >= w.until && w.latest(at, left) > at && !longer.is_empty() {
+            w.longer_at = Some(at);
+            // (The restart that was looked at, not one asked for since.)
+            let mut restarting = lock(&self.restarting);
+            if let Some(waiting) = restarting.waiting.as_mut().filter(|x| x.since == w.since) {
+                waiting.longer_at = Some(at);
+                for (task, _) in &longer {
+                    if !waiting.longer_for.contains(task) {
+                        waiting.longer_for.push(*task);
+                    }
+                }
+            }
+        }
+        w.latest(at, left)
     }
 
     /// The items a restart now would cut something of: a turn that runs or starts, or what follows one (`turn`), a check
@@ -287,7 +381,8 @@ impl Engine {
     /// waits for the person's answer, how often in a row it was cut before (`cuts`), the command of its that takes
     /// long and runs now (`runs`, in the page's words), and whether a restart waits for it (`waited`): it does for such
     /// a command and for Workroom's own work between two things, not for a turn, nor for a command that only waits
-    /// in line.
+    /// in line. `cut_before`: that command is of a kind a restart cut for the task before ([`Engine::restart_view`]
+    /// says it only where this restart then waits longer for it than its time).
     pub(super) fn still_at_work(&self) -> Vec<Value> {
         // Before the turns that are written: one that is written between the two looks is then seen by the second.
         let starting = self.starting.under_way();
@@ -365,7 +460,8 @@ impl Engine {
                 let own = runs.get(&id);
                 json!({"task": id, "title": title, "what": w.what, "since": w.since, "asks": w.asks,
                     "cuts": w.cuts, "runs": own.filter(|o| o.runs).map_or("", |o| o.what),
-                    "again": own.is_none_or(|o| o.again), "waited": w.waited})
+                    "again": own.is_none_or(|o| o.again), "waited": w.waited,
+                    "cut_before": own.is_some_and(|o| o.known)})
             })
             .collect()
     }
@@ -386,7 +482,8 @@ impl Engine {
         // so cut now it would be lost, and written, a moment later, it goes on after the restart as any cut turn.
         let waits = |w: &Waiting| {
             !self.starting.under_way().is_empty()
-                || now() < w.until && self.still_at_work().iter().any(|x| x["waited"] == true)
+                || now() < self.restart_latest(w)
+                    && self.still_at_work().iter().any(|x| x["waited"] == true)
         };
         let waiting = |e: &Engine| lock(&e.restarting).waiting.clone();
         match waiting(self) {
@@ -422,6 +519,7 @@ impl Engine {
             .unwrap_or_default();
         let cut: Vec<i64> = cut.iter().filter_map(|r| r["id"].as_i64()).collect();
         let (runs, _) = self.check_line.tasks();
+        let cut_commands = self.check_line.cut_now(now());
         let mut commands: Vec<i64> = runs
             .iter()
             .filter(|(_, c)| c.runs)
@@ -435,7 +533,7 @@ impl Engine {
             "workroom",
             json!({"via": if w.how == How::InPlace { "page" } else { "service" }, "update": update,
                 "waited_s": now() - w.since, "running_turns": cut.len(), "cut_turns": cut,
-                "cut_commands": commands}),
+                "cut_commands": commands, "waited_longer_for": w.longer_for}),
         )
         })
         .map_err(|e| {
@@ -475,6 +573,7 @@ impl Engine {
         }
         // The line for heavy commands ends with this process: its order is written down for the start that follows.
         self.keep_places();
+        self.keep_cut(&cut_commands);
         stopping::let_go();
         Ok(())
     }
@@ -619,21 +718,59 @@ mod tests {
             port: 1,
             person: String::new(),
             now: secs == 0,
+            most: None,
+            longer_at: None,
+            longer_for: vec![],
         }
     }
 
     #[test]
     fn asked_again_it_happens_no_later_and_sooner_when_that_is_asked() {
         let mut w = asked_at(1000, 600);
-        w.sooner(1300, 600);
+        w.sooner(1300, 600, None);
         assert_eq!((w.until, w.at_once()), (1600, false));
-        w.sooner(1300, 120);
+        w.sooner(1300, 120, None);
         assert_eq!(w.until, 1420);
         assert!(!w.at_once());
         // Asked for with no wait, at first or while it waited, it says afterwards that it waited for nothing.
-        w.sooner(1350, 0);
+        w.sooner(1350, 0, None);
         assert_eq!((w.until, w.at_once()), (1350, true));
         assert!(asked_at(1000, 0).at_once());
+    }
+
+    #[test]
+    fn a_command_cut_before_is_waited_for_past_the_time_but_not_past_a_cap_or_a_now() {
+        // Asked at 1000 to wait ten minutes. Nothing that was cut before runs: the time holds.
+        let mut w = asked_at(1000, 600);
+        assert_eq!(w.latest(1100, None), 1600);
+        // A command that the restart before cut runs, and may run 1,500 seconds more: it is waited for until then.
+        assert_eq!(w.latest(1100, Some(1500)), 2600);
+        // One that would be over before the time is up changes nothing.
+        assert_eq!(w.latest(1100, Some(60)), 1600);
+        // A cap that was set for this restart holds whatever was cut before, the sooner of two that were set.
+        w.sooner(1200, 600, Some(2000));
+        assert_eq!(w.latest(1100, Some(1500)), 2000);
+        w.sooner(1200, 600, Some(2400));
+        assert_eq!(w.latest(1100, Some(1500)), 2000);
+        w.sooner(1200, 600, Some(1700));
+        assert_eq!((w.until, w.latest(1100, Some(1500))), (1600, 1700));
+        // The command it waited longer for is over, a moment ago: what follows its end is waited for, a bounded
+        // moment, and not past the cap either.
+        let mut after = asked_at(1000, 600);
+        after.longer_at = Some(1900);
+        assert_eq!(after.latest(1901, None), 1900 + AFTER_LONGER);
+        assert_eq!(after_longer(), AFTER_LONGER);
+        after.longer_at = Some(1200);
+        assert_eq!(after.latest(1500, None), 1600);
+        after.longer_at = Some(1900);
+        after.most = Some(1910);
+        assert_eq!(after.latest(1901, None), 1910);
+        // Asked for at once, while it waited too, nothing is waited for.
+        w.sooner(1300, 0, None);
+        w.longer_at = Some(1290);
+        assert_eq!(w.latest(1300, Some(1500)), 1300);
+        assert_eq!(w.latest(1300, None), 1300);
+        assert_eq!(asked_at(1000, 0).latest(1000, Some(1500)), 1000);
     }
 
     #[test]

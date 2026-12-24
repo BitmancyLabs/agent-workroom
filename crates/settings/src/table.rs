@@ -485,13 +485,13 @@ pub const SETTINGS: [Setting; 44] = [
             unit: "minutes",
             zero: "do not wait",
         },
-        "how many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile, except a command that a workflow runs (default 10; 0: do not wait)",
+        "how many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile, except a command that a workflow runs. A command that an earlier restart cut is waited for past this time, until it ends by itself, 45 minutes from its start at the most (default 10; 0: do not wait)",
     )
     .default("10")
     .page(
         "general",
         "How long an update waits for running commands",
-        "How many minutes a restart of Workroom, such as for an update, waits at most for checks and other long commands that are running to end. It does not wait for agents' turns: a turn that runs is cut and goes on by itself after the restart. No new turn and no new check starts meanwhile. 0: it does not wait.",
+        "How many minutes a restart of Workroom, such as for an update, waits at most for checks and other long commands that are running to end. It does not wait for agents' turns: a turn that runs is cut and goes on by itself after the restart. No new turn and no new check starts meanwhile. A check that an earlier restart ended is waited for longer: until it is through, up to 45 minutes from its start. 0: it does not wait.",
     )
     .empty_is_default(),
     Setting::new(

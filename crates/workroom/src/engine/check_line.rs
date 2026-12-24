@@ -29,6 +29,16 @@
 //! would use up the place the agent's check had waited for. A mark holds nobody back: with room on
 //! the machine, whoever asks goes, since a machine that stands free for a command that may never come costs everyone.
 //! A mark nobody took is forgotten after [`KEPT_FOR`]. A stop nobody asked for keeps nothing.
+//!
+//! **A command that a restart cut is known as that at the next one.** What ran when the restart was made is written
+//! down with the order ([`Lines::cut_now`]), with how long it had run, and known again after the start
+//! ([`Lines::cut_before`]). While it is known, a restart waits longer for the task's next command of that kind
+//! ([`Waited::longer`], `restart.rs`): cut at every restart, a command longer than the wait would never end on an
+//! install that is updated often. It is forgotten when a command of that kind of the task has run at least as long
+//! as the cut one had and ended with no restart cutting it: a shorter one that ends says nothing of the long one
+//! (an agent runs a quick check before it runs the long one again). It is forgotten too when a restart waited the
+//! longest for it and cut it all the same ([`waited_at_most`]), so that no command makes every restart wait that
+//! long, and after [`CUT_KNOWN_FOR`].
 
 use super::command_memory::{Ceiling, Needs, Run as Took, Whose};
 use super::*;
@@ -90,6 +100,32 @@ const KEPT_PLACE: &str = "a place kept from before the restart";
 /// A place in the line as it is kept across a restart: the task, when its command was asked for, and whose command
 /// it is, as the line names it ("The agent's check").
 pub(super) type Kept = (i64, i64, String);
+/// A command that a restart cut, as the restart after it knows it: the task, whose command it is, as the line names
+/// it ("The agent's check"), when it was cut, and for how many seconds it had run then.
+pub(super) type Cut = (i64, String, i64, u64);
+/// For how long a cut command is known when no command of that kind of its task runs as long again. Only what is
+/// remembered: a restart waits longer for a command that runs, never for a line of this list.
+pub(super) const CUT_KNOWN_FOR: i64 = 24 * 60 * 60;
+
+/// The longest a command that a restart cut before may run before a restart stops waiting for it: Workroom's own
+/// limit for the longest check (`check::HEAVY_CHECK_TIMEOUT`), counted from when the command began.
+fn waited_at_most() -> Duration {
+    Duration::from_secs(crate::clock::minutes_waited(
+        check::HEAVY_CHECK_TIMEOUT.as_secs(),
+    ))
+}
+
+/// How long a restart still waits, past its own time, for a command that has run for `ran`: for one of a kind a
+/// restart cut before (`known`), until it has run for `most` in all, and not at all for any other.
+fn waited_longer(most: Duration, ran: Duration, known: bool) -> Option<Duration> {
+    most.checked_sub(ran)
+        .filter(|left| known && !left.is_zero())
+}
+
+/// Whether `cut` is of this kind of command of the task.
+fn cut_of(cut: &Cut, task: i64, what: &str) -> bool {
+    (cut.0, cut.1.as_str()) == (task, what)
+}
 
 /// How a run ended: what the agent is told, and the word for it (`passed`, `failed`, `error`, `dropped`; a
 /// quick check's are `nothing`, `found`, `error` and `dropped`).
@@ -164,6 +200,8 @@ pub(super) struct Lines {
     /// No heavy command starts: Workroom waits to restart (`restart.rs`). One that asks for its place waits for it in
     /// its order, as it waits for room, and goes when the restart is called off.
     shut: std::sync::atomic::AtomicU8,
+    /// The commands a restart cut that have not run to an end since ([`Lines::cut_before`]).
+    cut: Mutex<Vec<Cut>>,
 }
 
 /// A heavy command that goes or waits, in the order they were asked for.
@@ -252,6 +290,12 @@ pub(super) struct Waited {
     pub what: &'static str,
     pub runs: bool,
     pub again: bool,
+    /// A restart cut a command of the task before, and one of that kind runs, this one or another of the task: for
+    /// how long from now a restart still waits for it, whatever its own time ([`waited_longer`]). None when there
+    /// is none, and once it has run for the longest a check may.
+    pub longer: Option<Duration>,
+    /// It is this command, the one that is named, that a restart cut before and waits longer for.
+    pub known: bool,
 }
 
 /// A heavy command that waits, as it is shown: `ahead` wait before it.
@@ -356,8 +400,25 @@ struct Own {
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
-        lock(&self.lines.heavy).retain(|h| h.id != self.id);
+        // (Whether a restart is being made is read with the line held, as it is set: [`Lines::shut_for_all`].)
+        let (ended, made) = {
+            let mut heavy = lock(&self.lines.heavy);
+            let at = heavy.iter().position(|h| h.id == self.id);
+            (at.map(|at| heavy.remove(at)), self.lines.holds_all())
+        };
         self.lines.freed.notify_all();
+        // A command that is over while no restart is being made ended without one. When it ran at least as long as
+        // the one of its kind that a restart cut, the next restart need not wait longer for the task's next: a
+        // shorter one says nothing of that one. One that ends while the restart is made is cut.
+        let ran = ended
+            .as_ref()
+            .and_then(|h| h.went)
+            .filter(|_| !made)
+            .map(|went| went.elapsed());
+        if let Some((h, ran)) = ended.zip(ran) {
+            lock(&self.lines.cut)
+                .retain(|c| !cut_of(c, h.task, h.what) || ran < Duration::from_secs(c.3));
+        }
     }
 }
 
@@ -803,6 +864,13 @@ impl Lines {
     /// A command of no task (a project's ready-made build, which gives up by itself) is in neither, and neither is a
     /// place kept from before a restart, which no command has taken.
     pub(super) fn tasks(&self) -> (HashMap<i64, Waited>, HashSet<i64>) {
+        let (cut, at) = (lock(&self.cut).clone(), now());
+        let most = waited_at_most();
+        let longer = |h: &Heavy| {
+            let ran = h.went.filter(|_| !h.through)?.elapsed();
+            let known = |c: &Cut| cut_of(c, h.task, h.what) && at - c.2 <= CUT_KNOWN_FOR;
+            waited_longer(most, ran, cut.iter().any(known))
+        };
         let heavy = lock(&self.heavy);
         let heavy: Vec<&Heavy> = heavy.iter().filter(|h| h.kept.is_none()).collect();
         let mut goes: HashMap<i64, Waited> = HashMap::new();
@@ -814,11 +882,21 @@ impl Lines {
                 what: h.what,
                 runs: h.went.is_some(),
                 again: !h.through,
+                longer: longer(h),
+                known: longer(h).is_some(),
             };
+            // Of two commands of a task the one that runs is said; of two that run, the one nothing runs again,
+            // else the one a restart waits longer for. How long it waits for either is kept in any case; that it
+            // is the named one is said only of that one.
             let known = goes.entry(h.task).or_insert(one);
-            if one.runs && !known.runs {
+            let longer = known.longer.max(one.longer);
+            let rather = !known.runs
+                || (known.again && !one.again)
+                || (known.again == one.again && one.longer > known.longer);
+            if one.runs && rather {
                 *known = one;
             }
+            known.longer = longer;
         }
         let waits = heavy
             .iter()
@@ -826,6 +904,55 @@ impl Lines {
             .map(|h| h.task)
             .collect();
         (goes, waits)
+    }
+
+    /// The commands a restart cut that have not run to an end since, as the start after it read them
+    /// ([`Lines::cut_now`]): a restart waits longer for the task's next command of such a kind ([`Lines::tasks`]).
+    pub(super) fn cut_before(&self, cut: Vec<Cut>) {
+        *lock(&self.cut) = cut;
+    }
+
+    /// What a restart made at `now` cuts, for the start after it: each command that has its place and runs, with how
+    /// long it has run (or how long the one cut before it had, when that is more), and what was cut before and is
+    /// still known, each kind of command of a task once. Not a command that nothing asks for again after a restart
+    /// (a workflow's), not one of no task, and nothing known for longer than [`CUT_KNOWN_FOR`]. A command that was
+    /// cut before and has now run for the longest a restart waits for one ([`waited_at_most`]) is cut all the same,
+    /// and is not known any more: it had its longer wait, and no command gets it at every restart.
+    pub(super) fn cut_now(&self, now: i64) -> Vec<Cut> {
+        self.cut_at(now, waited_at_most())
+    }
+
+    /// [`Lines::cut_now`], with the longest a restart waits for a command that was cut before.
+    fn cut_at(&self, now: i64, most: Duration) -> Vec<Cut> {
+        let known = lock(&self.cut).clone();
+        let fresh = |c: &&Cut| now - c.2 <= CUT_KNOWN_FOR;
+        let before = |task: i64, what: &str| {
+            let of = |c: &&Cut| cut_of(c, task, what);
+            known.iter().filter(fresh).find(of)
+        };
+        let mut cut = vec![];
+        let mut over: HashSet<(i64, String)> = HashSet::new();
+        for h in lock(&self.heavy)
+            .iter()
+            .filter(|h| h.task != 0 && !h.through && h.kept.is_none())
+        {
+            let Some(ran) = h.went.map(|went| went.elapsed()) else {
+                continue;
+            };
+            match before(h.task, h.what) {
+                Some(_) if ran >= most => {
+                    over.insert((h.task, h.what.to_string()));
+                }
+                was => {
+                    let ran = ran.as_secs().max(was.map_or(0, |c| c.3));
+                    cut.push((h.task, h.what.to_string(), now, ran));
+                }
+            }
+        }
+        cut.extend(known.into_iter().filter(|c| now - c.2 <= CUT_KNOWN_FOR));
+        let mut seen = HashSet::new();
+        cut.retain(|c| !over.contains(&(c.0, c.1.clone())) && seen.insert((c.0, c.1.clone())));
+        cut
     }
 
     /// The order of the line now, for the next start ([`Lines::keep`]): each kind of command of a task once (task,
@@ -1551,6 +1678,161 @@ mod tests {
     /// A place as a restart keeps it: of the agent's check of a task.
     fn kept(task: i64, asked: i64) -> Kept {
         (task, asked, "The agent's check".to_string())
+    }
+
+    #[test]
+    fn a_command_a_restart_cut_is_known_until_one_as_long_ends_without_a_restart() {
+        let lines = Lines::default();
+        let room = || Has {
+            most: 12,
+            ..Has::default()
+        };
+        let never = || false;
+        let (check, setup) = ("The agent's check", "The project's setup");
+        let cut = |task: i64, what: &str, at: i64, ran: u64| (task, what.to_string(), at, ran);
+        let at = now();
+        // The restart that led here cut 7's check and 3's, which had run a moment, and 4's after 20 minutes. It knew
+        // of 9's from the one before it, and of 6's from two days ago.
+        let known = vec![
+            cut(7, check, at, 0),
+            cut(3, check, at, 0),
+            cut(4, check, at, 1200),
+            cut(9, check, at - 100, 0),
+            cut(6, check, at - 2 * CUT_KNOWN_FOR, 0),
+        ];
+        lines.cut_before(known);
+        let longer = |task: i64| lines.tasks().0.get(&task).and_then(|w| w.longer);
+        // Nothing runs: nothing is waited for longer.
+        assert_eq!(lines.tasks(), (HashMap::new(), HashSet::new()));
+        // 7's setup is another kind of command; its check, and 3's and 4's, are waited for longer, for no longer than
+        // a check may run. 5's check was not cut, and what is known of 6's is too old. A workflow's command is run
+        // again by nothing, so it is never such a one.
+        let setup_7 = lines.place(7, setup, &room, &never, &|| {}).unwrap();
+        assert_eq!(longer(7), None);
+        let check_7 = lines.place(7, check, &room, &never, &|| {}).unwrap();
+        let check_3 = lines.place(3, check, &room, &never, &|| {}).unwrap();
+        let check_4 = lines.place(4, check, &room, &never, &|| {}).unwrap();
+        let check_5 = lines.place(5, check, &room, &never, &|| {}).unwrap();
+        let check_6 = lines.place(6, check, &room, &never, &|| {}).unwrap();
+        let through = lines
+            .place_through(9, check, &room, &never, &|| {})
+            .unwrap();
+        let most = waited_at_most();
+        assert!(longer(7).is_some_and(|left| left <= most && left + Duration::from_secs(5) > most));
+        assert!(longer(3).is_some() && longer(4).is_some());
+        assert_eq!((longer(5), longer(6), longer(9)), (None, None, None));
+        assert_eq!(lines.tasks().0[&7].what, check);
+        assert!(lines.tasks().0[&7].known && !lines.tasks().0[&5].known);
+        // A task whose workflow's command runs beside a check that was cut before: the workflow's command is the
+        // one named, since nothing runs it again, and it is not said to have been cut, though the restart waits
+        // longer for the check.
+        lines.cut_before(vec![
+            cut(7, check, at, 0),
+            cut(3, check, at, 0),
+            cut(4, check, at, 1200),
+            cut(9, check, at - 100, 0),
+            cut(6, check, at - 2 * CUT_KNOWN_FOR, 0),
+            cut(2, check, at, 0),
+        ]);
+        let flow_2 = lines
+            .place_through(2, "The workflow's command", &room, &never, &|| {})
+            .unwrap();
+        let check_2 = lines.place(2, check, &room, &never, &|| {}).unwrap();
+        let two = lines.tasks().0[&2];
+        assert_eq!(
+            (two.what, two.again, two.known),
+            ("The workflow's command", false, false)
+        );
+        assert!(two.longer.is_some());
+        drop((flow_2, check_2));
+        // A restart made now cuts what runs, each kind of a task once, and still knows what it knew, with the longer
+        // of the two times a command of the kind had run: not the workflow's command, and nothing that is too old.
+        // (How long each had run is counted in whole seconds, and a moment is none or one.)
+        let seen = |cut: Vec<Cut>| {
+            let mut cut: Vec<Cut> = cut
+                .into_iter()
+                .map(|c| (c.0, c.1, c.2, c.3 / 600))
+                .collect();
+            cut.sort();
+            cut
+        };
+        let now = seen(lines.cut_now(at + 5));
+        let all = [
+            cut(3, check, at + 5, 0),
+            cut(4, check, at + 5, 2),
+            cut(5, check, at + 5, 0),
+            cut(6, check, at + 5, 0),
+            cut(7, check, at + 5, 0),
+            cut(7, setup, at + 5, 0),
+            cut(9, check, at - 100, 0),
+        ];
+        assert_eq!(now, all);
+        // A command that was cut before and has run for the longest a restart waits is cut all the same, and is
+        // known no more: here that longest is no time at all. What was not known before is written as ever.
+        let over = seen(lines.cut_at(at + 5, Duration::ZERO));
+        let rest = [
+            cut(5, check, at + 5, 0),
+            cut(6, check, at + 5, 0),
+            cut(7, setup, at + 5, 0),
+            cut(9, check, at - 100, 0),
+        ];
+        assert_eq!(over, rest);
+        // 7's check ends, as long as the one that was cut: the next one of 7 is waited for no longer. Its setup ended
+        // too, which was not known. 4's check ends after a moment, and the one that was cut had run 20 minutes: that
+        // says nothing of the long one, so 4's next check is still waited for.
+        drop((check_7, setup_7, check_4));
+        let check_7 = lines.place(7, check, &room, &never, &|| {}).unwrap();
+        let check_4 = lines.place(4, check, &room, &never, &|| {}).unwrap();
+        assert_eq!(longer(7), None);
+        assert!(longer(3).is_some() && longer(4).is_some());
+        // The restart is being made: what ends from here on is cut by it, and stays known.
+        lines.shut(true);
+        lines.shut_for_all();
+        drop(check_3);
+        lines.shut(false);
+        let check_3 = lines.place(3, check, &room, &never, &|| {}).unwrap();
+        assert!(longer(3).is_some());
+        // A command that stood in line and never ran says nothing of the one that was cut.
+        lines.cut_before(vec![cut(8, check, at, 0)]);
+        let full = || Has {
+            most: 1,
+            ..Has::default()
+        };
+        let gone = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let none = lines.place(8, check, &full, &|| gone.load(Ordering::SeqCst), &|| {});
+                assert!(none.is_none());
+            });
+            let clock = Instant::now();
+            while lines.tasks().1.is_empty() {
+                assert!(clock.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            gone.store(true, Ordering::SeqCst);
+            lines.freed.notify_all();
+        });
+        assert_eq!(lines.cut_now(at).iter().filter(|c| c.0 == 8).count(), 1);
+        drop((check_7, check_3, check_4, check_5, check_6, through));
+    }
+
+    #[test]
+    fn a_restart_waits_longer_only_for_a_known_command_and_only_until_it_ran_the_longest() {
+        let secs = Duration::from_secs;
+        let most = secs(45 * 60);
+        // A command of a kind that was cut before is waited for until it has run for the longest in all.
+        assert_eq!(waited_longer(most, secs(0), true), Some(most));
+        assert_eq!(
+            waited_longer(most, secs(20 * 60), true),
+            Some(secs(25 * 60))
+        );
+        assert_eq!(waited_longer(most, secs(45 * 60 - 1), true), Some(secs(1)));
+        // Once it has run that long, no longer: a command that never ends holds no restart back for ever.
+        assert_eq!(waited_longer(most, most, true), None);
+        assert_eq!(waited_longer(most, secs(3 * 60 * 60), true), None);
+        // One that was not cut before is never waited for past the restart's time.
+        assert_eq!(waited_longer(most, secs(0), false), None);
+        assert_eq!(waited_longer(most, secs(20 * 60), false), None);
     }
 
     #[test]
