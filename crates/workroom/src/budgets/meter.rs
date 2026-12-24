@@ -250,8 +250,14 @@ pub const NEVER_ENDED: &str =
 /// was not counted why. So do the turn and its conversation, of its cost.
 pub fn meter_cut(conn: &Connection, turn_id: i64, state: &str, now: i64) -> Result<(), String> {
     let tx = db::write_tx(conn)?;
+    meter_cut_in(&tx, turn_id, state, now)?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// The same, inside a transaction of the caller.
+pub fn meter_cut_in(tx: &Connection, turn_id: i64, state: &str, now: i64) -> Result<(), String> {
     db::exec(
-        &tx,
+        tx,
         "UPDATE meter SET state = ?1, ended_ts = ?2, \
            no_cost = CASE WHEN cost_usd IS NOT NULL THEN '' WHEN no_cost != '' THEN no_cost ELSE ?3 END, \
            no_tokens = CASE WHEN input_tokens IS NOT NULL THEN '' WHEN no_tokens != '' THEN no_tokens ELSE ?3 END \
@@ -259,7 +265,7 @@ pub fn meter_cut(conn: &Connection, turn_id: i64, state: &str, now: i64) -> Resu
         params![state, now, NEVER_ENDED, turn_id],
     )?;
     let why = db::one(
-        &tx,
+        tx,
         "SELECT no_cost FROM meter WHERE turn_id = ?1",
         params![turn_id],
     )?
@@ -267,17 +273,17 @@ pub fn meter_cut(conn: &Connection, turn_id: i64, state: &str, now: i64) -> Resu
     .unwrap_or_default();
     if !why.is_empty() {
         db::exec(
-            &tx,
+            tx,
             "UPDATE turns SET no_cost = ?1 WHERE id = ?2",
             params![why, turn_id],
         )?;
         db::exec(
-            &tx,
+            tx,
             "UPDATE sessions SET no_cost = ?1 WHERE id = (SELECT session_id FROM turns WHERE id = ?2)",
             params![why, turn_id],
         )?;
     }
-    tx.commit().map_err(|e| e.to_string())
+    Ok(())
 }
 
 /// The turns that were running when the last Workroom ended.

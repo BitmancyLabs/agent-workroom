@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 /** `context` is the size the server says; `said_once_loaded`: it says none yet, and does once the model is loaded. */
 type FoundModel = { name: string; context: number | null; said_once_loaded: boolean; cloud: boolean };
-/** `unnameable` models have a name no account can hold; `embeddings` ones answer no question. Neither is in `models`. */
+/** `unnameable` models have a name no account can hold; `embeddings` ones only help a search and answer no question. Neither is in `models`. */
 type FoundServer = {
   base_url: string; program: string | null; password: boolean; loading: boolean;
   total: number; unnameable: number; embeddings: number; models: FoundModel[];
@@ -61,7 +61,7 @@ const sizeWords = (m: FoundModel) => [
 function noneToPick(s: FoundServer): string {
   if (!s.unnameable && !s.embeddings) return `It has no model yet. Get one with ${s.program ?? "it"}, then look again.`;
   const name = `Workroom can’t use ${s.unnameable === 1 ? "its name" : "their names"}: a name may have letters, digits and . _ : / - @ + only, so no blanks and no brackets. Give the model a plain name in the server${s.program === "llama.cpp" ? " (llama.cpp: --alias NAME)" : ""}, then look again.`;
-  const embeddings = "only make embeddings (numbers for a search) and answer no questions.";
+  const embeddings = "only help a search (they make embeddings, or sort what it found) and answer no questions.";
   if (!s.embeddings) return `It has ${s.unnameable === 1 ? "a model" : `${s.unnameable} models`}, but ${name}`;
   if (!s.unnameable) return `Its models ${embeddings} Get one that chats, then look again.`;
   return `Some of its models ${embeddings} It has ${s.unnameable === 1 ? "one other" : `${s.unnameable} others`}, but ${name}`;

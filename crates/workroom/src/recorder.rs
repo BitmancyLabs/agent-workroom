@@ -38,6 +38,8 @@ use store::Store;
 pub(crate) struct Waits {
     /// By a step that is asked first, in all: the lock, what waits before it, and its own entry.
     pub ask: Duration,
+    /// By one try of such a step. Between two tries it lets go of the record's lock: who reads the record waits no longer.
+    pub each: Duration,
     /// By a step that happened, before it is kept in the file of waiting steps.
     pub happened: Duration,
     /// Between two tries to write what waits.
@@ -47,7 +49,8 @@ pub(crate) struct Waits {
 impl Default for Waits {
     fn default() -> Waits {
         Waits {
-            ask: Duration::from_secs(5),
+            ask: store::giving_way::WAIT,
+            each: Duration::from_secs(5),
             happened: Duration::from_secs(1),
             again: Duration::from_millis(500),
         }
@@ -237,26 +240,43 @@ impl Recorder {
     /// record, and must not happen.
     pub fn ask(&self, e: Entry) -> Result<u64, String> {
         let until = Instant::now() + self.waits.ask;
-        let mut held = lock_by(&self.to, until).ok_or(BUSY)?;
+        loop {
+            let this = until.min(Instant::now() + self.waits.each);
+            match self.ask_by(&e, this) {
+                // Its time was up, and nothing of it is in the record: once more, after who reads the record.
+                Err((_, false)) if Instant::now() >= this && this < until => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                tried => return tried.map_err(|(why, _)| why),
+            }
+        }
+    }
+
+    /// One try of [`Recorder::ask`], given up at `until`. An error says why, and whether the entry may be in the record
+    /// all the same.
+    fn ask_by(&self, e: &Entry, until: Instant) -> Result<u64, (String, bool)> {
+        let mut held = lock_by(&self.to, until).ok_or((BUSY.to_string(), false))?;
         held.1.give_up_at(Some(until));
-        self.write_waiting(&mut held, until)
-            .map_err(|e| format!("steps that happened before this one wait to be written: {e}"))?;
+        self.write_waiting(&mut held, until).map_err(|e| {
+            let why = format!("steps that happened before this one wait to be written: {e}");
+            (why, false)
+        })?;
         let (record, store) = &mut *held;
         let entry = NewEntry {
             org: "local",
             actor: &e.actor,
             action: &e.action,
             subject: &e.subject,
-            detail: e.detail,
+            detail: e.detail.clone(),
         };
         let made = record
             .append_until(entry, now_ts(), Some(until), store)
-            .map_err(|f| f.why)?;
+            .map_err(|f| (f.why, f.may_stand.is_some()))?;
         match made.get("seq") {
             Some(Value::Int(n)) => n
                 .parse()
-                .map_err(|_| "the new entry's number is not a number".into()),
-            _ => Err("the new entry has no number".into()),
+                .map_err(|_| ("the new entry's number is not a number".into(), true)),
+            _ => Err(("the new entry has no number".into(), true)),
         }
     }
 

@@ -53,7 +53,8 @@ pub(super) struct Found {
     pub loading: bool,
     pub models: Vec<Model>,
     /// How many more it lists that no account can use: those with a name an account can't hold (a file's path with a
-    /// blank or a bracket, say), and those that make embeddings, which answer no question.
+    /// blank or a bracket, say), and those that only help a search: they make embeddings or rank results, and answer
+    /// no question.
     pub unnameable: usize,
     pub embeddings: usize,
 }
@@ -138,6 +139,13 @@ fn told(server: &ModelServer, found: Found) -> Value {
     })
 }
 
+/// Whether a model's name says that it only makes embeddings or ranks a search's results. Of the servers only LM Studio
+/// says what a model is for: llama.cpp's server and Ollama list one like any other.
+fn only_for_search(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.contains("embed") || name.contains("rerank")
+}
+
 /// Whether Ollama runs the model on its maker's servers and not on this machine: such a model's tag says so.
 fn in_the_cloud(name: &str) -> bool {
     name.rsplit_once(':')
@@ -188,6 +196,9 @@ pub(super) fn look(server: &ModelServer, password: Option<&Password>) -> Option<
     let all = listed.len();
     listed.retain(|(name, _)| model_ok(name).is_ok());
     found.unnameable = all - listed.len();
+    let nameable = listed.len();
+    listed.retain(|(name, _)| !only_for_search(name));
+    found.embeddings = nameable - listed.len();
     found.models = listed
         .iter()
         .map(|(name, m)| Model {
@@ -223,7 +234,7 @@ pub(super) fn look(server: &ModelServer, password: Option<&Password>) -> Option<
     } else if let Some(studio) = answers("/api/v1/models").and_then(|v| studio_sizes(&v)) {
         found.program = Some("LM Studio");
         found.models.retain(|m| !studio.not_chat.contains(&m.name));
-        found.embeddings = listed.len() - found.models.len();
+        found.embeddings += listed.len() - found.models.len();
         for m in &mut found.models {
             let loaded = studio.sizes.get(&m.name);
             m.context = loaded.copied().flatten();
@@ -777,6 +788,16 @@ mod tests {
             (found.models.len(), found.unnameable, found.embeddings),
             (0, 0, 2)
         );
+        // Another program does not say what its models are for: their names do.
+        let named = serve_pages(vec![(
+            "/v1/models",
+            200,
+            LLAMA,
+            json!({"data": [{"id": "Qwen3-Embedding-0.6B"}, {"id": "bge-reranker-v2-m3"}, {"id": "qwen3-coder"}]}),
+        )]);
+        let found = look(&named, None).unwrap();
+        assert_eq!(names(&found), [("qwen3-coder", None)]);
+        assert_eq!((found.unnameable, found.embeddings), (0, 2));
     }
 
     /// Where the size is not said, it is told whether it will be once the model is loaded.

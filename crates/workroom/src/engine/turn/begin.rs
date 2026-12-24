@@ -675,7 +675,8 @@ impl Engine {
                 );
             }
         }
-        self.abandon_turn(live, ctx, "the turn's thread could not be started");
+        // Who asked for it waits, and so does every other start: its end is tried once.
+        self.abandon_turn(live, ctx, "the turn's thread could not be started", true);
         // A turn that never ran uses no turn a person allowed past a budget.
         if let Err(why) = self.db(|c| budgets::untake_allowed(c, &ctx.allowed)) {
             eprintln!(

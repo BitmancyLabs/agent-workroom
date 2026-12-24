@@ -25,7 +25,7 @@ impl Engine {
                 }));
                 if ran.is_err() {
                     let why = "Workroom hit a fault of its own in this turn";
-                    me.abandon_turn(&live, &ctx, why);
+                    me.abandon_turn(&live, &ctx, why, false);
                     me.room_turn_lost(ctx.task_id, ctx.turn_id, why);
                 }
                 // The place it had is free: the next turn that waits in line for it starts.
@@ -125,7 +125,7 @@ impl Engine {
         });
         if let Err(e) = started {
             self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
-            self.set_task(ctx.task_id, TaskState::Idle, &e.text);
+            self.set_task_for_sure(ctx.task_id, TaskState::Idle, &e.text);
             // No turn runs now, and none ends to look: the items it made may have ended meanwhile.
             self.children_soon(ctx.task_id);
             // A team chat waiting for this agent's answer is told none comes, and goes on.
