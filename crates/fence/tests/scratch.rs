@@ -12,7 +12,7 @@ use fence::Backend;
 
 #[path = "cases/session_cases.rs"]
 mod cases;
-use cases::{sh, FENCE, NOW};
+use cases::{sh, FENCE};
 
 const MB: u64 = 1 << 20;
 /// The file system type numbers `stat -f` gives.
@@ -78,7 +78,7 @@ fn started(run: &mut Run) -> (Child, String) {
 
 /// What a whole run of `script` prints.
 fn printed(session: &mut Session, script: &str) -> String {
-    let mut run = session.command(&sh(script), NOW).expect("a command");
+    let mut run = session.command(&sh(script)).expect("a command");
     let out = run.command.stderr(Stdio::inherit()).output().expect("runs");
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
@@ -104,7 +104,7 @@ fn a_large_scratch_file_takes_the_disk_and_not_the_memory() {
     let mut session = Session::start(place.start()).expect("starts");
     let before = files_in_memory();
     let script = "for d in /tmp /var/tmp; do head -c 268435456 /dev/zero > $d/big; done; echo written; read end";
-    let mut run = session.command(&sh(script), NOW).expect("a command");
+    let mut run = session.command(&sh(script)).expect("a command");
     let dir = run.scratch_dir().expect("behind a fence");
     let (mut child, line) = started(&mut run);
     assert_eq!(line, "written");
@@ -166,7 +166,7 @@ fn a_secret_in_the_home_or_in_a_folder_kept_in_memory_never_reaches_the_disk() {
     let mut session = Session::start(start).expect("starts");
     let script =
         "echo s > $HOME/key; echo s > /tmp/kept-1/key; echo s > /tmp/seen; echo ready; read end";
-    let mut run = session.command(&sh(script), NOW).expect("a command");
+    let mut run = session.command(&sh(script)).expect("a command");
     let tmp = run.scratch_dir().expect("behind a fence").join("tmp");
     let (mut child, line) = started(&mut run);
     assert_eq!(line, "ready");
@@ -184,7 +184,7 @@ fn two_sandboxes_and_two_commands_of_one_do_not_see_each_others_scratch_files() 
     let place = Place::new("apart");
     let mut session = Session::start(place.start()).expect("starts");
     let hold = "echo mine > /tmp/mine; echo mine > /var/tmp/mine; echo ready; read end";
-    let mut first = session.command(&sh(hold), NOW).expect("a command");
+    let mut first = session.command(&sh(hold)).expect("a command");
     let (mut child, line) = started(&mut first);
     assert_eq!(line, "ready");
     // Another session with the same place for its scratch folders, and the same session's next command.
@@ -227,7 +227,7 @@ fn nothing_is_left_after_an_end_or_a_kill_and_a_link_left_leads_nowhere() {
     assert_eq!(place.left(), 0);
     // It is killed while it writes.
     let busy = format!("{leave}; while :; do echo x >> /var/tmp/more; : > /var/tmp/n$$; done");
-    let mut run = session.command(&sh(&busy), NOW).expect("a command");
+    let mut run = session.command(&sh(&busy)).expect("a command");
     let (mut child, line) = started(&mut run);
     assert_eq!(line, "ready");
     assert_eq!(place.left(), 1);
@@ -244,7 +244,7 @@ fn nothing_is_left_after_an_end_or_a_kill_and_a_link_left_leads_nowhere() {
     let mut start = own.start();
     start.scratch = own.base.join("session/scratch");
     let mut session = Session::start(start).expect("starts");
-    let run = session.command(&sh("true"), NOW).expect("a command");
+    let run = session.command(&sh("true")).expect("a command");
     session.discard().expect("discarded");
     let before = std::time::Instant::now();
     drop(run);
@@ -285,7 +285,7 @@ for at in ("/tmp/s", "/var/tmp/s", os.environ["HOME"] + "/s"):
     a, _ = s.accept(); a.sendall(b"hi"); print(c.recv(2).decode())
 "#;
     let mut run = session
-        .command(&["/usr/bin/python3".into(), "-".into()], NOW)
+        .command(&["/usr/bin/python3".into(), "-".into()])
         .expect("a command");
     let mut child = run
         .command

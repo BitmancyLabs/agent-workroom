@@ -10,7 +10,7 @@
 //! person's command. It is never taken from a folder that an agent's run wrote into, or one task could hand its build to
 //! the next. It may start from the ready-made build before it, which came from here too.
 //!
-//! **Who gets it.** A task's first run gets a copy, files of its own (`cp`, cloned blocks where the file system can), so
+//! **Who gets it.** A task's first run gets a copy, files of its own (with cloned blocks where the file system can), so
 //! nothing a task writes reaches the kept build or another task. The sandbox is not shown the kept one. The project's
 //! check never uses any of it.
 //!
@@ -31,6 +31,11 @@
 //! saw one that the task does not have. So before a build is replaced, each task at work that could use it and not the
 //! next is given it ([`Engine::left_behind`]). What Cargo built is of use all the same (`cargos.rs`).
 //!
+//! **Before it is needed.** Copying takes as long as much of what it saves, and an agent reads before it runs anything. So
+//! where a task is likely to make a run, its copy is made while its agent works, at the lowest priority (`ahead.rs`,
+//! [`Engine::copy_ahead`]), as `aN.aheadK` with its list beside it once it is whole. The task's first run takes it over, and
+//! only then, with the files as they are, is it asked whether it can be used. A turn that ends without a run leaves none.
+//!
 //! **A task without one.** Its runs go on from each other too, at the place of its own copy (`Files::apart`). They are given
 //! their files' times by the same list, since a file that the agent put back, or wrote while a run went, may be older than
 //! what was built from another content of it.
@@ -38,8 +43,11 @@
 use std::collections::{BTreeMap, HashSet as Set};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::Weak;
 use std::time::{Instant, SystemTime};
 
+use super::ahead::{self, Copier, Copying, Start};
 use super::cargos;
 use super::check::tail;
 use super::*;
@@ -53,10 +61,29 @@ const SAID: usize = 4000;
 const GROWN: f64 = 1.5;
 /// For how long after a turn has ended its task still counts as at work, in seconds ([`Engine::left_behind`]).
 const STILL_AT_WORK: i64 = 3600;
+/// How long a run waits for its copy before that is said, and the call that asked for it comes back.
+const SAID_AFTER: Duration = Duration::from_secs(2);
+/// How many of a task's turns may end without a test run and still have the next one's copy made ahead.
+const TURNS_WITHOUT: i64 = 2;
+/// How many of a project's last tasks say whether its agents run tests, how few of them say nothing yet, and which part
+/// of them must have made a run: one in so many.
+const TASKS_ASKED: i64 = 10;
+const TOO_FEW: usize = 3;
+const ONE_IN: usize = 3;
+/// In the name of a copy that is made before a task's first run, after the task's own folder and before a number.
+pub(super) const AHEAD: &str = ".ahead";
 /// In `sP`: the build itself, beside [`ABOUT`]. Its list of files is beside it too ([`list_of`]).
 const BUILD: &str = "build";
+/// In `sP`: what is in the build, with a hash of each file ([`ahead::contents`]).
+const CONTENTS: &str = "contents";
 /// In `sP`, written last: what it was made from and how big it is.
 const ABOUT: &str = "about.json";
+/// In [`ABOUT`]: it was made in place of a damaged one of the same commit. In a project's `ready_said`: that commit, until
+/// the one in its place is made.
+const IN_PLACE: &str = "in_place_of_damaged";
+const DAMAGED: &str = "damaged";
+/// Why no copy is made, or goes on, where the disk is short.
+pub(super) const NO_ROOM: &str = "the disk has too little room for it";
 
 /// A time as the file system has it: seconds and nanoseconds.
 type Time = (i64, u32);
@@ -798,19 +825,40 @@ fn bytes_of(top: &Path) -> u64 {
     sum
 }
 
-/// Copy the folder `from` to `to`, which is not there, with its times, links and files of several names as they are. The
+/// Copy the kept build in `from` to `to`, which is not there, as it was made: times, links and files of several names. The
 /// files are new ones: a write to one side is not seen on the other. What a copy that fails leaves is removed.
 fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
-    let out = Command::new("/usr/bin/cp")
-        .args(["-a", "--reflink=auto", "--no-target-directory", "--"])
-        .args([from, to])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        return Ok(());
+    let copied = fence::sys::open_dir_readable(from)
+        .map_err(|e| e.to_string())
+        .and_then(|top| Copier::new(top, to, contents_of(from)?))
+        .and_then(|mut copier| copier.whole());
+    if copied.is_err() {
+        check::remove_tree(to);
     }
-    check::remove_tree(to);
-    Err(tail(String::from_utf8_lossy(&out.stderr).trim(), 300))
+    copied
+}
+
+/// What is to be in the kept build `build` (`sP/build`), as it was noted beside it when it was made. None for one from
+/// before Workroom noted that; an error where the note is gone or cannot be read, and then the build is not to be used.
+fn contents_of(build: &Path) -> Result<Option<ahead::Contents>, String> {
+    let kept = build.parent().unwrap_or(build);
+    if about(kept).is_some_and(|a| a["noted"] != json!(true)) {
+        return Ok(None);
+    }
+    std::fs::read(kept.join(CONTENTS))
+        .ok()
+        .and_then(|text| ahead::read_contents(&text))
+        .map(Some)
+        .ok_or_else(|| "the note of what is in it cannot be read".into())
+}
+
+/// Has the agent's work copy `copy` a folder of its own, with something in it, for each of the build's folders `kept`? One
+/// that holds nothing and that git leaves out (`ignored`) counts as not there ([`check::nobodys`]).
+fn built_itself(kept: &[OsString], copy: &Path, ignored: impl Fn(&str) -> bool) -> bool {
+    let own = check::top_names(copy);
+    !kept.is_empty()
+        && kept.iter().all(|name| own.contains(name))
+        && check::nobodys(copy, kept, ignored).is_empty()
 }
 
 /// A run whose build output is kept in a folder of its own, for [`Engine::check_in_sandbox`].
@@ -832,6 +880,10 @@ pub(super) struct Kept {
     /// This is a task's first run, and it is to start from the project's ready-made build, which is here: `folder` has
     /// nothing yet ([`Engine::settle_kept`]).
     ready: Option<PathBuf>,
+    /// The copy of it that is there already: `ready` is where that is.
+    ahead: Option<Arc<Copying>>,
+    /// Why there is no copy, where it is a first run without one.
+    no_copy: Option<String>,
     /// Nothing was kept as this run was asked for. What is there later was given meanwhile.
     first: bool,
     /// The folders of the agent's work copy that count as if they were not there ([`check::nobodys`]), for this run.
@@ -861,6 +913,8 @@ impl Kept {
             began: None,
             copied: None,
             ready: None,
+            ahead: None,
+            no_copy: None,
             first: false,
             nobodys: Vec::new(),
         }
@@ -875,10 +929,7 @@ impl Kept {
             return false;
         }
         let from = self.ready.as_ref().unwrap_or(&self.folder);
-        let (kept, own) = (check::top_names(from), check::top_names(copy));
-        !kept.is_empty()
-            && kept.iter().all(|name| own.contains(name))
-            && check::nobodys(copy, &kept, ignored).is_empty()
+        built_itself(&check::top_names(from), copy, ignored)
     }
 
     /// The work is about to be copied for this run.
@@ -1156,15 +1207,30 @@ impl Engine {
     }
 
     /// The build a task's runs keep. Its first run is to start from a copy of the project's ready-made build, where there
-    /// is one and the disk has room for it.
-    pub(super) fn kept_for_runs(&self, task_id: i64, project: &Value) -> Kept {
+    /// is one and the disk has room for it. `no_copy`: why it has none, as [`Engine::copy_for_run`] said.
+    pub(super) fn kept_for_runs(
+        &self,
+        task_id: i64,
+        project: &Value,
+        no_copy: Option<&str>,
+    ) -> Kept {
         let keep = self.builds().join(format!("a{task_id}"));
         let mut ready = None;
         // An empty one is left of a first run that was cut off before it had its copy.
         let _ = std::fs::remove_dir(&keep);
         let first = std::fs::symlink_metadata(&keep).is_err();
+        let (mut ahead, mut why) = (None, None);
         if first {
-            ready = self.ready_for(task_id, project);
+            match self.ahead_for_run(task_id) {
+                Ok(copy) => {
+                    ready = Some(copy.folder.clone());
+                    ahead = Some(copy);
+                }
+                Err(e) => {
+                    ready = self.ready_for(task_id, project);
+                    why = Some(no_copy.unwrap_or(e).to_string());
+                }
+            }
         }
         // The first second of the first turn still counts as before it: the work was often laid out in that second, and no
         // agent changes a file, builds, and puts it back in one.
@@ -1190,6 +1256,8 @@ impl Engine {
                 None => Files::unknown(None),
             });
             kept.ready = ready;
+            kept.ahead = ahead;
+            kept.no_copy = why;
         }
         kept
     }
@@ -1220,9 +1288,11 @@ impl Engine {
     /// there, and the run builds from nothing.
     pub(super) fn settle_kept(&self, kept: &mut Kept, work: &Path, copy: &Path, repo: &Path) {
         let mut first = kept.ready.take();
-        // Held until it is copied: the ready-made build is not replaced meanwhile. And from here on the task is given none:
-        // its folder is there.
-        let _held = kept.first.then(|| lock(&self.ready));
+        // The task's own copy, which is there since before this run had its place ([`Engine::copy_for_run`]).
+        let own = kept.ahead.take();
+        // From here on the task is given none: its folder is there. One that is being given right now is waited for. With a
+        // copy of its own a task has no part in that.
+        drop((kept.first && own.is_none()).then(|| lock(&self.ready)));
         if kept.first {
             // The task may have been given one since this run was asked for ([`Engine::give_ready`]). A run that was not to
             // start from one has its work at another place, so it cannot use it.
@@ -1264,9 +1334,12 @@ impl Engine {
                 return;
             }
             (Some(build), fit @ (Fit::Whole | Fit::OnlyCargos(..))) => {
-                let clock = Instant::now();
                 let mut only = String::new();
-                let mut copied = Self::copy_build(&build, &kept.folder);
+                // This run has a place on the machine: nothing is copied any more, which could take minutes.
+                let mut copied = match &own {
+                    Some(_) => Self::move_build(&build, &kept.folder),
+                    None => Err(clip(kept.no_copy.as_deref().unwrap_or("none was made"), 300)),
+                };
                 if let Fit::OnlyCargos(why, stays) = &fit {
                     only = format!(" Only what Cargo built in it is used: {}.", clip(why, 300));
                     copied = copied.and_then(|()| keep_only_cargos(kept, *stays));
@@ -1274,11 +1347,19 @@ impl Engine {
                 match copied {
                     Ok(()) => {
                         kept.write_begun();
+                        let how = own.as_ref().map_or(String::new(), |copy| {
+                            let waited = copy.waited_secs();
+                            match copy.early {
+                                true if waited < 0.5 => "copied while the agent worked".to_string(),
+                                true => format!(
+                                    "copied while the agent worked; this run waited {waited:.0} s for the rest"
+                                ),
+                                false => format!("copied in {waited:.0} s"),
+                            }
+                        });
                         format!(
-                            "This task's test runs start from a copy of the project's ready-made build ({}, copied in \
-                             {:.0} s).{only}",
+                            "This task's test runs start from a copy of the project's ready-made build ({}, {how}).{only}",
                             crate::copy_size::bytes_words(bytes_of(&kept.folder)),
-                            clock.elapsed().as_secs_f64()
                         )
                     }
                     Err(why) => {
@@ -1305,8 +1386,425 @@ impl Engine {
             (None, Fit::Not(_)) => return,
         };
         if let Some(task_id) = kept.task {
+            // What is left of the copy: all of it where it could not be used.
+            if let Some(copy) = &own {
+                self.drop_this(task_id, copy);
+            }
             self.tell(task_id, 0, &said);
         }
+    }
+
+    /// A task's agent begins to work: where the task has made no test run yet and is likely to make one, its copy of the
+    /// ready-made build is made meanwhile, at the lowest priority. `floor`: how many bytes of the disk Workroom wants to keep free.
+    /// The caller sees to it that the turn's end comes after this ([`Engine::drop_unused_ahead`]).
+    pub(super) fn copy_ahead(&self, ctx: &TurnCtx, floor: u64) {
+        let (task_id, turn_id, head) = (ctx.task_id, ctx.turn_id, ctx.head.clone());
+        let project = self.checked_project(task_id);
+        let Some(project) = project.filter(|p| !ctx.read_only && command_of(p).is_some()) else {
+            return;
+        };
+        let Some(engine) = self.me.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        let Some(copy) = self.new_copy(task_id, true) else {
+            return;
+        };
+        let (then, own) = (Arc::clone(&engine), Arc::clone(&copy));
+        copy.go(
+            move |copy| engine.begin_ahead(copy, (task_id, turn_id), &project, &head, floor),
+            move |whole| {
+                if !whole {
+                    then.no_copy_of_it(task_id, &own);
+                }
+            },
+        );
+    }
+
+    /// The copy `copy` of a task did not become whole: what is there of it goes, and where the ready-made build is to
+    /// blame, that does too. Never another copy, which a run may have begun meanwhile.
+    fn no_copy_of_it(&self, task_id: i64, copy: &Arc<Copying>) {
+        self.forget_damaged(task_id, copy);
+        self.drop_this(task_id, copy);
+    }
+
+    /// A copy for the task, not begun yet; none when it has one, or keeps a build of its own runs.
+    fn new_copy(&self, task_id: i64, early: bool) -> Option<Arc<Copying>> {
+        let mut ahead = lock(&self.ahead);
+        if ahead.contains_key(&task_id) || self.keeps_a_build(task_id) {
+            return None;
+        }
+        // Never a name that was used: what is left of one before may still be on its way out.
+        static NUMBERS: AtomicI64 = AtomicI64::new(1);
+        let n = NUMBERS.fetch_add(1, Ordering::SeqCst);
+        let folder = self.builds().join(format!("a{task_id}{AHEAD}{n}"));
+        let list = list_of(&folder);
+        let copy = Arc::new(Copying::new(folder, list, early));
+        ahead.insert(task_id, Arc::clone(&copy));
+        Some(copy)
+    }
+
+    /// Whether a task gets a copy ahead, and what of. Asked on the copy's own thread. An error says why not: nobody is told,
+    /// since its first run looks again, and says what is to be said.
+    fn begin_ahead(
+        &self,
+        copy: &Copying,
+        (task_id, turn_id): (i64, i64),
+        project: &Value,
+        head: &str,
+        floor: u64,
+    ) -> Result<Start, String> {
+        let project_id = project["id"].as_i64().unwrap_or(0);
+        if !self.likely_to_run(project_id, task_id, turn_id)? {
+            return Err("this task is not likely to run a test".into());
+        }
+        let least = free_beside_ahead(floor);
+        let repo = Path::new(project.folder());
+        self.open_ready(copy, project_id, least, |build, commit, _| {
+            // Its run would refuse it, unless the task gets another version of the project before.
+            goes_on_to(repo, commit, head, cargos::any_in(build))
+        })
+    }
+
+    /// The project's ready-made build, opened to be copied to `copy`, where `fits` says that this may be of use, by the
+    /// build, its commit and the list of its files, and where `least` bytes of the disk stay free beside it and beside what
+    /// the other copies under way still write. Once a run waits for it, it goes on down to [`crate::disk::LOW_SPACE`].
+    fn open_ready(
+        &self,
+        copy: &Copying,
+        project_id: i64,
+        least: u64,
+        fits: impl FnOnce(&Path, &str, &Files) -> bool,
+    ) -> Result<Start, String> {
+        // Only until the build is open: it may be replaced while it is copied.
+        let _held = lock(&self.ready);
+        let ready = self.ready_dir(project_id);
+        let about = about(&ready).ok_or("there is no ready-made build")?;
+        let build = ready.join(BUILD);
+        let list = files_for_a_copy(&build).ok_or("its list of files cannot be read")?;
+        if !fits(&build, about["commit"].as_str().unwrap_or(""), &list) {
+            return Err("it does not fit the task".into());
+        }
+        let bytes = about["bytes"].as_u64().unwrap_or(0);
+        // Under `ready`, so of two that ask at once the second counts the first.
+        let under_way = lock(&self.ahead)
+            .values()
+            .fold(0u64, |sum, c| sum.saturating_add(c.still_to_write()));
+        let free = crate::disk::free_now(&self.home).unwrap_or(0);
+        if free < least.saturating_add(bytes).saturating_add(under_way) {
+            return Err(NO_ROOM.into());
+        }
+        copy.takes(bytes);
+        let from = fence::sys::open_dir_readable(&build).map_err(|e| e.to_string())?;
+        copy.reads_from(&from).map_err(|e| e.to_string())?;
+        let contents = contents_of(&build).inspect_err(|_| copy.say_damaged())?;
+        let home = self.home.clone();
+        Ok(Start {
+            copier: Copier::new(from, &copy.folder, contents)?,
+            list: list.text(),
+            bytes,
+            room: Box::new(move |a_run_waits| {
+                let least = if a_run_waits {
+                    crate::disk::LOW_SPACE
+                } else {
+                    least
+                };
+                crate::disk::free_now(&home).is_some_and(|free| free >= least)
+            }),
+        })
+    }
+
+    /// A task's run that may build something is about to ask for its place on the machine. Where it is the first, its copy
+    /// of the ready-made build is made before that, or the rest of it, at ordinary priority: a copy holds no place that
+    /// another command could have. `says` is called when that takes longer than a moment. It ends too when the agent's turn
+    /// does, as `gone` says then. Whether the copy fits is said for sure only once the run has its files
+    /// ([`Engine::settle_kept`]); what surely does not is not copied. The copy that is there for the run, for the caller to
+    /// drop once the run is over ([`Engine::drop_this`]), or why there is none ([`Engine::kept_for_runs`] takes it).
+    pub(super) fn copy_for_run(
+        &self,
+        task_id: i64,
+        project: &Value,
+        (repo, work): (&Path, &Path),
+        gone: &dyn Fn() -> bool,
+        says: &(dyn Fn() + Sync),
+    ) -> Result<Option<Arc<Copying>>, String> {
+        // Left of a run that was cut off, or that used the agent's own build.
+        let _ = std::fs::remove_dir(self.builds().join(format!("a{task_id}")));
+        if command_of(project).is_none() || !self.no_run_yet(task_id) {
+            return Ok(None);
+        }
+        let build = self.ready_dir(project["id"].as_i64().unwrap_or(0));
+        let kept = check::top_names(&build.join(BUILD));
+        if built_itself(&kept, work, |n| worktree::ignores_in(repo, work, n)) {
+            return Ok(lock(&self.ahead).get(&task_id).cloned());
+        }
+        // Counted from here: also whether there is to be a copy may take long to say, while others are made.
+        let (over, waits) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|threads| {
+            let tells = move || {
+                if waits.recv_timeout(SAID_AFTER) == Err(RecvTimeoutError::Timeout) {
+                    says();
+                }
+            };
+            let told = std::thread::Builder::new().spawn_scoped(threads, tells);
+            if told.is_err() {
+                says();
+            }
+            let went = self.wait_for_copy(task_id, project, work, gone);
+            drop(over);
+            went.map(Some)
+        })
+    }
+
+    /// The copy a run is to have, whole: the one that was begun ahead, or else a new one.
+    fn wait_for_copy(
+        &self,
+        task_id: i64,
+        project: &Value,
+        work: &Path,
+        gone: &dyn Fn() -> bool,
+    ) -> Result<Arc<Copying>, String> {
+        let clock = Instant::now();
+        let before = lock(&self.ahead).get(&task_id).cloned();
+        let before = before.filter(|copy| {
+            copy.want();
+            let there = copy.is_there();
+            if !there {
+                // None was made ahead, for a reason that may not hold for a run.
+                self.no_copy_of_it(task_id, copy);
+            }
+            there
+        });
+        let copy = match before {
+            Some(copy) => copy,
+            None => {
+                let copy = self.new_copy(task_id, false).ok_or("the task has one")?;
+                copy.want();
+                // One that was stopped, or whose turn is over, needs none. Asked once the new copy can be found: what ends
+                // a run says so first and drops the task's copy after it.
+                if gone() {
+                    self.drop_this(task_id, &copy);
+                    return Err("it was not needed any more".into());
+                }
+                copy.begin(|copy| {
+                    self.open_ready(
+                        copy,
+                        project["id"].as_i64().unwrap_or(0),
+                        crate::disk::LOW_SPACE,
+                        |build, _, list| may_fit(list, work, cargos::any_in(build)),
+                    )
+                });
+                copy
+            }
+        };
+        copy.hurry();
+        let went = copy.wait();
+        copy.waited(clock.elapsed());
+        if went.is_err() {
+            self.no_copy_of_it(task_id, &copy);
+        }
+        went.map(|()| copy)
+    }
+
+    /// Is a run of this task waiting for its copy of the ready-made build right now, or for the word whether it gets one?
+    pub(super) fn waits_for_copy(&self, task_id: i64) -> bool {
+        lock(&self.ahead)
+            .get(&task_id)
+            .is_some_and(|copy| copy.is_waited_for())
+    }
+
+    /// What was to be copied is not what was made: the project's ready-made build is not used any more, and the next look
+    /// makes one from nothing, but only one ([`Engine::give_up_ready`]). The task whose copy found it is told.
+    fn forget_damaged(&self, task_id: i64, copy: &Copying) {
+        let Err(why) = copy.wait() else {
+            return;
+        };
+        let project = self
+            .row("tasks", task_id)
+            .and_then(|t| self.row("projects", t["project_id"].as_i64().unwrap_or(0)));
+        let (true, Ok(project)) = (copy.is_damaged(), project) else {
+            return;
+        };
+        let project_id = project["id"].as_i64().unwrap_or(0);
+        let Some(again) = self.give_up_ready(project_id, &why, |build| copy.is_of(build)) else {
+            return;
+        };
+        let why = clip(&why, 300);
+        let words = if again {
+            format!(
+                "The project's ready-made build is damaged ({why}), so nothing of it is used. It was made in place of \
+                 another damaged one, so Workroom makes no third from the same version of the project: the next is made \
+                 when the project's base branch moves, or its build command changes. Until then a task's first test run \
+                 builds everything itself. The disk may have a fault, or something may change files in Workroom's folder."
+            )
+        } else {
+            format!(
+                "The project's ready-made build is damaged ({why}), so nothing of it is used. Workroom makes a new one \
+                 from nothing. Until that is there, a task's first test run builds everything itself."
+            )
+        };
+        self.tell(task_id, 0, &words);
+    }
+
+    /// The kept build is damaged, when it is the one that `is_it` says: it is of no use from now on, and nothing goes on
+    /// from it. One is made in its place, but none after that from the same commit by the same command: something other
+    /// than chance is wrong then, and it would be made without end. `Some(true)` for such a second one; none when the build
+    /// was given up already, or replaced.
+    fn give_up_ready(
+        &self,
+        project_id: i64,
+        why: &str,
+        is_it: impl FnOnce(&Path) -> bool,
+    ) -> Option<bool> {
+        let ready = self.ready_dir(project_id);
+        let about = {
+            let _held = lock(&self.ready);
+            let about = about(&ready).filter(|_| is_it(&ready.join(BUILD)))?;
+            let _ = std::fs::remove_file(ready.join(ABOUT));
+            about
+        };
+        let again = about[IN_PLACE] == json!(true);
+        let why = clip(why, 300);
+        let (why, said) = if again {
+            let why = format!(
+                "the one that was kept is damaged ({why}), and so was the one before it from the same version of the \
+                 project, so no third is made from that"
+            );
+            // The next look takes what has its commit and its command for tried.
+            let said = json!({"state": "failed", "why": why, "ts": now(), "commit": about["commit"],
+                "made_by": about["made_by"]});
+            (why, said)
+        } else {
+            // With no commit in it the next look makes one, and after one that failed that is from nothing.
+            let why = format!("the one that was kept is damaged: {why}");
+            let said =
+                json!({"state": "failed", "why": why, "ts": now(), DAMAGED: about["commit"]});
+            (why, said)
+        };
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                &project_folder::set("ready_said = ?1", 2),
+                params![said.to_string(), project_id],
+            )
+        });
+        self.happened(
+            "workroom",
+            "project.ready_made",
+            &format!("project/{project_id}"),
+            json!({"project": project_id, "state": "damaged", "why": why}),
+        );
+        self.emit(0, 0, "state", json!({"project": project_id}));
+        Some(again)
+    }
+
+    /// Is a run of tests to be expected of this task? Not once two of its turns that could change the work ended without
+    /// one; and not where the last tasks of its project say that hardly any makes one. A project with too few of those to
+    /// say anything gets the copy: somebody has given it a command for it, and a check.
+    fn likely_to_run(&self, project_id: i64, task_id: i64, turn_id: i64) -> Result<bool, String> {
+        let number = |sql: &str, with: &[&dyn rusqlite::ToSql]| {
+            self.db(|c| {
+                c.query_row(sql, with, |r| r.get::<_, i64>(0))
+                    .map_err(|e| e.to_string())
+            })
+            .map_err(|e| e.text)
+        };
+        let without = number(
+            "SELECT COUNT(*) FROM turns t JOIN sessions s ON s.id = t.session_id \
+             WHERE s.task_id = ?1 AND t.id != ?2 AND t.state = 'done' AND t.read_only = 0",
+            &[&task_id, &turn_id],
+        )?;
+        if without >= TURNS_WITHOUT {
+            return Ok(false);
+        }
+        // Newest first, those with a turn that ended well and could change the work. Only the note that a run goes counts: it
+        // alone says whether the command only reads, and one that waits may never go.
+        let last = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT EXISTS (SELECT 1 FROM events e WHERE e.kind = 'note' AND e.task_id = k.id \
+                       AND (e.data LIKE '%\"check_try\":\"running\"%' OR e.data LIKE '%\"check_quick\":\"running\"%') \
+                       AND e.data NOT LIKE '%\"reads\":true%') AS ran \
+                     FROM tasks k WHERE k.project_id = ?1 AND k.id != ?2 AND EXISTS (SELECT 1 FROM turns t \
+                       JOIN sessions s ON s.id = t.session_id \
+                       WHERE s.task_id = k.id AND t.state = 'done' AND t.read_only = 0) \
+                     ORDER BY k.id DESC LIMIT ?3",
+                    params![project_id, task_id, TASKS_ASKED],
+                )
+            })
+            .map_err(|e| e.text)?;
+        let ran = last.iter().filter(|t| t["ran"] == json!(1)).count();
+        Ok(last.len() < TOO_FEW || ran * ONE_IN >= last.len())
+    }
+
+    /// The whole copy that is there for a task's first run, or why there is none.
+    fn ahead_for_run(&self, task_id: i64) -> Result<Arc<Copying>, &'static str> {
+        const NOT_BEGUN: &str =
+            "when this run was asked for the task had folders of its own in its place";
+        let copy = lock(&self.ahead).get(&task_id).cloned();
+        let copy = copy.ok_or(NOT_BEGUN)?;
+        let whole = copy.is_whole();
+        if whole && list_of(&copy.folder).exists() {
+            return Ok(copy);
+        }
+        self.drop_this(task_id, &copy);
+        // `disk_room.rs` clears a task's folders without a word to this.
+        Err(if whole {
+            "it was cleared away for want of room on the disk"
+        } else {
+            NOT_BEGUN
+        })
+    }
+
+    /// The turn has ended: a copy that no run came for goes. One that a run waits for right now is that run's.
+    pub(super) fn drop_unused_ahead(&self, task_id: i64) {
+        let Some(copy) = lock(&self.ahead).get(&task_id).cloned() else {
+            return;
+        };
+        if !(copy.is_taken() && self.check_line.busy(task_id)) {
+            self.drop_this(task_id, &copy);
+        }
+    }
+
+    /// Whatever is there of a task's copy made ahead goes, also in the middle of the copying.
+    pub(super) fn drop_ahead(&self, task_id: i64) {
+        let copy = lock(&self.ahead).remove(&task_id);
+        if let Some(copy) = copy {
+            self.clear_ahead(task_id, copy);
+        }
+    }
+
+    /// The copy `copy` of the task goes, and never another that has taken its place.
+    pub(super) fn drop_this(&self, task_id: i64, copy: &Arc<Copying>) {
+        {
+            let mut ahead = lock(&self.ahead);
+            if !ahead.get(&task_id).is_some_and(|c| Arc::ptr_eq(c, copy)) {
+                return;
+            }
+            ahead.remove(&task_id);
+        }
+        self.clear_ahead(task_id, Arc::clone(copy));
+    }
+
+    /// Stop a copy that is no task's any more. Its files go after, so that nobody waits for them, nor for the piece that is
+    /// being copied.
+    fn clear_ahead(&self, task_id: i64, copy: Arc<Copying>) {
+        copy.stop();
+        let me = self.me.get().and_then(Weak::upgrade);
+        let gone = move |engine: &Engine| {
+            copy.is_over();
+            engine.remove_kept(&copy.folder, &format!("t{task_id}-ahead"));
+            let _ = std::fs::remove_file(list_of(&copy.folder));
+        };
+        if let Some(engine) = me {
+            std::thread::spawn(move || gone(&engine));
+        }
+    }
+
+    /// Does a copy that is being made still read the build in `kept` (`sP`, or `sP.old`)?
+    fn is_read(&self, kept: &Path) -> bool {
+        let build = kept.join(BUILD);
+        lock(&self.ahead).values().any(|copy| copy.reads(&build))
     }
 
     /// Copy a kept build and its list to `to`, where nothing is until all of it is there. The new folder's files are
@@ -1345,6 +1843,7 @@ impl Engine {
         self.remove_kept(&keep, &format!("t{task_id}-check-build"));
         let _ = std::fs::remove_file(list_of(&keep));
         check::remove_tree(&part_of(&keep));
+        self.drop_ahead(task_id);
     }
 
     /// Look whether a project's base branch has moved since its ready-made build, and make the next one on a thread of
@@ -1417,15 +1916,31 @@ impl Engine {
         .unwrap_or_default()
         .iter()
         .filter_map(|t| Some((t["id"].as_i64()?, t["base_sha"].as_str()?)))
-        .filter(|(id, _)| self.no_run_yet(*id))
+        // One with a copy made ahead has the build it could start from.
+        .filter(|(id, _)| self.no_run_yet(*id) && !lock(&self.ahead).contains_key(id))
         .filter(|(_, base)| !goes_on_to(repo, new, base, false) && goes_on_to(repo, old, base, false))
         .map(|(id, _)| id)
         .collect()
     }
 
-    /// A task's first run makes the folder, whatever becomes of it.
+    /// A task's first run makes the folder, whatever becomes of it: nothing is put there for the task any more, as a run may
+    /// be using it.
     fn no_run_yet(&self, task_id: i64) -> bool {
         std::fs::symlink_metadata(self.builds().join(format!("a{task_id}"))).is_err()
+    }
+
+    /// Is there a build that the task's runs go on from? Not after a run that kept nothing, which leaves its folder empty:
+    /// the next run that builds asks for the ready-made build again.
+    pub(super) fn keeps_a_build(&self, task_id: i64) -> bool {
+        !check::top_names(&self.builds().join(format!("a{task_id}"))).is_empty()
+    }
+
+    /// The folders of the project's ready-made build, by name; none where it has none.
+    pub(super) fn built_folders(&self, project: &Value) -> Vec<String> {
+        let ready = self.ready_dir(project["id"].as_i64().unwrap_or(0));
+        let names = about(&ready).map(|_| check::top_names(&ready.join(BUILD)));
+        let names = names.unwrap_or_default().into_iter();
+        names.map(|n| n.to_string_lossy().into_owned()).collect()
     }
 
     /// Give a task the ready-made build in `from` before its first run, as that would have taken it: `put` copies or moves
@@ -1439,7 +1954,9 @@ impl Engine {
         let bytes = about(from.parent().unwrap_or(from))
             .and_then(|a| a["bytes"].as_u64())
             .unwrap_or(0);
-        if !self.no_run_yet(task_id)
+        let own = lock(&self.ahead).contains_key(&task_id);
+        if own
+            || !self.no_run_yet(task_id)
             || put(from, &self.builds().join(format!("a{task_id}"))).is_err()
         {
             return;
@@ -1464,7 +1981,8 @@ impl Engine {
 
     /// What is kept for the ready-made builds of projects that want none any more, and what a cut-off left of one, by
     /// name: `s3`, `s3.new` and `s3.old` in `check-builds`, `b3` (the files of the commit) in `check-copies`. None of it
-    /// is in use: nothing is being made now (`making_ready`), and a copy of `s3` holds `ready`.
+    /// is in use: nothing is being made now (`making_ready`), a copy of `s3` holds `ready`, and what a copy made ahead
+    /// still reads is left out.
     fn ready_unwanted(&self) -> Vec<String> {
         let Ok(projects) = self.db(|c| project_folder::rows(c, "WHERE archived_ts = 0", [])) else {
             return Vec::new();
@@ -1488,6 +2006,7 @@ impl Engine {
             .chain(of(self.home.join("check-copies"), 'b'))
             .filter(|(id, left, _)| *left || !wanted.contains(id))
             .map(|(_, _, name)| name)
+            .filter(|name| !self.is_read(&self.builds().join(name)))
             .collect()
     }
 
@@ -1496,6 +2015,9 @@ impl Engine {
             return self.drop_check_copy(name.trim_end_matches(".index"));
         }
         let _held = lock(&self.ready);
+        if self.is_read(&self.builds().join(name)) {
+            return;
+        }
         self.remove_kept(&self.builds().join(name), &format!("ready-{name}"));
     }
 
@@ -1506,18 +2028,24 @@ impl Engine {
         if gone() {
             return;
         }
-        let Some(_place) = self.last_heavy_place("The project's ready-made build", &gone) else {
-            return;
+        // What it goes on from is copied before it has a place on the machine, which a copy never holds.
+        let from = self
+            .row("projects", project_id)
+            .ok()
+            .and_then(|p| self.copy_of_the_one_before(&p));
+        let place = self.last_heavy_place("The project's ready-made build", &gone);
+        let Some(place) = place else {
+            return self.drop_begun(project_id);
         };
         // As it is now: the wait may have been long, and the branch moved on.
         let Ok(project) = self.row("projects", project_id) else {
-            return;
+            return self.drop_begun(project_id);
         };
         let Some(commit) = self.ready_wanted(&project) else {
-            return;
+            return self.drop_begun(project_id);
         };
         let started = Instant::now();
-        let mut said = self.make_ready_now(&project, &commit);
+        let mut said = self.make_ready_now(&project, &commit, from, place);
         // Cut off by a restart: not tried, so it is made after it.
         if gone() && said["state"] != "made" {
             return;
@@ -1543,17 +2071,78 @@ impl Engine {
         self.emit(0, 0, "state", json!({"project": project_id}));
     }
 
+    /// Where a project's next ready-made build is made, until it is whole.
+    fn next_ready(&self, project_id: i64) -> PathBuf {
+        self.builds().join(format!("s{project_id}.new"))
+    }
+
+    fn drop_begun(&self, project_id: i64) {
+        check::remove_tree(&self.next_ready(project_id));
+    }
+
+    /// Can the next one be made on from the one before, `before`?
+    fn goes_on(&self, project: &Value, before: &Value, commit: &str) -> bool {
+        let id = project["id"].as_i64().unwrap_or(0);
+        let of = |key: &str| before[key].as_u64().unwrap_or_default() as f64;
+        // After one that failed the next is made from nothing: what was kept may be what it failed on.
+        let said: Value =
+            serde_json::from_str(project["ready_said"].as_str().unwrap_or("")).unwrap_or_default();
+        said["state"] != "failed"
+            && before["made_by"].as_str() == Some(&made_by(project))
+            && of("bytes") <= GROWN * of("first_bytes")
+            && before["commit"].as_str().is_some_and(|c| {
+                let cargos = cargos::any_in(&self.ready_dir(id).join(BUILD));
+                goes_on_to(Path::new(project.folder()), c, commit, cargos)
+            })
+    }
+
+    /// Lay out a copy of the ready-made build where the next is to be made on from it. What it was made from is given, when
+    /// the copy is there.
+    fn copy_of_the_one_before(&self, project: &Value) -> Option<Value> {
+        let id = project["id"].as_i64()?;
+        self.drop_begun(id);
+        let commit = self.ready_wanted(project)?;
+        let ready = self.ready_dir(id);
+        let before = about(&ready)?;
+        let bytes = before["bytes"].as_u64().unwrap_or(0);
+        if crate::disk::disk_short(&self.home, bytes) || !self.goes_on(project, &before, &commit) {
+            return None;
+        }
+        let new = self.next_ready(id);
+        crate::fsutil::private_dir(&new).ok()?;
+        match Self::copy_build(&ready.join(BUILD), &new.join(BUILD)) {
+            Ok(()) => Some(before),
+            // Whatever the reason, the next is made from nothing.
+            Err(_) => {
+                self.drop_begun(id);
+                None
+            }
+        }
+    }
+
     /// The build itself: `state` is `made` or `failed`, with `why` and the end of what it printed.
-    fn make_ready_now(&self, project: &Value, commit: &str) -> Value {
+    /// `from`: what was laid out to go on from ([`Engine::copy_of_the_one_before`]). `place`: its place on the machine, given
+    /// back once the command has ended.
+    fn make_ready_now(
+        &self,
+        project: &Value,
+        commit: &str,
+        from: Option<Value>,
+        place: check_line::Place,
+    ) -> Value {
         let failed = |why: String, output: &str| json!({"state": "failed", "why": why, "output": tail(&redact(output), SAID)});
         let id = project["id"].as_i64().unwrap_or(0);
         let repo = PathBuf::from(project.folder());
         let ready = self.ready_dir(id);
-        let (new, old) = (
-            self.builds().join(format!("s{id}.new")),
+        let (new, mut old) = (
+            self.next_ready(id),
             self.builds().join(format!("s{id}.old")),
         );
-        check::remove_tree(&new);
+        // The branch may have moved on while this waited for its place.
+        let goes_on = from.is_some_and(|b| self.goes_on(project, &b, commit));
+        if !goes_on {
+            check::remove_tree(&new);
+        }
         let before = about(&ready);
         let of = |key: &str| {
             before
@@ -1561,8 +2150,10 @@ impl Engine {
                 .and_then(|b| b[key].as_u64())
                 .unwrap_or_default()
         };
-        // While it is made the disk holds the one before as well.
-        if crate::disk::disk_short(&self.home, of("bytes")) {
+        // While it is made the disk holds the one before as well. A copy of that is there already.
+        let more = if goes_on { 0 } else { of("bytes") };
+        if crate::disk::disk_short(&self.home, more) {
+            check::remove_tree(&new);
             return failed(
                 "the disk has too little room for it; the one before stays".into(),
                 "",
@@ -1572,19 +2163,6 @@ impl Engine {
             return failed(e, "");
         }
         let build = new.join(BUILD);
-        // After one that failed the next is made from nothing: what was kept may be what it failed on.
-        let said: Value =
-            serde_json::from_str(project["ready_said"].as_str().unwrap_or("")).unwrap_or_default();
-        let goes_on = said["state"] != "failed"
-            && before
-                .as_ref()
-                .is_some_and(|b| b["made_by"].as_str() == Some(&made_by(project)))
-            && (of("bytes") as f64) <= GROWN * of("first_bytes") as f64
-            && before
-                .as_ref()
-                .and_then(|b| b["commit"].as_str())
-                .is_some_and(|c| goes_on_to(&repo, c, commit, cargos::any_in(&ready.join(BUILD))))
-            && Self::copy_build(&ready.join(BUILD), &build).is_ok();
         // The files of the commit and nothing else: never a task's worktree, nor what is not committed in the project.
         let copy = match self.check_copy(&format!("b{id}"), &repo, commit, false) {
             Ok(copy) => copy,
@@ -1619,7 +2197,10 @@ impl Engine {
             ),
             (None, &|| {}),
         );
+        drop(place);
         let goes_on = goes_on && !kept.from_nothing;
+        // Nothing has used this one yet, and it is noted as it is after this.
+        cargos::forget_older_sessions(&build);
         let bytes = bytes_of(&build);
         let why = match end.state {
             "passed" | "unsure" if check::top_names(&build).is_empty() => {
@@ -1637,7 +2218,22 @@ impl Engine {
             return failed(why, &end.output);
         }
         let first = if goes_on { of("first_bytes") } else { bytes };
-        let words = json!({"commit": commit, "made_by": made_by(project), "bytes": bytes, "first_bytes": first});
+        let said: Value =
+            serde_json::from_str(project["ready_said"].as_str().unwrap_or("")).unwrap_or_default();
+        let words = json!({"commit": commit, "made_by": made_by(project), "bytes": bytes, "first_bytes": first, "noted": true,
+            IN_PLACE: said[DAMAGED].as_str() == Some(commit)});
+        // The disk has it now as it was made: what is read later is held against this.
+        let noted = ahead::contents(&build)
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                let private = crate::fsutil::WriteOpts::PRIVATE;
+                crate::fsutil::write_atomic(&new.join(CONTENTS), &text, private)
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(why) = noted {
+            check::remove_tree(&new);
+            return failed(format!("what is in it could not be noted: {why}"), "");
+        }
         // First the tasks at work that could use this one and not the next: a copy for each, and the last gets it as it is.
         let mut behind = before
             .as_ref()
@@ -1659,6 +2255,12 @@ impl Engine {
         )
         .and_then(|_| {
             let _held = lock(&self.ready);
+            // One that a slow copy still reads stays under its name; this one gets another, and both go at a later look.
+            let mut n = 1;
+            while self.is_read(&old) {
+                n += 1;
+                old = self.builds().join(format!("s{id}.old{n}"));
+            }
             check::remove_tree(&old);
             if ready.exists() {
                 std::fs::rename(&ready, &old)?;
@@ -1667,11 +2269,19 @@ impl Engine {
                 let _ = std::fs::rename(&old, &ready);
             })?;
             if let Some(task_id) = last.filter(|_| !crate::disk::disk_short(&self.home, 0)) {
-                self.give_ready(task_id, &old.join(BUILD), Self::move_build);
+                let put = if self.is_read(&old) {
+                    Self::copy_build
+                } else {
+                    Self::move_build
+                };
+                self.give_ready(task_id, &old.join(BUILD), put);
             }
             Ok(())
         });
-        check::remove_tree(&old);
+        // Nothing begins to read it here any more. What still does ends before the look that removes it.
+        if !self.is_read(&old) {
+            check::remove_tree(&old);
+        }
         if let Err(e) = swapped {
             check::remove_tree(&new);
             return failed(format!("it could not be put in its place: {e}"), "");
@@ -1688,6 +2298,32 @@ fn files_for_a_copy(from: &Path) -> Option<Files> {
     }
     files.ready = true;
     Some(files)
+}
+
+/// How many bytes of the disk stay free beside a copy made ahead, where Workroom wants to keep `floor` free: a quarter of
+/// that. The first run would make the same copy down to [`crate::disk::LOW_SPACE`] a little later, so waiting for more room
+/// saves none; it only leaves some for a copy that no run comes for.
+fn free_beside_ahead(floor: u64) -> u64 {
+    (floor / 4).max(crate::disk::LOW_SPACE)
+}
+
+/// May what was built with the files in `list` be of use with those in `work`? No where it is plain that [`settle`] will say
+/// no, by the same rules: a file is gone, a link leads elsewhere, a makefile is another one. The times of all files and what
+/// is new are looked at only there.
+fn may_fit(list: &Files, work: &Path, cargos: bool) -> bool {
+    list.files.iter().all(|(path, seen)| {
+        if let Some(link) = path.strip_suffix("//") {
+            return link_hash(&work.join(link)).is_ok_and(|sha| sha == seen.sha);
+        }
+        if path.ends_with('/') || cargos {
+            return true;
+        }
+        let at = work.join(path);
+        std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file())
+            && (!is_makefile(path)
+                || seen.sha == REWRITTEN
+                || hash_of(&at).is_ok_and(|sha| sha == seen.sha))
+    })
 }
 
 /// Can what was built from the commit `from` be the start of a build of the commit `to`, or of a task that began there,
@@ -2523,7 +3159,7 @@ mod tests {
     fn a_build_given_after_a_run_was_refused_one_is_not_used_by_it() {
         let (_d, eng, repo, work, project) = given_to("given-a");
         // The disk was short (or the build was just being swapped) as the run began.
-        let mut k = eng.kept_for_runs(1, &json!({"id": 1, "ready_build": ""}));
+        let mut k = eng.kept_for_runs(1, &json!({"id": 1, "ready_build": ""}), None);
         assert!(!k.same_place());
         let _ = project;
         give(&eng);
@@ -2539,7 +3175,7 @@ mod tests {
     #[test]
     fn a_given_build_without_its_list_is_not_used() {
         let (_d, eng, repo, work, project) = given_to("given-b");
-        let mut k = eng.kept_for_runs(1, &project);
+        let mut k = eng.kept_for_runs(1, &project, None);
         assert!(k.same_place());
         give(&eng);
         // kept_for_runs looked before the rename and removed the list after it.
@@ -2552,11 +3188,191 @@ mod tests {
     #[test]
     fn a_build_given_after_the_run_was_asked_for_is_settled_like_a_copy() {
         let (_d, eng, repo, work, project) = given_to("given-c");
-        let mut k = eng.kept_for_runs(1, &project);
+        let mut k = eng.kept_for_runs(1, &project, None);
         give(&eng);
         eng.settle_kept(&mut k, &work, &work, &repo);
         let (there, newer) = used_as_new(&k, &work);
         assert!(!(there && newer), "stale");
         assert!(there);
+    }
+
+    /// Task `id` of project 1, with turns that ended well: how many, and whether it made a run of tests.
+    fn worked(eng: &Engine, id: i64, turns: i64, ran: bool) {
+        eng.db(|c| {
+            let with = params![id];
+            db::insert(c, "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (?1, 1, 't', 'p', 'idle', 10)", with)?;
+            db::insert(c, "INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (?1, ?1, 'author', 'a', 'idle', 10)", with)?;
+            for _ in 0..turns {
+                db::insert(c, "INSERT INTO turns (session_id, prompt, state, started_ts) VALUES (?1, 'p', 'done', 10)", with)?;
+            }
+            let said = if ran { r#"{"text":"x","check_quick":"running"}"# } else { r#"{"text":"x"}"# };
+            db::insert(c, "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (10, ?1, 0, 'note', ?2)", params![id, said])
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_copy_is_made_ahead_where_the_projects_tasks_run_tests() {
+        let (_d, eng, ..) = given_to("likely");
+        let likely = |id: i64| eng.likely_to_run(1, id, 0).unwrap();
+        worked(&eng, 100, 0, false);
+        // Too few to say anything.
+        worked(&eng, 1, 1, false);
+        worked(&eng, 2, 1, false);
+        assert!(likely(100));
+        // Three, and none ran one. A task without a turn that ended is not asked.
+        worked(&eng, 3, 1, false);
+        worked(&eng, 4, 0, true);
+        assert!(!likely(100));
+        // One in three.
+        worked(&eng, 5, 1, true);
+        assert!(!likely(100), "one of four");
+        worked(&eng, 6, 1, true);
+        assert!(likely(100), "two of five");
+        // Only the last ten count.
+        for id in 10..20 {
+            worked(&eng, id, 1, false);
+        }
+        assert!(!likely(100));
+        // Another project's say nothing here.
+        assert!(eng.likely_to_run(2, 100, 0).unwrap());
+    }
+
+    #[test]
+    fn tasks_that_only_looked_or_waited_do_not_say_that_tests_are_run() {
+        let (_d, eng, ..) = given_to("only-looked");
+        worked(&eng, 100, 0, false);
+        for id in 1..=3 {
+            worked(&eng, id, 1, false);
+            // As a run leaves them: it waits, goes, and ends; and one that was never made.
+            for said in [
+                json!({"check_try": "waiting", "run": 1, "command": "ls"}),
+                json!({"check_try": "running", "run": 1, "command": "ls", "reads": true}),
+                json!({"check_try": "passed", "run": 1, "command": "ls", "output": "a.txt"}),
+                json!({"check_try": "room", "run": 2, "command": "make"}),
+                json!({"check_quick": "dropped", "run": 2, "command": "make"}),
+            ] {
+                eng.db(|c| db::insert(c, "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (10, ?1, 0, 'note', ?2)", params![id, said.to_string()]))
+                    .unwrap();
+            }
+        }
+        assert!(!eng.likely_to_run(1, 100, 0).unwrap());
+        let ran = json!({"check_try": "running", "run": 3, "command": "make", "reads": false});
+        eng.db(|c| db::insert(c, "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (10, 1, 0, 'note', ?1)", params![ran.to_string()]))
+            .unwrap();
+        assert!(eng.likely_to_run(1, 100, 0).unwrap());
+    }
+
+    /// The names of what there is of copies made before a first run.
+    fn copies(eng: &Engine) -> Vec<OsString> {
+        let mut names = check::top_names(&eng.builds());
+        names.retain(|n| n.to_string_lossy().contains(AHEAD));
+        names
+    }
+
+    #[test]
+    fn what_ends_one_copy_leaves_the_one_that_a_run_began_after_it() {
+        let (_d, eng, ..) = given_to("another");
+        let first = eng.new_copy(1, true).unwrap();
+        eng.drop_this(1, &first);
+        let second = eng.new_copy(1, false).unwrap();
+        // The thread of the first one hears only now how that went.
+        eng.no_copy_of_it(1, &first);
+        let there = lock(&eng.ahead).get(&1).cloned();
+        assert!(there.is_some_and(|c| Arc::ptr_eq(&c, &second)));
+        assert!(second.is_under_way(), "it was stopped");
+        eng.drop_this(1, &second);
+        assert!(lock(&eng.ahead).is_empty());
+    }
+
+    #[test]
+    fn a_run_that_is_stopped_before_its_copy_is_decided_begins_none() {
+        let (_d, eng, repo, work, project) = given_to("stopped-early");
+        let over = AtomicBool::new(false);
+        let run = || {
+            let gone = || over.load(Ordering::SeqCst);
+            eng.copy_for_run(1, &project, (&repo, &work), &gone, &|| {})
+        };
+        let copy = eng.new_copy(1, true).unwrap();
+        std::thread::scope(|s| {
+            let run = s.spawn(run);
+            while !copy.is_waited_for() {
+                std::thread::yield_now();
+            }
+            // As `stop_runs` does.
+            over.store(true, Ordering::SeqCst);
+            eng.drop_ahead(1);
+            assert!(run.join().unwrap().is_err());
+        });
+        assert!(lock(&eng.ahead).is_empty() && copies(&eng).is_empty());
+        // The stop was over before the run looked.
+        assert!(run().is_err());
+        assert!(lock(&eng.ahead).is_empty() && copies(&eng).is_empty());
+        // And without one there is a copy.
+        over.store(false, Ordering::SeqCst);
+        assert!(run().unwrap().is_some_and(|c| c.is_whole()));
+    }
+
+    #[test]
+    fn a_run_says_that_it_waits_also_while_others_keep_it_from_beginning() {
+        let (_d, eng, repo, work, project) = given_to("says-so");
+        let (says, heard) = std::sync::mpsc::sync_channel(1);
+        std::thread::scope(|s| {
+            let held = lock(&eng.ready);
+            let run = s.spawn(|| {
+                eng.copy_for_run(1, &project, (&repo, &work), &|| false, &|| {
+                    says.send(eng.waits_for_copy(1)).unwrap()
+                })
+            });
+            let said = heard.recv_timeout(Duration::from_secs(20));
+            drop(held);
+            assert!(run.join().unwrap().is_ok());
+            assert_eq!(said, Ok(true), "not a word while it waited");
+        });
+        assert!(!eng.waits_for_copy(1));
+    }
+
+    #[test]
+    fn a_copy_counts_what_the_others_still_write_and_the_run_says_why_it_has_none() {
+        let (_d, eng, repo, work, project) = given_to("others");
+        let run = || eng.copy_for_run(1, &project, (&repo, &work), &|| false, &|| {});
+        // More than any disk has.
+        let other = eng.new_copy(2, false).unwrap();
+        other.takes(1 << 60);
+        let why = run().err().unwrap();
+        assert_eq!(why, NO_ROOM);
+        let mut kept = eng.kept_for_runs(1, &project, Some(&why));
+        eng.settle_kept(&mut kept, &work, &work, &repo);
+        let said: String = eng
+            .db(|c| {
+                let sql = "SELECT group_concat(data) FROM events WHERE task_id = 1";
+                c.query_row(sql, [], |r| r.get(0))
+                    .map_err(|e| e.to_string())
+            })
+            .unwrap();
+        assert!(
+            said.contains(&format!("could not be copied ({NO_ROOM})")),
+            "{said}"
+        );
+        // It writes nothing any more.
+        eng.drop_this(2, &other);
+        assert!(run().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_copy_ahead_leaves_a_quarter_of_the_room_and_never_less_than_the_least() {
+        let gb = |n: u64| n << 30;
+        for (floor, least) in [(80, 20), (8, 2), (4, 2), (0, 2)] {
+            assert_eq!(free_beside_ahead(gb(floor)), gb(least), "{floor} GB");
+        }
+    }
+
+    #[test]
+    fn a_task_whose_turns_end_without_a_run_gets_no_copy_ahead_any_more() {
+        let (_d, eng, ..) = given_to("turns-without");
+        worked(&eng, 1, 1, false);
+        worked(&eng, 2, 2, false);
+        assert!(eng.likely_to_run(1, 1, 0).unwrap());
+        assert!(!eng.likely_to_run(1, 2, 0).unwrap());
     }
 }

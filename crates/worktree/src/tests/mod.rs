@@ -79,6 +79,59 @@ fn ignored_work_names_what_no_commit_holds_but_build_output_and_carried_folders(
     );
 }
 
+/// A folder the ignore rules leave out that has no file in it, however deep its empty folders go, is nobody's work. One
+/// with a file far down, a link, or a folder that cannot be read is named.
+#[test]
+fn ignored_work_passes_over_folders_with_no_file_in_them() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    let (_temp, dir, wt) = repo("ignored-empty");
+    std::fs::write(dir.join(".gitignore"), "cache/\nnotes/\nlinks/\nshut/\n").unwrap();
+    commit_all(&dir, "ignore", "test").unwrap().unwrap();
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::create_dir_all(wt.join("app/cache")).unwrap();
+    std::fs::create_dir_all(wt.join("notes/a/b")).unwrap();
+    std::fs::create_dir_all(wt.join("notes/c")).unwrap();
+    assert_eq!(ignored_work(&wt, &[]).unwrap(), Vec::<String>::new());
+
+    std::fs::write(wt.join("notes/a/b/mine.txt"), "").unwrap();
+    assert_eq!(ignored_work(&wt, &[]).unwrap(), ["notes/"]);
+    std::fs::remove_file(wt.join("notes/a/b/mine.txt")).unwrap();
+
+    std::fs::create_dir(wt.join("links")).unwrap();
+    std::os::unix::fs::symlink(wt.join("notes"), wt.join("links/to")).unwrap();
+    assert_eq!(ignored_work(&wt, &[]).unwrap(), ["links/"]);
+    std::fs::remove_dir_all(wt.join("links")).unwrap();
+
+    let shut = wt.join("shut/inner");
+    std::fs::create_dir_all(&shut).unwrap();
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads it all the same.
+    let readable = std::fs::read_dir(&shut).is_ok();
+    let named = ignored_work(&wt, &[]).unwrap();
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let expected: &[&str] = if readable { &[] } else { &["shut/"] };
+    assert_eq!(named, expected);
+
+    // Two folders whose names read the same once what is not UTF-8 is replaced: the empty one does not speak for both.
+    let odd = wt.join(std::ffi::OsStr::from_bytes(b"odd\xff/cache"));
+    std::fs::create_dir_all(&odd).unwrap();
+    std::fs::write(odd.join("mine.txt"), "x").unwrap();
+    std::fs::create_dir_all(wt.join("odd\u{fffd}/cache")).unwrap();
+    let both = ["odd\u{fffd}/cache/", "odd\u{fffd}/cache/"];
+    assert_eq!(ignored_work(&wt, &[]).unwrap(), both);
+    std::fs::remove_dir_all(odd.parent().unwrap()).unwrap();
+    std::fs::remove_dir_all(wt.join("odd\u{fffd}")).unwrap();
+
+    // More empty folders than are looked at: it may hold something further on.
+    for i in 0..MOST_LOOKED_AT {
+        std::fs::create_dir(wt.join(format!("app/cache/{i}"))).unwrap();
+    }
+    assert_eq!(ignored_work(&wt, &[]).unwrap(), Vec::<String>::new());
+    std::fs::create_dir(wt.join("app/cache/more")).unwrap();
+    assert_eq!(ignored_work(&wt, &[]).unwrap(), ["app/cache/"]);
+}
+
 #[test]
 fn a_hook_in_the_repository_does_not_run() {
     let (_temp, dir, _) = repo("hook");

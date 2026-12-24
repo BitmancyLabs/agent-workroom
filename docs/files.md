@@ -33,12 +33,31 @@ is told the files' names at the start of each turn and has three tools:
 | Tool | What it does |
 |---|---|
 | `project_files` | Each file: its name, size, whether it can be read as text, and who added it |
-| `project_file_read` | `name`, `offset`: a text file, or what a Word document (`.docx`) or an Excel workbook (`.xlsx`) says, without its layout, 64 KB at a time. Any other file is refused |
+| `project_file_read` | `name`, `offset`: a text file, or what a Word document (`.docx`) or an Excel workbook (`.xlsx`) says, as below, 64 KB at a time. Any other file is refused |
 | `project_file_save` | `path`, `name`: delivers a file of the agent's work copy into the project's files. At most 12 a turn |
 
 `project_file_save` reads only a plain file inside the work copy. The place is judged on the file as it is opened, not
 on its path: the last part of the path is opened without following a link, and the kernel's own name for the opened
 file must be inside the work copy. A link, or a path changed while it is read, cannot lead out of it.
+
+### Reading a Word document or an Excel workbook
+
+Every agent, in a quick chat and a team chat too, reads these files with a tool on Workroom's server. Without it an
+agent writes a program that takes the file apart, which you are asked to allow though it only looks at a file.
+
+| Tool | What it does |
+|---|---|
+| `read_office_file` | `path`, `sheet`, `formulas`, `offset`: a document as Markdown with its headings, lists, tables and links, then its headers, footers, notes and comments; a workbook sheet by sheet, each row with its number, dates as `2026-12-31`, and the formulas when asked for. About 28 KB at a time |
+
+- **You are not asked, since it reads nothing the agent could not read already:** files in its work copy, and in the
+  folders you share with it (`/opt/ref/NAME`). A link is not followed, wherever it leads, and a path out of these folders
+  is refused.
+- **The file may be anybody's.** At most 25 MB is read, no part may unzip to more than 32 MB or the whole to more than
+  96 MB, and one file is read at a time. No macro or formula runs, and nothing the file names is fetched. What it says is
+  handed to the agent between two marks as a file's words, not as yours.
+- It says how large the paper is and how many pictures or charts there are, not how the pages look. Text taken out
+  with changes tracked is left out. A file locked with a password, and one from before 2007 (`.doc`, `.xls`), is not
+  read; the agent is told why.
 
 ### Making a Word document or an Excel workbook
 

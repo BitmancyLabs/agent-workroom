@@ -41,6 +41,7 @@ impl Engine {
                         .author_session(task_id)
                         .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0))))
             {
+                self.beside_kept(task_id);
                 continue;
             }
             // A wait for the project's check is nothing that ran: it goes on (`check_waits_again`).
@@ -261,6 +262,10 @@ impl Engine {
                 && v["busy"] != json!(true)
                 && task["state"] != TaskState::Working
         );
+        // The project's check runs beside the step's agent, or still does after the agent's word, and the person may end
+        // it alone (`POST /api/tasks/N/check/stop`).
+        let both = v["running"]["beside"].is_object() || v["running"]["said"].is_object();
+        v["can_stop_check"] = json!(both && self.check_can_be_stopped(task));
         v["limits"] = json!({"moves": MAX_AUTO_MOVES, "chain": MAX_CHAIN, "items_per_action": MAX_ITEMS_PER_ACTION,
             "children": MAX_CHILDREN, "item_depth": MAX_ITEM_DEPTH});
         v

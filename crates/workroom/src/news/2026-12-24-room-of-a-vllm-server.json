@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "05:00",
+  "kind": "improved",
+  "title": "Workroom reads the context size of vLLM and SGLang servers",
+  "body": "Accounts shows how much room such a server gives each agent and warns when the account's context size is larger, as it does for llama.cpp.",
+  "open": "accounts",
+  "moved": []
+}

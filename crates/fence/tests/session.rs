@@ -8,13 +8,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use fence::none::Allowance;
+use fence::none::Chosen;
 use fence::session::{Outcome, Session, Start};
 use fence::Backend;
 
 #[path = "cases/session_cases.rs"]
 mod cases;
-use cases::{refusal, sh, Place, Rig, FENCE, NOW};
+use cases::{refusal, sh, Place, Rig, FENCE};
 
 /// The start the bubblewrap-only tests below make.
 trait StartFor {
@@ -57,8 +57,7 @@ impl Rig for NoFence {
     }
     fn start(&self, place: &Place) -> Start {
         let mut start = place.start(Backend::None);
-        start.allowance = Some(allowance());
-        start.now = NOW;
+        start.chosen = chosen();
         start
     }
 }
@@ -81,14 +80,8 @@ fn script(path: &Path, body: &str) {
     assert!(writer.wait().expect("ended").success(), "not written");
 }
 
-fn allowance() -> Allowance {
-    Allowance {
-        agent: "stand-in".into(),
-        recorded_at: NOW - 60,
-        ends_at: NOW + 86_400,
-        reason: "a test of the unfenced path".into(),
-        record: "sha256:test".into(),
-    }
+fn chosen() -> Option<Chosen> {
+    Chosen::new("a test of the unfenced path")
 }
 
 #[test]
@@ -124,7 +117,7 @@ fn a_refusal_by_the_fence_is_not_taken_for_the_programs_exit() {
     std::fs::remove_dir(session.work_copy()).expect("removed");
     std::os::unix::fs::symlink(place.host(), session.work_copy()).expect("a link");
     let mut run = session
-        .command(&sh("echo ran > ran.txt; exit 70"), NOW)
+        .command(&sh("echo ran > ran.txt; exit 70"))
         .expect("a command");
     let status = run.command.stderr(Stdio::null()).status().expect("ends");
     assert_eq!(status.code(), Some(70));
@@ -139,7 +132,7 @@ fn a_refusal_by_the_fence_is_not_taken_for_the_programs_exit() {
     // Control: in a sound session a program that itself ends with 70 is reported as the program's 70.
     let other = Place::new("refusal-control");
     let mut sound = Session::start(other.start(Backend::Bwrap)).expect("starts");
-    let mut run = sound.command(&sh("exit 70"), NOW).expect("a command");
+    let mut run = sound.command(&sh("exit 70")).expect("a command");
     let status = run.command.status().expect("ends");
     assert_eq!(sound.outcome(&run, status), Outcome::Program(70));
 }
@@ -159,7 +152,7 @@ fn a_bubblewrap_that_fails_while_building_the_fence_is_the_fences_ending_not_the
     let mut session =
         Session::start(start).expect("starts: the stand-in offers what bubblewrap offers");
     let mut run = session
-        .command(&sh("echo ran > ran.txt; exit 1"), NOW)
+        .command(&sh("echo ran > ran.txt; exit 1"))
         .expect("a command");
     let status = run.command.stderr(Stdio::null()).status().expect("ends");
     assert_eq!(status.code(), Some(1));
@@ -219,7 +212,7 @@ fn a_fence_bubblewrap_could_not_finish_is_never_read_as_the_programs_ending() {
     )];
     let mut session = Session::start(start).expect("starts");
     let mut run = session
-        .command(&sh("echo ran > ran.txt; exit 1"), NOW)
+        .command(&sh("echo ran > ran.txt; exit 1"))
         .expect("a command");
     let status = run.command.stderr(Stdio::null()).status().expect("ends");
     let outcome = session.outcome(&run, status);
@@ -235,7 +228,7 @@ fn a_fence_bubblewrap_could_not_finish_is_never_read_as_the_programs_ending() {
     let other = Place::new("unstarted");
     let mut session = Session::start(other.start(Backend::Bwrap)).expect("starts");
     let mut run = session
-        .command(&[OsString::from("/usr/bin/workroom-no-such-program")], NOW)
+        .command(&[OsString::from("/usr/bin/workroom-no-such-program")])
         .expect("a command");
     let status = run.command.stderr(Stdio::null()).status().expect("ends");
     assert_eq!(status.code(), Some(1));
@@ -245,25 +238,28 @@ fn a_fence_bubblewrap_could_not_finish_is_never_read_as_the_programs_ending() {
         "bubblewrap could not start the program: nobody's exit code"
     );
     // Control: a program that runs and ends with 1 is recorded as the program's.
-    let mut run = session.command(&sh("exit 1"), NOW).expect("a command");
+    let mut run = session.command(&sh("exit 1")).expect("a command");
     let status = run.command.status().expect("ends");
     assert_eq!(session.outcome(&run, status), Outcome::Program(1));
     session.discard().expect("discarded");
 }
 
 #[test]
-fn a_session_with_no_fence_takes_no_part_of_a_fence() {
+fn a_session_with_no_fence_takes_no_part_that_only_a_fence_has() {
     let place = Place::new("none-parts");
-    for part in ["relay", "login", "scope", "binds"] {
-        let mut start = place.start(Backend::None);
-        start.allowance = Some(allowance());
-        start.now = NOW;
-        match part {
-            "relay" => start.relay = true,
-            "login" => start.login_dir = Some(place.host()),
-            "scope" => start.scope = Some(fence::bwrap::Scope::default()),
-            _ => start.ro_binds = vec![("/opt".into(), "/opt".into())],
-        }
+    type Ask = fn(&mut Start);
+    let parts: [(&str, Ask); 7] = [
+        ("bridge", |s| s.socat_bridge = true),
+        ("second port", |s| s.workroom_port = true),
+        ("say who the bridge is", |s| s.say_bridge = true),
+        ("nested", |s| s.nested = true),
+        ("claude's commands", |s| s.claude_commands = true),
+        ("same place", |s| s.work_same_place = true),
+        ("held port", |s| s.hold_inspector = Some("/x".into())),
+    ];
+    for (part, ask) in parts {
+        let mut start = NoFence.start(&place);
+        ask(&mut start);
         assert!(
             refusal(Session::start(start)).contains("a session that is not fenced has none"),
             "{part}"
@@ -274,6 +270,38 @@ fn a_session_with_no_fence_takes_no_part_of_a_fence() {
         0,
         "a refused start leaves nothing"
     );
+}
+
+/// What a fence would show at a place of its own is named by where it is on this machine, in the command and in its
+/// variables; and the relay's folder is there for the caller's own socket.
+#[test]
+fn a_command_with_no_fence_is_told_where_things_are() {
+    let place = Place::new("none-places");
+    let tool = place.base.join("tool");
+    script(&tool, "echo \"tool $1 $SHOWN\"\n");
+    let here = |p: &Path| p.display().to_string();
+    let mut start = NoFence.start(&place);
+    start.relay = true;
+    start.login_dir = Some(place.host());
+    start.ro_binds = vec![
+        (here(&tool), "/usr/local/bin/tool".into()),
+        (here(&place.host()), "/etc/shown".into()),
+    ];
+    start.env = [("SHOWN".to_string(), "/etc/shown/bin:/usr/bin".to_string())].into();
+    let mut session = Session::start(start).expect("starts");
+    assert!(session
+        .sock_dir()
+        .expect("a folder for the socket")
+        .is_dir());
+    let argv = ["/usr/local/bin/tool", "--file=/etc/shown/notes.txt"].map(OsString::from);
+    let mut run = session.command(&argv).expect("a command");
+    let out = run.command.output().expect("runs");
+    let host = here(&place.host());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("tool --file={host}/notes.txt {host}/bin:/usr/bin\n")
+    );
+    session.discard().expect("discarded");
 }
 
 #[test]
@@ -413,53 +441,39 @@ fn a_bubblewrap_left_in_the_login_folder_is_not_run_to_be_asked() {
 }
 
 #[test]
-fn outside_a_fence_only_with_a_dated_allowance() {
+fn outside_a_fence_only_with_the_persons_choice() {
     let place = Place::new("none");
+    // Setting a variable changes nothing: the rule reads what it is handed and no more.
+    std::env::set_var("WORKROOM_ALLOW_UNFENCED", "1");
     let why = refusal(Session::start(place.start(Backend::None)));
-    assert!(
-        why.contains("needs a dated allowance") && why.contains("there is none"),
-        "{why}"
-    );
-    let mut ended = place.start(Backend::None);
-    ended.allowance = Some(allowance());
-    ended.now = NOW + 2 * 86_400;
-    assert!(refusal(Session::start(ended)).contains("ended on 2026-12-04"));
-    let mut other_agent = place.start(Backend::None);
-    other_agent.allowance = Some(Allowance {
-        agent: "someone-else".into(),
-        ..allowance()
-    });
-    other_agent.now = NOW;
-    assert!(refusal(Session::start(other_agent)).contains("is for \"someone-else\""));
+    assert!(why.contains("needs the person's choice"), "{why}");
     assert_eq!(
         std::fs::read_dir(place.session()).expect("listed").count(),
         0,
         "a refused start leaves nothing"
     );
-    // Setting a variable changes nothing: the rule reads what it is handed and no more.
-    std::env::set_var("WORKROOM_ALLOW_UNFENCED", "1");
-    assert!(Session::start(place.start(Backend::None)).is_err());
 
-    let mut allowed = place.start(Backend::None);
-    allowed.allowance = Some(allowance());
-    allowed.now = NOW;
-    let mut session = Session::start(allowed).expect("starts with the allowance");
+    let mut session = Session::start(NoFence.start(&place)).expect("starts with the choice");
     let said = session.describe().expect("describes");
     assert_eq!(said.label, "not fenced");
-    assert!(
-        said.lines
-            .iter()
-            .any(|l| l.contains("allowed until 2026-12-04")),
-        "{:?}",
-        said.lines
-    );
+    for part in [
+        "runs as you",
+        "chosen: a test of the unfenced path",
+        "nothing keeps it there",
+        "limits: none",
+    ] {
+        assert!(
+            said.lines.iter().any(|l| l.contains(part)),
+            "{part}: {:?}",
+            said.lines
+        );
+    }
     session.hand_in(&place.host()).expect("handed in");
     std::env::set_var("WORKROOM_TEST_OF_THE_CALLER", "not-for-the-child");
     let mut run = session
-        .command(
-            &sh("pwd; echo ${WORKROOM_TEST_OF_THE_CALLER:-unset}; echo made > made.txt; exit 3"),
-            NOW,
-        )
+        .command(&sh(
+            "pwd; echo ${WORKROOM_TEST_OF_THE_CALLER:-unset}; echo made > made.txt; exit 3",
+        ))
         .expect("a command");
     let out = run.command.output().expect("runs");
     let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -469,20 +483,6 @@ fn outside_a_fence_only_with_a_dated_allowance() {
         "it starts in the work copy with the allowed-list environment"
     );
     assert_eq!(session.outcome(&run, out.status), Outcome::Program(3));
-    // The allowance is read at every start of the agent, not only at the session's: its last second still
-    // starts, and once it has ended this session starts nothing more.
-    session
-        .command(&sh("true"), NOW + 86_400)
-        .expect("the last second of the allowance");
-    let late = refusal(
-        session
-            .command(&sh("echo late > late.txt"), NOW + 86_400 + 1)
-            .map(|_| ()),
-    );
-    assert!(
-        late.contains("needs a dated allowance") && late.contains("ended on 2026-12-04"),
-        "{late}"
-    );
     let receipt = session.take_back().expect("taken back");
     assert_eq!(receipt.report().written, ["made.txt"]);
     assert_eq!(receipt.list_behind(), None);
@@ -497,9 +497,18 @@ fn discarding_a_session_takes_away_what_an_agent_made_hard_to_remove() {
 
 #[test]
 fn a_scope_is_stopped_with_the_session() {
-    use std::io::BufRead;
     let place = Place::new("scope");
-    let mut start = place.start(Backend::Bwrap);
+    stops_with_its_scope(place.start(Backend::Bwrap));
+}
+
+#[test]
+fn a_scope_is_stopped_with_the_session_with_no_fence() {
+    let place = Place::new("none-scope");
+    stops_with_its_scope(NoFence.start(&place));
+}
+
+fn stops_with_its_scope(mut start: Start) {
+    use std::io::BufRead;
     start.scope = Some(fence::bwrap::Scope {
         memory_max: "256M".into(),
         tasks_max: 64,
@@ -507,7 +516,7 @@ fn a_scope_is_stopped_with_the_session() {
     });
     let mut session = Session::start(start).expect("starts");
     let mut run = session
-        .command(&sh("echo started; sleep 300"), NOW)
+        .command(&sh("echo started; sleep 300"))
         .expect("a command");
     let unit = run.unit().expect("a scope was asked for").to_string();
     assert!(
@@ -632,7 +641,7 @@ fn a_program_can_be_shown_in_the_folder_the_sandbox_hides() {
             .collect();
         start.node_bin = node.map(PathBuf::from);
         let mut session = Session::start(start).expect("starts");
-        let mut run = session.command(&sh(look), NOW).expect("a command");
+        let mut run = session.command(&sh(look)).expect("a command");
         let out = run.command.output().expect("runs");
         session.discard().expect("discarded");
         let said = String::from_utf8_lossy(&out.stdout);
@@ -679,7 +688,7 @@ fn the_report_names_what_else_the_program_sees_and_the_program_sees_it() {
         "cat /opt/shared/note.txt && echo in > {}/made.txt && /usr/local/bin/node && echo all-three",
         login.display()
     );
-    let mut run = session.command(&sh(&script), NOW).expect("a command");
+    let mut run = session.command(&sh(&script)).expect("a command");
     let out = run.command.output().expect("runs");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
@@ -766,7 +775,7 @@ fn a_relay_folder_is_reserved_and_a_missing_relay_is_the_fences_refusal() {
     );
     // No relay was started there, so there is no socket to bind: the fence refuses, the program does not run.
     let mut run = session
-        .command(&sh("echo ran > ran.txt"), NOW)
+        .command(&sh("echo ran > ran.txt"))
         .expect("a command");
     let status = run.command.stderr(Stdio::null()).status().expect("ends");
     assert!(matches!(session.outcome(&run, status), Outcome::Fence(_)));

@@ -143,5 +143,18 @@ try {
   await b.click("#gone-agents .rec-open");
   await b.wait("#ag-record [data-figure=tasks]", 20000);
   ok(/^Tasks 2 /.test(await figure("tasks")), "and its record still opens", await figure("tasks"));
+
+  // Its project goes to another organization: the work counts here still, and what it is called goes along.
+  await post("/api/orgs", { id: "press", name: "Press" });
+  await post(`/api/projects/${w.project.id}/settings`, { key: "org", value: "press" });
+  await b.evaluate("localStorage.setItem('workroom.org', 'default')");
+  await b.goto(`${w.url}#agents`); await b.reload();
+  await b.wait("#gone-agents .rec-open", 20000);
+  await b.click("#gone-agents .rec-open");
+  await b.wait("#ag-record [data-part=tasks]", 20000);
+  const gone = await text("#ag-record [data-part=tasks]");
+  ok(gone.includes(`#${plan}, in another organization now`) && !/spring plan|guest list/.test(gone) && await b.evaluate(`document.querySelector('#ag-record [data-task="${plan}"]').disabled`)
+    && /^Tasks 2 /.test(await figure("tasks")), "a task that is in another organization by now counts, by its number alone, and is not opened from here", gone);
+  await w.shot("track-elsewhere.png");
 } catch (e) { await w.done(e); }
 await w.done();

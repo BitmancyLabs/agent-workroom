@@ -12,7 +12,7 @@ use proxy::Proxy;
 
 #[path = "cases/session_cases.rs"]
 mod cases;
-use cases::{Place, FENCE, NOW};
+use cases::{Place, FENCE};
 
 /// Run in the fence: ask the bridge for a tunnel to each port, on its first port and on its second (the one Workroom's
 /// own tools are reached on, which leads to the same proxy and so to nothing more), and go straight to the first
@@ -90,7 +90,7 @@ fn a_fenced_program_reaches_a_listed_place_and_nothing_else() {
     .iter()
     .map(OsString::from)
     .collect();
-    let mut run = session.command(&argv, NOW).expect("a command");
+    let mut run = session.command(&argv).expect("a command");
     let out = run.command.output().expect("it runs");
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
@@ -146,7 +146,7 @@ fn the_second_port_is_taken_only_when_asked_for() {
         .iter()
         .map(OsString::from)
         .collect();
-    let mut run = session.command(&argv, NOW).expect("a command");
+    let mut run = session.command(&argv).expect("a command");
     let out = run.command.output().expect("it runs");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),

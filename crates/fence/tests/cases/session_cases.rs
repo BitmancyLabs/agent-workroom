@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use fence::session::{Error, Outcome, Session, Start};
 
 pub const FENCE: &str = env!("CARGO_BIN_EXE_workroom-fence");
-pub const NOW: i64 = 1_796_256_000; // 2026-12-03 00:00:00 UTC
 
 pub struct Place {
     pub base: PathBuf,
@@ -114,7 +113,7 @@ pub fn the_five_jobs(rig: &dyn Rig) {
     let script = format!(
         "cat notes.txt; cat > echoed.txt; echo to-stderr >&2; test -e {home}/.bashrc && echo SEES-HOME; exit 7"
     );
-    let mut run = session.command(&sh(&script), NOW).expect("a command");
+    let mut run = session.command(&sh(&script)).expect("a command");
     let mut child = run
         .command
         .stdin(Stdio::piped())
@@ -170,7 +169,7 @@ pub fn a_programs_own_exit_codes_are_the_programs(rig: &dyn Rig) {
     let mut session = Session::start(rig.start(&place)).expect("starts");
     for code in [70, 1] {
         let mut run = session
-            .command(&sh(&format!("exit {code}")), NOW)
+            .command(&sh(&format!("exit {code}")))
             .expect("a command");
         let status = run.command.status().expect("ends");
         assert_eq!(session.outcome(&run, status), Outcome::Program(code));
@@ -186,12 +185,12 @@ pub fn a_program_ended_by_a_signal_reads_the_same_on_every_backend(rig: &dyn Rig
     let place = Place::new(&format!("signal-{}", rig.tag()));
     let mut session = Session::start(rig.start(&place)).expect("starts");
     let mut run = session
-        .command(&sh("kill -TERM $$; sleep 5"), NOW)
+        .command(&sh("kill -TERM $$; sleep 5"))
         .expect("a command");
     let status = run.command.status().expect("ends");
     assert_eq!(session.outcome(&run, status), Outcome::Program(128 + 15));
 
-    let mut run = session.command(&sh("exec yes"), NOW).expect("a command");
+    let mut run = session.command(&sh("exec yes")).expect("a command");
     let mut child = run
         .command
         .stdin(Stdio::null())
@@ -223,7 +222,7 @@ pub fn a_program_that_cannot_start_is_never_read_as_its_exit(rig: &dyn Rig) {
     let place = Place::new(&format!("unstarted-{}", rig.tag()));
     let mut session = Session::start(rig.start(&place)).expect("starts");
     let mut run = session
-        .command(&[OsString::from("/usr/bin/workroom-no-such-program")], NOW)
+        .command(&[OsString::from("/usr/bin/workroom-no-such-program")])
         .expect("a command");
     let status = run.command.stderr(Stdio::null()).status().expect("ends");
     let outcome = session.outcome(&run, status);
@@ -241,7 +240,7 @@ pub fn stop_ends_a_running_command(rig: &dyn Rig) {
     let place = Place::new(&format!("stop-{}", rig.tag()));
     let mut session = Session::start(rig.stoppable(&place)).expect("starts");
     let mut run = session
-        .command(&sh("echo started; sleep 300"), NOW)
+        .command(&sh("echo started; sleep 300"))
         .expect("a command");
     let mut child = run
         .command

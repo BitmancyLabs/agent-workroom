@@ -258,7 +258,11 @@ def mcp_servers():
     return found
 
 def mcp_call(server, name, text):
-    """One tool call of a server that is a program: start it, initialize, call, and end it."""
+    """One tool call of a server that is a program; what it said."""
+    return program_call(server, name, {"text": text})[1]
+
+def program_call(server, name, arguments):
+    """The same with the arguments as they are given; whether it is an error, and what it said."""
     p = subprocess.Popen([server["command"], *server.get("args", [])], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                          env={**os.environ, **server.get("env", {})})
     def rpc(mid, method, params):
@@ -273,8 +277,10 @@ def mcp_call(server, name, text):
     try:
         rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "0"}})
         p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); p.stdin.flush()
-        said = rpc(2, "tools/call", {"name": name, "arguments": {"text": text}})
-        return "".join(part.get("text", "") for part in said.get("content", []))
+        if name == "list":
+            return False, "tools: " + ", ".join(t["name"] for t in rpc(2, "tools/list", {})["tools"])
+        said = rpc(2, "tools/call", {"name": name, "arguments": arguments})
+        return bool(said.get("isError")), "".join(part.get("text", "") for part in said.get("content", []))
     finally:
         p.stdin.close(); p.wait(timeout=5)
 
@@ -320,15 +326,17 @@ def workroom_call(url, name, arguments):
 def wr(name, arguments):
     """Ask about Workroom's tool by its MCP name, then call it; what to say."""
     server = mcp_servers().get("workroom")
-    if server is None or server.get("type") != "http":
+    if server is None or not ("command" in server or server.get("type") == "http"):
         return "no workroom server is loaded"
+    # With no sandbox its server is a program, as another service's is.
+    call = (lambda given: program_call(server, name, given)) if "command" in server else lambda given: workroom_call(server["url"], name, given)
     if name == "list":
-        return "workroom " + workroom_call(server["url"], name, arguments)[1]
+        return "workroom " + call(arguments)[1]
     tid, ok, got = tool(f"mcp__workroom__{name}", arguments, ask=True)
     if not ok:
         result_of(tid, got, True); return f"not allowed to use the tool: {got}"
     try:
-        error, text = workroom_call(server["url"], name, got)
+        error, text = call(got)
     except (OSError, ValueError) as e:
         error, text = True, f"not reached: {e}"
     result_of(tid, text, error)

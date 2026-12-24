@@ -480,15 +480,20 @@ impl Engine {
         let tools = end.acp.workroom_tools;
         let note = format!(
             "{}{}{}{}",
-            with_network(
+            where_it_runs(
                 &with_decide(
                     &for_folder(AUTHOR_NOTE_ACP, self.task_is_kept(ctx.task_id)),
                     tools && self.asks_here(ctx.task_id),
                 ),
+                ctx.open.is_some(),
                 network,
                 self.web_for(ctx.task_id).filter(|_| tools).as_ref(),
             ),
-            if ctx.read_only { READER_NOTE } else { "" },
+            if ctx.read_only {
+                reads_only(ctx.open.is_some())
+            } else {
+                ""
+            },
             self.chat_note(ctx.task_id),
             self.guidance_note(ctx)
         );
@@ -664,7 +669,17 @@ impl Engine {
                         )
                     }
                 };
-                let servers = agent::mcp::acp_servers(&entry.mcp, takes_http, messages);
+                let servers = match live.open {
+                    None => agent::mcp::acp_servers(&entry.mcp, takes_http, messages),
+                    // With no sandbox there is no address of Workroom's to call: the same tools as programs.
+                    Some(_) => {
+                        let fence = lock(&live.fence);
+                        agent::mcp::placed(
+                            agent::mcp::acp_servers(&entry.mcp, false, messages),
+                            |word| fence.here(word),
+                        )
+                    }
+                };
                 // Pi's adapter takes the list and passes nothing on: Pi was started with the tools instead
                 // (`agent::pi`, `Install::tools_files`).
                 let servers = if ctx.kind == AgentKind::Pi {
@@ -987,7 +1002,8 @@ impl Engine {
     /// (`own_lists.rs`): looked at before a conversation is opened or loaded, since an earlier turn may have written
     /// it, and before each prompt, since a kept conversation goes on.
     fn own_list_refuses(live: &Live, ctx: &TurnCtx) -> Option<String> {
-        if ctx.kind != AgentKind::Copilot {
+        // With no sandbox its commands reach every place anyway.
+        if ctx.kind != AgentKind::Copilot || live.open.is_some() {
             return None;
         }
         let work = lock(&live.fence).work_copy().to_path_buf();
@@ -1018,7 +1034,7 @@ impl Engine {
             self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
         }
         text.push_str(&extra.text_after(&ctx.prompt));
-        let mut blocks = vec![json!({"type": "text", "text": text})];
+        let mut blocks = vec![json!({"type": "text", "text": ctx.words(&text)})];
         // A file the person pointed at with @: the agent is given where it is in its working folder.
         for path in &ctx.extra.mentions {
             blocks.push(json!({"type": "resource_link", "name": path,

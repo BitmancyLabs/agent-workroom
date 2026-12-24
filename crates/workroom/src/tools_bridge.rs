@@ -38,6 +38,11 @@ pub fn called_so(argv0: Option<&str>) -> bool {
 
 /// With one word, the id of a service: that service's tools, which Workroom answers for beside its own.
 pub fn main(args: &[String]) -> ExitCode {
+    main_at(Path::new(fence::bwrap::SANDBOX_EGRESS_SOCK), args)
+}
+
+/// The same through the socket at `sock`: for an agent with no sandbox, which finds it where it is on this machine.
+pub fn main_at(sock: &Path, args: &[String]) -> ExitCode {
     let path = match args {
         [] => "mcp".to_string(),
         [id] if agent::mcp::id_ok(id).is_ok() => format!("mcp/{id}"),
@@ -50,7 +55,7 @@ pub fn main(args: &[String]) -> ExitCode {
         &path,
         std::io::stdin().lock(),
         &Arc::new(Mutex::new(std::io::stdout())),
-        Path::new(fence::bwrap::SANDBOX_EGRESS_SOCK),
+        sock,
     );
     ExitCode::SUCCESS
 }

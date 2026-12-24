@@ -239,9 +239,7 @@ fn trial(
             )];
         }
         let mut session = Session::start(start).map_err(|e| e.to_string())?;
-        let mut run = session
-            .command(argv, crate::clock::now())
-            .map_err(|e| e.to_string())?;
+        let mut run = session.command(argv).map_err(|e| e.to_string())?;
         let mut child = run
             .command
             .stdin(Stdio::null())

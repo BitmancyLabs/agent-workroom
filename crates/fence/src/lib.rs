@@ -1,6 +1,6 @@
 //! The fence an agent runs behind: start a session, run a command in it, pass files in and out, stop it, and say what
 //! the fence is. The interface is [`session::Session`]. Behind it: the bubblewrap backend (`bwrap`; a fenced program is
-//! started through the `workroom-fence run` command), no fence at all, which needs a dated allowance (`none`), files in
+//! started through the `workroom-fence run` command), no fence at all, which needs the person's choice handed in (`none`), files in
 //! and out (`copy`), emptying a folder an agent has written in (`remove`), a sandbox's scratch folder (`scratch`), the environment a child starts with (`env`),
 //! the system calls it may make (`seccomp`),
 //! and the system calls all of them need (`sys`).

@@ -8,11 +8,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { CATEGORY_DOT, CATEGORY_WORDS, nextMoveWords, saidLine, type Said } from "../../lib/workflows";
-import { CATEGORIES, FOLLOWS, final, has, idleSteps, plain, STARTS, type Step } from "../../lib/workflowText";
+import { CATEGORIES, FOLLOWS, final, has, idleSteps, plain, STARTS, startsAgent, type Step } from "../../lib/workflowText";
 import { StepPrompt } from "./PromptDialog";
 
 // What the person edits of one step, and what the step does, said in words. Keys the panel has no field for
-// (access, show, actions) are shown here and changed in the text. The prompt is picked here, and its file written.
+// (show, actions) are shown here and changed in the text. The prompt is picked here, and its file written.
 // The two actions that make a step's agent work (start it when an item comes in; follow the word it reports) are
 // switches here while each is all its list holds: nothing else starts an agent (docs/workflows.md).
 
@@ -86,9 +86,11 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   const switches = final(step) ? [] : [STARTS, FOLLOWS].filter((a) => plain(step, a));
   const on = Object.entries(step.on ?? {}).filter(([t]) => !switches.some((a) => a.trigger === t));
   const idle = idleSteps([step]).length > 0;
+  // What its agent may do, and the check beside it, are asked where an agent is started.
+  const works = !final(step) && startsAgent(step), reads = step.access === "read", beside = !!step.beside?.length;
   const agentName = step.agent ? agents.find((a) => a.value === step.agent)?.label ?? step.agent : "";
   const facts: [string, ReactNode][] = [];
-  if (step.access) facts.push(["The agent may", step.access === "read" ? "only read the work" : "change the work"]);
+  if (step.access && !works) facts.push(["The agent may", step.access === "read" ? "only read the work" : "change the work"]);
   if (step.show?.length) facts.push(["Its agent is also shown", step.show.map((s) => ({ diff: "the change", last_message: "the last agent's message", command_output: "the last command's output", check: "how the project's check stands", notes: "each earlier step's note" } as Record<string, string>)[s] ?? s).join(", ")]);
   if (step.independent_of?.length) facts.push(["Done by another agent and model than", step.independent_of.map(nameOf).join(", ")]);
   if (step.max_visits !== undefined) facts.push(["At most", <span className="wb-num">{step.max_visits} {step.max_visits === 1 ? "try" : "tries"}, counted from your last decision</span>]);
@@ -153,6 +155,28 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
               <p className="text-xs text-muted-foreground">{has(step, FOLLOWS)
                 ? "The agent is told the outcome words below and ends with one; the item goes where it leads. No word, and the item waits for you."
                 : "Off: when its turn ends the item stays here, and you choose an outcome."}</p>
+            </div>
+          )}
+        </section>
+      )}
+      {works && (
+        <section className="grid grid-cols-1 gap-3" aria-label="What its agent may do" data-part="step-reads">
+          <div className="grid gap-1">
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="wf-reads" className="text-sm">Its agent only reads the work</Label>
+              <Switch id="wf-reads" checked={reads} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("access", c ? "read" : undefined)} />
+            </div>
+            <p className="text-xs text-muted-foreground">{reads ? "It says what it found, and changes nothing. For a review, say." : "Off: it may change the work."}</p>
+          </div>
+          {(beside || (reads && has(step, FOLLOWS))) && (
+            <div className="grid gap-1">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="wf-beside" className="text-sm">Run the project's check at the same time</Label>
+                <Switch id="wf-beside" checked={beside} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("beside", c ? ["run_check"] : undefined)} />
+              </div>
+              <p className="text-xs text-muted-foreground">{beside
+                ? "The item goes on once both have ended. If the check failed, it goes where the outcome “failed” leads; if it passed, where the agent's outcome leads."
+                : "Off: only its agent works here."}</p>
             </div>
           )}
         </section>

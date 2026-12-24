@@ -648,9 +648,14 @@ impl Engine {
         let key = format!("w{task_id}");
         let copy = self.check_copy(&key, wt, head, false)?;
         let given = self.given_for_trial(task_id, base).map_err(|e| e.text);
+        let open = self.with_no_sandbox(task_id, "workroom");
         let end = given.map(|given| {
             self.check_in_sandbox(
-                (&key, check::Keeps::CheckCopy(&key), limits),
+                (
+                    &key,
+                    check::Keeps::CheckCopy(&key),
+                    limits.open(open.as_ref()),
+                ),
                 &self.project_agent(project),
                 &copy,
                 (wt, head),

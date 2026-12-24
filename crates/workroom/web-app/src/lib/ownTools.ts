@@ -24,16 +24,45 @@ const WORDS: Record<string, [done: string, doing: string]> = {
   bring_in_newest: ["Brought in the newest work", "bringing in the newest work"],
   web_search: ["Searched the web", "searching the web"],
   read_web_page: ["Read a web page", "reading a web page"],
+  read_office_file: ["Read a Word or Excel file", "reading a Word or Excel file"],
   make_word_file: ["Made a Word document", "making a Word document"],
   make_excel_file: ["Made an Excel workbook", "making an Excel workbook"],
 };
-const CATS: Record<string, string> = { run_check: "run", web_search: "web", read_web_page: "web", make_word_file: "edit", make_excel_file: "edit" };
+// The tools whose words name the file, page or search they were asked for: the input that holds it, and the two verbs.
+// Not a call without it (one that was refused as wrong).
+const NAMED: Record<string, [input: string, done: string, doing: string]> = {
+  read_office_file: ["path", "Read", "reading"],
+  project_file_read: ["name", "Read", "reading"],
+  project_file_save: ["path", "Saved to the project:", "saving to the project:"],
+  make_word_file: ["path", "Made", "making"],
+  make_excel_file: ["path", "Made", "making"],
+  read_web_page: ["url", "Read", "reading"],
+};
+const CATS: Record<string, string> = { run_check: "run", web_search: "web", read_web_page: "web", make_word_file: "edit", make_excel_file: "edit", read_office_file: "read", project_file_read: "read" };
 
-export function ownToolWords(name: string | undefined, input: any): { done: string; doing: string; cat: string } | null {
+export function ownToolWords(name: string | undefined, input: any): { done: string; doing: string; cat: string; same?: string } | null {
   // Antigravity CLI says "MCP Tool run_check".
   const tool = name?.match(/^(?:mcp__workroom__|MCP Tool (?=(?:run_check|wait_for)$))(\w+)$/)?.[1] ?? "";
   if (tool === "send_message") return { done: `Sent a message to item ${input?.to ?? "?"}${input?.needs_reply ? ", asking for an answer" : ""}`, doing: "sending a message", cat: "other" };
   if (tool === "run_check" && input?.quick === true) return { done: "Ran the project's quick check", doing: "running the project's quick check", cat: "run" };
   const words = Object.hasOwn(WORDS, tool) ? WORDS[tool] : null;
+  const named = Object.hasOwn(NAMED, tool) ? NAMED[tool] : null;
+  const given = named && typeof input?.[named[0]] === "string" ? input[named[0]].trim() : "";
+  if (named && given) {
+    // A file by its own name: its folder may be a path of the sandbox's, which says nothing to a person.
+    const shown = tool === "read_web_page" ? given : given.split("/").pop() || given;
+    return { done: `${named[1]} ${shown}`, doing: `${named[2]} ${shown}`, cat: CATS[tool] ?? "other", same: given };
+  }
   return words && { done: words[0], doing: words[1], cat: CATS[tool] ?? "other" };
+}
+
+/** What one of Workroom's own tools gave an agent, as the person reads it: text of a file or of the web comes to the agent
+ *  between two marked lines, with words around them that tell it whose text that is (`marked` in src/web/mod.rs). The
+ *  person sees the text alone. The mark is new for each call, so a file that holds such a line itself hides nothing. */
+export function withoutMarks(text: string): string {
+  const start = /^----- text from (the web|the file) (\S+) -----\n/m.exec(text);
+  if (!start) return text;
+  const rest = text.slice(start.index + start[0].length);
+  const end = rest.lastIndexOf(`\n----- end of the text from ${start[1]} ${start[2]} -----`);
+  return end < 0 ? rest : rest.slice(0, end);
 }

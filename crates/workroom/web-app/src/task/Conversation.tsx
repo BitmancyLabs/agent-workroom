@@ -267,7 +267,7 @@ function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
 // below. In words for any project: a check may be a program's tests, or that a summary's numbers match the sheet.
 function Tried({ b }: { b: Block & { t: "tried" } }) {
   const how = b.state === "waiting" ? "asked for another check: it waits until the one before it is done"
-    : b.state === "room" ? "asked for a check: it waits for room on this machine"
+    : b.state === "room" ? `asked for a check: it waits for ${b.copy ? "this task’s copy of the ready-made build" : "room on this machine"}`
     : b.state === "running" ? "is checking its work…"
     : b.state === "passed" ? "checked its work: all good"
     : b.state === "failed" ? `checked its work: ${b.failing.length ? `${b.failing.length} failed` : "the check failed"}`
@@ -289,7 +289,7 @@ function Quick({ b }: { b: Block & { t: "quick" } }) {
   // One made from the person's own sentences reads as a note from a colleague: no command, and no number it ended with.
   const own = b.command === OWN_COMMAND;
   const how = b.state === "waiting" ? "Quick check: it waits until the run before it is done"
-    : b.state === "room" ? "Quick check: it waits for room on this machine"
+    : b.state === "room" ? `Quick check: it waits for ${b.copy ? "this task’s copy of the ready-made build" : "room on this machine"}`
     : b.state === "running" ? "Quick check: looking at what this task has changed…"
     : b.state === "dropped" ? "Quick check: not run, as the agent finished before it could begin"
     : b.state === "nothing" ? "Quick check: it found nothing in what it looked at"

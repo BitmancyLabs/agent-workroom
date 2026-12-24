@@ -527,6 +527,7 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("work.problem", "problem: {what}"),
     a("check.run", "ran the check on {head}"),
+    a("check.stop", "stopped the check that ran"),
     // Budgets (docs/budgets.md).
     a(
         "budget.allow",

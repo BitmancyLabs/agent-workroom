@@ -255,6 +255,7 @@ prints it as it is. Another document that names an action names one of these.
 | `work.token_removed` | removed files that held what looks like a sign-in token: {files} | Workroom |
 | `work.problem` | problem: {what} | Workroom |
 | `check.run` | ran the check on {head} | Workroom |
+| `check.stop` | stopped the check that ran | Workroom |
 | `budget.allow` | allowed {turns} more turns past budget {budget} | Workroom |
 | `budget.pass` | let a turn past budget {budget}, as allowed | Workroom |
 | `budget.warn` | budget {budget} is {percent}% used | Workroom |

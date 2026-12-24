@@ -19,17 +19,19 @@ type AccountUsage = {
   quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean; connects?: boolean;
   /** The models a model server lists, and whether the account's model is one of them; absent when it lists none. */
   models?: string[]; model_listed?: boolean;
-  /** How many requests a model server answers at once, and the room in tokens it gives each, when it says
-   *  (llama.cpp's slots). */
+  /** How many requests a model server answers at once (llama.cpp's slots), and the room in tokens it gives each
+   *  (vLLM and SGLang say it too): each only when it says. */
   at_once?: number; room?: number;
 };
 
-/** What a model server said of how many agents it answers at once, in a person's words; empty when it did not say. */
+/** What a model server said of how many agents it answers at once and the room each gets, in a person's words; empty
+ *  when it said neither. */
 export function servingWords(u: { at_once?: number; room?: number }): string {
-  if (!u.at_once) return "";
+  const room = u.room ? `Each agent gets room for ${u.room.toLocaleString("en-US")} tokens.` : "";
+  if (!u.at_once) return room;
   const many = u.at_once === 1 ? "one agent at a time: other agents and helpers on it wait their turn"
     : `up to ${u.at_once} agents at once; more wait their turn`;
-  return `Answers ${many}.${u.room ? ` Each gets room for ${u.room.toLocaleString("en-US")} tokens.` : ""}`;
+  return `Answers ${many}. ${room}`.trim();
 }
 
 /** When the account says its model takes more tokens than the server gives each agent: long conversations would be

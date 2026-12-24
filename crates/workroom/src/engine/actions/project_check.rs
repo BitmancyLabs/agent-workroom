@@ -25,7 +25,7 @@ impl Flow {
 }
 
 /// What a look at a waiting item found.
-enum Look {
+pub(super) enum Look {
     /// Nothing to do now: it does not wait, its check runs, or its agent does.
     Rest,
     /// The check is to be started: this command, on this commit (what the wait keeps as `started`).
@@ -70,9 +70,8 @@ fn told_of(check: &Value) -> String {
 }
 
 impl Engine {
-    /// Begin the wait. What the check says is followed later: the list ends here.
-    pub(super) fn act_run_check(&self, at: &At, chain: &Chain) -> Result<(), String> {
-        let task_id = at.task_id;
+    /// Refuse a step that waits for the project's check where the project has none.
+    pub(super) fn needs_a_check(&self, task_id: i64) -> Result<(), String> {
         let task = self.task(task_id).map_err(|r| r.text)?;
         let project = self.project(task.project_id).map_err(|r| r.text)?;
         if project.check_command.is_empty() {
@@ -81,6 +80,13 @@ impl Engine {
                 project.name
             ));
         }
+        Ok(())
+    }
+
+    /// Begin the wait. What the check says is followed later: the list ends here.
+    pub(super) fn act_run_check(&self, at: &At, chain: &Chain) -> Result<(), String> {
+        let task_id = at.task_id;
+        self.needs_a_check(task_id)?;
         // The check starts by itself, so it waits for the same word an agent waits for.
         self.require_consent().map_err(|r| r.text)?;
         // The item's work is its branch: made now when no agent has worked on it yet.
@@ -109,7 +115,7 @@ impl Engine {
     }
 
     /// The item's newest check that ended so (0: none).
-    fn last_ended_check(&self, task_id: i64, how: &'static str) -> i64 {
+    pub(super) fn last_ended_check(&self, task_id: i64, how: &str) -> i64 {
         self.db(|c| {
             db::one(
                 c,
@@ -140,6 +146,13 @@ impl Engine {
         {
             return Look::Rest;
         }
+        self.check_says(&task, waits)
+    }
+
+    /// What the project's check says of the item's work as it is now, for a wait that keeps which checks are an answer
+    /// (`from`, `after`) and what it `started`.
+    pub(super) fn check_says(&self, task: &Value, waits: &Value) -> Look {
+        let task_id = task["id"].as_i64().unwrap_or(0);
         let not_run = |check: Value, why: &str| Look::Said(CHECK_NOT_RUN, check, why.to_string());
         let command = self
             .project(task["project_id"].as_i64().unwrap_or(0))
@@ -148,7 +161,7 @@ impl Engine {
         if command.is_empty() {
             return not_run(Value::Null, "the project has no check any more");
         }
-        let head = head_of_task(&task);
+        let head = head_of_task(task);
         if head.is_empty() {
             return not_run(Value::Null, "the item's last commit could not be read");
         }
@@ -293,9 +306,15 @@ impl Engine {
         }
     }
 
+    /// The item's newest check that could not run and that no person stopped (0: none): after a restart it is no answer.
+    pub(super) fn last_cut_check(&self, task_id: i64) -> i64 {
+        let stopped = check::STOPPED;
+        self.last_ended_check(task_id, &format!("state = 'error' AND why != '{stopped}'"))
+    }
+
     /// After a restart the wait goes on: what a check cut by it left is no answer. One that ended before still is.
     pub(super) fn check_wait_kept(&self, task_id: i64) {
-        let last = self.last_ended_check(task_id, "state = 'error'");
+        let last = self.last_cut_check(task_id);
         self.flow_put(task_id, |f| {
             let after = f["running"]["after"].as_i64().unwrap_or(0);
             f["running"]["after"] = json!(after.max(last));
@@ -313,6 +332,7 @@ impl Engine {
         if !self.waits_for_check(task_id) {
             return Ok(false);
         }
+        let said = Flow::of(&self.row("tasks", task_id)?).0["running"]["said"].clone();
         self.rec(
             "person",
             "workflow.stop",
@@ -320,7 +340,14 @@ impl Engine {
             json!({"what": "run_check"}),
         )
         .map_err(|e| no(500, e))?;
-        self.flow_stuck(task_id, "you stopped its wait for the project's check");
+        let why = "you stopped its wait for the project's check";
+        self.flow_stuck(
+            task_id,
+            &match said["word"].as_str() {
+                Some(word) => format!("{why} (its agent reported {word})"),
+                None => why.to_string(),
+            },
+        );
         Ok(true)
     }
 
@@ -361,9 +388,10 @@ impl Engine {
             _ if check["state"] == "unsure" => {
                 "it is not known whether the project's check passed".to_string()
             }
+            _ if why == check::STOPPED => "you stopped the project's check".to_string(),
             _ => "the project's check could not run".to_string(),
         };
-        let whole = if why.is_empty() {
+        let whole = if why.is_empty() || why == check::STOPPED {
             said.clone()
         } else {
             format!("{said}: {why}")
@@ -384,15 +412,43 @@ impl Engine {
             "check",
             &json!({"step": at.step_id(), "result": word, "why": why, "output": check["output"], "ts": now()}),
         );
-        match follow(&at.step, word) {
+        // What the step's agent said, where the check ran beside it: followed where the check passed (`beside.rs`).
+        let agent = waits["said"]["word"].as_str();
+        if let Some(why) = agent.and_then(|_| {
+            let about = waits["said"]["about"].as_str().unwrap_or("");
+            still_at(about, &self.head_now(task_id), BY_AGENT).err()
+        }) {
+            return self.flow_flag(&at, &chain, &why);
+        }
+        let leads = agent.filter(|_| word == COMMAND_OK).unwrap_or(word);
+        let whole = match agent {
+            Some(agent) => format!("{whole} (its agent reported {agent})"),
+            None => whole,
+        };
+        match follow(&at.step, leads) {
             Ok(to) => {
-                chain.command = Some(if check.is_object() {
+                let mut told = if check.is_object() {
                     told_of(check)
                 } else {
                     format!(
                         "The project's check could not run, which says nothing of the work: {why}."
                     )
-                });
+                };
+                if let Some(agent) = agent {
+                    told.push_str(&format!(
+                        "\n\nBeside the check, the agent of the step {:?} read the same commit and reported `{agent}`.",
+                        at.step_name()
+                    ));
+                    self.flow_log(
+                        &at,
+                        &chain,
+                        "use_outcome",
+                        "followed",
+                        &format!("{leads} leads to {}", at.name_of(&to)),
+                        json!({"word": leads, "from": if leads == agent { "message" } else { "check" }, "to": to, "about": check["head"]}),
+                    );
+                }
+                chain.command = Some(told);
                 chain.told_check = true;
                 // What could not run is no try of the step the item goes to. The step it waits in counts its own.
                 chain.no_try = word == CHECK_NOT_RUN && to != at.step_id();
@@ -401,7 +457,7 @@ impl Engine {
                     .as_str()
                     .filter(|_| word != CHECK_NOT_RUN)
                     .map(|head| (head.to_string(), BY_CHECK));
-                match self.flow_enter(&at, &to, word, &mut chain) {
+                match self.flow_enter(&at, &to, leads, &mut chain) {
                     Ok(true) => {
                         chain.about = None;
                         self.flow_chain(task_id, "enter", chain);

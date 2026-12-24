@@ -50,7 +50,9 @@ impl Engine {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         // A turn cut before its answer: what its program wrote down until then.
         self.acp_records(ctx, &mut end);
-        self.say_remote_settings(task_id, sid);
+        if live.open.is_none() {
+            self.say_remote_settings(task_id, sid);
+        }
         lock(&live.turn).take();
         self.end_runs(task_id);
         let stopped = live.stop_asked.load(Ordering::SeqCst);
@@ -116,7 +118,11 @@ impl Engine {
         let made_told = made_told.filter(|_| !live.stop_asked.load(Ordering::SeqCst));
         let head_end = self.head_kept(live, ctx, &commit);
         if let Ok(agent) = self.agent_of_task(task_id) {
-            self.keep_login_link(&self.home.join("login").join(format!("s{sid}")), &agent);
+            self.keep_login_link(
+                &self.home.join("login").join(format!("s{sid}")),
+                &agent,
+                live,
+            );
         }
         if let Some(text) = &problem {
             if state == "done" {
@@ -418,21 +424,22 @@ fn failed_why(ctx: &TurnCtx, end: &TurnEnd) -> String {
         .result
         .as_ref()
         .filter(|r| r["is_error"].as_bool().unwrap_or(false));
-    let mut why = match (&end.error, &end.outcome) {
-        (Some(e), _) => e.clone(),
-        (_, Some(Outcome::Fence(why))) => {
-            format!("the sandbox did not start the agent: {why}")
-        }
-        (_, Some(Outcome::Program(code))) => {
-            format!("the agent program ended with code {code}")
-        }
-        (_, Some(Outcome::Killed(signal))) => {
+    let ended = || match &end.outcome {
+        Some(Outcome::Fence(why)) => format!("the sandbox did not start the agent: {why}"),
+        Some(Outcome::Program(code)) => format!("the agent program ended with code {code}"),
+        Some(Outcome::Killed(signal)) => {
             format!("the agent program was ended by signal {signal}")
         }
-        (_, Some(Outcome::Unrecorded(code))) => {
+        Some(Outcome::Unrecorded(code)) => {
             format!("the sandbox ended with code {code} and no record of the program")
         }
-        (_, None) => "the agent program could not be waited for".to_string(),
+        None => "the agent program could not be waited for".to_string(),
+    };
+    let mut why = match &end.error {
+        // It was gone when it was written to: how it ended is the reason, and comes first.
+        Some(e) if e.starts_with(NOT_WRITTEN) => format!("{} ({e})", ended()),
+        Some(e) => e.clone(),
+        None => ended(),
     };
     if let Some(r) = reported_error {
         why.push_str(&format!(
@@ -549,6 +556,28 @@ mod tests {
                 && !words.contains("; "),
             "{words}"
         );
+    }
+
+    #[test]
+    fn a_program_that_was_gone_when_written_to_says_how_it_ended() {
+        let gone = |outcome| TurnEnd {
+            error: Some(format!("{NOT_WRITTEN}: Broken pipe (os error 32)")),
+            outcome: Some(outcome),
+            ..TurnEnd::default()
+        };
+        let why = |outcome| failed_why(&TurnCtx::for_tests(), &gone(outcome));
+        assert_eq!(
+            why(Outcome::Fence("no room for its folders".into())),
+            "the sandbox did not start the agent: no room for its folders (could not write to the agent: Broken pipe (os error 32))"
+        );
+        assert!(why(Outcome::Killed(9)).starts_with("the agent program was ended by signal 9 ("));
+        // Another error is the reason itself.
+        let other = TurnEnd {
+            error: Some("the agent sent nothing for 5 minutes".into()),
+            ..gone(Outcome::Killed(15))
+        };
+        let why = failed_why(&TurnCtx::for_tests(), &other);
+        assert_eq!(why, "the agent sent nothing for 5 minutes");
     }
 
     #[test]

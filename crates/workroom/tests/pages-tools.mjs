@@ -148,6 +148,7 @@ async function walk(width, height, at) {
   await menu("remove"); await b.wait("[data-slot=alert-dialog-content]");
   await answer("Remove tool");
   await b.wait("#tools-none", 10000);
+  ok(/Pick a service from the list below/.test(await b.text("#tools-none")), `${at}: with none added, it points to the list below`);
   ok(!(await get("/api/mcp")).tools.length, `${at}: and removed, it is gone`);
   await accept();
 }

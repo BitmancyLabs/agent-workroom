@@ -10,6 +10,8 @@ impl Engine {
         // The time until its first look counts from here, not from when the engine began: what a start does before
         // (recovering turns, workflows and rooms) is not the thread's lateness.
         self.clock_seen.stamp(now());
+        // Beside it, on a thread that waits for nothing: whether a part that new work needs is stuck (`health.rs`).
+        self.start_held_watch(health::HELD_LOOK_EVERY);
         let me = Arc::downgrade(self);
         // Whether "Before you start" was not accepted at the last look; before the first, at this start.
         let mut unaccepted = self.require_consent().is_err();
@@ -38,6 +40,9 @@ impl Engine {
                         engine.flow_recover_waiting(None);
                         seen.stamp(now());
                     }
+                    // Turns with no sandbox where that is no longer let through.
+                    engine.open_tick();
+                    seen.stamp(now());
                     // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
                     engine.line_soon();
                     // Tasks that start after others: what held one back may be over, or Workroom has just started.

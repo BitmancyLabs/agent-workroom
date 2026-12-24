@@ -358,8 +358,8 @@ def local_models(base, others):
 
         # A server that answers one request at a time (llama.cpp's `--parallel 1`): Accounts says so; an agent on it is
         # told that helpers it starts take turns with it; and a task that starts while another task's turn already
-        # uses the server tells its person it will be slower, naming the other task. The server is asked whether its
-        # model is loaded, never to load one (`autoload=false`).
+        # uses the server tells its person it will be slower, naming the other task, or only counting one of another
+        # organization. The server is asked whether its model is loaded, never to load one (`autoload=false`).
         shared.slots, shared.room = 1, 8192
         h.ok("POST", "/api/accounts", {"id": "shared", "kind": "claude", "label": "Shared Qwen", "base_url": f"http://127.0.0.1:{shared.port}",
                                         "model": "stand-in-qwen", "offer": True})
@@ -369,15 +369,21 @@ def local_models(base, others):
               "Accounts says how many agents a model server answers at once, and the room each gets", json.dumps(row["usage"])[:400])
         first = h.new_task(project, "sleep 6", title="Long survey", kind="shared", start=True)
         h.wait(first, lambda v: any(t["state"] == "running" for t in v["turns"]))
+        h.ok("POST", "/api/orgs", {"id": "press", "name": "Press"})
+        away = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-local-press")), "org": "press"})["id"]
+        third = h.new_task(away, "sleep 6", title="Secret plan", kind="shared", start=True)
+        h.wait(third, lambda v: any(t["state"] == "running" for t in v["turns"]))
         second = h.new_task(project, "argv", title="Quick fix", kind="shared", start=True)
-        v2 = h.wait(second, idle)
+        v2, v3 = h.wait(second, idle), h.wait(third, idle)
         told = ([x for x in says(v2) if x.startswith("args: ")] or [""])[-1]
-        busy = [e["data"]["text"] for e in v2["events"] if e["kind"] == "note" and e["data"].get("server_busy")]
+        busy, away_busy = ([e["data"]["text"] for e in v["events"] if e["kind"] == "note" and e["data"].get("server_busy")] for v in (v2, v3))
         check("answers one request at a time" in told and "does not make it faster" in told,
               "an agent on a server that answers one request at a time is told that helpers it starts take turns with it", told[-700:])
-        check(len(busy) == 1 and busy[0].startswith("Shared Qwen answers one agent at a time, and 1 other task uses it now")
-              and f"#{first} Long survey" in busy[0] and "slower than usual" in busy[0],
+        check(len(busy) == 1 and busy[0].startswith("Shared Qwen answers one agent at a time, and 2 other tasks use it now")
+              and f"(#{first} Long survey and one in another organization)" in busy[0] and "slower than usual" in busy[0],
               "a task that starts while another task uses the server's one place tells its person it will be slower, and why", json.dumps(busy))
+        check(len(away_busy) == 1 and "1 other task uses it now (one in another organization)" in away_busy[0] and f"#{first}" not in away_busy[0],
+              "a task that waits for a task of another organization is told only that there is one", json.dumps(away_busy))
         v1 = h.wait(first, idle)
         check(not [e for e in v1["events"] if e["kind"] == "note" and e["data"].get("server_busy")]
               and all("autoload=false" in a for a in shared.props_asked if "model=" in a),

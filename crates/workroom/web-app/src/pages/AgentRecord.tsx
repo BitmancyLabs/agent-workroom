@@ -139,17 +139,17 @@ function Tasks({ rows, total }: { rows: TaskRow[]; total: number }) {
       <ul className="-mx-2 flex flex-col">
         {(all ? rows : rows.slice(0, FEW)).map((t) => (
           <li key={t.id}>
-            <button type="button" data-task={t.id} onClick={() => openTask(t.id)}
-              className="flex min-h-10 w-full min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <button type="button" data-task={t.id} disabled={t.elsewhere} onClick={() => openTask(t.id)}
+              className="flex min-h-10 w-full min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 text-left enabled:hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium" title={t.title}>{t.title}</span>
+                <span className="block truncate text-sm font-medium" title={t.title}>{t.elsewhere ? `#${t.id}, in another organization now` : t.title}</span>
                 <span className="block text-xs text-muted-foreground">
                   {[t.project, ago(t.last_ts), t.sent_back ? `sent back ${count(t.sent_back, "time")}` : "", t.follow_ups ? count(t.follow_ups, "follow-up") : "",
                     t.cost_usd === null ? "cost not known" : `${dollars(t.cost_usd)}${t.cost_whole ? "" : ", counted the older way"}`].filter(Boolean).join(" · ")}
                 </span>
               </span>
               <Pill tone={TONES[t.outcome]} className="flex-none">{t.outcome}</Pill>
-              <ChevronRight className="size-4 flex-none text-muted-foreground" aria-hidden />
+              <ChevronRight className={cn("size-4 flex-none text-muted-foreground", t.elsewhere && "invisible")} aria-hidden />
             </button>
           </li>
         ))}

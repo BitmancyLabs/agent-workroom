@@ -507,3 +507,74 @@ fn a_build_script_from_elsewhere_that_keeps_to_its_folder_does_not_run_again() {
     assert!(good && said.contains("Compiling own "), "{said}");
     assert!(!said.contains("Compiling elsewhere "), "{said}");
 }
+
+/// Each crate's finished folders of what the compiler knows of it, in `target`, the newest last: a file in it and its number.
+fn sessions(target: &Path) -> BTreeMap<String, Vec<u64>> {
+    let mut found = BTreeMap::new();
+    for krate in std::fs::read_dir(target.join("debug/incremental")).unwrap() {
+        let krate = krate.unwrap();
+        let mut names: Vec<_> = check::top_names(&krate.path())
+            .into_iter()
+            .map(|n| n.into_string().unwrap())
+            .filter(|n| !n.ends_with(".lock"))
+            .collect();
+        names.sort();
+        let numbers = names.iter().map(|n| {
+            let graph = krate.path().join(n).join("query-cache.bin");
+            std::fs::metadata(graph).unwrap().ino()
+        });
+        let name = krate.file_name().into_string().unwrap();
+        found.insert(name, numbers.collect());
+    }
+    found
+}
+
+#[test]
+fn the_compiler_goes_on_from_a_build_without_its_older_sessions() {
+    let dir = testdir::TestDir::new("workroom-ready-cargo", "sessions");
+    let top = dir.path();
+    std::fs::create_dir(top.join("src")).unwrap();
+    let put = |name: &str, text: &str| std::fs::write(top.join(name), text).unwrap();
+    put(
+        "Cargo.toml",
+        "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
+    );
+    let build = |n: u32| {
+        put(
+            "src/lib.rs",
+            &format!("pub fn a() -> u32 {{ {n} }}\npub fn b(x: u32) -> u32 {{ x + 1 }}\n"),
+        );
+        let out = Command::new("cargo")
+            .args(["build", "--offline"])
+            .current_dir(top)
+            .env("CARGO_INCREMENTAL", "1")
+            .env("CARGO_TARGET_DIR", top.join("kept/target"))
+            .env("RUSTC_BOOTSTRAP", "1")
+            .env("RUSTFLAGS", "-Zincremental-info")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        said
+    };
+    let kept = top.join("kept");
+    let target = kept.join("target");
+    build(1);
+    build(2);
+    let two = sessions(&target);
+    assert!(two.values().all(|s| s.len() == 2), "{two:?}");
+    cargos::forget_older_sessions(&kept);
+    let one = sessions(&target);
+    assert_eq!(one.len(), two.len());
+    for (krate, s) in &one {
+        assert_eq!(s[..], two[krate][1..], "the newer one stays");
+    }
+    // It says how much of what it knew it took over: some, as before the cleaning.
+    let said = build(3);
+    let took = |s: &str| s.contains("files hard-linked") && !s.contains(" 0 files hard-linked");
+    assert!(took(&said), "{said}");
+    // And one that knows nothing takes over nothing.
+    check::remove_tree(&target.join("debug/incremental"));
+    let said = build(4);
+    assert!(!took(&said), "{said}");
+}

@@ -15,7 +15,7 @@ use super::*;
 
 /// Workroom's tools that change nothing of the person's, the project's or another agent's. `run_check` works on a
 /// copy, with no network. `read_messages` is not one: what it gives is not given again.
-const CHANGE_NOTHING: [&str; 12] = [
+const CHANGE_NOTHING: [&str; 13] = [
     "list_peers",
     "list_sessions",
     "read_session",
@@ -24,6 +24,7 @@ const CHANGE_NOTHING: [&str; 12] = [
     "memory_read",
     "project_files",
     "project_file_read",
+    "read_office_file",
     "project_status",
     "task_summary",
     "run_check",

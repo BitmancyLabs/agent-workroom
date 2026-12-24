@@ -1,6 +1,8 @@
 //! The `run_command` action: a step's command run in a sandbox of its own, on the task's last commit.
 
 use super::*;
+use crate::engine::check::{place_word, Limits};
+use crate::engine::how_runs::{open_path, NoSandbox};
 
 /// The first line of a command that ran again without the build output kept from the item's earlier commands.
 const TOO_BIG_NOTE: &str =
@@ -92,6 +94,7 @@ impl Engine {
             ("WORKROOM_WORKFLOW".to_string(), at.workflow.clone()),
         ]);
         let (followed, argv) = parts::Followed::of_words(&run);
+        let open = self.with_no_sandbox(task_id, "workroom");
         let ran = match &place {
             Some(_) => self.command_in_sandbox(
                 task_id,
@@ -102,6 +105,7 @@ impl Engine {
                 timeout,
                 &stop,
                 env,
+                open.as_ref(),
             ),
             None => Fenced {
                 end: FencedEnd::Stopped,
@@ -153,7 +157,7 @@ impl Engine {
             ),
             FencedEnd::Stopped => ("stopped", None, "it was stopped by a person".into()),
             // The disk's fault and not the command's: no word on the work, as for one that could not start.
-            FencedEnd::DiskFull(why) => ("not run", None, format!("Workroom stopped it: {why}")),
+            FencedEnd::ByWorkroom(why) => ("not run", None, format!("Workroom stopped it: {why}")),
         };
         // The command ran on the commit `head`. Its word is about that commit and no other.
         let head_after = worktree::head(&worktree).unwrap_or_default();
@@ -168,7 +172,7 @@ impl Engine {
             "run_command",
             result,
             &text,
-            json!({"run": run, "timeout": timeout, "head": head, "head_after": head_after, "exit_code": exit_code, "duration_ms": ms,
+            json!({"run": run, "timeout": timeout, "head": head, "head_after": head_after, "exit_code": exit_code, "no_sandbox": open.is_some(), "duration_ms": ms,
                 "why": clip(&why, 600), "network": "none", "output_sha256": ledger::hex::sha256_hex(&output), "output": output}),
         );
         let told = format!(
@@ -194,7 +198,7 @@ impl Engine {
             task_id,
             "command",
             &json!({"step": at.step_id(), "head": head, "result": result, "told": told, "told_all": all, "ts": now(),
-                "run": run, "exit_code": exit_code, "duration_ms": ms, "why": clip(&why, 600),
+                "run": run, "exit_code": exit_code, "no_sandbox": open.is_some(), "duration_ms": ms, "why": clip(&why, 600),
                 "output": tail(&output, MAX_COMMAND_OUTPUT_TOLD)}),
         );
         chain.command = Some(match chain.command.take() {
@@ -217,7 +221,7 @@ impl Engine {
         }
     }
 
-    /// A workflow's command in its sandbox (`command_once`). The build output kept from the item's earlier commands grows
+    /// A workflow's command in its sandbox, or with none (`command_once`). The build output kept from the item's earlier commands grows
     /// with each of them, until the copy is more than a sandbox is handed and the item would stop for it: it goes, and the
     /// command runs once more on the commit alone, as the project's check does (`check.rs`).
     #[allow(clippy::too_many_arguments)]
@@ -231,10 +235,13 @@ impl Engine {
         timeout: i64,
         stop: &AtomicBool,
         env: BTreeMap<String, String>,
+        open: Option<&NoSandbox>,
     ) -> Fenced {
         let run = || {
             let env = env.clone();
-            self.command_once(task_id, agent, worktree, head, command, timeout, stop, env)
+            self.command_once(
+                task_id, agent, worktree, head, command, timeout, stop, env, open,
+            )
         };
         let ran = run();
         if !matches!(&ran.end, FencedEnd::NotStarted(why) if crate::copy_size::too_big(why)) {
@@ -261,6 +268,7 @@ impl Engine {
         timeout: i64,
         stop: &AtomicBool,
         env: BTreeMap<String, String>,
+        open: Option<&NoSandbox>,
     ) -> Fenced {
         let failed = |why: String| Fenced {
             end: FencedEnd::NotStarted(why),
@@ -286,7 +294,7 @@ impl Engine {
         if let Err(e) = crate::fsutil::private_dir(&dir) {
             return failed(e);
         }
-        let mut start = Start::new(Backend::Bwrap, "command", &dir, &self.cfg.fence_bin);
+        let mut start = self.start_for("command", &dir, open.is_some());
         start.scratch = match self.scratch_root() {
             Ok(root) => root,
             Err(why) => return failed(why),
@@ -303,7 +311,11 @@ impl Engine {
         start.ro_binds.extend(agent.tool_binds());
         start.ro_binds.extend(agent.extra_ro.iter().cloned());
         start.env = env;
-        if let Some(path) = agent.fenced_path() {
+        let path = match open {
+            Some(_) => Some(open_path(agent.fenced_path())),
+            None => agent.fenced_path(),
+        };
+        if let Some(path) = path {
             start.env.insert("PATH".into(), path);
         }
         // Where the project's downloaded Python packages are (`packages.rs`). A value the command came with stays.
@@ -322,10 +334,14 @@ impl Engine {
                 extra_props: Vec::new(),
             });
         }
-        start.now = now();
         let mut fence = match Session::start(start) {
             Ok(f) => f,
-            Err(e) => return failed(format!("the sandbox could not be made: {e}")),
+            Err(e) => {
+                return failed(format!(
+                    "{} could not be made: {e}",
+                    place_word(open.is_some())
+                ))
+            }
         };
         let end = match fence.hand_in(&copy) {
             Err(e) => failed(format!(
@@ -334,7 +350,7 @@ impl Engine {
             Ok(_) => self.run_in_fence(
                 &mut fence,
                 (argv, Some(followed)),
-                Duration::from_secs(timeout as u64),
+                Limits::from(Duration::from_secs(timeout as u64)).open(open),
                 MAX_COMMAND_OUTPUT,
                 Some(stop),
                 None,

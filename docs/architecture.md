@@ -392,7 +392,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    program runs a command of yours on the files of the base branch's newest commit, in the check's sandbox with nothing
    more shown to it, and keeps what it built in a folder of its own that no sandbox shows. It never takes anything from a
    folder an agent's run wrote in, or one task could hand its build to the next. A task's first `run_check` gets a copy:
-   new files, put into the run's own copy of the work, where what the task's earlier runs built was put already. So the
+   new files, put into the run's own copy of the work, where what the task's earlier runs built was put already. The copy
+   may be made before that run, while the agent reads (`engine/ahead.rs`): in the same folder of Workroom's that no
+   sandbox shows, never as links to the kept build's files, held against a list of hashes from when the build was made,
+   and taken by the run only once it is whole (`flow_ready_ahead.py`). So the
    check's sandbox is handed that one thing it was not before, and a write there reaches neither the kept build nor
    another task. Runs that start from such a build, and the build itself, find that same copy of the work under another
    name, `/workroom/work` (`fence`, `--work-same-place`), since tools write whole paths into what they build; it shows
@@ -497,10 +500,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    own.
    After a merge the task's worktree is removed, and its branch deleted only when the base branch holds its last
    commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays, but
-   for build output that a task's commits leave out anyway (a `__pycache__` a test run wrote, say). Tasks
-   merged earlier are looked at the same way after a start and once a day (`workroom.tidy`). The diff of a task
-   whose worktree is gone is read in the project folder; a message to it makes worktree and branch again from the
-   base branch. A discarded task's worktree is removed and its branch kept, since its work is nowhere else.
+   for build output that a task's commits leave out anyway (a `__pycache__` a test run wrote, say) and folders
+   with no file in them that the ignore rules leave out. Tasks merged earlier are looked at the same way after a
+   start and once a day (`workroom.tidy`). The diff of a task whose worktree is gone is read in the project folder; a
+   message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
+   branch kept, since its work is nowhere else.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
    (`engine/publish.rs`): `git push REMOTE BRANCH`, and for the second `gh pr create --draft` after it, run on this
    machine outside the sandbox, in the project folder, as the person would type them there, with their own git and gh
@@ -643,7 +647,8 @@ that have none, each with the reason, so a new table is not forgotten.
 The engine is one of those modules, of many files that still lead back to one another. They are sorted into areas, from
 the database and the record at the bottom to backups at the top, and an area may use the ones below it.
 `tests/checks/test_engine_areas.py` holds the areas and the calls that go up still, a list that only gets shorter: it
-refuses a new one, and a new file of the engine that has no area.
+refuses a new one, and a new file of the engine that has no area. A new file says its area itself, in the comment at its
+top (`//! Area: Finish.`): one list of all files was where changes made side by side clashed most.
 
 ### The system calls a sandbox may make
 
@@ -754,6 +759,41 @@ page test that runs one needs it to start. `workroom doctor`, `workroom setup` a
 sandbox when Claude Code is on offer, and say so when it does not start: as a warning where another agent on offer can
 work, and as a failure, which stops setup, where Claude Code is the only one ([first-run.md](first-run.md)). A trial
 that takes too long is ended with all it started, so it never keeps Workroom from starting, and is a warning always.
+
+### No sandbox, where the person chose that
+
+NOT TO BE CHOSEN YET: the settings are refused until every part is there, and only a debug build's test hook turns it on.
+
+`settings/sandbox_off.rs` gives the one answer to how something runs, from this computer's switch, the project's
+choice and the strictest organization of the whole computer. The engine asks it before each turn, check and command
+(`engine/how_runs.rs`), asks it again for each that runs so, and ends one that may no longer. A
+sandbox that cannot be made still refuses the start: it is never a reason to do without.
+
+- **What reverses an earlier rule.** `fence::none` used to want a written allowance with a date, at most 30 days ahead.
+  It now wants the person's choice, handed in by whoever starts the session (`none::Chosen`), and looks for none itself:
+  no variable and no file. A date that runs out in a file was replaced by a question asked before every start, which a
+  change of the settings, or of an organization, answers differently at once.
+- **What it gives up.** Everything a sandbox holds: the program runs as the person, reaches their files, their sign-ins
+  and any place on the network, and the page, which answers any program of that person. The network list, the approvals
+  and the record are no walls there, and "Before you start", the conversation and the record say so.
+- **`attended`** lets only what a person started run so. A schedule, a webhook and another agent's message start work in
+  the sandbox, as does anything whose start nobody is known to have made. One narrow case is let through: another
+  agent's message that reaches a turn the person started, while it runs, is read in that turn.
+- **An API key** is kept from an agent only by the sandbox (the proxy adds it outside), so such an account keeps it.
+- **A task's checks and commands** (the project's setup and check, `run_check`, a workflow's command) run as its agent does,
+  by the same answer (`engine/how_runs.rs`), since they run what it wrote. A project's ready-made build belongs to no task
+  and is always made in the sandbox; a run with none takes nothing from it that is tied to the place it was built at.
+- **Workroom's tools** are two scripts that name the session's own socket, since there is no bridge. A list of tools
+  says of those in its `_meta` that Workroom asks the person where the call arrives, so the program does not ask too.
+- **Claude Code's own command sandbox is off too**: left on, it would look like a wall around a program that has none.
+  Its file tools are still refused the sign-in file, which keeps it from a slip and from nothing else. It finds the
+  person's sign-in by `CLAUDE_SECURESTORAGE_CONFIG_DIR`, so that a renewal does not sign out their other sessions, while
+  its settings and conversations stay in the session's folder. That variable is not in Claude Code's documentation (seen
+  with 2.1.357); without it the program says that it is not signed in, and nothing else is lost.
+- **Ending it.** A sandbox ends every process with its program. Here a stop holds the program's tree still and ends all of
+  it (`fence::pause::end_tree`), and what is left when the program has ended is found by the session's id in its
+  environment (`WORKROOM_SESSION`), where systemd is not there to end its scope. Only a process that was started
+  with an environment of its own making, and left the tree, goes on. No program is kept ready for the next turn.
 
 ### The HTTP API's answers
 
@@ -1789,6 +1829,11 @@ says what is left of a key without spending from it, and the key is sent only wi
 asked when the list is asked for, as the Agents page asks. The answers are kept in memory only, a plan's last good
 numbers for up to a day when it cannot be asked again. Workroom reads no sign-in file or token for it, and nothing acts on it: Workroom does not move a
 task to another account because one is used up.
+
+The form that adds a model server asks two things more, each only when the person presses its button, from this
+machine and outside any sandbox, with the placeholder for a token: which servers answer at five fixed addresses of
+`127.0.0.1` (`engine/model_server/find.rs`), and one short question to the model the form names
+(`engine/model_server/try_it.rs`). Neither saves anything or changes what a task reaches.
 
 What each turn used is kept (`budgets/`, the table `meter`): the tokens and the cost in US dollars that the agent
 program itself reports, with the item, organization, workflow, step and account. It is written as the turn's calls go by

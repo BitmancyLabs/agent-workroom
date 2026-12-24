@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "04:06",
+  "kind": "fixed",
+  "title": "A shared model server no longer tells of another organization's tasks",
+  "body": "When a task has to take turns on your own model server, its conversation names the other tasks of the same organization. Those of another organization are now only counted.",
+  "open": "",
+  "moved": []
+}

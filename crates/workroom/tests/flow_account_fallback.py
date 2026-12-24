@@ -1,7 +1,7 @@
 """The flow check's `account_fallback` part, in a Workroom of its own: `flow.py WORKROOM --only account_fallback` runs it alone.
 What the parts share is in flowlib.py."""
 import os, signal, time
-from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, step_yaml, workflow_yaml, Workroom
+from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom
 
 
 def two_accounts(base, name, others):
@@ -21,12 +21,65 @@ def two_accounts(base, name, others):
     return h, project
 
 
+def of_one_organization(base, others):
+    """An account for one organization alone, not the built-in one, runs that one's quick chats: it is offered there, is
+    what they run as when new work runs as it, and neither is so for any other's."""
+    h, project = two_accounts(base, "one-org", others)
+    accept = lambda: h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+    for name in ("Lab", "Porch"):
+        h.ok("POST", "/api/orgs", {"name": name})
+    h.ok("POST", "/api/accounts/b", {"orgs": ["lab"]})
+    h.ok("POST", "/api/settings", {"key": "agent.default", "value": "b"})
+    accept()
+    offered = {org: {k["word"]: k["default"] for k in h.ok("GET", f"/api/state?org={org}")["chat_kinds"]} for org in ("lab", "default", "porch")}
+    check(offered == {"lab": {"b": True, "claude": False}, "default": {"claude": False}, "porch": {"claude": False}},
+          "an account of one organization is offered in that one's quick chats, and in no other's", str(offered))
+    chat = lambda org, **more: h.call("POST", "/api/chats", {"title": "Whose", "prompt": "say hello", "org": org, **more})
+    made = [chat("lab", kind="b"), chat("lab"), chat("porch", kind="claude")]
+    ran = [h.wait(said["id"], lambda v: idle(v) and v["turns"]) for status, said in made if status == 200]
+    check([(v["task"]["kind"], v["turns"][-1]["state"]) for v in ran] == [("b", "done")] * 2 + [("", "done")],
+          "one runs as it, chosen or as what new work runs as", str(made)[:600])
+    refused = [chat(org, **kind) for org in ("porch", "default") for kind in ({}, {"kind": "b"})]
+    check([status for status, _ in refused] == [409] * 4, "one of another organization does not, whether it is named or nobody chose", str(refused)[:600])
+    status, said = chat("porch", kind="nothing")
+    check(status == 400 and "can run claude (" in said["error"], "nor is it named there as one that could be chosen", str(said)[:300])
+    check([v["agent_off"] for v in ran] == [None] * 3, "a chat that can run has nothing to say about its agent", "")
+    theirs, others_chat = ran[0]["task"]["id"], ran[2]["task"]["id"]
+    status, said = h.call("POST", f"/api/tasks/{others_chat}/runs-as", {"runs_as": "b"})
+    check(status == 409 and h.task(others_chat)["task"]["kind"] == "", "nor does a chat that is there go over to it", str(said)[:300])
+
+    # A project's coordinator talks in a quick chat, which goes by the project's organization, wherever that is now.
+    h.ok("POST", "/api/orgs/lab/agents", {"name": "Guide", "kind": "claude", "account": "b", "instructions": "Coordinate."})
+    h.ok("POST", "/api/orgs/lab/agents", {"name": "Mate", "kind": "claude", "instructions": "Help."})
+    room = h.ok("POST", "/api/rooms", {"org": "lab", "name": "Round table", "agents": ["guide", "mate"]})["room"]["id"]
+    h.ok("POST", f"/api/rooms/{room}/say", {"text": "@guide say from the table"})
+    said = until(lambda: [m for m in h.ok("GET", f"/api/rooms/{room}")["lines"] if m.get("agent") == "guide"], "the team chat's answer")
+    check(h.task(said[0]["task_id"])["task"]["kind"] == "b", "an agent on it answers in its organization's team chat", str(said)[:300])
+    to = lambda org: h.ok("POST", f"/api/projects/{project}/settings", {"key": "org", "value": org})
+    to("lab")
+    accept()
+    on = h.ok("POST", f"/api/projects/{project}/coordinator", {"on": True, "agent": "guide"})
+    v = h.wait(on["task"], lambda v: idle(v) and v["turns"])
+    check(on["started"] is True and v["task"]["kind"] == "b" and v["turns"][-1]["state"] == "done",
+          "a project's coordinator runs as an account of the project's organization alone", str([on["started"], v["task"]["kind"]]))
+    to("porch")
+    accept()
+    status, said = h.call("POST", f"/api/tasks/{on['task']}/prompt", {"text": "say more"})
+    off = h.task(on["task"])["agent_off"] or {}
+    check(status == 409 and "only other organizations may use" in said["error"] and len(h.task(on["task"])["turns"]) == 1 and off.get("elsewhere") is True
+          and off["name"] == "Second plan" and off["movable"] is True, "and no longer once the project is in another, which its page says", str([said, off])[:600])
+    h.ok("POST", "/api/accounts/b", {"orgs": ["porch"]})
+    status, said = h.call("POST", f"/api/tasks/{theirs}/prompt", {"text": "say more"})
+    check(status == 409 and len(h.task(theirs)["turns"]) == 1, "a chat that ran as it takes no more turns once the account is another organization's", str(said)[:300])
+
+
 # seconds: 33
 def account_fallback(base, others):
     """With agent.fallback, an item whose account reached its usage limit goes on at once with the next account of the
     list, in a new conversation in the same work; without it, it waits for the reset."""
     try:
         later = [always_limited(base, others), other_refuses(base, others), other_kind(base, others)]
+        of_one_organization(base, others)
         h, project = two_accounts(base, "fallback", others)
         # One name at a time, as the page's list adds them: one alone is kept, and said to move nothing yet.
         status, said = h.call("POST", "/api/settings", {"key": "agent.fallback", "value": "claude"})

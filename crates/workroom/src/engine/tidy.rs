@@ -7,7 +7,7 @@
 //!   one the ignore rules leave out of every commit, such as a `.env` copied in) or a merge is in progress in it:
 //!   then it stays, and the task says why. Build output that a task's commits leave out (`worktree::BUILD_OUTPUT`:
 //!   the `__pycache__` a test run wrote, say) is nobody's work and does not keep it, nor do the folders the project's
-//!   check carries in (installed packages). The worktree is taken out of the repository at once and its folder
+//!   check carries in (installed packages), nor an ignored folder with no file in it. The worktree is taken out of the repository at once and its folder
 //!   moved aside (`worktree::worktree_set_aside`); its files, gigabytes of build output maybe, are deleted after, on
 //!   a thread of their own, so nothing else waits for that (`delete_aside`);
 //! - the task's branch is deleted, but only when the base branch holds its last commit and no worktree has it

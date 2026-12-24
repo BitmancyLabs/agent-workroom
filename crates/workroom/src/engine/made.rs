@@ -462,21 +462,27 @@ impl Engine {
             return Ok(Made::Stopped);
         };
         *started = Instant::now();
+        let open = self.with_no_sandbox(ask.task_id, "workroom");
         // Minutes may pass: the conversation says what goes on, and then, on a line of its own, what came of it.
         self.tell(
             ask.task_id,
             0,
             &format!(
-                "Running `{}` to write {} again, in a sandbox of its own with no network.",
+                "Running `{}` to write {} again, {}.",
                 ask.made.command,
-                some(&must)
+                some(&must),
+                if open.is_some() {
+                    "with no sandbox"
+                } else {
+                    "in a sandbox of its own with no network"
+                }
             ),
         );
         let mut unwritten = Vec::new();
         let (mut ends, back) = self
             .run_on_copy(
                 &self.home.join("setups").join(format!("m{}", ask.task_id)),
-                "made",
+                ("made", open.as_ref()),
                 &self.project_agent(ask.project),
                 dir,
                 &commands,

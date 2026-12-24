@@ -87,6 +87,7 @@ impl Engine {
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
+            check_stops: Mutex::default(),
             own_words_trials: Mutex::new(Vec::new()),
             check_line: check_line::Lines::default(),
             memory_watch: Arc::default(),
@@ -95,6 +96,7 @@ impl Engine {
             seeding: Mutex::new(()),
             ready: Mutex::new(()),
             making_ready: AtomicBool::new(false),
+            ahead: Mutex::default(),
             offered: Mutex::default(),
             offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),
@@ -112,6 +114,7 @@ impl Engine {
             backing_up: AtomicBool::new(false),
             space: space::Space::default(),
             clock_seen: health::ClockSeen::default(),
+            held_seen: health::HeldSeen::default(),
             started_ts: now(),
             tidied: Mutex::new(0),
             disk_room: disk_room::Room::default(),
@@ -171,7 +174,7 @@ impl Engine {
         let _ = std::thread::Builder::new()
             .name("accounts-warm".into())
             .spawn(move || {
-                let _ = warm.accounts_view(false);
+                let _ = warm.accounts_view(Afresh::Nothing);
             });
         Ok(engine)
     }

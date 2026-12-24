@@ -5,7 +5,7 @@
 //
 // A pure function of the events: the same events always give the same conversation, however they arrived.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { ownToolWords } from "../lib/ownTools";
+import { ownToolWords, withoutMarks } from "../lib/ownTools";
 import { allowedWords, capital, local, lower1, plural, quoted, seconds, short } from "../lib/words";
 import { cost } from "../lib/figures";
 import { plainWhy } from "../lib/plain";
@@ -14,7 +14,7 @@ export type Ev = { id: number; kind: string; ts?: number; session_id?: string | 
 
 type StepState = "" | "waiting" | "refused" | "failed" | "allowed" | "stopped";
 export type Step = {
-  key: string; id?: string; tool?: string; think: boolean;
+  key: string; id?: string; tool?: string; think: boolean; own?: boolean;
   done: string; doing: string; cat: string; same?: string;
   detail: string; out: string; open: boolean;
   state: StepState; tag: string; title: string; answered: boolean;
@@ -35,11 +35,12 @@ export type Block =
   // the failure now, in words ("The agent has it: ..." or "Not sent to the agent: ..."), when that is known.
   // `unsure`: it ended without an error, and is not known to have passed: neither a pass nor a failure.
   | { t: "check"; key: string; ts?: number; passed: boolean; failed: boolean; unsure: boolean; ci: boolean; words: string; why: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
-  // The agent's own runs of a check (run_check): one line each, the command and output folded.
-  | { t: "tried"; key: string; run: number | null; command: string; state: string; why: string; secs: number | null; failing: string[]; output: string }
+  // The agent's own runs of a check (run_check): one line each, the command and output folded. `copy`: what a run in the
+  // state `room` waits for is the task's copy of the ready-made build, not a place on the machine.
+  | { t: "tried"; key: string; run: number | null; command: string; state: string; copy: boolean;why: string; secs: number | null; failing: string[]; output: string }
   // The project's quick check, run by the agent on what the task changed so far: never shown as a check, whatever it
   // found. What it prints shows as it comes.
-  | { t: "quick"; key: string; run: number | null; command: string; state: string; why: string; secs: number | null; output: string }
+  | { t: "quick"; key: string; run: number | null; command: string; state: string; copy: boolean;why: string; secs: number | null; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
   // `clash`: it changed the same files as the work finished here.
   | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; clash?: boolean; done: boolean }
@@ -76,9 +77,12 @@ const PROGRAM_WORDS: Record<string, [string, string]> = { ls: ["Listed files", "
   grep: ["Searched the files", "searching the files"], rg: ["Searched the files", "searching the files"], find: ["Looked for files", "looking for files"], wc: ["Counted lines", "counting lines"],
   sed: ["Read part of a file", "reading a file"], tree: ["Listed files", "listing files"], pwd: ["Checked the folder", "checking the folder"] };
 const ACP_CATS: Record<string, string> = { "acp:read": "read", "acp:search": "search", "acp:execute": "run", "acp:edit": "edit", "acp:delete": "edit", "acp:move": "edit", "acp:fetch": "web", "acp:think": "think" };
+// The shell's own words are no program: a loop is said as what it runs, and what only sets the stage is passed over.
+const SHELL_BEFORE = /^(?:(?:if|then|elif|else|while|until|do|time|!|\{|\()(?:\s+|$))+/;
+const SHELL_ALONE = /^(?:cd|for|case|select|set|export|done|fi|esac|\}|\)|#.*)(?:\s|$)/;
 function commandWords(command: unknown, description?: string): [string, string] {
   if (description) return [capital(description), lower1(description)];
-  const first = String(command ?? "").split(/&&|\|\||[;|\n]/).map((s) => s.trim()).find((s) => s && !/^cd(\s|$)/.test(s)) ?? "";
+  const first = String(command ?? "").split(/&&|\|\||[;|\n]/).map((s) => s.trim().replace(SHELL_BEFORE, "")).find((s) => s && !SHELL_ALONE.test(s)) ?? "";
   const words = first.split(/\s+/).filter((w) => !/=/.test(w));
   const program = (words[0] ?? "").split("/").pop() ?? "";
   if (PROGRAM_WORDS[program]) return PROGRAM_WORDS[program];
@@ -126,6 +130,7 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
     case "TodoWrite": return { done: "Updated its to-do list", doing: "planning", cat: "plan" };
     case "Task": case "Agent": return { done: `Handed part of the work to a helper${i.description ? `: ${i.description}` : ""}`, doing: "working with a helper", cat: "other" };
     case "ExitPlanMode": return { done: "Asked to start work on its plan", doing: "starting work on its plan", cat: "plan" };
+    case "ToolSearch": return { done: "Looked for a tool to use", doing: "looking for a tool to use", cat: "other" };
     default: return { done: `Used ${name ?? "a tool"}`, doing: `using ${name ?? "a tool"}`, cat: "other" };
   }
 }
@@ -148,7 +153,7 @@ export function stepText(s: Step) {
   return m && VERB[m[1]] ? `Asks to ${VERB[m[1]]}${m[2]}` : `Asks to go on: ${s.doing}`;
 }
 const VERB: Record<string, string> = { writ: "write", edit: "edit", runn: "run", read: "read", search: "search", list: "list", look: "look", us: "use", fetch: "fetch",
-  check: "check", stopp: "stop", plann: "plan", count: "count", send: "send", work: "work", start: "start", updat: "update" };
+  check: "check", stopp: "stop", plann: "plan", count: "count", send: "send", work: "work", start: "start", updat: "update", mak: "make", sav: "save" };
 
 // The line over a group of steps: what they did, counted.
 export function sumSteps(steps: Step[]) {
@@ -269,7 +274,7 @@ class Building {
   addStep(e: Ev, s: { id?: string; name?: string; kind?: string | null; input?: any; think?: boolean }): Step {
     const group = this.stepGroup(e);
     const w = s.think ? { done: "Thought it over", doing: "thinking", cat: "think" } : stepWords(s.name, s.input, s.kind);
-    const step: Step = { key: `s${e.id}-${group.steps.length}`, id: s.id, tool: s.kind ?? s.name, think: !!s.think, ...w,
+    const step: Step = { key: `s${e.id}-${group.steps.length}`, id: s.id, tool: s.kind ?? s.name, think: !!s.think, own: !!ownToolWords(s.name, s.input), ...w,
       detail: s.think ? "" : stepDetail(s.name, s.input, s.kind), out: "", open: false, state: "", tag: "", title: "", answered: false };
     group.steps.push(step);
     if (s.id) this.stepOfCall.set(s.id, step);
@@ -313,7 +318,8 @@ class Building {
 }
 
 function setOut(s: Step, text: unknown, open = false) {
-  s.out = local(String(text ?? "")).split("\n").slice(0, 40).join("\n");
+  const said = String(text ?? "");
+  s.out = local(s.own ? withoutMarks(said) : said).split("\n").slice(0, 40).join("\n");
   if (open) s.open = true;
 }
 function setState(s: Step, state: StepState, tag = "", title = "") { s.state = state; s.tag = tag; if (title) s.title = title; }
@@ -522,7 +528,7 @@ function openRun<T extends "quick" | "tried">(c: Building, t: T, d: any, state: 
 
 function showQuickCheck(c: Building, e: Ev, d: any) {
   const open = openRun(c, "quick", d, d.check_quick);
-  const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), why: String(d.why ?? ""), output: String(d.output ?? ""), secs: secondsIn(d) };
+  const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), copy: d.for === "copy", why: String(d.why ?? ""), output: String(d.output ?? ""), secs: secondsIn(d) };
   if (open) Object.assign(open, now);
   else c.alone({ t: "quick", key: `e${e.id}`, ...now });
 }
@@ -530,13 +536,13 @@ function showQuickCheck(c: Building, e: Ev, d: any) {
 function showTriedCheck(c: Building, e: Ev, d: any) {
   const open = openRun(c, "tried", d, d.check_try);
   if (open) {
-    open.state = String(d.check_try); open.secs = secondsIn(d);
+    open.state = String(d.check_try); open.copy = d.for === "copy"; open.secs = secondsIn(d);
     open.failing = wordsIn(d.failing); open.output = String(d.output ?? ""); open.why = String(d.why ?? "");
     return;
   }
   // A note from before it carried the command has it in its words only.
   const command = d.command ?? (d.text ?? "").replace(/^The agent(?:'s run of| runs) `([\s\S]*)` in the check's sandbox[\s\S]*$/, "$1");
-  c.alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(command), state: String(d.check_try), why: String(d.why ?? ""),
+  c.alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(command), state: String(d.check_try), copy: d.for === "copy", why: String(d.why ?? ""),
     secs: secondsIn(d), failing: wordsIn(d.failing), output: String(d.output ?? "") });
 }
 
@@ -609,6 +615,7 @@ function showWarning(c: Building, e: Ev, d: any) {
 // and each file, are in its row.
 function plainNote(text: string): string {
   if (/^Sandbox ready/.test(text)) return "Workroom set up the sandbox";
+  if (/^No sandbox,/.test(text)) return "The agent runs with no sandbox";
   const out = /^Out of the sandbox: (\d+) files written, (\d+) removed, (\d+) left out\./.exec(text);
   if (!out) return text;
   const [saved, removed, left] = out.slice(1).map(Number);
@@ -617,7 +624,7 @@ function plainNote(text: string): string {
 }
 
 function showSetupNote(c: Building, e: Ev, d: any) {
-  const ready = /^Sandbox ready/.test(d.text ?? "");
+  const ready = /^(Sandbox ready|No sandbox)/.test(d.text ?? "");
   // A sandbox was made: the copy fits, however it came to.
   if (ready) c.over("tooBig");
   const b = c.setup(e);

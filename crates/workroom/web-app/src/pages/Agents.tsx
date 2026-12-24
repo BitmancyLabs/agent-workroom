@@ -412,7 +412,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
           : !toolsQ.data ? <LoadingRows rows={2} label="Reading the tools" />
           : !tools.length && !d.tools.length ? (
             <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm text-muted-foreground">
-              <span className="flex-1">No tools on this machine yet. Add one on Tools, then switch it on here.</span>
+              <span className="flex-1">You have added no tools yet. Every agent already has Workroom’s own, such as reading and making Word and Excel files. Add one on Tools, then switch it on here.</span>
               <Button type="button" variant="outline" className="h-9 rounded-full" onClick={() => go("tools")}><Wrench />Open Tools</Button>
             </div>
           ) : (

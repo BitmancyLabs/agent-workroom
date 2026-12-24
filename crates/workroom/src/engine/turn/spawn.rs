@@ -2,6 +2,11 @@
 
 use super::super::warm::{self, Program};
 use super::*;
+use std::time::Instant;
+
+fn has_ended(child: &Mutex<Child>) -> bool {
+    matches!(lock(child).try_wait(), Ok(Some(_)))
+}
 
 impl Engine {
     /// Give the running Claude Code turn the person's waiting messages (or only the one `only` names), in their
@@ -36,7 +41,8 @@ impl Engine {
             let mut extra = composer::Extra::stored_in(&row);
             extra.mentions = composer::mentions_in(&text, &ctx.worktree);
             self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
-            let mut content = vec![json!({"type": "text", "text": extra.text_after(&text)})];
+            let mut content =
+                vec![json!({"type": "text", "text": ctx.words(&extra.text_after(&text))})];
             content.extend(extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
             }));
@@ -193,15 +199,16 @@ impl Engine {
         let web = self.web_for(ctx.task_id);
         let mut system = format!(
             "{}{}",
-            with_network(
+            where_it_runs(
                 &for_folder(AUTHOR_NOTE, self.task_is_kept(ctx.task_id)),
+                ctx.open.is_some(),
                 &agent.told_network(),
                 web.as_ref(),
             ),
             self.chat_note(ctx.task_id)
         );
         if ctx.read_only {
-            system.push_str(READER_NOTE);
+            system.push_str(reads_only(ctx.open.is_some()));
         }
         system.push_str(&self.guidance_note(ctx));
         if let Some(text) = self.org_note(ctx) {
@@ -229,17 +236,24 @@ impl Engine {
             system.push_str(&text);
         }
         system.push_str(&self.project_notes(ctx));
-        add(&["--append-system-prompt", &system]);
+        add(&["--append-system-prompt", &ctx.words(&system)]);
         // The folders the person shared are read-only binds below /opt/ref: the program's file tools refuse a path
         // outside its working folders (`blockReadsOutsideWorkingDirectories`, the wall), so the place is named as one
         // of them. Nothing there can be written: the binds are read-only. `--add-dir` takes every word up to the next
         // flag, so a flag follows it.
         if self.has_shares(ctx) {
             add(&["--add-dir", super::super::shares::SHARE_ROOT]);
+            // With no sandbox the folders are links there, and the program looks at where a link leads.
+            for (folder, _) in agent.extra_ro.iter().filter(|_| ctx.open.is_some()) {
+                add(&[folder]);
+            }
         }
         // Settings files in the work copy (the project's, or ones an agent wrote there) are not loaded: what a
         // tool may do is decided in Workroom's page and nowhere else.
         add(&["--setting-sources", "user"]);
+        if let Some(open) = &ctx.open {
+            add(&["--settings", &open.claude_settings().to_string_lossy()]);
+        }
         // Of its own web tools, those that do not work here are off: it is given Workroom's (`web.rs`), and not two of
         // each. The flag takes every word up to the next flag, and one always follows it.
         if let Some(off) = web.as_ref().and_then(|w| w.switched_off()) {
@@ -443,7 +457,7 @@ impl Engine {
         }
         // A stop that came while the program was being started found nothing to end. It is ended now.
         if live.stop_asked.load(Ordering::SeqCst) {
-            end_program(&child);
+            live.end_program(&child);
             if let Some(unit) = &unit {
                 kill_unit(unit);
             }
@@ -524,7 +538,7 @@ impl Engine {
                         // As a stop does: the program's group, and its whole systemd scope when it has one, so that
                         // a process of the turn that left the group and holds its output does not keep the turn
                         // reading.
-                        end_program(&child);
+                        live.end_program(&child);
                         end_at_once(&live);
                         break;
                     }
@@ -532,8 +546,9 @@ impl Engine {
             })
         });
         let user_message = || {
-            let mut content =
-                vec![json!({"type": "text", "text": ctx.extra.text_after(&ctx.prompt)})];
+            let mut content = vec![
+                json!({"type": "text", "text": ctx.words(&ctx.extra.text_after(&ctx.prompt))}),
+            ];
             content.extend(ctx.extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
             }));
@@ -585,6 +600,7 @@ impl Engine {
         // turn went well enough to keep it.
         let mut asked_to_keep = false;
         let mut parked = false;
+        let mut left_ended = false;
         // An agent program that only starts another one never reaches its model (`launchers.rs`).
         let mut launcher = launchers::Watch::new(!again);
         let ran_a_tool = |end: &TurnEnd| end.parts.tools > 0 || end.acp.ran_a_tool();
@@ -592,7 +608,7 @@ impl Engine {
             if end.error.is_none() {
                 if let Some(why) = launcher.look(live, ran_a_tool(&end)) {
                     end.error = Some(why);
-                    end_program(&child);
+                    live.end_program(&child);
                     end_at_once(live);
                 }
             }
@@ -614,10 +630,19 @@ impl Engine {
                 Ok(warm::Out::TooLong) => {
                     end.error =
                         Some("the agent sent a line longer than 16 MiB; the turn was ended".into());
-                    end_program(&child);
+                    live.end_program(&child);
                     break;
                 }
                 Ok(warm::Out::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                // With no sandbox what the program left running does not end with it, and may hold its output open.
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    if live.open.is_some() && has_ended(&child) =>
+                {
+                    lock(&live.fence).end_left();
+                    if std::mem::replace(&mut left_ended, true) {
+                        break;
+                    }
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
             if !acp {
@@ -773,7 +798,7 @@ impl Engine {
                 );
             }
         }
-        let mut run = match lock(&live.fence).command(argv, now()) {
+        let mut run = match lock(&live.fence).command(argv) {
             Ok(run) => run,
             Err(e) => {
                 self.take_sign_in_out(live, ctx);
@@ -808,13 +833,11 @@ impl Engine {
         );
         // How it is ended when the disk is almost full: as a stop does, or as a program kept ready is.
         let end = move || {
-            if weak
-                .upgrade()
-                .is_some_and(|live| warm::end_if_kept(&live, &child))
-            {
-                return true;
+            match weak.upgrade() {
+                Some(live) if warm::end_if_kept(&live, &child) => return true,
+                Some(live) => live.end_program(&child),
+                None => end_program(&child),
             }
-            end_program(&child);
             if let Some(unit) = &unit {
                 kill_unit(unit);
             }
@@ -860,9 +883,12 @@ impl Engine {
         watched: Option<(Arc<AtomicBool>, u64, Arc<AtomicUsize>)>,
     ) -> TurnEnd {
         // The rest of its output, which no turn reads any more.
-        while let Ok(out) = program.lines.recv() {
-            if matches!(out, warm::Out::End) {
-                break;
+        loop {
+            match program.lines.recv_timeout(Duration::from_millis(100)) {
+                Ok(warm::Out::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                // Something that was not found holds it open (as in the turn's loop).
+                Err(_) if live.open.is_some() && has_ended(&program.child) => break,
+                _ => {}
             }
         }
         let status = loop {
@@ -872,8 +898,17 @@ impl Engine {
                 Err(_) => break None,
             }
         };
+        if live.open.is_some() {
+            lock(&live.fence).end_left();
+        }
         if let Some(errors) = program.errors {
-            let _ = errors.join();
+            let since = Instant::now();
+            while live.open.is_some() && !errors.is_finished() && since.elapsed() < LEFT_WAIT {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if live.open.is_none() || errors.is_finished() {
+                let _ = errors.join();
+            }
         }
         if let Some((quieted, quiet, renewed)) = watched {
             if quieted.load(Ordering::SeqCst) {
@@ -907,6 +942,9 @@ impl Engine {
         end.stderr = redact(&lock(&program.tail)).into_owned();
         if let Some(status) = status {
             end.outcome = Some(lock(&live.fence).outcome(&program.run, status));
+        }
+        if let Some(why) = lock(&live.ended_for).take() {
+            end.error = Some(why);
         }
         if let Some(why) = program.scratch.as_ref().and_then(|w| w.ended()) {
             let said = format!(

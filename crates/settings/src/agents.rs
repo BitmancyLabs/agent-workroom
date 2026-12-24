@@ -542,6 +542,8 @@ pub struct Agents {
     /// The accounts only some organizations may use (`orgs` of `[accounts.ID]`), with those organizations. An
     /// account not here may be used by every organization.
     pub account_orgs: BTreeMap<String, Vec<String>>,
+    /// The folder of the quick chats, which is every organization's: each chat says its own ([`Agents::offered`]).
+    pub chats: String,
 }
 
 impl Agents {
@@ -582,6 +584,7 @@ impl Agents {
         Ok(Agents {
             default,
             account_orgs,
+            chats: data.join("chats").to_string_lossy().into_owned(),
             sign_in_none,
             budgets: settings.budgets()?,
             mcp_every: settings.mcp_every(),
@@ -623,7 +626,8 @@ impl Agents {
     }
 
     /// The agents a person may choose for a task on the project in `dir`: the one the project runs first, then the
-    /// others `agent.kinds` names, each built with the project's settings.
+    /// others `agent.kinds` names, each built with the project's settings. For the folder of the quick chats, those of
+    /// every organization: whoever starts a chat, or lists them for one, asks [`Agents::may_use`] with the chat's own.
     pub fn offered(&self, dir: &str) -> Vec<&AgentEntry> {
         let key = if self.projects.contains_key(dir) {
             dir
@@ -645,8 +649,10 @@ impl Agents {
                 .map(|(_, a)| a),
         );
         // An account only some organizations may use is offered only to their projects.
-        let org = self.org_of(dir);
-        out.retain(|a| self.may_use(&a.id, org));
+        if dir != self.chats {
+            let org = self.org_of(dir);
+            out.retain(|a| self.may_use(&a.id, org));
+        }
         out
     }
 
@@ -689,15 +695,23 @@ impl Agents {
     /// in words for the person: the work is not given the project's own login instead, which may be a paid sign-in
     /// the person kept from work nobody pointed at it.
     pub fn default_for(&self, dir: &str) -> Result<String, String> {
+        self.default_among(dir, &self.offered(dir))
+    }
+
+    /// The same for work of the organization `org`, which a quick chat names itself: an account that only others may
+    /// use is not what it runs as.
+    pub fn default_in(&self, dir: &str, org: &str) -> Result<String, String> {
+        let mut offered = self.offered(dir);
+        offered.retain(|a| self.may_use(&a.id, org));
+        self.default_among(dir, &offered)
+    }
+
+    fn default_among(&self, dir: &str, offered: &[&AgentEntry]) -> Result<String, String> {
         if self.default.is_empty() {
             // On a machine with no agent program the project's own login cannot start: new work runs as the first
             // account offered, which is then the only way work can run at all.
             if !self.for_dir(dir).program_found() {
-                return Ok(self
-                    .offered(dir)
-                    .first()
-                    .map(|a| a.id.clone())
-                    .unwrap_or_default());
+                return Ok(offered.first().map(|a| a.id.clone()).unwrap_or_default());
             }
             return Ok(String::new());
         }
@@ -712,14 +726,13 @@ impl Agents {
         if self.for_dir(dir).id == self.default {
             return Ok(String::new());
         }
-        let offered = self.offered(dir);
         if offered.iter().any(|a| a.id == self.default) {
             return Ok(self.default.clone());
         }
         Err(format!(
-            "new work runs as {} (agent.default), which is not offered {} now (its program is not found, or \
-             agent.kinds leaves it out), so it is not started as another: choose who runs it, or set agent.default to \
-             one that is offered",
+            "new work runs as {} (agent.default), which is not offered {} now (its program is not found, \
+             agent.kinds leaves it out, or only other organizations may use it), so it is not started as another: \
+             choose who runs it, or set agent.default to one that is offered",
             self.default,
             if self.projects.contains_key(dir) {
                 "for this project"

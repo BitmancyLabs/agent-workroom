@@ -88,7 +88,7 @@ export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tool
         : tools.length === 0 ? (
           <div className="border-t px-5 py-4">
             <p id="tools-none" className="max-w-prose text-pretty text-sm text-muted-foreground">
-              You have added none. A tool you add lets agents reach something else, such as your documents or a tracker (an MCP server).
+              You have added none. A tool you add lets agents reach something else, such as your documents or a tracker (an MCP server). Pick a service from the list below, or press “Add a tool”.
             </p>
           </div>
         ) : (
@@ -374,7 +374,7 @@ export function ToolDialog({ tool, known, scope, onClose }: { tool: Tool | null;
     <FormDialog id="tool-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} wide
       title={editing ? `Edit ${toolName(tool)}` : known ? `Add ${known.name}` : "Add a tool"} submit={editing ? "Save" : listed?.needs === "sign-in" ? "Add and sign in" : "Add tool"}
       description={editing ? undefined : known ? <KnownSaid s={known} /> : "A tool lets agents use something outside Workroom, such as your documents or a tracker. Whoever makes it says how to add it: an address, or a program to run."}>
-      <Field label="Name" error={missing.name} hint="What you call it, such as Company documents.">
+      <Field label="Name" error={missing.name} hint={known ? "What you call it." : "What you call it, such as Company documents."}>
         {(p) => <TextInput {...p} name="name" autoComplete="off" maxLength={60} value={f.name} onChange={(e) => set("name", e.target.value)} />}
       </Field>
       {!known && <div className="grid gap-1.5">
@@ -398,8 +398,8 @@ export function ToolDialog({ tool, known, scope, onClose }: { tool: Tool | null;
           <RemoteNote />
         </div>
       )}
-      {!program && !editing && listed?.needs !== "nothing" && listed?.needs !== "sign-in" && <KeyFields f={k} set={setK} optional orgsError={missing.orgs}
-        hint={listed ? `${listed.how} You can also give it later. Workroom keeps it away from every agent.` : "Only if the service wants one: it gives you one, often under Settings or API. Workroom keeps it away from every agent. If it wants you to sign in on its own page instead, leave this empty: once it is added, its row has a button for that."} />}
+      {!program && !editing && listed?.needs !== "nothing" && listed?.needs !== "sign-in" && <KeyFields f={k} set={setK} optional wanted={!!listed} orgsError={missing.orgs}
+        hint={listed ? `${listed.how} Paste it here, or give it later. Workroom keeps it away from every agent.` : "Only if the service wants one: it gives you one, often under Settings or API. Workroom keeps it away from every agent. If it wants you to sign in on its own page instead, leave this empty: once it is added, its row has a button for that."} />}
       {!program && !editing && listed?.needs === "sign-in" && <p id="tool-sign-in-next" className="text-pretty text-sm text-muted-foreground">Next, you sign in on the service’s own page. {listed.how}</p>}
       {!program && editing && tool.sign_in && <p id="tool-sign-in-moves" className="text-pretty text-xs text-muted-foreground">Your sign-in is for this address alone: at another one, you sign in again.</p>}
       {!program && editing && tool.key && <p id="tool-key-moves" className="text-pretty text-xs text-muted-foreground">Its key is for this address alone: at another one, you give it one again.</p>}

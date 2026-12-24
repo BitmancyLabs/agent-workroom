@@ -53,6 +53,8 @@ One that takes longer goes on by itself, and wait_for gives you its result.";
 
 /// A run of the agent's, ready to be made when its turn in the line comes.
 struct Try {
+    /// It surely only reads, so it needs no build, and maybe no place on the machine.
+    light: Option<Looks>,
     task_id: i64,
     turn_id: i64,
     n: i64,
@@ -648,7 +650,64 @@ fn run_words(n: i64, seen: Seen, why: &str) -> (String, &'static str) {
     }
 }
 
+/// A command that builds nothing: does it need a place on the machine all the same?
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Looks {
+    Small,
+    /// It holds all that it reads in memory.
+    InMemory,
+}
+
+/// Programs that only read and print, beside those of `agent::reading`: these are asked about in the check's sandbox alone,
+/// where the question is not what they may do but whether they need a build.
+const ALSO_READ: [&str; 1] = ["df"];
+/// What of git only reads.
+const GIT_READS: [&str; 7] = [
+    "log",
+    "status",
+    "diff",
+    "show",
+    "rev-parse",
+    "ls-files",
+    "blame",
+];
+
+/// Does the command surely only read, and none of the folders `built`? None when that is not sure.
+fn looks(command: &str, built: &[String]) -> Option<Looks> {
+    let parts = agent::reading::parts(command)?;
+    let reads = |p: &agent::reading::Part| {
+        let more = p.plain_words().is_some_and(|w| match w[..] {
+            [program] => ALSO_READ.contains(&program),
+            ["git", what, ..] => GIT_READS.contains(&what),
+            [program, ..] => ALSO_READ.contains(&program),
+            [] => false,
+        });
+        (p.reads() || more) && !built.iter().any(|name| p.text().contains(name.as_str()))
+    };
+    if parts.is_empty() || !parts.iter().all(reads) {
+        return None;
+    }
+    let in_memory =
+        |p: &agent::reading::Part| ["sort", "jq", "tac"].iter().any(|n| p.starts_with(n));
+    Some(if parts.iter().any(in_memory) {
+        Looks::InMemory
+    } else {
+        Looks::Small
+    })
+}
+
 impl Engine {
+    /// Does this command of the agent's need no build? One that names a folder of the ready-made build may be looking for
+    /// what is in it, so it is as any other until the task has its copy.
+    fn only_looks(&self, task_id: i64, project: &Value, command: &str) -> Option<Looks> {
+        let built = if self.keeps_a_build(task_id) {
+            Vec::new()
+        } else {
+            self.built_folders(project)
+        };
+        looks(command, &built)
+    }
+
     /// Does the agent's sandbox for this task get this machine's browsers ([`BrowserParts`])? When the person said
     /// the project's check uses a browser: the agent then drives a page as its check does.
     pub(super) fn browsers_for(&self, task_id: i64) -> bool {
@@ -765,7 +824,13 @@ impl Engine {
         if live.stop_asked.load(Ordering::SeqCst) {
             self.stop_runs(task_id);
         }
+        let light = if whole || is_quick {
+            None
+        } else {
+            self.only_looks(task_id, &project, &command)
+        };
         let run = Try {
+            light,
             task_id,
             turn_id,
             n,
@@ -800,21 +865,50 @@ impl Engine {
                     engine.emit(task_id, 0, "note", note);
                 }
             };
+            let (mut copy, mut no_copy) = (None, None);
+            if run.light.is_none() {
+                let waits = || {
+                    if engine.check_line.room(task_id, n, true) {
+                        let mark = if is_quick { "check_quick" } else { "check_try" };
+                        let text = format!("The agent asked for {}, `{}`. It waits for this task's copy of the project's ready-made build.",
+                            if is_quick { "the project's quick check" } else { "a check" }, run.command);
+                        engine.emit(
+                            task_id,
+                            0,
+                            "note",
+                            json!({"text": text, mark: "room", "for": "copy", "run": n, "command": run.command}),
+                        );
+                    }
+                };
+                let places = (&*run.repo, &*run.work);
+                match engine.copy_for_run(task_id, &run.project, places, &gone, &waits) {
+                    Ok(there) => copy = there,
+                    Err(why) => no_copy = Some(why),
+                }
+            }
             let what = if is_quick {
                 "The agent's quick check"
             } else {
                 "The agent's check"
             };
             // Of a quick check too: `quick_check_call` is given this one, or it would wait for it.
-            let place = if is_quick && Engine::is_own_words(&run.project) {
-                engine.look_place(task_id, &run.project, what, &run.command, &gone, &waits)
+            let place = if run.light == Some(Looks::Small) {
+                Some(None)
+            } else if is_quick && Engine::is_own_words(&run.project) {
+                engine
+                    .look_place(task_id, &run.project, what, &run.command, &gone, &waits)
+                    .map(Some)
             } else {
-                engine.heavy_place(task_id, what, &gone, &waits)
+                engine.heavy_place(task_id, what, &gone, &waits).map(Some)
             };
             let begins = place.filter(|_| engine.check_line.room(task_id, n, false));
             if let Some(place) = begins {
                 // The place is given back before the result is told: whoever acts on it finds it free.
-                let end = engine.make_try(&run, place);
+                let end = engine.make_try(&run, place, no_copy.as_deref());
+                // The first run took over what was copied ahead for it, or had a build of the agent's own.
+                if let Some(copy) = &copy {
+                    engine.drop_this(task_id, copy);
+                }
                 engine.check_line.end(task_id, n, end);
                 // Once the run is over: the folder stays while one goes on.
                 if is_quick {
@@ -828,6 +922,15 @@ impl Engine {
 
     fn run_words(&self, task_id: i64, n: i64, seen: Seen) -> (String, &'static str) {
         let why = match seen {
+            Seen::Room if self.waits_for_copy(task_id) => {
+                let text = format!(
+                    "Run {n} waits until this task has its copy of the project's ready-made build, so that it builds only \
+                     what you changed. It begins by itself then, and the wait takes nothing of the time it may run. It \
+                     will read your work copy as it is when it begins. Do other work if you have any. Its result: \
+                     wait_for with {{\"run\": {n}}}. If your turn ends before it begins, it is not made."
+                );
+                return (text, "waiting");
+            }
             Seen::Room => self
                 .heavy_view()
                 .remove(&task_id)
@@ -891,6 +994,7 @@ impl Engine {
     pub(super) fn end_runs(&self, task_id: i64) {
         self.drop_waiting_runs(task_id);
         self.check_line.stop_quick(task_id);
+        self.drop_unused_ahead(task_id);
     }
 
     /// A person stopped the agent, or finished the task or gave it up: nobody waits for what its runs say any more, so the one that
@@ -898,6 +1002,7 @@ impl Engine {
     pub(super) fn stop_runs(&self, task_id: i64) {
         self.end_runs(task_id);
         self.check_line.stop_every(task_id);
+        self.drop_ahead(task_id);
     }
 
     /// The runs of the agent's that still wait, for another or for room on the machine, are not made, and the
@@ -915,8 +1020,15 @@ impl Engine {
         }
     }
 
-    /// Make a run whose turn in the line has come, and say in the conversation and the record how it ended.
-    fn make_try(&self, run: &Try, place: check_line::Place<'_>) -> End {
+    /// Make a run whose turn in the line has come, and say in the conversation and the record how it ended. `place`: its
+    /// place on the machine, held until this is over; none for one that takes none. `no_copy`: why it has no copy of the
+    /// ready-made build ([`Engine::copy_for_run`]).
+    fn make_try(
+        &self,
+        run: &Try,
+        place: Option<check_line::Place<'_>>,
+        no_copy: Option<&str>,
+    ) -> End {
         let Try {
             task_id,
             turn_id,
@@ -930,6 +1042,13 @@ impl Engine {
         let head = worktree::head(repo).unwrap_or_default();
         let stop = self.check_line.stop_of(task_id, n);
         if let Some((task, project)) = &run.quick {
+            let Some(place) = place else {
+                return End {
+                    text: "The quick check could not be made: it had no place on this machine."
+                        .into(),
+                    state: "error",
+                };
+            };
             return self
                 .quick_check_call(
                     (task, project),
@@ -937,6 +1056,7 @@ impl Engine {
                     command,
                     (&run.work, repo, &head),
                     check::Limits::of_an_agent(&stop),
+                    no_copy,
                 )
                 .unwrap_or_else(|e| End {
                     text: e.text,
@@ -948,15 +1068,20 @@ impl Engine {
             0,
             "note",
             json!({"text": format!("The agent runs a check, `{command}`, on its work as it is now."), "check_try": "running",
-                "run": n, "command": command}),
+                "run": n, "command": command, "reads": run.light.is_some()}),
         );
         let clock = std::time::Instant::now();
-        let mut kept = self.kept_for_runs(task_id, &run.project);
+        // One that only reads is no first run: what the task has kept is there for it, and nothing is made for it.
+        // So it is after a run that kept nothing.
+        let mut kept = (run.light.is_none() || self.keeps_a_build(task_id))
+            .then(|| self.kept_for_runs(task_id, &run.project, no_copy));
+        let open = self.with_no_sandbox(task_id, "workroom");
         let mut end = self.check_in_sandbox(
             (
                 &format!("a{task_id}"),
-                check::Keeps::Folder(&mut kept),
-                check::Limits::of_an_agent(&stop),
+                kept.as_mut()
+                    .map_or(check::Keeps::Nothing, check::Keeps::Folder),
+                check::Limits::of_an_agent(&stop).open(open.as_ref()),
             ),
             &run.agent,
             &run.work,
@@ -980,7 +1105,7 @@ impl Engine {
             task_id,
             "agent",
             "check.tried",
-            json!({"turn": turn_id, "command": command, "whole": whole, "state": end.state, "exit_code": end.exit_code,
+            json!({"turn": turn_id, "command": command, "whole": whole, "no_sandbox": open.is_some(), "state": end.state, "exit_code": end.exit_code,
                 "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         self.emit(
@@ -1366,6 +1491,41 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_needs_no_build_only_where_it_surely_reads() {
+        let built = ["target".to_string()];
+        let of = |command: &str| looks(command, &built);
+        for small in [
+            "ls",
+            "df -h .",
+            "df",
+            "git log --oneline -5",
+            "git status; ls | head -3",
+            "cat a.txt && wc -l b.txt",
+        ] {
+            assert_eq!(of(small), Some(Looks::Small), "{small}");
+        }
+        assert_eq!(of("cat a.txt | sort"), Some(Looks::InMemory));
+        for other in [
+            "make",
+            "ls; make",
+            "ls > list",
+            "ls $(make)",
+            "git checkout x",
+            "git",
+            "git -C x log",
+            "ls target",
+            "du -sh ./target/debug",
+            "test -e x",
+            "ls &",
+            "",
+            "sort -o x y",
+        ] {
+            assert_eq!(of(other), None, "{other}");
+        }
+        assert_eq!(looks("ls target", &[]), Some(Looks::Small));
+    }
 
     #[test]
     fn a_quick_check_is_offered_beside_a_check_or_alone_in_words_that_fit_any_work() {

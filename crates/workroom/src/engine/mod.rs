@@ -59,6 +59,7 @@ mod actions;
 mod adding;
 mod after_finish;
 mod agents_page;
+mod ahead;
 mod allowed;
 mod archive;
 mod asking;
@@ -94,6 +95,7 @@ mod glance;
 mod goals;
 mod guidance;
 mod health;
+mod how_runs;
 mod instructions;
 mod intake;
 mod kept;
@@ -114,10 +116,12 @@ mod moved;
 mod named_files;
 mod new_task;
 mod news;
+mod no_sandbox;
 mod notices;
 mod offers;
 mod office;
 mod office_files;
+mod office_read;
 mod opening;
 mod org_examples;
 mod org_files;
@@ -170,6 +174,7 @@ mod starts_after;
 mod stopping;
 mod task_agent;
 mod task_facts;
+use no_sandbox::{reads_only, where_it_runs};
 use task_agent::*;
 mod tasks;
 mod tidy;
@@ -189,6 +194,7 @@ mod who_runs;
 mod work_file;
 mod workflows;
 mod writer;
+pub use accounts::Afresh;
 use proxy::Proxy;
 
 /// The longest line taken from the agent. A longer one ends the turn.
@@ -535,6 +541,26 @@ pub(super) fn end_program(child: &Mutex<Child>) {
     let _ = child.kill();
 }
 
+impl Live {
+    /// End the turn's program ([`end_program`]). With no sandbox nothing ends with it what left its group, as a command
+    /// of Claude Code's does, so every process below it is ended first.
+    fn end_program(&self, child: &Mutex<Child>) {
+        if self.open.is_some() {
+            let mut child = lock(child);
+            if let Ok(None) = child.try_wait() {
+                fence::pause::end_tree(child.id(), OPEN_TREE_WAIT);
+            }
+        }
+        end_program(child);
+    }
+}
+
+/// How long the processes of a program with no sandbox are given to hold still before they are ended as they are.
+const OPEN_TREE_WAIT: Duration = Duration::from_millis(500);
+/// How long the output of a program with no sandbox is waited for once it has ended: something it left running may hold
+/// it open.
+const LEFT_WAIT: Duration = Duration::from_secs(2);
+
 /// End the process group that `child` leads (it was started with `process_group(0)`), so that what it started ends
 /// with it. Only for a program that has not been waited for yet: until then its number, and so its group's, cannot
 /// be given to another process.
@@ -710,7 +736,14 @@ enum Pending {
 /// A session's fence and what runs in it now. It lives as long as this Workroom process: after a restart the next
 /// turn makes a new fence over the same folders.
 pub struct Live {
+    /// Which session it is, and of which task.
+    sid: i64,
+    task_id: i64,
     fence: Mutex<Session>,
+    /// It has no sandbox, by the person's choice (`no_sandbox.rs`).
+    open: Option<no_sandbox::Open>,
+    /// Why Workroom ended the turn that runs, when it did for a reason of its own; cleared as the next one starts.
+    ended_for: Mutex<Option<String>>,
     egress: Option<Proxy>,
     /// The agent program it was made for, for what is said when that is only a launcher (`launchers.rs`).
     started: launchers::Started,
@@ -800,6 +833,8 @@ struct TurnCtx {
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,
+    /// The turn runs with no sandbox (`Live::open`).
+    open: Option<no_sandbox::Open>,
     /// The person's folders the turn's sandbox shows (`Live::shares`).
     shares: Vec<Value>,
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
@@ -840,6 +875,7 @@ impl TurnCtx {
             head: String::new(),
             worktree: PathBuf::new(),
             extra: composer::Extra::default(),
+            open: None,
             shares: Vec::new(),
             allowed: Vec::new(),
             switch_told: String::new(),
@@ -931,6 +967,10 @@ struct TurnEnd {
 /// - `offers` may acquire `offered`, a leaf like those below, which is let go before anything is written.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
 /// - `seeding`, `ready`, `firing`, `flowing`, `checking`, `own_words_trials`, and `following` are independent operation gates.
+/// - A copy of a ready-made build (`ahead.rs`) has locks of its own. Its `work` is taken before `ready` and `db`, as it is
+///   decided whether the copy is made, so nobody who holds one of those waits for a piece of it. `ahead` may be taken under
+///   `ready`, and acquires only a copy's `stands` and `source`, which are leaf locks. A thread at the lowest priority
+///   takes none of `Engine`'s locks, and of a copy's only what it needs for a piece.
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
@@ -985,6 +1025,8 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
+    /// The checks a person can end now, by their task: set, the check ends (`Engine::stop_check`).
+    check_stops: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// The trials that are made of quick checks from a person's sentences: the task, and whether how it goes on hangs on
     /// it (`own_words.rs`).
     own_words_trials: Mutex<Vec<(i64, bool)>>,
@@ -1005,6 +1047,9 @@ pub struct Engine {
     ready: Mutex<()>,
     /// A ready-made build is being made: one at a time.
     making_ready: AtomicBool,
+    /// The copies of ready-made builds that are made, or lie ready, for tasks that have made no run yet (`ahead.rs`), by
+    /// the task.
+    ahead: Mutex<HashMap<i64, Arc<ahead::Copying>>>,
     /// What each agent said it offers, at Workroom's start or in a turn, by the agent's name, program and words, as
     /// the `agent_offers` table keeps it (see `probe`).
     offered: Mutex<probe::Offered>,
@@ -1045,6 +1090,8 @@ pub struct Engine {
     /// What the clock thread has done lately (`clock.rs`): when it last got on, whether a look is under way, and
     /// how many looks in a row failed. `health` reads it.
     clock_seen: health::ClockSeen,
+    /// Which of the parts that are held for a moment only could not be had at the last looks of the thread that watches them (`health.rs`).
+    held_seen: health::HeldSeen,
     /// When this engine started.
     started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
