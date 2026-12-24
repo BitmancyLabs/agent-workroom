@@ -4,8 +4,8 @@ import base64, hashlib, hmac, http.client, json, os, pathlib, signal, time
 from flowlib import answer_all, check, git, idle, new_repo, processes_of, says, step_yaml, until, workflow_yaml, Workroom
 
 
-# fits: crates/workroom/src/engine/tries.rs crates/workroom/src/engine/attempts.rs crates/workroom/src/db/tries.rs
-# seconds: 30
+# fits: crates/worktree/src/view.rs crates/workroom/src/engine/git_view.rs crates/workroom/src/engine/tries.rs crates/workroom/src/engine/attempts.rs crates/workroom/src/db/tries.rs
+# seconds: 40
 def tries(base, others):
     """One task given to several agents: each works on it as a task of its own, with its own account and from the same
     commit, one is kept, and only that one can be finished. Only a person gives one so: an agent, a coordinator, a
@@ -128,6 +128,48 @@ def tries(base, others):
     check(r.status == 200 and len(tasks()) == before + 1 and h.task(got["task"])["task"]["state"] == "new" and len(h.entries("try.make")) == 3,
           "what a hook is sent about attempts is only text: it makes one task, which waits", str(got))
 
+    # Git keeps them apart too: the second starts when the first has ended its turn with a commit.
+    look = "bash git branch -a --format='%(refname)'; git log --all --format=COMMIT:%H; echo LOOKED"
+
+    def looked(view):
+        """What the last look of a task's agent printed."""
+        out = [str(e["data"]) for e in view["events"] if e["kind"] == "tool_result" and "LOOKED" in str(e["data"])]
+        return out[-1] if out else "it did not look"
+
+    def shows(text, folder, attempts):
+        """For each attempt, whether `text` names its branch, here or on a remote, or its last commit."""
+        branches = [h.task(x)["task"]["branch"] for x in attempts]
+        return [b in text or git(folder, "rev-parse", b).strip() in text for b in branches]
+
+    repo = new_repo(base / "repo-tries-git")
+    g = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+    n, t = give(g, "writenow found.txt the answer\n" + look, "claude", "b")
+    h.ok("POST", f"/api/tasks/{t[0]}/start")
+    own = looked(answer_all(h, t[0]))
+    first = h.task(t[0])["task"]["branch"]
+    git(repo, "update-ref", f"refs/remotes/origin/{first}", first)
+    h.ok("POST", f"/api/tasks/{t[1]}/start")
+    second = looked(answer_all(h, t[1]))
+    check(f"refs/heads/{first}" in own and shows(second, repo, t[:1]) == [False] and h.task(t[1])["task"]["branch"] in second and "refs/heads/main" in second,
+          "in the second attempt's turn git shows its own branch, and neither the first's nor its commit", second)
+    plain = h.new_task(g, look, title="Another task", start=True)
+    said = looked(answer_all(h, plain))
+    lead = h.ok("POST", f"/api/projects/{g}/coordinator", {"on": True, "may": "make"})["task"]
+    h.wait(lead, idle)
+    h.prompt(lead, look)
+    led = looked(answer_all(h, lead))
+    check("refs/heads/main" in said and shows(said, repo, t) == [False] * 2 and "fatal:" in led and "refs/" not in led and "COMMIT:" not in led,
+          "nor does git in an ordinary task show either, and a coordinator, which is a chat, has no repository to read", json.dumps([said, led]))
+    h.ok("POST", f"/api/projects/{g}/check-command", {"command": look.removeprefix("bash ")})
+    h.ok("POST", f"/api/tasks/{t[1]}/check")
+    checked = h.wait(t[1], lambda v: v.get("check") and v["check"]["state"] != "running", secs=60)["check"]
+    check(checked["state"] == "passed" and "LOOKED" in checked["output"] and shows(checked["output"], repo, t) == [False, True], "the check of one sees its own branch and none of the other", str(checked)[:900])
+    h.ok("POST", f"{at(g)}/{n}/keep", {"task": t[0]})
+    until(lambda: state(t[1]) == "discarded", "the other to be discarded")
+    h.prompt(plain, look)
+    said = looked(answer_all(h, plain))
+    check(shows(said, repo, t) == [True, True] and f"refs/remotes/origin/{first}" in said, "after the choice the kept one is seen as any task's, and the other as any discarded task's", said)
+
     # A folder of plain documents.
     family = base / "Tries family"; family.mkdir()
     (family / "letter.txt").write_text("Dear all\n")
@@ -140,6 +182,8 @@ def tries(base, others):
     docs = [pathlib.Path(h.task(x)["task"]["worktree"]) for x in t]
     check(all((w / "letter.txt").read_text().strip() == "Dear friends" for w in docs) and (family / "letter.txt").read_text() == "Dear all\n",
           "two attempts at a letter each have their own copy of the documents, and the folder is as it was")
+    beside = looked(answer_all(h, h.new_task(d, look, title="Beside", start=True)))
+    check("refs/heads/main" in beside and shows(beside, docs[0], t) == [False] * 2, "git in another task on the documents shows neither attempt's branch nor its work", beside)
     # Wrong requests: another project's, too few, too many, a word that is not known.
     bad = [h.call("GET", f"{at(p)}/{n}")[0]] + [h.call("POST", at(d), {"title": "x", "prompt": "say x", "attempts": a})[0] for a in ([{}], [{}] * 4, [{"start": 1}, {}], 2)]
     check(bad == [404, 400, 400, 400, 400], "another project's is not there, and one agent, four, or a word it does not know is refused", str(bad))

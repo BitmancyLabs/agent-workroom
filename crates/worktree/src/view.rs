@@ -7,7 +7,9 @@
 //! - no objects of its own: `objects/info/alternates` names the repository's object folder, which the sandbox is shown
 //!   read-only at its own path too (`View::binds`);
 //! - the repository's branches, remote-tracking branches and tags, as they are when the view is brought up to date,
-//!   with the task's branch at the commit the work copy holds, and `HEAD` on it;
+//!   with the task's branch at the commit the work copy holds, and `HEAD` on it. Branches that are to be kept apart from
+//!   this task are left out ([`view`], `apart`): no name leads to their commits, but the object folder still holds them,
+//!   and a command that lists every object there finds them;
 //! - an index of that commit, its files' sizes and times read from the work copy, so `git status` there is quick;
 //! - settings of its own, written here and nowhere else: the work tree is the work copy (`core.worktree`), and no hook,
 //!   file-system monitor or other program is named. The repository's own settings (its remotes, any sign-in written in
@@ -123,6 +125,21 @@ fn refs_of(dir: &Path, in_a_view: bool) -> Result<Vec<(String, String)>, String>
         .collect())
 }
 
+/// Whether the ref `name` is one of the branches `apart`, by their short names, or a remote's branch of the same name. A
+/// remote's own name may hold a `/`, so all that stands before the branch's name counts as the remote.
+fn is_apart(name: &str, apart: &[String]) -> bool {
+    if let Some(branch) = name.strip_prefix("refs/heads/") {
+        return apart.iter().any(|a| a == branch);
+    }
+    name.strip_prefix("refs/remotes/").is_some_and(|there| {
+        apart.iter().any(|a| {
+            there
+                .strip_suffix(a.as_str())
+                .is_some_and(|r| r.ends_with('/'))
+        })
+    })
+}
+
 /// The object folder of `repo` (a worktree or the project folder), by its real path: what a view reads from.
 pub fn objects_of(repo: &Path) -> Result<PathBuf, String> {
     let common = git(
@@ -145,13 +162,16 @@ pub fn branch_at(repo: &Path) -> Option<String> {
 
 /// Make the view of `repo` (a worktree or the project folder) at `dir`, or bring the one there up to date: the task's
 /// branch `branch` at `head`, the commit `work` (the work copy) holds, and an index of it. `dir` is Workroom's and is
-/// made if missing; its own folder is never removed or replaced.
+/// made if missing; its own folder is never removed or replaced. The branches `apart` (short names) are left out, with
+/// the remote-tracking branches of those names, and go from a view that has them; the task's own is there whatever
+/// `apart` says.
 pub fn view(
     dir: &Path,
     repo: &Path,
     work: &Path,
     branch: &str,
     head: &str,
+    apart: &[String],
 ) -> Result<View, String> {
     if branch.is_empty() || branch.starts_with('-') || head.is_empty() || head.starts_with('-') {
         return Err("a view needs the task's branch and commit".into());
@@ -230,8 +250,9 @@ pub fn view(
         }
     }
     // The refs: the repository's, then the task's branch at the commit the work copy holds. A ref the repository no
-    // longer has goes from the view too.
-    let want = refs_of(repo, false)?;
+    // longer has, or that is kept apart by now, goes from the view too.
+    let mut want = refs_of(repo, false)?;
+    want.retain(|(name, _)| !is_apart(name, apart));
     let have = refs_of(dir, true)?;
     let task_ref = format!("refs/heads/{branch}");
     let mut lines = String::new();

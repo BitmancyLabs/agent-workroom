@@ -8,8 +8,11 @@
 //! **Which tasks a list shows** is said here once, by [`UNDER_A_TRY`]: every list of tasks a person or a program is
 //! shown is to read it from here, and none works it out again.
 //!
-//! Attempts work apart: none is told of the others, by Workroom's tools or its words. The wall between them is no
-//! stronger than between any two tasks: an agent's git shows the project's other branches (`git_view.rs`).
+//! Attempts work apart: none is told of the others, by Workroom's tools or its words, and while the choice is open
+//! nobody's git shows an attempt's branch but its own ([`Engine::branches_apart`], `git_view.rs`). What is left is the
+//! project's one object folder, which every sandbox reads: no branch or name leads to another attempt's commits, but an
+//! agent that lists all objects there could find them. And a project's own folder that the person shares with an agent
+//! (`shares.rs`) has its git in it, with every branch.
 //!
 //! Area: Base.
 
@@ -107,6 +110,51 @@ impl Engine {
             )
         })?;
         Ok(rows.iter().filter_map(|r| r["task_id"].as_i64()).collect())
+    }
+
+    /// The branches a view of a repository leaves out (`worktree::view`): those of all open attempts but `own`, the branch
+    /// the view is for, and those a check in the project's CI pushes for them. Of every project, since two can be of one
+    /// repository. Where they cannot be read there is no view: it would show too much.
+    ///
+    /// An attempt's branch is made a moment before its row names it, so one with none yet counts by the name it will get.
+    /// Where another Workroom has that name in the repository already, a number follows it, and a view made in that moment
+    /// shows the numbered name: at the commit all attempts start from, with none of the attempt's work.
+    ///
+    /// Only while the choice is open. After it an attempt that was not kept shows as any discarded task does, whose
+    /// branch stays in the project: there is nothing left to compare fairly, and its page says where the branch is.
+    pub(super) fn branches_apart(&self, own: &str) -> Result<Vec<String>, String> {
+        let rows = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT k.id, k.title, k.branch FROM attempts a JOIN tries t ON t.id = a.try_id JOIN tasks k ON k.id = a.task_id \
+                     WHERE t.state = 'open' AND k.branch != ?1",
+                    params![own],
+                )
+            })
+            .map_err(|e| {
+                format!(
+                    "which branches are attempts still to be chosen from could not be read: {}",
+                    e.text
+                )
+            })?;
+        Ok(rows
+            .iter()
+            .flat_map(|r| {
+                let in_ci = format!("{}t{}", check_ci::CI_BRANCH, r["id"]);
+                let named = r["branch"].as_str().filter(|b| !b.is_empty());
+                let branch = named.map_or_else(
+                    || {
+                        branch_name(
+                            r["id"].as_i64().unwrap_or(0),
+                            r["title"].as_str().unwrap_or(""),
+                        )
+                    },
+                    str::to_string,
+                );
+                [branch, in_ci]
+            })
+            .collect())
     }
 
     /// The tools of `tools` that the agent of this task is given.

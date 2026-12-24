@@ -130,7 +130,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the same way. A quick chat gets none: its repository holds every other chat, and its `.git` file names a place that
    is not there. The view shows the repository's
    whole history, as `git log` in the project folder would; "Before you start" says so. A test in
-   `crates/workroom/tests/flow_git_view.py` holds it.
+   `crates/workroom/tests/flow_git_view.py` holds it. It leaves out one thing: the branches of attempts at one piece of
+   work that the person has not chosen from yet, and remote-tracking branches of those names, but for the task's own
+   (`branches_apart` in `engine/attempts.rs`, `flow_tries.py`). Where these cannot be read, there is no view, and the
+   task's record says why (a check run in the project's own folder is about no task, and leaves no entry).
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder. It is
    Claude Code, driven through its own command-line stream, or another program that speaks the Agent Client Protocol
    itself, such as Antigravity CLI, Copilot CLI or Hermes Agent ([agents.md](agents.md)). Claude Code's wall
@@ -665,8 +668,11 @@ before it is kept is asked in one place, `engine/attempts.rs`, as is which attem
 (`UNDER_A_TRY`). The person's choice is one write that only one request can make; its entry in the record and the discards
 follow from it, also after a restart. That only one attempt ever goes into the project is held twice: the engine refuses
 the others in words, and a trigger on `finish_line` refuses them also to an earlier Workroom, which knows no attempts.
-The rows go with their tasks and their project, by triggers. Attempts are kept from each other by Workroom's tools and by
-what they are told, not by a wall: as between any two tasks of a project, an agent's git reads the others' branches.
+The rows go with their tasks and their project, by triggers. Attempts are kept from each other by Workroom's tools, by
+what they are told, and by the view their git reads, which has no other open attempt's branch. It is not a wall: all of a
+project's commits lie in its one object folder, which every sandbox is shown, so an agent that lists all objects there
+(`git cat-file --batch-all-objects`, `git fsck`) can find another attempt's commit, without a branch or a name.
+And a project's own folder that the person shares with an agent (`engine/shares.rs`) is shown with its git as it is.
 
 Every row that is a thing of its own (a project, a folder, a task, a conversation, a turn, a message between agents, a
 request and its answer, a proposal, a shared folder, a team chat and its lines, a check, one task for several agents) has

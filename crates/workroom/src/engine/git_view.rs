@@ -21,7 +21,8 @@ impl Engine {
 
     /// Bring the session's view to `head`, the commit its work copy holds, before a turn. A view that cannot be made
     /// leaves git in the sandbox without a repository, which the turn's agent is told by git itself; the record says
-    /// why.
+    /// why. So it is where the open attempts' branches, which no other task's view shows, cannot be read
+    /// (`branches_apart`): no view rather than one that shows too much.
     ///
     /// The work copy's `.git` file then names the view, or, with no view (a quick chat, a worktree whose objects
     /// cannot be found, a view that could not be made), a place that is not there: git in the work copy finds no
@@ -33,7 +34,10 @@ impl Engine {
         if let (Some((dir, _)), false) = (self.git_view_place(task_id, sid), head.is_empty()) {
             let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
             let branch = task["branch"].as_str().unwrap_or("");
-            match worktree::view(&dir, wt, &work, branch, head) {
+            let made = self
+                .branches_apart(branch)
+                .and_then(|apart| worktree::view(&dir, wt, &work, branch, head, &apart));
+            match made {
                 Ok(_) => named = Some(dir),
                 Err(why) => self.note(
                     task_id,
@@ -50,6 +54,23 @@ impl Engine {
                 "workroom",
                 "session.git_view",
                 json!({"session": sid, "made": false, "why": clip(&format!("the work copy's .git file could not be written: {e}"), 600)}),
+            );
+        }
+    }
+
+    /// The record's word on a check that got no view, under the task whose worktree is `repo`. A run in the project's own
+    /// folder is about no task, and has none.
+    pub(super) fn no_view_for_check(&self, repo: &Path, why: &str) {
+        let task = repo
+            .strip_prefix(self.home.join("worktrees"))
+            .ok()
+            .and_then(|name| name.to_str()?.strip_prefix('t')?.parse().ok());
+        if let Some(task_id) = task {
+            self.note(
+                task_id,
+                "workroom",
+                "session.git_view",
+                json!({"check": true, "made": false, "why": clip(why, 600)}),
             );
         }
     }

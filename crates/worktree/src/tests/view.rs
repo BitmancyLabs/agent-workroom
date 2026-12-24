@@ -91,7 +91,7 @@ fn the_files_a_task_changed_are_found_whatever_their_names_hold() {
     let head = commit_all(&wt, "task's work", "test").unwrap().unwrap();
     let work = temp.join("work");
     copy_of(&wt, &head, &work);
-    let made = view(&temp.join("view"), &wt, &work, "task/t1", &head).unwrap();
+    let made = view(&temp.join("view"), &wt, &work, "task/t1", &head, &[]).unwrap();
     std::fs::rename(work.join("old name.txt"), work.join("new name.txt")).unwrap();
     std::fs::remove_file(work.join("taken away.txt")).unwrap();
     std::fs::write(work.join("Überschrift.txt"), "changed\n").unwrap();
@@ -144,7 +144,7 @@ fn a_file_that_became_a_folder_is_gone_and_a_link_is_never_followed_to_a_changed
     let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
     let work = temp.join("work");
     copy_of(&wt, &base, &work);
-    let made = view(&temp.join("view"), &wt, &work, "task/t1", &base).unwrap();
+    let made = view(&temp.join("view"), &wt, &work, "task/t1", &base, &[]).unwrap();
     std::fs::remove_file(work.join("notes")).unwrap();
     std::fs::create_dir_all(work.join("notes")).unwrap();
     std::fs::write(work.join("notes/monday"), "x").unwrap();
@@ -175,7 +175,7 @@ fn a_new_file_under_a_name_the_agent_program_covers_is_listed_and_its_placeholde
     let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
     let work = temp.join("work");
     copy_of(&wt, &base, &work);
-    let made = view(&temp.join("view"), &wt, &work, "task/t1", &base).unwrap();
+    let made = view(&temp.join("view"), &wt, &work, "task/t1", &base, &[]).unwrap();
     for name in [
         ".claude/skills/a/SKILL.md",
         ".claude/skills/a/__pycache__/look.pyc",
@@ -228,7 +228,7 @@ fn a_view_shows_status_diff_log_and_branches_of_the_work_copy() {
 
     let work = temp.join("work");
     copy_of(&wt, &head, &work);
-    let made = view(&temp.join("view"), &wt, &work, "task/t1", &head).unwrap();
+    let made = view(&temp.join("view"), &wt, &work, "task/t1", &head, &[]).unwrap();
     assert_eq!(
         made.objects,
         dir.join(".git/objects").canonicalize().unwrap()
@@ -293,7 +293,7 @@ fn a_view_brought_up_to_date_follows_the_next_commit_in_the_same_folder() {
     let work = temp.join("work");
     copy_of(&wt, &first, &work);
     let at = temp.join("view");
-    let made = view(&at, &wt, &work, "task/t1", &first).unwrap();
+    let made = view(&at, &wt, &work, "task/t1", &first, &[]).unwrap();
     use std::os::unix::fs::MetadataExt;
     let inode = std::fs::metadata(&at).unwrap().ino();
 
@@ -303,7 +303,7 @@ fn a_view_brought_up_to_date_follows_the_next_commit_in_the_same_folder() {
     let second = commit_all(&wt, "turn two", "test").unwrap().unwrap();
     // A branch the repository dropped goes from the view too.
     git(&dir, &["branch", "gone", "main"]).unwrap();
-    view(&at, &wt, &work, "task/t1", &first).unwrap();
+    view(&at, &wt, &work, "task/t1", &first, &[]).unwrap();
     assert!(
         in_sandbox(
             &made,
@@ -313,7 +313,7 @@ fn a_view_brought_up_to_date_follows_the_next_commit_in_the_same_folder() {
         .0 == 0
     );
     git(&dir, &["branch", "-D", "gone"]).unwrap();
-    let again = view(&at, &wt, &work, "task/t1", &second).unwrap();
+    let again = view(&at, &wt, &work, "task/t1", &second, &[]).unwrap();
     assert_eq!(again, made);
     assert_eq!(std::fs::metadata(&at).unwrap().ino(), inode);
     let (_, out, _) = in_sandbox(&made, &work, &["status", "--porcelain"]);
@@ -330,13 +330,68 @@ fn a_view_brought_up_to_date_follows_the_next_commit_in_the_same_folder() {
     );
 }
 
+/// Branches to be kept apart are not in the view, nor a remote's of the same name: not in a new one, and gone from one
+/// that had them when it is next brought up to date. No name leads to their commits then. A branch whose name only
+/// begins or ends as theirs does stays, and the task's own is there whatever is named.
+#[test]
+fn a_view_leaves_out_the_branches_kept_apart_and_loses_them_at_the_next_update() {
+    let (temp, dir, wt) = repo("view-apart");
+    let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    let other = temp.join("t2");
+    worktree_add(&dir, &other, "task/t2", "main").unwrap();
+    std::fs::write(other.join("answer.txt"), "found\n").unwrap();
+    let theirs = commit_all(&other, "the other's work", "test")
+        .unwrap()
+        .unwrap();
+    for (name, at) in [
+        ("refs/heads/task/t22", &base),
+        ("refs/heads/my/task/t2", &base),
+        ("refs/remotes/origin/task/t22", &base),
+        ("refs/remotes/origin/task/t2", &theirs),
+        ("refs/remotes/some/where/task/t2", &theirs),
+    ] {
+        git(&dir, &["update-ref", name, at]).unwrap();
+    }
+    let work = temp.join("work");
+    copy_of(&wt, &base, &work);
+    let names = |view: &View| {
+        let (code, out, err) = in_sandbox(view, &work, &["for-each-ref", "--format=%(refname)"]);
+        assert_eq!(code, 0, "{err}");
+        out.lines().map(str::to_string).collect::<Vec<_>>()
+    };
+    let shown = [
+        "refs/heads/main",
+        "refs/heads/my/task/t2",
+        "refs/heads/task/t1",
+        "refs/heads/task/t22",
+        "refs/remotes/origin/task/t22",
+    ];
+    let apart = ["task/t1".to_string(), "task/t2".to_string()];
+
+    let new = view(&temp.join("new"), &wt, &work, "task/t1", &base, &apart).unwrap();
+    assert_eq!(names(&new), shown);
+
+    let at = temp.join("old");
+    let old = view(&at, &wt, &work, "task/t1", &base, &[]).unwrap();
+    assert_eq!(names(&old).len(), shown.len() + 3);
+    let log = ["log", "--all", "--format=%H"];
+    assert!(in_sandbox(&old, &work, &log).1.contains(&theirs));
+    view(&at, &wt, &work, "task/t1", &base, &apart).unwrap();
+    assert_eq!(names(&old), shown);
+    assert!(!in_sandbox(&old, &work, &log).1.contains(&theirs));
+
+    // Once nothing is kept apart any more, they are seen like any other.
+    view(&at, &wt, &work, "task/t1", &base, &[]).unwrap();
+    assert!(in_sandbox(&old, &work, &log).1.contains(&theirs));
+}
+
 /// Odd names are refused before git is asked anything.
 #[test]
 fn a_view_needs_a_branch_and_a_commit_that_are_no_options() {
     let (temp, dir, _) = repo("view-names");
     let work = temp.join("work");
     for (branch, head) in [("", "abc"), ("-x", "abc"), ("main", ""), ("main", "--all")] {
-        assert!(view(&temp.join("v"), &dir, &work, branch, head).is_err());
+        assert!(view(&temp.join("v"), &dir, &work, branch, head, &[]).is_err());
     }
     assert!(!temp.join("v").exists());
 }

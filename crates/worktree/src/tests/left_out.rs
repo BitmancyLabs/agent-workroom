@@ -595,7 +595,7 @@ fn a_build_in_a_folder_the_history_holds_a_file_of_is_no_change_of_the_tasks() {
     let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
     // Another copy's commit has no line for it.
     commit_work(&wt, "nothing", "agent").unwrap();
-    let made = view(&t.join("view"), &wt, &wt, "task/t1", &base).unwrap();
+    let made = view(&t.join("view"), &wt, &wt, "task/t1", &base, &[]).unwrap();
     put(&wt, &BUILT[..3]);
     put(&wt, &["new.txt"]);
     std::fs::write(wt.join("target/plan.key"), "changed").unwrap();

@@ -312,12 +312,7 @@ impl Engine {
         }
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let repo = Path::new(project.folder());
-        let stem = format!(
-            "workroom/t{task_id}-{}",
-            slug(task["title"].as_str().unwrap_or(""))
-        )
-        .trim_end_matches('-')
-        .to_string();
+        let stem = branch_name(task_id, task["title"].as_str().unwrap_or(""));
         // Another Workroom (another home folder) may have used the name in this repository already.
         let branch = (1..=50)
             .map(|n| {
