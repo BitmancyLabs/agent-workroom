@@ -2,34 +2,17 @@
 //!
 //! A turn, a check, a workflow's step, what a person looked at and finished: each is of one commit of the task's own
 //! branch. So that such a commit stands for the work in the other projects too, it names theirs, in lines at the end of
-//! its message ([`LINE`]). Where only another project's work moved, a commit that changes no file says so
+//! its message (`part_lines.rs`). Where only another project's work moved, a commit that changes no file says so
 //! ([`Engine::name_parts`]). A task that has no part, or none with work in it, has no such line.
 //!
 //! Area: Project setup.
 
 use super::part_copies::has_worktree;
+use super::part_lines::{named, LINE};
 use super::*;
 
-/// How a line that names another project's commit begins: then the part's number, a space, and the commit.
-const LINE: &str = "Workroom-Part: ";
 /// The first line of a commit that only does that.
 const ONLY: &str = "Work in the other projects of this task (Workroom)";
-
-/// The parts a commit names, each with its commit there.
-fn named(message: &str) -> Vec<(i64, String)> {
-    message
-        .lines()
-        .filter_map(|line| line.strip_prefix(LINE)?.split_once(' '))
-        .filter_map(|(id, commit)| Some((id.parse().ok()?, commit.trim().to_string())))
-        .collect()
-}
-
-/// The parts that the commit `commit` of a task's own names.
-pub(super) fn named_at(wt: &Path, commit: &str) -> Vec<(i64, String)> {
-    worktree::message_of(wt, commit)
-        .map(|message| named(&message))
-        .unwrap_or_default()
-}
 
 /// Whether a part has commits of its own that are not in its project yet: where its branch is, then. One that has no copy
 /// before the task's first turn has none. A copy that is gone is refused: its work would stay out without a word.
@@ -128,18 +111,5 @@ impl Engine {
                 !worktree::same_files(Path::new(text("worktree")), text("base_sha"), head)
             })
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::named;
-
-    #[test]
-    fn a_commit_names_the_other_projects_commits_in_lines_of_their_own() {
-        let said =
-            "T7: Sign in\n\nWorkroom-Part: 8 abc\nWorkroom-Part: x abc\nWorkroom-Part: 12 def\n";
-        assert_eq!(named(said), [(8, "abc".to_string()), (12, "def".into())]);
-        assert_eq!(named("T7: Workroom-Part: 8 abc"), []);
     }
 }

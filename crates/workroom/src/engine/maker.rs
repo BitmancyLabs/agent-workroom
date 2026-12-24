@@ -200,10 +200,12 @@ impl Engine {
             #[cfg(test)]
             self.moves.git_asked.fetch_add(1, Ordering::SeqCst);
             let said = worktree::same_files_known(&dir, &key.0, &key.1);
+            // Its own files may be as they were where its work is in another project: its commit names that work.
+            let said = said.map(|same| same && part_lines::named_at(&dir, &key.1).is_empty());
+            // One that could not be read is asked again after a restart, not at every reading.
             if let Some(same) = said {
                 lock(&self.moves.same_to_keep).push((key.clone(), same));
             }
-            // One that could not be read is asked again after a restart, not at every reading.
             let same = said.unwrap_or(false);
             lock(&self.moves.same).insert(key, same);
             same

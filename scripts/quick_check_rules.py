@@ -142,6 +142,7 @@ RULES = [
     (ENGINE + "parts_worktrees.rs", "unit:workroom flow:together_work flow:together_finish"),
     (ENGINE + "not_kept.rs", "unit:workroom flow:together_work"),
     (ENGINE + "part_copies.rs", "unit:workroom flow:together_work"),
+    (ENGINE + "part_lines.rs", "unit:workroom flow:together_work flow:together_finish"),
     (ENGINE + "parts_heads.rs", "unit:workroom flow:together_work flow:together_finish"),
     (ENGINE + "parts_update.rs", "unit:workroom flow:together_finish"),
     (ENGINE + "finish_parts.rs", "unit:workroom flow:together_finish flow:finish_line"),

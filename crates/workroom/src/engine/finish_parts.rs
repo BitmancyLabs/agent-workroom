@@ -330,7 +330,7 @@ impl Engine {
         let Ok(now) = self.parts_with_work(task_id) else {
             return false;
         };
-        let then = parts_heads::named_at(wt, seen);
+        let then = part_lines::named_at(wt, seen);
         now.iter().any(|(part, head)| {
             let there = Path::new(part["worktree"].as_str().unwrap_or(""));
             let was = then.iter().find(|(id, _)| part["id"] == *id);

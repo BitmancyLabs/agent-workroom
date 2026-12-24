@@ -145,6 +145,25 @@ def together_finish(base, others):
     check([file("app", f"x-{app}.txt"), file("app", f"y-{login}.txt"), file("login", f"x-{login}.txt"), file("login", f"y-{app}.txt")] == ["x", "y", "x", "y"],
           "two that change each other's project both go in", str([line(t) for t in two]))
 
+    # Work in another project alone is work to finish; a task that changed nothing anywhere is closed, and its copies go.
+    t = h.new_task(app, "writenow ../more/login/src/only.txt only there", title="Only there", mode="accept-edits", also=[login], start=True)
+    v = h.wait(t, checked); was = tip("app")
+    s, said = h.call("POST", f"/api/tasks/{t}/done", {}); word = v["task"]["move"]["why"]
+    check(word == "ready" and s == 409 and "changed files" in said["error"] and state(t) == "idle", "a task whose work is in another project alone is ready to finish, and is not closed as one that changed nothing",
+          json.dumps([word, s, said]))
+    s, said = h.finish(t)
+    check(s == 200 and not said.get("closed") and state(t) == "merged" and file("login", "src/only.txt") == "only there" and git(repos["app"], "diff", "--name-only", was, "main").strip() == "",
+          "finished, its work is in that project, and no file of its own project is another", json.dumps(said)[:300])
+    t = h.new_task(app, "hello", title="Only asked", mode="accept-edits", also=[login], start=True)
+    v = h.wait(t, idle); there = pathlib.Path(part(t, login)[0]); were = tip("app"), tip("login")
+    (there / "left.txt").write_text("not kept\n"); s, said = h.call("POST", f"/api/tasks/{t}/done", {})
+    check(v["task"]["move"]["why"] == "answer" and s == 409 and "not committed" in said["error"] and there.is_dir(), "a file left in the other project's copy keeps the task open", json.dumps([v["task"]["move"]["why"], s, said]))
+    (there / "left.txt").unlink(); s, said = h.finish(t)
+    check(s == 200 and said.get("closed") and state(t) == "done" and not there.exists() and part(t, login)[1] == "merged" and (tip("app"), tip("login")) == were,
+          "one that changed nothing in any project is closed, and its copies are gone", json.dumps([said, state(t), there.exists(), part(t, login)]))
+    h.prompt(t, "writenow ../more/login/src/later.txt later"); h.wait(t, checked); s, said = h.finish(t)
+    check(s == 200 and state(t) == "merged" and file("login", "src/later.txt") == "later", "written to again, it works there anew and is finished", json.dumps(said)[:300])
+
     # Clashing in line, its agent combines the two, and a person sees that first.
     t = h.new_task(app, "onclash ../more/login/src/b.txt good all three\nwritenow ../more/login/src/b.txt good line", title="In line", mode="accept-edits", also=[login], start=True)
     h.wait(t, checked); h.ok("POST", f"/api/projects/{login}/pause", {"paused": True}); h.finish(t); by_hand("login", "src/b.txt", "good meanwhile")
