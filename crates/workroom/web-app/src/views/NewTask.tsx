@@ -44,7 +44,7 @@ function kindsOf(st: any, projectId: string): { word: string; name: string; defa
 // the person's own has no sign-in to speak of, nor has an API key.
 const WAY_WORDS: Record<string, string> = { server: ", on your model server, with no sign-in", key: ", with an API key you stored", signin: ", with its own sign-in and network list" };
 export const kindOptionsFor = (st: any, projectId: string): Option[] => kindsOf(st, projectId).map((k, i): Option =>
-  [k.word, k.name || k.word, i === 0 ? (k.project ? "This project's new tasks run this (its New tasks card)" : k.own === false ? "New work runs this unless you choose another" : "What this project runs")
+  [k.word, k.name || k.word, i === 0 && k.default !== false ? (k.project ? "This project's new tasks run this (its New tasks card)" : k.own === false ? "New work runs this unless you choose another" : "What this project runs")
     : `Instead, for this task only${WAY_WORDS[k.way ?? (k.server ? "server" : "signin")] ?? WAY_WORDS.signin}`]);
 // The models a new task can name: those its agent reported last, or Claude Code's usual ones before it has. The first
 // choice is the agent's default, named by the model it stands for when the agent said so ("Default (Opus 5.5)"). An
@@ -82,7 +82,9 @@ export function baseModelOptions(st: any, projectId: string, kind = ""): Option[
 // The agent and model chips of a task form. The agent menu is there even with one agent, to say which one runs; with
 // one it cannot be opened, and its title says where more come from.
 export function AgentModel({ idPrefix, st, projectId, kind, model, onKind, onModel }: { idPrefix: string; st: any; projectId: string; kind: string; model: string; onKind: (k: string) => void; onModel: (m: string) => void }) {
-  const kinds = kindOptionsFor(st, projectId);
+  // Where what new work runs as is not offered, nobody is chosen until the person picks, also when there is one to pick.
+  const unsaid = kindsOf(st, projectId)[0]?.default === false;
+  const kinds: Option[] = [...(unsaid ? [["", "Choose who runs it", "What new work runs as can't be used here"] as Option] : []), ...kindOptionsFor(st, projectId)];
   const kindNow = kinds.some(([v]) => v === kind) ? kind : kinds[0]?.[0] ?? "";
   const models = modelOptionsFor(st, projectId, kindNow);
   const modelNow = models.some(([v]) => v === model) ? model : "";
@@ -106,12 +108,13 @@ export const newTaskAgentOptions = (st: any, projectId: string): Option[] => [["
   ...kindsOf(st, projectId).map((k): Option => [k.word, k.name || k.word, WAY_WORDS[k.way ?? (k.server ? "server" : "signin")]?.replace(/^, /, "") ?? ""])];
 // The agent a project's tasks run when nobody chooses and the project names none: its own, as Settings has it.
 export const ownKindOf = (st: any, projectId: string) => (kindsOf(st, projectId).find((k) => k.own) ?? kindsOf(st, projectId)[0])?.word ?? "";
-// What a task form sends for its agent and model: the empty kind is the project's own.
+// What a task form sends for its agent and model: the empty kind is what new work runs as. Where that is not
+// offered, the first of the list is sent by its name once the person picked it, and nothing is run unasked.
 export function agentModelBody(st: any, projectId: string, kind: string, model: string) {
   const kinds = kindsOf(st, projectId);
   const k = kinds.some((x) => x.word === kind) ? kind : kinds[0]?.word ?? "";
   const models = modelOptionsFor(st, projectId, k);
-  return { kind: k === kinds[0]?.word ? "" : k, model: models.some(([v]) => v === model) ? model : "" };
+  return { kind: k === kinds[0]?.word && (kind !== k || kinds[0].default !== false) ? "" : k, model: models.some(([v]) => v === model) ? model : "" };
 }
 
 // The project menu's choices: each project by its name, with its folder.
