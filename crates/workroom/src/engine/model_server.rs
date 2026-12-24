@@ -3,9 +3,10 @@
 //!
 //! - [`server_answers`]: whether it answers `GET /v1/models` within three seconds, its status, and, from a list in its
 //!   answer, the names of the models it offers and whether the account's model is one of them.
-//! - [`server_props`]: what llama.cpp's `GET /props` says of the model it serves, read by [`share_of`] and
-//!   [`vision_of`]. [`props_lately`] asks it only when it was not asked lately, and [`known_props`] never asks: the
-//!   answer is kept once, here ([`KNOWN`]), for everything that reads it.
+//! - [`server_props`]: what a server says of the model it serves, read by [`share_of`], [`room_of`] and [`vision_of`]:
+//!   llama.cpp's `GET /props`, or the size vLLM and SGLang give in their list of models. [`props_lately`] asks it only
+//!   when it was not asked lately, and [`known_props`] never asks: the answer is kept once, here ([`KNOWN`]), for
+//!   everything that reads it.
 //! - [`find`]: which model servers run on this machine, with what each says of its models, for the form that adds an
 //!   account. [`try_it`]: one short question with one tool in it, for the same form.
 //! - [`key_usage`]: an account with a provider's key is not asked, and says why.
@@ -270,15 +271,22 @@ pub(super) fn server_answers(server: &ModelServer, asker: Asker) -> Value {
                     .take(MAX_MODELS_LISTED)
                     .collect::<Vec<_>>());
             }
-            // How many agents it answers at once, and the room each gets, when it says (llama.cpp's does).
+            // How many agents it answers at once (llama.cpp's says so), and the room each gets, when it says.
             let asked_itself = Instant::now();
             let said = (200..300)
                 .contains(&status)
-                .then(|| server_props(server))
+                .then(|| {
+                    let props = props_until(server, asked_itself + SERVER_TIME);
+                    let props = props.and_then(|(_, said)| said);
+                    let listed = || listed_size(&json_in(&answer)?, &server.model);
+                    props.clone().filter(tells).or_else(listed).or(props)
+                })
                 .flatten();
-            if let Some((at_once, room)) = said.as_ref().and_then(share_of) {
-                v["at_once"] = json!(at_once);
-                if let Some(room) = room {
+            if let Some(said) = &said {
+                if let Some(at_once) = share_of(said) {
+                    v["at_once"] = json!(at_once);
+                }
+                if let Some(room) = room_of(said) {
                     v["room"] = json!(room);
                 }
             }
@@ -297,17 +305,40 @@ pub(super) fn server_answers(server: &ModelServer, asker: Asker) -> Value {
     }
 }
 
-/// What a plain-HTTP model server of the person's own with no key says of the model it serves, as llama.cpp's server
-/// answers it: `GET /props?model=MODEL&autoload=false`. A llama.cpp router reads the model from the query, and with
-/// `autoload=false` it answers only of a model it has loaded, instead of loading one (many gigabytes) to answer a
-/// question; a server of one model reads neither. None: not known (another kind of server, a key account, HTTPS, no
-/// answer, not JSON).
+/// What a plain-HTTP model server of the person's own with no key says of the model it serves: what llama.cpp's server
+/// answers to `GET /props` ([`props_until`]), or, where a server has no such page or says nothing there, the size its
+/// list of models gives ([`listed_size`]). None: not known (it says neither, a key account, HTTPS, no answer, not JSON).
 pub(super) fn server_props(server: &ModelServer) -> Option<Value> {
-    props_until(server, Instant::now() + SERVER_TIME)?.1
+    let until = Instant::now() + SERVER_TIME;
+    let (_, props) = props_until(server, until)?;
+    if props.as_ref().is_some_and(tells) {
+        return props;
+    }
+    let listed = || {
+        let conn = connect(server, until).ok()?;
+        let (status, answer) =
+            get_on(conn, &server.place(), "/v1/models", until, |s| s == 200).ok()?;
+        let list = (status == 200).then(|| json_in(&answer)).flatten()?;
+        listed_size(&list, &server.model)
+    };
+    listed().or(props)
 }
 
-/// [`server_props`] asked until `until`, with the status of the answer: a llama.cpp server with a password refuses it
-/// (401), also an older one whose list of models is open.
+/// The size a server's `GET /v1/models` gives for this model, as vLLM and SGLang do: `max_model_len`, the most tokens
+/// of one conversation, answer included. Kept in the words of the server, as an answer to `GET /props` is.
+fn listed_size(list: &Value, model: &str) -> Option<Value> {
+    let entry = list["data"].as_array()?.iter().find(|m| m["id"] == model)?;
+    let said = json!({MAX_MODEL_LEN: entry[MAX_MODEL_LEN]});
+    room_of(&said).is_some().then_some(said)
+}
+
+/// How vLLM and SGLang name a model's size in their list.
+const MAX_MODEL_LEN: &str = "max_model_len";
+
+/// llama.cpp's `GET /props?model=MODEL&autoload=false`, asked until `until`, with the status of the answer: a server
+/// with a password refuses it (401), also an older one whose list of models is open. A router reads the model from the
+/// query, and with `autoload=false` it answers only of a model it has loaded, instead of loading one (many gigabytes)
+/// to answer a question; a server of one model reads neither.
 fn props_until(server: &ModelServer, until: Instant) -> Option<(u16, Option<Value>)> {
     if server.scheme == Scheme::Https || server.key.is_some() || server.model.is_empty() {
         return None;
@@ -354,10 +385,13 @@ pub(in crate::engine) fn server_key(server: &ModelServer) -> String {
 /// Whether what a server said still counts. An answer is kept whole: one that says any of what Workroom reads is as
 /// good as it gets for [`KEPT`], since a server that leaves a part out leaves it out the next minute too.
 fn fresh((at, said): &Asked) -> bool {
-    let tells = said
-        .as_ref()
-        .is_some_and(|p| share_of(p).is_some() || vision_of(p).is_some());
+    let tells = said.as_deref().is_some_and(tells);
     at.elapsed() < if tells { KEPT } else { NO_ANSWER_KEPT }
+}
+
+/// Whether an answer says any of what Workroom reads.
+fn tells(said: &Value) -> bool {
+    share_of(said).is_some() || room_of(said).is_some() || vision_of(said).is_some()
 }
 
 /// What was kept of a server, while it counts; the inner None is a server that gave no answer.
@@ -447,18 +481,23 @@ pub(in crate::engine) fn vision_of(props: &Value) -> Option<bool> {
 const MAX_AT_ONCE: u64 = 4096;
 const MAX_ROOM: u64 = 100_000_000;
 
-/// How many requests a model server answers at once, and how many tokens of room it gives each, from what its
-/// `GET /props` said: llama.cpp's `total_slots` (its `--parallel`) and its slots' `n_ctx`
-/// (`default_generation_settings`). A server with one slot answers one request and keeps the next waiting until it
-/// ends. None when the answer does not say how many.
-pub(in crate::engine) fn share_of(props: &Value) -> Option<(u32, Option<u32>)> {
-    let at_once = props["total_slots"]
+/// How many requests a model server answers at once, from what it said: llama.cpp's `total_slots` (its `--parallel`).
+/// A server with one slot answers one request and keeps the next waiting until it ends. None when it does not say:
+/// vLLM and SGLang don't, and nothing is guessed of them.
+pub(in crate::engine) fn share_of(said: &Value) -> Option<u32> {
+    said["total_slots"]
         .as_u64()
-        .filter(|n| (1..=MAX_AT_ONCE).contains(n))?;
-    let room = props["default_generation_settings"]["n_ctx"]
-        .as_u64()
-        .filter(|n| (1..=MAX_ROOM).contains(n));
-    Some((at_once as u32, room.map(|n| n as u32)))
+        .filter(|n| (1..=MAX_AT_ONCE).contains(n))
+        .map(|n| n as u32)
+}
+
+/// How many tokens of room a model server gives each conversation, from what it said: llama.cpp's slots' `n_ctx`
+/// (`default_generation_settings`), or the `max_model_len` of a list of models ([`listed_size`]).
+pub(in crate::engine) fn room_of(said: &Value) -> Option<u32> {
+    let room = |n: &Value| n.as_u64().filter(|n| (1..=MAX_ROOM).contains(n));
+    room(&said["default_generation_settings"]["n_ctx"])
+        .or_else(|| room(&said[MAX_MODEL_LEN]))
+        .map(|n| n as u32)
 }
 
 /// An HTTP answer's head and body, when the head has ended.
@@ -670,7 +709,7 @@ pub(super) mod tests {
             &json!({"data": [{"id": "m"}], "total_slots": 4}),
         )));
         up.model = "asked-afresh".into();
-        let slots = |s: &ModelServer| known_props(s).as_deref().and_then(share_of).map(|s| s.0);
+        let slots = |s: &ModelServer| known_props(s).as_deref().and_then(share_of);
         said_before(&up, Duration::from_secs(5), Some(json!({"total_slots": 1})));
         server_answers(&up);
         assert_eq!(slots(&up), Some(4));
@@ -811,7 +850,7 @@ pub(super) mod tests {
                 if vision {
                     assert_eq!(server_vision(&server), Some(false));
                 } else {
-                    assert_eq!(serving(&server).map(|s| s.at_once), Some(4));
+                    assert_eq!(serving(&server).and_then(|s| s.at_once), Some(4));
                 }
             }
             assert_eq!(asked.load(Ordering::SeqCst), 1, "{}", server.model);
@@ -933,11 +972,12 @@ pub(super) mod tests {
     /// each gets (`default_generation_settings.n_ctx`); Accounts shows both. Another answer says nothing.
     #[test]
     fn a_model_server_says_how_many_agents_it_answers_at_once() {
+        let both = |said: &Value| (share_of(said), room_of(said));
         assert_eq!(
-            share_of(&json!({"total_slots": 1, "default_generation_settings": {"n_ctx": 131072}})),
-            Some((1, Some(131_072)))
+            both(&json!({"total_slots": 1, "default_generation_settings": {"n_ctx": 131072}})),
+            (Some(1), Some(131_072))
         );
-        assert_eq!(share_of(&json!({"total_slots": 4})), Some((4, None)));
+        assert_eq!(both(&json!({"total_slots": 4})), (Some(4), None));
         for not in [
             json!({}),
             json!({"total_slots": 0}),
@@ -949,10 +989,10 @@ pub(super) mod tests {
         }
         // Too large a room is no room.
         assert_eq!(
-            share_of(
+            both(
                 &json!({"total_slots": 2, "default_generation_settings": {"n_ctx": 1_000_000_000_u64}})
             ),
-            Some((2, None))
+            (Some(2), None)
         );
         // Asked with the list of models: one answer that holds both, as the test server gives every request.
         let body = r#"{"data":[{"id":"m"}],"total_slots":4,"default_generation_settings":{"n_ctx":32768}}"#;
@@ -978,6 +1018,52 @@ pub(super) mod tests {
             bare.get("at_once").is_none() && bare.get("room").is_none(),
             "{bare}"
         );
+    }
+
+    /// vLLM and SGLang have no `GET /props`: they give a model's size in their list. What they say is kept like
+    /// llama.cpp's answer, for tasks and for Accounts, and nothing is said of how many they answer at once.
+    #[test]
+    fn a_server_that_gives_the_size_in_its_list_says_the_room() {
+        use super::super::serving::{serving, Serving};
+        let list = json!({"object": "list", "data": [
+            {"id": "Qwen/Qwen3-8B", "owned_by": "vllm", "max_model_len": 40960},
+            {"id": "my-lora", "owned_by": "vllm", "max_model_len": null}]});
+        let up = serve_pages(vec![("/v1/models", 200, "", list.clone())]);
+        // A server that answers a page it does not have with 200 and an error, as LM Studio does.
+        let odd = serve_pages(vec![
+            ("/v1/models", 200, "", list),
+            (
+                "/props?model=Qwen/Qwen3-8B&autoload=false",
+                200,
+                "",
+                json!({"error": "Unexpected endpoint"}),
+            ),
+        ]);
+        let of = |server: &ModelServer, model: &str| ModelServer {
+            model: model.into(),
+            ..server.clone()
+        };
+        let room = Some(Serving {
+            at_once: None,
+            room: Some(40_960),
+        });
+        for up in [&up, &odd] {
+            // A task asks by itself.
+            let one = of(up, "Qwen/Qwen3-8B");
+            assert_eq!(serving(&one), room);
+            // Accounts asks, and tasks go by what it was told.
+            drop_kept(&one, Instant::now());
+            let v = super::server_answers(&one, Asker::Workroom);
+            assert_eq!(v["room"], json!(40_960), "{v}");
+            assert!(v.get("at_once").is_none(), "{v}");
+            assert_eq!(known_props(&one).as_deref().and_then(room_of), Some(40_960));
+            // One that gives no size, and one it does not list: nothing is said.
+            for other in ["my-lora", "not-listed"] {
+                assert_eq!(serving(&of(up, other)), None, "{other}");
+                let v = server_answers(&of(up, other));
+                assert!(v.get("room").is_none(), "{v}");
+            }
+        }
     }
 
     #[test]

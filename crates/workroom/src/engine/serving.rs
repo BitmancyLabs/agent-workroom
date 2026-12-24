@@ -8,8 +8,9 @@
 //! again, and none ran beside another. Nothing said so, to the agent that started them or to the person watching.
 //!
 //! - **Asked of the server**: llama.cpp's `GET /props` says how many requests it answers at once (`total_slots`) and
-//!   the room each gets (`n_ctx`, [`model_server::share_of`]). `model_server.rs` keeps the answer a while; another
-//!   kind of server says nothing, and nothing is said.
+//!   the room each gets (`n_ctx`); vLLM and SGLang say only the room, in their list of models. `model_server.rs` keeps
+//!   the answer a while ([`model_server::share_of`], [`model_server::room_of`]). Of what a server does not say,
+//!   nothing is said.
 //! - **The agent is told** the fact, beside where it runs ([`agent_note`]): that helpers it starts, and other tasks'
 //!   agents on the same server, take turns with it. What it does with that is its own judgment and the person's
 //!   notes: Workroom does not forbid helpers.
@@ -21,10 +22,10 @@ use agent::server::ModelServer;
 
 use super::*;
 
-/// How many requests a model server answers at once, and the room in tokens it gives each, when it says.
+/// How many requests a model server answers at once, and the room in tokens it gives each, as far as it says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine) struct Serving {
-    pub at_once: u32,
+    pub at_once: Option<u32>,
     pub room: Option<u32>,
 }
 
@@ -33,13 +34,13 @@ pub(in crate::engine) struct Serving {
 /// server, or a server that does not say.
 pub(in crate::engine) fn serving(server: &ModelServer) -> Option<Serving> {
     let said = model_server::props_lately(server)?;
-    let (at_once, room) = model_server::share_of(&said)?;
-    Some(Serving { at_once, room })
+    let (at_once, room) = (model_server::share_of(&said), model_server::room_of(&said));
+    (at_once.is_some() || room.is_some()).then_some(Serving { at_once, room })
 }
 
 /// What an agent on such a server is told, beside where it runs.
-pub(in crate::engine) fn agent_note(s: Serving) -> String {
-    if s.at_once == 1 {
+pub(in crate::engine) fn agent_note(at_once: u32) -> String {
+    if at_once == 1 {
         "\n\nThe model you run on is served by the person's own model server, which answers one request at a time. \
          Helpers or sub-agents you start, and the agents of other tasks on the same server, take turns with you \
          instead of working beside you: splitting work among them does not make it faster, and each one reads its \
@@ -47,10 +48,9 @@ pub(in crate::engine) fn agent_note(s: Serving) -> String {
             .to_string()
     } else {
         format!(
-            "\n\nThe model you run on is served by the person's own model server, which answers up to {} requests \
-             at once. Helpers or sub-agents you start share that with you and with the agents of other tasks on the \
-             same server: beyond {} at once, each waits its turn.",
-            s.at_once, s.at_once
+            "\n\nThe model you run on is served by the person's own model server, which answers up to {at_once} \
+             requests at once. Helpers or sub-agents you start share that with you and with the agents of other \
+             tasks on the same server: beyond {at_once} at once, each waits its turn."
         )
     }
 }
@@ -60,14 +60,14 @@ pub(in crate::engine) fn agent_note(s: Serving) -> String {
 /// work is not told of here. `server` is the account as the person reads it.
 pub(in crate::engine) fn busy_words(
     server: &str,
-    s: Serving,
+    at_once: u32,
     here: &[(i64, String)],
     elsewhere: usize,
 ) -> String {
-    let many = if s.at_once == 1 {
+    let many = if at_once == 1 {
         "one agent at a time".to_string()
     } else {
-        format!("{} agents at a time", s.at_once)
+        format!("{at_once} agents at a time")
     };
     let mut list: Vec<String> = here
         .iter()
@@ -107,7 +107,7 @@ impl Engine {
     pub(in crate::engine) fn serving_note(&self, ctx: &TurnCtx) -> Option<String> {
         let agent = self.task_agent(ctx.task_id).ok()?;
         let server = agent.server.as_ref().filter(|s| s.key.is_none())?;
-        serving(server).map(agent_note)
+        serving(server)?.at_once.map(agent_note)
     }
 
     /// Tell the person, when a task's turn starts, that other tasks' turns already use all its model server answers
@@ -122,7 +122,7 @@ impl Engine {
         let Some(server) = agent.server.as_ref().filter(|s| s.key.is_none()) else {
             return;
         };
-        let Some(s) = serving(server) else {
+        let Some(at_once) = serving(server).and_then(|s| s.at_once) else {
             return;
         };
         let told = self
@@ -162,7 +162,7 @@ impl Engine {
                     .is_some_and(|k| k == mine)
             })
             .collect();
-        if others.len() < s.at_once as usize {
+        if others.len() < at_once as usize {
             return;
         }
         let Ok(placed) = self.placed() else {
@@ -179,7 +179,12 @@ impl Engine {
                 (id, title)
             })
             .collect();
-        let words = busy_words(&self.account_name(&agent.id), s, &here, elsewhere.len());
+        let words = busy_words(
+            &self.account_name(&agent.id),
+            at_once,
+            &here,
+            elsewhere.len(),
+        );
         self.emit(
             ctx.task_id,
             ctx.sid,
@@ -195,42 +200,24 @@ mod tests {
 
     #[test]
     fn an_agent_is_told_whether_helpers_run_beside_it() {
-        let one = agent_note(Serving {
-            at_once: 1,
-            room: Some(131_072),
-        });
+        let one = agent_note(1);
         assert!(one.contains("one request at a time"), "{one}");
         assert!(one.contains("does not make it faster"), "{one}");
-        let four = agent_note(Serving {
-            at_once: 4,
-            room: None,
-        });
+        let four = agent_note(4);
         assert!(four.contains("up to 4 requests at once"), "{four}");
         assert!(four.contains("beyond 4 at once"), "{four}");
     }
 
     #[test]
     fn the_person_is_told_who_shares_the_server() {
-        let s = Serving {
-            at_once: 1,
-            room: None,
-        };
-        let one = busy_words("Qwen on this machine", s, &[(12, "Fix the menu".into())], 0);
+        let one = busy_words("Qwen on this machine", 1, &[(12, "Fix the menu".into())], 0);
         assert_eq!(
             one,
             "Qwen on this machine answers one agent at a time, and 1 other task uses it now (#12 Fix the menu): \
              this task's agent takes turns with it, so it will be slower than usual."
         );
         let many: Vec<(i64, String)> = (1..=5).map(|i| (i, format!("Task {i}"))).collect();
-        let five = busy_words(
-            "Local",
-            Serving {
-                at_once: 4,
-                room: None,
-            },
-            &many,
-            0,
-        );
+        let five = busy_words("Local", 4, &many, 0);
         assert!(
             five.starts_with("Local answers 4 agents at a time, and 5 other tasks use it now (#1 Task 1, #2 Task 2, #3 Task 3 and 2 more)"),
             "{five}"
@@ -239,16 +226,12 @@ mod tests {
 
     #[test]
     fn tasks_of_another_organization_are_only_counted() {
-        let s = Serving {
-            at_once: 1,
-            room: None,
-        };
-        let one = busy_words("Local", s, &[], 1);
+        let one = busy_words("Local", 1, &[], 1);
         assert!(
             one.contains("and 1 other task uses it now (one in another organization): "),
             "{one}"
         );
-        let mixed = busy_words("Local", s, &[(12, "Fix the menu".into())], 2);
+        let mixed = busy_words("Local", 1, &[(12, "Fix the menu".into())], 2);
         assert!(
             mixed.contains(
                 "and 3 other tasks use it now (#12 Fix the menu and 2 in other organizations): "
@@ -268,7 +251,7 @@ mod tests {
             context_tokens: None,
         };
         let s = Serving {
-            at_once: 2,
+            at_once: Some(2),
             room: Some(4096),
         };
         let said = json!({"total_slots": 2, "default_generation_settings": {"n_ctx": 4096}});
