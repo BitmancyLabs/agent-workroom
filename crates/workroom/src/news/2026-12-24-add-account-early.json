@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "00:50",
+  "kind": "fixed",
+  "title": "Add account starts with the right choices",
+  "body": "Pressed before the Accounts page had loaded, the form could start with \"Use it for new work\" on and the wrong kind of account chosen. It now opens once the page knows your accounts.",
+  "open": "accounts",
+  "moved": []
+}
