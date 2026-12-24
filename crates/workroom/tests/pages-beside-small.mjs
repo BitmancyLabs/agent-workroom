@@ -8,7 +8,8 @@ import { startWorkroom, waitFor } from "./kitpage.mjs";
 const w = await startWorkroom("pages-beside-small");
 const { b, ok, get, post } = w;
 const ED = "#main #composer [contenteditable]";
-const q = JSON.stringify;
+// A value as a literal of the code the browser runs: characters that could end a script or a line in it are escaped too.
+const q = (value) => JSON.stringify(value).replace(/[<>\/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 const hash = () => b.evaluate("location.hash");
 const inBox = () => b.evaluate(`(document.querySelector(${q(ED)})?.innerText ?? "").trim()`);
 const shown = (css) => b.evaluate(`!!document.querySelector(${q(css)})?.checkVisibility({ visibilityProperty: true })`);

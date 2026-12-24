@@ -10,7 +10,8 @@ import { git, startWorkroom, waitFor } from "./kitpage.mjs";
 const w = await startWorkroom("pages-page-beside-later");
 const { b, ok, get, post } = w;
 const ED = "#main #composer [contenteditable]", LOST = "#beside [data-not-fetched]", REPLY = "say Book the hall for May";
-const q = JSON.stringify;
+// A value as a literal of the code the browser runs: characters that could end a script or a line in it are escaped too.
+const q = (value) => JSON.stringify(value).replace(/[<>\/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 const inBox = () => b.evaluate(`(document.querySelector(${q(ED)})?.innerText ?? "").trim()`);
 const shown = (css) => b.evaluate(`!!document.querySelector(${q(css)})?.checkVisibility({ visibilityProperty: true })`);
 const beside = (id, view) => b.until(`location.hash.startsWith("#task-${id}?beside=${view}") && !!document.querySelector("#beside")?.checkVisibility({ visibilityProperty: true })`, `${view} beside the conversation`, 10000);
