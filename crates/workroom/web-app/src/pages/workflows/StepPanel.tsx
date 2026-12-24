@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { CATEGORY_DOT, CATEGORY_WORDS, nextMoveWords, saidLine, type Said } from "../../lib/workflows";
-import { CATEGORIES, FOLLOWS, final, has, idleSteps, plain, STARTS, startsAgent, type Step } from "../../lib/workflowText";
+import { CATEGORIES, FOLLOWS, final, has, idleSteps, plain, readsItsOwn, STARTS, startsAgent, type Step } from "../../lib/workflowText";
 import { StepPrompt } from "./PromptDialog";
 
 // What the person edits of one step, and what the step does, said in words. Keys the panel has no field for
@@ -89,6 +89,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   // What its agent may do, and the check beside it, are asked where an agent is started.
   const works = !final(step) && startsAgent(step), reads = step.access === "read", beside = !!step.beside?.length;
   const agentName = step.agent ? agents.find((a) => a.value === step.agent)?.label ?? step.agent : "";
+  const own = readsItsOwn(steps, step).map((s) => `“${s.name || s.id}”`).join(" and ");
   const facts: [string, ReactNode][] = [];
   if (step.access && !works) facts.push(["The agent may", step.access === "read" ? "only read the work" : "change the work"]);
   if (step.show?.length) facts.push(["Its agent is also shown", step.show.map((s) => ({ diff: "the change", last_message: "the last agent's message", command_output: "the last command's output", check: "how the project's check stands", notes: "each earlier step's note" } as Record<string, string>)[s] ?? s).join(", ")]);
@@ -130,6 +131,10 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
           options={[{ value: "", label: "None", description: "the item's own agent" }, ...agents]}
           onChange={(v) => !readOnly && onKey("agent", v)} />
       </Field>
+      {own && (
+        <p id="wf-reads-own" role="note" className="-mt-3 flex items-start gap-1.5 text-xs text-foreground"><CircleAlert className="mt-px size-3.5 shrink-0 text-wb-s-amber" aria-hidden />
+          {`The same agent works in ${own}, so here it reads its own work, in the same conversation. Pick another agent for a fresh look.`}</p>
+      )}
       <StepPrompt org={org} workflow={workflow} step={step.id} path={step.prompt} readOnly={readOnly}
         onPick={(p) => onKey("prompt", p)} />
       {switches.length > 0 && (

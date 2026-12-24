@@ -513,7 +513,9 @@ both models are known: the model the named agent is set to, or the one its accou
 agent, or one model, does not check its own work. It holds for every turn that starts in the step, the one
 `start_agent` begins and one your message begins; a refused start leaves the item waiting for you with why, and a
 refused message is answered 409. A step no turn has ended in yet stops nothing, and nothing stops you from moving
-the item on yourself. Nothing is checked in a workflow that does not say it.
+the item on yourself. Nothing is checked in a workflow that does not say it. In the picture, a step whose agent only
+reads says so when the same agent wrote the work in a step before it: it then reads its own work, and goes on in the
+conversation it wrote it in.
 
 <a id="a-steps-time-limit"></a>**A step's time limit.** A step can say how long an item may stay in it with nothing
 running, and where it then goes:

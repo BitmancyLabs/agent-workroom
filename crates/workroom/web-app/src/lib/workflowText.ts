@@ -84,6 +84,24 @@ export const final = (s: Step) => s.category === "done" || s.category === "stopp
 export const runsCheck = (s: Step): boolean => !!s.beside?.length || Object.values(s.on ?? {}).some((l) => Array.isArray(l) && l.includes("run_check"));
 /** One of the step's lists starts its agent. */
 export const startsAgent = (s: Step): boolean => Object.values(s.on ?? {}).some((l) => Array.isArray(l) && l.includes("start_agent"));
+/** The steps whose work an agent that only reads goes over as its own: each one before `step` that lets the same agent
+ *  change the work, with no other agent's turn in between. Its turn here goes on in the conversation it wrote that in. */
+export function readsItsOwn(steps: Step[], step: Step): Step[] {
+  if (step.access !== "read" || !startsAgent(step)) return [];
+  const edges = edgesOf(steps), seen = new Set([step.id]), found: Step[] = [], next = [step.id];
+  while (next.length) {
+    const to = next.shift();
+    for (const e of edges.filter((x) => x.to === to && !seen.has(x.from))) {
+      seen.add(e.from);
+      const before = steps.find((s) => s.id === e.from);
+      if (!before) continue;
+      const works = startsAgent(before), same = (before.agent ?? "") === (step.agent ?? "");
+      if (works && same && before.access !== "read") found.push(before);
+      else if (!works || same) next.push(before.id);
+    }
+  }
+  return found;
+}
 // The steps that name an agent or a prompt that nothing starts: an item that comes in waits there (the program's
 // warning on the file says the same).
 export function idleSteps(steps: Step[]): Step[] {

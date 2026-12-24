@@ -60,10 +60,14 @@ try {
   await b.goto(`${w.url}#workflows/default/reviewed?step=review`);
   await b.wait("#wf-reads", 20000);
   ok((await on("#wf-reads")) === false && !(await b.evaluate("!!document.querySelector('#wf-beside')")), "the check is not offered beside an agent that may change the work");
+  ok(!(await b.evaluate("!!document.querySelector('#wf-reads-own')")), "a step that may change the work is not said to read its own");
   await b.click("#wf-reads");
   await b.wait("#wf-beside");
+  ok(/^The same agent works in “Building”, so here it reads its own work, in the same conversation\. Pick another agent for a fresh look\.$/.test((await b.text("#wf-reads-own")).trim()),
+    "a reading step says so when its agent wrote the work it reads", await b.text("#wf-reads-own"));
   await b.click("#wf-beside");
   await b.until("document.querySelector('#wf-beside').checked", "the switch");
+  await b.evaluate("document.querySelector('#wf-reads-own').scrollIntoView({ block: 'center' })");
   await w.shot("beside-panel.png");
   await b.click("#wf-save");
   await waitFor(async () => (await text()).includes("beside:"), "the save");
