@@ -863,7 +863,7 @@ impl Engine {
         let needs = check_fix::check_needs(project);
         // The person's choice: the project's own CI checks the commit, not this machine.
         if check_ci::in_ci(project) {
-            return self.check_in_ci(project, head, key);
+            return self.check_in_ci(project, head, key, stop);
         }
         // The check runs on the commit, not on the worktree: see `check_copy`.
         let run = |seeded: bool| match self.check_copy(key, repo, head, seeded) {

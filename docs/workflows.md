@@ -455,7 +455,7 @@ twenty when each has a step of its own. A step whose agent only reads can have t
 - **The two cannot get in each other's way.** The agent changes nothing, and the check runs on a copy of the commit. Only the
   agent can ask you something; the check goes on while it waits for your answer.
 - **Each is seen and stopped alone.** The item's page says that both run. Stop ends the agent's turn, and the check goes on
-  to its end; Stop the check ends the check, and the agent works on. A check in the project's CI is stopped there.
+  to its end; Stop the check ends the check, and the agent works on. In the project's CI, what still runs of that commit is cancelled.
 - **A message you write while the agent's word waits for the check** starts a turn as always. The word stands unless that turn
   reports another one.
 - **The agent's word is its own.** `run_command` under `turn_end` is refused here: its end would take the place of that word.
@@ -478,8 +478,8 @@ that settle it, and whichever of the two says one of them first ends the other:
   looked at before. What the turn cost until then counts as always.
 - **The agent says one of them**: the item goes where the word leads, and the check is stopped. It then says nothing of the
   work, neither that it passed nor that it failed: a later step that waits for the check of the same commit runs it anew. A
-  check you asked for yourself goes on, and so does one in the project's CI, which Workroom cannot stop. The item does not
-  wait for it.
+  check you asked for yourself goes on, and the item does not wait for it. In the project's CI on GitHub, what still runs of
+  that commit is cancelled, so the check of the next round does not wait behind it.
 - **The next step's agent is told** which one had not come to its end, so it does not take silence for a good sign.
 - **It saves time and tokens, and costs findings.** Without it, the next round starts with what both had to say; with it, with
   what the first one said. It pays where one of the two takes much longer than the other, or where its answer alone sends the
