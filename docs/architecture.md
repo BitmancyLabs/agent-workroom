@@ -415,8 +415,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent's code runs outside the sandbox, with the network and whatever the CI gives a push to the branch, so the
    setting says to give those branches no secret, and a commit that changes `.github/` is not pushed. A failed run is
    the check's failure, kept, shown and sent back as a local one is; a run the code cannot have caused to end so
-   (cancelled, waiting for approval, not started, out of time) is an error, for you. Your CI must run on pushes to
-   `workroom-check/*`; when no check starts within 4 minutes, the check could not run.
+   (cancelled, waiting for approval, not started, out of time) is an error, for you. So is a job that only reports
+   whether the others passed and failed because one of them was cancelled: one that began when a cancelled job and
+   all else of the same run of the workflow was over, and failed within two minutes, is taken for that. Nothing is
+   sent to the agent, and its page is shown to you. A failure of the code's own beside it goes back as ever, with its
+   own log only. Your CI must run on pushes to `workroom-check/*`; when no check starts within 4 minutes, the check
+   could not run.
    What else a check may use is yours to turn on, for each project: sandboxes of its own (the calls
    that takes are open in the check's sandbox, which has no relay to the network; of the agents, they are open to Claude
    Code alone, for the sandbox it puts each command in:

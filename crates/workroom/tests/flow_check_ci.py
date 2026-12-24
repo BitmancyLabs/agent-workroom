@@ -27,16 +27,19 @@ if m and args[3:4] == ["--jq"]:
     if "lintbug" in calc:
         # lint fails at once while page runs on, never ending by itself: GitHub Actions jobs of run 77.
         if what == "runs":
-            print("21\tlint\tcompleted\tfailure\thttps://github.com/acme/widget/actions/runs/77/job/21")
-            print("22\tpage\tin_progress\t\thttps://github.com/acme/widget/actions/runs/77/job/22")
+            print("21\tlint\tcompleted\tfailure\thttps://github.com/acme/widget/actions/runs/77/job/21\t100\t160\t5")
+            print("22\tpage\tin_progress\t\thttps://github.com/acme/widget/actions/runs/77/job/22\t100\t0\t5")
         else:
             print("in_progress")
         sys.exit(0)
     page = "failure" if "bug" in calc else "cancelled" if "cancel" in calc else "success"
-    runs = [(11, "lint", "completed", "success")] + ([(12, "page", "completed", page)] if looks >= 2 else [])
+    runs = [(11, "lint", "completed", "success", 100)] + ([(12, "page", "completed", page, 100)] if looks >= 2 else [])
+    if "cancelecho" in calc and looks >= 2:
+        # A job that only says whether all the others passed: it began when the cancelled one was over, and failed.
+        runs.append((13, "all", "completed", "failure", 165))
     if what == "runs":
-        for i, name, status, end in runs:
-            print(f"{i}\t{name}\t{status}\t{end}\thttps://ci.example/{i}")
+        for i, name, status, end, began in runs:
+            print(f"{i}\t{name}\t{status}\t{end}\thttps://ci.example/{i}\t{began}\t{began + (60 if began == 100 else 3)}\t5")
     else:
         print("completed" if looks >= 2 else "in_progress")
     sys.exit(0)
@@ -124,6 +127,22 @@ def check_ci(base, others):
     check(end["state"] == "error" and "page cancelled" in end["why"] and "nothing was sent to the agent" in end["why"]
           and not fixes(v), "a cancelled run in CI is an error for the person, and nothing goes to the agent",
           json.dumps(end)[:500])
+
+    # So is a job that only says whether all the others passed and failed because one was cancelled: it is no failure
+    # of the commit's code either, and its log is not read.
+    before = len(calls.read_text().splitlines())
+    t2b = h.new_task(project, "writenow calc.txt cancelecho", title="Cancelled in CI, and said twice", mode="accept-edits", start=True)
+    v = h.wait(t2b, lambda v: idle(v) and checks(v), secs=90)
+    end = checks(v)[-1]
+    asked = [json.loads(line) for line in calls.read_text().splitlines()[before:]]
+    check(end["state"] == "error" and "1 of 3 checks did not run to an end (page cancelled), and 1 failed once the "
+          "others were over (all), which Workroom takes to be only a report of that: nothing was sent to the agent" in end["why"]
+          and not fixes(v) and not any("/logs" in " ".join(a) for a in asked),
+          "a job that failed only because another was cancelled is no failed check: the person is told, nothing goes "
+          "to the agent", json.dumps(end)[:500])
+    check("== all: ended 3 s after it began" in end["output"] and "https://ci.example/13" in end["output"],
+          "what was taken for the report of a cancelled check is shown with its page, in case it failed for a reason "
+          "of its own", end["output"][-500:])
 
     # One failed job decides the check: the agent hears at once, not when the slowest job has ended too, and what still
     # runs of that commit's workflow is stopped. Here page would never end by itself.
