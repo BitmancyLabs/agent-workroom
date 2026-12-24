@@ -142,9 +142,29 @@ try {
   await b.until("/Saved\\./.test(document.querySelector('#ag-save').parentElement.innerText)", "the bar to say Saved", 10000);
   ok(true, "set to nothing, it is saved, and now the bar says so");
 
-  // ----------------------------------------------------------------------------------------------------- every width
+  // ----------------------------------------------------------------------------------------------- beside a task
+  await b.goto(`${w.url}#task-${first}?beside=agents/default/ada`); await b.reload();
+  await b.wait(`#beside ${one} .note-task`, 20000);
+  await b.click(`#beside ${one} .note-task`);
+  await b.until(`/^#task-${first}\\?beside=task-\\d+$/.test(location.hash)`, "the note's task beside the open one", 10000);
+  ok(true, "on a page beside a task, a note's task opens beside it too, and the conversation stays");
+
+  // ----------------------------------------------------------------------------------------------- the key to what waits
   await run("ben", "A last one", { action: "add", text: `One_long_word_${"x".repeat(200)} and the end.` });
   const last = await card("One_long");
+  await b.goto(`${w.url}#board`); await b.reload();
+  await b.until("+document.querySelector('#needs-count')?.textContent > 0", "the count of what waits", 20000);
+  const went = [];
+  for (let i = 0; i < 9 && went.at(-1) !== "#needs"; i++) {
+    const was = await b.evaluate("location.hash");
+    for (const type of ["rawKeyDown", "keyUp"]) await b.send("Input.dispatchKeyEvent", { type, key: "F2", code: "F2", windowsVirtualKeyCode: 113 });
+    await b.until(`location.hash !== ${JSON.stringify(was)}`, "F2 to go to the next one", 10000);
+    await b.settle();
+    went.push(await b.evaluate("location.hash"));
+  }
+  ok(went.at(-1) === "#needs" && went.length > 1 && went.slice(0, -1).every((x) => x.startsWith("#task-")), "F2 opens the tasks that wait and then the suggested note", went.join(" "));
+
+  // ----------------------------------------------------------------------------------------------------- every width
   for (const [width, height, mobile] of [[2300, 1200, false], [950, 800, false], [710, 900, false], [390, 844, true]]) {
     await b.viewport(width, height, mobile);
     await w.open("needs"); await b.wait(`${last} .suggestion-approve`, 20000);

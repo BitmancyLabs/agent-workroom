@@ -17,8 +17,8 @@ export function whatWaits(st: any): Waits[] {
     ...(st.shares ?? []).map((s: any) => at(s.task_id, s.ts)),
   // The times are whole seconds: of two in one second, the older task first.
   ].sort((a, b) => a.since - b.since || a.task! - b.task!);
-  // Nobody is held up by a suggested task, so these come last. They are answered on Needs you, and only there.
-  if (st.proposals?.length) all.push({ where: "needs", since: 0 });
+  // Nobody is held up by a suggested task or note, so these come last. They are answered on Needs you, and only there.
+  if (st.proposals?.length || st.suggestions?.length) all.push({ where: "needs", since: 0 });
   return all.filter((x, i) => all.findIndex((y) => y.where === x.where) === i);
 }
 

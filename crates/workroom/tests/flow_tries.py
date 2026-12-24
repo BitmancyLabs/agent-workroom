@@ -90,6 +90,19 @@ def tries(base, others):
     check(s == 409 and "made already" in said["error"] and [e["subject"] for e in h.entries("try.none")] == [f"project/{p}"],
           "none is kept: all are discarded, and the choice is not made again", str(said))
 
+    # A named agent in an attempt has no suggest_note before it is kept, and is not told of it.
+    h.ok("POST", "/api/orgs/default/agents", {"name": "Ann", "kind": "claude", "instructions": "Write plainly."})
+    lesson = "wr list\nargv\nwr suggest_note " + json.dumps({"action": "add", "text": "A lesson.", "why": "why", "happened": "it did"})
+    made = h.ok("POST", at(p), {"title": "Same work", "prompt": lesson, "mode": "accept-edits", "attempts": [{"agent": "ann"}, {"agent": "ann"}]})
+    n, t = made["id"], [a["task"] for a in made["attempts"]]
+    h.ok("POST", f"{at(p)}/{n}/start")
+    said = [" ".join(says(answer_all(h, x))) for x in t]
+    check(all("Write plainly." in x and "With suggest_note" not in x and "suggest_note" not in x.split("tools: ")[1].splitlines()[0]
+              and "there is no tool" in x for x in said) and not h.ok("GET", "/api/state").get("suggestions"),
+          "an attempt of a named agent suggests no note, and is not told that it can", json.dumps(said)[:1500])
+    h.ok("POST", f"{at(p)}/{n}/none")
+    until(lambda: [state(x) for x in t] == ["discarded"] * 2, "those to be discarded")
+
     # A budget that lets one start: the answer says why the other did not, and it starts once there is money again.
     used = h.ok("GET", "/api/usage?by=org")["usage"][0]["turns"]
     n, t = give(p, "say hi", "claude", "b")
@@ -125,7 +138,7 @@ def tries(base, others):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     c.request("POST", "/hooks/inbox", body=body, headers={"webhook-id": "m1", "webhook-timestamp": str(ts), "webhook-signature": f"v1,{sig}", "content-type": "application/json"})
     r = c.getresponse(); got = json.loads(r.read()); c.close()
-    check(r.status == 200 and len(tasks()) == before + 1 and h.task(got["task"])["task"]["state"] == "new" and len(h.entries("try.make")) == 3,
+    check(r.status == 200 and len(tasks()) == before + 1 and h.task(got["task"])["task"]["state"] == "new" and len(h.entries("try.make")) == 4,
           "what a hook is sent about attempts is only text: it makes one task, which waits", str(got))
 
     # Git keeps them apart too: the second starts when the first has ended its turn with a commit.

@@ -362,6 +362,7 @@ fn an_attempt_has_no_tool_that_writes_for_others_before_it_is_kept() {
             json!({"name": "memory_read"}),
             json!({"name": "memory_write"}),
             json!({"name": "propose_task"}),
+            json!({"name": "suggest_note"}),
         ]
     };
     assert_eq!(
@@ -379,7 +380,7 @@ fn an_attempt_has_no_tool_that_writes_for_others_before_it_is_kept() {
     assert!(!p.e.not_given_words(t[0]).contains("attempt"));
     p.e.keep_attempt(p.project, id, &json!({"task": t[0]}))
         .unwrap();
-    assert_eq!(p.e.tools_for_attempt(t[0], all()).len(), 3);
+    assert_eq!(p.e.tools_for_attempt(t[0], all()).len(), 4);
     p.e.call_for_attempts(t[0], "memory_write", &json!({}))
         .unwrap();
 }
