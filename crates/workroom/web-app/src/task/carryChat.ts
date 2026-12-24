@@ -30,5 +30,5 @@ async function filesOfChat(id: number): Promise<{ files: File[]; left: string[] 
 export async function carryChat(id: number) {
   let c: any;
   try { c = await api("GET", `/api/tasks/${id}/carry`); } catch (e) { toast((e as Error).message, true); return; }
-  newTask(undefined, { from: id, title: c.title, prompt: c.prompt, kind: c.kind ?? "", ...(await filesOfChat(id)) });
+  newTask(undefined, { from: id, title: c.title, prompt: c.prompt, kind: c.kind ?? "", agent: c.agent ?? "", ...(await filesOfChat(id)) });
 }

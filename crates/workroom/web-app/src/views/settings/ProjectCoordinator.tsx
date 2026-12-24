@@ -10,7 +10,7 @@ import { CardFoot, CardRow, useCardSave } from "./cards";
 // The project's coordinator, as a Claude project has one: an agent with a conversation of its own that starts this
 // project's tasks and steers them. Off until the person turns it on; it wakes on news of the project, never on a timer.
 export function ProjectCoordinator({ p, st }: { p: any; st: any }) {
-  const agents = useNamedAgents(String(p.id));
+  const { agents } = useNamedAgents(String(p.id));
   const [on, setOn] = useState(p.lead_on === 1);
   const [agent, setAgent] = useState<string>(p.lead_agent ?? "");
   // It only proposes until the person says it may start tasks: starting work, and spending on it, is theirs to choose.

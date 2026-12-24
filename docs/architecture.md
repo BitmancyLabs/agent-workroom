@@ -612,7 +612,7 @@ for it.
 A quick chat is a task with no project of the person's. Workroom keeps one repository of its own for them, `chats` in
 its data folder, made on the first chat with one empty commit, and not listed among the projects. Each chat is a task
 of it: steps 2 to 6 are the same, so the agent has the same sandbox, network and rules, on a work copy that starts
-empty. Step 7 is not there: a chat is never checked, updated or merged. A chat that turns into work is carried
+empty. It can be held with a named agent of its organization, as a task is done by one. Step 7 is not there: a chat is never checked, updated or merged. A chat that turns into work is carried
 into a new task on one of the person's projects, whose prompt holds what was said in the chat; the files stay with
 the chat.
 
@@ -1478,7 +1478,7 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
 - **A task is given the servers for every agent and its named agent's, and no other.** A person gives a tool to every agent
   (`agents = "every"` of its table) or to named agents, whose files name tools by id. A task keeps its agent's ids;
   each turn takes from the settings, as they are then, what the ids are and which tools are for every agent, and leaves
-  out one taken back from the agent since (`Engine::tools_of_task`). So a task with no named agent, a quick chat and a
+  out one taken back from the agent since (`Engine::tools_of_task`). So a task or quick chat with no named agent and a
   task started by a schedule have a tool only when the person gave it to every agent. A turn that only reads the work
   (`access: read`) is not given a tool for every agent; one its own named agent's file names it still has. A turn
   that runs keeps the set its sandbox was made with (`Live.given`): giving a tool mid-turn adds nothing to it, and

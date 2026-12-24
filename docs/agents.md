@@ -1237,6 +1237,11 @@ they were when it was made, and its agent is told them with Workroom's own note,
 (Claude Code in its system prompt, an ACP agent ahead of the conversation's first prompt). A later change to the file
 does not reach a task that is already made. The record's `task.create` entry holds them in full.
 
+A quick chat can be held with one too: press Chat on the agent's page, or choose it under "As" in the quick chat's form. It
+has the agent's instructions, model and tools. The form starts no chat in "Plan first"; the chat's reply box can. Made into
+a task, the chat's agent is chosen for the task where the project's tasks can run what it runs as, unless the chat was
+moved to another account, or the agent is gone, cannot be used or runs as another account now.
+
 Over the API, each change in the record, by the person (`named_agent.add`, `named_agent.change`,
 `named_agent.remove`):
 

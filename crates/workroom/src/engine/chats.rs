@@ -231,8 +231,19 @@ impl Engine {
             prompt.push_str("\n\n");
         }
         prompt.push_str("What to do now, in this project:\n");
-        // The agent the chat ran as: the task carries on with it where its project offers it.
-        Ok(json!({"title": task.title, "prompt": prompt, "kind": self.agent_id(task_id)}))
+        // The agent the chat ran as: the task carries on with it where its project offers it. So does the named agent the
+        // chat was held with, unless the chat was moved to another account since.
+        let kind = self.agent_id(task_id);
+        let org = if task.org.is_empty() {
+            crate::orgs::DEFAULT
+        } else {
+            &task.org
+        };
+        let named = agents_page::named_agent(org, &task.named_agent)
+            .ok()
+            .filter(|a| a.runs_as() == kind)
+            .map(|a| a.id);
+        Ok(json!({"title": task.title, "prompt": prompt, "kind": kind, "agent": named}))
     }
 
     /// A task was made from a chat: the chat says where it went, and so does the record.
