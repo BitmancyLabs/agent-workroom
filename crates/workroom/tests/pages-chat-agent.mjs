@@ -78,6 +78,8 @@ try {
   const second = await answered(await opened());
   ok(second.task.named_agent === "planner" && second.task.mode !== "plan", "one picked there holds the chat", JSON.stringify([second.task.named_agent, second.task.mode]));
 
+  // It may edit without asking now: that is its own, and is not left behind for another project's agent.
+  await post("/api/orgs/default/agents/copywriter", { name: "Copywriter", about: "Writes the words of the shop", kind: "claude", model: "opus", mode: "accept-edits", instructions: "Write short, warm sentences." });
   // One project runs another program and no other: the chat's agent comes and goes with the project, one picked by hand stays.
   await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", value: "copilot" });
   await b.goto(`${w.url}#task-${chat}`); await b.reload(); await b.until(`document.querySelector('#t-key')?.dataset.id === '${chat}'`, "the chat again", 20000);
@@ -85,7 +87,10 @@ try {
   await w.pick("#task-project", w.project.name); await b.wait("#task-named", 10000); await b.settle();
   const seen = [await value("#task-named"), await b.text("#task-kind")];
   await w.pick("#task-project", "Spring shop"); await b.until("document.querySelector('#task-named')?.dataset.value === 'copywriter'", "the agent where it can run", 10000);
+  const may = await value("#task-mode");
   await w.pick("#task-project", w.project.name); await b.settle(); seen.push(await value("#task-named"));
+  const left = [await value("#task-mode"), await value("#task-model")];
+  ok(may === "accept-edits" && left[0] === "ask" && left[1] !== "opus", "its leave to edit without asking and its model go with it", JSON.stringify([may, left]));
   await w.pick("#task-project", "Spring shop"); await b.until("document.querySelector('#task-named')?.dataset.value === 'copywriter'", "the agent again", 10000);
   ok(!seen[0] && /Copilot/.test(seen[1]) && !seen[2], "a project that can't run the chat's agent gets the one it offers, and the agent is back in one that can", JSON.stringify(seen));
   await w.pick("#task-project", w.project.name); await w.pick("#task-named", "Planner"); await w.pick("#task-project", "Spring shop"); await b.settle();

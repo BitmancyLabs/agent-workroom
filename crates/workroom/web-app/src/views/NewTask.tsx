@@ -221,6 +221,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const a = agents.find((x) => x.id === id);
     if (!a) return;
     before.current ??= { kind, model };
+    if (!forThem) mine.current = { model: false, mode: false };
     // The agent menu shows what it runs as: its account where it names one (a model server, a second plan), else its
     // program's own login.
     setKind(a.account || a.kind);
@@ -235,10 +236,15 @@ export function NewTask({ el }: { el: HTMLElement }) {
     if (!a || (carry?.agent === pending && !kindsOf(st, chosen).some((k) => k.word === (a.account || a.kind)))) return;
     pickNamed(pending, true); setPending("");
   }, [pending, agents, reading]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A chat's agent that the project picked can't run is none there, and is the agent again in one that can.
+  // A chat's agent that the project picked can't run is none there, and all it brought goes with it (above all leave to
+  // edit without asking); it is the agent again in a project that can.
   const pickProject = (p: string) => {
     setProject(p); if (p) setNoProject(false);
-    if (namedNow && carry?.agent === named && !kindsOf(st, p).some((k) => k.word === (namedNow.account || namedNow.kind))) { setNamed(""); setPending(named); }
+    if (namedNow && carry?.agent === named && !kindsOf(st, p).some((k) => k.word === (namedNow.account || namedNow.kind))) {
+      setNamed(""); setPending(named);
+      if (before.current) { setKind(before.current.kind); if (!mine.current.model) setModel(before.current.model); }
+      if (!mine.current.mode) setMode("");
+    }
   };
   const seen = useRef(-1);
   // What the person had written when a task Workroom offers, or a chat, was put into the form, and what was put there. An
@@ -341,7 +347,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
             title="A goal from the Goals page: the task counts toward it, and its agent is told the goal's notes" /> : null}
           {agents.length ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={namedNow ? named : ""} onChange={(id) => { setPending(""); pickNamed(id); }} options={namedOptions(agents)}
             title="A named agent from the Agents page: its program, model, mode and instructions" /> : null}
-          <AgentModel idPrefix="task" st={st} projectId={like} borrowed={unsaid} kind={kind} model={model} onKind={(k) => { setKind(k); setPending(""); if (before.current) before.current.kind = k; if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={(m) => { setModel(m); mine.current.model = true; if (before.current) before.current.model = m; }} />
+          <AgentModel idPrefix="task" st={st} projectId={like} borrowed={unsaid} kind={kind} model={model} onKind={(k) => { setKind(k); setPending(""); if (before.current) before.current.kind = k; if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={(m) => { setModel(m); mine.current.model = true; if (before.current && modelOptionsFor(st, like, before.current.kind).some(([v]) => v === m)) before.current.model = m; }} />
           <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={(m) => { setMode(m); mine.current.mode = true; }} options={edits} />
         </div>
         {noProject ? <p id="task-project-missing" role="alert" className="text-xs font-medium text-destructive">Choose the project this task is for.</p> : null}
