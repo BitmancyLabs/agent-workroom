@@ -279,7 +279,8 @@ jobs:
     steps:
       - name: Install git and a C compiler
         run: |
-          for try in 1 2 3; do apt-get update -q && break; echo "::warning::apt-get update failed (try $try of 3)"; sleep 20; done
+          # Each try has a limit: scripts/ci_install_sandbox.sh says why. This runs before there is a checkout to run it from.
+          for try in 1 2 3; do timeout -k 5 150 apt-get update -q && break; echo "::warning::apt-get update failed (try $try of 3)"; sleep 20; done
           DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git ca-certificates curl build-essential
           git --version
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
