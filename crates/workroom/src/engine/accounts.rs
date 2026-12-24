@@ -94,18 +94,51 @@ pub(super) struct Row {
     acp: agent::accounts::AcpOwn,
 }
 
+/// What the list of accounts asks again now, in place of showing what was said a short while ago.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Afresh {
+    Nothing,
+    /// The agent programs: the page asks this by itself once a program's sign-in, update or install has ended. It says
+    /// nothing of a model server, so none is asked as if a person did.
+    Programs,
+    /// Programs and model servers: a person pressed "Check again".
+    Everything,
+}
+
+impl Afresh {
+    /// As the address says it: `?fresh=programs` or `?fresh=1`.
+    pub fn from_query(word: Option<&str>) -> Afresh {
+        match word {
+            Some("1") => Afresh::Everything,
+            Some("programs") => Afresh::Programs,
+            _ => Afresh::Nothing,
+        }
+    }
+}
+
+/// What a model server says of itself, kept a while.
+pub(super) fn server_usage(server: &agent::server::ModelServer, afresh: Afresh) -> Value {
+    let server = server.clone();
+    let key = format!("server {} {}", server.base_url(), server.model);
+    let person = afresh == Afresh::Everything;
+    let asker = if person {
+        model_server::Asker::Person
+    } else {
+        model_server::Asker::Workroom
+    };
+    said::kept_then_again(&key, said::USAGE_AGE, person, move || {
+        model_server::server_answers(&server, asker)
+    })
+}
+
 /// What the account says of its own use: asked of its program (`plan_usage/`) or of the person's own server
 /// (`model_server.rs`), never read from a sign-in. Both keep an answer a while and ask again in the background.
-fn usage_of(row: &Row, version: Option<&str>, status: &Value, fresh: bool) -> Value {
+fn usage_of(row: &Row, version: Option<&str>, status: &Value, afresh: Afresh) -> Value {
     if let Some(server) = &row.server {
         if server.key.is_some() {
             return model_server::key_usage(server);
         }
-        let server = server.clone();
-        let key = format!("server {} {}", server.base_url(), server.model);
-        return said::kept_then_again(&key, said::USAGE_AGE, fresh, move || {
-            model_server::server_answers(&server)
-        });
+        return server_usage(server, afresh);
     }
     let Some(program) = &row.program else {
         return json!({"known": false, "why": "its program was not found"});
@@ -117,7 +150,7 @@ fn usage_of(row: &Row, version: Option<&str>, status: &Value, fresh: bool) -> Va
         env: &row.env,
         login_file: row.login_file.as_deref(),
     };
-    plan_usage::usage(&login, status, fresh)
+    plan_usage::usage(&login, status, afresh != Afresh::Nothing)
 }
 
 use crate::paths::user_home;
@@ -130,7 +163,7 @@ fn model_check(server: &agent::server::ModelServer) -> Option<(String, Value)> {
     if server.key.is_some() || server.model.is_empty() {
         return None;
     }
-    let asked = model_server::server_answers(server);
+    let asked = model_server::server_answers(server, model_server::Asker::Person);
     if asked["model_listed"] != json!(false) {
         return None;
     }
@@ -305,7 +338,7 @@ impl Engine {
     }
 
     /// Each kind's default login and every account of the settings file. The programs are asked at the same time.
-    pub fn accounts_view(&self, fresh: bool) -> R<Value> {
+    pub fn accounts_view(&self, afresh: Afresh) -> R<Value> {
         let now = self.agents();
         let home = now.every.user_home.clone().or_else(user_home);
         let rows = self.account_rows(&now, home.as_deref());
@@ -331,11 +364,11 @@ impl Engine {
                             &row.env,
                             row.login_file.as_deref(),
                             row.sign_in,
-                            fresh,
+                            afresh != Afresh::Nothing,
                         );
                         let key = key_told(&self.home, row);
                         let usage =
-                            usage_of(row, said.as_ref().ok().map(String::as_str), &status, fresh);
+                            usage_of(row, said.as_ref().ok().map(String::as_str), &status, afresh);
                         let at = |p: &Option<PathBuf>| p.as_ref().map(|p| from_home(p, home.as_deref()));
                         json!({
                             "id": row.id,
@@ -472,21 +505,27 @@ impl Engine {
     }
 
     /// A new account: `{"id", "kind", "label", "login_dir", "program"}`, with `base_url`, `model` and
-    /// `context_tokens` for a local-model account. Without an id it is named after its label.
+    /// `context_tokens` for a local-model account. Without an id it is named after its label, with a number where
+    /// that id is taken.
     pub fn add_account(self: &Arc<Self>, body: &Value, open: Option<&str>) -> R<Value> {
         let text = text_of(body, None);
-        let id = match body["id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        let given = body["id"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let mut id = match given {
             Some(id) => id.to_string(),
-            None => crate::agent_files::id_from(&text.label)
-                .chars()
-                .take(accounts::MAX_ID)
-                .collect::<String>()
-                .trim_end_matches('-')
-                .to_string(),
+            None => id_of_name(&text.label, 1),
         };
         accounts::id_ok(&id).map_err(|why| no(400, why))?;
         let one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
+        // An id nobody chose is only the name made short: two names can begin the same, so a number is put to it until
+        // it is free. One the person gave is theirs, and refused below when it is taken.
+        if given.is_none() {
+            let mut nth = 1;
+            while before.account_text(&id).is_some() || !self.account_users(&id, open)?.is_empty() {
+                nth += 1;
+                id = id_of_name(&text.label, nth);
+            }
+        }
         if before.account_text(&id).is_some() {
             return Err(no(409, format!("there is an account {id} already")));
         }
@@ -946,6 +985,21 @@ fn program_name(text: &AccountText) -> String {
     }
 }
 
+/// An account's id made from its name, as long as an id may be; the second and later ones of the same letters end in
+/// their number (`qwen3-coder-2`).
+fn id_of_name(label: &str, nth: usize) -> String {
+    let end = if nth > 1 {
+        format!("-{nth}")
+    } else {
+        String::new()
+    };
+    let start: String = crate::agent_files::id_from(label)
+        .chars()
+        .take(accounts::MAX_ID - end.len())
+        .collect();
+    format!("{}{end}", start.trim_end_matches('-'))
+}
+
 /// An account's values from the page's JSON. With `was`, a key the body does not hold keeps its value.
 fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
     let pick = |key: &str, old: Option<&String>| match body.get(key).and_then(Value::as_str) {
@@ -1003,6 +1057,18 @@ fn kinds_by_environment(s: &Settings, id: &str) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_id_made_from_a_name_fits_with_its_number() {
+        let long = "Qwen3-Coder-480B-A35B-Instruct-GGUF:UD-Q4_K_XL";
+        assert_eq!(id_of_name(long, 1), "qwen3-coder-480b-a35b-instruct-g");
+        assert_eq!(id_of_name(long, 2), "qwen3-coder-480b-a35b-instruct-2");
+        assert_eq!(id_of_name(long, 10), "qwen3-coder-480b-a35b-instruc-10");
+        assert_eq!(id_of_name("Work", 2), "work-2");
+        for nth in [1, 2, 10, 100] {
+            accounts::id_ok(&id_of_name(long, nth)).unwrap();
+        }
+    }
 
     #[test]
     fn a_change_keeps_what_the_body_leaves_out_and_an_empty_value_takes_a_key_out() {

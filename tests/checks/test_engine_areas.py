@@ -31,7 +31,8 @@ AREAS = [
         work_file parts/"""),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page before_start budgets
-        copilot_login launchers model_server offers placing probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
+        copilot_login launchers model_server model_server/ offers placing probe program_runs rest runs_as serving
+        task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding allowed examples goals guidance instructions kept lead_choices levels links memory
         office_files org_examples orgs packages project_controls project_files prompts services/table settings_page shares web"""),
     ("Checks", "cargos check check_ci check_fix check_line command_memory memory_watch own_words quick_check ready setup verdict"),

@@ -8,8 +8,8 @@
 //! again, and none ran beside another. Nothing said so, to the agent that started them or to the person watching.
 //!
 //! - **Asked of the server**: llama.cpp's `GET /props` says how many requests it answers at once (`total_slots`) and
-//!   the room each gets (`n_ctx`, [`model_server::share_of`]). Kept a while ([`KEPT`]); another kind of server says
-//!   nothing, and nothing is said.
+//!   the room each gets (`n_ctx`, [`model_server::share_of`]). `model_server.rs` keeps the answer a while; another
+//!   kind of server says nothing, and nothing is said.
 //! - **The agent is told** the fact, beside where it runs ([`agent_note`]): that helpers it starts, and other tasks'
 //!   agents on the same server, take turns with it. What it does with that is its own judgment and the person's
 //!   notes: Workroom does not forbid helpers.
@@ -17,18 +17,9 @@
 //!   server answers at once ([`busy_words`]): the task will be slower than usual, and why.
 //! - **Accounts** shows it on the server's row (`model_server::server_answers`'s `at_once` and `room`).
 
-use std::collections::BTreeMap;
-use std::time::Instant;
-
 use agent::server::ModelServer;
 
 use super::*;
-
-/// What a server said of how many it answers at once, kept this long: a server is started again with other
-/// settings now and then, not every minute.
-const KEPT: Duration = Duration::from_secs(600);
-/// No answer is kept a minute: a server that was down is asked again soon.
-const NO_ANSWER_KEPT: Duration = Duration::from_secs(60);
 
 /// How many requests a model server answers at once, and the room in tokens it gives each, when it says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,31 +28,13 @@ pub(in crate::engine) struct Serving {
     pub room: Option<u32>,
 }
 
-static KNOWN: Mutex<BTreeMap<String, (Instant, Option<Serving>)>> = Mutex::new(BTreeMap::new());
-
-fn key(server: &ModelServer) -> String {
-    format!("{} {}", server.base_url(), server.model)
-}
-
-fn fresh(at: Instant, seen: Option<Serving>) -> bool {
-    at.elapsed() < if seen.is_some() { KEPT } else { NO_ANSWER_KEPT }
-}
-
-/// How the server serves its model, asked of it unless it was asked lately. The question takes at most a few
-/// seconds; call it outside every lock. None for a key account's provider, an HTTPS server, or a server that does
-/// not say.
+/// How the server serves its model, asked of it unless it was asked lately ([`model_server::props_lately`]). The
+/// question takes at most a few seconds; call it outside every lock. None for a key account's provider, an HTTPS
+/// server, or a server that does not say.
 pub(in crate::engine) fn serving(server: &ModelServer) -> Option<Serving> {
-    if let Some((at, seen)) = lock(&KNOWN).get(&key(server)) {
-        if fresh(*at, *seen) {
-            return *seen;
-        }
-    }
-    let seen = model_server::server_props(server)
-        .as_ref()
-        .and_then(model_server::share_of)
-        .map(|(at_once, room)| Serving { at_once, room });
-    lock(&KNOWN).insert(key(server), (Instant::now(), seen));
-    seen
+    let said = model_server::props_lately(server)?;
+    let (at_once, room) = model_server::share_of(&said)?;
+    Some(Serving { at_once, room })
 }
 
 /// What an agent on such a server is told, beside where it runs.
@@ -163,14 +136,14 @@ impl Engine {
                 )
             })
             .unwrap_or_default();
-        let mine = key(server);
+        let mine = model_server::server_key(server);
         let others: Vec<(i64, String)> = running
             .iter()
             .filter_map(|r| r["task_id"].as_i64())
             .filter(|id| {
                 self.task_agent(*id)
                     .ok()
-                    .and_then(|a| a.server.as_ref().map(key))
+                    .and_then(|a| a.server.as_ref().map(model_server::server_key))
                     .is_some_and(|k| k == mine)
             })
             .map(|id| {
@@ -248,19 +221,19 @@ mod tests {
             key: None,
             context_tokens: None,
         };
-        let now = Instant::now();
         let s = Serving {
             at_once: 2,
             room: Some(4096),
         };
-        lock(&KNOWN).insert(key(&server), (now, Some(s)));
+        let said = json!({"total_slots": 2, "default_generation_settings": {"n_ctx": 4096}});
+        model_server::said_before(&server, Duration::ZERO, Some(said.clone()));
         assert_eq!(
             serving(&server),
             Some(s),
             "a fresh answer is used, not asked"
         );
         // Past its age it is asked again: nothing answers on port 9, so nothing is known now.
-        lock(&KNOWN).insert(key(&server), (now - KEPT - Duration::from_secs(1), Some(s)));
+        model_server::said_before(&server, Duration::from_secs(601), Some(said));
         assert_eq!(serving(&server), None);
     }
 }

@@ -115,12 +115,13 @@ export const useAccounts = (eager: Eager = {}, every = false) =>
     refetchInterval: (q) => (q.state.data?.accounts.some((a) => a.usage.asking) ? 3000 : false), ...eager });
 
 /** "Check again": Workroom shows what each program said a short while ago and asks again in the background; this asks
- *  every program now (`?fresh=1`) and waits for the answers. Accounts and Agents read the same answers. They are the
- *  organization's that was open: with another one open when they come, they are dropped. */
-export async function checkAgain() {
+ *  every program and model server now (`?fresh=1`) and waits for the answers. Accounts and Agents read the same answers.
+ *  They are the organization's that was open: with another one open when they come, they are dropped. With "programs",
+ *  as when a program's sign-in has ended and nobody pressed it, no model server is asked for it. */
+export async function checkAgain(what: "everything" | "programs" = "everything") {
   const org = openNow();
   const [accounts, programs] = await Promise.allSettled([
-    api<Accounts>("GET", "/api/accounts?fresh=1"),
+    api<Accounts>("GET", `/api/accounts?fresh=${what === "programs" ? "programs" : "1"}`),
     api<{ agents: Program[]; kinds: KindFacts[] }>("GET", "/api/agent-programs?fresh=1"),
   ]);
   if (org !== openNow()) return;

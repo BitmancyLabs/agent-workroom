@@ -62,6 +62,21 @@ impl Conn {
         self.tcp.peer_addr()
     }
 
+    /// Has the other end closed the connection while its request is being carried out? A browser does when the page no
+    /// longer wants the answer. Over TLS it says so in a record of its own first, and says nothing else there while it
+    /// waits, so anything that came counts. It is looked at, not taken.
+    pub(super) fn gone(&self) -> bool {
+        use io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+        let was = self.tcp.read_timeout().ok().flatten();
+        let _ = self.tcp.set_read_timeout(Some(Duration::from_millis(1)));
+        let seen = self.tcp.peek(&mut [0u8; 1]);
+        let _ = self.tcp.set_read_timeout(was);
+        match seen {
+            Ok(n) => n == 0 || self.secure(),
+            Err(e) => !matches!(e.kind(), WouldBlock | TimedOut | Interrupted),
+        }
+    }
+
     /// Say that nothing more is written: the other end reads to the end of the answer, and can still be read from.
     pub(super) fn end_writing(&mut self) {
         self.end_tls();

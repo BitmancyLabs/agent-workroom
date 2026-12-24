@@ -1252,6 +1252,84 @@ fn the_pages_files_are_kept_and_sent_gzipped_to_a_browser_that_takes_it() {
     assert!(!more.contains("Content-Encoding"));
 }
 
+/// Waits until the browser of `s` is seen to have gone. That takes no time; a minute is the end only of a wait that
+/// would never have one.
+fn wait_until_gone(s: &Conn) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !s.gone() {
+        assert!(
+            Instant::now() < end,
+            "the browser closed a minute ago, and the connection does not say so"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// What a request that may take minutes asks while it goes on: is its browser still there?
+#[test]
+fn a_connection_says_when_its_browser_has_gone() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let s = Conn::plain(listener.accept().unwrap().0);
+    assert!(!s.gone(), "it waits for its answer");
+    drop(client);
+    wait_until_gone(&s);
+}
+
+/// The same over TLS, where the browser says that it closes in a record of TLS.
+#[test]
+#[allow(deprecated)]
+fn a_connection_over_tls_says_when_its_browser_has_gone() {
+    let dir = testdir::TestDir::new("wr-api", "gone-tls");
+    let file = dir.join("settings.toml");
+    std::fs::write(&file, "[https]\nserve = \"on\"\n").unwrap();
+    let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
+    let served = crate::https::load(&settings, Ipv4Addr::LOCALHOST.into())
+        .unwrap()
+        .unwrap();
+    let crate::https::Source::Local { authority, .. } = &served.source else {
+        panic!("expected the local authority");
+    };
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(authority.clone().into()).unwrap();
+    let client = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let (close, closes) = std::sync::mpsc::channel::<()>();
+    // Connected here, so that taking the connection below never waits for a browser that failed before it.
+    let mut tcp = TcpStream::connect(at).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let browser = std::thread::spawn(move || {
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let mut tls = rustls::ClientConnection::new(Arc::new(client), name).unwrap();
+        let mut stream = rustls::Stream::new(&mut tls, &mut tcp);
+        stream.write_all(b"asked").unwrap();
+        closes.recv().unwrap();
+        stream.conn.send_close_notify();
+        stream.conn.write_tls(stream.sock).unwrap();
+        // The connection itself stays open until the server has seen the word.
+        closes.recv().unwrap();
+    });
+    let mut s = Conn::open(
+        listener.accept().unwrap().0,
+        Some(&served.config),
+        Duration::from_secs(60),
+    );
+    assert!(s.secure());
+    s.read_exact(&mut [0u8; 5]).unwrap();
+    assert!(!s.gone(), "it waits for its answer");
+    close.send(()).unwrap();
+    wait_until_gone(&s);
+    close.send(()).unwrap();
+    browser.join().unwrap();
+}
+
 #[test]
 fn a_query_value_is_decoded() {
     assert_eq!(percent_decode("a%20b+c%2F"), "a b c/");

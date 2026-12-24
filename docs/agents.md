@@ -267,6 +267,46 @@ model = "qwen3-coder"
 context_tokens = 131072
 ```
 
+**Found for you.** In Add account, "Model server on this machine", nobody has to know an address: "Look for one on this
+computer" asks the usual places on the computer Workroom runs on, and lists what answers with its program (where it says
+which it is), its address and its models. A pick fills in the address, the model, a name if you gave none, and the
+context size where the server says it; you can still change each. The name is made from the model's, shortened where it
+would be longer than an account's name may be (60 characters). Setup's step Your accounts uses the same form.
+
+| Program | Asked at (its maker's default) | Where the context size comes from |
+|---|---|---|
+| Ollama | `127.0.0.1:11434` | `GET /api/ps`, for a model it has loaded |
+| LM Studio | `127.0.0.1:1234` | `GET /api/v1/models`, for a model it has loaded |
+| llama.cpp's server | `127.0.0.1:9931`, and `:8080`, its default until October 2026 | `GET /props`, the room each request gets |
+| vLLM | `127.0.0.1:8000` | `max_model_len` in its list of models |
+
+- These five addresses are asked, all at once, only when you press the button: no other machine and no other port. Each
+  has a second for its list of models (`GET /v1/models`) and one more for what it says of them. A server elsewhere is
+  typed in, as before.
+- The size is the server's own word ("room for 131,072 tokens, says the server"), or the field stays empty and the form
+  says that the server doesn't say, or says it only once the model is loaded. The most a model could take, which Ollama
+  and LM Studio also tell, is not what the server gives, and is never filled in.
+- A server that asks for a password (401 or 403) is listed and said so. Workroom can't give it one yet. Any program may
+  answer that, so one that doesn't say what it is is called "a server", not a model server. One that is still loading
+  its model is listed too. A model whose name in Ollama ends in `cloud` runs on Ollama's servers and not on your
+  computer, and is marked so.
+- A model whose name an account can't hold (a file's path with a blank or a bracket) is not offered, nor is one that
+  LM Studio says only makes embeddings. A server that has nothing else says which of the two it is.
+- What a server answers is read up to 1 MB and shown as plain text, at most 500 models of each server.
+- When nothing answers, the form links to where Ollama and LM Studio are to be had. Workroom installs, downloads and
+  starts no model itself.
+
+**Try it**, in the same form, also for an account you edit: Workroom asks the model one short question with one tool in
+it, over the API the chosen program speaks (`/v1/messages` for Claude Code, `/v1/chat/completions` for the others), and
+says in plain words what came of it: the model used the tool and can do tasks; it only wrote, or the server takes no
+tools for it, so it can't; the server doesn't speak the program's API, doesn't know the model, or asks for a password.
+The tool does nothing, nothing is saved, and saving does not depend on it. It has two minutes, since a server may load
+the model first; an answer that has not come whole by then, or only begun, says that it is not known. The question ends,
+at the server too, when nobody waits for it any more: you try other values, or close the form. At most three go on at
+once. Ollama and LM Studio say the context size only once the model is loaded: in the form for a new account it is then
+filled into the field if that is empty; an account you edit keeps what it has, with the server's word below the field.
+An `https://` server can't be tried this way.
+
 - `base_url` is `http://HOST[:PORT]` or `https://HOST[:PORT]` and nothing more. A name and password in it, a path, a
   question mark and an IPv6 address are refused; the host is a plain name or an IPv4 address. A server behind a path
   (`/anthropic`) is not supported yet. `model` is needed with it. A `login_dir` beside it is refused: such an
@@ -294,8 +334,8 @@ context_tokens = 131072
   Workroom starts it with `CLAUDE_CODE_MAX_CONTEXT_TOKENS=131072`, and that version then reported 131,072 as its
   size (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` did not change what it reported). Give the size your server was started
   with (llama.cpp: `--ctx-size`, per slot when it serves several at once), not the most the model could take.
-  Workroom does not set it from the server, but where the server says the room each request gets (llama.cpp's
-  `GET /props`), Accounts warns when this number is larger. It is a whole number from
+  Workroom does not change an account's number by what the server says, but where the server says the room each
+  request gets (llama.cpp's `GET /props`), Accounts warns when this number is larger. It is a whole number from
   1024 to 10000000, and only a local-model account has one: beside `login_dir`, `api` or `key_header` it is
   refused, since a program on its maker's service knows its models' sizes. Without it nothing is set, as before.
 - MCP tools, Workroom's own [message tools](messages.md) included, are sent to your server whole with each request:
@@ -327,7 +367,13 @@ reading their conversations again, and none ran beside another.
 - Workroom asks such a server `GET /props?model=MODEL&autoload=false` (a plain-HTTP server of your own with no key;
   `autoload=false` so a llama.cpp router answers only of a model it has loaded, and never loads one to answer):
   `total_slots` is how many it answers at once, and `default_generation_settings.n_ctx` the room each gets. Another
-  kind of server says nothing, and nothing is said. An answer is kept ten minutes, no answer one minute.
+  kind of server says nothing, and nothing is said. The same answer says whether the
+  model reads pictures (`modalities.vision`), so it is asked once and kept for both: ten minutes when it says either,
+  one minute when there is no answer or it says neither. When you have Workroom ask the server afresh (Accounts' Check
+  again, the form's "Look for one on this computer" or "Try it"), that answer is used from then on, so after a restart
+  of your server with other settings no task waits for the ten minutes to pass. If it does not answer you then, what it
+  said before is dropped. Accounts also asks by itself now and then: a server that is only slow then keeps its last
+  answer, and one that refuses the connection loses it.
 - Accounts says it on the server's row ("Answers one agent at a time... Each gets room for 32,768 tokens"), and warns
   when the account's `context_tokens` is more than that room: a long conversation would be refused by the server
   instead of shortened by the program first.
@@ -592,11 +638,13 @@ Accounts are listed and changed over the API, and each change is in the record, 
 | Request | What it does |
 |---|---|
 | `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url`, `model` and `context_tokens` (a number, or null when not set) of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `args` and `egress` of a named ACP profile (its sign-in file is `sign_in_file`), `usage` (below), whether it is a kind's default, and whether a task can choose it now. Beside them, `kinds`: what Workroom knows of each kind, as `GET /api/agent-programs` gives it too: `ways` (`signin`, `key`, `server`), `movable_login` with `login_dir_variable` and the usual `login_dir`, `needs_model_server`, and `program`, its usual name (null for `acp`) |
-| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens", "args", "egress", "login_file"}`, `context_tokens` a number. A `key` sent here is not taken. An id that a removed account left in use (an item not merged or discarded, or a named agent, names it) is refused, whatever the kind: a new account under it could resume the old program's conversations |
+| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens", "args", "egress", "login_file"}`, `context_tokens` a number. A `key` sent here is not taken. With no `id`, one is made from the label, with a number at its end when that is taken; an `id` you give that is taken is refused. An id that a removed account left in use (an item not merged or discarded, or a named agent, names it) is refused, whatever the kind: a new account under it could resume the old program's conversations |
 | `POST /api/accounts/ID` | Change one; a key left out stays as it is. A change of its `kind` (or an `acp` account's `program`) while an item not merged or discarded runs as it or has a conversation of it, or a named agent names it, is answered 409 with what uses it and `api.switch` (`users`, `from`, `to`): the new program cannot pick up the old one's conversations. Sent again with `"fresh": true` it is made, unless one of those items is working: each item forgets its conversations of the account and its next turn starts a new one (`session.started_afresh` in the record, and a note on the item). The page offers that as Switch anyway, or a new account for the other program beside this one |
 | `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed. Refused while the environment's `WORKROOM_AGENT_KINDS` names it, which Workroom does not change |
 | `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key |
 | `POST /api/accounts/ID/key/remove` | Take the key away |
+| `POST /api/model-servers/find` | Look for [model servers](#local-models) on this machine: `servers`, each with `base_url`, `program` (null when it does not say), `password` and `loading` (true or false), `models` (`name`, `context`, a number or null, `said_once_loaded`, true when it says the size only once the model is loaded, and `cloud`), `total`, how many there are to pick from (`models` holds at most 500), and how many are left out: `unnameable` (a name no account can hold) and `embeddings`. Nothing is saved |
+| `POST /api/model-servers/try` | Ask a model one short question with a tool: `{"kind", "base_url", "model"}`. The answer has `works` (true, false, or null when it is not known), `result` (one word), `said` (the words for a person) and `context` (the size the server says now, or null). It can take two minutes, and ends when the connection it was asked on is closed. With three under way another is refused (429). Nothing is saved |
 
 `POST /api/accounts` takes `"offer": true` as well: the account is then named in `agent.kinds` in the same write, as
 the Accounts page's Add does unless "Offer it for new tasks" is switched off, the way most tools list a login once it
@@ -631,7 +679,8 @@ A program is asked how much of its plan is used at most every five minutes, and 
 it cannot be asked, its last numbers stay for up to a day, without those of a window that has started again since:
 `as_of` says when they are from (Unix seconds) and `plan_why` why there are none newer. After each failure in a row the
 next ask waits twice as long, up to an hour. `asking` is true while it is being asked again. "Check again" on the page
-(`?fresh=1`) asks at once.
+(`?fresh=1`) asks at once, and so does the page by itself when a program's sign-in, update or install there has ended:
+of the programs only (`?fresh=programs`), not of your model servers.
 
 Workroom reads no sign-in file or token for this, and Workroom does nothing with it by itself: a task stays on its account
 when a quota is used up.

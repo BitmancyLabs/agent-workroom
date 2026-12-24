@@ -1780,6 +1780,11 @@ asked when the list is asked for, as the Agents page asks. The answers are kept 
 numbers for up to a day when it cannot be asked again. Workroom reads no sign-in file or token for it, and nothing acts on it: Workroom does not move a
 task to another account because one is used up.
 
+The form that adds a model server asks two things more, each only when the person presses its button, from this
+machine and outside any sandbox, with the placeholder for a token: which servers answer at five fixed addresses of
+`127.0.0.1` (`engine/model_server/find.rs`), and one short question to the model the form names
+(`engine/model_server/try_it.rs`). Neither saves anything or changes what a task reaches.
+
 What each turn used is kept (`budgets/`, the table `meter`): the tokens and the cost in US dollars that the agent
 program itself reports, with the item, organization, workflow, step and account. It is written as the turn's calls go by
 (`engine/turn/count.rs`), so a turn that is cut has it too. Workroom has no

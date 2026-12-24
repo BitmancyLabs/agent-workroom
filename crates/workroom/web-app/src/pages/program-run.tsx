@@ -44,7 +44,7 @@ function ProgramRun({ run: first, name, onClose }: { run: RunView; name: string;
   const [line, setLine] = useState("");
   const out = useRef<HTMLPreElement>(null);
   // Once it ends, every program is asked again, so the account's row says what is true now.
-  useEffect(() => { if (!r.running) void checkAgain(); }, [r.running]);
+  useEffect(() => { if (!r.running) void checkAgain("programs"); }, [r.running]);
   useEffect(() => { out.current?.scrollTo({ top: out.current.scrollHeight }); }, [r.output]);
   const type = async () => {
     if (!r.running) return onClose();

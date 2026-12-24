@@ -1,8 +1,8 @@
 // Setup's account step: what agents run as. It lists the accounts Accounts lists (a login of a program found on this
 // machine, an API key, a model server of the person's own), says in Accounts' words whether each can run a turn now,
 // and lets the person pick the one new work runs as, or add one with Accounts' own form. A program's sign-in and install
-// run from here as on Accounts (Workroom runs the command; the person needs no terminal). Nothing here calls a model:
-// "Check again" asks each program for its sign-in and each server for its models, as Accounts does.
+// run from here as on Accounts (Workroom runs the command; the person needs no terminal). Only the form's
+// "Try it" calls a model: "Check again" asks each program for its sign-in and each server for its models, as Accounts does.
 // Setup is one of page.css's islands (`.legacy`), so the kit's reset does not reach inside it: lists and borders say
 // their margins and colours here themselves.
 import { useEffect, useRef, useState } from "react";

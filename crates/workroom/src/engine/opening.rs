@@ -171,7 +171,7 @@ impl Engine {
         let _ = std::thread::Builder::new()
             .name("accounts-warm".into())
             .spawn(move || {
-                let _ = warm.accounts_view(false);
+                let _ = warm.accounts_view(Afresh::Nothing);
             });
         Ok(engine)
     }

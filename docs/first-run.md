@@ -213,8 +213,12 @@ No sign-in for the agent program was found. Start /usr/local/bin/claude now, her
   has a step for this, "Your accounts", after the checks: it lists every account Accounts lists (the programs' own
   logins found on this machine, and the file's accounts) with whether each can run a turn now, in Accounts' words,
   and "Use for new work" on each. It adds one with Accounts' own form. Picking an account that is not offered for new
-  tasks offers it first, since only an offered one can be the default, and so asks "Before you start" again. Nothing
-  there calls a model: "Check again" asks each program for its sign-in and each server for its models.
+  tasks offers it first, since only an offered one can be the default, and so asks "Before you start" again. "Check
+  again" asks each program for its sign-in and each server for its models, and calls no model. For a model server
+  on this machine the form finds it: "Look for one on this computer" lists what answers at the usual addresses of
+  Ollama, LM Studio, llama.cpp and vLLM, and a pick fills the form in. "Try it" is the one thing there that calls a
+  model: one short question, only when pressed, that says whether the model can do tasks. When no server answers, the
+  form links to Ollama and LM Studio; Workroom installs none itself ([Local models](agents.md#local-models)).
 
 ## 4. The first project (page)
 

@@ -28,9 +28,10 @@ const orgOf = (path: string) => {
 // One call to Workroom's API. A refusal comes back as an error in the server's own words. When the sign-in ended, the
 // answer waits until the person signed in again: a read is then made again, so no part of the page is replaced by an
 // error; a change was not made, and is not made later by itself: its error says so, and the caller keeps what was typed.
-export async function api<T = any>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> { // eslint-disable-line @typescript-eslint/no-explicit-any
+// `signal` ends a call nobody waits for any more; it then fails like one that was not answered.
+export async function api<T = any>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<T> { // eslint-disable-line @typescript-eslint/no-explicit-any
   const org = orgOf(path);
-  const call = () => fetch(path, { method, headers: { "content-type": "application/json", "workroom-org": org }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+  const call = () => fetch(path, { method, signal, headers: { "content-type": "application/json", "workroom-org": org }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
   let res = await call();
   if (MAY_HAVE_ENDED.includes(res.status) && await signInEnded()) {
     if (method === "POST") { const e = new ApiError("Not done: your sign-in had ended. Do it again now that you are signed in."); e.status = 401; throw e; }
