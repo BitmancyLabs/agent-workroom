@@ -5,23 +5,12 @@
 // typed and not sent are only in this tab, and Reload asks first when there are some.
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/workbench/confirm";
-import { logAction } from "@/components/workbench/log";
-
-const loaded = () => document.querySelector<HTMLMetaElement>('meta[name="page-build"]')?.content ?? "";
-
-// Whether a box of the page that shows holds words: a reply, a new task, a note.
-const typed = () => [...document.querySelectorAll<HTMLElement>("textarea, [contenteditable=true]")]
-  .some((e) => e.getClientRects().length > 0 && !!(e instanceof HTMLTextAreaElement ? e.value : e.innerText).trim());
+import { useReload } from "@/components/app/reload";
+import { loadedBuild } from "@/lib/pageBuild";
 
 export function Updated({ now }: { now: string | undefined }) {
-  const [dialog, confirm] = useConfirm();
-  if (!now || !loaded() || now === loaded()) return null;
-  const reload = async () => {
-    logAction("page.reload_updated");
-    if (typed() && !(await confirm({ name: "reload-updated", title: "Reload now?", body: "What you typed here and have not sent will be lost.", yes: "Reload", no: "Not yet" }))) return;
-    location.reload();
-  };
+  const [dialog, reload] = useReload();
+  if (!now || !loadedBuild() || now === loadedBuild()) return null;
   return (
     <div id="page-updated" role="status" className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted px-4 py-2 text-sm">
       {dialog}

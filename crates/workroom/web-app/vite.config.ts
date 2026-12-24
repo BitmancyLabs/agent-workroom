@@ -1,6 +1,6 @@
-// Builds the page's React program into ../web/ui.js and ../web/ui.css, and the workflow graph, which the page fetches only
-// when it shows one, into ../web/ui-graph.js: fixed names the Rust program embeds. The one lazy import
-// (pages/Workflows.tsx) is the one other file; a second would be given the same name and fail the build. git ignores
+// Builds the page's React program into ../web/ui.js and ../web/ui.css, and two parts that the page fetches later
+// (src/lib/later.ts): ../web/ui-pages.js, what a visit does not start with, and ../web/ui-graph.js, the workflow graph.
+// Fixed names the Rust program embeds; another lazy import fails the build until it has a name here. git ignores
 // what is built: two changes to the page would clash in it every time. `make web` and scripts/build_page.sh run this.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -9,7 +9,7 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-// The licence of every package whose code is in ui.js, ui-graph.js or ui.css, written beside them as ui-licences.txt and served too.
+// The licence of every package whose code is in ui.js, ui-pages.js, ui-graph.js or ui.css, written beside them as ui-licences.txt and served too.
 function licences(): Plugin {
   return {
     name: "workroom-licences",
@@ -32,7 +32,7 @@ function licences(): Plugin {
         return `${pkg.name} ${pkg.version} (${pkg.license})\n\n${text}\n`;
       });
       this.emitFile({ type: "asset", fileName: "ui-licences.txt",
-        source: `ui.js, ui-graph.js and ui.css hold code from these packages, each under the licence that follows its name.\n\n${parts.join("\n" + "-".repeat(72) + "\n\n")}` });
+        source: `ui.js, ui-pages.js, ui-graph.js and ui.css hold code from these packages, each under the licence that follows its name.\n\n${parts.join("\n" + "-".repeat(72) + "\n\n")}` });
     },
   };
 }
@@ -64,6 +64,7 @@ function source(): Plugin {
 // lazy import shares them (the name is asked for and never written: \`make test-web\` fails on a file it does not know).
 function lazyFile(c: { name: string }): string {
   if (c.name === "Graph") return "ui-graph.js";
+  if (c.name === "registry") return "ui-pages.js";
   if (c.name === "rolldown-runtime") return "ui-runtime.js";
   throw new Error(`a lazy file the server does not serve: ${c.name}`);
 }

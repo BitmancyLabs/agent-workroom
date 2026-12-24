@@ -8,6 +8,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState } from "react";
 import { ConsentNote } from "@/components/app/consent";
+import { WaitingDialog } from "@/components/app/fetched";
 import { api } from "../../lib/api";
 import { loadState, useAppState } from "../../lib/appState";
 import { openOrgOf, useHere } from "../../lib/here";
@@ -144,7 +145,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
     settingsFns.add(fn);
     return () => { settingsFns.delete(fn); };
   }, []);
-  if (!v) return null;
+  if (!v) return <WaitingDialog id="settings" />;
   // New work runs as another account than the default login (agent.default): the default login's row says so, so the
   // two rows do not read as two answers to one question.
   const newWork = (st?.kinds ?? []).find((k: any) => k.default && !k.own);

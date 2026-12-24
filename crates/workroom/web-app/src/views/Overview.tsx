@@ -40,7 +40,7 @@ import { ShareAskCards, shareAsksOf } from "../task/Shares";
 import { CHAT, newTask } from "../lib/newTask";
 import { OtherOrgs, OtherTasks } from "../pages/OtherOrgs";
 import { addedHere, noProjectYet, ProjectTable } from "./Projects";
-import { openSetup } from "./Setup";
+import { openSetup } from "../lib/openSetup";
 import { GettingStarted } from "./GettingStarted";
 
 type Task = any;

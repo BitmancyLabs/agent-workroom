@@ -10,6 +10,7 @@ import { live, type LiveEvent } from "./live";
 import { messagesChanged } from "./task/Messages";
 import { getAppState, loadState, reloadSoon, setAppState } from "./lib/appState";
 import { getConsent, loadConsent, showConsent } from "./lib/consent";
+import { fetchSoon, pagesFrom } from "./lib/later";
 import { openWhereTheWorkIs, readOrgs } from "./lib/org";
 import { queryClient } from "./lib/query";
 import { taskChanged, tasksNamingChanged } from "./lib/queries";
@@ -18,7 +19,7 @@ import { setTheme, themeChoice } from "./lib/theme";
 import { toast } from "./lib/toast";
 import { SignInAgain } from "./shell/SignIn";
 import { startViewport } from "./shell/viewport";
-import { openSetup, setupDone } from "./views/Setup";
+import { openSetup, setupDone } from "./lib/openSetup";
 import "./ui.css";
 
 // Components that add a <style> element (a menu's scroll lock) mark it with this response's nonce, so the page's
@@ -28,6 +29,8 @@ if (nonce && nonce !== "__CSP_NONCE__") setNonce(nonce);
 
 setTheme(themeChoice());
 startViewport();
+
+pagesFrom(() => import("./pages/registry"));
 
 // A render error anywhere in the page shows a panel with Try again and Reload instead of an empty page.
 createRoot(document.getElementById("app")!).render(<ErrorBoundary name="page"><QueryClientProvider client={queryClient}><Shell /><SignInAgain /></QueryClientProvider></ErrorBoundary>);
@@ -68,5 +71,6 @@ async function boot() {
   // When the connection drops, the page asks for the state again before it reconnects from the last event it has.
   live.listen({ event: onEvent, gap: () => { taskChanged(); return loadState(); } });
   live.start(last);
+  fetchSoon();
 }
 void boot();

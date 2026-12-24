@@ -69,6 +69,8 @@ const INDEX_HTML: &str = include_str!("../../web/index.html");
 /// The page's React program (the whole page but its markup), built from `web-app/` by scripts/build_page.sh and put here
 /// by `build.rs`.
 const UI_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/ui.js"));
+/// The pages and dialogs a visit does not start with, which ui.js fetches a moment after the page shows.
+const UI_PAGES_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/ui-pages.js"));
 /// The workflow graph's part of it, which ui.js fetches only when it shows a graph, so a first visit fetches less.
 const UI_GRAPH_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/ui-graph.js"));
 const UI_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/ui.css"));
