@@ -3,7 +3,7 @@
   "time": "04:58",
   "kind": "fixed",
   "title": "Finished tasks give their disk space back",
-  "body": "A finished task's copy of your project stayed on the disk when only empty folders were left in it. Now it is removed at the finish, and those still there go after the next start. A file of yours never saved with the work still keeps the copy; what programs make again, such as installed packages, does not.",
+  "body": "A finished task's copy of your project stayed on the disk when only empty folders were left in it. Such copies are now removed. A file of yours that was never saved with the work still keeps the copy.",
   "open": "",
   "moved": []
 }
