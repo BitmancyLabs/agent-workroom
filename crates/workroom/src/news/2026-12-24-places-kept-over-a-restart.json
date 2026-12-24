@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "11:55",
+  "kind": "improved",
+  "title": "A restart no longer costs a place in line",
+  "body": "Checks and other heavy commands wait in a line for the machine. When Workroom restarted, that line began anew, and a check that had waited long could end up at the back. After a restart you ask for, a task's next check now stands where its check stood.",
+  "open": "",
+  "moved": []
+}

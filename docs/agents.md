@@ -523,6 +523,14 @@ command and of the command that writes files again (the Update or Finish it was 
 or discarding a task ends its check's. A restart that waits lets any of these that waits have its turn first; one that
 cuts treats it as one that ran.
 
+**A restart you ask for keeps the order.** The line ends with the program, so its order is written down as Workroom
+restarts (from the page, or with `workroom service restart`), and the start puts it back: for half an hour each
+command's place is marked, and the task's next command of the same kind (its agent's check, say) stands there
+again, before everything that waits and came after the start, with the time it has waited since before the restart.
+A marked place holds nobody back: when the machine has room, whoever asks goes, so it never stands free for a
+command that may not come. After a stop that Workroom was not asked for (a crash, the machine going down, a
+`systemctl restart` by hand) nothing is kept, and the line begins anew.
+
 What an agent runs in its own shell does not wait. Workroom sees such a command only when the agent program asks to run
 it, as a line of text that does not say whether it is heavy, and many commands are never asked about. The memory it
 takes counts, so the next command of the line waits for it when another goes; and the agent is told to use `run_check`
