@@ -35,7 +35,8 @@
 //! sign-in file. An account with `base_url` and `model` in place of `login_dir` is a local-model account
 //! (`agent::server`): a model server of the person's own, no sign-in, and no key. An account with `api` (a
 //! provider known by name, such as `anthropic`), or with `base_url` and `key_header` (a gateway of the person's
-//! own), is a key account: the key itself is never in this file (`keys.rs`). The tables are made from the page
+//! own), is a key account: the key itself is never in this file (`keys.rs`). A local-model account whose server asks for
+//! a password says so (`wants_password = true`), and the password is kept where the keys are. The tables are made from the page
 //! (`/api/accounts`) or in a text editor; `workroom config` reads and checks them, changes the keys of one that is
 //! there already, one at a time, and keeps an account's key outside the file, read from standard input so that it
 //! is in no command line:
@@ -247,8 +248,9 @@ pub const ACCOUNTS: &str = "accounts";
 /// `base_url` and `model` make a local-model account (`agent::server`), of Claude Code only. `api`, or `base_url`
 /// with `key_header`, make a key account: where its key goes and in which header. The key itself is not among
 /// them and is refused here ([`NOT_IN_THE_FILE`]). `context_tokens` is how many tokens a local-model account's
-/// model takes: the one key that is written as a number.
-pub const ACCOUNT_KEYS: [&str; 13] = [
+/// model takes: the one key that is written as a number. `wants_password` says that a local-model account's server asks
+/// for a password, written as `true`; the password is not among them either.
+pub const ACCOUNT_KEYS: [&str; 14] = [
     "kind",
     "label",
     "login_dir",
@@ -257,6 +259,7 @@ pub const ACCOUNT_KEYS: [&str; 13] = [
     "model",
     "api",
     "key_header",
+    WANTS_PASSWORD,
     CONTEXT_TOKENS,
     "args",
     "egress",
@@ -321,6 +324,10 @@ fn turns_words(v: &str) -> Result<Vec<(String, u64)>, String> {
 
 /// The account key that says how many tokens the model takes. In the file it is a number; one in quotes is read too.
 pub const CONTEXT_TOKENS: &str = "context_tokens";
+
+/// The account key that says its model server asks for a password. In the file it is `true`; "true" in quotes is read
+/// too, and `false` is the same as leaving it out.
+pub const WANTS_PASSWORD: &str = "wants_password";
 
 /// Names a person might give a key in an account's table. Each is refused with where a key is kept instead.
 pub const NOT_IN_THE_FILE: [&str; 6] = ["key", "api_key", "apikey", "token", "secret", "password"];

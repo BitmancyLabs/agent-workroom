@@ -249,6 +249,7 @@ mod tests {
             model: "serving-test-model".into(),
             key: None,
             context_tokens: None,
+            password: None,
         };
         let s = Serving {
             at_once: Some(2),

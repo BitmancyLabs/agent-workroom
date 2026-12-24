@@ -8,7 +8,8 @@
 //!   gives a list is asked what it says of them ([`TELL_TIME`]).
 //! - A server that wants a password (401 or 403) is told of too, and so is one that is still loading its model. In
 //!   [`NEAR`] any program of the person's may want one, so there it is told of only when it says that it is a model
-//!   server. What answers in any other way is no model server.
+//!   server. What answers in any other way is no model server. Given its address and password,
+//!   that one server is asked again.
 //! - The context size of a model is told only where the server says what it really gives. The most a model could take
 //!   (Ollama's `/api/show`, LM Studio's `max_context_length`) is not that, and is not told.
 //!
@@ -58,8 +59,19 @@ pub(super) struct Found {
 }
 
 impl Engine {
-    /// `POST /api/model-servers/find`: the model servers that answer on this machine, at the usual places and near them.
-    pub fn find_model_servers(&self) -> R<Value> {
+    /// `POST /api/model-servers/find`: the model servers that answer on this machine, at the usual places and near them; with
+    /// `{"base_url", "password"}` that one server alone, wherever it is, with the password (or, with `"account"` in its
+    /// place, the one kept for that account).
+    pub fn find_model_servers(&self, body: &Value) -> R<Value> {
+        let base_url = body["base_url"].as_str().unwrap_or("").trim();
+        if !base_url.is_empty() {
+            let server = ModelServer::parse(base_url, "any").map_err(bad_input)?;
+            self.may_be_asked(&server)?;
+            let password = self.password_for(&server, body)?;
+            let found = look(&server, password.as_ref());
+            let servers: Vec<Value> = found.map(|f| told(&server, f)).into_iter().collect();
+            return Ok(json!({"servers": servers}));
+        }
         let ports: Vec<u16> = ports()
             .into_iter()
             .filter(|port| !self.is_this_page("127.0.0.1", *port))
@@ -92,7 +104,7 @@ fn find(ports: &[u16]) -> Vec<Value> {
                 scope.spawn(move || {
                     let server =
                         ModelServer::parse(&format!("http://127.0.0.1:{port}"), "any").ok()?;
-                    let found = look(&server)?;
+                    let found = look(&server, None)?;
                     // Any program near the usual places may want a password: it is told of when it says what it is.
                     let usual = PLACES.contains(port) || !NEAR.contains(port);
                     (usual || !found.password || found.program.is_some())
@@ -132,20 +144,28 @@ fn in_the_cloud(name: &str) -> bool {
         .is_some_and(|(_, tag)| tag == "cloud" || tag.ends_with("-cloud"))
 }
 
-/// What the server at this place says of itself now, or None when no model server answers there. What was kept of it
-/// makes way for what it says now (`keep_newer`).
-pub(super) fn look(server: &ModelServer) -> Option<Found> {
+/// What the server at this place says of itself now, asked with this password or none, or None when no model server
+/// answers there. What was kept of it makes way for what it says now (`keep_newer`).
+pub(super) fn look(server: &ModelServer, password: Option<&Password>) -> Option<Found> {
     forget(server);
     let get = |path: &str, until: Instant| {
-        let conn = connect(server, until).ok()?;
-        ask_on(conn, &server.place(), path, None, until, None, |_| true)
-            .ok()
-            .map(|answer| (answer.status, answer.text))
+        let conn = connect(server, password, until).ok()?;
+        ask_on(
+            conn,
+            password,
+            &server.place(),
+            path,
+            None,
+            until,
+            None,
+            |_| true,
+        )
+        .ok()
+        .map(|answer| (answer.status, answer.text))
     };
     let (status, answer) = get("/v1/models", Instant::now() + LIST_TIME)?;
-    let head = split_answer(&answer).map(|(head, _)| head)?;
-    // llama.cpp's server puts its name in every answer's head.
-    let llama = header(&head, "server").is_some_and(|name| name.contains("llama.cpp"));
+    split_answer(&answer)?;
+    let llama = is_llama(&answer);
     let mut found = Found {
         program: llama.then_some("llama.cpp"),
         ..Found::default()
@@ -183,7 +203,7 @@ pub(super) fn look(server: &ModelServer) -> Option<Found> {
     let until = Instant::now() + TELL_TIME;
     if llama {
         found.program = Some("llama.cpp");
-        ask_llama(server, &listed, &mut found, until);
+        ask_llama(server, password, &listed, &mut found, until);
         return Some(found);
     }
     let answers = |path: &str| {
@@ -253,7 +273,13 @@ pub(super) fn says_loading(v: &Value) -> bool {
 /// llama.cpp's server says the room it gives each request of a model it has loaded (`GET /props`), and that answer is
 /// the one that is kept of it. A router lists the models it has not loaded too; of these it says nothing. An older
 /// build with a password gives its list to anyone and refuses this: it is then a server that wants a password.
-fn ask_llama(server: &ModelServer, listed: &[(String, Value)], found: &mut Found, until: Instant) {
+fn ask_llama(
+    server: &ModelServer,
+    password: Option<&Password>,
+    listed: &[(String, Value)],
+    found: &mut Found,
+    until: Instant,
+) {
     let loaded = |m: &Value| {
         let status = &m["status"]["value"];
         status.is_null() || status == "loaded"
@@ -268,7 +294,7 @@ fn ask_llama(server: &ModelServer, listed: &[(String, Value)], found: &mut Found
             ..server.clone()
         };
         let asked = Instant::now();
-        let Some((status, said)) = props_until(&one, until) else {
+        let Some((status, said)) = props_until(&one, password, until) else {
             return;
         };
         if matches!(status, 401 | 403) {
@@ -348,7 +374,7 @@ fn studio_sizes(v: &Value) -> Option<Studio> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{nobodys_port, serve_pages, Pages};
+    use super::super::tests::{nobodys_port, serve_pages, serve_to, Pages};
     use super::*;
 
     const LLAMA: &str = "Server: llama.cpp\r\n";
@@ -430,7 +456,7 @@ mod tests {
                 json!({"total_slots": 2, "default_generation_settings": {"n_ctx": 131072}}),
             ),
         ]);
-        let found = look(&server).unwrap();
+        let found = look(&server, None).unwrap();
         assert_eq!(found.program, Some("llama.cpp"));
         assert_eq!(names(&found), [("qwen3-coder", Some(131_072))]);
         // What it said is what tasks go by from now on.
@@ -471,7 +497,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            names(&look(&server).unwrap()),
+            names(&look(&server, None).unwrap()),
             [("ggml-org/a+b", Some(8192)), ("c", None)]
         );
     }
@@ -486,7 +512,7 @@ mod tests {
                 {"id": "Qwen/Qwen3-8B", "owned_by": "vllm", "max_model_len": 40960},
                 {"id": "my-lora", "owned_by": "vllm", "max_model_len": null}]}),
         )]);
-        let found = look(&server).unwrap();
+        let found = look(&server, None).unwrap();
         assert_eq!(found.program, Some("vLLM"));
         assert_eq!(
             names(&found),
@@ -511,7 +537,7 @@ mod tests {
                 json!({"models": [{"name": "qwen3:latest", "model": "qwen3:latest", "context_length": 32768}]}),
             ),
         ]);
-        let found = look(&server).unwrap();
+        let found = look(&server, None).unwrap();
         assert_eq!(found.program, Some("Ollama"));
         assert_eq!(
             names(&found),
@@ -543,7 +569,7 @@ mod tests {
             ),
             ("/api/ps", 200, "", json!({"models": []})),
         ]);
-        let found = look(&server).unwrap();
+        let found = look(&server, None).unwrap();
         assert_eq!((found.program, found.models.len()), (Some("Ollama"), 0));
     }
 
@@ -578,7 +604,7 @@ mod tests {
                     {"type": "embedding", "key": "nomic-embed", "loaded_instances": []}]}),
             ),
         ]);
-        let found = look(&server).unwrap();
+        let found = look(&server, None).unwrap();
         assert_eq!(found.program, Some("LM Studio"));
         assert_eq!(
             names(&found),
@@ -600,7 +626,7 @@ mod tests {
                 ("/health", 200, "", json!({})),
                 ("/v1/models", status, "", json!({"error": "Unauthorized"})),
             ]);
-            let found = look(&server).unwrap();
+            let found = look(&server, None).unwrap();
             assert!(found.password && found.models.is_empty(), "{found:?}");
         }
         let older = serve_pages(vec![
@@ -612,9 +638,24 @@ mod tests {
                 json!({"error": {"message": "Invalid API Key"}}),
             ),
         ]);
-        let found = look(&older).unwrap();
+        let found = look(&older, None).unwrap();
         assert!(found.password && found.models.is_empty(), "{found:?}");
         assert_eq!(found.program, Some("llama.cpp"));
+        // Asked again with the password, it says what it has.
+        let vllm = serve_to(
+            "made-up-word",
+            vec![(
+                "/v1/models",
+                200,
+                "",
+                json!({"data": [{"id": "qwen", "owned_by": "vllm", "max_model_len": 40960}]}),
+            )],
+        );
+        assert!(look(&vllm, None).unwrap().password);
+        let password = Password::typed("made-up-word", &vllm).unwrap();
+        let found = look(&vllm, password.as_ref()).unwrap();
+        assert_eq!(names(&found), [("qwen", Some(40_960))]);
+        assert_eq!((found.program, found.password), (Some("vLLM"), false));
     }
 
     #[test]
@@ -625,7 +666,7 @@ mod tests {
             LLAMA,
             json!({"error": {"message": "Loading model", "type": "unavailable_error", "code": 503}}),
         )]);
-        assert!(look(&server).unwrap().loading);
+        assert!(look(&server, None).unwrap().loading);
     }
 
     #[test]
@@ -640,14 +681,18 @@ mod tests {
         ];
         for pages in nothing {
             let said = pages[0].3.clone();
-            assert_eq!(look(&serve_pages(pages)), None, "{said}");
+            assert_eq!(look(&serve_pages(pages), None), None, "{said}");
         }
         for raw in [
             "SSH-2.0-something\r\n",
             "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>",
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
         ] {
-            assert_eq!(look(&super::super::tests::serve(Some(raw))), None, "{raw}");
+            assert_eq!(
+                look(&super::super::tests::serve(Some(raw)), None),
+                None,
+                "{raw}"
+            );
         }
     }
 
@@ -693,7 +738,7 @@ mod tests {
         data.push(json!({"id": "<b>bold</b> name"}));
         data.push(json!({"id": "m".repeat(5000)}));
         let server = serve_pages(vec![("/v1/models", 200, "", json!({"data": data}))]);
-        let page = told(&server, look(&server).unwrap());
+        let page = told(&server, look(&server, None).unwrap());
         assert_eq!(page["total"], json!(600));
         assert_eq!(page["models"].as_array().unwrap().len(), MAX_FOUND);
         assert_eq!(page["unnameable"], json!(2));
@@ -708,7 +753,7 @@ mod tests {
             LLAMA,
             json!({"data": [{"id": "/models/My Model (Q4).gguf", "owned_by": "llamacpp"}]}),
         )]);
-        let found = look(&paths).unwrap();
+        let found = look(&paths, None).unwrap();
         assert_eq!(found.program, Some("llama.cpp"));
         assert_eq!((found.models.len(), found.unnameable), (0, 1));
         let embed = serve_pages(vec![
@@ -726,7 +771,7 @@ mod tests {
                     {"type": "embedding", "key": "bge-m3"}]}),
             ),
         ]);
-        let found = look(&embed).unwrap();
+        let found = look(&embed, None).unwrap();
         assert_eq!(found.program, Some("LM Studio"));
         assert_eq!(
             (found.models.len(), found.unnameable, found.embeddings),
@@ -754,14 +799,17 @@ mod tests {
                 json!({"models": [{"model": "in-memory:latest", "context_length": 4096}, {"model": "older"}]}),
             ),
         ]);
-        assert_eq!(later(look(&ollama).unwrap()), [false, false, true, false]);
+        assert_eq!(
+            later(look(&ollama, None).unwrap()),
+            [false, false, true, false]
+        );
         let router = serve_pages(vec![(
             "/v1/models",
             200,
             LLAMA,
             json!({"data": [{"id": "a", "status": {"value": "unloaded"}}, {"id": "b"}]}),
         )]);
-        assert_eq!(later(look(&router).unwrap()), [true, false]);
+        assert_eq!(later(look(&router, None).unwrap()), [true, false]);
     }
 
     /// Any program can answer 401 at such a port: only one that says it is a model server is named one.
@@ -769,7 +817,7 @@ mod tests {
     fn a_password_alone_does_not_make_a_model_server() {
         let locked = |head: &'static str| {
             let server = serve_pages(vec![("/v1/models", 401, head, json!({}))]);
-            told(&server, look(&server).unwrap())["program"].clone()
+            told(&server, look(&server, None).unwrap())["program"].clone()
         };
         assert_eq!(locked("Server: Jetty\r\n"), Value::Null);
         assert_eq!(locked(LLAMA), json!("llama.cpp"));
@@ -820,7 +868,7 @@ mod tests {
         for s in [&new, &before, &by_name, &other] {
             said_before(s, recent, old.clone());
         }
-        look(&server).unwrap();
+        look(&server, None).unwrap();
         let slots = |s: &ModelServer| known_props(s).as_deref().and_then(share_of);
         assert_eq!(slots(&new), Some(4));
         assert_eq!(

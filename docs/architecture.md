@@ -183,7 +183,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
-   place, and is shown no sign-in. A task that runs as an account with an API key
+   place, and is shown no sign-in; a password that server asks for is added by the proxy, as a key is. A task that runs as an account with an API key
    ([agents.md](agents.md#api-keys)) reaches the one place the key is for, through the proxy, which adds the key
    outside the sandbox; the sandbox holds a placeholder.
 5. The page shows what the agent says, and you answer what it asks. A request to use a tool is decided by one gate
@@ -1794,6 +1794,10 @@ is added. This is the one place where the proxy reads what passes and adds to it
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
   adds, and `workroom doctor` says when it is set. The machine's store is found as OpenSSL finds it, so
   `SSL_CERT_FILE` and `SSL_CERT_DIR` put another in its place, and `workroom doctor` says when either is set.
+  The password of a model server of the person's own goes over plain HTTP too, to this machine alone: the settings
+  refuse it for any other address (`agent::server::with_password`), and the proxy looks once more at the address it
+  joined, and sends nothing unless that is a loopback one. `crates/workroom/tests/flow_server_password.py` holds that
+  the password is where the key is and nowhere else, for every program that runs on such a server.
 - **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
   and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
   that every request on a connection passes the rewriting. A request whose framing could be read two ways (two

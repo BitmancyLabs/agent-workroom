@@ -69,6 +69,7 @@ fn held(sock: &Path, port: u16, model: &str) -> Proxy {
         host: "127.0.0.1".into(),
         port,
         model: Some(model.into()),
+        password: None,
     };
     Proxy::start_local(sock, vec![], Some(server), None, None).unwrap()
 }
@@ -179,4 +180,175 @@ fn a_program_that_lets_go_of_the_answer_ends_it_at_the_server() {
     drop(conn);
     // The end of what the program sends, which a model server reads as nobody waiting.
     while far.read(&mut request).unwrap() > 0 {}
+}
+
+/// The way to a server at `host` with the password that `value` gives, in plain HTTP.
+fn with_password(
+    sock: &Path,
+    host: &str,
+    port: u16,
+    model: Option<&str>,
+    value: KeyValue,
+) -> Proxy {
+    let server = Server {
+        host: host.into(),
+        port,
+        model: model.map(str::to_string),
+        password: Some(Password { value, tls: None }),
+    };
+    Proxy::start_local(sock, vec![], Some(server), None, None).unwrap()
+}
+
+#[test]
+fn the_password_is_written_outside_the_fence_in_place_of_what_the_program_sent() {
+    let (port, seen) = keeping_server();
+    let place = Place::new("password");
+    let kept = Arc::new(Mutex::new(Ok("Bearer the-first-one".to_string())));
+    let value: KeyValue = {
+        let kept = kept.clone();
+        Arc::new(move || kept.lock().unwrap().clone())
+    };
+    // A model named or not: with a password every request is read.
+    let socks: Vec<_> = [Some("qwen"), None]
+        .into_iter()
+        .enumerate()
+        .map(|(i, model)| {
+            let sock = place.0.join(format!("{i}.sock"));
+            let proxy = with_password(&sock, "localhost", port, model, value.clone());
+            (sock, proxy)
+        })
+        .collect();
+    let body = r#"{"model":"qwen"}"#;
+    let request = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: Bearer of-the-program\r\n\
+         X-Api-Key: of-the-program\r\nProxy-Authorization: of-the-program\r\nX-Own: kept\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    for (sock, _) in &socks {
+        assert!(whole(sock, &request).ends_with("ok"));
+        let one = seen.lock().unwrap().pop().unwrap();
+        assert!(
+            one.contains("\r\nAuthorization: Bearer the-first-one\r\n")
+                && one.contains(&format!("\r\nHost: localhost:{port}\r\n"))
+                && one.contains("X-Own: kept\r\n")
+                && one.ends_with(body)
+                && !one.contains("of-the-program")
+                && one.matches("Host:").count() == 1,
+            "{one}"
+        );
+    }
+    // Another model is refused as without a password, and the server hears nothing of it.
+    let (sock, _) = &socks[0];
+    let other = whole(sock, &post("/v1/chat/completions", r#"{"model":"other"}"#));
+    assert!(other.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{other}");
+    assert!(seen.lock().unwrap().is_empty());
+    // A changed one is used from the next request on.
+    *kept.lock().unwrap() = Ok("Bearer the-second-one".into());
+    assert!(whole(sock, &request).ends_with("ok"));
+    let one = seen.lock().unwrap().pop().unwrap();
+    assert!(one.contains("Bearer the-second-one\r\n"), "{one}");
+    // None, and one that would end the header's line: nothing is sent, and the program is not told why.
+    for bad in [
+        Err("the file /data/keys/mine.json".to_string()),
+        Ok("Bearer x\r\nX-More: y".to_string()),
+    ] {
+        *kept.lock().unwrap() = bad;
+        let said = whole(sock, &request);
+        assert!(
+            said.starts_with("HTTP/1.1 502 Bad Gateway\r\n")
+                && said.contains("no usable password")
+                && !said.contains("/data/keys")
+                && !said.contains("X-More"),
+            "{said}"
+        );
+    }
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// Plain HTTP can be read on the way: to an address that is not this computer's loopback the password is never sent,
+/// also when a name that says "this computer" has such an address.
+#[test]
+fn in_plain_http_the_password_goes_to_the_loopback_alone() {
+    // This machine's own address on its network, where it has one: nothing is sent to find it.
+    let own = std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| s.connect("192.0.2.1:9").and_then(|()| s.local_addr()))
+        .map(|a| a.ip());
+    let Some(own) = own.ok().filter(|ip| !ip.is_loopback()) else {
+        return;
+    };
+    let listener = TcpListener::bind((own, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let place = Place::new("password-loopback");
+    let sock = place.0.join("relay.sock");
+    let value: KeyValue = Arc::new(|| Ok("Bearer never-sent".into()));
+    let _proxy = with_password(&sock, &own.to_string(), port, Some("qwen"), value);
+    let said = whole(&sock, &post("/v1/messages", r#"{"model":"qwen"}"#));
+    assert!(
+        said.starts_with("HTTP/1.1 403 Forbidden\r\n") && said.contains("this computer alone"),
+        "{said}"
+    );
+    // The connection was made to learn its address, and ended with nothing on it.
+    let mut read = Vec::new();
+    let (mut conn, _) = listener.accept().unwrap();
+    let _ = conn.read_to_end(&mut read);
+    assert!(read.is_empty(), "{}", String::from_utf8_lossy(&read));
+}
+
+#[test]
+fn over_tls_the_password_goes_only_to_a_server_whose_certificate_holds() {
+    use super::keyed::{authority, tls_stand_in};
+    let place = Place::new("password-tls");
+    let ours = authority(&place.0, "127.0.0.1");
+    let theirs = authority(&place.0, "localhost");
+    let request = post("/v1/messages", r#"{"model":"qwen"}"#);
+    for (name, trusted, holds) in [
+        ("ours", &ours.roots_file, true),
+        ("theirs", &theirs.roots_file, false),
+    ] {
+        let (go, wait) = std::sync::mpsc::channel();
+        go.send(()).unwrap();
+        let (port, seen) = tls_stand_in(ours.server.clone(), wait);
+        let (tls, _) = tls_config(Some(trusted)).unwrap();
+        let server = Server {
+            host: "127.0.0.1".into(),
+            port,
+            model: Some("qwen".into()),
+            password: Some(Password {
+                value: Arc::new(|| Ok("Bearer over-tls".into())),
+                tls: Some(tls),
+            }),
+        };
+        let sock = place.0.join(format!("{name}.sock"));
+        let _proxy = Proxy::start_local(&sock, vec![], Some(server), None, None).unwrap();
+        // The stand-in keeps its side open: its answer is read to its last event.
+        let mut conn = UnixStream::connect(&sock).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        conn.write_all(request.as_bytes()).unwrap();
+        let (mut said, mut buf) = (String::new(), [0u8; 4096]);
+        while !said.contains("event two") {
+            match conn.read(&mut buf) {
+                Ok(n) if n > 0 => said.push_str(&String::from_utf8_lossy(&buf[..n])),
+                _ => break,
+            }
+        }
+        if holds {
+            assert!(
+                said.contains("event one") && said.contains("event two"),
+                "{said}"
+            );
+            let head = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(
+                head.contains("Authorization: Bearer over-tls\r\n"),
+                "{head}"
+            );
+        } else {
+            assert!(
+                said.starts_with("HTTP/1.1 502 Bad Gateway\r\n")
+                    && said.contains("no trusted TLS connection"),
+                "{said}"
+            );
+            assert!(seen.try_recv().is_err(), "nothing was sent");
+        }
+    }
 }

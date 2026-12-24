@@ -89,7 +89,9 @@ pub fn accounts_of(
             ));
         }
         let acp = acp_own(kind, &text, user_home, data, &all).map_err(at)?;
-        let server = account_server(kind, &text).map_err(at)?;
+        let server = account_server(kind, &text)
+            .and_then(|server| with_password(server, &text, data, &id))
+            .map_err(at)?;
         if kind.needs_model_server() && server.is_none() {
             return Err(at(if kind.takes("key") {
                 format!(
@@ -113,10 +115,11 @@ pub fn accounts_of(
         // An account is a program and the place of one login: a second name for the same login is a mistake. Two
         // key accounts of one place are not: each has a key of its own.
         let keyed = server.as_ref().is_some_and(|s| s.key.is_some());
-        // The same server and model under two context sizes is the same login too.
+        // The same server and model under two context sizes is the same login too, and with a password and without.
         let place = |s: &Option<agent::server::ModelServer>| {
             s.clone().map(|s| agent::server::ModelServer {
                 context_tokens: None,
+                password: None,
                 ..s
             })
         };
@@ -347,6 +350,32 @@ pub(super) fn account_server(
         server.context_tokens = Some(agent::server::context_tokens_ok(&text.context_tokens)?);
     }
     Ok(Some(server))
+}
+
+/// The server with the password it asks for (`wants_password`), as the place it is kept at: `data` is the data folder,
+/// `id` the account's. Only a model server of the person's own has one: a provider's or a gateway's key is `key_header`'s.
+fn with_password(
+    server: Option<agent::server::ModelServer>,
+    text: &AccountText,
+    data: &Path,
+    id: &str,
+) -> Result<Option<agent::server::ModelServer>, String> {
+    match text.wants_password.as_str() {
+        "" => return Ok(server),
+        "true" => {}
+        _ => return Err(format!("{WANTS_PASSWORD} is true or left out")),
+    }
+    let Some(server) = server.filter(|s| s.key.is_none()) else {
+        return Err(format!(
+            "{WANTS_PASSWORD} is for a local-model account (base_url and model, with no api and no key_header): it \
+             says that your own model server asks for a password"
+        ));
+    };
+    let at = agent::server::PasswordAt {
+        data: data.to_path_buf(),
+        account: id.to_string(),
+    };
+    server.with_password(at).map(Some)
 }
 
 /// The tools (MCP servers) of the file, each checked (`agent::mcp::McpServer::parse`): one of a program and a

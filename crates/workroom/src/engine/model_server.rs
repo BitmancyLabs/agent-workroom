@@ -11,6 +11,10 @@
 //!   account. [`try_it`]: one short question with one tool in it, for the same form.
 //! - [`key_usage`]: an account with a provider's key is not asked, and says why.
 //!
+//! A question to a server that asks for a password carries it as a task's requests do: the one kept for the account
+//! ([`Password::kept`]), or the one just typed in the form, over plain HTTP to this computer's loopback alone. It is in no
+//! answer here, nor in the words quoted from a server.
+//!
 //! An HTTPS server is not asked: this check speaks no TLS. [`server_answers`], [`find`] and [`try_it`] always ask: they
 //! say how the server is now. What the server says of itself on the way takes the kept answer's place
 //! ([`keep_newer`]), so tasks go by it at once, also after the server was started again with other settings. When it
@@ -24,6 +28,7 @@ use std::time::Instant;
 use agent::server::{ModelServer, Scheme, PLACEHOLDER_TOKEN};
 
 use super::*;
+use crate::keys;
 
 mod find;
 mod try_it;
@@ -49,6 +54,44 @@ pub(super) fn key_usage(server: &ModelServer) -> Value {
     })
 }
 
+/// The password a question to a model server goes with. It is never printed: it has no `Debug`.
+#[derive(Clone)]
+struct Password(String);
+
+impl Password {
+    /// The password kept for the server's account, for this place. None for a server that asks for none; an error says why
+    /// one that asks can't be given it.
+    fn kept(server: &ModelServer) -> Result<Option<Password>, String> {
+        let (Some(at), Some(bound)) = (&server.password, keys::Bound::of(server)) else {
+            return Ok(None);
+        };
+        let whose = keys::Owner::Login(&at.account);
+        keys::for_place(&at.data, whose, &bound).map(|word| Some(Password(word)))
+    }
+
+    /// One typed in a form for this server, not kept yet, or why it is not sent. None for an empty one.
+    fn typed(word: &str, server: &ModelServer) -> Result<Option<Password>, String> {
+        if word.is_empty() {
+            return Ok(None);
+        }
+        agent::server::password_may_go(server.scheme, &server.host)?;
+        let bound = keys::Bound {
+            host: server.host.clone(),
+            port: server.port,
+            url: String::new(),
+            header: agent::server::PASSWORD_HEADER.into(),
+            own_server: true,
+        };
+        bound.accepts(word)?;
+        Ok(Some(Password(word.to_string())))
+    }
+
+    /// Words of a server without the password, should it repeat it.
+    fn out_of(&self, words: &str) -> String {
+        words.replace(&self.0, "…")
+    }
+}
+
 /// Why there is no connection to a server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoConn {
@@ -58,11 +101,19 @@ enum NoConn {
     Slow,
 }
 
-/// A connection to the person's model server, from this machine, outside any sandbox, made before `until`.
-fn connect(server: &ModelServer, until: Instant) -> Result<TcpStream, NoConn> {
+/// A connection to the person's model server, from this machine, outside any sandbox, made before `until`. One that a
+/// password goes over is made to the loopback alone: a name that says "this computer" can be given another address.
+fn connect(
+    server: &ModelServer,
+    password: Option<&Password>,
+    until: Instant,
+) -> Result<TcpStream, NoConn> {
     let mut why = NoConn::Slow;
     let addrs = (server.host.as_str(), server.port).to_socket_addrs();
-    for (i, addr) in addrs.into_iter().flatten().enumerate() {
+    let may = |addr: &std::net::SocketAddr| {
+        password.is_none() || server.scheme == Scheme::Https || addr.ip().is_loopback()
+    };
+    for (i, addr) in addrs.into_iter().flatten().filter(may).enumerate() {
         let wait = until.saturating_duration_since(Instant::now());
         if wait.is_zero() {
             return Err(NoConn::Slow);
@@ -109,12 +160,13 @@ const LOOK_UP: Duration = Duration::from_millis(250);
 /// [`ask_on`] with a `GET`, and why there is no answer in words.
 fn get_on(
     conn: TcpStream,
+    password: Option<&Password>,
     place: &str,
     path: &str,
     until: Instant,
     body: impl Fn(u16) -> bool,
 ) -> Result<(u16, Vec<u8>), String> {
-    match ask_on(conn, place, path, None, until, None, body) {
+    match ask_on(conn, password, place, path, None, until, None, body) {
         Ok(answer) => Ok((answer.status, answer.text)),
         Err(NoAnswer::Closed) => Err(format!("{place} closed the connection")),
         Err(_) => Err(format!(
@@ -124,12 +176,14 @@ fn get_on(
     }
 }
 
-/// One request on a plain-HTTP connection to the server, with the placeholder for a token, read until `until`: a
+/// One request on a plain-HTTP connection to the server, with the password or a placeholder, read until `until`: a
 /// `POST` of `sent` when there is one, else a `GET`. The body is read only when `body` says so of the status, until the
 /// server ends it, it is whole, or [`MAX_ANSWER`] is read. `gone` says that nobody waits for the answer any more: the
 /// connection is then ended, so that the server can stop its work too.
+#[allow(clippy::too_many_arguments)]
 fn ask_on(
     mut conn: TcpStream,
+    password: Option<&Password>,
     place: &str,
     path: &str,
     sent: Option<&Value>,
@@ -139,8 +193,9 @@ fn ask_on(
 ) -> Result<Answer, NoAnswer> {
     let left = || until.saturating_duration_since(Instant::now());
     let method = if sent.is_some() { "POST" } else { "GET" };
+    let token = password.map_or(PLACEHOLDER_TOKEN, |p| &p.0);
     let mut ask = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {place}\r\nAuthorization: Bearer {PLACEHOLDER_TOKEN}\r\nAccept: \
+        "{method} {path} HTTP/1.1\r\nHost: {place}\r\nAuthorization: Bearer {token}\r\nAccept: \
          application/json\r\nConnection: close\r\n"
     );
     if let Some(sent) = sent {
@@ -218,9 +273,11 @@ pub(super) enum Asker {
 }
 
 /// Does the person's model server answer? One `GET /v1/models`, from this machine, outside any sandbox, with the
-/// placeholder for a token; the whole of it is given [`SERVER_TIME`]. The status of the answer is read and, for an
-/// answer of 2xx, the names of the models it lists (`models`, at most [`MAX_MODELS_LISTED`]) and whether the account's
-/// model is one of them (`model_listed`); both are left out when the answer holds no list.
+/// account's password or a placeholder; the whole of it is given [`SERVER_TIME`]. The status of the answer is read and,
+/// for an answer of 2xx, the names of the models it lists (`models`, at most [`MAX_MODELS_LISTED`]) and whether the
+/// account's model is one of them (`model_listed`); both are left out when the answer holds no list. `password` is
+/// there when something is the matter with one: `wanted` (the server asks and the account names none), `refused` (it did
+/// not take the account's) or `missing` (the account names one, and there is none to give: the server is not asked).
 pub(super) fn server_answers(server: &ModelServer, asker: Asker) -> Value {
     let place = server.place();
     let source = format!("GET {}/v1/models", server.base_url());
@@ -231,7 +288,14 @@ pub(super) fn server_answers(server: &ModelServer, asker: Asker) -> Value {
             drop_kept(server, asked);
         }
     };
-    let conn = connect(server, until);
+    let password = match Password::kept(server) {
+        Ok(password) => password,
+        Err(why) => {
+            return json!({"known": false, "source": source, "password": "missing", "why": why})
+        }
+    };
+    let password = password.as_ref();
+    let conn = connect(server, password, until);
     if server.scheme == Scheme::Https {
         return json!({
             "known": false,
@@ -256,7 +320,7 @@ pub(super) fn server_answers(server: &ModelServer, asker: Asker) -> Value {
             ));
         }
     };
-    match get_on(conn, &place, "/v1/models", until, |s| {
+    match get_on(conn, password, &place, "/v1/models", until, |s| {
         (200..300).contains(&s)
     }) {
         Ok((status, answer)) => {
@@ -271,12 +335,26 @@ pub(super) fn server_answers(server: &ModelServer, asker: Asker) -> Value {
                     .take(MAX_MODELS_LISTED)
                     .collect::<Vec<_>>());
             }
+            let not_let_in = if password.is_some() {
+                "refused"
+            } else {
+                "wanted"
+            };
+            if matches!(status, 401 | 403) {
+                v["password"] = json!(not_let_in);
+            }
             // How many agents it answers at once (llama.cpp's says so), and the room each gets, when it says.
             let asked_itself = Instant::now();
             let said = (200..300)
                 .contains(&status)
                 .then(|| {
-                    let props = props_until(server, asked_itself + SERVER_TIME);
+                    let props = props_until(server, password, asked_itself + SERVER_TIME);
+                    // An older build of llama.cpp's gives its list to anyone, and nothing else without its password.
+                    if props.as_ref().is_some_and(|(s, _)| matches!(s, 401 | 403))
+                        && is_llama(&answer)
+                    {
+                        v["password"] = json!(not_let_in);
+                    }
                     let props = props.and_then(|(_, said)| said);
                     let listed = || listed_size(&json_in(&answer)?, &server.model);
                     props.clone().filter(tells).or_else(listed).or(props)
@@ -305,19 +383,29 @@ pub(super) fn server_answers(server: &ModelServer, asker: Asker) -> Value {
     }
 }
 
+/// llama.cpp's server puts its name in every answer's head.
+fn is_llama(answer: &[u8]) -> bool {
+    split_answer(answer)
+        .and_then(|(head, _)| Some(header(&head, "server")?.contains("llama.cpp")))
+        .unwrap_or(false)
+}
+
 /// What a plain-HTTP model server of the person's own with no key says of the model it serves: what llama.cpp's server
 /// answers to `GET /props` ([`props_until`]), or, where a server has no such page or says nothing there, the size its
 /// list of models gives ([`listed_size`]). None: not known (it says neither, a key account, HTTPS, no answer, not JSON).
 pub(super) fn server_props(server: &ModelServer) -> Option<Value> {
     let until = Instant::now() + SERVER_TIME;
-    let (_, props) = props_until(server, until)?;
+    let password = Password::kept(server).ok()?;
+    let password = password.as_ref();
+    let (_, props) = props_until(server, password, until)?;
     if props.as_ref().is_some_and(tells) {
         return props;
     }
     let listed = || {
-        let conn = connect(server, until).ok()?;
+        let conn = connect(server, password, until).ok()?;
+        let ask = |s| s == 200;
         let (status, answer) =
-            get_on(conn, &server.place(), "/v1/models", until, |s| s == 200).ok()?;
+            get_on(conn, password, &server.place(), "/v1/models", until, ask).ok()?;
         let list = (status == 200).then(|| json_in(&answer)).flatten()?;
         listed_size(&list, &server.model)
     };
@@ -339,7 +427,11 @@ const MAX_MODEL_LEN: &str = "max_model_len";
 /// with a password refuses it (401), also an older one whose list of models is open. A router reads the model from the
 /// query, and with `autoload=false` it answers only of a model it has loaded, instead of loading one (many gigabytes)
 /// to answer a question; a server of one model reads neither.
-fn props_until(server: &ModelServer, until: Instant) -> Option<(u16, Option<Value>)> {
+fn props_until(
+    server: &ModelServer,
+    password: Option<&Password>,
+    until: Instant,
+) -> Option<(u16, Option<Value>)> {
     if server.scheme == Scheme::Https || server.key.is_some() || server.model.is_empty() {
         return None;
     }
@@ -350,7 +442,8 @@ fn props_until(server: &ModelServer, until: Instant) -> Option<(u16, Option<Valu
         server.model.replace('+', "%2B")
     );
     let (status, answer) = get_on(
-        connect(server, until).ok()?,
+        connect(server, password, until).ok()?,
+        password,
         &server.place(),
         &path,
         until,
@@ -374,12 +467,22 @@ const NO_ANSWER_KEPT: Duration = Duration::from_secs(60);
 /// When a server was asked, and what it said.
 type Asked = (Instant, Option<Arc<Value>>);
 
-/// What each server answered to [`server_props`], by [`server_key`].
+/// What each server answered to [`server_props`], by [`kept_as`].
 static KNOWN: Mutex<BTreeMap<String, Asked>> = Mutex::new(BTreeMap::new());
 
 /// One name for a server and the model asked of it: two accounts with the same one share the server.
 pub(in crate::engine) fn server_key(server: &ModelServer) -> String {
     format!("{} {}", server.base_url(), server.model)
+}
+
+/// The name its answers are kept under: one asked without the password it wants says nothing, which is no answer for
+/// an account that has one.
+fn kept_as(server: &ModelServer) -> String {
+    let with = match &server.password {
+        Some(at) => format!(" with the password of {}", at.account),
+        None => String::new(),
+    };
+    format!("{}{with}", server_key(server))
 }
 
 /// Whether what a server said still counts. An answer is kept whole: one that says any of what Workroom reads is as
@@ -397,7 +500,7 @@ fn tells(said: &Value) -> bool {
 /// What was kept of a server, while it counts; the inner None is a server that gave no answer.
 fn kept(server: &ModelServer) -> Option<Option<Arc<Value>>> {
     lock(&KNOWN)
-        .get(&server_key(server))
+        .get(&kept_as(server))
         .filter(|asked| fresh(asked))
         .map(|(_, said)| said.clone())
 }
@@ -425,7 +528,7 @@ fn keep_newer(
     said: Option<Arc<Value>>,
 ) -> Option<Arc<Value>> {
     let mut known = lock(&KNOWN);
-    let key = server_key(server);
+    let key = kept_as(server);
     if let Some((_, newer)) = known.get(&key).filter(|(at, _)| *at > asked) {
         return newer.clone();
     }
@@ -437,7 +540,7 @@ fn keep_newer(
 /// would count for a minute: the server may be starting again right now, and what needs it next asks again.
 fn drop_kept(server: &ModelServer, asked: Instant) {
     let mut known = lock(&KNOWN);
-    let key = server_key(server);
+    let key = kept_as(server);
     if known.get(&key).is_some_and(|(at, _)| *at <= asked) {
         known.remove(&key);
     }
@@ -671,6 +774,12 @@ pub(super) mod tests {
 
     /// A stand-in server that answers each path in its own way, and any other with 404.
     pub(super) fn serve_pages(pages: Pages) -> ModelServer {
+        serve_to("", pages)
+    }
+
+    /// The same, but only to one that brings this password. Anybody else is told off with the words they brought, as
+    /// some servers do.
+    pub(super) fn serve_to(wanted: &'static str, pages: Pages) -> ModelServer {
         let far = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = far.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -689,6 +798,15 @@ pub(super) mod tests {
                 let path = asked.split(' ').nth(1).unwrap_or("");
                 let none = ("", 404, "", json!({"error": {"message": "File Not Found"}}));
                 let (_, status, head, body) = pages.iter().find(|p| p.0 == path).unwrap_or(&none);
+                let brought = asked
+                    .split_once("Authorization: Bearer ")
+                    .map(|(_, rest)| rest);
+                let brought = brought.and_then(|rest| rest.lines().next()).unwrap_or("");
+                let told_off = json!({"error": {"message": format!("Invalid API Key {brought}")}});
+                let (status, body) = match wanted {
+                    word if word.is_empty() || word == brought => (status, body),
+                    _ => (&401, &told_off),
+                };
                 let body = body.to_string();
                 let _ = conn.write_all(
                     format!(
@@ -1063,6 +1181,94 @@ pub(super) mod tests {
                 let v = server_answers(&of(up, other));
                 assert!(v.get("room").is_none(), "{v}");
             }
+        }
+    }
+
+    /// The account `id` of a data folder of its own at this server, which asks for a password.
+    pub(super) fn wants_password(server: &ModelServer, home: &Path, id: &str) -> ModelServer {
+        let at = agent::server::PasswordAt {
+            data: home.to_path_buf(),
+            account: id.into(),
+        };
+        server.clone().with_password(at).unwrap()
+    }
+
+    #[test]
+    fn a_server_with_a_password_is_asked_with_the_one_kept_for_its_account() {
+        const WORD: &str = "a-made-up-word";
+        let place = testdir::TestDir::new("model-server", "password");
+        let home = place.path().to_path_buf();
+        let mut server = serve_to(
+            WORD,
+            vec![
+                (
+                    "/v1/models",
+                    200,
+                    "",
+                    json!({"data": [{"id": "qwen", "max_model_len": 40960}]}),
+                ),
+                ("/health", 200, "", json!({})),
+            ],
+        );
+        server.model = "qwen".into();
+        // An account that names none is told that the server asks for one.
+        let v = server_answers(&server);
+        assert_eq!(
+            (&v["password"], &v["ok"]),
+            (&json!("wanted"), &json!(false)),
+            "{v}"
+        );
+        assert_eq!(server_props(&server), None);
+        // One that names it and has none: the server is not asked.
+        let ours = wants_password(&server, &home, "ours");
+        let v = server_answers(&ours);
+        assert_eq!(
+            (&v["password"], &v["known"]),
+            (&json!("missing"), &json!(false)),
+            "{v}"
+        );
+        let bound = keys::Bound::of(&ours).unwrap();
+        let keep = |word: &str| {
+            keys::set(&home, keys::Owner::Login("ours"), word, &bound, 1).unwrap();
+        };
+        keep("another");
+        let v = server_answers(&ours);
+        assert_eq!(v["password"], "refused", "{v}");
+        assert!(!v.to_string().contains("another"), "{v}");
+        keep(WORD);
+        let v = server_answers(&ours);
+        assert_eq!(
+            (&v["password"], &v["ok"], &v["room"]),
+            (&Value::Null, &json!(true), &json!(40960)),
+            "{v}"
+        );
+        assert!(!v.to_string().contains(WORD), "{v}");
+        assert!(server_props(&ours).is_some());
+        // What it said to one with the password is not what one without it hears, though both share the server.
+        assert_eq!(server_key(&ours), server_key(&server));
+        assert!(known_props(&ours).is_some() && known_props(&server).is_none());
+        // Kept for one address, it goes to no other: the server is not even asked.
+        let moved = ModelServer {
+            port: serve(None).port,
+            ..ours
+        };
+        assert_eq!(server_answers(&moved)["password"], "missing");
+    }
+
+    /// llama.cpp's older builds give their list to anyone and refuse the rest; a gate of another kind that has no such
+    /// page for anyone says nothing of a password.
+    #[test]
+    fn a_list_open_to_anyone_does_not_hide_that_a_password_is_wanted() {
+        for (head, want) in [
+            ("Server: llama.cpp\r\n", json!("wanted")),
+            ("", Value::Null),
+        ] {
+            let mut server = serve_pages(vec![
+                ("/v1/models", 200, head, json!({"data": [{"id": "m"}]})),
+                ("/props?model=m&autoload=false", 401, head, json!({})),
+            ]);
+            server.model = "m".into();
+            assert_eq!(server_answers(&server)["password"], want, "{head:?}");
         }
     }
 

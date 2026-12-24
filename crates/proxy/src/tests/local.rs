@@ -121,6 +121,7 @@ fn workroom_s_own_path_is_answered_here_and_goes_to_no_place() {
             host: "127.0.0.1".into(),
             port,
             model: None,
+            password: None,
         }),
         None,
         Some(local_echo()),

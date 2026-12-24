@@ -19,6 +19,9 @@ type AccountUsage = {
   quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean; connects?: boolean;
   /** The models a model server lists, and whether the account's model is one of them; absent when it lists none. */
   models?: string[]; model_listed?: boolean;
+  /** What is the matter with a model server's password: it asks for one and the account has none, it did not take the
+   *  account's, or the account says it asks and none is kept that may be given to it. */
+  password?: "wanted" | "refused" | "missing";
   /** How many requests a model server answers at once (llama.cpp's slots), and the room in tokens it gives each
    *  (vLLM and SGLang say it too): each only when it says. */
   at_once?: number; room?: number;
@@ -52,6 +55,8 @@ export type Account = {
   version: string | null; version_error: string | null; version_output?: string | null; login_dir: string | null; sign_in_file: string | null;
   signed_in: "yes" | "no" | "unknown" | "none"; base_url: string | null; model: string | null; api: string | null; api_name?: string | null;
   key_header: string | null; context_tokens: number | null;
+  /** Its own model server asks for a password; `key` then tells of that. */
+  wants_password?: boolean;
   /** The organizations whose projects may use it; empty for every one. */
   orgs?: string[];
   /** How many named agents of the other organizations run as it. */
@@ -100,8 +105,8 @@ export const kindsFor = (kinds: KindFacts[], way: Way) => kinds.filter((k) => k.
 export const usableIn = (a: { orgs?: string[] }, org: string) => !a.orgs?.length || a.orgs.includes(org);
 
 export type Way = "signin" | "key" | "server";
-export const wayOf = (a: Pick<Account, "api" | "key_header" | "key" | "base_url">): Way =>
-  a.api || a.key_header || a.key ? "key" : a.base_url ? "server" : "signin";
+export const wayOf = (a: Pick<Account, "api" | "key_header" | "key" | "base_url" | "wants_password">): Way =>
+  a.api || a.key_header || (a.key && !a.wants_password) ? "key" : a.base_url ? "server" : "signin";
 
 /** Signed in, or needs no sign-in: what new work can run as without the person doing more. */
 export const signedIn = (a: Pick<Account, "signed_in">) => a.signed_in === "yes" || a.signed_in === "none";
@@ -139,6 +144,10 @@ export function readiness(a: Account): Readiness {
     return { tone: "amber", icon: CircleAlert, words: "No key yet", why: "Its account has no API key set yet: set one on Accounts." };
   }
   const u = a.usage;
+  if (a.wants_password && a.key?.set && !a.key.usable) return { tone: "red", icon: CircleAlert, words: "Password not usable", why: a.key.why ?? "" };
+  if (a.wants_password && !a.key?.set) return { tone: "amber", icon: CircleAlert, words: "No password yet", why: "Its model server asks for a password and none is kept: set it on Accounts." };
+  if (u.password === "refused") return { tone: "red", icon: CircleAlert, words: "Password refused", why: "The model server didn’t accept the password that is kept: replace it on Accounts." };
+  if (u.password === "wanted") return { tone: "amber", icon: CircleAlert, words: "Asks for a password", why: "The model server asks for a password: give the account one with Edit, on Accounts." };
   if (u.server_answers && u.ok && u.model_listed === false) return { tone: "amber", icon: CircleAlert, words: "Model not listed", why: modelNotListed(a.model, u.models) };
   if (u.server_answers) return { tone: u.ok ? "green" : "amber", icon: u.ok ? CircleCheck : CircleAlert, words: u.ok ? "Server answers" : `Server said ${u.status}`, why: u.source ?? "" };
   if (u.connects !== undefined) return { tone: u.connects ? "green" : "red", icon: u.connects ? CircleCheck : CircleAlert, words: u.connects ? "Port open" : "No connection", why: u.why ?? "" };

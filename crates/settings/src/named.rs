@@ -21,6 +21,11 @@ impl Settings {
             model: s("model"),
             api: s("api"),
             key_header: s("key_header"),
+            wants_password: match table.get(WANTS_PASSWORD).and_then(Item::as_bool) {
+                Some(wants) => wants.to_string(),
+                None => s(WANTS_PASSWORD),
+            }
+            .replace("false", ""),
             context_tokens: match table.get(CONTEXT_TOKENS).and_then(Item::as_integer) {
                 Some(n) => n.to_string(),
                 None => s(CONTEXT_TOKENS),
@@ -35,10 +40,11 @@ impl Settings {
     /// Write an account's table, or take it out. Values that are empty are left out; the last account takes the
     /// table of accounts with it.
     pub fn put_account(&mut self, id: &str, new: Option<&AccountText>) {
-        // The context size is written as a number when it is one; what is not is refused when the accounts are
-        // checked, before the file is saved.
-        let item = |key: &str, v: &str| match v.parse::<i64>() {
-            Ok(n) if key == CONTEXT_TOKENS => value(n),
+        // The context size is written as a number when it is one, and "true" of a password as the word it is; what is
+        // neither is refused when the accounts are checked, before the file is saved.
+        let item = |key: &str, v: &str| match (key, v.parse::<i64>()) {
+            (CONTEXT_TOKENS, Ok(n)) => value(n),
+            (WANTS_PASSWORD, _) if v == "true" => value(true),
             _ => entries::text(v),
         };
         let keys = new.map(|a| a.pairs().map(|(key, v)| (key, item(key, v))));
