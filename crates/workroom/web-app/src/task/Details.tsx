@@ -144,7 +144,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           ["Project", task.lead_of ? `${CHAT_WORDS}, coordinator of ${st?.projects?.find((p: any) => p.id === Number(task.lead_of))?.name ?? "a project"}` : chat ? CHAT_WORDS : project.name],
           // The goal it counts toward, as it was when the task was put in it.
           !chat && task.goal ? ["Goal", <span id="d-goal">{task.goal_name || task.goal}</span>] : null,
-          ["Agent", `${taskAgentName(st, task) ?? "the project's"}${v.agent_off ? " (turned off in Settings)" : task.kind ? " (chosen for this task)" : ""}`],
+          ["Agent", `${taskAgentName(st, task) ?? "the project's"}${v.agent_off ? (v.agent_off.elsewhere ? " (for other organizations only)" : " (turned off in Settings)") : task.kind ? " (chosen for this task)" : ""}`],
           task.agent_name ? ["Started as", task.agent_name] : null,
           // On a workflow of your own: the agent a step put on the item, and who a message written now goes to.
           task.agent_on ? ["Worked last", <span id="d-agent-on">{task.agent_on.name || task.agent_on.agent || "the item's agent"}</span>] : null,

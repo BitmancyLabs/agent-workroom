@@ -415,7 +415,7 @@ fn signed_in_to(data: &Path, id: &str, bound: &crate::keys::Bound) -> Option<Che
     Some(check("tool sign-in", status, format!("{id}: {said}"), then))
 }
 
-/// Key accounts, and tools that want a key: whether each has it, and which certificate authorities a key's place is
+/// Key accounts, accounts whose own server asks for a password, and tools that want a key: whether each has it, and which certificate authorities a key's place is
 /// checked against. Nothing is said on a machine with none of either and no more authorities named. No key is read into
 /// this.
 fn kept_keys(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<Check> {
@@ -460,13 +460,18 @@ fn kept_keys(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<
         let (status, said, then) = match crate::keys::status(data, *whose) {
             Ok(Some(held)) if held.bound == *bound => (
                 Status::Pass,
-                format!("a key is kept for {}, outside every sandbox", bound.words()),
+                format!(
+                    "a {} is kept for {}, outside every sandbox",
+                    bound.word(),
+                    bound.words()
+                ),
                 vec![],
             ),
             Ok(Some(held)) => (
                 Status::Warn,
                 format!(
-                    "its key was set for {}, and the {} now names {}; it is not used",
+                    "its {} was set for {}, and the {} now names {}; it is not used",
+                    bound.word(),
                     held.bound.words(),
                     whose.word(),
                     bound.words()
@@ -475,7 +480,11 @@ fn kept_keys(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<
             ),
             Ok(None) => (
                 Status::Warn,
-                format!("no key is set for {}; {without}", bound.words()),
+                format!(
+                    "no {} is set for {}; {without}",
+                    bound.word(),
+                    bound.words()
+                ),
                 vec![set],
             ),
             Err(why) => (Status::Warn, why, vec![set]),

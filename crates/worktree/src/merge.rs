@@ -99,6 +99,29 @@ pub(crate) fn merge_commit_in(
     Err(format!("git merge failed: {}", said.trim()))
 }
 
+/// Merge `online`, the commit the remote branch of the base is at, into the task's branch, in the task's worktree: for
+/// work finished here that the newest version online changed too, in its own way. A conflict is left for the author.
+pub fn merge_online_in(worktree: &Path, online: &str, message: &str) -> Result<Updated, String> {
+    merge_commit_in(worktree, online, message)
+}
+
+/// The commit of the base's remote branch that `work` has joined ([`merge_online_in`]) and `base` lacks, if there is
+/// one. Not where the remote branch only grew since the two parted: `work` has to hold something of it.
+pub fn online_in(repo: &Path, base: &str, work: &str) -> Option<String> {
+    let up = upstream_of(repo, base)?;
+    let joined = parted_at(repo, work, &up.tracking)?;
+    let held = is_ancestor(repo, &joined, &format!("refs/heads/{base}")).unwrap_or(true);
+    (!held).then_some(joined)
+}
+
+/// Have the next commit in `dir` say that it joins `online` too, as a merge of it would. Without that git would find
+/// the same two versions apart again the next time the newest version is brought in, or the work is sent there.
+pub(crate) fn joins_too(dir: &Path, online: &str) -> Result<(), String> {
+    // As a file, where git keeps it: `git update-ref` refuses this name since git 2.47.
+    let at = dir.join(one_line(dir, &["rev-parse", "--git-path", "MERGE_HEAD"])?);
+    std::fs::write(&at, format!("{online}\n")).map_err(|e| format!("{}: {e}", at.display()))
+}
+
 /// Start a finished task's branch again from the tip of the base branch, for more work after its merge. A branch the
 /// base already holds (the usual case: it was merged) moves forward to the base's tip with no commit of its own; one
 /// the base does not hold (the base was rewritten, say) gets the base merged in, as [`merge_commit_in`] does.
@@ -258,6 +281,8 @@ pub(crate) fn in_the_way(repo: &Path, range: &str, again: &str) -> Result<Option
 ///
 /// `was` is the commit the task's change is counted from: where the base let go of it, only the change since then goes
 /// onto the base ([`own_change`]), not what the old base held besides.
+///
+/// Work that joined the newest version online ([`merge_online_in`]) brings it along: the commit follows both.
 pub fn merge(
     repo: &Path,
     base: &str,
@@ -267,12 +292,13 @@ pub fn merge(
 ) -> Result<String, NotMerged> {
     let own = own_change(repo, was, base, commit)?;
     let message = finish_message(repo, base, was, commit, message)?;
-    let how = match own {
-        Some(_) => How::Pick,
-        None => How::Squash,
+    let (how, online) = match own {
+        Some(_) => (How::Pick, None),
+        None => (How::Squash, online_in(repo, base, commit)),
     };
     let what = own.as_deref().unwrap_or(commit);
-    merge_with(repo, base, what, &message, "finish again", how)
+    let online = online.as_deref();
+    merge_with(repo, base, what, &message, "finish again", how, online)
 }
 
 /// The message of the commit [`merge`] makes: `message`, and a `Co-Authored-By` line for each author of the task's
@@ -286,12 +312,15 @@ pub(crate) fn finish_message(
 ) -> Result<String, String> {
     let (_, email) = person_identity(repo);
     let tip = head_of(repo, base)?;
-    let since = if base_let_go_of(repo, was, &tip, commit)? {
+    let since = if base_let_go_of(repo, was, base, &tip, commit)? {
         was
     } else {
         &tip
     };
-    let others = authors_besides(repo, since, commit, &email).unwrap_or_default();
+    // Whoever wrote what is online already has it under their own name there.
+    let online = online_in(repo, base, commit);
+    let others =
+        authors_besides(repo, since, commit, online.as_deref(), &email).unwrap_or_default();
     if others.is_empty() {
         return Ok(message.to_string());
     }
@@ -341,22 +370,20 @@ enum How {
     Pick,
 }
 
-/// The authors of the commits `since..commit`, as `Name <email>`, first seen first, leaving out `email` (the person).
+/// The authors of the commits `since..commit`, as `Name <email>`, first seen first, leaving out `email` (the person)
+/// and the commits of `online`.
 fn authors_besides(
     repo: &Path,
     since: &str,
     commit: &str,
+    online: Option<&str>,
     email: &str,
 ) -> Result<Vec<String>, String> {
-    let out = git(
-        repo,
-        &[
-            "log",
-            "--reverse",
-            "--format=%an <%ae>",
-            &format!("{since}..{commit}"),
-        ],
-    )?;
+    let range = format!("{since}..{commit}");
+    let not_online = online.map(|o| format!("^{o}"));
+    let mut args = vec!["log", "--reverse", "--format=%an <%ae>", &range];
+    args.extend(not_online.as_deref());
+    let out = git(repo, &args)?;
     let mut seen: Vec<String> = Vec::new();
     for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let theirs = line
@@ -379,7 +406,7 @@ pub(crate) fn merge_in(
     message: &str,
     again: &str,
 ) -> Result<String, NotMerged> {
-    merge_with(repo, base, commit, message, again, How::Merge)
+    merge_with(repo, base, commit, message, again, How::Merge, None)
 }
 
 /// Whether the project's own folder has `base` checked out, and nothing of the person's in progress. `again`: what they
@@ -425,7 +452,7 @@ pub fn takes_a_finish(
     again: &str,
 ) -> Result<(), NotMerged> {
     let tip = head_of(repo, base)?;
-    if base_let_go_of(repo, was, &tip, commit)? {
+    if base_let_go_of(repo, was, base, &tip, commit)? {
         // The same files as in the commit of [`own_change`], which is not made for a question.
         let own = format!("{was}..{commit}");
         return takes(repo, base, commit, How::Pick, Some(own), again);
@@ -481,7 +508,7 @@ fn takes(
     .into())
 }
 
-/// [`merge`] (one new commit on the base) or [`merge_in`] (a merge commit).
+/// [`merge`] (one new commit on the base, which follows `online` too) or [`merge_in`] (a merge commit).
 fn merge_with(
     repo: &Path,
     base: &str,
@@ -489,6 +516,7 @@ fn merge_with(
     message: &str,
     again: &str,
     how: How,
+    online: Option<&str>,
 ) -> Result<String, NotMerged> {
     // A pick writes the one commit's own change.
     let range = (how == How::Pick).then(|| format!("{commit}^1..{commit}"));
@@ -507,6 +535,9 @@ fn merge_with(
         args.extend(staging);
         args.push(commit);
         git(repo, &args).and_then(|_| {
+            if let Some(online) = online {
+                joins_too(repo, online)?;
+            }
             git(
                 repo,
                 &[

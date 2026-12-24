@@ -49,7 +49,12 @@ impl Engine {
     pub(super) fn agent_runs(&self, task_id: i64, agent: &AgentEntry, began: Began) -> R<Runs> {
         let project = self.project(self.task(task_id)?.project_id)?;
         Ok(match self.sandbox_off().answer(project.folder(), began) {
-            Runs::Open if agent.server.as_ref().is_some_and(|s| s.key.is_some()) => {
+            Runs::Open
+                if agent
+                    .server
+                    .as_ref()
+                    .is_some_and(|s| s.secret_header().is_some()) =>
+            {
                 Runs::Held(Held::Key)
             }
             how => how,

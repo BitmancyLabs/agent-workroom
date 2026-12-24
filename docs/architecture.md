@@ -35,7 +35,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    change not committed is never written over (`worktree::set_aside`, `git reset --keep`; `project.base_replace`). A
    task that started from the base as it was then gets the difference between the old base and the new one, and its
    Finish brings its own change alone (`worktree::merge_base_in`, `worktree::own_change`), so work that was set aside
-   does not come back through it. Then the task is updated from it: at once when its
+   does not come back through it. There is a third way where a finished task's work is among what clashes: its agent
+   combines the two (`combine` in the request, naming that task; `api.clash.combine`; `engine/finish_online.rs`). The
+   task that changed one of those files last is taken up again from the project as it is, the version online is merged
+   into its copy (`worktree::merge_online_in`), and its agent is asked about the files that clash, as at an update. The
+   project stays as it is until the person looks at the result and presses Finish. That Finish makes a merge commit
+   with the version online as its other parent (`worktree::merge`, `worktree::online_in`), so the project has the newest
+   version then too, and sending it there works again. The same is offered by itself in a finished task whose project
+   has a command after Finish: when that command ended, Workroom looks once whether what is online clashes with the work
+   by now (`Engine::look_online_after`). None of it is there for a project that follows nothing online, and nothing is
+   fetched where the look is turned off. `crates/workroom/tests/flow_online_clash.py` walks it. After an update of the
+   project the task is updated from it: at once when its
    work is at rest, else when its turn ends. Update from the base asked for while a turn runs waits the same way
    (`tasks.update_after`, `task.update_waits`, `engine/update_waits.rs`): it is made where a waiting message would go,
    before that message, and after a restart of Workroom. The task's agent can ask for it as well, with Workroom's
@@ -183,7 +193,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
-   place, and is shown no sign-in. A task that runs as an account with an API key
+   place, and is shown no sign-in; a password that server asks for is added by the proxy, as a key is. A task that runs as an account with an API key
    ([agents.md](agents.md#api-keys)) reaches the one place the key is for, through the proxy, which adds the key
    outside the sandbox; the sandbox holds a placeholder.
 5. The page shows what the agent says, and you answer what it asks. A request to use a tool is decided by one gate
@@ -1801,6 +1811,10 @@ is added. This is the one place where the proxy reads what passes and adds to it
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only
   adds, and `workroom doctor` says when it is set. The machine's store is found as OpenSSL finds it, so
   `SSL_CERT_FILE` and `SSL_CERT_DIR` put another in its place, and `workroom doctor` says when either is set.
+  The password of a model server of the person's own goes over plain HTTP too, to this machine alone: the settings
+  refuse it for any other address (`agent::server::with_password`), and the proxy looks once more at the address it
+  joined, and sends nothing unless that is a loopback one. `crates/workroom/tests/flow_server_password.py` holds that
+  the password is where the key is and nowhere else, for every program that runs on such a server.
 - **What the program sent as a credential does not pass.** `Authorization`, `X-Api-Key`, `Proxy-Authorization`
   and any header of the key's own name are taken out, `Host` is set to the place, and `Upgrade` is taken out so
   that every request on a connection passes the rewriting. A request whose framing could be read two ways (two

@@ -2,7 +2,7 @@
 //! key, which `services/key.rs` keeps, what is told, and whose agents it is for. The key file is `keys.rs`, and the
 //! accounts themselves are in `accounts.rs`.
 
-use super::accounts::Row;
+use super::accounts::{server_usage, Afresh, Row};
 use super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::keys::{self, Owner};
@@ -11,8 +11,9 @@ use crate::settings::Settings;
 use crate::signins;
 use crate::web::{Kept, Keyed, Secret, Trouble};
 use agent::mcp::McpServer;
+use agent::server::ModelServer;
 
-/// What is told of a key account's key: never the key. None for an account with no key.
+/// What is told of an account's key, or of its server's password: never the key. None for an account with neither.
 pub(super) fn key_told(home: &Path, row: &Row) -> Option<Value> {
     let bound = row.server.as_ref().and_then(keys::Bound::of)?;
     Some(told(home, Owner::Login(&row.id), &bound))
@@ -82,10 +83,11 @@ pub(super) fn told(home: &Path, whose: Owner, bound: &keys::Bound) -> Value {
             told["usable"] = json!(held.bound == *bound);
             if held.bound != *bound {
                 told["why"] = json!(format!(
-                    "it was set for {}, and the {} now names {}: set the key again",
+                    "it was set for {}, and the {} now names {}: set the {} again",
                     held.bound.words(),
                     whose.word(),
-                    bound.words()
+                    bound.words(),
+                    bound.word()
                 ));
             }
             told
@@ -95,32 +97,30 @@ pub(super) fn told(home: &Path, whose: Owner, bound: &keys::Bound) -> Value {
 }
 
 impl Engine {
-    /// The place and header the account's key is for, or why `id` names no key account.
-    fn key_place(&self, id: &str) -> R<keys::Bound> {
+    /// The server the account's key or password is for with its place and header, or why `id` names an account with
+    /// neither.
+    fn key_place(&self, id: &str) -> R<(ModelServer, keys::Bound)> {
         let s = Settings::load().map_err(unusable)?;
         self.written(&s, id)?;
         let (account, _) = self.account_in(&s, id)?;
-        account.server.as_ref().and_then(keys::Bound::of).ok_or_else(|| {
-            no(
-                400,
-                format!(
-                    "the account {id} is not a key account: it has no api, and no base_url with key_header, so \
-                     there is no place a key would be sent to"
-                ),
-            )
-        })
+        let place = |server: ModelServer| keys::Bound::of(&server).map(|bound| (server, bound));
+        account
+            .server
+            .and_then(place)
+            .ok_or_else(|| no(400, keys_cli::takes_none(id)))
     }
 
-    /// Keep a key account's key: `{"key": "..."}`. The answer says what is told of it, never the key. The record
-    /// gets an entry that a key was set; a key the record could not take is not kept.
+    /// Keep a key account's key, or the password of an account's own model server: `{"key": "..."}`. The answer says
+    /// what is told of it, never the key. The record gets an entry that a key was set; a key the record could not take is
+    /// not kept. With a password the server is asked at once whether it takes it.
     pub fn set_account_key(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        let _one = lock(&SAVING_SETTINGS);
-        let bound = self.key_place(id)?;
+        let one = lock(&SAVING_SETTINGS);
+        let (server, bound) = self.key_place(id)?;
         let key = body["key"]
             .as_str()
             .map(str::trim)
             .ok_or_else(|| no(400, "give the key as {\"key\": \"...\"}"))?;
-        keys::acceptable(key).map_err(|why| no(400, why))?;
+        bound.accepts(key).map_err(|why| no(400, why))?;
         let held = keys_cli::set_recorded(
             &self.home,
             Owner::Login(id),
@@ -130,8 +130,19 @@ impl Engine {
             |detail| self.rec("person", "account.key.set", keys_cli::SUBJECT, detail),
         )
         .map_err(|why| no(500, why))?;
+        drop(one);
         let mut told = held.to_json();
         told["usable"] = json!(true);
+        if bound.own_server {
+            let asked = server_usage(&server, Afresh::Everything);
+            return Ok(json!({
+                "ok": true, "key": told, "usage": asked,
+                "said": format!(
+                    "Password kept for the account {id}, outside every sandbox. {}",
+                    password_said(&asked, &bound)
+                ),
+            }));
+        }
         Ok(json!({
             "ok": true, "key": told,
             "said": format!(
@@ -147,7 +158,7 @@ impl Engine {
         let _one = lock(&SAVING_SETTINGS);
         // A key left from when the account was a key account can be taken away too.
         let bound = match self.key_place(id) {
-            Ok(bound) => Some(bound),
+            Ok((_, bound)) => Some(bound),
             Err(why) => match keys::status(&self.home, Owner::Login(id)) {
                 Ok(None) => return Err(why),
                 Ok(Some(held)) => Some(held.bound),
@@ -168,11 +179,18 @@ impl Engine {
             },
         )
         .map_err(|why| no(500, why))?;
+        let word = bound.as_ref().map_or("key", keys::Bound::word);
         if !removed {
             return Ok(
                 json!({"ok": true, "same": true, "key": {"set": false, "usable": false},
-                "said": format!("The account {id} had no key.")}),
+                "said": format!("The account {id} had no {word}.")}),
             );
+        }
+        if word == "password" {
+            return Ok(json!({
+                "ok": true, "key": {"set": false, "usable": false},
+                "said": format!("Password of the account {id} removed from this machine."),
+            }));
         }
         Ok(json!({
             "ok": true, "key": {"set": false, "usable": false},
@@ -230,6 +248,20 @@ impl Engine {
             Some(m) => Err(not_for_here(&m.id)),
             None => Ok(()),
         }
+    }
+}
+
+/// What a server said when it was asked with the password just kept (`model_server::server_answers`).
+fn password_said(asked: &Value, bound: &keys::Bound) -> String {
+    let place = bound.words();
+    if asked["password"] == "refused" {
+        format!("But the server at {place} did not accept it: check it, and give it again.")
+    } else if asked["ok"] == true {
+        format!("The server at {place} accepts it.")
+    } else if asked["server_answers"] == false {
+        format!("The server at {place} doesn't answer now, so it is not known yet whether it accepts it.")
+    } else {
+        format!("It is sent only to {place}, from the next connection on.")
     }
 }
 

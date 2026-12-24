@@ -924,3 +924,72 @@ fn one_whose_own_command_never_began_days_ago_is_told_of_and_holds_up_no_other()
         p.wrote() == [one.to_string(), two.to_string()]
     });
 }
+
+/// Its new work is what puts the command right, so it does not wait for it, and nobody goes in before it.
+#[test]
+fn a_task_whose_own_command_failed_is_finished_again_before_the_others() {
+    in_both("fc-again", |p| {
+        let (one, two) = (p.task("a.txt", "bad\n"), p.task("b.txt", "2\n"));
+        p.opens("go");
+        p.sets(json!({"command": format!("grep -q good a.txt || exit 1; {}", p.once("go", "$WORKROOM_TASK"))}));
+        p.finish(one).unwrap();
+        p.over("it failed", one);
+        p.finish(two).unwrap();
+        p.wait("the line says so", || p.view(two)["still"] == true);
+        // Its agent had a turn, or there is nothing to take up again.
+        let turn = "INSERT INTO turns (session_id, prompt, state, started_ts) \
+                    SELECT id, 'p', 'done', 1 FROM sessions WHERE task_id = ?1";
+        p.set(turn, one);
+        p.e.reopen(one, "put it right").unwrap();
+        p.works(one, "a.txt", "good\n");
+        // While its check runs the others still wait.
+        p.check(one, "running");
+        assert_eq!(p.finish(one).unwrap()["in_line"], true);
+        p.walk();
+        assert_eq!((p.state(one), p.state(two)), ("idle".into(), "idle".into()));
+        let (first, then) = (p.view(one), p.view(two));
+        assert_eq!((&first["ahead"], &then["ahead"]), (&json!(0), &json!(0)));
+        assert_eq!(
+            (&first["still"], &first["waits_for"]),
+            (&json!(false), &Value::Null)
+        );
+        p.set("UPDATE checks SET state = 'passed' WHERE task_id = ?1", one);
+        p.wait("both are in", || p.wrote().len() == 2);
+        assert_eq!(p.wrote(), [one.to_string(), two.to_string()]);
+        p.over("the last command ended", two);
+    });
+}
+
+/// What was finished before the one that failed goes out only once that is put right, as while the line stands still.
+#[test]
+fn the_one_for_several_waits_for_a_task_that_comes_again() {
+    let p = place("fc-again-group", false);
+    let (one, two) = (p.task("b.txt", "2\n"), p.task("a.txt", "bad\n"));
+    p.opens("go");
+    p.sets(
+        json!({"command": "! grep -q bad a.txt", "group": p.once("go", "$WORKROOM_TASKS"), "group_minutes": 1}),
+    );
+    p.held(|| {
+        p.finish(one).unwrap();
+        p.finish(two).unwrap();
+    });
+    p.over("the second's failed", two);
+    let turn = "INSERT INTO turns (session_id, prompt, state, started_ts) \
+                SELECT id, 'p', 'done', 1 FROM sessions WHERE task_id = ?1";
+    p.set(turn, two);
+    p.e.reopen(two, "put it right").unwrap();
+    p.works(two, "a.txt", "good\n");
+    p.check(two, "running");
+    p.finish(two).unwrap();
+    p.set(
+        "UPDATE finish_line SET went = went - 61 WHERE task_id = ?1",
+        one,
+    );
+    p.ended_ago(one, 61);
+    p.walk();
+    p.walk();
+    assert_eq!(p.wrote(), Vec::<String>::new());
+    assert!(p.e.finish_group_runs(p.project).unwrap().is_none());
+    p.set("UPDATE checks SET state = 'passed' WHERE task_id = ?1", two);
+    p.wait("one run for both", || p.wrote() == [format!("{two} {one}")]);
+}

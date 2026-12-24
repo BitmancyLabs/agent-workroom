@@ -51,7 +51,9 @@ This repository is public from the first push, and it is being filled piece by p
   sections, each a file to run (`page.mjs`, `pages-reply-box.mjs`, `pages-more-tasks.mjs`: 25 to 45 s); in a section
   each step builds on the one before, so it has no way to run one of its checks alone. In a
   Workroom task, `run_check` keeps what the last run built (`target/`), so a build where no Rust changed only
-  checks what is there; build only the crate you need.
+  checks what is there; build only the crate you need. The quick check builds in the same `target/`, so set no
+  `CARGO_PROFILE_...` or `RUSTFLAGS` of your own (all would be built twice), and build with `run_check`, not in your own
+  shell: a `target/` in your own copy takes the place of the kept one, and no run's build is kept any more.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
 - `scripts/merge_main.sh` brings the newest `main` into your branch when it conflicts with `main` (the merge queue
   tests every pull request on top of the newest `main`, so a branch that merges cleanly need not be brought up to date).

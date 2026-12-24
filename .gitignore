@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 target/
+# Where the quick check built until December 2026: tasks from then still have it (drop_old_builds in scripts/quick_check.py).
 .quick-build/
 .scratch/
 dist/

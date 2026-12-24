@@ -70,6 +70,9 @@ pub(super) struct Line {
     pub(super) cut: Mutex<&'static str>,
 }
 
+/// How long what the person asks for beside the line waits for a look at it to be over.
+const ALONE_WAITS: Duration = Duration::from_secs(6);
+
 /// A project whose line moves: nothing else goes in until it is dropped.
 pub(super) struct Moving {
     engine: Arc<Engine>,
@@ -328,7 +331,7 @@ impl Engine {
         if self.finish_check(&row) != Check::Fine
             || self.finish_any_ahead(&row)
             || self.finish_half_left(&project).is_some()
-            || !matches!(self.finish_command(project_id), Ok(None))
+            || !self.finish_command_lets(project_id, task_id)
         {
             drop(moving);
             self.finish_soon();
@@ -392,6 +395,7 @@ impl Engine {
             }
             None => String::new(),
         };
+        let again = self.finish_failed_for(project_id) == Some(task_id);
         self.db(|c| {
             // The last check that had ended when the person pressed Finish: what it said they knew.
             let last = db::one(
@@ -408,6 +412,13 @@ impl Engine {
                 params![task_id, finish_combine::COMBINED],
             )?
             .unwrap_or(Value::Null);
+            // The line stands still for its own command, which its new work may put right: it goes in before the others.
+            let first = if again {
+                db::one(c, "SELECT MIN(pos) - 1 AS pos FROM finish_line", [])?
+            } else {
+                None
+            };
+            let pos = first.as_ref().unwrap_or(&shown)["pos"].as_i64();
             let run = db::one(
                 c,
                 "SELECT run FROM finish_line WHERE project_id = ?1 AND state IN ('waits', 'going') LIMIT 1",
@@ -431,7 +442,7 @@ impl Engine {
                  VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9, ?10) \
                  ON CONFLICT (task_id) DO UPDATE SET seen = excluded.seen, choices = excluded.choices, \
                    checked = excluded.checked, kind = '', person_id = excluded.person_id",
-                params![task_id, project_id, now(), run, seen, choices, checked, shown["pos"].as_i64(), int(&shown, "rounds"), people::at_hand()],
+                params![task_id, project_id, now(), run, seen, choices, checked, pos, int(&shown, "rounds"), people::at_hand()],
             )
         })?;
         Ok(())
@@ -482,14 +493,22 @@ impl Engine {
         })
     }
 
+    /// Whether nobody moves this project's line just now. It only watches: [`Engine::finish_begin`] makes the one at it
+    /// look once more, so who asks for it again and again keeps a slow look from ever being over.
+    pub(super) fn finish_is_free(&self, project_id: i64) -> bool {
+        !lock(&self.finish_line.going).contains_key(&project_id)
+    }
+
     /// The same for what the person asks for beside the line: a look at it is soon over, and is waited for.
     pub(super) fn finish_alone(&self, project_id: i64) -> R<Moving> {
-        for _ in 0..20 {
-            if let Some(alone) = self.finish_begin(project_id) {
-                return Ok(alone);
+        let since = std::time::Instant::now();
+        while since.elapsed() < ALONE_WAITS {
+            if self.finish_is_free(project_id) {
+                if let Some(alone) = self.finish_begin(project_id) {
+                    return Ok(alone);
+                }
             }
-            // Each ask makes the one at it look once more, so not in one go.
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(50));
         }
         Err(conflict(
             "finished work goes into the project now; try again when it is in",
@@ -585,6 +604,7 @@ impl Engine {
         }
         self.project_held(project_id, 0)
             .or_else(|| match self.finish_command(project_id) {
+                Ok(Some(_)) if self.finish_comes_again(project_id).is_some() => None,
                 Ok(out) => out.map(|out| self.finish_command_words(&out)),
                 Err(e) => Some(format!(
                     "What the line waits for cannot be read: {}",
@@ -717,8 +737,12 @@ impl Engine {
 
     /// The first that can go in. Those whose work is not what the person read, or whose check failed, leave.
     fn finish_next(&self, project_id: i64) -> Option<Value> {
+        // With the line at a stand for a command that failed, only the task it was for, finished again.
+        let only = self.finish_comes_again(project_id);
         for row in self.finish_rows(project_id) {
-            if text(&row, "state") != "waits" {
+            if text(&row, "state") != "waits"
+                || only.is_some_and(|task| task != int(&row, "task_id"))
+            {
                 continue;
             }
             // Its work may be in, and its work copy gone: whether it is comes before all that is asked of one that waits.
@@ -1644,7 +1668,9 @@ impl Engine {
                 .iter()
                 .any(|r| text(r, "state") == "waits" && !text(r, "still").is_empty());
             let stands = self.finish_stands(project_id);
+            let again = self.finish_comes_again(project_id).is_some();
             let out = self.finish_command(project_id).ok().flatten();
+            let out = out.filter(|_| !again);
             let half = self
                 .finish_half(project_id)
                 .filter(|h| !text(h, "files").is_empty());

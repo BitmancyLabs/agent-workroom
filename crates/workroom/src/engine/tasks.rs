@@ -783,6 +783,8 @@ impl Engine {
         let mut unsure: Vec<String> = Vec::new();
         // Who changed the files too, or what is left of them, as the conversation says it.
         let mut who = String::new();
+        // What is combined is the version online, not the project's own (`finish_online.rs`).
+        let mut online = false;
         let (base, files, again) = 'merged: {
             let one_at_a_time = self.starting.of(task_id);
             if called_off() {
@@ -836,7 +838,12 @@ impl Engine {
                     .map_err(|e| no(500, e))?;
                 unmarked = Self::told_of_versions(wt, &open, look);
                 left.extend(open.iter().map(|t| t.file.clone()));
-                who = format!("Not combined yet: {}", left.join(", "));
+                online = self.joins_online(&project, wt);
+                who = if online {
+                    self.who_changed_words(&task, &project, &left)
+                } else {
+                    format!("Not combined yet: {}", left.join(", "))
+                };
                 (base.to_string(), left, true)
             } else {
                 // Anything Workroom brought back and could not commit goes onto the branch first.
@@ -999,7 +1006,17 @@ impl Engine {
             );
             return self.task_view(task_id);
         }
-        let git = "Do not run git: Workroom concludes the merge when your turn ends.";
+        let mut git =
+            "Do not run git: Workroom concludes the merge when your turn ends.".to_string();
+        let base = if online {
+            git.push_str(
+                " Your task was finished, and is taken up again only for this: its branch has all work that was finished \
+                 here, yours too, and what comes in is the version of the project that others made online meanwhile.",
+            );
+            format!("{base}, as it is online now,")
+        } else {
+            base
+        };
         let mut marked = without(files.clone(), &open);
         marked.retain(|f| !unsure.contains(f));
         if !unsure.is_empty() {

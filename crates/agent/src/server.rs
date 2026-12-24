@@ -11,6 +11,9 @@
 //!   listed place is, by a tunnel the program's own TLS runs in, and is the only place on the list.
 //! - Such an account has no sign-in: no sign-in file is shown to it, and the token it is given is a placeholder
 //!   ([`PLACEHOLDER_TOKEN`]) that says so, not a secret. No key is held here.
+//! - A server of the person's own can ask for a password ([`ModelServer::with_password`]). It is not here either, only
+//!   where it is kept: the proxy outside writes it into each request, over HTTPS, or in plain HTTP to this computer
+//!   alone ([`password_may_go`]). Such a server is always reached through the bridge.
 //! - An account can instead have a key ([`KeyHeader`]): a provider from the table [`APIS`] (`api = "anthropic"`,
 //!   `api = "openai"`, ...), or a gateway of the person's own (`base_url`, HTTPS only, with `key_header`). A provider
 //!   that speaks Anthropic's Messages API is run by Claude Code; one that speaks the OpenAI chat API (most do, also
@@ -23,12 +26,14 @@
 
 use std::net::Ipv4Addr;
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 
 /// What the program sends as its token: a word that is no secret and says what it is. Claude Code wants one set
 /// before it starts; a local server ignores it.
 pub const PLACEHOLDER_TOKEN: &str = "workroom-local-model-no-key";
 
-/// What the program of a key account sends as its token. The proxy takes it out and writes the key's header.
+/// What the program sends as its token where the account has a key or a password. The proxy takes it out and writes
+/// the header of its own.
 pub const PLACEHOLDER_KEYED: &str = "workroom-placeholder-the-key-is-added-outside-the-sandbox";
 
 /// A provider a key account can name with `api`: where its API is, which header takes the key, and the program
@@ -251,6 +256,36 @@ impl Scheme {
     }
 }
 
+/// Whose password a model server is given, and the data folder it is kept in: where to read it, never the password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordAt {
+    pub data: PathBuf,
+    pub account: String,
+}
+
+/// The header a password goes in, as `Bearer PASSWORD`: what vLLM's and llama.cpp's `--api-key` and LM Studio's tokens
+/// are read from (their documentation, December 2026).
+pub const PASSWORD_HEADER: &str = "authorization";
+
+/// Is this host the computer Workroom runs on, by what it is and not by what a name service says of it: `localhost`, or
+/// an address of the loopback? A name that only looks like one (`localhost.example.org`, `127.0.0.1.example.org`) is
+/// not.
+pub fn this_computer(host: &str) -> bool {
+    host == "localhost" || host.parse::<Ipv4Addr>().is_ok_and(|a| a.is_loopback())
+}
+
+/// May a password be sent to this address? Over HTTPS, or to this computer itself; else why not, and what to do.
+pub fn password_may_go(scheme: Scheme, host: &str) -> Result<(), String> {
+    if scheme == Scheme::Https || this_computer(host) {
+        return Ok(());
+    }
+    Err(format!(
+        "a password is not sent to http://{host}: anyone on the way there could read it. Give the server an https:// \
+         address, or reach it through an ssh tunnel (ssh -N -L 8001:127.0.0.1:8000 {host}, with the server's port in \
+         place of 8000) and give http://127.0.0.1:8001"
+    ))
+}
+
 /// A local-model account's server and the model it is asked for (`base_url` and `model` of `[accounts.ID]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelServer {
@@ -262,6 +297,8 @@ pub struct ModelServer {
     pub model: String,
     /// The header that takes the account's key, for a key account. None: a server that wants no key.
     pub key: Option<KeyHeader>,
+    /// Where the password of a server of the person's own is kept, when it asks for one ([`ModelServer::with_password`]).
+    pub password: Option<PasswordAt>,
     /// How many tokens the model takes, when the account says so (`context_tokens`): the program is told, in place
     /// of the size it assumes for a model it does not know. Only a local-model account has one.
     pub context_tokens: Option<NonZeroU32>,
@@ -368,8 +405,35 @@ impl ModelServer {
             port,
             model: model.to_string(),
             key: None,
+            password: None,
             context_tokens: None,
         })
+    }
+
+    /// The same server, asked with the password kept at `at`. Refused for an address a password may not go to
+    /// ([`password_may_go`]).
+    pub fn with_password(mut self, at: PasswordAt) -> Result<ModelServer, String> {
+        password_may_go(self.scheme, &self.host)?;
+        self.password = Some(at);
+        Ok(self)
+    }
+
+    /// The header that takes the account's key or password, which the proxy adds outside the sandbox. None: the server
+    /// wants neither.
+    pub fn secret_header(&self) -> Option<&str> {
+        match (&self.key, &self.password) {
+            (Some(key), _) => Some(&key.header),
+            (None, Some(_)) => Some(PASSWORD_HEADER),
+            (None, None) => None,
+        }
+    }
+
+    /// What a fenced program holds in place of a token.
+    pub fn placeholder(&self) -> &'static str {
+        match self.secret_header() {
+            Some(_) => PLACEHOLDER_KEYED,
+            None => PLACEHOLDER_TOKEN,
+        }
     }
 
     /// A key account's place: the provider named by `api`, or the gateway at `base_url` with `key_header`. One of
@@ -432,6 +496,7 @@ impl ModelServer {
             port,
             model: model.to_string(),
             key: Some(key),
+            password: None,
             context_tokens: None,
         })
     }
@@ -452,21 +517,21 @@ impl ModelServer {
     }
 
     /// Is this server reached through the bridge, which the proxy joins to it? A plain HTTP server is, and so is
-    /// every place with a key, whose TLS the proxy speaks itself.
+    /// every place with a key or a password, whose TLS the proxy speaks itself.
     pub fn bridged(&self) -> bool {
-        self.scheme == Scheme::Http || self.key.is_some()
+        self.scheme == Scheme::Http || self.secret_header().is_some()
     }
 
-    /// The server as the proxy joins plain requests to it, with no key to add: only a plain HTTP server without a
-    /// key is reached that way.
+    /// The server of the person's own as the proxy joins plain requests to it: a plain HTTP one, or one with a
+    /// password, which the proxy adds. None for a key account, whose key it adds in another way.
     pub fn joined(&self) -> Option<(String, u16)> {
-        (self.scheme == Scheme::Http && self.key.is_none()).then(|| (self.host.clone(), self.port))
+        (self.bridged() && self.key.is_none()).then(|| (self.host.clone(), self.port))
     }
 
     /// The whole list of places a program of this account may open a tunnel to: the server itself when it speaks
-    /// HTTPS and wants no key, and nothing when it is reached through the bridge. Never the kind's own list: a
-    /// local-model account reaches its server and no other place. A place with a key has no tunnel: inside one the
-    /// proxy could add nothing, and the program has no key to send.
+    /// HTTPS and wants no key and no password, and nothing when it is reached through the bridge. Never the kind's own
+    /// list: a local-model account reaches its server and no other place. A place with a key has no tunnel: inside one
+    /// the proxy could add nothing, and the program has no key to send.
     pub fn tunnels(&self) -> Vec<(String, u16)> {
         if self.bridged() {
             vec![]
@@ -480,7 +545,7 @@ impl ModelServer {
     ///
     /// - `ANTHROPIC_BASE_URL`: the bridge for a plain HTTP server and for a place with a key, the server's own
     ///   address for an HTTPS one that wants no key.
-    /// - `ANTHROPIC_AUTH_TOKEN`: a placeholder, also for a key account, whose key the proxy adds outside. Never
+    /// - `ANTHROPIC_AUTH_TOKEN`: a placeholder, also where the proxy adds a key or a password outside. Never
     ///   `ANTHROPIC_API_KEY`: Claude Code in `-p` mode prefers a key whenever one is set, and no account of
     ///   Workroom's is given one.
     /// - `ANTHROPIC_MODEL` and the names Claude Code maps its own model words to (its small, fast model included):
@@ -509,15 +574,7 @@ impl ModelServer {
                     self.base_url()
                 },
             ),
-            (
-                "ANTHROPIC_AUTH_TOKEN",
-                if self.key.is_some() {
-                    PLACEHOLDER_KEYED
-                } else {
-                    PLACEHOLDER_TOKEN
-                }
-                .to_string(),
-            ),
+            ("ANTHROPIC_AUTH_TOKEN", self.placeholder().to_string()),
         ];
         let models: &[&'static str] = if self.model.is_empty() {
             &[]
@@ -914,6 +971,64 @@ mod tests {
                 get("ANTHROPIC_MODEL"),
                 Some(server.model.as_str()).filter(|m| !m.is_empty())
             );
+        }
+    }
+
+    fn at() -> PasswordAt {
+        PasswordAt {
+            data: "/data".into(),
+            account: "ours".into(),
+        }
+    }
+
+    #[test]
+    fn a_password_goes_over_https_or_to_this_computer_and_nowhere_else() {
+        let with = |url: &str| ModelServer::parse(url, "m").unwrap().with_password(at());
+        for url in [
+            "http://127.0.0.1:8000",
+            "http://127.1.2.3:8000",
+            "http://localhost:8000",
+            "https://models.example.org",
+            "https://192.0.2.7:8443",
+        ] {
+            assert!(with(url).is_ok(), "{url}");
+        }
+        // Another computer, "every address", and names that only look like this computer.
+        for url in [
+            "http://192.0.2.7:8000",
+            "http://models.example.org:8000",
+            "http://0.0.0.0:8000",
+            "http://localhost.example.org:8000",
+            "http://127.0.0.1.example.org:8000",
+        ] {
+            let why = with(url).unwrap_err();
+            assert!(why.contains("ssh -N -L"), "{url}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_server_with_a_password_is_behind_the_bridge_and_its_program_holds_a_placeholder() {
+        for url in ["http://127.0.0.1:8000", "https://models.example.org"] {
+            let bare = ModelServer::parse(url, "m").unwrap();
+            let server = bare.clone().with_password(at()).unwrap();
+            assert!(server.bridged() && server.tunnels().is_empty());
+            assert_eq!(
+                server.joined(),
+                Some((server.host.clone(), server.port)),
+                "{url}"
+            );
+            assert_eq!(server.secret_header(), Some("authorization"));
+            assert_eq!(server.placeholder(), PLACEHOLDER_KEYED);
+            let env = server.env("http://127.0.0.1:3128");
+            let get = |name: &str| {
+                env.iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| v.as_str())
+            };
+            assert_eq!(get("ANTHROPIC_AUTH_TOKEN"), Some(PLACEHOLDER_KEYED));
+            assert_eq!(get("ANTHROPIC_BASE_URL"), Some("http://127.0.0.1:3128"));
+            // An agent whose server gets a password, or no longer does, is another one: it is started anew.
+            assert_ne!(server, bare);
         }
     }
 }
