@@ -55,34 +55,49 @@ pub(in crate::engine) fn agent_note(s: Serving) -> String {
     }
 }
 
-/// What the person is told when a task's turn starts while `others` (task numbers and titles) already use all the
-/// server answers at once. `server` is the account as the person reads it.
-pub(in crate::engine) fn busy_words(server: &str, s: Serving, others: &[(i64, String)]) -> String {
+/// What the person is told when a task's turn starts while other tasks already use all the server answers at once:
+/// `here` are those of its own organization, by number and title, and `elsewhere` is how many are in another one, whose
+/// work is not told of here. `server` is the account as the person reads it.
+pub(in crate::engine) fn busy_words(
+    server: &str,
+    s: Serving,
+    here: &[(i64, String)],
+    elsewhere: usize,
+) -> String {
     let many = if s.at_once == 1 {
         "one agent at a time".to_string()
     } else {
         format!("{} agents at a time", s.at_once)
     };
-    let named: Vec<String> = others
+    let mut list: Vec<String> = here
         .iter()
         .take(3)
         .map(|(id, title)| format!("#{id} {}", clip(title, 60)))
         .collect();
-    let more = others.len().saturating_sub(named.len());
-    let list = if more > 0 {
-        format!("{} and {more} more", named.join(", "))
+    let more = here.len() - list.len();
+    if more > 0 {
+        list.push(format!("{more} more"));
+    }
+    match elsewhere {
+        0 => {}
+        1 => list.push("one in another organization".into()),
+        n => list.push(format!("{n} in other organizations")),
+    }
+    let last = list.pop().unwrap_or_default();
+    let list = if list.is_empty() {
+        last
     } else {
-        named.join(", ")
+        format!("{} and {last}", list.join(", "))
     };
-    let (tasks, them) = if others.len() == 1 {
+    let others = here.len() + elsewhere;
+    let (tasks, them) = if others == 1 {
         ("task uses", "it")
     } else {
         ("tasks use", "them")
     };
     format!(
-        "{server} answers {many}, and {} other {tasks} it now ({list}): this task's agent takes turns with {them}, \
-         so it will be slower than usual.",
-        others.len()
+        "{server} answers {many}, and {others} other {tasks} it now ({list}): this task's agent takes turns with \
+         {them}, so it will be slower than usual."
     )
 }
 
@@ -137,7 +152,7 @@ impl Engine {
             })
             .unwrap_or_default();
         let mine = model_server::server_key(server);
-        let others: Vec<(i64, String)> = running
+        let others: Vec<i64> = running
             .iter()
             .filter_map(|r| r["task_id"].as_i64())
             .filter(|id| {
@@ -146,15 +161,25 @@ impl Engine {
                     .and_then(|a| a.server.as_ref().map(model_server::server_key))
                     .is_some_and(|k| k == mine)
             })
+            .collect();
+        if others.len() < s.at_once as usize {
+            return;
+        }
+        let Ok(placed) = self.placed() else {
+            return;
+        };
+        let org = placed.of_task(ctx.task_id);
+        let (here, elsewhere): (Vec<i64>, Vec<i64>) = others
+            .into_iter()
+            .partition(|id| placed.of_task(*id) == org);
+        let here: Vec<(i64, String)> = here
+            .into_iter()
             .map(|id| {
                 let title = self.task(id).map(|t| t.title).unwrap_or_default();
                 (id, title)
             })
             .collect();
-        if others.len() < s.at_once as usize {
-            return;
-        }
-        let words = busy_words(&self.account_name(&agent.id), s, &others);
+        let words = busy_words(&self.account_name(&agent.id), s, &here, elsewhere.len());
         self.emit(
             ctx.task_id,
             ctx.sid,
@@ -190,7 +215,7 @@ mod tests {
             at_once: 1,
             room: None,
         };
-        let one = busy_words("Qwen on this machine", s, &[(12, "Fix the menu".into())]);
+        let one = busy_words("Qwen on this machine", s, &[(12, "Fix the menu".into())], 0);
         assert_eq!(
             one,
             "Qwen on this machine answers one agent at a time, and 1 other task uses it now (#12 Fix the menu): \
@@ -204,10 +229,31 @@ mod tests {
                 room: None,
             },
             &many,
+            0,
         );
         assert!(
             five.starts_with("Local answers 4 agents at a time, and 5 other tasks use it now (#1 Task 1, #2 Task 2, #3 Task 3 and 2 more)"),
             "{five}"
+        );
+    }
+
+    #[test]
+    fn tasks_of_another_organization_are_only_counted() {
+        let s = Serving {
+            at_once: 1,
+            room: None,
+        };
+        let one = busy_words("Local", s, &[], 1);
+        assert!(
+            one.contains("and 1 other task uses it now (one in another organization): "),
+            "{one}"
+        );
+        let mixed = busy_words("Local", s, &[(12, "Fix the menu".into())], 2);
+        assert!(
+            mixed.contains(
+                "and 3 other tasks use it now (#12 Fix the menu and 2 in other organizations): "
+            ),
+            "{mixed}"
         );
     }
 
