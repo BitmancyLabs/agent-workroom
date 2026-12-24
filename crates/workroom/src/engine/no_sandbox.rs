@@ -14,8 +14,6 @@
 //!
 //! What cannot be had without one is said, to the person and to the agent, and nothing is refused in its place: such an
 //! agent has the person's own reach on this computer.
-//!
-//! Area: Turns.
 
 use super::*;
 use crate::settings::sandbox_off::{Began, Held, Runs, SandboxOff};
