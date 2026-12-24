@@ -7,8 +7,9 @@
 //! - `POST /api/mcp`, `/api/mcp/ID` and `/api/mcp/ID/remove` write the table. A change is checked as a start would
 //!   check it, written to the file and to the record (`settings.mcp.add`, `.change`, `.remove`, by "person"); one
 //!   the record could not take is taken back.
-//! - No request takes a key, a token, a password or a header: there is no place for one, and a value that looks
-//!   like one is refused, so none reaches the file or the record.
+//! - No request here takes a key, a token or a password, and a value that looks like one is refused, so none reaches
+//!   the file or the record. The key a service wants is given on its own (`services/key.rs`), for the address the tool
+//!   has then: one that gets another address, or is removed, loses its key.
 //! - A tool is used by a task only when its named agent's file names it, or when the person gave it to every agent
 //!   (`agents = "every"` of its table). `POST /api/mcp/ID/users` says who may use it, and writes both: the table, and
 //!   the named agents' files as their own page does. A new tool is for nobody unless the request says for whom.
@@ -70,6 +71,8 @@ fn text_of(body: &Value, was: Option<&McpText>) -> R<McpText> {
         text = McpText {
             name: text.name,
             every: text.every,
+            key_header: text.key_header,
+            orgs: text.orgs,
             ..McpText::default()
         };
     }
@@ -78,6 +81,10 @@ fn text_of(body: &Value, was: Option<&McpText>) -> R<McpText> {
     }
     if set(&command) && url.is_none() {
         text.url = String::new();
+    }
+    // A program has no key, and no organizations it is for.
+    if set(&command) {
+        (text.key_header, text.orgs) = Default::default();
     }
     if let Some(command) = command {
         text.command = command;
@@ -119,6 +126,9 @@ impl Engine {
             .iter()
             .map(|server| {
                 let mut v = server.json();
+                if let Some(key) = self.tool_key_told(server) {
+                    v["key"] = key;
+                }
                 v["name"] = json!(here.mcp_names.get(&server.id));
                 v["every"] = json!(here.mcp_every.contains(&server.id));
                 if let agent::mcp::Transport::Http { url, .. } = &server.transport {
@@ -170,7 +180,7 @@ impl Engine {
     /// record. A change the record could not take is taken back. With `changed`, the tool of that id was changed or
     /// taken out: every "always allow" answer for one of its tools (`mcp__ID__...`), of a task or of a project, is
     /// taken out with it, since it was given for what the tool was, and the record says how many.
-    fn save_mcp(
+    pub(super) fn save_mcp(
         self: &Arc<Self>,
         before: &Settings,
         after: &Settings,
@@ -264,11 +274,11 @@ impl Engine {
     }
 
     /// The tool `id` as the file `s` has it, read and checked: what the record and the answer show.
-    fn mcp_in(&self, s: &Settings, id: &str) -> R<Value> {
+    pub(super) fn mcp_in(&self, s: &Settings, id: &str) -> R<Value> {
         let text = s.mcp_text(id).unwrap_or_default();
-        let server =
-            agent::mcp::McpServer::parse(id, &text.command, &text.args, &text.env, &text.url)
-                .map_err(|why| no(400, format!("not saved: [mcp.{id}]: {why}")))?;
+        let server = text
+            .server(id)
+            .map_err(|why| no(400, format!("not saved: [mcp.{id}]: {why}")))?;
         let mut shown = server.json();
         if !text.name.is_empty() {
             shown["name"] = json!(text.name);
@@ -359,6 +369,10 @@ impl Engine {
             called(&text, id),
             file.display()
         );
+        // A key is for the address it was given for.
+        if was.url != text.url && self.drop_key_of(id, &mut said) && !text.key_header.is_empty() {
+            said.push_str(" Give it one for the new address.");
+        }
         if consent_needed {
             said.push_str(" \"Before you start\" asks you again before the next agent starts.");
         }
@@ -476,10 +490,24 @@ impl Engine {
         let mut after = before.clone();
         after.put_mcp(id, None);
         let file = self.save_mcp(&before, &after, "settings.mcp.remove", shown, Some(id))?;
-        Ok(json!({
-            "ok": true,
-            "said": format!("{} taken out of {}.", called(&was, id), file.display()),
-        }))
+        let mut said = format!("{} taken out of {}.", called(&was, id), file.display());
+        self.drop_key_of(id, &mut said);
+        Ok(json!({"ok": true, "said": said}))
+    }
+
+    /// Delete the key of a tool that is gone, or is another now, and say so. Whether there was one.
+    fn drop_key_of(&self, id: &str, said: &mut String) -> bool {
+        match self.drop_tool_key(id) {
+            Ok(false) => false,
+            Ok(true) => {
+                said.push_str(" Its key is deleted from this computer.");
+                true
+            }
+            Err(why) => {
+                said.push_str(&format!(" But its key is still there: {why}."));
+                true
+            }
+        }
     }
 }
 
@@ -573,7 +601,7 @@ mod tests {
             env: vec![("DOCS_LANG".into(), "en".into())],
             name: "Our papers".into(),
             every: true,
-            url: String::new(),
+            ..McpText::default()
         };
         let more = text_of(&json!({"args": ["--root", "/srv/other"]}), Some(&was)).unwrap();
         assert_eq!(more.args, ["--root", "/srv/other"]);
@@ -605,6 +633,21 @@ mod tests {
         assert_eq!(
             (back.command.as_str(), back.url.as_str()),
             ("docs-server", "")
+        );
+        // A service keeps how it takes its key, at another address too: the key itself is for the old one. A program has none.
+        let keyed = McpText {
+            key_header: "x-api-key".into(),
+            orgs: "default".into(),
+            ..remote.clone()
+        };
+        let moved = text_of(&json!({"url": "https://other.example/mcp"}), Some(&keyed)).unwrap();
+        assert_eq!(
+            (moved.key_header.as_str(), moved.orgs.as_str()),
+            ("x-api-key", "default")
+        );
+        assert_eq!(
+            text_of(&json!({"command": "docs-server"}), Some(&keyed)).unwrap(),
+            back
         );
         // Both given is kept as given, and refused where a tool is checked.
         let both = text_of(

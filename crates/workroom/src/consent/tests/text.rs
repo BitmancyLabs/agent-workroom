@@ -975,6 +975,47 @@ fn a_service_is_sent_what_was_allowed_and_no_sandbox_reaches_it() {
     );
 }
 
+#[test]
+fn a_tool_with_a_key_is_said_with_the_organizations_it_works_in() {
+    let mut f = facts();
+    f.mcp = vec!["docs: the remote server https://docs.example/mcp with your key in the header authorization for the organizations default shop; Workroom reaches it".into()];
+    let mut may = MayUse {
+        name: "Papers".into(),
+        every: true,
+        key_for: Some(vec!["Default".into(), "The shop".into()]),
+        ..MayUse::default()
+    };
+    let said = |may: &MayUse| {
+        let mut f = f.clone();
+        f.mcp_users.insert("docs".into(), may.clone());
+        text(&f)
+    };
+    let t = said(&may);
+    let can = t["can"].to_string().replace('\\', "");
+    assert!(
+        can.contains("only in the organizations \"Default\" and \"The shop\"")
+            && can.contains("done in your name")
+            && can.contains("never shown the key"),
+        "{can}"
+    );
+    let good = t["good_to_know"].to_string();
+    assert!(
+        good.contains("sends that key to that tool's address alone")
+            && !good.contains("adds no key"),
+        "{good}"
+    );
+    let details = t["details"].to_string();
+    assert!(
+        details.contains("for every agent, only in the organizations"),
+        "{details}"
+    );
+    // For no organization: nobody uses it, so nothing says that anybody can.
+    may.key_for = Some(Vec::new());
+    let t = said(&may);
+    assert!(!t["can"].to_string().contains("Papers"));
+    assert!(t["details"].to_string().contains("in no organization"));
+}
+
 /// A program the person added has no name Workroom knows: no sentence puts "an ACP agent" where a name belongs.
 #[test]
 fn a_program_the_person_added_is_never_named_an_acp_agent() {

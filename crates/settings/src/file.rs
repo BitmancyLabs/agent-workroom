@@ -303,8 +303,8 @@ impl HookText {
     }
 }
 
-/// `[mcp.ID]` tables: each named by a short id, each with only the keys a tool has: `name`, `command` and `url`
-/// strings, `args` a list of strings, `env` a table of strings, `agents` the word `every`. What the values mean is checked with the rest of the
+/// `[mcp.ID]` tables: each named by a short id, each with only the keys a tool has: `name`, `command`, `url`,
+/// `key_header` and `orgs` strings, `args` a list of strings, `env` a table of strings, `agents` the word `every`. What the values mean is checked with the rest of the
 /// settings ([`mcp_of`]).
 pub(super) fn check_mcp(item: &Item, path: &Path) -> Result<(), String> {
     let at = path.display();
@@ -319,7 +319,7 @@ pub(super) fn check_mcp(item: &Item, path: &Path) -> Result<(), String> {
         ))?;
         for (key, item) in table.iter() {
             let ok = match key {
-                "name" | "command" | "url" => item.as_str().is_some(),
+                "name" | "command" | "url" | "key_header" | "orgs" => item.as_str().is_some(),
                 "agents" => item.as_str() == Some(EVERY_AGENT),
                 "args" => item
                     .as_array()
@@ -329,7 +329,7 @@ pub(super) fn check_mcp(item: &Item, path: &Path) -> Result<(), String> {
                     .is_some_and(|t| t.iter().all(|(_, v)| v.as_str().is_some())),
                 _ => {
                     return Err(format!(
-                        "{at}: {key} in [{MCP}.{id}] is not something a tool has ({}); there is no place for a key or a header",
+                        "{at}: {key} in [{MCP}.{id}] is not something a tool has ({}); there is no place for a key itself",
                         MCP_KEYS.join(", ")
                     ))
                 }
@@ -363,6 +363,29 @@ pub struct McpText {
     pub url: String,
     /// Every agent gets it (`agents = "every"`), not only the named agents whose files name it.
     pub every: bool,
+    /// The header that takes a service's key. The key itself is never in the file (`keys.rs`).
+    pub key_header: String,
+    /// The organizations whose agents may use a service with a key, split at commas; empty for none.
+    pub orgs: String,
+}
+
+impl McpText {
+    /// The tool, checked, or why it is refused.
+    pub fn server(&self, id: &str) -> Result<McpServer, String> {
+        McpServer::parse(id, &self.command, &self.args, &self.env, &self.url)?
+            .with_key(&self.key_header, &words_of(&self.orgs))
+    }
+}
+
+/// The words of a list written with commas, each once, in the order they are in.
+fn words_of(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+        if !out.iter().any(|have| have == word) {
+            out.push(word.to_string());
+        }
+    }
+    out
 }
 
 /// An account as its table says it, each value a string. Empty is not set.
@@ -390,18 +413,7 @@ pub struct AccountText {
 impl AccountText {
     /// The organizations that may use it, each id once; none for every organization.
     pub fn org_ids(&self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for id in self
-            .orgs
-            .split(',')
-            .map(str::trim)
-            .filter(|w| !w.is_empty())
-        {
-            if !out.iter().any(|o| o == id) {
-                out.push(id.to_string());
-            }
-        }
-        out
+        words_of(&self.orgs)
     }
 
     pub fn pairs(&self) -> [(&'static str, &str); 13] {

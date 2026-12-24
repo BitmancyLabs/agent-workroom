@@ -465,6 +465,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "mcp", id]) => engine.change_mcp(id, &body),
         ("POST", ["api", "mcp", id, "users"]) => engine.set_mcp_users(id, &body),
         ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id),
+        // The key a service wants: kept outside every sandbox, for the organizations it is given for, and in no answer.
+        ("POST", ["api", "mcp", id, "key"]) => engine.set_tool_key(id, &body, org),
+        ("POST", ["api", "mcp", id, "key", "remove"]) => engine.remove_tool_key(id),
         // A service among them: what it offers, asked now, and the person's choice for one of its tools.
         ("POST", ["api", "mcp", id, "look"]) => engine.look_at_service(id),
         ("POST", ["api", "mcp", id, "choice"]) => engine.choose_service_tool(id, &body),

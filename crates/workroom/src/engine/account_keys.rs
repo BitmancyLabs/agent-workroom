@@ -4,29 +4,35 @@
 use super::accounts::Row;
 use super::settings_page::SAVING_SETTINGS;
 use super::*;
-use crate::keys;
+use crate::keys::{self, Owner};
 use crate::keys_cli;
 use crate::settings::Settings;
 
 /// What is told of a key account's key: never the key. None for an account with no key.
 pub(super) fn key_told(home: &Path, row: &Row) -> Option<Value> {
     let bound = row.server.as_ref().and_then(keys::Bound::of)?;
-    Some(match keys::status(home, &row.id) {
+    Some(told(home, Owner::Account(&row.id), &bound))
+}
+
+/// What is told of a key that is wanted for `bound`: whether there is one, and whether it can be used.
+pub(super) fn told(home: &Path, whose: Owner, bound: &keys::Bound) -> Value {
+    match keys::status(home, whose) {
         Ok(None) => json!({"set": false, "usable": false}),
         Ok(Some(held)) => {
             let mut told = held.to_json();
-            told["usable"] = json!(held.bound == bound);
-            if held.bound != bound {
+            told["usable"] = json!(held.bound == *bound);
+            if held.bound != *bound {
                 told["why"] = json!(format!(
-                    "it was set for {}, and the account now names {}: set the key again",
+                    "it was set for {}, and the {} now names {}: set the key again",
                     held.bound.words(),
+                    whose.word(),
                     bound.words()
                 ));
             }
             told
         }
         Err(why) => json!({"set": true, "usable": false, "why": why}),
-    })
+    }
 }
 
 impl Engine {
@@ -56,9 +62,14 @@ impl Engine {
             .map(str::trim)
             .ok_or_else(|| no(400, "give the key as {\"key\": \"...\"}"))?;
         keys::acceptable(key).map_err(|why| no(400, why))?;
-        let held = keys_cli::set_recorded(&self.home, id, key, &bound, "page", |detail| {
-            self.rec("person", "account.key.set", keys_cli::SUBJECT, detail)
-        })
+        let held = keys_cli::set_recorded(
+            &self.home,
+            Owner::Account(id),
+            key,
+            &bound,
+            "page",
+            |detail| self.rec("person", "account.key.set", keys_cli::SUBJECT, detail),
+        )
         .map_err(|why| no(500, why))?;
         let mut told = held.to_json();
         told["usable"] = json!(true);
@@ -78,7 +89,7 @@ impl Engine {
         // A key left from when the account was a key account can be taken away too.
         let bound = match self.key_place(id) {
             Ok(bound) => Some(bound),
-            Err(why) => match keys::status(&self.home, id) {
+            Err(why) => match keys::status(&self.home, Owner::Account(id)) {
                 Ok(None) => return Err(why),
                 Ok(Some(held)) => Some(held.bound),
                 Err(_) => None,
@@ -86,9 +97,9 @@ impl Engine {
         };
         let removed = keys_cli::remove_recorded(
             &self.home,
-            id,
+            Owner::Account(id),
             |last4| match &bound {
-                Some(bound) => keys_cli::detail(id, bound, last4, "page"),
+                Some(bound) => keys_cli::detail(Owner::Account(id), bound, last4, "page"),
                 None => json!({"account": id, "via": "page"}),
             },
             // The key is gone by then: what is left to do is to say so.

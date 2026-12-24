@@ -917,11 +917,14 @@ fn say_added_folders(s: &Setup, say: &mut Abilities) {
 /// Only when the settings name tools (MCP servers).
 fn say_tools(s: &Setup, say: &mut Abilities) {
     const FIRST: &str = "Each call of a tool comes to your rules for other tools first";
+    const FOR_YOU: &str =
+        "The service takes your key for you yourself, so what they do there is done in your name. \
+                           They are never shown the key";
     let every: Vec<String> = s
         .facts
         .mcp_users
         .iter()
-        .filter(|(_, may)| may.every)
+        .filter(|(_, may)| may.every && may.key_for.is_none())
         .map(|(id, may)| called(id, may))
         .collect();
     if !every.is_empty() {
@@ -932,6 +935,28 @@ fn say_tools(s: &Setup, say: &mut Abilities) {
         ));
     }
     for (id, may) in &s.facts.mcp_users {
+        // One with a key is said by itself, with where it works; with no organization it is nobody's.
+        if let Some(orgs) = &may.key_for {
+            let whose = match (may.every, may.agents.is_empty()) {
+                _ if orgs.is_empty() => continue,
+                (true, _) => {
+                    ", which you added for every agent and gave a key, in any task and any quick chat, but not in a \
+                     step that only reads the work"
+                        .to_string()
+                }
+                (false, false) => format!(
+                    ", which you added and gave a key, in the tasks of {}",
+                    and_list(&agents_of(may))
+                ),
+                (false, true) => continue,
+            };
+            say.can.push(format!(
+                "Use {}{whose}, and only in {}. {FOR_YOU}. {FIRST}",
+                called(id, may),
+                in_orgs(orgs)
+            ));
+            continue;
+        }
         if !may.every && !may.agents.is_empty() {
             say.can.push(format!(
                 "Use {}, which you added, in the tasks of {}. {FIRST}",
@@ -940,6 +965,13 @@ fn say_tools(s: &Setup, say: &mut Abilities) {
             ));
         }
     }
+}
+
+/// The organizations a key is for, by their names.
+fn in_orgs(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("{name:?}")).collect();
+    let word = if names.len() == 1 { "" } else { "s" };
+    format!("the organization{word} {}", and_list(&quoted))
 }
 
 /// A tool by the name the person gave it, with its id; by its id alone when it has no name.
@@ -1074,12 +1106,17 @@ fn good_to_know(s: &Setup) -> Vec<String> {
         .iter()
         .any(|line| line.contains(": the remote server "))
     {
-        good.push(
+        let with_key = f.mcp_users.values().any(|may| may.key_for.is_some());
+        let key = if with_key {
+            "It adds a key only for a tool you gave one, sends that key to that tool's address alone, and"
+        } else {
+            "Workroom adds no key for it, and"
+        };
+        good.push(format!(
             "A tool on the internet is sent whatever the agent passes to it. Workroom sends it, outside the sandbox, \
-             when your rules or you allow the call; the sandbox itself does not reach the tool's address. Workroom \
-             adds no key for it, and cannot check what the service does with what it is sent."
-                .to_string(),
-        );
+             when your rules or you allow the call; the sandbox itself does not reach the tool's address. {key} \
+             cannot check what the service does with what it is sent."
+        ));
     }
     // The same on every computer: what the check of who connects does not hold (`proxy`, `opener.rs`).
     good.push(
@@ -1271,6 +1308,10 @@ fn tool_detail(f: &Facts, line: &str) -> Value {
                 "for no agent yet".to_string()
             } else {
                 format!("for {}", and_list(&agents_of(may)))
+            } + &match &may.key_for {
+                Some(orgs) if orgs.is_empty() => ", in no organization".to_string(),
+                Some(orgs) => format!(", only in {}", in_orgs(orgs)),
+                None => String::new(),
             },
         ),
         None => (String::new(), "for no agent yet".to_string()),

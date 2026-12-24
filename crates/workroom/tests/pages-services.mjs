@@ -96,7 +96,7 @@ async function walk(width, height, at) {
   await b.click(`${ROW} button[aria-expanded]`); await b.click("[data-look=docs]");
   await b.wait("[data-look-problem]", 10000);
   words = await row();
-  ok(/wants a sign-in or a key, which Workroom cannot give it yet/.test(words) && /what it offered before/.test(words) && !/401/.test(words) && /No answer/.test(words),
+  ok(/wants a key or a sign-in/.test(words) && /what it offered before/.test(words) && !/401/.test(words) && /No answer/.test(words),
     `${at}: a service that gives nothing is said to, in words, with what it offered before`, words);
   await shot(`services-no-answer-${width}.png`);
   await w.open("overview");
