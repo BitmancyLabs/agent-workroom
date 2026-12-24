@@ -417,6 +417,70 @@ fn an_attempt_that_waits_in_the_line_leaves_it_and_nobody_waits_behind_it() {
     );
 }
 
+/// Which branches a view leaves out: every open attempt's but its own, also one that was discarded by itself, and none
+/// once the choice is made. With no open attempt there is nothing to leave out.
+#[test]
+fn the_branches_of_open_attempts_are_kept_apart_until_the_choice() {
+    let p = place("tries-apart", false);
+    let other = p.task("b.txt", "other\n");
+    assert_eq!(
+        p.e.branches_apart("task/none").unwrap(),
+        Vec::<String>::new()
+    );
+    let (id, t) = attempts(&p, 3);
+    let both = |i: i64| [format!("task/t{i}"), format!("workroom-check/t{i}")];
+    let apart = |own: i64| {
+        let mut names = p.e.branches_apart(&format!("task/t{own}")).unwrap();
+        names.sort();
+        names
+    };
+    let of = |tasks: &[i64]| {
+        let mut names: Vec<String> = tasks.iter().flat_map(|i| both(*i)).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(apart(t[0]), of(&t[1..]));
+    assert_eq!(apart(other), of(&t));
+    p.e.discard(t[2]).unwrap();
+    assert_eq!(apart(other), of(&t), "one is given up, the choice is open");
+    p.e.keep_attempt(p.project, id, &json!({"task": t[0]}))
+        .unwrap();
+    assert_eq!(apart(other), Vec::<String>::new());
+
+    // One that is just starting: its branch may be there before its row says so.
+    let new = unbegun(&p);
+    tried_as(&p, &[new], "");
+    assert_eq!(
+        apart(other),
+        [
+            format!("workroom-check/t{new}"),
+            format!("workroom/t{new}-t")
+        ]
+    );
+}
+
+/// Where it cannot be read which branches are open attempts, a check gets no view rather than one that shows them.
+#[test]
+fn a_check_gets_no_view_where_the_attempts_cannot_be_read() {
+    let p = place("tries-unread", false);
+    let other = p.task("b.txt", "other\n");
+    let wt = p.dir.join(format!("home/worktrees/t{other}"));
+    let head = worktree::head(&wt).unwrap();
+    let work = p.dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    p.e.check_git_view(&p.dir.join("view"), &wt, &work, &head);
+    assert!(work.join(".git").is_file());
+
+    std::fs::remove_file(work.join(".git")).unwrap();
+    p.e.db(|c| {
+        c.execute_batch("ALTER TABLE attempts RENAME TO away")
+            .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    p.e.check_git_view(&p.dir.join("view-2"), &wt, &work, &head);
+    assert!(!work.join(".git").exists() && !p.dir.join("view-2").exists());
+}
+
 #[test]
 fn beside_one_an_earlier_workroom_finished_none_is_chosen() {
     for none in [false, true] {

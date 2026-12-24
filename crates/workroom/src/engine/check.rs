@@ -1121,14 +1121,21 @@ impl Engine {
 
     /// Lay out the view of `repo` at `head` for a check, and name it in a `.git` file at the top of the check's work
     /// copy, which the sandbox was just handed and nothing has run in yet. The file never comes back (`fence`'s copy
-    /// leaves every `.git` out). A view that cannot be made leaves the check without git, as before.
-    fn check_git_view(&self, view_dir: &Path, repo: &Path, work: &Path, head: &str) {
+    /// leaves every `.git` out). A view that cannot be made leaves the check without git, as before, and the task's
+    /// record says why.
+    pub(super) fn check_git_view(&self, view_dir: &Path, repo: &Path, work: &Path, head: &str) {
         let branch = worktree::branch_at(repo).unwrap_or_else(|| "workroom-check".into());
-        if worktree::view(view_dir, repo, work, &branch, head).is_ok() {
-            let _ = std::fs::write(
-                work.join(".git"),
-                format!("gitdir: {}\n", view_dir.display()),
-            );
+        let made = self
+            .branches_apart(&branch)
+            .and_then(|apart| worktree::view(view_dir, repo, work, &branch, head, &apart));
+        match made {
+            Ok(_) => {
+                let _ = std::fs::write(
+                    work.join(".git"),
+                    format!("gitdir: {}\n", view_dir.display()),
+                );
+            }
+            Err(why) => self.no_view_for_check(repo, &why),
         }
     }
 

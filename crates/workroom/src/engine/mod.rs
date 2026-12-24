@@ -676,6 +676,13 @@ fn slug(title: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
+/// The name a task's branch gets; where the repository has it already, a number follows (`worktree_and_session`).
+fn branch_name(task_id: i64, title: &str) -> String {
+    format!("workroom/t{task_id}-{}", slug(title))
+        .trim_end_matches('-')
+        .to_string()
+}
+
 /// Write the settings that keep the sign-in from the agent's tools. The folder holds this one file and nothing else:
 /// the agent program merges whatever other settings it finds beside it.
 fn write_wall(home: &Path) -> Result<(), String> {

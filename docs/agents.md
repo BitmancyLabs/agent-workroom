@@ -134,8 +134,15 @@ workflow.
 - **Before the choice** an attempt is not finished, updated, pushed, linked, written to or given to another agent or
   model, and it waits when its account rests instead of going on with another. Its questions are asked and answered as
   any task's. It is told of no other attempt; Workroom's tools show it none, nor it to other agents; and it cannot write
-  to the project's memory or files, message other agents or propose tasks. The attempts work apart, but the wall between
-  them is the one between any two tasks: **their git can still read other tasks' branches**.
+  to the project's memory or files, message other agents or propose tasks.
+- **Git keeps the attempts apart too**, until the choice: no agent's git and no check's shows an open attempt's branch,
+  here or as a remote's, but the attempt's own. Every other task's git is without it from the next turn that task starts;
+  a coordinator has no git of the project to read. After the choice the kept attempt's branch is seen like any task's,
+  and the others' like any discarded task's. This is what is left. The files of all branches lie in the project's one store
+  of git objects, which every agent can read: no branch, name or tool of Workroom's shows another attempt, but an agent
+  that searches the raw objects could find it. And where you share the project's own folder with an agent, it reads that
+  folder's git, with every branch. A second Workroom on the same repository knows nothing of these attempts, and its
+  agents see their branches.
 - **The choice** is made once: one attempt is kept (`.../keep`, `{"task": N}`), also while others still work, or none is
   (`.../none`). The others are stopped and discarded, and cannot be reopened. The kept one is a task like any other from
   then on, and the only one that can ever be finished into the project.
