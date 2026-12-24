@@ -216,7 +216,10 @@ impl Engine {
         let task_id = claim.task_id;
         if self.unblocked_due(task_id) {
             let set = Self::blocker_set(&self.blockers_of(task_id));
-            self.flow_put(task_id, |f| f["unblocked"] = json!(set));
+            self.flow_put(task_id, |f| {
+                f["unblocked"] = json!(set);
+                between::acts(f, "unblocked");
+            });
             self.flow_chain(
                 task_id,
                 "unblocked",

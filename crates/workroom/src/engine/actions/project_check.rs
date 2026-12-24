@@ -381,7 +381,10 @@ impl Engine {
         let id = check["id"].as_i64().unwrap_or(0);
         let mut chain = Chain::new(Cause::event(format!("check:{id}"), "run_check"));
         chain.moves = waits["moves"].as_u64().unwrap_or(0) as usize;
-        self.flow_put(task_id, |f| f["running"] = Value::Null);
+        self.flow_put(task_id, |f| {
+            f["running"] = Value::Null;
+            between::acts(f, &at.trigger);
+        });
         let said = match word {
             COMMAND_OK => "the project's check passed".to_string(),
             COMMAND_FAILED => "the project's check failed".to_string(),

@@ -163,6 +163,7 @@ impl Engine {
             }
         }
 
+        let followed = self.turn_is_followed(task_id, ctx.turn_id);
         let network = network_of(live);
         // A program that never started used nothing, which is known: the turn is not one whose cost is missing.
         let no_cost = if never_started {
@@ -195,8 +196,13 @@ impl Engine {
             if lost {
                 db::exec(c, "UPDATE sessions SET agent_session = '', agent_cost = '' WHERE id = ?1", params![sid])?;
             }
+            if followed {
+                Self::turn_ended_in(c, task_id, ctx.turn_id)?;
+            }
             crate::budgets::meter_end(c, ctx.turn_id, metered, &reported, now())
         });
+        // The turn is over and nothing that follows it has begun: a test holds it here to end Workroom in this moment.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_ENDED_HOLD"));
         if never_started {
             self.budget_give_back(task_id, ctx.turn_id, &ctx.allowed);
         }
