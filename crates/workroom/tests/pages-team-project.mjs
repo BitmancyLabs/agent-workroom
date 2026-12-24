@@ -1,9 +1,9 @@
 // The project a team chat is about, and a folder its agents ask for, for a person who plans a launch: the project is picked
-// when the team chat is made, stands in its head, is offered first for its files, and is changed there; a request to read a
+// when the team chat is made, stands in its head and on the project's own page, from where a new one begins with it, is offered first for its files, and is changed there; a request to read a
 // folder shows in the team chat and is allowed for everyone with one answer. On a desktop and a phone, light and dark.
 //   node pages-team-project.mjs WORKROOM [PICTURE-FOLDER]
 // seconds: 12
-// fits: crates/workroom/src/engine/room_project.rs crates/workroom/web-app/src/pages/Team.tsx
+// fits: crates/workroom/src/engine/room_project.rs crates/workroom/web-app/src/pages/Team.tsx crates/workroom/web-app/src/pages/Project.tsx
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -68,6 +68,30 @@ try {
   const v = await waitFor(async () => { const r = await get(`/api/rooms/${id}`); return settled(r) && r.lines.some((l) => l.who === "person" && /I shared the folder/.test(l.text)) ? r : null; }, "the agent goes on");
   const shown = await Promise.all(v.agents.map(async (a) => (await get(`/api/tasks/${a.task}/shares`)).shares.map((s) => s.at).join()));
   ok(shown.every((s) => /price-list/.test(s)) && v.lines.some((l) => l.agent === "writer" && l.id > v.lines.findLast((x) => x.who === "person").id), "everyone reads it, and the one that asked goes on in the team chat", shown.join(" | "));
+
+  // The project's page lists it, and a new one begins there with the project chosen.
+  const about = (await get(`/api/rooms/${id}`)).room.project.id;
+  const listed = () => b.evaluate("[...document.querySelectorAll('#pp-team-chats [data-room]')].map((r) => Number(r.dataset.room)).join()");
+  await b.goto(`${w.url}#project/${about}`); await b.wait(`#pp-team-chats [data-room="${id}"]`, 15000);
+  await w.shot?.("project-team-chats.png");
+  await b.click("#pp-team-chats .pp-edit"); await b.wait("#team-about", 10000);
+  const offered = await text("#team-about");
+  await b.key("Escape"); await b.gone("#team-form", 5000); await b.click("#team-new"); await b.wait("#team-about", 10000);
+  ok(/Refill launch/.test(offered) && /No project/.test(await text("#team-about")), "a new team chat from the project's page has that project chosen, and one from the list has none", offered);
+  await b.key("Escape"); await b.gone("#team-form", 5000);
+  const other = (await get("/api/state")).projects.find((p) => p.name === "Another shop").id;
+  await b.goto(`${w.url}#project/${other}`); await b.wait("#pp-team-chats p", 15000);
+  const none = await text("#pp-team-chats");
+  await post(`/api/rooms/${id}/project`, { project: other });
+  await b.wait(`#pp-team-chats [data-room="${id}"]`, 10000);
+  await post(`/api/rooms/${id}/project`, { project: about });
+  await b.wait("#pp-team-chats p", 10000);
+  ok(/None yet/.test(none) && await listed() === "", "a project lists its own team chats alone, and at once as one becomes about it", none);
+  await b.viewport(390, 664); await b.goto(`${w.url}#project/${about}`); await b.wait(`#pp-team-chats [data-room="${id}"]`, 15000);
+  ok(await wide(), "and on a phone the card fits");
+  await b.click(`#pp-team-chats [data-room="${id}"]`); await b.wait("#room #room-project", 15000);
+  ok(/Refill launch/.test(await text("#room-project")), "a press opens the team chat");
+  await b.viewport(); await b.goto(`${w.url}#team/${id}`); await b.wait("#room #room-project", 15000);
 
   // Changed, and taken away again.
   await b.click("#room-project"); await b.wait("#team-project-form", 5000); await choose("team-project", "Another shop"); await b.click("#team-project-save"); await b.gone("#team-project-form", 10000);

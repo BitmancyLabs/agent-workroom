@@ -70,9 +70,11 @@ export default function TeamPage() {
   const phone = useIsMobile();
   const open = route.path[0] ? Number(route.path[0]) : null;
   const [making, setMaking] = useState(false);
+  // The project a new team chat is asked for from, on that project's page: chosen as the window opens.
+  const [about, setAbout] = useState("");
   useEffect(() => {
-    if (route.query.new) { setMaking(true); replace(place("team", route.path)); }
-  }, [route.query.new, route.path]);
+    if (route.query.new) { setAbout(route.query.project ?? ""); setMaking(true); replace(place("team", route.path)); }
+  }, [route.query.new, route.query.project, route.path]);
   const rooms = useRooms();
   const here = useHere();
   const list = here ? (rooms.data?.rooms ?? []).filter((r) => here.holdsOrg(r.org)) : [];
@@ -86,13 +88,13 @@ export default function TeamPage() {
     return (
       <>
         {known ? <RoomView key={open} id={open} /> : <RoomLoading />}
-        <NewRoomDialog open={making} onClose={() => setMaking(false)} />
+        <NewRoomDialog open={making} about={about} onClose={() => setMaking(false)} />
       </>
     );
   }
   // The page's head offers it, and so does the empty page: two buttons, so two ids.
   const newButton = (id: string) => (
-    <Button id={id} className="wb-glow wb-press h-9 rounded-full" onClick={() => { logAction("team.new", {}); setMaking(true); }}>
+    <Button id={id} className="wb-glow wb-press h-9 rounded-full" onClick={() => { logAction("team.new", {}); setAbout(""); setMaking(true); }}>
       <Plus />New team chat
     </Button>
   );
@@ -142,7 +144,7 @@ export default function TeamPage() {
           </div>
         ) : null}
       </div>
-      <NewRoomDialog open={making} onClose={() => setMaking(false)} />
+      <NewRoomDialog open={making} about={about} onClose={() => setMaking(false)} />
     </Page>
   );
 }
@@ -431,6 +433,7 @@ function ProjectDialog({ room, onClose }: { room: Room["room"]; onClose: () => v
     try {
       await api("POST", `/api/rooms/${room.id}/project`, { project: value ? Number(value) : null });
       void queryClient.invalidateQueries({ queryKey: ["room", room.id] });
+      void queryClient.invalidateQueries({ queryKey: ["rooms"] });
       onClose();
     } catch (e) { setWhy((e as Error).message); }
     setBusy(false);
@@ -444,7 +447,7 @@ function ProjectDialog({ room, onClose }: { room: Room["room"]; onClose: () => v
   );
 }
 
-function NewRoomDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+function NewRoomDialog({ open, about, onClose }: { open: boolean; about: string; onClose: () => void }) {
   const { id: org, org: orgRow } = useOrg();
   const agents = useOrgAgents(org, { enabled: open });
   const usable = useMemo(() => (agents.data?.agents ?? []).filter((a) => a.ok), [agents.data]);
@@ -454,7 +457,7 @@ function NewRoomDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
   const [was, setWas] = useState(open);
-  if (open !== was) { setWas(open); if (open) { setPicked([]); setName(""); setProject(""); setWhy(""); } }
+  if (open !== was) { setWas(open); if (open) { setPicked([]); setName(""); setProject(about); setWhy(""); } }
   const toggle = (id: string) => { setWhy(""); setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= MAX_MEMBERS ? p : [...p, id])); };
   const make = async () => {
     if (busy) return;

@@ -326,6 +326,7 @@ impl Engine {
             })?;
             out.push(json!({
                 "id": id, "uid": r["uid"], "name": r["name"], "org": r["org"], "created_ts": r["created_ts"],
+                "project": self.project_of_room(&r),
                 "busy": r["current"].as_i64().unwrap_or(0) != 0 || !Self::room_queue(&r).is_empty(),
                 "last_ts": last.map(|l| l["ts"].clone()).unwrap_or(r["created_ts"].clone()),
                 "agents": members.iter().map(|m| json!({"id": m["agent"], "name": m["name"]})).collect::<Vec<_>>(),
