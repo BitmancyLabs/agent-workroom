@@ -30,11 +30,13 @@ impl Engine {
             return;
         };
         // In a thread of its own: who moved the task here holds it still, and the turn whose end moved it is not
-        // over.
+        // over. Whoever is at hand here goes along: the record says which person's step it was.
         let (engine, principal) = (me.clone(), principal.to_string());
         let started = std::thread::Builder::new()
             .name(format!("done-{task_id}"))
-            .spawn(move || acting::with_principal(&principal, || engine.end_when_at_rest(task_id)));
+            .spawn(crate::people::carried(move || {
+                acting::with_principal(&principal, || engine.end_when_at_rest(task_id))
+            }));
         if started.is_err() {
             me.child_ended(task_id);
         }

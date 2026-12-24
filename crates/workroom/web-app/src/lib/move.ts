@@ -12,7 +12,8 @@ export type Move = {
   // How much waits on it: work stops without an answer, a next move, an answer to read.
   level: "stops" | "turn" | "read" | "";
   maker: { kind: "task" | "coordinator" | "command"; id: number; name: string } | null;
-  // When the maker was last heard of, and whether that is too long ago.
+  // Since when it waits for the maker; when that one was last heard of, and whether that is too long ago.
+  since?: number | null;
   seen: number | null;
   quiet: boolean;
   words: string;
@@ -42,6 +43,6 @@ export function moveWords(t: any): string {
   const m = moveOf(t);
   if (!m.words) return "";
   if (m.quiet) return `${m.words} ${dateTime(m.seen ?? 0)}, so it is yours now.`;
-  if (m.who === "maker") return `${m.words.replace(/^./, (c) => c.toUpperCase())}${m.seen ? `, last seen ${ago(m.seen)} ago` : ""}`;
+  if (m.who === "maker") return `${m.words.replace(/^./, (c) => c.toUpperCase())}${m.since ? ` for ${ago(m.since)}` : ""}${m.seen ? `, last seen ${ago(m.seen)} ago` : ""}`;
   return m.words;
 }

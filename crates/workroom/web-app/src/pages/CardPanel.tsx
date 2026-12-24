@@ -144,7 +144,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
             <header className="flex flex-col gap-3 border-b px-5 pb-4 pt-5 pr-12">
               <div className="flex flex-wrap items-center gap-2">
                 {/* A merged item's step is often called Done too: its badge says merged, so "Done" is not said twice. */}
-                {state === "discarded" ? <span className="text-xs text-muted-foreground">Thrown away</span>
+                {state === "discarded" ? <span className="text-xs text-muted-foreground">Discarded</span>
                   : state === "done" ? <span id="cp-ended" className="text-xs text-muted-foreground">{v?.task?.state === "merged" ? `Merged${base ? ` into ${base}` : ""}` : "Nothing to bring in"}</span>
                   : state === "maker" ? <MakerBadge />
                   : state === "finish" ? <FinishBadge />

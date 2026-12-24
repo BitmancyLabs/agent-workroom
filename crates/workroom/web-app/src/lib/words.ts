@@ -39,8 +39,14 @@ export const STOPPED: [string, string] = ["stopped", "warn"];
 export const TASK_STATES = ["new", "working", "idle", "merged", "done", "discarded"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
 export const READY_STATE: TaskState = "idle";
-// Each ending says what became of the work: it is in the project, there was nothing to bring in, or it was thrown away.
-export const STATE_WORDS: Record<TaskState, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["in the project", "ok"], done: ["closed, nothing to bring in", ""], discarded: ["thrown away", ""] };
+// Each ending says what became of the work: it is in the project, there was nothing to bring in, or it was discarded.
+export const STATE_WORDS: Record<TaskState, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["in the project", "ok"], done: ["closed, nothing to bring in", ""], discarded: ["discarded", ""] };
+/** A task whose turn has ended and that waits for nobody, as the server says (lib/move.ts): put away by the person, or
+ *  waiting for the tasks it made. It is not theirs, so nothing of it says so. */
+export const atRest = (t: any) => t?.state === "idle" && !!t.move && moveOf(t).who === "" && moveOf(t).why !== "working";
+export const atRestWords = (t: any) => (moveOf(t).why === "waits_for_items" ? "waits for the tasks it made" : "at rest");
+// The stage of what waits for the person, unless the server says that it does not wait for them now.
+const theirs = (t: any) => (atRest(t) ? "rest" : "yours");
 export const CLOSE_WORDS = "Close: nothing to bring in";
 export const isClosed = (t: any) => ["merged", "done", "discarded"].includes(t?.state);
 // What a task's next turn waits for, which then starts by itself (the server's waits.rs): its account's usage limit
@@ -135,11 +141,11 @@ export function stageOf(t: any) {
   if (isHeld(t)) return "held";
   if (lineOf(t)) return "line";
   // Finished, and waiting for its turn to go in. Where the line stands still for the person, it is theirs.
-  if (finishWaits(t) && t.state !== "working") return finishPlace(t)!.still ? "yours" : "finishing";
+  if (finishWaits(t) && t.state !== "working") return finishPlace(t)!.still ? theirs(t) : "finishing";
   // An item the workflow could not take on (its step's agent did not start) or that asks the person waits on them,
   // even before its first turn; not once it is merged or discarded, whose flow may still say it waited (the server's
   // own status asks the same: open and waiting).
-  if (t.state !== "working" && !isClosed(t) && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
+  if (t.state !== "working" && !isClosed(t) && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return theirs(t);
   if (isResting(t)) return "resting";
   if (waitsForCheck(t)) return "checking";
   if (t.state === "new") return "new";
@@ -147,7 +153,7 @@ export function stageOf(t: any) {
   // Whose move it is, and why, the server says (lib/move.ts): somebody else's comes before what the turn left.
   if (isMakers(t)) return "maker";
   if (turnFailed(t)) return "failed";
-  if (finishBack(t)) return "yours";
+  if (finishBack(t)) return theirs(t);
   // A quick chat that answered waits on nothing: it is read when the person comes back to it.
   if (t.chat && t.state === "idle") return "chat";
   if (finishLeft(t)) return "finish";
@@ -155,7 +161,7 @@ export function stageOf(t: any) {
   if (doneNothingLeft(t)) return "ended";
   // Its turn has ended and its check or its workflow is still at it.
   if (t.state === "idle" && moveOf(t).why === "working") return "busy";
-  if (t.state === "idle") return hasAnswer(t) ? "answer" : "yours";
+  if (t.state === "idle") return atRest(t) ? "rest" : hasAnswer(t) ? "answer" : "yours";
   if (t.state === "merged") return "finished";
   if (t.state === "done") return "closed";
   return "other";

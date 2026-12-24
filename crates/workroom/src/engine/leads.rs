@@ -31,6 +31,7 @@
 //! conversation); `lead.wake`, `lead.skip` and `lead.capped` by Workroom; the tasks it makes as `task.create` by the
 //! coordinator's agent, with its turn as the principal, and those it ends as `task.done` the same way.
 
+use super::maker::{maker_of, Maker};
 use super::*;
 
 /// Does the project's coordinator start tasks itself (`make`)? Only when the person chose it: any other value of
@@ -464,6 +465,14 @@ impl Engine {
             return Err(no(
                 403,
                 "you did not start this task, so it is not yours to close: tell the person",
+            ));
+        }
+        // The person wrote to it, or was given it, or somebody else drives it since: the next move on it is not this
+        // coordinator's any more. A message of the coordinator's to it takes it back (`maker_wrote`).
+        if maker_of(&task) != Maker::Coordinator(lead) {
+            return Err(no(
+                403,
+                "somebody else has taken this task up since you started it, so it is not yours to close now: tell the person",
             ));
         }
         let principal = format!("turn:{turn_id}");

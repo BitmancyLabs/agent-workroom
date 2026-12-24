@@ -852,6 +852,109 @@ fn closing_a_task_has_no_call_that_brings_work_in() {
     }
 }
 
+/// A closed task is given no message any more, and what follows a turn would find it closed: neither is lost by closing.
+#[test]
+fn closing_waits_for_messages_and_for_what_follows_a_turn() {
+    in_both("fl-close-waits", |p| {
+        let t = p.task("a.txt", "one\n");
+        p.set("UPDATE tasks SET head_sha = base_sha WHERE id = ?1", t);
+        let sender = p.task("b.txt", "one\n");
+        let close = || p.e.end_unchanged(t, &whose_move::Driver::Person);
+        let row = json!({"from_task": sender, "from_turn": 0, "from_actor": "agent:x", "from_name": "X", "to_task": t,
+            "text": "Which port?", "needs_reply": 1, "reply_to": 0, "chain": 0, "hop": 0, "state": "waiting", "why": ""});
+        let (m, _) = p.e.db(|c| messages::write_message(c, &row)).unwrap();
+        for (state, word) in [
+            ("waiting", "would be lost"),
+            ("held", "let it go or drop it"),
+        ] {
+            p.set(
+                &format!("UPDATE messages SET state = '{state}' WHERE id = ?1"),
+                m,
+            );
+            let no = close().unwrap_err();
+            assert!(no.status == 409 && no.text.contains(word), "{}", no.text);
+            assert_eq!(text(&p.e.row("messages", m).unwrap(), "state"), state);
+            assert_eq!(p.state(t), "idle");
+        }
+        p.set(
+            "UPDATE messages SET state = 'delivered', delivered_turn = 1 WHERE id = ?1",
+            m,
+        );
+        // The turn has ended and the row says idle; its check or its workflow's step is still to come.
+        let follows = p.e.following(t);
+        let no = close().unwrap_err();
+        assert!(
+            no.status == 409 && no.text.contains("what follows it"),
+            "{}",
+            no.text
+        );
+        assert_eq!(p.state(t), "idle");
+        drop(follows);
+        close().unwrap();
+        assert_eq!(p.state(t), "done");
+        // Said for someone who never used git.
+        let said = p.now();
+        let note = &said[said.find("Closed: this task").unwrap()..];
+        let note = &note[..note.find("\"}").unwrap_or(note.len())];
+        assert!(
+            note.contains("own copy of the project's files is removed"),
+            "{note}"
+        );
+        for word in ["worktree", "branch", "commit", "main"] {
+            assert!(!note.contains(word), "{word}: {note}");
+        }
+    });
+}
+
+/// `end_task` is for a task the coordinator started and still drives.
+#[test]
+fn a_coordinator_closes_no_task_that_is_not_its_own_any_more() {
+    in_both("fl-lead-own", |p| {
+        let lead = p.task("a.txt", "one\n");
+        p.set(
+            &format!("UPDATE tasks SET lead_of = {} WHERE id = ?1", p.project),
+            lead,
+        );
+        p.set(
+            &format!("UPDATE projects SET lead_on = 1, lead_task = {lead} WHERE id = ?1"),
+            p.project,
+        );
+        let end = |t: i64| p.e.lead_call(lead, 0, "end_task", &json!({"task": t}));
+        let refused = |t: i64, word: &str| {
+            let no = end(t).unwrap_err();
+            assert!(no.status == 403 && no.text.contains(word), "{}", no.text);
+            assert_eq!(p.state(t), "idle");
+        };
+        // The person's own, which it never started.
+        refused(p.task("b.txt", "one\n"), "you did not start this task");
+        let its = || {
+            let t = p.task("c.txt", "one\n");
+            p.set(
+                &format!(
+                    "UPDATE tasks SET source = 'lead:{lead}', head_sha = base_sha WHERE id = ?1"
+                ),
+                t,
+            );
+            t
+        };
+        // Written to by the person, given to them, and written to by somebody's script.
+        let (taken, given, driven) = (its(), its(), its());
+        p.e.driven_by(taken, &whose_move::Driver::Person);
+        p.e.hand_over(given, &whose_move::Driver::Script, "")
+            .unwrap();
+        p.e.driven_by(driven, &whose_move::Driver::Script);
+        for t in [taken, given, driven] {
+            refused(t, "taken this task up");
+        }
+        // The coordinator's own message takes it back.
+        p.e.maker_wrote(lead, taken);
+        for t in [taken, its()] {
+            end(t).unwrap();
+            assert_eq!(p.state(t), "done");
+        }
+    });
+}
+
 /// A coordinator may close a task it started that changed nothing. One that holds work it can neither close nor finish
 /// that way, whatever the task's row says of it, and nothing of any task goes into the project by it.
 #[test]

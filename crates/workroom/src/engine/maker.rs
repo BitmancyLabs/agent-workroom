@@ -43,15 +43,35 @@ impl Driver {
     }
 }
 
-/// A driver by its name: one short line.
+/// What Workroom calls the person and its own kinds of maker: a driver of such a name would be read as one of them.
+const OWN_WORDS: &[&str] = &["you", "person", "script", "coordinator", "workroom"];
+
+/// A driver by its name: one short line, that is none of Workroom's own words.
 pub fn named(name: &str) -> Result<Driver, String> {
     let name = name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+    if name.is_empty() || name.chars().count() > MAX_NAME || !one_line(name) {
         return Err(format!(
-            "a driver's name is one line of 1 to {MAX_NAME} characters"
+            "a driver's name is one line of 1 to {MAX_NAME} characters, without any that change how a line reads"
+        ));
+    }
+    if OWN_WORDS.contains(&name.to_lowercase().as_str()) {
+        return Err(format!(
+            "a driver cannot be called {name:?}: that is Workroom's own word for somebody else"
         ));
     }
     Ok(Driver::Named(name.to_string()))
+}
+
+/// Whether a text reads as the one line it is written as: nothing in it ends a line, turns the direction letters are
+/// shown in, or is there without being seen.
+pub(super) fn one_line(text: &str) -> bool {
+    !text.chars().any(|c| {
+        c.is_control()
+            || matches!(c,
+                '\u{2028}' | '\u{2029}' // line and paragraph separators
+                | '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' // direction
+                | '\u{200b}' | '\u{2060}' | '\u{feff}') // no width at all
+    })
 }
 
 /// Who made a task, or drives it now.
@@ -88,37 +108,97 @@ impl Engine {
     /// The word for a task whose last turn ended well and left nothing to answer: `answer` when it changed no file, so
     /// there is nothing to finish, else `ready`.
     pub(super) fn word_at_rest(&self, task: &Value) -> &'static str {
-        if self.changed_nothing(task) {
+        let id = task["id"].as_i64().unwrap_or(0);
+        self.word_of_files(task, || {
+            self.has_row(id, "sessions", "work_pending != ''")
+                .unwrap_or(true)
+        })
+    }
+
+    /// The same, where `unfetched` says whether work of its agent's is still outside its branch.
+    pub(super) fn word_of_files(
+        &self,
+        task: &Value,
+        unfetched: impl FnOnce() -> bool,
+    ) -> &'static str {
+        if self.branch_is_as_its_base(task) && !unfetched() {
             ANSWER
         } else {
             "ready"
         }
     }
 
-    /// Whether the task's branch holds the same files as the commit it left the base at, and nothing of its agent's
-    /// is still outside. Not known counts as changed: work is never said to be nothing on a guess.
-    fn changed_nothing(&self, task: &Value) -> bool {
+    /// Whether the task's branch holds the same files as the commit it left the base at. Not known counts as changed:
+    /// work is never said to be nothing on a guess.
+    ///
+    /// Git is asked once for two commits, which never change, and what it said is kept (the table `same_work`), also
+    /// over a restart: this is asked of every task at rest each time the page reads the state.
+    fn branch_is_as_its_base(&self, task: &Value) -> bool {
         let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let (base, head) = (text("base_sha"), text("head_sha"));
         if base.is_empty() || head.is_empty() {
             return false;
         }
-        let same = base == head || {
-            let key = (base, head);
-            let known = lock(&self.moves.same).get(&key).copied();
-            known.unwrap_or_else(|| {
-                let Some(dir) = self.git_dir_of(task) else {
-                    return false;
-                };
-                let same = worktree::same_files(&dir, &key.0, &key.1);
-                lock(&self.moves.same).insert(key, same);
-                same
-            })
-        };
-        let id = task["id"].as_i64().unwrap_or(0);
-        same && !self
-            .has_row(id, "sessions", "work_pending != ''")
-            .unwrap_or(true)
+        if base == head {
+            return true;
+        }
+        let key = (base, head);
+        let known = lock(&self.moves.same).get(&key).copied();
+        known.unwrap_or_else(|| {
+            let Some(dir) = self.git_dir_of(task) else {
+                return false;
+            };
+            #[cfg(test)]
+            self.moves.git_asked.fetch_add(1, Ordering::SeqCst);
+            let said = worktree::same_files_known(&dir, &key.0, &key.1);
+            if let Some(same) = said {
+                lock(&self.moves.same_to_keep).push((key.clone(), same));
+            }
+            // One that could not be read is asked again after a restart, not at every reading.
+            let same = said.unwrap_or(false);
+            lock(&self.moves.same).insert(key, same);
+            same
+        })
+    }
+
+    /// Write down what git said since the last look of the clock. Not where it is asked: the page's reading comes there,
+    /// and waits for nobody who writes.
+    pub(super) fn keep_same_work(&self) {
+        let said = std::mem::take(&mut *lock(&self.moves.same_to_keep));
+        if said.is_empty() {
+            return;
+        }
+        let kept = self.db(|c| {
+            for ((base, head), same) in &said {
+                db::exec(
+                    c,
+                    "INSERT OR REPLACE INTO same_work (base, head, same) VALUES (?1, ?2, ?3)",
+                    params![base, head, same],
+                )?;
+            }
+            Ok(())
+        });
+        if kept.is_err() {
+            lock(&self.moves.same_to_keep).extend(said);
+        }
+    }
+
+    /// What git said before this start of the commits the tasks are at. What it said of others is let go.
+    pub(super) fn load_same_work(&self) {
+        let rows = self.db(|c| {
+            db::exec(
+                c,
+                "DELETE FROM same_work WHERE head NOT IN (SELECT head_sha FROM tasks)",
+                [],
+            )?;
+            db::rows(c, "SELECT base, head, same FROM same_work", [])
+        });
+        let mut same = lock(&self.moves.same);
+        for r in rows.unwrap_or_default() {
+            if let (Some(base), Some(head)) = (r["base"].as_str(), r["head"].as_str()) {
+                same.insert((base.into(), head.into()), r["same"] == 1);
+            }
+        }
     }
 
     /// A folder where the task's commits can be read: its worktree, else its project.

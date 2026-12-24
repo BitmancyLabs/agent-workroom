@@ -59,7 +59,7 @@ export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox
   { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running", "busy", "checking"], about:"Its agent is taking a turn, or its workflow waits for the project's check" },
   { id: "line", words: "Waiting to start", tone: "muted", icon: Clock, stages: ["line"], about: "It starts by itself: when there is room for it, or once the tasks it waits for are finished" },
   { id: "new", words: "Not started", tone: "muted", icon: CircleDot, stages: ["new"], about: "Made, with no turn yet" },
-  { id: "quiet", words: "Idle", tone: "muted", icon: Clock, stages: ["resting", "ended", "chat", "other"], about: "Not at work: its next turn starts by itself later, for the reason beside it, or it is done with nothing to finish" },
+  { id: "quiet", words: "Idle", tone: "muted", icon: Clock, stages: ["resting", "rest", "ended", "chat", "other"], about: "Not at work: its next turn starts by itself later, for the reason beside it, or it is done with nothing to finish" },
   { id: "finished", words: "Ended", tone: "muted", icon: CircleCheck, stages: ["finished", "closed"], about: "Its work is in the project, or it changed no file and there was nothing to bring in" },
 ];
 export const groupOf = (t: Task) => notStarted(t) ? "new" : GROUPS.find((g) => g.stages.includes(stageOf(t)))?.id ?? "quiet";

@@ -518,7 +518,7 @@ export function TasksView() {
   const tasks: Task[] = here?.tasks ?? [];
   return (
     <>
-      <div className="view-head"><div><h1 className="text-balance">Tasks</h1><p className="dim">{here?.many ? `Every task of ${here.name} whose work was not thrown away, and your quick chats.` : "Every task whose work was not thrown away."}</p></div></div>
+      <div className="view-head"><div><h1 className="text-balance">Tasks</h1><p className="dim">{here?.many ? `Every task of ${here.name} that is not discarded, and your quick chats.` : "Every task that is not discarded."}</p></div></div>
       <OtherTasks id="tasks-elsewhere" here={here} />
       <div id="task-table">{!here ? null : !tasks.length ? (here.projects.length ? <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
         : <NothingYet icon={FolderGit2} title="No tasks yet" body={`A task needs a project first: the folder its agent works in.${addedHere(here)}`} label="Add a project" run={() => openProjectDialog()} />)

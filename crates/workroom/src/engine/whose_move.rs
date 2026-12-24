@@ -25,7 +25,8 @@
 
 use std::collections::BTreeSet;
 
-use super::maker::{maker_of, Maker, ANSWER};
+use super::at_once::AtOnce;
+use super::maker::{maker_of, one_line, Maker, ANSWER};
 pub use super::maker::{named, Driver};
 use super::notices::Notice;
 use super::*;
@@ -63,8 +64,13 @@ struct Hold {
 /// What is kept between two looks.
 #[derive(Default)]
 pub(super) struct Moves {
-    /// Whether two commits hold the same files: two commits never change, so one look is enough.
+    /// Whether two commits hold the same files, as git said (`Engine::branch_is_as_its_base`).
     pub(super) same: Mutex<HashMap<(String, String), bool>>,
+    /// What git said of that and is not written down yet (`Engine::keep_same_work`).
+    pub(super) same_to_keep: Mutex<Vec<((String, String), bool)>>,
+    /// How often git was asked that.
+    #[cfg(test)]
+    pub(super) git_asked: AtomicUsize,
     /// Whose move each task with a maker was at the last look of [`Engine::moves_tick`].
     last: Mutex<HashMap<i64, String>>,
 }
@@ -86,12 +92,26 @@ impl Engine {
     ///   answer to read); empty when it is not the person's
     /// - `maker`: `kind` (`task`, `coordinator` or `command`), `id` and `name`, when somebody else made it
     /// - `seen` and `quiet`: when the maker was last heard of, and whether that is too long ago
+    /// - `since`: when the task came to rest, so when it began to wait for that maker
     /// - `words`: what to say of the maker, to be followed by the time `seen` when `quiet`
-    pub(super) fn whose_move(&self, task: &Value, word: &str) -> Value {
+    ///
+    /// `rows`: those the word was made of ([`Engine::at_once`]).
+    pub(super) fn whose_move(&self, task: &Value, word: &str, rows: &AtOnce) -> Value {
         let id = task["id"].as_i64().unwrap_or(0);
+        // The last turn left two versions of a file for the person to choose from: it is told as a failed turn.
+        let versions_to_choose = || {
+            rows.last_turn(id)["outcome"]
+                .as_str()
+                .is_some_and(|o| o.starts_with(versions::WAITS))
+        };
+        // The line stands still on this task for something only the person can put right.
+        let line_stands = || {
+            let place = rows.finish(id);
+            place["state"] == "waits" && !place["still"].as_str().unwrap_or("").is_empty()
+        };
         let word = match word {
-            "failed" if self.versions_to_choose(id) => "choice",
-            "line_to_finish" if self.finish_stands_on(id) => "line_stands",
+            "failed" if versions_to_choose() => "choice",
+            "line_to_finish" if line_stands() => "line_stands",
             _ => word,
         };
         // Put away by the person, and nothing has happened on it since.
@@ -108,7 +128,7 @@ impl Engine {
             _ => return nobody(word),
         };
         // A quick chat's turn that was cut waits on nothing: it is read when the person comes back to it.
-        if matches!(word, "stopped" | "interrupted") && self.is_chat(id) {
+        if matches!(word, "stopped" | "interrupted") && rows.is_chat(task) {
             return nobody(word);
         }
         let mut out = yours(word, level);
@@ -116,11 +136,12 @@ impl Engine {
         if let Some(by) = handed_by(task).filter(|_| maker == Maker::Person) {
             out["words"] = json!(by);
         }
-        let Some(hold) = self.holds(task, &maker) else {
+        let Some(hold) = self.holds(task, &maker, rows) else {
             return out;
         };
-        let (kind, maker_id, name) = self.maker_said(&maker);
+        let (kind, maker_id, name) = maker_said(&maker, rows);
         out["maker"] = json!({"kind": kind, "id": maker_id, "name": name});
+        out["since"] = json!(self.rest_since(task));
         out["seen"] = json!(hold.seen);
         out["quiet"] = json!(hold.quiet);
         if hold.quiet {
@@ -131,32 +152,6 @@ impl Engine {
             out["words"] = json!(format!("waiting for {name}"));
         }
         out
-    }
-
-    /// The task's latest check when it did not pass, as [`Engine::last_check`] gives it, else null. Whether it was
-    /// on the work as it is now asks git, so it is only asked of a check that says something.
-    pub(super) fn check_that_failed(&self, task_id: i64) -> Value {
-        let bad = self.db(|c| {
-            db::one(
-                c,
-                "SELECT 1 FROM checks WHERE id = (SELECT MAX(id) FROM checks WHERE task_id = ?1) \
-                 AND state IN ('failed', 'error', 'unsure')",
-                params![task_id],
-            )
-        });
-        match bad {
-            Ok(Some(_)) => self.last_check(task_id),
-            _ => Value::Null,
-        }
-    }
-
-    /// Whether the last turn left two versions of a file for the person to choose from: it is told as a failed turn.
-    fn versions_to_choose(&self, task_id: i64) -> bool {
-        self.last_author_turn(task_id).is_ok_and(|t| {
-            t["outcome"]
-                .as_str()
-                .is_some_and(|o| o.starts_with(versions::WAITS))
-        })
     }
 
     /// When the task came to the state it is in.
@@ -180,19 +175,33 @@ impl Engine {
 
     /// Whether the maker of a task at rest still has it to look at. None when it is the person's: nobody else made
     /// it, or its maker has looked and left it, is turned off, or is gone.
-    fn holds(&self, task: &Value, maker: &Maker) -> Option<Hold> {
+    fn holds(&self, task: &Value, maker: &Maker, rows: &AtOnce) -> Option<Hold> {
         let rest = self.rest_since(task);
         let seen = match maker {
             Maker::Person => return None,
             Maker::Command(driver) => {
                 let own = task["driver_ts"].as_i64().unwrap_or(0);
                 match driver {
-                    Driver::Named(name) => own.max(self.driver_seen(name)),
+                    Driver::Named(name) => own.max(rows.driver_seen(name)),
                     _ => own,
                 }
             }
-            Maker::Coordinator(lead) => self.coordinator_looks(task, *lead, rest)?,
-            Maker::Task(parent) => self.parent_looks(task, *parent)?,
+            // While news of its project still comes to it, or it works. News that waits only for the day's limit on
+            // how often it may be started is none (`AtOnce::lead_of`).
+            Maker::Coordinator(lead) => {
+                let now = rows.lead_of(task, rest).filter(|l| l.id == *lead)?;
+                let works = rows.at_work(*lead).is_some_and(|(_, works)| works);
+                (now.hears || works).then(|| rows.last_turn_ts(*lead))?
+            }
+            // While it works, or waits for its items and this one has ended for it.
+            Maker::Task(parent) => {
+                let (made_it, works) = rows.at_work(*parent)?;
+                let waits = || {
+                    actions::Flow::of(made_it).waits_for_items()
+                        && self.has_ended_in(task, &mut rows.versions.borrow_mut())
+                };
+                (works || waits()).then(|| rows.last_turn_ts(*parent))?
+            }
         };
         let seen = if seen == 0 { rest } else { seen };
         let limit = self.agents().maker_quiet_secs as i64;
@@ -217,106 +226,16 @@ impl Engine {
         .unwrap_or(0)
     }
 
-    /// The last time the coordinator did anything, while news of its project still comes to it: news waits for more
-    /// before it is told, is told and its turn has not begun, or it works. None once it has nothing left to look at.
-    fn coordinator_looks(&self, task: &Value, lead: i64, rest: i64) -> Option<i64> {
-        let project_id = task["project_id"].as_i64().unwrap_or(0);
-        if self.project_lead(project_id) != Some(lead) || self.project_held(project_id, 0).is_some()
-        {
-            return None;
-        }
-        // In the order news goes through them, so none of it is missed between two of these: it settles, waits as a
-        // message, and is taken by a turn.
-        let looks = lock(&self.lead_settling).contains(&project_id)
-            || self
-                .db(|c| {
-                    db::one(
-                        c,
-                        "SELECT 1 FROM messages WHERE to_task = ?1 AND from_actor IN (?2, ?3) AND (state = 'waiting' \
-                         OR (state = 'delivered' AND delivered_turn = 0 AND delivered_ts >= ?4)) LIMIT 1",
-                        params![lead, leads::NEWS, leads::NEWS_WAITS, rest],
-                    )
-                })
-                .ok()
-                .flatten()
-                .is_some()
-            || self.read_at_work(lead).is_some_and(|(_, works)| works);
-        looks.then(|| self.last_turn_ts(lead))
-    }
-
-    /// The last time the task that made this one did anything, while it works, or waits for its items and this one has
-    /// ended for it.
-    fn parent_looks(&self, task: &Value, parent: i64) -> Option<i64> {
-        let (made_it, works) = self.read_at_work(parent)?;
-        let looks = !TaskState::is_closed(&made_it)
-            && (works || actions::Flow::of(&made_it).waits_for_items() && self.has_ended(task));
-        looks.then(|| self.last_turn_ts(parent))
-    }
-
-    /// A maker's row, with whether it is at work: a turn of it runs, waits in line for room or starts again by itself,
-    /// what follows a turn goes on, or its workflow is acting on it. The workflow is asked with the row, as one moment
-    /// ([`Engine::with_acted_on`]): between a move and what the new step does on entering, the row reads as a task at
-    /// rest that waits for nothing. All else is asked before the row, for what ends meanwhile leaves its mark there.
-    fn read_at_work(&self, task_id: i64) -> Option<(Value, bool)> {
-        let goes_on = self
-            .has_row(task_id, "resume_after_limit", "1 = 1")
-            .unwrap_or(false)
-            || self.in_line(task_id)
-            || lock(&self.following).contains_key(&task_id)
-            || lock(&self.checking).contains_key(&task_id);
-        let (row, acted_on) = self.with_acted_on(|| self.row("tasks", task_id)).ok()?;
-        let works = goes_on || acted_on.has(&row) || row["state"] == TaskState::Working;
-        Some((row, works))
-    }
-
-    /// When the task's last turn ended, or began when it still runs; 0 when it had none.
-    fn last_turn_ts(&self, task_id: i64) -> i64 {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT COALESCE(t.ended_ts, t.started_ts) AS ts FROM turns t JOIN sessions s ON s.id = t.session_id \
-                 WHERE s.task_id = ?1 ORDER BY t.id DESC LIMIT 1",
-                params![task_id],
-            )
-        })
-        .ok()
-        .flatten()
-        .and_then(|r| r["ts"].as_i64())
-        .unwrap_or(0)
-    }
-
-    /// A maker's kind, its task's number (0 for none), and what it is called in a sentence.
-    fn maker_said(&self, maker: &Maker) -> (&'static str, i64, String) {
-        match maker {
-            Maker::Person => ("person", 0, "you".into()),
-            Maker::Command(Driver::Named(name)) => ("command", 0, name.clone()),
-            Maker::Command(_) => ("command", 0, "a script".into()),
-            Maker::Coordinator(lead) => ("coordinator", *lead, "the project's coordinator".into()),
-            Maker::Task(parent) => {
-                let title = self
-                    .row("tasks", *parent)
-                    .ok()
-                    .and_then(|t| t["title"].as_str().map(str::to_string))
-                    .unwrap_or_default();
-                (
-                    "task",
-                    *parent,
-                    format!("the task that made it, “{}”", clip(&title, 60)),
-                )
-            }
-        }
-    }
-
     // ------------------------------------------------------------------ what every place counts
 
     /// Everything the page shows of all there is (`GET /api/state`), with whose move each task waits for.
     pub fn state(&self) -> R<Value> {
-        let mut state = self.state_read()?;
+        let (mut state, rows) = self.state_read()?;
         let many = |k: &str| state[k].as_array().map_or(0, Vec::len);
         let besides = many("held_messages") + many("proposals");
         let shares = state["shares"].as_array().cloned().unwrap_or_default();
         if let Value::Array(mut tasks) = state["tasks"].take() {
-            state["needs_you"] = self.add_moves(&mut tasks, besides, &shares);
+            state["needs_you"] = self.add_moves(&mut tasks, besides, &shares, &rows);
             state["tasks"] = Value::Array(tasks);
         }
         Ok(state)
@@ -325,8 +244,9 @@ impl Engine {
     /// An answer to the page as it is, with whose move it is when it is a task's own view.
     pub fn with_move(&self, mut answer: Value) -> Value {
         if answer["task"]["id"].is_i64() && answer["sessions"].is_array() {
-            answer["task"]["move"] =
-                page_reads::reading(|| self.move_of(&answer["task"], &waits::HoldsAll::default()));
+            answer["task"]["move"] = page_reads::reading(|| {
+                self.move_of(&answer["task"], &waits::HoldsAll::default(), None)
+            });
             if let Some(task) = answer["task"].as_object_mut() {
                 task.remove("acted_on");
             }
@@ -337,8 +257,14 @@ impl Engine {
     /// Put on each task whose move it is (`move`), and give what the page counts and lists: `count`, all that waits for
     /// the person; `tasks`, those of it that are tasks; `others`, the tasks that wait for somebody else. `besides` is
     /// what waits for the person and is no task: messages held, tasks proposed. A folder an agent asked for is counted
-    /// as its request, and its task not once more.
-    pub(super) fn add_moves(&self, tasks: &mut [Value], besides: usize, shares: &[Value]) -> Value {
+    /// as its request, and its task not once more. `rows`: those read with the tasks.
+    pub(super) fn add_moves(
+        &self,
+        tasks: &mut [Value],
+        besides: usize,
+        shares: &[Value],
+        rows: &AtOnce,
+    ) -> Value {
         let asked: BTreeSet<i64> = shares
             .iter()
             .filter_map(|s| s["task_id"].as_i64())
@@ -347,7 +273,7 @@ impl Engine {
         let all = waits::HoldsAll::default();
         for task in tasks.iter_mut() {
             let id = task["id"].as_i64().unwrap_or(0);
-            let said = self.move_of(task, &all);
+            let said = self.move_of(task, &all, Some(rows));
             match said["who"].as_str() {
                 Some("you")
                     if said["why"] == "asks"
@@ -365,12 +291,18 @@ impl Engine {
     /// [`Engine::whose_move`] of a task from its row, with the cheap answers first: this is asked of every task there
     /// is each time the page reads the state.
     ///
-    /// Whose move it is and where it stands are said of one reading of the row: the one [`Engine::standing`] makes
-    /// together with whether a workflow is acting on the task ([`Engine::with_acted_on`]). A caller that has read the
-    /// row so, and found that one is, hands that in (`acted_on`), and it holds: asked again after the move has ended,
-    /// the task would wait for the person in a view that says its workflow is at it. A "no" is not taken over: what
-    /// has begun since then (a turn, a place in the line) would be asked beside a row that does not know of it.
-    pub(super) fn move_of(&self, task: &Value, all: &waits::HoldsAll) -> Value {
+    /// Whose move it is and where it stands are said of one reading: `rows`, read in one go with this row and all
+    /// others ([`Engine::at_once`]), or else one of this task alone, made now. A caller that has read the row by itself,
+    /// and found a workflow acting on the task then, hands that in (`acted_on`), and it holds: asked again after the
+    /// move has ended, the task would wait for the person in a view that says its workflow is at it. A "no" is not
+    /// taken over: what has begun since then (a turn, a place in the line) would be asked beside a row that does not
+    /// know of it.
+    pub(super) fn move_of(
+        &self,
+        task: &Value,
+        all: &waits::HoldsAll,
+        rows: Option<&AtOnce>,
+    ) -> Value {
         let id = task["id"].as_i64().unwrap_or(0);
         if TaskState::is_closed(task) {
             return nobody("");
@@ -378,19 +310,28 @@ impl Engine {
         if task["state"] == TaskState::Working && task["pending"].as_i64() == Some(0) {
             return nobody("working");
         }
+        if let Some(rows) = rows.filter(|r| r.steady()) {
+            let mut row = task.clone();
+            return match self.word_for(&mut row, rows.is_busy(id), all, rows) {
+                Ok(word) => self.whose_move(&row, word, rows),
+                Err(_) => nobody(""),
+            };
+        }
         // Asked before the row is read again: what the task comes to after this is not taken for older than it is.
         let rest = self.rest_since(task);
         let read = if task["acted_on"] == true {
             let mut row = task.clone();
-            self.word_for(id, &mut row, true, all)
-                .map(|word| (row, word))
+            self.at_once(Some(id), |_| Ok(())).and_then(|((), own)| {
+                let word = self.word_for(&mut row, true, all, &own)?;
+                Ok((row, word, own))
+            })
         } else {
             self.standing(id, all)
         };
         match read {
-            Ok((mut row, word)) => {
+            Ok((mut row, word, own)) => {
                 row["state_ts"] = json!(rest);
-                self.whose_move(&row, word)
+                self.whose_move(&row, word, &own)
             }
             Err(_) => nobody(""),
         }
@@ -459,6 +400,12 @@ impl Engine {
         if why.chars().count() > 500 {
             return Err(no(400, "why is at most 500 characters"));
         }
+        if !one_line(why) {
+            return Err(no(
+                400,
+                "why is one line, without characters that change how a line reads",
+            ));
+        }
         let task = self.row("tasks", task_id)?;
         if TaskState::is_closed(&task) {
             return Err(no(409, "this task is closed: nobody has a move to make"));
@@ -512,7 +459,7 @@ impl Engine {
                 self.put_aside_for_good(notice);
                 continue;
             };
-            let said = self.move_of(&task, all);
+            let said = self.move_of(&task, all, None);
             if said["why"] == "working" {
                 continue;
             }
@@ -528,21 +475,23 @@ impl Engine {
     /// the tasks again, and the bell tells the person, once, of a task that has become theirs.
     pub(super) fn moves_tick(&self) {
         self.tell_what_is_theirs(&waits::HoldsAll::default());
-        let rows = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT * FROM tasks WHERE state = 'idle' AND driver != 'person' \
-                     AND (driver != '' OR parent_id != 0 OR source LIKE 'lead:%') ORDER BY id",
-                    [],
-                )
-            })
-            .unwrap_or_default();
+        self.keep_same_work();
+        let read = self.at_once(None, |c| {
+            db::rows(
+                c,
+                "SELECT * FROM tasks WHERE state = 'idle' AND driver != 'person' \
+                 AND (driver != '' OR parent_id != 0 OR source LIKE 'lead:%') ORDER BY id",
+                [],
+            )
+        });
+        let Ok((tasks, rows)) = read else {
+            return;
+        };
         let mut now_said: HashMap<i64, String> = HashMap::new();
         let all = waits::HoldsAll::default();
-        for task in &rows {
+        for task in &tasks {
             let id = task["id"].as_i64().unwrap_or(0);
-            let said = self.move_of(task, &all);
+            let said = self.move_of(task, &all, Some(&rows));
             let who = said["who"].as_str().unwrap_or("").to_string();
             let was = lock(&self.moves.last).get(&id).cloned();
             if was.as_ref().is_some_and(|w| *w != who) {
@@ -598,6 +547,26 @@ impl Engine {
                 )
             },
         });
+    }
+}
+
+/// A maker's kind, its task's number (0 for none), and what it is called in a sentence.
+fn maker_said(maker: &Maker, rows: &AtOnce) -> (&'static str, i64, String) {
+    match maker {
+        Maker::Person => ("person", 0, "you".into()),
+        Maker::Command(Driver::Named(name)) => ("command", 0, name.clone()),
+        Maker::Command(_) => ("command", 0, "a script".into()),
+        Maker::Coordinator(lead) => ("coordinator", *lead, "the project's coordinator".into()),
+        Maker::Task(parent) => {
+            let title = rows
+                .at_work(*parent)
+                .map_or("", |(t, _)| t["title"].as_str().unwrap_or(""));
+            (
+                "task",
+                *parent,
+                format!("the task that made it, “{}”", clip(title, 60)),
+            )
+        }
     }
 }
 

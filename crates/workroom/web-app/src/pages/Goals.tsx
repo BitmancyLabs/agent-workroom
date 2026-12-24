@@ -36,7 +36,7 @@ const ICON: Record<string, typeof Flag> = { active: Flag, paused: CirclePause, d
 const STAGE_WORDS: Record<string, [string, Tone]> = {
   asks: ["asks you", "amber"], held: ["let it in?", "amber"], failed: ["turn failed", "red"], yours: ["your turn", "amber"],
   finish: ["finish it", "green"], running: ["running", "primary"], checking: [CHECK_WAIT, "primary"], line: ["waits in line", "muted"], finishing: ["in line to finish", "muted"], new: ["not started", "muted"],
-  answer: ["answer to read", "primary"], maker: ["waits for someone else", "muted"], busy: ["finishing up", "muted"], ended: ["done in its workflow", "muted"],
+  answer: ["answer to read", "primary"], maker: ["waits for someone else", "muted"], busy: ["finishing up", "muted"], rest: ["at rest", "muted"], ended: ["done in its workflow", "muted"],
 };
 
 function Figure({ n, words, tone, id }: { n: number; words: string; tone?: string; id: string }) {

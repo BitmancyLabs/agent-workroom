@@ -1,7 +1,7 @@
 // Where a task stands and how its check went, as the short pills its head, the details and the lists show.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { hasAnswer, isMakers, moveOf } from "../lib/move";
-import { CHAT_IDLE, CHECK_WAIT, CHECK_WORDS, choiceWaits, choiceWords, finishBack, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, finishCombined } from "../lib/words";
+import { atRest, atRestWords, CHAT_IDLE, CHECK_WAIT, CHECK_WORDS, choiceWaits, choiceWords, finishBack, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, finishCombined } from "../lib/words";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
@@ -20,8 +20,10 @@ export function StatePill({ task, id }: { task: any; id?: string }) {
   const cut = turnCut(task);
   // At rest: whose move it is, as the server says; "ready for you" only where it is the person's.
   const move = moveOf(task);
-  const [word, cls] = cut === "stopped" ? STOPPED : cut === "interrupted" ? INTERRUPTED
-    : task.chat && task.state === "idle" ? CHAT_IDLE
+  const [word, cls] = cut === "stopped" ? STOPPED
+    : task.chat && task.state === "idle" && !cut ? CHAT_IDLE
+    : atRest(task) ? [atRestWords(task), ""]
+    : cut === "interrupted" ? INTERRUPTED
     : task.state === "idle" && isMakers(task) ? ["waiting for someone else", ""]
     : task.state === "idle" && move.why === "working" ? ["finishing up", "info"]
     : hasAnswer(task) ? ["answer ready to read", "info"]

@@ -366,7 +366,7 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
       <div className="mt-2.5 flex items-center gap-2">
         {agent && <AgentAvatar name={agent} className="size-6 text-[10px]" />}
         {s === "discarded"
-          ? <span className="text-xs text-muted-foreground">Thrown away</span>
+          ? <span className="text-xs text-muted-foreground">Discarded</span>
           : s === "maker" ? <MakerBadge />
           : s === "finish" ? <FinishBadge />
           : s && <StateBadge state={s} className="px-2 py-0.5" />}

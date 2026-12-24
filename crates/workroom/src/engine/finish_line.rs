@@ -222,12 +222,6 @@ impl Engine {
             .is_some_and(|r| ["waits", "going"].contains(&text(&r, "state")))
     }
 
-    /// Whether the line stands still on this task for something only the person can put right.
-    pub(super) fn finish_stands_on(&self, task_id: i64) -> bool {
-        self.finish_row(task_id)
-            .is_some_and(|r| text(&r, "state") == "waits" && !text(&r, "still").is_empty())
-    }
-
     /// Whether the task's work goes into the project now, or is in and what follows that is still to be done.
     pub(super) fn finish_goes_on(&self, task_id: i64) -> bool {
         self.finish_row(task_id)

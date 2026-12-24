@@ -20,7 +20,8 @@ const shows = (sel) => b.evaluate(`!!document.querySelector(${JSON.stringify(sel
 const counts = () => b.evaluate(`[document.querySelector('#needs-n').textContent, document.querySelector('#needs-count').textContent, /(\\d+) needs? you/.exec(document.querySelector('#overview-sum').textContent)?.[1]].join(" ")`);
 
 try {
-  const long = await start("Usage numbers", "md The work is finished and `committed`, but **press \"Update from main\" before you press Finish.** Finish would stop right now, because `main` has changed since this task started. "
+  // It wrote a file, so what to do with that is the person's move; the others here only answer.
+  const long = await start("Usage numbers", "writenow usage.txt 1\nmd The work is finished and `committed`, but **press \"Update from main\" before you press Finish.** Finish would stop right now, because `main` has changed since this task started. "
     + "A trial merge in a throwaway copy hit conflicts in two files, and both of them are files that a build writes again from the sources, so nothing is lost.");
   const old = await start("An old test run", "md ## Results\\n\\nBoth passed.");
   await ended(long); await ended(old);
@@ -50,6 +51,11 @@ try {
   await w.open("needs");
   await b.wait(card(long, "#needs-list"), 10000);
   ok(!(await shows(card(old, "#needs-list"))), "the Needs you page leaves it out too");
+  await b.goto(`${w.url}#task-${old}`); await b.wait("#task:not([hidden])", 20000);
+  await b.until(`document.querySelector('#t-key')?.dataset.id === '${old}' && !!document.querySelector('#t-state')`, "the archived task's page", 10000);
+  ok((await b.text("#t-state")) === "at rest" && !/ready|your turn/i.test(await b.text("#d-now .d-label + b")), "nor does its own page say that it is ready for the person", await b.text("#d-now"));
+  await w.open("needs");
+  await b.wait(card(long, "#needs-list"), 10000);
 
   // ------------------------------------------------------------------- what comes after the archive shows again
   const asks = await start("Asks after it is archived", "sleep 2\nwrite a.txt hello");
@@ -99,7 +105,8 @@ try {
   const lefts = (l) => new Set(l.boxes.map((x) => x.left)).size;
   await b.viewport(2300, 1300, false);
   const wide = await look();
-  ok(wide.groups === "answer 3/3, suggested 2/2, read 3/3", "the cards are in three groups, in order, each with its count", wide.groups);
+  ok(wide.groups === "answer 3/3, turn 1/1, suggested 2/2, read 2/2", "the cards are in four groups, in order, each with its count", wide.groups);
+  ok(await shows(`#needs-list [data-group="turn"] .need[data-task="${long}"]`), "the one whose agent changed a file is what waits for the person's next move");
   ok(lefts(wide) >= 3 && wide.running.left > Math.max(...wide.boxes.map((x) => x.right)) && wide.edge - wide.running.right < 60 && wide.running.left - Math.max(...wide.boxes.map((x) => x.right)) < 60,
     "at 2300 px the cards fill the page in columns, with Running now at the right", JSON.stringify(wide));
   await w.shot("needs-2300.png");

@@ -50,7 +50,7 @@ try {
   ok(all2(n), "the title, the side column, the phone's tab bar, the Overview and Needs you all say two", q(n));
   ok(same(await ids("#needs-list .need"), [work, answer]) && same(await ids("#needs-others [data-task]"), others), "Needs you has the two as cards, and the eight apart below them");
   const row = await b.text(`#needs-others [data-task="${others[0]}"]`);
-  ok(/Review 0/.test(row) && /Waiting for review-script, last seen \d+[smh] ago/.test(row), "each of the eight says who it waits for, and since when that one was not heard of", row);
+  ok(/Review 0/.test(row) && /Waiting for review-script for \d+[smh], last seen \d+[smh] ago/.test(row), "each of the eight says who it waits for, for how long, and since when that one was not heard of", row);
   for (const width of [1500, 900, 390]) {
     await b.viewport(width, 1000, width < 641);
     const at = await b.evaluate(`(() => { const top = (s) => document.querySelector(s).getBoundingClientRect(), main = document.querySelector("#main");

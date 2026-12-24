@@ -64,8 +64,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 - **`finish` and `update` may wait** until the machine has room to run the project's command that writes files again
   ([agents.md](agents.md#heavy-commands-wait-for-each-other)). They say so on standard error, and go on by themselves.
   With `--json` they say nothing meanwhile; `command_waits` of the task's status does.
-- **`done` refuses** a task that changed a file, one that still works or asks something, and one with a file in its
-  folder that is not committed.
+- **`done` refuses** a task that changed a file, one that still works or asks something, one that a message from
+  another agent waits for, and one with a file in its folder that is not committed.
 - **`finish` on a task that changed no file** closes it at once, as `done` does: it takes no place in the line, and
   nothing in the line waits for it. Its `standing` is then `done`, and `merge_commit` is `null`.
 - **The port** is the one of the settings; `--port N` names another.
@@ -74,8 +74,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 ## Whose move it is
 
 A task a script starts is the script's to look at when its turn ends, not the person's. So the page and `list` do not
-count it as waiting for the person. They show it apart, as "waiting for NAME", with when NAME was last heard of. The
-same holds for a task that a project's coordinator or another task made, while that one still has it to look at.
+count it as waiting for the person. They show it apart, as "waiting for NAME", with since when it waits and when NAME
+was last heard of. The same holds for a task that a project's coordinator or another task made, while that one still has it to look at.
 
 - **Say who you are.** `--as nightly-build`, or `export WORKROOM_DRIVER=nightly-build` in the script. Any
   `workroom task` command under that name, about any task, shows that you are still there.
@@ -89,7 +89,9 @@ same holds for a task that a project's coordinator or another task made, while t
   NAME has not looked since then. Your next command makes it yours again.
 - **`hand-over`** gives a task to the person at once.
 
-A name is not a sign-in: any program that runs as you can give any name.
+A name is one line of up to 60 characters. It cannot be one of Workroom's own words (you, person, script, coordinator,
+workroom), nor hold a character that changes how a line reads; nor can the reason given with `--why`. A name is not a
+sign-in: any program that runs as you can give any name.
 
 ## How a command ends
 
@@ -118,7 +120,7 @@ In both:
 | `id`, `title`, `project`, `project_id`, `created_ts` | The task |
 | `standing` | Where it stands, in one word (below) |
 | `needs_you` | `true` when the next move is the person's, also to finish it or to read its answer |
-| `move` | Whose move it is: `who` (`you`, `maker`, or empty for nobody), `why`, `maker` (`kind`, `id`, `name`), `seen` (when the maker was last heard of), `quiet` (too long ago), and `words` |
+| `move` | Whose move it is: `who` (`you`, `maker`, or empty for nobody), `why`, `maker` (`kind`, `id`, `name`), `since` (when it began to wait for the maker), `seen` (when the maker was last heard of), `quiet` (too long ago), and `words` |
 | `runs_as`, `runs_as_name` | The agent program or account that runs it: `claude`, `Claude Code` |
 | `agent`, `model` | The named agent and the model, empty when none was chosen |
 | `waits` | Why its next turn has not started, when it starts by itself: `for` (`limit`, `consent`, `restart`, `refused`), `words` (the reason, in short), `why` in whole sentences, and `at`, when it starts, if that is known. `null` otherwise |

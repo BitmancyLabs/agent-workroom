@@ -3,7 +3,7 @@
 // narrow window or a phone it opens over the conversation, the same panel.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { CHECK_WAIT, CHECK_WORDS, combinesOf, finishBack, finishPlace, isClosed, local, restWords, short, stageOf, finishCombined } from "../lib/words";
+import { atRestWords, capital, CHECK_WAIT, CHECK_WORDS, combinesOf, finishBack, finishPlace, isClosed, local, restWords, short, stageOf, finishCombined } from "../lib/words";
 import { MoveLine } from "./MoveLine";
 import { NOT_KNOWN, taskCost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
@@ -82,7 +82,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const pending = v.permissions.length;
   const ended = { ...task, pending, chat: !!v.chat };
   const stage = stageOf(ended);
-  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], held: ["waits to be let in", "warn"], failed: ["turn failed", "bad"], resting: [restWords(task), ""], line: ["waits in line", ""], finishing: ["in line to finish", ""], running: ["working", "ok"], checking: [CHECK_WAIT, ""], yours: ["your turn", "warn"], finish: ["done in its workflow", ""], ended: ["done in its workflow", ""], finished: ["ended", ""], closed: ["ended", ""], answer: ["answered", ""], maker: ["at rest", ""], busy: ["at rest", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
+  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], held: ["waits to be let in", "warn"], failed: ["turn failed", "bad"], resting: [restWords(task), ""], line: ["waits in line", ""], finishing: ["in line to finish", ""], running: ["working", "ok"], checking: [CHECK_WAIT, ""], yours: ["your turn", "warn"], finish: ["done in its workflow", ""], ended: ["done in its workflow", ""], finished: ["ended", ""], closed: ["ended", ""], answer: ["answered", ""], maker: ["at rest", ""], busy: ["at rest", ""], rest: ["at rest", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
   const denied = v.events.filter((e: any) => e.kind === "answer" && e.data?.decision === "deny").length;
   const a = st?.agent ?? {};
   // The places this task's own account reaches, as the server makes its sandbox: a task on a model server of the
@@ -99,7 +99,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const standing: Record<string, string> = { asks: "Waiting for your answer", held: "Waiting to be let in", failed: "The last turn failed",
     resting: task.waits?.for === "limit" ? `Its account is ${restWords(task)}` : task.waits?.why, line: ["consent", "restart"].includes(task.line?.for) ? task.line.why : task.line?.for === "after" ? "Waiting for other tasks" : "Waiting in line to start", finishing: finishPlace(task)?.words ?? "In line to finish", running: "Working on it", checking: "Waiting for its check", yours: chat ? "Answered, your turn" : finishCombined(task) ? "Combined with newer work: look at it, then finish it" : finishBack(task) ? "Left the line without going in" : finishPlace(task)?.still ? "In line to finish, and the line stands still" : "Waiting for you to look it over",
     finish: "Done in its workflow", ended: "Done in its workflow", finished: "Its work is in the project", closed: "Closed: it changed no file, so there was nothing to bring in",
-    answer: "Its answer is ready to read; it changed no file", maker: "Waiting for whoever started it", busy: "Finishing up", chat: "Answered", new: "Not started yet", other: task.state };
+    answer: "Its answer is ready to read; it changed no file", maker: "Waiting for whoever started it", busy: "Finishing up", rest: capital(atRestWords(task)), chat: "Answered", new: "Not started yet", other: task.state };
   const checkWords = !project.check_command ? "none set (the project's settings)" : !c ? "not run yet"
     : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier work)"}`;
   const checkTone = !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" || c.state === "unsure" ? "warn" : "bad";

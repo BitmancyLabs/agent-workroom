@@ -148,9 +148,18 @@ impl Engine {
     /// notices of those are marked read, so the bell does not count what waits for nobody. So are those the person put
     /// away by archiving the item; one that comes after that is news again. Called when the item's state changes,
     /// when an ask of it is answered (`emit`) and when it is archived.
+    ///
+    /// One that was put aside (`notice`) and never told of is settled the same way, and for good: the item works again,
+    /// so its next rest has a notice of its own, and the old one would stand beside it as if it had just happened.
     pub(super) fn read_settled_notices(&self, task_id: i64) {
         let at = now();
         let marked = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND ts = 0 \
+                 AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND t.state IN ('merged', 'done', 'discarded', 'working'))",
+                params![at, task_id],
+            )?;
             db::exec(
                 c,
                 "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND cleared_ts = 0 AND ( \

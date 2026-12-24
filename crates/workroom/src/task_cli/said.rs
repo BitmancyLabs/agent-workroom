@@ -50,7 +50,7 @@ pub fn standing(status: &Value) -> String {
         "finishing" => "its work is in the project; the project's command after Finish runs",
         "finished" => "finished: its work is in the project",
         "done" => "closed: there was nothing to bring in",
-        "discarded" => "discarded: its work was thrown away",
+        "discarded" => "discarded",
         other => other,
     }
     .to_string()
@@ -76,16 +76,21 @@ pub fn stands(status: &Value) -> String {
         return at.to_string();
     }
     // A time as the machine's own clock shows it.
-    let seen = next["seen"]
-        .as_i64()
-        .map(|ts| crate::budgets::shown(ts, &jiff::tz::TimeZone::system()))
-        .unwrap_or_default();
+    let time = |key: &str| {
+        next[key]
+            .as_i64()
+            .map(|ts| crate::budgets::shown(ts, &jiff::tz::TimeZone::system()))
+            .unwrap_or_default()
+    };
+    let (seen, since) = (time("seen"), time("since"));
     if next["quiet"] == true {
         format!("{at}. {words} {seen}")
     } else if seen.is_empty() {
         format!("{at}. {words}")
-    } else {
+    } else if since.is_empty() {
         format!("{at}, {words} (last seen {seen})")
+    } else {
+        format!("{at}, {words} since {since} (last seen {seen})")
     }
 }
 
@@ -437,7 +442,7 @@ mod tests {
         let ends = [said("finished"), said("done"), said("discarded")];
         assert!(ends[0].contains("in the project"));
         assert!(ends[1].contains("nothing to bring in"));
-        assert!(ends[2].contains("thrown away"));
+        assert_eq!(ends[2], "discarded");
         assert!(!ends.iter().any(|e| e.contains("done")), "{ends:?}");
     }
 
@@ -452,7 +457,7 @@ mod tests {
             }
             t
         };
-        let held = json!({"words": "waiting for night-build", "seen": 1_700_000_000});
+        let held = json!({"words": "waiting for night-build", "since": 1_690_000_000, "seen": 1_700_000_000});
         let mut tasks: Vec<Value> = (3..=10).map(|n| task(n, "maker", held.clone())).collect();
         tasks.push(task(1, "you", json!({})));
         tasks.push(task(
@@ -464,10 +469,15 @@ mod tests {
         let (mine, others) = out.split_once("Waiting for someone else (8)").unwrap();
         assert!(mine.starts_with("Waiting for you (2)\n"), "{out}");
         assert!(mine.contains("night-build has not looked since 2023-11-1"));
+        // Each with since when it waits, and when who it waits for was last heard of.
         assert_eq!(
-            others.matches("waiting for night-build (last seen").count(),
-            8
+            others
+                .matches("waiting for night-build since 2023-07-2")
+                .count(),
+            8,
+            "{out}"
         );
+        assert_eq!(others.matches("(last seen 2023-11-1").count(), 8, "{out}");
         assert!(!others.contains("ready for you"), "{out}");
     }
 

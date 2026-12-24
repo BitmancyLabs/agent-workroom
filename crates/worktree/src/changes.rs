@@ -6,12 +6,19 @@ use std::ffi::OsString;
 
 /// Whether two commits hold exactly the same files. False when either cannot be read.
 pub fn same_files(dir: &Path, a: &str, b: &str) -> bool {
-    let tree = |c: &str| {
-        (!c.is_empty())
-            .then(|| one_line(dir, &["rev-parse", "--verify", &format!("{c}^{{tree}}")]).ok())
-            .flatten()
-    };
-    a == b && !a.is_empty() || tree(a).is_some_and(|t| Some(t) == tree(b))
+    same_files_known(dir, a, b).unwrap_or(false)
+}
+
+/// The same, with `None` when either cannot be read: that says nothing of the commits, and may be over later.
+pub fn same_files_known(dir: &Path, a: &str, b: &str) -> Option<bool> {
+    if a.is_empty() || b.is_empty() {
+        return None;
+    }
+    if a == b {
+        return Some(true);
+    }
+    let tree = |c: &str| one_line(dir, &["rev-parse", "--verify", &format!("{c}^{{tree}}")]).ok();
+    Some(tree(a)? == tree(b)?)
 }
 
 /// The paths a git command run with `-z` writes, by their real names (without -z git would quote some of them).

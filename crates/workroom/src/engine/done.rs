@@ -17,6 +17,17 @@
 use super::maker::{Driver, ANSWER};
 use super::*;
 
+/// What became of the task's folder, for whoever never used git. A Finish says the same in git's words (`tidy.rs`).
+fn copy_words(tidied: &tidy::Tidied) -> String {
+    if tidied.worktree_removed {
+        " The task's own copy of the project's files is removed. A message to this task makes a new copy, of the project as it is then.".into()
+    } else if tidied.kept.is_some() {
+        " The task's own copy of the project's files stays for now: there are files in it that are kept nowhere else, or it could not be removed.".into()
+    } else {
+        String::new()
+    }
+}
+
 impl Engine {
     /// `POST /api/tasks/N/done`: the person, or whoever drives the task for them, ends it.
     pub fn end_unchanged(&self, task_id: i64, by: &Driver) -> R<Value> {
@@ -44,10 +55,13 @@ impl Engine {
     pub(super) fn mark_done(&self, task_id: i64, actor: &str, more: Value) -> R<Value> {
         self.not_for_a_chat(task_id, "end")?;
         let _one_at_a_time = self.starting.of(task_id);
+        // Asked before the row is read: what follows a turn (its check, its workflow's step) and ends meanwhile leaves
+        // its mark in the row.
+        let follows = lock(&self.following).contains_key(&task_id);
         // With whether its workflow is acting on it, as one moment: a row of the middle of a move is not at rest.
         let (task, acted_on) = self.with_acted_on(|| self.row("tasks", task_id))?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        self.may_end(&task, acted_on.has(&task))?;
+        self.may_end(&task, follows, acted_on.has(&task))?;
         self.holds_no_work(&task)?;
         self.finish_not_owed(task_id)?;
         // What is kept of its being sent back: it has nothing to go in with.
@@ -71,17 +85,17 @@ impl Engine {
             0,
             "note",
             json!({"text": format!(
-                "Closed: this task changed no file, so there was nothing to bring into {base}. Its answer stays here.{}",
-                tidied.words(branch, base)
+                "Closed: this task changed no file, so there was nothing to bring into the project. Its answer stays here.{}",
+                copy_words(&tidied)
             )}),
         );
         self.set_task(task_id, TaskState::Done, "done");
         Ok(json!({"ok": true}))
     }
 
-    /// Refuse while anything of the task goes on, is about to, or waits for an answer. `acting`: whether its workflow
-    /// was acting on it when `task` was read.
-    fn may_end(&self, task: &Value, acting: bool) -> R<()> {
+    /// Refuse while anything of the task goes on, is about to, or waits for an answer. `follows`: whether a turn, or
+    /// what follows one, held it just before `task` was read; `acting`: whether its workflow was acting on it then.
+    fn may_end(&self, task: &Value, follows: bool, acting: bool) -> R<()> {
         let id = task["id"].as_i64().unwrap_or(0);
         let why = match TaskState::of(task) {
             Some(TaskState::Merged) => "this task is finished already: its work is in the project",
@@ -95,6 +109,12 @@ impl Engine {
         }
         if task["state"] == TaskState::Working || self.running_session(id)?.is_some() {
             return Err(no(409, "a turn is running in this task; stop it first"));
+        }
+        if follows {
+            return Err(no(
+                409,
+                "this task's turn has just ended, and what follows it (its check, its workflow) is not over: try again in a moment",
+            ));
         }
         if acting {
             return Err(no(
@@ -131,7 +151,30 @@ impl Engine {
         {
             return Err(no(409, "this task asks you something: answer that first"));
         }
-        Ok(())
+        self.no_message_waits(id)
+    }
+
+    /// Refuse while a message to the task was not given to its agent: a task that has ended is given none, so whoever
+    /// sent it would never be answered.
+    fn no_message_waits(&self, id: i64) -> R<()> {
+        let waits = self.db(|c| {
+            db::one(
+                c,
+                "SELECT state FROM messages WHERE to_task = ?1 AND state IN ('held', 'waiting') ORDER BY state LIMIT 1",
+                params![id],
+            )
+        })?;
+        match waits.as_ref().and_then(|m| m["state"].as_str()) {
+            None => Ok(()),
+            Some("held") => Err(no(
+                409,
+                "a message from another agent to this task waits for you, under Needs you: let it go or drop it first",
+            )),
+            Some(_) => Err(no(
+                409,
+                "a message from another agent waits for this task, and would be lost: write to the task, and its agent reads both",
+            )),
+        }
     }
 
     /// Refuse when the task holds anything that is not in its base: files that differ, work not committed or not

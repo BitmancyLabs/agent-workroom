@@ -1376,8 +1376,9 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   day's limit, never when nothing changed. `crates/workroom/tests/flow_leads.py` and
   `flow_lead_choices.py` hold it. It can end one kind of task: `end_task` closes a task it started itself that changed
   no file (`engine/done.rs`). Before, it could end none. Workroom looks at the files itself, in the branch and in the
-  work copy, and refuses when any differs; the record names the coordinator, and a message opens the task again.
-  `flow_whose_move.py` holds that it cannot close a task of the person's.
+  work copy, and refuses when any differs; the record names the coordinator, and a message opens the task again. It
+  refuses too once the person has written to the task or was given it, and while a message waits for the task.
+  `flow_whose_move.py` and `engine/finish_line_tests.rs` hold that it cannot close a task of the person's.
 - **Who drives a task is a word, not a key.** `workroom task --as NAME` says who has the next move, so that Needs you
   can leave out what waits for a script (`engine/whose_move.rs`). It gives no right that the command does not have
   without it, and hides nothing that stops work: a permission request, a question or a workflow's ask is always the

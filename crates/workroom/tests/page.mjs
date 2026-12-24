@@ -299,9 +299,7 @@ try {
   // The Overview shows what the agent asks, and answers it without opening the task.
   await b.evaluate("location.hash = 'overview'");
   await b.wait(".need[data-task='2'] .need-always", 30000);
-  // The title says the number Needs you says.
-  const counted = "document.title.startsWith(`(${document.querySelector('#needs-count').textContent}) `)";
-  await b.until(counted, "the title to count the request");
+  await b.until("document.title.startsWith('(1) ')", "the title to count the request");
   await b.until("window.__notes.length > 0", "the notification");
   const notes = await b.evaluate("window.__notes");
   ok(/^Two asks to use Write$/.test(notes[0][0]) && /a\.txt/.test(notes[0][1]), "a request that waits is counted in the tab's title, and is a notification while the page is not in view", JSON.stringify(notes));
@@ -355,8 +353,11 @@ try {
   await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
   await b.until("/the answer was: gamma/.test(document.querySelector('#stream').textContent)", "the answer to reach the agent");
   ok(true, "a question can be answered in the person's own words");
-  await b.until(`${counted} && !/running/.test(document.title)`, "the title to follow");
-  ok(true, "the turn over, the title counts what is left for the person, as Needs you does");
+  // One again, and another one: the request and the question are answered, and the turn wrote a file, so to finish the
+  // task or to write on is the person's move. "One" was never started, which waits for nobody.
+  await b.until("document.title === '(1) Workroom'", "the title to follow");
+  const left = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => ({ ...s.needs_you, asks: s.waiting.length, why: s.tasks.find((t) => t.id === 2).move.why }))");
+  ok(left.count === 1 && JSON.stringify(left.tasks) === "[2]" && left.asks === 0 && left.why === "ready", "the turn over, the title counts the one task that is ready for the person, and no request any more", JSON.stringify(left));
   await b.until("/Goes ahead[\\s\\S]*Write/.test(document.querySelector('#d-facts').textContent)", "the details to follow");
   // The chip and the note in the conversation come from separate updates: both are waited for, not the chip alone.
   await b.until("/check passed/.test(document.querySelector('#t-check').textContent) && /test -f a\\.txt/.test(document.querySelector('#t-check .pill')?.title ?? '') && /The check passed/.test(document.querySelector('#stream').innerText)", "the check after the turn", 30000).catch(() => {});

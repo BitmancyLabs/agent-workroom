@@ -523,6 +523,20 @@ try {
     assert.equal(words.stageOf({ state: "merged", flow: flagged }), "finished");
     assert.equal(words.stageOf({ state: "discarded", flow: JSON.stringify({ waiting: "asked" }) }), "other");
   });
+  check("a task at rest is the person's only where the server says so", () => {
+    const at = (who, why, more = {}) => ({ state: "idle", move: { who, why, words: "" }, ...more });
+    assert.equal(words.stageOf(at("you", "ready")), "yours");
+    assert.equal(words.stageOf(at("you", "answer")), "answer");
+    assert.equal(words.stageOf(at("maker", "ready")), "maker");
+    // Put away by the person, or waiting for the tasks it made: nobody's, whatever else its row says.
+    for (const t of [at("", "ready"), at("", "answer"), at("", "waits_for_items"), at("", "decide", { flow: { waiting: "flagged" } }), at("", "sent_back", { finish_line: { state: "left", kind: "check" } })]) assert.equal(words.stageOf(t), "rest", JSON.stringify(t));
+    assert.equal(words.atRestWords(at("", "waits_for_items")), "waits for the tasks it made");
+    assert.equal(words.atRestWords(at("", "ready")), "at rest");
+    assert.equal(words.stageOf(at("", "working")), "busy");
+  });
+  check("the button is called Discard, so what it leaves is called discarded", () => {
+    assert.equal(words.STATE_WORDS.discarded[0], "discarded");
+  });
   check("a turn that waits says its own reason, and only the account's limit is called one", () => {
     const said = (state, waits, more = {}) => { const t = { state, waits, ...more }; return [words.stageOf(t), words.restWords(t), words.restWhy(t)]; };
     const why = "Workroom was restarted for an update. This task goes on by itself.";

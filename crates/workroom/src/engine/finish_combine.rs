@@ -41,6 +41,12 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
     row[key].as_str().unwrap_or("")
 }
 
+/// Whether a task left the line for a clash, by its row of `finish_line`. Nobody but the person has a turn begin on it
+/// after that, and that lets go of what is kept of it.
+pub(super) fn not_combined_yet(row: &Value) -> bool {
+    text(row, "state") == "left" && ["clash", "choice", "choose"].contains(&text(row, "kind"))
+}
+
 /// Whether combined work goes in by itself in this project.
 fn goes_in(project: &Value) -> bool {
     project["after_combine"] == GOES_IN && after_finish::commands(project).is_empty()
@@ -177,14 +183,6 @@ impl Engine {
     fn finish_not_combined(&self, row: &Value, why: &str) {
         let kind = text(row, "kind").to_string();
         self.finish_leaves(row, &format!("{}. {why}", text(row, "why")), &kind);
-    }
-
-    /// Whether the task left the line for a clash. Nobody but the person has a turn begin on it after that, and that lets
-    /// go of what is kept of it.
-    pub(super) fn finish_not_combined_yet(&self, task_id: i64) -> bool {
-        self.finish_row(task_id).is_some_and(|r| {
-            text(&r, "state") == "left" && ["clash", "choice", "choose"].contains(&text(&r, "kind"))
-        })
     }
 
     /// Whether something of the task still runs, or waits to: its combining is not over.

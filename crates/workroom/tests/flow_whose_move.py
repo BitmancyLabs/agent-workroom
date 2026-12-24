@@ -4,7 +4,7 @@ import json, pathlib, sqlite3, subprocess
 from flowlib import answer_all, check, git, idle, new_repo, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
 
 
-# fits: crates/workroom/src/engine/whose_move.rs crates/workroom/src/engine/maker.rs crates/workroom/src/engine/done.rs crates/workroom/src/task_cli/said.rs
+# fits: crates/workroom/src/engine/whose_move.rs crates/workroom/src/engine/maker.rs crates/workroom/src/engine/done.rs crates/workroom/src/engine/at_once.rs crates/workroom/src/engine/actions/closing.rs crates/workroom/src/engine/leads.rs crates/workroom/src/task_cli/said.rs
 # seconds: 45
 def whose_move(base, others):
     """Ten tasks at rest, of which two need the person: only those two are counted and told as theirs, in the state the

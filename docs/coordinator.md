@@ -73,7 +73,9 @@ own task with `end_task` is the one ending it has, and it can lose no work: a ta
 
 A task it started, and that has news it has not looked at yet, waits for the coordinator and not for you: Needs you
 shows it apart ([task-command.md](task-command.md#whose-move-it-is)). Once the coordinator has looked and left it as
-it is, or has been quiet for too long, it is yours.
+it is, or has been quiet for too long, it is yours. So it is when news has started the coordinator as often as it may in
+a day: it cannot look then. A task you wrote to is yours too, and the coordinator cannot close it until it has written
+to it again.
 
 ## When it runs
 

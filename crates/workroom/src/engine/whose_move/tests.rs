@@ -65,10 +65,21 @@ fn at_rest(e: &Engine, project: i64, more: &str) -> i64 {
     id
 }
 
+/// Whose move it is, read for the task alone, and the same read for all tasks in one go, as the state is.
 fn said(e: &Engine, id: i64) -> Value {
+    let holds = waits::HoldsAll::default();
     let mut row = e.row("tasks", id).unwrap();
     row["pending"] = json!(0);
-    e.move_of(&row, &waits::HoldsAll::default())
+    let alone = e.move_of(&row, &holds, None);
+    let (_, rows) = e.at_once(None, |_| Ok(())).unwrap();
+    assert_eq!(e.move_of(&row, &holds, Some(&rows)), alone);
+    alone
+}
+
+/// [`Engine::add_moves`] with the rows as they are now.
+fn moves(e: &Engine, tasks: &mut [Value], besides: usize, shares: &[Value]) -> Value {
+    let (_, rows) = e.at_once(None, |_| Ok(())).unwrap();
+    e.add_moves(tasks, besides, shares, &rows)
 }
 
 fn who(e: &Engine, id: i64) -> String {
@@ -117,7 +128,7 @@ fn of_ten_tasks_at_rest_two_are_the_persons() {
     let mut rows = e
         .db(|c| db::rows(c, "SELECT * FROM tasks WHERE lead_of = 0 ORDER BY id", []))
         .unwrap();
-    let all = e.add_moves(&mut rows, 0, &[]);
+    let all = moves(&e, &mut rows, 0, &[]);
     assert_eq!(all["count"], 2, "{all}");
     assert_eq!(all["tasks"], json!(mine));
     assert_eq!(all["others"], json!(others));
@@ -140,7 +151,7 @@ fn of_ten_tasks_at_rest_two_are_the_persons() {
     for r in rows.iter_mut() {
         r["pending"] = json!(i64::from(r["id"] == json!(mine[1])));
     }
-    assert_eq!(e.add_moves(&mut rows, 3, &shares)["count"], 5);
+    assert_eq!(moves(&e, &mut rows, 3, &shares)["count"], 5);
 }
 
 /// In the line of finished work a task goes by itself. Where the line stands still, something in the person's own folder
@@ -450,7 +461,199 @@ fn a_driver_is_a_person_a_script_or_a_name() {
         "name:",
         "name:a\nb",
         &format!("name:{}", "x".repeat(61)),
+        // Workroom's own words for the person and for its kinds of maker.
+        "name:you",
+        "name: You ",
+        "name:PERSON",
+        "name:Script",
+        "name:coordinator",
+        "name:Workroom",
     ] {
         assert!(Driver::read(bad).is_err(), "{bad:?}");
     }
+    assert!(Driver::read("name:scripts").is_ok());
+    // Characters that end a line, turn it round or hide in it, in a name and in why a task is given over.
+    let (_dir, e) = engine("moves-one-line", "");
+    let p = project(&e);
+    let id = at_rest(&e, p, "driver = 'name:ci'");
+    let ci = Driver::Named("ci".into());
+    for c in [
+        '\n', '\u{85}', '\u{2028}', '\u{2029}', '\u{200b}', '\u{200e}', '\u{202e}', '\u{2066}',
+        '\u{61c}', '\u{feff}',
+    ] {
+        let text = format!("look{c}here");
+        assert!(Driver::read(&format!("name:{text}")).is_err(), "{text:?}");
+        let no = e.hand_over(id, &ci, &text).unwrap_err();
+        assert_eq!((no.status, who(&e, id)), (400, "maker".into()), "{text:?}");
+    }
+    e.hand_over(id, &ci, "look at the colours – please")
+        .unwrap();
+    assert_eq!(who(&e, id), "you");
+}
+
+/// What a script's try left is told of once it is the person's. A try that was followed by another one is not: only what
+/// the last one came to is news then.
+#[test]
+fn a_failure_put_aside_is_never_told_once_the_task_worked_again() {
+    let (_dir, e) = engine("moves-bell-again", "");
+    let p = project(&e);
+    let id = at_rest(&e, p, &format!("driver = 'script', driver_ts = {}", now()));
+    let fails = |turn: i64| {
+        e.notice(Notice {
+            key: format!("failed-{turn}"),
+            kind: "failed",
+            task_id: id,
+            room_id: 0,
+            title: format!("t: turn {turn} failed"),
+            body: String::new(),
+        })
+    };
+    fails(1);
+    assert_eq!(e.notices_put_aside().len(), 1);
+    // The script tries again before the clock looks, and that fails too.
+    e.set_task(id, TaskState::Working, "");
+    assert_eq!(e.notices_put_aside().len(), 0);
+    e.set_task(id, TaskState::Idle, "");
+    fails(2);
+    // Then the task becomes the person's.
+    sql(&e, "UPDATE tasks SET driver = 'person' WHERE id = ?1", id);
+    e.moves_tick();
+    let bell = e.notices_view().unwrap();
+    let told: Vec<&Value> = bell["notices"].as_array().unwrap().iter().collect();
+    assert_eq!(told.len(), 1, "{bell}");
+    assert_eq!(told[0]["title"], "t: turn 2 failed");
+}
+
+/// News that only waits because the coordinator was started as often as it may be in a day starts nobody.
+#[test]
+fn a_coordinator_that_cannot_be_started_any_more_holds_no_task() {
+    let (_dir, e) = engine("moves-lead-cap", "");
+    let p = project(&e);
+    let lead = coordinator(&e, p);
+    let id = at_rest(&e, p, &format!("source = 'lead:{lead}'"));
+    sql(&e, "UPDATE projects SET lead_wakes = 1 WHERE id = ?1", p);
+    assert_eq!(who(&e, id), "maker");
+    // The one start of the day was yesterday's: it may be started.
+    let started = |ago: i64| {
+        let row = json!({"from_task": lead, "from_turn": 0, "from_actor": leads::NEWS, "from_name": "Workroom",
+            "to_task": lead, "text": "old", "needs_reply": 0, "reply_to": 0, "chain": 0, "hop": 0, "state": "delivered", "why": ""});
+        let (m, _) = e.db(|c| messages::write_message(c, &row)).unwrap();
+        sql(
+            &e,
+            &format!(
+                "UPDATE messages SET delivered_turn = 1, delivered_ts = {} WHERE id = ?1",
+                now() - ago
+            ),
+            m,
+        );
+    };
+    started(90_000);
+    assert_eq!(who(&e, id), "maker");
+    // It was today's: what waits, or settles, waits for its next turn, whoever starts that.
+    started(60);
+    assert_eq!(who(&e, id), "you");
+    lock(&e.lead_settling).insert(p);
+    assert_eq!(who(&e, id), "you");
+    lock(&e.lead_settling).remove(&p);
+    sql(
+        &e,
+        &format!(
+            "UPDATE messages SET from_actor = '{}' WHERE to_task = ?1 AND state = 'waiting'",
+            leads::NEWS_WAITS
+        ),
+        lead,
+    );
+    assert_eq!(who(&e, id), "you");
+    // At work, it reads all that waits.
+    sql(&e, "UPDATE tasks SET state = 'working' WHERE id = ?1", lead);
+    assert_eq!(who(&e, id), "maker");
+}
+
+/// The page asks for the state often: what it takes to say whose move each task waits for is read for all of them at
+/// once, and git is asked once for two commits, also over a restart.
+#[test]
+fn the_state_asks_no_more_for_more_tasks_at_rest() {
+    let dir = testdir::TestDir::new("wr", "moves-count");
+    let repo = dir.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let ran = std::process::Command::new("git")
+        .current_dir(&repo)
+        .args(["init", "-q", "-b", "main"])
+        .status();
+    assert!(ran.unwrap().success());
+    let commit = |text: &str| {
+        std::fs::write(repo.join("a.txt"), text).unwrap();
+        worktree::commit_all(&repo, text, "test").unwrap();
+        worktree::head(&repo).unwrap()
+    };
+    // The same files as at first, by way of others.
+    let (first, second, back) = (commit("one"), commit("two"), commit("one"));
+
+    let e = crate::engine::tests::engine_in(&dir, "");
+    let p = e
+        .db(|c| crate::project_folder::for_a_test(c, "p", &repo.to_string_lossy()))
+        .unwrap();
+    let lead = coordinator(&e, p);
+    let parent = at_rest(&e, p, "state = 'working'");
+    let ten_more = || {
+        for n in 0..10 {
+            let maker = match n {
+                0 | 1 => "driver = ''".to_string(),
+                2 | 3 => format!("driver = 'script', driver_ts = {}", now()),
+                4 | 5 => format!("driver = 'name:ci', driver_ts = {}", now()),
+                6 | 7 => format!("source = 'lead:{lead}'"),
+                _ => format!("parent_id = {parent}"),
+            };
+            let head = if n % 2 == 0 { &back } else { &second };
+            let id = at_rest(
+                &e,
+                p,
+                &format!("{maker}, base_sha = '{first}', head_sha = '{head}'"),
+            );
+            // On its workflow, as every task is; one in two with a failed check, on the commit it is at.
+            sql(&e, &format!("UPDATE tasks SET workflow = w.workflow, workflow_sha = w.sha, step = 'doing' FROM workflow_versions w WHERE w.workflow = '{}' AND tasks.id = ?1", crate::workflows::BUILTIN), id);
+            if n % 2 == 1 {
+                sql(&e, &format!("INSERT INTO checks (task_id, project_id, head, command, by, state, started_ts) VALUES (?1, {p}, '{head}', 'x', 'workroom', 'failed', 1)"), id);
+            }
+        }
+    };
+    let read = |e: &Engine| {
+        let state = e.state().unwrap();
+        let before = db::RUN.get();
+        assert_eq!(e.state().unwrap()["needs_you"], state["needs_you"]);
+        (db::RUN.get() - before, state)
+    };
+    ten_more();
+    let (few, state) = read(&e);
+    let whys: BTreeSet<&str> = state["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["move"]["why"].as_str())
+        .collect();
+    assert!(
+        whys.contains("answer") && whys.contains("check_failed"),
+        "{whys:?}"
+    );
+    for _ in 0..5 {
+        ten_more();
+    }
+    let (many, state) = read(&e);
+    assert_eq!(state["tasks"].as_array().unwrap().len(), 62);
+    assert_eq!(
+        many, few,
+        "queries of one reading: 60 tasks at rest, and 10"
+    );
+    // Thirty of the tasks are at one pair of commits; the others are known by their failed check.
+    let asked = |e: &Engine| e.moves.git_asked.load(Ordering::SeqCst);
+    assert_eq!(asked(&e), 1);
+    e.moves_tick();
+    let needs = state["needs_you"].clone();
+    drop(e);
+    let e = crate::engine::tests::engine_in(&dir, "");
+    let (_, state) = read(&e);
+    assert_eq!(
+        (asked(&e), &state["needs_you"]["count"]),
+        (0, &needs["count"])
+    );
 }

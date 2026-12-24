@@ -197,6 +197,8 @@ CREATE TABLE IF NOT EXISTS project_files (project_id INTEGER NOT NULL, name TEXT
   sha256 TEXT NOT NULL, by TEXT NOT NULL, task_id INTEGER NOT NULL DEFAULT 0, text INTEGER NOT NULL DEFAULT 0,
   ts INTEGER NOT NULL, PRIMARY KEY (project_id, name));
 CREATE TABLE IF NOT EXISTS drivers (name TEXT PRIMARY KEY, seen_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS same_work (base TEXT NOT NULL, head TEXT NOT NULL, same INTEGER NOT NULL,
+  PRIMARY KEY (base, head)) WITHOUT ROWID;
 ";
 
 /// Rows of `turns` or `sessions` as a reader gets them: a cost that was never reported is `null`, not 0. The
@@ -805,8 +807,20 @@ fn workflows(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many statements this thread has run through this file, for a test that holds how many something takes.
+    pub static RUN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn count_one() {
+    #[cfg(test)]
+    RUN.set(RUN.get() + 1);
+}
+
 /// Every row of a query, each as an object.
 pub fn rows(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>, String> {
+    count_one();
     let mut st = conn.prepare(sql).map_err(err)?;
     let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
     let mut found = st.query(params).map_err(err)?;
@@ -835,6 +849,7 @@ pub fn typed_one<T>(
     params: impl Params,
     from: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>,
 ) -> Result<Option<T>, String> {
+    count_one();
     let mut st = conn.prepare(sql).map_err(err)?;
     let mut found = st.query(params).map_err(err)?;
     match found.next().map_err(err)? {
@@ -848,6 +863,7 @@ pub fn one(conn: &Connection, sql: &str, params: impl Params) -> Result<Option<V
 }
 
 pub fn exec(conn: &Connection, sql: &str, params: impl Params) -> Result<usize, String> {
+    count_one();
     conn.execute(sql, params).map_err(err)
 }
 
