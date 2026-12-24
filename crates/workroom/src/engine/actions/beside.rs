@@ -211,8 +211,7 @@ impl Engine {
         true
     }
 
-    /// Stop the check that runs on the item, and drop one that waits behind it. One the person asked for goes on, and so
-    /// does one in the project's CI.
+    /// Stop the check that runs on the item, and drop one that waits behind it. One the person asked for goes on.
     fn check_not_needed(&self, task: &Value, word: &str) {
         let task_id = task["id"].as_i64().unwrap_or(0);
         if let Some(next) = lock(&self.checking).get_mut(&task_id) {
@@ -223,8 +222,7 @@ impl Engine {
             return;
         };
         let last = self.last_check(task_id);
-        if last["state"] != "running" || last["by"] == "person" || !self.check_can_be_stopped(task)
-        {
+        if last["state"] != "running" || last["by"] == "person" {
             return;
         }
         self.happened(
@@ -261,27 +259,13 @@ impl Engine {
         self.flow_state(at.task_id);
     }
 
-    /// Does a check run on the task that a person can end: here, not in the project's CI?
-    pub(super) fn check_can_be_stopped(&self, task: &Value) -> bool {
-        lock(&self.check_stops).contains_key(&task["id"].as_i64().unwrap_or(0))
-            && self
-                .row("projects", task["project_id"].as_i64().unwrap_or(0))
-                .is_ok_and(|p| !check_ci::in_ci(&p))
-    }
-
     /// End the check that runs on a task, at a person's word, and nothing else: its agent works on. It then says nothing
     /// of the work, as one that could not run.
     pub fn stop_check(&self, task_id: i64) -> R<Value> {
-        let task = self.row("tasks", task_id)?;
+        self.row("tasks", task_id)?;
         let Some(stop) = lock(&self.check_stops).get(&task_id).cloned() else {
             return Err(no(409, "no check runs on this task now"));
         };
-        if !self.check_can_be_stopped(&task) {
-            return Err(no(
-                409,
-                "this check runs in the project's CI, which Workroom cannot stop: stop it there",
-            ));
-        }
         self.rec("person", "check.stop", &subject(task_id), json!({}))
             .map_err(|e| no(500, e))?;
         stop.by_a_person();

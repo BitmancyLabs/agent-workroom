@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "10:40",
+  "kind": "improved",
+  "title": "A check on GitHub can be stopped too",
+  "body": "When a project's check runs on GitHub, **Stop the check** now ends it there. A review step that is set to stop the check when the reader wants changes does the same, so the next round does not wait behind a check nobody needs any more.",
+  "open": "",
+  "moved": []
+}

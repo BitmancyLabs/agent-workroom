@@ -67,6 +67,7 @@ RULES = [
     # Checks, setup and what follows a finish.
     (ENGINE + "finish_online.rs", "flow:online_clash page:online-clash flow:base_remote"),
     (ENGINE + "check.rs", "flow:check_fix flow:check_ci flow:quick_check flow:packages page:check-fix flow:venv_links"),
+    (ENGINE + "check_ci.rs", "flow:check_ci"),
     (ENGINE + "check_fix.rs", "flow:quick_check flow:slow_calls"),
     (ENGINE + "quick_check.rs", "flow:check_fix flow:own_words"),
     # A quick check made from the person's own sentences: Workroom's part, and the reader it puts in the project.

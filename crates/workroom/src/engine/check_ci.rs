@@ -23,6 +23,8 @@
 //!   that began only when a cancelled run and all else of the same run of the workflow was over, and then failed, is
 //!   taken for the cancelled one's echo (many projects have one job that only reports whether all the others
 //!   passed), and does not make the check a failed one ([`failed_apart`]).
+//! - **It can be stopped** as a local check can, by the person or by the step it runs in: the workflow runs of the
+//!   commit are cancelled, and the branch goes. So the next check of the task does not wait for one nobody needs.
 //!
 //! The person's CI must run on pushes to `workroom-check/*` branches; when no check starts within [`CI_START`], the
 //! check could not run, and says so. GitHub (github.com) only.
@@ -59,6 +61,12 @@ const LOG_LINES: usize = 25;
 const MAX_LOG: u64 = 32 << 20;
 /// gh's answers about a commit's check runs and suites, a line each (its `--jq`).
 const RUNS_JQ: &str = r#".check_runs[] | [.id, .name, .status, (.conclusion // ""), (.html_url // ""), ((.started_at // "") | (fromdateiso8601? // 0)), ((.completed_at // "") | (fromdateiso8601? // 0)), (.check_suite.id // 0)] | @tsv"#;
+/// gh's answer about a commit's workflow runs, a line each: the run's number and how far it is. Only those of a branch
+/// that Workroom pushed ([`CI_BRANCH`]).
+const WORKFLOW_RUNS_JQ: &str = r#".workflow_runs[] | select((.head_branch // "") | startswith("workroom-check/")) | [.id, .status] | @tsv"#;
+/// How many times Workroom looks for the workflow runs of a commit whose check was stopped, a few seconds apart: those
+/// of a commit pushed a moment ago may not be there yet.
+const STOP_LOOKS: u32 = 4;
 const SUITES_JQ: &str = r#".check_suites[] | select(.latest_check_runs_count > 0) | .status"#;
 
 /// Does the project run its check in its CI?
@@ -298,23 +306,81 @@ fn unfinished_runs(runs: &[Run]) -> Vec<String> {
     ids
 }
 
+/// Waits as long as `wait`, or until the check is to stop: whether it is.
+fn stopped_within(stop: &AtomicBool, wait: Duration) -> bool {
+    let until = std::time::Instant::now() + wait;
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if stop.load(Ordering::SeqCst) || left.is_zero() {
+            return stop.load(Ordering::SeqCst);
+        }
+        std::thread::sleep(left.min(Duration::from_millis(200)));
+    }
+}
+
 impl Engine {
+    /// Cancel one workflow run: whether GitHub took it.
+    fn ci_cancel(&self, dir: &Path, (owner, repo): (&str, &str), id: &str) -> bool {
+        let path = format!("repos/{owner}/{repo}/actions/runs/{id}/cancel");
+        let args = ["api", "-X", "POST", &path];
+        self.ci_run(dir, "gh", &args, crate::ask::MAX_ANSWER)
+            .is_ok()
+    }
+
+    /// The check was stopped: cancel every workflow run of its commit that has not ended, those whose jobs have not all
+    /// begun included, and say how that went. Checks of another CI, which gh cannot stop, go on unread.
+    fn ci_stop_all(&self, dir: &Path, (owner, repo): (&str, &str), commit: &str) -> String {
+        let path = format!("repos/{owner}/{repo}/actions/runs?head_sha={commit}&per_page=100");
+        let args = ["api", &path, "--jq", WORKFLOW_RUNS_JQ];
+        let (mut answered, mut asked) = (false, false);
+        let mut found: Vec<String> = Vec::new();
+        let mut refused: Vec<String> = Vec::new();
+        for look in 0..STOP_LOOKS {
+            if look > 0 {
+                std::thread::sleep(Duration::from_secs(3));
+            }
+            let Ok(lines) = self.ci_run(dir, "gh", &args, crate::ask::MAX_ANSWER) else {
+                continue;
+            };
+            answered = true;
+            let runs: Vec<(&str, &str)> =
+                lines.lines().filter_map(|l| l.split_once('\t')).collect();
+            for (id, status) in &runs {
+                let new = !found.iter().any(|f| f == id);
+                if new && id.bytes().all(|b| b.is_ascii_digit()) {
+                    found.push(id.to_string());
+                    if *status != "completed" && !self.ci_cancel(dir, (owner, repo), id) {
+                        refused.push(id.to_string());
+                    }
+                }
+            }
+            // The runs of one push do not all appear at once: one more look after the one that found some.
+            if asked {
+                break;
+            }
+            asked = !found.is_empty();
+        }
+        if !answered {
+            "The check was stopped. Workroom could not ask GitHub for this commit's runs, so they may go on there. They are not read.\n".into()
+        } else if found.is_empty() {
+            "The check was stopped. Workroom found no run of this commit to stop in the project's CI: one that begins later goes on there and is not read.\n".into()
+        } else if refused.is_empty() {
+            "The check was stopped, and with it what still ran of this commit in the project's CI.\n".into()
+        } else {
+            format!(
+                "The check was stopped. GitHub did not let Workroom stop {} of its runs, which go on there and are not read: {}.\n",
+                refused.len(),
+                refused.join(", ")
+            )
+        }
+    }
+
     /// Stop the workflow runs of the commit that still run, once one of its checks failed: the CI's minutes and
     /// runners go to the next check. Says the names of the checks that were still running; a run that cannot be
     /// stopped (the sign-in may not allow it) runs on, and its end is not read.
     fn ci_stop_rest(&self, dir: &Path, (owner, repo): (&str, &str), runs: &[Run]) -> Vec<String> {
         for id in unfinished_runs(runs) {
-            let _ = self.ci_run(
-                dir,
-                "gh",
-                &[
-                    "api",
-                    "-X",
-                    "POST",
-                    &format!("repos/{owner}/{repo}/actions/runs/{id}/cancel"),
-                ],
-                crate::ask::MAX_ANSWER,
-            );
+            self.ci_cancel(dir, (owner, repo), &id);
         }
         runs.iter().filter(|r| !r.2).map(|r| r.1.clone()).collect()
     }
@@ -351,8 +417,15 @@ impl Engine {
         }
     }
 
-    /// The check of `head` (task `key`, such as `t7`) in the project's CI. See the module's words.
-    pub(super) fn check_in_ci(&self, project: &Value, head: &str, key: &str) -> CheckEnd {
+    /// The check of `head` (task `key`, such as `t7`) in the project's CI, until it ends or is to `stop`. See the
+    /// module's words.
+    pub(super) fn check_in_ci(
+        &self,
+        project: &Value,
+        head: &str,
+        key: &str,
+        stop: &AtomicBool,
+    ) -> CheckEnd {
         let error = |why: String| CheckEnd {
             state: "error",
             exit_code: None,
@@ -462,6 +535,19 @@ impl Engine {
         if left.is_some() && goes_on.is_none() {
             let _ = git(&["push", "--quiet", &remote, &format!(":{there}")]);
         }
+        if stop.load(Ordering::SeqCst) {
+            let Some(theirs) = &goes_on else {
+                return error(
+                    "it was stopped before anything was pushed to the project's CI".into(),
+                );
+            };
+            let output = self.ci_stop_all(&dir, (&owner, &repo), theirs);
+            let _ = git(&["push", "--quiet", &remote, &format!(":{there}")]);
+            return CheckEnd {
+                output,
+                ..error("it was stopped".into())
+            };
+        }
         let refused = match &goes_on {
             Some(_) => None,
             None => self.ci_push(&dir, &remote, &format!("{commit}:{there}")),
@@ -481,6 +567,7 @@ impl Engine {
             (&owner, &repo),
             &commit,
             &format!("to {branch} on {remote} ({url})"),
+            stop,
         );
         // GitHub runs the workflows of the pushed commit itself: a task branched before its base's CI ran on these
         // branches has workflows that do not, and only bringing the base in (Update) changes that.
@@ -536,6 +623,7 @@ impl Engine {
         (owner, repo): (&str, &str),
         commit: &str,
         pushed: &str,
+        stop: &AtomicBool,
     ) -> CheckEnd {
         let mut said = format!(
             "[Workroom] The check runs in the project's CI: the commit's files were pushed as {} {pushed}.\n",
@@ -560,7 +648,11 @@ impl Engine {
         let mut wait = Duration::from_secs(3);
         let mut refused = 0;
         let runs = loop {
-            std::thread::sleep(wait);
+            if stopped_within(stop, wait) {
+                said.push_str(&self.ci_stop_all(dir, (owner, repo), commit));
+                // Whoever stopped it says why (`check::Stop`).
+                return ended("error", "it was stopped".into(), &said);
+            }
             wait = (wait * 2).min(Duration::from_secs(20));
             let asked = gh("check-runs", RUNS_JQ).and_then(|lines| {
                 let runs = runs_of(&lines).ok_or_else(|| {
