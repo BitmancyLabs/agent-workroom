@@ -9,6 +9,7 @@ use rusqlite::{Connection, Params};
 use serde_json::{json, Map, Value};
 
 pub mod folders;
+pub mod together;
 pub mod tries;
 
 /// The meter (`meter`: one row a turn, with what its program reported; a number it did not report is NULL, not 0)
@@ -311,6 +312,7 @@ fn bring_up(conn: &Connection, steps: &[Step]) -> Result<bool, String> {
         step(conn)?;
     }
     tries::bring_up(conn)?;
+    together::bring_up(conn)?;
     crate::uid::bring_up(conn)?;
     folders::whole_rows(conn)?;
     if before.2 < steps.len() as i64 {

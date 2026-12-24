@@ -306,6 +306,7 @@ const PERMISSIONS: &[(&str, &[&str])] = &[
         "shares",
         &["project_id", "task_id", "scope", "folder", "state"],
     ),
+    ("project_links", &["project_id", "also_id"]),
 ];
 
 /// A column that says what may be done without asking, or that has something done by itself.

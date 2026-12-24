@@ -3,9 +3,9 @@
 //! | Job | Call |
 //! |---|---|
 //! | start a session in a fence | [`Session::start`]: the session gets its own folder on the host side and an empty work copy in it |
-//! | pass files in | [`Session::hand_in`]: a host folder into the work copy (`copy::copy_in`) |
+//! | pass files in | [`Session::hand_in`]: a host folder into the work copy (`copy::copy_in`). [`Session::hand_in_more`] gives a further folder a work copy of its own |
 //! | run a command in it | [`Session::command`]: a ready [`Command`] that starts a program behind this session's fence. Its three standard streams are the caller's to wire, so input and output are streams |
-//! | pass files out | [`Session::take_back`]: what the agent wrote comes back (`copy::copy_out`). The [`Receipt`] it returns can be made nowhere else: code that will only act on a folder that came back through this path asks for one |
+//! | pass files out | [`Session::take_back`]: what the agent wrote comes back (`copy::copy_out`); [`Session::take_back_more`] for a further folder. The [`Receipt`] it returns can be made nowhere else: code that will only act on a folder that came back through this path asks for one |
 //! | stop it | [`Session::stop`] ends what still runs in the session's scopes; [`Session::discard`] removes its folder's contents |
 //! | report what the fence is | [`Session::describe`], in the words the page shows |
 //!
@@ -20,7 +20,8 @@
 //! The session's folder (`dir`) is made by the caller: empty, this user's alone. In it: `work/` (the work copy),
 //! `status/N` (one record file for each command started behind a fence), `scratch/` (each command's `/tmp` and
 //! `/var/tmp` while it runs, unless the caller keeps them elsewhere: [`Start::scratch`]), `sock/` (the folder for the relay's
-//! socket, when a relay is asked for; the caller starts the relay there), and `hand-in.list`.
+//! socket, when a relay is asked for; the caller starts the relay there), and `hand-in.list`. With further folders also
+//! `more/NAME` (the work copy of each) and `more-NAME.list`.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -37,6 +38,8 @@ use crate::{copy, env, none, pause, remove, sys, Backend};
 /// The program that stops a scope, by absolute path (never looked up).
 pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const LIST_NAME: &str = "hand-in.list";
+/// The folder in the session's own that holds the further work copies.
+const MORE: &str = "more";
 
 /// Why a call on a session did not do its job.
 #[derive(Debug)]
@@ -257,6 +260,8 @@ pub struct Session {
     chosen: Option<none::Chosen>,
     id: String,
     host: Option<PathBuf>,
+    /// The further folders handed in, by the names of their work copies.
+    more: BTreeMap<String, PathBuf>,
     runs: u32,
     units: Vec<String>,
 }
@@ -392,6 +397,7 @@ impl Session {
         let work = start.dir.join("work");
         let spec = Spec {
             work_copy: work.clone(),
+            more_work: Vec::new(),
             work_read_only: start.work_read_only,
             work_same_place: start.work_same_place,
             login_dir: start.login_dir,
@@ -428,6 +434,7 @@ impl Session {
             chosen: start.chosen,
             id,
             host: None,
+            more: BTreeMap::new(),
             runs: 0,
             units: Vec::new(),
         })
@@ -437,9 +444,17 @@ impl Session {
         self.backend
     }
 
-    /// The work copy: the one folder of the host's that the session's programs can write.
+    /// The work copy: the folder the session's programs start in, and with the further ones ([`Session::more_copy`])
+    /// all of the host's that they can write.
     pub fn work_copy(&self) -> &Path {
         &self.work
+    }
+
+    /// The work copy of the further folder handed in as `name`. To the session's programs it is `../more/NAME`.
+    pub fn more_copy(&self, name: &str) -> Option<PathBuf> {
+        self.more
+            .contains_key(name)
+            .then(|| self.dir.join(MORE).join(name))
     }
 
     /// The folders the sandbox was made with that lie right below `place` in it, read-only: each one's name there, and
@@ -477,14 +492,63 @@ impl Session {
         if self.host.is_some() {
             return refused("this session's work copy has been filled already");
         }
-        let (list, report) = copy::copy_in(host, &self.work, &self.limits).map_err(Error::Copy)?;
-        write_new(&self.list_path(), &list.render()).map_err(|e| {
-            Error::Refused(format!(
-                "the hand-in list could not be written ({e}); discard this session"
-            ))
-        })?;
+        self.host_of_its_own(host)?;
+        let report = fill(host, &self.work, &self.list_path(), &self.limits)?;
         self.host = Some(host.to_path_buf());
         Ok(report)
+    }
+
+    /// Job 3, in, for a further folder: give `host` a work copy of its own, called `name`. The commands started after
+    /// this one can write it as they can the work copy. The limits are for each copy by itself.
+    pub fn hand_in_more(&mut self, name: &str, host: &Path) -> Result<copy::InReport, Error> {
+        if !plain_name(name) {
+            return refused(format!(
+                "a further work copy needs a plain name of letters, digits, `.`, `-` and `_` that does not begin with `.` or `-` (got {name:?})"
+            ));
+        }
+        if self.more.contains_key(name) {
+            return refused(format!("a further work copy is called {name:?} already"));
+        }
+        self.host_of_its_own(host)?;
+        let dir = sys::open_dir_readable(&self.dir)
+            .and_then(|top| {
+                match sys::mkdir_at(&top, MORE.as_ref(), 0o700) {
+                    Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+                    _ => {}
+                }
+                let more = self.dir.join(MORE);
+                sys::mkdir_at(&sys::open_dir_readable(&more)?, name.as_ref(), 0o700)?;
+                Ok(more.join(name))
+            })
+            .map_err(|e| Error::Refused(format!("cannot make the work copy {name:?}: {e}")))?;
+        let report = fill(host, &dir, &self.more_list_path(name), &self.limits)?;
+        self.more.insert(name.to_string(), host.to_path_buf());
+        self.spec.more_work.push(dir);
+        Ok(report)
+    }
+
+    /// Refuse a host folder that is one handed in already, or lies in one, or holds one: the same files would come back
+    /// from two work copies, and the later would undo the earlier.
+    fn host_of_its_own(&self, host: &Path) -> Result<(), Error> {
+        let real = |path: &Path| {
+            std::fs::canonicalize(path)
+                .map_err(|e| Error::Refused(format!("the host folder {}: {e}", path.display())))
+        };
+        for other in self.host.iter().chain(self.more.values()) {
+            let (new, old) = (real(host)?, real(other)?);
+            if new.starts_with(&old) || old.starts_with(&new) {
+                return refused(format!(
+                    "{} and {} must not be inside one another: each work copy is of a folder of its own",
+                    host.display(),
+                    other.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn more_list_path(&self, name: &str) -> PathBuf {
+        self.dir.join(format!("{MORE}-{name}.list"))
     }
 
     /// Job 2: a command that starts `argv` behind this session's fence. The caller sets its three streams,
@@ -639,25 +703,16 @@ impl Session {
                 "nothing was handed in, so there is no folder to take anything back to",
             );
         };
-        let list_path = self.list_path();
-        let list = std::fs::read_to_string(&list_path)
-            .map_err(|e| e.to_string())
-            .and_then(|text| copy::List::parse(&text))
-            .map_err(|why| Error::Refused(format!("the hand-in list cannot be used: {why}")))?;
-        let (report, new_list) = copy::copy_out(&self.work, &host, Some(&list), &self.limits, None)
-            .map_err(Error::Copy)?;
-        // If this write fails the list is one copy behind: the next copy then reads the files it already took
-        // as changed on the host and leaves them, which loses nothing. The receipt says so.
-        let list_behind = new_list.and_then(|new_list| {
-            replace(&list_path, &new_list.render())
-                .err()
-                .map(|e| e.to_string())
-        });
-        Ok(Receipt {
-            host,
-            report,
-            list_behind,
-        })
+        bring_back(&self.work, host, &self.list_path(), &self.limits)
+    }
+
+    /// Job 3, out, for the further folder that was handed in as `name`. Each folder comes back by itself: one that is
+    /// refused leaves the others as they are.
+    pub fn take_back_more(&mut self, name: &str) -> Result<Receipt, Error> {
+        let (Some(work), Some(host)) = (self.more_copy(name), self.more.get(name).cloned()) else {
+            return refused(format!("no further folder was handed in as {name:?}"));
+        };
+        bring_back(&work, host, &self.more_list_path(name), &self.limits)
     }
 
     /// Job 4: end what still runs in this session's scopes. Returns the scopes that were running and are
@@ -739,6 +794,16 @@ impl Session {
                         bwrap::SANDBOX_WORK
                     ));
                 }
+                lines.extend(self.more.iter().map(|(name, host)| {
+                    let how = match self.spec.work_read_only {
+                        true => "read-only",
+                        false => "writable",
+                    };
+                    format!(
+                        "also sees: a work copy of {} at ../{MORE}/{name} ({how})",
+                        host.display()
+                    )
+                }));
                 if let Some(login) = &self.spec.login_dir {
                     lines.push(format!(
                         "also sees: its login folder {} (writable)",
@@ -772,6 +837,12 @@ impl Session {
                             .to_string(),
                     );
                 }
+                lines.extend(self.more.iter().map(|(name, host)| {
+                    format!(
+                        "work copy: {} has one of its own at ../{MORE}/{name}",
+                        host.display()
+                    )
+                }));
                 lines.push(match &self.spec.scope {
                     Some(scope) => format!(
                         "limits: {} of memory and {} processes for each command; what it leaves running ends with the session",
@@ -789,6 +860,59 @@ impl Session {
             lines,
         })
     }
+}
+
+/// Is `name` one that a folder, a list file and a path can be made of as it is?
+fn plain_name(name: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    !name.is_empty()
+        && name.len() <= 100
+        && !name.starts_with(['.', '-'])
+        && name.chars().all(plain)
+}
+
+/// Fill the empty folder `work` from `host`, and write the hand-in list to `list`.
+fn fill(
+    host: &Path,
+    work: &Path,
+    list: &Path,
+    limits: &copy::Limits,
+) -> Result<copy::InReport, Error> {
+    let (handed, report) = copy::copy_in(host, work, limits).map_err(Error::Copy)?;
+    write_new(list, &handed.render()).map_err(|e| {
+        Error::Refused(format!(
+            "the hand-in list could not be written ({e}); discard this session"
+        ))
+    })?;
+    Ok(report)
+}
+
+/// Take what the agent wrote in `work` back into `host`, against the hand-in list at `list_path`, and bring that up to
+/// date.
+fn bring_back(
+    work: &Path,
+    host: PathBuf,
+    list_path: &Path,
+    limits: &copy::Limits,
+) -> Result<Receipt, Error> {
+    let list = std::fs::read_to_string(list_path)
+        .map_err(|e| e.to_string())
+        .and_then(|text| copy::List::parse(&text))
+        .map_err(|why| Error::Refused(format!("the hand-in list cannot be used: {why}")))?;
+    let (report, new_list) =
+        copy::copy_out(work, &host, Some(&list), limits, None).map_err(Error::Copy)?;
+    // If this write fails the list is one copy behind: the next copy then reads the files it already took
+    // as changed on the host and leaves them, which loses nothing. The receipt says so.
+    let list_behind = new_list.and_then(|new_list| {
+        replace(list_path, &new_list.render())
+            .err()
+            .map(|e| e.to_string())
+    });
+    Ok(Receipt {
+        host,
+        report,
+        list_behind,
+    })
 }
 
 /// The environment of a process a session starts on the host side, by the allowed-list rule: nothing of the

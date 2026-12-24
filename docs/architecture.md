@@ -1552,6 +1552,10 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   next read, whoever changed it) loses its answers and its tasks', and the folder shares that now cross organizations
   (`Engine::projects_moved`); the entry is `project.left_behind`. Workroom compares the file with what it read before, so
   a move made while it is stopped is not seen.
+- **A project whose tasks may change another one** (not to be used yet) is a row of `project_links`, which only a person's
+  request writes (`engine/together.rs`). It holds one way, between two projects of one organization of which neither is
+  archived, and that is asked each time it is used, so a move that was not seen gives nothing away. A move that was
+  seen takes the rows out, and a copy of the database put back brings none back that was taken out since.
 - **An "always allow" answers what already waits.** An agent often asks for several things at once. When the person
   allows one always, the other requests that wait, in the task or in every task of the project as they chose, are
   decided again by the whole gate, on their whole input (`Engine::allow_covered`). Only one that comes out as allowed

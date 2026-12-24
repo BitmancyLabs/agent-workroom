@@ -234,6 +234,10 @@ pub const ACTIONS: &[Action] = &[
         "took back {grants_dropped} \"always allow\" answers and the shared folders of a project that is now in the organization {org}",
     ),
     a(
+        "project.together",
+        "chose which other projects a project's tasks may change too ({count})",
+    ),
+    a(
         "project.workflow",
         "set the workflow of a project's new tasks to {workflow}",
     ),

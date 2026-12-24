@@ -90,6 +90,66 @@ fn the_five_jobs_behind_bubblewrap() {
 }
 
 #[test]
+fn further_folders_go_in_and_come_back_each_by_itself_behind_bubblewrap() {
+    cases::further_folders_go_in_and_come_back_each_by_itself(&Bwrap);
+}
+
+#[test]
+fn further_folders_go_in_and_come_back_each_by_itself_with_no_fence() {
+    cases::further_folders_go_in_and_come_back_each_by_itself(&NoFence);
+}
+
+#[test]
+fn the_first_folder_is_held_apart_from_a_further_one_handed_in_before_it() {
+    let place = Place::new("more-first");
+    let mut session = Session::start(place.start(Backend::Bwrap)).expect("starts");
+    session
+        .hand_in_more("site", &place.host())
+        .expect("handed in");
+    assert!(refusal(session.hand_in(&place.host())).contains("inside one another"));
+}
+
+#[test]
+fn further_work_copies_are_held_as_the_work_copy_is() {
+    // Each line of the script tries one thing and says what came of it.
+    let tries = "
+        t() { if (eval \"$2\") 2>/dev/null; then echo \"$1 yes\"; else echo \"$1 no\"; fi; }
+        t in-the-copy 'echo x > ../more/site/new.txt'
+        t beside-the-copies 'echo x > ../more/lost.txt'
+        t copy-renamed 'mv ../more/site ../more/other'
+        t host-folder-seen 'test -e HOST'";
+    let answers = |same_place: bool, read_only: bool| {
+        let place = Place::new(&format!("more-held-{same_place}-{read_only}"));
+        let mut start = place.start(Backend::Bwrap);
+        start.work_same_place = same_place;
+        start.work_read_only = read_only;
+        let mut session = Session::start(start).expect("starts");
+        session
+            .hand_in_more("site", &place.host())
+            .expect("handed in");
+        let script = tries.replace("HOST", &place.host().display().to_string());
+        let mut run = session.command(&sh(&script)).expect("a command");
+        let out = run.command.output().expect("runs");
+        assert_eq!(
+            session.outcome(&run, out.status),
+            Outcome::Program(0),
+            "{out:?}"
+        );
+        // Whatever it could write there is not on this machine.
+        assert!(!place.session().join("more/lost.txt").exists());
+        let said = String::from_utf8_lossy(&out.stdout);
+        said.split_whitespace()
+            .filter(|w| *w == "yes" || *w == "no")
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for same_place in [true, false] {
+        assert_eq!(answers(same_place, false), "yes no no no");
+        assert_eq!(answers(same_place, true), "no no no no");
+    }
+}
+
+#[test]
 fn a_programs_own_exit_codes_are_the_programs_behind_bubblewrap() {
     cases::a_programs_own_exit_codes_are_the_programs(&Bwrap);
 }

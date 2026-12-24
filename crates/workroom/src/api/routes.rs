@@ -77,6 +77,13 @@ fn answer(
     {
         return Err(crate::engine::tries::not_yet());
     }
+    // Nor one that changes several projects.
+    if parts.get(1) == Some(&"projects")
+        && parts.get(3) == Some(&"together")
+        && !crate::engine::together::in_use()
+    {
+        return Err(crate::engine::together::not_yet());
+    }
     match (req.method.as_str(), parts) {
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
         ("GET", ["api", "state"]) => reading(|| {
@@ -142,6 +149,8 @@ fn answer(
         ("POST", ["api", "projects", id, "rules", rule, "remove"]) => {
             engine.remove_project_rule(id_of(id)?, id_of(rule)?)
         }
+        ("GET", ["api", "projects", id, "together"]) => engine.together_view(id_of(id)?),
+        ("POST", ["api", "projects", id, "together"]) => engine.set_together(id_of(id)?, &body),
         ("POST", ["api", "projects", id, "tries"]) => engine.create_try(id_of(id)?, &body),
         ("GET", ["api", "projects", id, "tries", t]) => engine.try_view(id_of(id)?, id_of(t)?),
         ("POST", ["api", "projects", id, "tries", t, "start"]) => {
