@@ -52,6 +52,7 @@ use crate::workflows::{
 
 mod agents;
 mod beside;
+mod between;
 pub(super) use beside::{check_says_it, ENDED_EARLY};
 mod blocked;
 mod children;
@@ -293,6 +294,8 @@ impl Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
+        // While the item is still held: whoever takes it next says anew that a list is at work.
+        self.engine.acts_no_more(self.task_id);
         // Counted before the set changes, under its lock: whoever sees the count as it was sees the set as it was.
         let mut flowing = lock(&self.engine.flowing);
         self.engine.flow_changes.fetch_add(1, Ordering::SeqCst);
@@ -474,6 +477,25 @@ const MAKING: &str =
 /// Was this refused only because the task's workflow, or the command for its made files, had the task just then?
 pub(super) fn is_busy(refused: &Refusal) -> bool {
     [BUSY, MAKING].contains(&refused.text.as_str())
+}
+
+/// Change what a task's row says of its workflow, with whatever else `c` writes.
+fn flow_put_in(
+    c: &Connection,
+    task_id: i64,
+    change: impl FnOnce(&mut Value),
+) -> Result<(), String> {
+    let Some(task) = db::one(c, "SELECT flow FROM tasks WHERE id = ?1", params![task_id])? else {
+        return Ok(());
+    };
+    let mut flow = Flow::of(&task);
+    change(&mut flow.0);
+    db::exec(
+        c,
+        "UPDATE tasks SET flow = ?1 WHERE id = ?2",
+        params![flow.text(), task_id],
+    )
+    .map(|_| ())
 }
 
 impl Engine {
@@ -742,20 +764,7 @@ impl Engine {
     // ------------------------------------------------------------------ the task's row
 
     fn flow_put(&self, task_id: i64, change: impl FnOnce(&mut Value)) {
-        let _ = self.db(|c| {
-            let Some(task) = db::one(c, "SELECT flow FROM tasks WHERE id = ?1", params![task_id])?
-            else {
-                return Ok(());
-            };
-            let mut flow = Flow::of(&task);
-            change(&mut flow.0);
-            db::exec(
-                c,
-                "UPDATE tasks SET flow = ?1 WHERE id = ?2",
-                params![flow.text(), task_id],
-            )
-            .map(|_| ())
-        });
+        let _ = self.db(|c| flow_put_in(c, task_id, change));
     }
 
     /// The commit the task's branch is at now; empty when the task has no worktree yet, or it cannot be read.
@@ -996,6 +1005,7 @@ impl Engine {
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("");
             f["why"] = json!("");
+            between::acts(f, "enter");
         });
         self.emit(
             task_id,
@@ -1074,6 +1084,9 @@ impl Engine {
                 .as_array()
                 .cloned()
                 .unwrap_or_default();
+            if !actions.is_empty() {
+                self.flow_put(task_id, |f| between::acts(f, &trigger));
+            }
             let mut next = None;
             for action in &actions {
                 match self.flow_act(&at, action, &mut chain) {
@@ -1405,7 +1418,7 @@ impl Engine {
                 )
             })?;
         let moves = flow.moves() + 1;
-        let mut flow = flow.rested();
+        let mut flow = flow.rested().entering(&target);
         flow.0["moves"] = json!(moves);
         flow.0["limit"] = json!(limit.is_some());
         // A step that says nothing of what happens on entering asks nobody: an item a limit sent there waits for the

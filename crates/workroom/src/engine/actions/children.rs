@@ -296,7 +296,10 @@ impl Engine {
         // Asked again with the task held, a turn's end included: the items are marked as answered only when the
         // list is about to run, before it, so that an item this list makes is waited for anew.
         if self.children_due(task_id) {
-            self.flow_put(task_id, |f| f["kids"] = json!("done"));
+            self.flow_put(task_id, |f| {
+                f["kids"] = json!("done");
+                between::acts(f, "children_done");
+            });
             self.flow_chain(
                 task_id,
                 "children_done",

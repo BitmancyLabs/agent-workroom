@@ -114,7 +114,11 @@ impl Engine {
             let target = step_of(&parsed, &to)
                 .ok_or_else(|| no(500, format!("the workflow has no step {to:?}")))?;
             let mut visits = visits_of(&task);
-            let flow = Flow::of(&task).rested().fresh_round(&visits).text();
+            let flow = Flow::of(&task)
+                .rested()
+                .entering(target)
+                .fresh_round(&visits)
+                .text();
             let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
             visits[to.as_str()] = json!(count);
             let mut detail = json!({"from": from, "to": to, "workflow": workflow, "workflow_sha": sha, "visits": count,

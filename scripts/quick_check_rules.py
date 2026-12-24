@@ -123,6 +123,7 @@ RULES = [
     (ENGINE + "actions/limits.rs", "flow:fresh_rounds"),
     (ENGINE + "actions/project_check.rs", "flow:check_step"),
     (ENGINE + "actions/project_check.rs", "page:check-step flow:beside flow:stop_rest"),
+    (ENGINE + "actions/between.rs", "flow:cut_between"),
     (ENGINE + "actions/beside.rs", "flow:beside flow:stop_rest page:beside"),
     (ENGINE + "ended_early.rs", "flow:stop_rest page:beside"),
     (ENGINE + "actions/command.rs", "flow:packages flow:big_copy"),

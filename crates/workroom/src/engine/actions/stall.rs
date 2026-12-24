@@ -132,7 +132,10 @@ impl Engine {
             step,
             trigger: "stall_after".into(),
         };
-        self.flow_put(task_id, |f| f["stall_tried"] = json!(since));
+        self.flow_put(task_id, |f| {
+            f["stall_tried"] = json!(since);
+            between::acts(f, &at.trigger);
+        });
         // What the last turn came to, if any: an agent that failed and a machine that did read differently.
         let last = self
             .db(|c| {

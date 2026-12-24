@@ -790,7 +790,10 @@ you, and says so. An item that waits for the project's check goes on waiting, an
 agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does,
 and what follows its end (`use_outcome`, say) follows as if it had not been cut; only the third cut in a row of one
 conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
-before it stopped, gets its `children_done` at the start, and an item whose blockers all ended meanwhile its `unblocked`.
+before it stopped, gets its `children_done` at the start, and an item whose blockers all ended meanwhile its `unblocked`. A
+Workroom that is told to stop first lets a workflow that is acting come to rest, for a few seconds at most. One that ends in a
+crash or a power cut may catch an item between two things: its agent's turn has ended and the workflow has not gone on from it,
+or it has moved and its new step's actions have not run. Such an item stays where it is, waits for you, and says so.
 
 **In the record** (every action it can hold is listed in [record.md](record.md)). Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
 event that set it off as `principal` (`person`, `turn:N`, `item:N`, `children`, and for an item that was not made

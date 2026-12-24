@@ -259,6 +259,8 @@ impl Engine {
             if from_line.is_some() {
                 self.leave_line(task_id);
             }
+            // Said with the item's row before the message is out of the line, where a next start would find it.
+            self.message_begins(task_id);
             // What goes is the message as it is when it leaves the line, with any change the person made till then.
             let Ok(Some(taken)) = self.db(|c| take_queued(c, id)) else {
                 return;

@@ -2,7 +2,8 @@
 //! (SIGINT), or that terminal closes (SIGHUP).
 //!
 //! It still ends at once and waits for no turn. But first it writes on each turn that runs that it was told to
-//! (`turns.cut_why`), so that the next start does not take the cut for a fault the turn may have caused (`cuts.rs`).
+//! (`turns.cut_why`), so that the next start does not take the cut for a fault the turn may have caused (`cuts.rs`), and
+//! an item whose turn ended just now goes on to where it rests (`actions/between.rs`), which nothing does after a start.
 //! What cannot be caught writes nothing and is a fault, as it should be: a crash, SIGKILL (the kernel's when memory is
 //! out, too) and a power cut.
 //!
@@ -24,6 +25,9 @@ const DEFAULT: usize = 0;
 const IGNORED: usize = 1;
 /// The longest the write may take: well under the 30 seconds systemd gives (`service.rs`).
 const AT_MOST: Duration = Duration::from_secs(2);
+/// The longest the workflows' own actions are let go on: they take milliseconds, the start of an agent's turn a second or
+/// two. What takes longer is said after the next start.
+const ACTIONS_AT_MOST: Duration = Duration::from_secs(5);
 
 const WHY: &str = "Workroom was told to stop (its service was stopped or restarted, it was ended in its terminal, or this machine went down)";
 
@@ -80,9 +84,12 @@ pub(super) fn listen(engine: &Arc<Engine>) {
                     .name("cut-on-purpose".into())
                     .spawn(move || {
                         engine.cut_on_purpose(WHY);
+                        engine.let_workflows_rest(ACTIONS_AT_MOST);
+                        // And what these began meanwhile.
+                        engine.cut_on_purpose(WHY);
                         let _ = done.send(());
                     });
-                let _ = written.recv_timeout(AT_MOST);
+                let _ = written.recv_timeout(AT_MOST + ACTIONS_AT_MOST);
             }
             end();
         });

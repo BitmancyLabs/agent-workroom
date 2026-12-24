@@ -907,6 +907,7 @@ impl Engine {
         // A person's move ends a wait and begins a round: the task is where they put it, with every step's tries.
         let flow = actions::Flow::of(&task)
             .rested()
+            .entering(step)
             .fresh_round(&visits)
             .text();
         let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;

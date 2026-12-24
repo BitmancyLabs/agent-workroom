@@ -15,6 +15,8 @@ impl Engine {
     /// as it did, and carries out what follows it then. With `only`, that task alone, once its cut turn's work is
     /// back; without, every task but those whose work is still to come.
     pub(in crate::engine) fn flow_recover(&self, only: Option<i64>) {
+        let not_now = |id: i64| only.map_or_else(|| self.bringing_back(id), |t| t != id);
+        self.between_cut(&not_now);
         let rows = self
             .db(|c| {
                 db::rows(
@@ -31,7 +33,7 @@ impl Engine {
                 continue;
             }
             let task_id = task["id"].as_i64().unwrap_or(0);
-            if only.map_or_else(|| self.bringing_back(task_id), |t| t != task_id) {
+            if not_now(task_id) {
                 continue;
             }
             // So does a turn that waits in line for room: it is there still.
@@ -62,19 +64,24 @@ impl Engine {
                 f["why"] = json!(why);
                 f["running"] = Value::Null;
             });
-            self.note(
-                task_id,
-                "workroom",
-                "workflow.interrupted",
-                json!({"step": task["step"], "was_running": running, "run_again": false, "principal": "workroom"}),
-            );
-            self.emit(
-                task_id,
-                0,
-                "note",
-                json!({"text": format!("{why}."), "error": true, "workflow": {"waiting": "flagged", "step": task["step"]}}),
-            );
+            self.interrupted(task_id, &task["step"], &running, &why);
         }
+    }
+
+    /// The end of the last Workroom cut what the workflow did on the item (`was`): in the record, and on the item.
+    pub(super) fn interrupted(&self, task_id: i64, step: &Value, was: &Value, why: &str) {
+        self.note(
+            task_id,
+            "workroom",
+            "workflow.interrupted",
+            json!({"step": step, "was_running": was, "run_again": false, "principal": "workroom"}),
+        );
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("{why}."), "error": true, "workflow": {"waiting": "flagged", "step": step}}),
+        );
     }
 
     /// At a start, after [`Self::flow_recover`]: what would have followed while Workroom was stopped, or as it

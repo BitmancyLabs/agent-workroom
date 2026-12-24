@@ -65,10 +65,16 @@ impl Engine {
     ) {
         let mut trial_tells = false;
         match after {
-            TurnAfter::Again { prompt, by, extra } => self.start_again(ctx, &prompt, &by, *extra),
+            TurnAfter::Again { prompt, by, extra } => {
+                self.turn_was_followed(ctx.task_id, ctx.turn_id);
+                self.start_again(ctx, &prompt, &by, *extra);
+            }
             // Cut by the account's usage limit: the turn starts again once the limit resets, and what
             // follows a turn (the check, the workflow, waiting messages) follows that one.
-            TurnAfter::WaitsForReset => return,
+            TurnAfter::WaitsForReset => {
+                self.turn_was_followed(ctx.task_id, ctx.turn_id);
+                return;
+            }
             TurnAfter::Done => {
                 // The project's check, on what this turn committed.
                 // Where an update from the base is made next, the check is of what that makes.

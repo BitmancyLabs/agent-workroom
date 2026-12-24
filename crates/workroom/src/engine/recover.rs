@@ -169,7 +169,33 @@ impl Engine {
                 [],
             )
         });
+        self.tasks_at_rest();
         cut
+    }
+
+    /// A task that says its agent works, and has no turn that runs: Workroom ended right after the turn did, before the
+    /// task was told. It rests, with what the turn came to, as it would have a moment later.
+    fn tasks_at_rest(&self) {
+        let ended = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT id, COALESCE((SELECT t.outcome FROM turns t JOIN sessions s ON s.id = t.session_id \
+                     WHERE s.task_id = tasks.id AND s.role = 'author' ORDER BY t.id DESC LIMIT 1), '') AS outcome \
+                     FROM tasks WHERE state = 'working' AND id NOT IN (SELECT s.task_id FROM turns t \
+                     JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running')",
+                    [],
+                )
+            })
+            .unwrap_or_default();
+        for task in ended {
+            let outcome = task["outcome"].as_str().unwrap_or("");
+            self.set_task(
+                task["id"].as_i64().unwrap_or(0),
+                TaskState::Idle,
+                &clip_ends(outcome, 300),
+            );
+        }
     }
 
     /// At a start, before any copy runs: what copies that the last stop cut had staged beside the worktrees

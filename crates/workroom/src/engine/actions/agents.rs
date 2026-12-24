@@ -693,12 +693,6 @@ impl Engine {
             .row("tasks", task_id)
             .map_or(Value::Null, |t| Flow::of(&t).0["running"].clone());
         let started_by_flow = ran["action"] == "start_agent";
-        self.flow_put(task_id, |f| {
-            // One of the step's that waits to start again is under way still, whatever ran in between.
-            if steps_own && f["running"]["action"] == "start_agent" {
-                f["running"] = Value::Null;
-            }
-        });
         // A finished item stays finished: a turn that changed nothing after a reopening ends it merged, back in its
         // final step, and nothing that follows a turn runs on it.
         let listens = self.task(task_id).ok().is_some_and(|t| {
@@ -713,6 +707,16 @@ impl Engine {
                             .as_array()
                             .is_some_and(|a| !a.is_empty())
                     })
+        });
+        self.flow_put(task_id, |f| {
+            // One of the step's that waits to start again is under way still, whatever ran in between.
+            if steps_own && f["running"]["action"] == "start_agent" {
+                f["running"] = Value::Null;
+            }
+            between::followed(f, turn_id);
+            if listens {
+                between::acts(f, "turn_end");
+            }
         });
         let turn = self.turn(turn_id).ok();
         let state = turn.as_ref().map_or("", |t| t.state.as_str());

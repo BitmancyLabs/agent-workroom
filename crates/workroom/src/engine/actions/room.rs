@@ -649,7 +649,10 @@ impl Engine {
         // One that waited for other tasks does so no more.
         let begins = |e: &Self| {
             if Flow::of(&task).starts_after() {
-                e.flow_put(task_id, |f| f["after"] = Value::Null);
+                e.flow_put(task_id, |f| {
+                    f["after"] = Value::Null;
+                    between::acts(f, trigger);
+                });
             }
             true
         };
@@ -767,7 +770,10 @@ impl Engine {
             // One that begins is in its step from here on: what comes there next must find its place taken. A move
             // looks again, in `flow_enter`.
             if wait["begins"] == json!(true) {
-                self.flow_put(task_id, no_room_wait);
+                self.flow_put(task_id, |f| {
+                    no_room_wait(f);
+                    between::acts(f, "enter");
+                });
             }
             (task, wait, over)
         };
@@ -869,7 +875,10 @@ impl Engine {
     fn room_begin(self: &Arc<Self>, claim: Claim, task: &Value, cause: Cause, over: bool) -> R<()> {
         let task_id = claim.task_id;
         let wait = task_facts::room_wait(task);
-        self.flow_put(task_id, no_room_wait);
+        self.flow_put(task_id, |f| {
+            no_room_wait(f);
+            between::acts(f, wait["trigger"].as_str().unwrap_or("enter"));
+        });
         // Its time in the step counts from here (`stall.rs`).
         let _ = self.db(|c| {
             db::exec(
