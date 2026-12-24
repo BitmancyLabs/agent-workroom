@@ -273,6 +273,13 @@ RULES = [
         "lib/route.ts", "lib/beside.ts", "lib/overlay.ts", "hooks/use-narrow.ts", "shell/Shell.tsx", "shell/Beside.tsx",
         "shell/AsideButton.tsx", "shell/PlaceView.tsx", "shell/Jump.tsx", "task/TaskView.tsx")],
     (APP + "shell/Beside.tsx", "page:layout-beside"),
+    # The keys: their one list, what each does, and the place in Settings that changes them.
+    (APP + "lib/keys.ts", "page:keys page:keys-settings page:panels checks:page_keys"),
+    (APP + "lib/nextNeeds.ts", "page:keys"),
+    (APP + "lib/replyBox.ts", "page:keys"),
+    (APP + "shell/pageKeys.ts", "page:keys page:keys-settings"),
+    (APP + "chat/lastMessage.ts", "page:keys"),
+    (APP + "views/settings/Keyboard.tsx", "page:keys-settings page:settings-search"),
     (APP + "shell/PlaceView.tsx", "page:layout-beside page:page-beside-later"),
     (APP + "lib/here.ts", "page:page-beside-later"),
     (APP + "lib/commandWrites.ts", "web-lib.mjs"),

@@ -22,6 +22,7 @@ import { chipLetters, filesIn, readAttachment, wireOf, type Picked } from "./att
 import { Thumb } from "./AttachChips";
 import { canCapture, pasteKeys, shortcutWords, takeScreenshot } from "./screenshot";
 import { giveBack, keepFiles, keepWords, openBox, readDraft, type Draft } from "./drafts";
+import { bringBack, type Sent } from "./lastMessage";
 import { joinSpoken, stopDictation } from "./dictation";
 import { MicButton } from "./MicButton";
 
@@ -49,6 +50,8 @@ export type View = {
   images: boolean; maxAttach: number;
   // Words that came back from a turn stopped before it began: put into an empty box once.
   textBack: null | { n: number; text: string };
+  // What the person sent last here, which the up arrow brings back into an empty box.
+  last?: Sent | null;
 };
 export type Bridge = {
   send(text: string, attachments: unknown[]): Promise<boolean>;
@@ -435,7 +438,8 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
   const [dflt, ...rest] = v.modelMenu.items;
   const models = dflt ? [dflt, ...rest.filter((c) => favs.includes(c.value)), ...rest.filter((c) => !favs.includes(c.value))] : [];
   return (
-    <ComposerPrimitive.Root ref={root} className="cm-root" onPasteCapture={pasted} onFocusCapture={() => setUsed(true)}>
+    <ComposerPrimitive.Root ref={root} className="cm-root" onPasteCapture={pasted} onFocusCapture={() => setUsed(true)}
+      onKeyDownCapture={(e) => bringBack(e, v.last, !text && !attached, (t) => aui.composer().setText(t), bridge.toast)}>
       <input ref={picker} id="cm-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or images to attach"
         onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; take(files); }} />
       <ComposerPrimitive.AttachmentDropzone className="cm-drop">

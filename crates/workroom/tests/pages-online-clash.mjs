@@ -60,9 +60,18 @@ try {
   await b.until(`!document.querySelector('${ASK}') && !document.querySelector('${OFFER}').disabled`, "the question to close", 10000);
   ok((await get(`/api/tasks/${t}`)).task.state === "merged" && git(w.repo, "rev-parse", "main").trim() === before, "left as it is, nothing changed");
 
-  await b.click(OFFER);
+  // Asked from a task that stands beside another one's conversation: "Open it" opens the finished task there, and the
+  // conversation stays where it is.
+  const other = await task("Another", "say hello"), reads = await task("The one being read", "say hello");
+  await b.goto(`${w.url}#task-${reads}?beside=task-${other}`);
+  await b.wait(`#beside ${OFFER}`, 30000);
+  await b.click(`#beside ${OFFER}`);
   await b.wait(ASK, 20000);
   await press("Have its agent combine them");
+  await press("Open it", "#toast:not([hidden]) button");
+  await b.until(`location.hash === "#task-${reads}?beside=task-${t}"`, "the finished task beside the same conversation", 10000);
+  ok(true, "asked from a task beside a conversation, the note's Open it opens the other task there");
+  await open(t);
   await waitFor(async () => { const v = await get(`/api/tasks/${t}`); return v.task.state === "idle" && v.turns.length === 2; }, "the agent to combine the two", 40000);
   await b.until("!!document.querySelector('#act-merge') && !document.querySelector('#act-merge').hidden", "Finish to be offered", 20000);
   ok(git(w.repo, "rev-parse", "main").trim() === before && fs.readFileSync(`${(await get(`/api/tasks/${t}`)).task.worktree}/autumn-plan.txt`, "utf8") === "our plan and theirs\n",
@@ -72,7 +81,6 @@ try {
   await w.shot("online-clash-combined.png");
 
   // From another task's page meanwhile, the same question leads there.
-  const other = await task("Another", "say hello");
   await open(other);
   await b.wait(OFFER, 30000);
   await b.click(OFFER);

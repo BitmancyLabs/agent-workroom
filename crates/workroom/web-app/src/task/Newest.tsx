@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Said } from "@/components/app/said";
 import { logAction } from "@/components/workbench/log";
 import { act, api, type ApiError } from "../lib/api";
-import { openTask, useOpenTask } from "../lib/openTask";
+import { useOpenTask } from "../lib/openTask";
 import { toast } from "../lib/toast";
 import { NOTE_MAX, type Block } from "./conversation";
 
@@ -41,7 +41,7 @@ export function Behind({ b }: { b: Block & { t: "behind" } }) {
     }
     setBusy(false);
     const other = r?.combines && r.combines !== b.task ? r.combines : 0;
-    if (r?.said) toast(r.said, false, other ? { label: "Open it", run: () => openTask(other) } : null);
+    if (r?.said) toast(r.said, false, other ? { label: "Open it", run: () => openHere(other) } : null);
   };
   return <div className="event warn behind" data-kind="note">
     <Said text={b.text} more={b.more} max={NOTE_MAX} />

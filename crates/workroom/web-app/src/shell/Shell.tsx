@@ -29,7 +29,9 @@ import { go, place, setCovered, useBeside, useRoute, type View } from "../lib/ro
 import { otherTheme, setTheme, useDark } from "../lib/theme";
 import { plural, stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
-import { SIDE_KEY, SIDE_KEYS_WORDS, useKeptOpen } from "../lib/panels";
+import { keysAsked, useKeyWords, withKeys } from "../lib/keys";
+import { SIDE_KEY, useKeptOpen } from "../lib/panels";
+import { usePageKeys } from "./pageKeys";
 import { live, type LiveStatus } from "../live";
 import { TaskView } from "../task/TaskView";
 import { BellPhone, BellRow } from "./Bell";
@@ -131,7 +133,7 @@ export function Shell() {
   // A menu or a confirm open over a dialog takes its own Escape: it closes, and the dialog under it stays.
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || keysAsked()) return;
       const from = e.target instanceof Element ? e.target : null;
       const open = document.querySelectorAll<HTMLElement>(".overlay:not([hidden]), .setup-screen:not([hidden])");
       // What is open over the page takes it, a task's details over its conversation too: the page beside a task stays.
@@ -146,12 +148,7 @@ export function Shell() {
     return () => window.removeEventListener("keydown", esc, true);
   }, []);
 
-  // Ctrl K (Cmd K) goes to the jump box from anywhere.
-  useEffect(() => {
-    const keys = (e: KeyboardEvent) => { if (e.key === "k" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); byId("jump")?.focus(); } };
-    document.addEventListener("keydown", keys);
-    return () => document.removeEventListener("keydown", keys);
-  }, []);
+  usePageKeys(here);
 
   // One view at a time: the address says which. Until the state is read the first time, the Overview's place shows.
   const shows = (v: View) => (isReady ? route.view === v : v === "overview");
@@ -249,7 +246,7 @@ function MenuButton() {
 // A wider screen hides and shows the side column from the top bar, as Claude's app does; Ctrl B (Cmd B) does the same.
 function SideButton() {
   const { open, toggleSidebar } = useSidebar();
-  const words = `${open ? "Hide" : "Show"} the side column (${SIDE_KEYS_WORDS})`;
+  const words = withKeys(`${open ? "Hide" : "Show"} the side column`, useKeyWords("side"));
   return (
     <Button id="side-toggle" variant="ghost" size="icon" className="-ml-1.5 flex-none text-muted-foreground max-[640px]:hidden" aria-label={words} title={words}
       aria-controls="side" aria-expanded={open} onClick={() => { logAction("nav.side", { open: !open }); toggleSidebar(); }}>
@@ -505,7 +502,7 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
           <OrgSwitcher here={here} />
           {isMobile && <PhoneFind here={here} />}
           <div className="flex gap-2 pt-3">
-            <Button id="task-new" className="wb-glow wb-press h-9 flex-1 rounded-full" onClick={() => { close(); newTask(); }}><Plus />New task</Button>
+            <Button id="task-new" className="wb-glow wb-press h-9 flex-1 rounded-full" title={withKeys("New task", useKeyWords("new"))} onClick={() => { close(); newTask(); }}><Plus />New task</Button>
             <Button id="chat-new" variant="outline" className="wb-press h-9 rounded-full" title="New quick chat, with no project" aria-label="New quick chat" onClick={() => { close(); newTask(CHAT); }}><MessageSquare />Chat</Button>
           </div>
         </SidebarHeader>
