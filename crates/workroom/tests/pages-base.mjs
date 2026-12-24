@@ -54,7 +54,7 @@ try {
 
   // A task whose turn runs is brought up to date in place, without a stop or a new task: Update from main is offered
   // while it works, waits for the turn to end, and is made then. The conversation says each.
-  const r = (await post("/api/tasks", { project_id: pid, title: "Busy", prompt: "sleep 6\nsay first done" })).id;
+  const r = (await post("/api/tasks", { project_id: pid, title: "Busy", prompt: "waitfor go\nsay first done" })).id;
   await post(`/api/tasks/${r}/start`);
   await b.goto(`${w.url}#task-${r}`);
   await b.until("document.querySelector('#act-update')?.textContent === 'Update from main after this turn' && !document.querySelector('#act-update').hidden",
@@ -69,6 +69,8 @@ try {
   // The button follows the task and the line follows the conversation: either may reach the page first.
   await b.until("/Update from main waits for this turn to end/.test(document.querySelector('#stream').innerText)", "the conversation to say the update waits", 10000).catch(() => {});
   ok(/Update from main waits for this turn to end/.test(await b.text("#stream")), "the conversation says the update waits for the turn to end", await b.text("#stream"));
+  ok((await get(`/api/tasks/${r}`)).task.base_sha !== later, "and it does wait: nothing is brought in while the turn runs");
+  await w.go(r);
   await waitFor(async () => { const x = await get(`/api/tasks/${r}`); return x.task.state === "idle" && x.task.base_sha === later; }, "the update to be made when the turn ends", 60000);
   await b.until("/Merged main into the task's branch/.test(document.querySelector('#stream').innerText)", "the conversation to say the update was made", 10000);
   await b.until("document.querySelector('#act-update')?.textContent === 'Update from main'", "Update to be offered as before", 10000).catch(() => {});

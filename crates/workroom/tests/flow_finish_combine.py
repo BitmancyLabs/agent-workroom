@@ -59,6 +59,8 @@ def finish_combine(base, others):
         code, said = wait(two)
         check(code == 3 and "Combined with newer work in main: look at it, then finish it" in said,
               "a wait ends when its agent combined it and its check passed: it is the person's to look at", f"{code} {said}")
+        # Its place says so first; the record and the conversation follow.
+        until(lambda: any("Combined with newer work in main" in n for n in notes(two)), "the conversation to say it")
         turns = h.task(two)["turns"]
         check(state(one) == state(three_) == "merged" and len(turns) == 2 and (repo / "a.txt").read_text().strip() == "first",
               "its agent combined it with no press of anybody's, the others went in, and nothing of it did", str(len(turns)))
@@ -66,8 +68,8 @@ def finish_combine(base, others):
               and [len(h.entries(f"finish.line.{a}", task=two)) for a in ("combines", "combined", "left")] == [1, 1, 0]
               and any("Its agent combines the two" in n and "You see the result before it goes in" in n for n in notes(two)),
               "its check ran on the combined work, and the record and the conversation say what happened", json.dumps(line(two)))
-        status, done = h.finish(two)
-        check(status == 200 and "in_line" not in done and state(two) == "merged" and (repo / "a.txt").read_text().strip() == "first and second",
+        status, done = h.goes_in(two)
+        check(status == 200 and state(two) == "merged" and (repo / "a.txt").read_text().strip() == "first and second",
               "finished again, both are in", json.dumps(done)[:300])
 
         # An agent that does not combine them: it is the person's, with the reason.
