@@ -25,6 +25,7 @@ def together_work(base, others):
     app, login, docs = (h.ok("POST", "/api/projects", {"path": str(p), "name": n, **more})["id"] for p, n, more in (
         (repos["app"], "app", {}), (repos["login"], "Login & keys", {}), (papers, "papers", {"keep_history": True})))
     h.ok("POST", f"/api/projects/{app}/together", {"projects": [login, docs]})
+    h.ok("POST", f"/api/projects/{login}/check-command", {"command": "test -f src/b.txt", "fix_rounds": 0})
     t = h.new_task(app, "\n".join([
         "argv", "writenow a.txt in app", "writenow ../more/login-keys/src/b.txt in login", "writenow ../more/papers/list.txt two",
         "read ../more/login-keys/README.md", "helper cd ../more/login-keys && git log --format=%s -1 && git status --short"]),
@@ -50,6 +51,7 @@ def together_work(base, others):
     told = next(x for x in says(v) if x.startswith("args: "))
     check("../more/login-keys: the project" in told and "login-rule-one" in told and "--add-dir ../more/login-keys" in told and "--add-dir ../more/papers" in told,
           "its agent is told where each is and what each project says of itself", told[-900:])
+    check('"Login & keys", checked with `test -f src/b.txt`' in told and '"papers"\n' in told.replace("\\n", "\n"), "it is told how each of them is checked", told[:900])
     check("example.org" in told and "example.com" not in told, "it reaches only what every one of these projects lets its agents reach", told[:900])
     helped = next(x for x in says(v) if x.startswith("a helper said: "))
     check("rules" in helped and "src/" in helped, "git there shows that project's history and what changed", helped)

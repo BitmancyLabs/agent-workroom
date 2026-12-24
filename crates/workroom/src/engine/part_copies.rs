@@ -17,6 +17,8 @@ pub(super) struct PartCopy {
     pub name: String,
     /// The project's own name.
     pub project: String,
+    /// The command that checks the project; empty for none.
+    pub check: String,
     pub worktree: PathBuf,
     pub branch: String,
     pub base: String,
@@ -75,12 +77,18 @@ impl Engine {
                     ),
                 ));
             }
+            let row = self.row("projects", project.id)?;
             copies.push((
                 project.id,
                 PartCopy {
                     id: part["id"].as_i64().unwrap_or(0),
                     name: String::new(),
                     project: project.name.to_string(),
+                    check: row["check_command"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .to_string(),
                     worktree: PathBuf::from(text("worktree")),
                     branch: text("branch"),
                     base: text("base_sha"),

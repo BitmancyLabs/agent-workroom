@@ -125,8 +125,15 @@ impl Engine {
             "\n\nThis task is about other projects too. Each has a folder of its own beside your working folder:\n",
         );
         for part in &ctx.parts {
+            // Who changes nothing there has nothing to check.
+            let check = match ctx.access {
+                Access::Writes if !part.check.is_empty() => {
+                    format!(", checked with `{}`", part.check)
+                }
+                _ => String::new(),
+            };
             out.push_str(&format!(
-                "- {}: the project {:?}\n",
+                "- {}: the project {:?}{check}\n",
                 part.here(),
                 part.project
             ));
@@ -136,7 +143,9 @@ impl Engine {
             Access::Tries => "You can try things there as in your working folder, and nothing of it is kept either.",
             Access::Writes => {
                 "Change files there as you do in your working folder: what you change in each is kept and committed in its \
-                 own project. Commit nothing yourself. run_check, where you have it, looks at your working folder alone."
+                 own project. Commit nothing yourself. run_check, where you have it, looks at your working folder alone: \
+                 test what you changed in another project with commands of your own, in its folder. When the task is \
+                 checked, each project you changed is, with its own check."
             }
         });
         let from_base = self.notes_from_base(ctx);
