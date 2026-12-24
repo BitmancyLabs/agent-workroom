@@ -526,7 +526,8 @@ impl Engine {
         // before anything is made. The key itself is not kept here: the proxy asks for it at each connection.
         let keyed = match agent.server.as_ref().and_then(keys::Bound::of) {
             Some(bound) => {
-                keys::for_place(&self.home, &agent.id, &bound).map_err(|why| no(409, why))?;
+                keys::for_place(&self.home, keys::Owner::Login(&agent.id), &bound)
+                    .map_err(|why| no(409, why))?;
                 let more = keys::extra_roots();
                 let (tls, _) = proxy::tls_config(more.as_deref()).map_err(|why| {
                     no(
@@ -541,7 +542,7 @@ impl Engine {
                     port: bound.port,
                     header: bound.header.clone(),
                     value: Arc::new(move || {
-                        let key = keys::for_place(&home, &id, &place)?;
+                        let key = keys::for_place(&home, keys::Owner::Login(&id), &place)?;
                         Ok(header.as_ref().map_or(key.clone(), |h| h.value(&key)))
                     }),
                     tls: Some(tls),

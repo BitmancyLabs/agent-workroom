@@ -16,7 +16,7 @@ mod service;
 pub use crate::settings::web_search::Service;
 pub use page::read_page;
 pub use search::{search, Failed, Times, TIMES};
-pub use service::{handed, name_ok, Offered, Service as ToolService, Trouble, Way};
+pub use service::{handed, name_ok, Keyed, Offered, Service as ToolService, Trouble, Way};
 
 /// The most characters of the web given to an agent by one call. Under what the agent on a bare model takes of a
 /// tool's result (`chat_agent`), so the words around it are never what is cut.

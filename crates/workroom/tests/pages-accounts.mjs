@@ -763,6 +763,29 @@ esac
 
   // ---------------------------------------------------------------------------------------------- a phone
   await b.viewport(390, 844);
+  if (PART === "") {
+    // The page's answers come late here: a form asked for before them opens with the choices it has when it is not.
+    const starts = () => b.evaluate("[...document.querySelectorAll('#account-form [aria-checked]')].map((x) => `${x.innerText.trim().split('\\n')[0]}:${x.getAttribute('aria-checked')}`).join(' ')");
+    await w.open("accounts"); await b.wait("#account-list li");
+    await b.click("#account-add"); await b.wait("#account-form");
+    const usual = await starts();
+    await press("Cancel"); await noDialog();
+    await w.open("overview"); await b.reload();
+    await b.evaluate(`(() => {
+      const real = window.fetch;
+      window.late = new Promise((go) => { window.letGo = go; });
+      window.fetch = async (...a) => { const r = await real(...a); if (/\\/api\\/(accounts|agent-programs)/.test(String(a[0]?.url ?? a[0]))) await window.late; return r; };
+      location.hash = "#accounts";
+    })()`);
+    await b.click("#account-add");
+    await b.until("/Opening/.test(document.querySelector('#account-add').innerText)", "the button to say that it opens");
+    ok(!(await b.evaluate("!!document.querySelector('#account-form')")), "a form asked for before the page knows the accounts waits for them");
+    await b.evaluate("window.letGo()");
+    await b.wait("#account-form", 10000);
+    ok(usual.includes("true") && (await starts()) === usual, "and then starts with the same choices as later", `${await starts()} | ${usual}`);
+    await w.shot("account-add-phone.png");
+    await press("Cancel"); await noDialog();
+  }
   for (const view of { "": ["accounts"], "usage-tools": ["usage", "tools"] }[PART] ?? []) {
     await w.open(view);
     const over = await b.evaluate(`Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector('#view-${view}').scrollWidth - document.querySelector('#view-${view}').clientWidth)`);

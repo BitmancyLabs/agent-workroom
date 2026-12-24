@@ -11,6 +11,7 @@
 //!   ([`Engine::allowed`]), whoever in the sandbox makes it: the agent program, or a command that knows the address.
 //!   What an agent program asks by itself about such a tool is let through without a word ([`Engine::asked_here`]), or
 //!   the person would be asked twice.
+//! - A service may want a key, which is for the organizations the person named and no others (`key.rs`).
 //! - What the person chose for the tool under Tools counts where the rules would ask; what they refuse stays refused.
 //! - The service is asked what it offers before each call, unless that was moments ago, and again after the person
 //!   took their time: a tool that is not what it was when the agent or the person read it is not called (`table.rs`).
@@ -20,11 +21,12 @@
 use super::allowed::{Called, Wish};
 use super::gate::Looked;
 use super::*;
-use crate::web::{handed, ToolService, Trouble, Way};
+use crate::web::{handed, Keyed, ToolService, Trouble, Way};
 use agent::mcp::{McpServer, Transport};
 use std::sync::Condvar;
 use std::time::Instant;
 
+mod key;
 mod table;
 use table::{Choice, Kept};
 
@@ -113,6 +115,9 @@ struct At {
     id: String,
     url: String,
     host: String,
+    /// The header its key goes in, when it wants one.
+    key_header: Option<String>,
+    keyed: Option<Keyed>,
     /// What the person calls it.
     name: String,
 }
@@ -133,7 +138,7 @@ impl At {
             return Ok(have.clone());
         }
         let made = Arc::new(Spoken {
-            service: ToolService::at(&self.url).map_err(|e| no(400, e))?,
+            service: ToolService::at(&self.url, self.keyed.clone()).map_err(|e| no(400, e))?,
             seen: Mutex::default(),
         });
         all.insert(self.id.clone(), made.clone());
@@ -151,6 +156,11 @@ fn for_agent(at: &At, tool: &Kept) -> Value {
     })
 }
 
+/// The header a service's key goes in.
+fn header_of(tool: &McpServer) -> Option<String> {
+    tool.key().map(|k| k.header.header.clone())
+}
+
 impl Engine {
     /// The service `id` of the session, when its sandbox was made with it.
     fn service_of(&self, sid: i64, id: &str) -> Option<At> {
@@ -160,6 +170,7 @@ impl Engine {
             return None;
         };
         let (url, host) = (url.clone(), host.clone());
+        let (key_header, keyed) = (header_of(given), account_keys::keyed(&self.home, given));
         let name = self.agents().mcp_names.get(id).cloned();
         Some(At {
             sid,
@@ -168,16 +179,23 @@ impl Engine {
             id: id.to_string(),
             url,
             host,
+            key_header,
+            keyed,
             name: name.unwrap_or_else(|| id.to_string()),
         })
     }
 
-    /// Refused when the settings have another service of this id by now, or none: the person took it back.
+    /// Refused when the settings have another service of this id by now, or none, or when its key is not for the task's
+    /// organization any more: the person took it back.
     fn still_there(&self, at: &At) -> R<()> {
         let agent = self.agent_in_turn(at.task_id, &at.live)?;
         let now: Option<&McpServer> = agent.mcp.iter().map(|m| &m.server).find(|m| m.id == at.id);
         match now.map(|m| &m.transport) {
-            Some(Transport::Http { url, .. }) if *url == at.url => Ok(()),
+            Some(Transport::Http { url, .. })
+                if *url == at.url && now.and_then(header_of) == at.key_header =>
+            {
+                Ok(())
+            }
             _ => Err(no(
                 409,
                 format!(
@@ -283,6 +301,10 @@ impl Engine {
     /// The tools of a service, for the agent. One that gives no list now is known by what it offered last, so that a
     /// moment's fault does not cost the agent its tools for a whole conversation; each call looks again.
     fn service_tools(&self, at: &At) -> Vec<Value> {
+        // Not asked, and nothing told of it, with a key the task may not use any more. Each call says why.
+        if at.key_header.is_some() && self.still_there(at).is_err() {
+            return Vec::new();
+        }
         let turn_id = self.running_turn(at.sid).unwrap_or(0);
         let looked = self.refresh(at, Duration::ZERO, &|| {
             !at.live.stop_asked.load(Ordering::SeqCst)

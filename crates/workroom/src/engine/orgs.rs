@@ -340,7 +340,8 @@ impl Engine {
     /// An organization taken away: its `org.md` and its named agents' files are removed, and the record keeps
     /// what each said. Refused while a project is in it. Anything else a person keeps in the folder (workflows,
     /// notes of their own, a `.git`) is left, and the answer says so; the folder goes only when it is empty.
-    pub fn remove_org(&self, id: &str) -> R<Value> {
+    /// The tools' keys that were for it: `services/key.rs`, which calls this.
+    pub(super) fn remove_org_files(&self, id: &str) -> R<Value> {
         let root = root()?;
         if id == DEFAULT {
             return Err(no(

@@ -1,12 +1,13 @@
-//! The keys of key accounts: for each account that reaches a provider or a gateway with an API key, one file in
-//! `keys/` of the data folder. The data folder is outside every agent's sandbox, and no tool folder may meet it.
+//! The keys the person gave Workroom ([`Owner`]): for each account that reaches a provider or a gateway with an API
+//! key, one file in `keys/` of the data folder, and for each service whose tools want one, one in `keys/tools/`. The data folder is outside every agent's sandbox, and no tool folder may meet it.
 //!
 //! - A key is in no other place: not in the settings file, not in the record, not in an answer of the API, not in a
 //!   log, and not in the environment or the files of a fenced program. It leaves this file only as the value of one
-//!   header that the proxy writes, outside the fence, into requests for the place the key is bound to
-//!   ([`for_place`]).
-//! - **Bound to one place and one header.** The file says the host, the port and the header the key was set for. A
-//!   key is given out only for exactly those: an account whose address or header is changed afterwards has no key
+//!   header of a request to the place the key is bound to ([`for_place`]), written outside the fence: by the proxy for
+//!   an account, by `web/service.rs` for a tool.
+//! - **Bound to one place and one header.** The file says the host, the port and the header the key was set for, and
+//!   for a tool the whole address: other tools may be served at the same host. A key is given out only for exactly
+//!   those: an account or a tool whose address or header is changed afterwards has no key
 //!   until the person sets it again, so a change of the settings file cannot send a key somewhere else.
 //! - **Readable by its owner alone.** The folder is made with mode 0700 and each file with 0600. Before a key is
 //!   read, the folder and the file are looked at: a link in place of either, another owner, or a mode that lets a
@@ -30,11 +31,51 @@ pub const LAST_SHOWN_FROM: usize = 20;
 /// The most a key file can hold.
 const MAX_FILE: u64 = 4096;
 
+/// Whose key it is: an account's (a login that agents run as), or a tool's (an MCP server at a `url`). One of each may
+/// have the same id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner<'a> {
+    Login(&'a str),
+    Tool(&'a str),
+}
+
+impl Owner<'_> {
+    pub fn id(&self) -> &str {
+        match self {
+            Owner::Login(id) | Owner::Tool(id) => id,
+        }
+    }
+
+    /// The kind of it, in a sentence and in the record.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Owner::Login(_) => "account",
+            Owner::Tool(_) => "tool",
+        }
+    }
+
+    /// The command that sets its key.
+    pub fn command(&self) -> String {
+        match self {
+            Owner::Login(id) => format!("workroom config account {id} key"),
+            Owner::Tool(id) => format!("workroom config mcp {id} key"),
+        }
+    }
+}
+
+impl std::fmt::Display for Owner<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} {}", self.word(), self.id())
+    }
+}
+
 /// The place and the header a key is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub host: String,
     pub port: u16,
+    /// A tool's whole address. Empty for an account, whose key is for all of the place.
+    pub url: String,
     /// The header's name, in lower case.
     pub header: String,
 }
@@ -45,12 +86,35 @@ impl Bound {
         server.key.as_ref().map(|key| Bound {
             host: server.host.clone(),
             port: server.port,
+            url: String::new(),
             header: key.header.clone(),
         })
     }
 
+    /// The binding of a service's key. None for one that wants no key, and for a program.
+    pub fn of_tool(tool: &agent::mcp::McpServer) -> Option<Bound> {
+        match &tool.transport {
+            agent::mcp::Transport::Http {
+                url,
+                host,
+                port,
+                key: Some(key),
+            } => Some(Bound {
+                host: host.clone(),
+                port: *port,
+                url: url.clone(),
+                header: key.header.header.clone(),
+            }),
+            _ => None,
+        }
+    }
+
     pub fn words(&self) -> String {
-        format!("{}:{}, header {}", self.host, self.port, self.header)
+        if self.url.is_empty() {
+            format!("{}:{}, header {}", self.host, self.port, self.header)
+        } else {
+            format!("{}, header {}", self.url, self.header)
+        }
     }
 }
 
@@ -78,9 +142,21 @@ pub fn dir(home: &Path) -> PathBuf {
     home.join("keys")
 }
 
-fn file(home: &Path, id: &str) -> Result<PathBuf, String> {
-    // The id becomes a file's name: only an account's id is one.
-    agent::accounts::id_ok(id).map(|()| dir(home).join(format!("{id}.json")))
+/// The folder the file of this one's key is in: the keys' own, or the one for tools in it.
+fn folder(home: &Path, whose: Owner) -> PathBuf {
+    match whose {
+        Owner::Login(_) => dir(home),
+        Owner::Tool(_) => dir(home).join("tools"),
+    }
+}
+
+fn file(home: &Path, whose: Owner) -> Result<PathBuf, String> {
+    // The id becomes a file's name: only an account's or a tool's id is one.
+    match whose {
+        Owner::Login(id) => agent::accounts::id_ok(id)?,
+        Owner::Tool(id) => agent::mcp::id_ok(id)?,
+    }
+    Ok(folder(home, whose).join(format!("{}.json", whose.id())))
 }
 
 /// Can this be a key? One word of printable ASCII: it is written as a header's value, where a space or a line end
@@ -133,10 +209,18 @@ fn private(meta: &std::fs::Metadata, what: &str, at: &Path) -> Result<(), String
     Ok(())
 }
 
+/// The folders this one's key is in, the keys' own first.
+fn folders(home: &Path, whose: Owner) -> Vec<PathBuf> {
+    let mut all = vec![dir(home)];
+    if let Owner::Tool(_) = whose {
+        all.push(folder(home, whose));
+    }
+    all
+}
+
 /// The folder as it must be to hold keys: a real folder, this user's alone.
-fn check_dir(home: &Path) -> Result<PathBuf, String> {
-    let dir = dir(home);
-    let meta = std::fs::symlink_metadata(&dir)
+fn check_dir(dir: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(dir)
         .map_err(|e| format!("cannot look at {}: {e}", dir.display()))?;
     if !meta.is_dir() {
         return Err(format!(
@@ -144,17 +228,18 @@ fn check_dir(home: &Path) -> Result<PathBuf, String> {
             dir.display()
         ));
     }
-    private(&meta, "the folder", &dir)?;
-    Ok(dir)
+    private(&meta, "the folder", dir)
 }
 
-/// Read an account's key file whole, checked. None when the account has no key.
-fn read(home: &Path, id: &str) -> Result<Option<(Held, String)>, String> {
-    let path = file(home, id)?;
-    if std::fs::symlink_metadata(dir(home)).is_err() {
-        return Ok(None);
+/// Read a key file whole, checked. None when there is no key.
+fn read(home: &Path, whose: Owner) -> Result<Option<(Held, String)>, String> {
+    let path = file(home, whose)?;
+    for dir in folders(home, whose) {
+        if std::fs::symlink_metadata(&dir).is_err() {
+            return Ok(None);
+        }
+        check_dir(&dir)?;
     }
-    check_dir(home)?;
     let opened = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
@@ -207,6 +292,7 @@ fn read(home: &Path, id: &str) -> Result<Option<(Held, String)>, String> {
         bound: Bound {
             host: host.to_string(),
             port,
+            url: v["url"].as_str().unwrap_or("").to_string(),
             header: header.to_string(),
         },
         set_at,
@@ -215,57 +301,63 @@ fn read(home: &Path, id: &str) -> Result<Option<(Held, String)>, String> {
     Ok(Some((held, key.to_string())))
 }
 
-/// What is told of an account's key: none, or when and for which place it was set. An error says why a key that
-/// is there cannot be used.
-pub fn status(home: &Path, id: &str) -> Result<Option<Held>, String> {
-    Ok(read(home, id)?.map(|(held, _)| held))
+/// What is told of a key: none, or when and for which place it was set. An error says why a key that is there cannot
+/// be used.
+pub fn status(home: &Path, whose: Owner) -> Result<Option<Held>, String> {
+    Ok(read(home, whose)?.map(|(held, _)| held))
 }
 
-/// The account's key, for the one place and header it is bound to. This is the only way a key leaves its file.
+/// The key, for the one place and header it is bound to. This is the only way a key leaves its file.
 ///
-/// What it says when there is none never holds a key: the proxy shows it to the fenced program.
-pub fn for_place(home: &Path, id: &str, want: &Bound) -> Result<String, String> {
-    let Some((held, key)) = read(home, id)? else {
+/// What it says when there is none never holds a key: the fenced program is shown it.
+pub fn for_place(home: &Path, whose: Owner, want: &Bound) -> Result<String, String> {
+    let Some((held, key)) = read(home, whose)? else {
         return Err(format!(
-            "the account {id} has no key: set it with `workroom config account {id} key`"
+            "the {whose} has no key: set it with `{}`",
+            whose.command()
         ));
     };
     if held.bound != *want {
         return Err(format!(
-            "the key of the account {id} was set for {}, and the account now names {}: set the key again",
+            "the key of the {whose} was set for {}, and the {} now names {}: set the key again",
             held.bound.words(),
+            whose.word(),
             want.words()
         ));
     }
     Ok(key)
 }
 
-/// Write a file in the keys' folder in one step, for its owner alone.
-fn write(home: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// Write a file in its keys' folder in one step, for its owner alone.
+fn write(home: &Path, whose: Owner, bytes: &[u8]) -> Result<(), String> {
+    let path = file(home, whose)?;
     crate::fsutil::private_dir(home)?;
-    let dir = dir(home);
-    if std::fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
-        return Err(format!(
-            "{} is not a folder, so no key is kept in it",
-            dir.display()
-        ));
+    for dir in folders(home, whose) {
+        if std::fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
+            return Err(format!(
+                "{} is not a folder, so no key is kept in it",
+                dir.display()
+            ));
+        }
+        // A folder of ours that was opened up is closed again; one of another user's is refused below.
+        crate::fsutil::private_dir(&dir)?;
+        check_dir(&dir)?;
     }
-    // A folder of ours that was opened up is closed again; one of another user's is refused below.
-    crate::fsutil::private_dir(&dir)?;
-    check_dir(home)?;
-    crate::fsutil::write_atomic(path, bytes, crate::fsutil::WriteOpts::PRIVATE)
+    crate::fsutil::write_atomic(&path, bytes, crate::fsutil::WriteOpts::PRIVATE)
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// Keep `key` as the account's key for `bound`, in place of any other. `now` is the time, in seconds since 1970.
-pub fn set(home: &Path, id: &str, key: &str, bound: &Bound, now: i64) -> Result<Held, String> {
+/// Keep `key` for `bound`, in place of any other. `now` is the time, in seconds since 1970.
+pub fn set(home: &Path, whose: Owner, key: &str, bound: &Bound, now: i64) -> Result<Held, String> {
     acceptable(key)?;
-    let path = file(home, id)?;
-    let text = json!({
+    let mut text = json!({
         "schema_version": 1, "key": key, "host": bound.host, "port": bound.port, "header": bound.header,
         "set_at": now,
     });
-    write(home, &path, format!("{text:#}\n").as_bytes())?;
+    if !bound.url.is_empty() {
+        text["url"] = json!(bound.url);
+    }
+    write(home, whose, format!("{text:#}\n").as_bytes())?;
     Ok(Held {
         bound: bound.clone(),
         set_at: now,
@@ -273,10 +365,10 @@ pub fn set(home: &Path, id: &str, key: &str, bound: &Bound, now: i64) -> Result<
     })
 }
 
-/// Take the account's key away. Says whether there was one. A file that could not be used as a key is removed
+/// Take the key away. Says whether there was one. A file that could not be used as a key is removed
 /// all the same: removing is how a person mends it.
-pub fn remove(home: &Path, id: &str) -> Result<bool, String> {
-    let path = file(home, id)?;
+pub fn remove(home: &Path, whose: Owner) -> Result<bool, String> {
+    let path = file(home, whose)?;
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -285,16 +377,16 @@ pub fn remove(home: &Path, id: &str) -> Result<bool, String> {
 }
 
 /// The key file as it is, to put back when a change could not be written to the record.
-pub fn kept_bytes(home: &Path, id: &str) -> Option<Vec<u8>> {
-    read(home, id).ok()??;
-    std::fs::read(file(home, id).ok()?).ok()
+pub fn kept_bytes(home: &Path, whose: Owner) -> Option<Vec<u8>> {
+    read(home, whose).ok()??;
+    std::fs::read(file(home, whose).ok()?).ok()
 }
 
 /// Put back what [`kept_bytes`] gave, or take the key away when there was none.
-pub fn put_back(home: &Path, id: &str, was: Option<&[u8]>) -> Result<(), String> {
+pub fn put_back(home: &Path, whose: Owner, was: Option<&[u8]>) -> Result<(), String> {
     match was {
-        Some(bytes) => write(home, &file(home, id)?, bytes),
-        None => remove(home, id).map(|_| ()),
+        Some(bytes) => write(home, whose, bytes),
+        None => remove(home, whose).map(|_| ()),
     }
 }
 
@@ -315,6 +407,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     const KEY: &str = "made-up-key-0123456789-wxyz";
+    const WORK: Owner = Owner::Login("work");
 
     fn home(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("workroom-keys-{}-{name}", std::process::id()));
@@ -326,6 +419,7 @@ mod tests {
         Bound {
             host: "api.anthropic.com".into(),
             port: 443,
+            url: String::new(),
             header: "x-api-key".into(),
         }
     }
@@ -337,27 +431,27 @@ mod tests {
     #[test]
     fn a_key_is_kept_for_its_owner_alone_and_told_by_its_last_four_characters() {
         let home = home("set");
-        assert_eq!(status(&home, "work"), Ok(None));
-        assert!(for_place(&home, "work", &bound())
+        assert_eq!(status(&home, WORK), Ok(None));
+        assert!(for_place(&home, WORK, &bound())
             .unwrap_err()
             .contains("has no key"));
-        let held = set(&home, "work", KEY, &bound(), 1_700_000_000).unwrap();
+        let held = set(&home, WORK, KEY, &bound(), 1_700_000_000).unwrap();
         assert_eq!((held.last4.as_str(), held.set_at), ("wxyz", 1_700_000_000));
         assert_eq!(mode(&dir(&home)), 0o700);
         assert_eq!(mode(&dir(&home).join("work.json")), 0o600);
-        assert_eq!(status(&home, "work"), Ok(Some(held.clone())));
-        assert_eq!(for_place(&home, "work", &bound()).as_deref(), Ok(KEY));
+        assert_eq!(status(&home, WORK), Ok(Some(held.clone())));
+        assert_eq!(for_place(&home, WORK, &bound()).as_deref(), Ok(KEY));
         // What is told of it holds the last four characters and no more.
         let told = held.to_json().to_string();
         assert!(told.contains("wxyz") && !told.contains("9-wxyz"), "{told}");
         // A second key replaces the first; another account's key is its own.
         let again = "another-made-up-key-000000-abcd";
-        set(&home, "work", again, &bound(), 1_700_000_001).unwrap();
-        assert_eq!(for_place(&home, "work", &bound()).as_deref(), Ok(again));
-        assert_eq!(status(&home, "other"), Ok(None));
-        assert_eq!(remove(&home, "work"), Ok(true));
-        assert_eq!(remove(&home, "work"), Ok(false));
-        assert_eq!(status(&home, "work"), Ok(None));
+        set(&home, WORK, again, &bound(), 1_700_000_001).unwrap();
+        assert_eq!(for_place(&home, WORK, &bound()).as_deref(), Ok(again));
+        assert_eq!(status(&home, Owner::Login("other")), Ok(None));
+        assert_eq!(remove(&home, WORK), Ok(true));
+        assert_eq!(remove(&home, WORK), Ok(false));
+        assert_eq!(status(&home, WORK), Ok(None));
         assert_eq!(
             std::fs::read_dir(dir(&home)).unwrap().count(),
             0,
@@ -369,7 +463,7 @@ mod tests {
     #[test]
     fn a_key_is_given_out_only_for_the_place_and_header_it_was_set_for() {
         let home = home("bound");
-        set(&home, "work", KEY, &bound(), 1).unwrap();
+        set(&home, WORK, KEY, &bound(), 1).unwrap();
         for other in [
             Bound {
                 host: "other.example".into(),
@@ -384,50 +478,91 @@ mod tests {
                 ..bound()
             },
         ] {
-            let said = for_place(&home, "work", &other).unwrap_err();
+            let said = for_place(&home, WORK, &other).unwrap_err();
             assert!(
                 said.contains("set the key again") && !said.contains(KEY),
                 "{said}"
             );
         }
-        assert_eq!(for_place(&home, "work", &bound()).as_deref(), Ok(KEY));
+        assert_eq!(for_place(&home, WORK, &bound()).as_deref(), Ok(KEY));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_tools_key_is_apart_from_an_accounts_and_for_its_whole_address() {
+        let home = home("tool");
+        let tool = Owner::Tool("work");
+        let of_tool = |url: &str| Bound {
+            url: url.into(),
+            ..bound()
+        };
+        let there = of_tool("https://api.anthropic.com/mcp");
+        let theirs = "a-tools-made-up-key-0000-abcd";
+        set(&home, WORK, KEY, &bound(), 1).unwrap();
+        assert_eq!(status(&home, tool), Ok(None));
+        let held = set(&home, tool, theirs, &there, 2).unwrap();
+        assert_eq!(status(&home, tool), Ok(Some(held)));
+        assert_eq!(for_place(&home, tool, &there).as_deref(), Ok(theirs));
+        assert_eq!(for_place(&home, WORK, &bound()).as_deref(), Ok(KEY));
+        let (folder, path) = (dir(&home).join("tools"), dir(&home).join("tools/work.json"));
+        assert_eq!((mode(&folder), mode(&path)), (0o700, 0o600));
+        // Another address on the same host is another service, and an account's binding is none of a tool's.
+        for other in [of_tool("https://api.anthropic.com/other"), bound()] {
+            let said = for_place(&home, tool, &other).unwrap_err();
+            assert!(
+                said.contains("the tool work") && said.contains("set the key again"),
+                "{said}"
+            );
+        }
+        // Its own folder is looked at as the one above it is.
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(for_place(&home, tool, &there)
+            .unwrap_err()
+            .contains("can be reached by others"));
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(set(&home, Owner::Tool("../work"), KEY, &there, 1).is_err());
+        assert_eq!(remove(&home, tool), Ok(true));
+        assert!(for_place(&home, tool, &there)
+            .unwrap_err()
+            .contains("workroom config mcp work key"));
+        assert_eq!(for_place(&home, WORK, &bound()).as_deref(), Ok(KEY));
         std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
     fn a_key_file_or_folder_that_others_can_reach_is_not_used() {
         let home = home("modes");
-        set(&home, "work", KEY, &bound(), 1).unwrap();
+        set(&home, WORK, KEY, &bound(), 1).unwrap();
         let (folder, path) = (dir(&home), dir(&home).join("work.json"));
         let chmod =
             |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m));
         for wide in [0o640, 0o604, 0o660, 0o644, 0o601] {
             chmod(&path, wide).unwrap();
-            let said = for_place(&home, "work", &bound()).unwrap_err();
+            let said = for_place(&home, WORK, &bound()).unwrap_err();
             assert!(
                 said.contains("can be reached by others") && !said.contains(KEY),
                 "{wide:o}: {said}"
             );
-            assert!(status(&home, "work").is_err(), "{wide:o}");
+            assert!(status(&home, WORK).is_err(), "{wide:o}");
         }
         chmod(&path, 0o600).unwrap();
         for wide in [0o750, 0o705, 0o755] {
             chmod(&folder, wide).unwrap();
-            let said = for_place(&home, "work", &bound()).unwrap_err();
+            let said = for_place(&home, WORK, &bound()).unwrap_err();
             assert!(said.contains("the folder"), "{wide:o}: {said}");
         }
         chmod(&folder, 0o700).unwrap();
-        assert_eq!(for_place(&home, "work", &bound()).as_deref(), Ok(KEY));
+        assert_eq!(for_place(&home, WORK, &bound()).as_deref(), Ok(KEY));
         // Setting a key closes a folder of this user's that was opened up.
         chmod(&folder, 0o755).unwrap();
-        set(&home, "work", KEY, &bound(), 2).unwrap();
+        set(&home, WORK, KEY, &bound(), 2).unwrap();
         assert_eq!((mode(&folder), mode(&path)), (0o700, 0o600));
 
         // A link in place of the file, or of the folder, is not followed.
         let elsewhere = home.join("elsewhere.json");
         std::fs::rename(&path, &elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
-        assert!(for_place(&home, "work", &bound())
+        assert!(for_place(&home, WORK, &bound())
             .unwrap_err()
             .contains("cannot be opened"));
         std::fs::remove_file(&path).unwrap();
@@ -435,10 +570,10 @@ mod tests {
         let moved = home.join("keys-moved");
         std::fs::rename(&folder, &moved).unwrap();
         std::os::unix::fs::symlink(&moved, &folder).unwrap();
-        assert!(for_place(&home, "work", &bound())
+        assert!(for_place(&home, WORK, &bound())
             .unwrap_err()
             .contains("is not a folder"));
-        assert!(set(&home, "work", KEY, &bound(), 3)
+        assert!(set(&home, WORK, KEY, &bound(), 3)
             .unwrap_err()
             .contains("is not a folder"));
         std::fs::remove_dir_all(home).unwrap();
@@ -448,7 +583,7 @@ mod tests {
     fn a_file_or_folder_of_another_user_is_refused() {
         // Only the rule is checked here: a test cannot make a file another user owns.
         let home = home("owner");
-        set(&home, "work", KEY, &bound(), 1).unwrap();
+        set(&home, WORK, KEY, &bound(), 1).unwrap();
         let meta = std::fs::metadata(dir(&home).join("work.json")).unwrap();
         assert_eq!(private(&meta, "the key file", Path::new("x")), Ok(()));
         // The root folder of the machine belongs to root: to anyone else it is another user's, and to root it is
@@ -478,12 +613,12 @@ mod tests {
         assert_eq!(last4(KEY), "wxyz");
 
         let home = home("damaged");
-        assert!(set(&home, "work", "two words", &bound(), 1).is_err());
+        assert!(set(&home, WORK, "two words", &bound(), 1).is_err());
         assert!(
-            set(&home, "../work", KEY, &bound(), 1).is_err(),
+            set(&home, Owner::Login("../work"), KEY, &bound(), 1).is_err(),
             "an id is no path"
         );
-        set(&home, "work", KEY, &bound(), 1).unwrap();
+        set(&home, WORK, KEY, &bound(), 1).unwrap();
         let path = dir(&home).join("work.json");
         for damaged in [
             "not json".to_string(),
@@ -494,27 +629,27 @@ mod tests {
             "x".repeat(5000),
         ] {
             std::fs::write(&path, &damaged).unwrap();
-            let said = for_place(&home, "work", &bound()).unwrap_err();
+            let said = for_place(&home, WORK, &bound()).unwrap_err();
             assert!(said.contains("not one Workroom wrote") && !said.contains(KEY), "{said}");
         }
         // Removing mends it.
-        assert_eq!(remove(&home, "work"), Ok(true));
-        assert_eq!(status(&home, "work"), Ok(None));
+        assert_eq!(remove(&home, WORK), Ok(true));
+        assert_eq!(status(&home, WORK), Ok(None));
         std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
     fn a_change_that_the_record_could_not_take_is_put_back() {
         let home = home("back");
-        assert_eq!(kept_bytes(&home, "work"), None);
-        set(&home, "work", KEY, &bound(), 1).unwrap();
-        put_back(&home, "work", None).unwrap();
-        assert_eq!(status(&home, "work"), Ok(None));
-        set(&home, "work", KEY, &bound(), 1).unwrap();
-        let was = kept_bytes(&home, "work");
-        set(&home, "work", "a-newer-made-up-key-0000-1111", &bound(), 2).unwrap();
-        put_back(&home, "work", was.as_deref()).unwrap();
-        assert_eq!(for_place(&home, "work", &bound()).as_deref(), Ok(KEY));
+        assert_eq!(kept_bytes(&home, WORK), None);
+        set(&home, WORK, KEY, &bound(), 1).unwrap();
+        put_back(&home, WORK, None).unwrap();
+        assert_eq!(status(&home, WORK), Ok(None));
+        set(&home, WORK, KEY, &bound(), 1).unwrap();
+        let was = kept_bytes(&home, WORK);
+        set(&home, WORK, "a-newer-made-up-key-0000-1111", &bound(), 2).unwrap();
+        put_back(&home, WORK, was.as_deref()).unwrap();
+        assert_eq!(for_place(&home, WORK, &bound()).as_deref(), Ok(KEY));
         assert_eq!(mode(&dir(&home).join("work.json")), 0o600);
         std::fs::remove_dir_all(home).unwrap();
     }

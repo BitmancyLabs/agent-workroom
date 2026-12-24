@@ -311,25 +311,26 @@ impl Engine {
         v
     }
 
-    /// The service `id` of the settings file as it is now: its address.
-    fn service_url(&self, id: &str) -> R<String> {
+    /// The service `id` of the settings file as it is now, with its address.
+    fn service_now(&self, id: &str) -> R<(McpServer, String)> {
         let here = self.agents();
         let tool = here.mcp.iter().find(|m| m.id == id);
-        match tool.map(|m| &m.transport) {
-            None => Err(not_found("tool", id)),
-            Some(Transport::Stdio { .. }) => Err(no(
+        let tool = tool.ok_or_else(|| not_found("tool", id))?;
+        match &tool.transport {
+            Transport::Stdio { .. } => Err(no(
                 409,
                 "this tool is a program on this computer; what it offers is known once an agent starts it",
             )),
-            Some(Transport::Http { url, .. }) => Ok(url.clone()),
+            Transport::Http { url, .. } => Ok((tool.clone(), url.clone())),
         }
     }
 
     /// The person asks what a service offers: it is asked now. What the page then shows; a service that gives nothing
     /// is no refusal, for that is what there is to show.
     pub fn look_at_service(&self, id: &str) -> R<Value> {
-        let url = self.service_url(id)?;
-        let service = ToolService::at(&url).map_err(|e| no(400, e))?;
+        let (tool, url) = self.service_now(id)?;
+        let service = ToolService::at(&url, account_keys::keyed(&self.home, &tool))
+            .map_err(|e| no(400, e))?;
         let web = web::web();
         let gave = service.list(&Way {
             web: &web,
@@ -344,7 +345,7 @@ impl Engine {
     /// were shown: the choice is for that and for nothing the service says since. To ask or to switch off takes out
     /// every "always allow" for it too, or it would go on without asking.
     pub fn choose_service_tool(&self, id: &str, body: &Value) -> R<Value> {
-        let url = self.service_url(id)?;
+        let (_, url) = self.service_now(id)?;
         let word = body["choice"].as_str().unwrap_or("");
         let choice =
             Choice::of(word).ok_or_else(|| no(400, "choice is \"ask\", \"allow\" or \"off\""))?;

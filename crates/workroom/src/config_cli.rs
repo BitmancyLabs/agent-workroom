@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use crate::keys::Owner;
 use crate::settings::{
     accounts_of, check_all, env_of_key, home_folder, kept_places, mcp_of, setting, Setting,
     Settings, Source, ACCOUNTS, ACCOUNT_KEYS, CONTEXT_TOKENS, HOOK_KEYS, NOT_IN_THE_FILE,
@@ -30,6 +31,7 @@ fn usage() -> ExitCode {
     );
     eprintln!("       workroom config account ID list | get KEY | set KEY VALUE | unset KEY");
     eprintln!("       workroom config account ID key | key remove | key status   [--home DIR]");
+    eprintln!("       workroom config mcp ID key | key remove | key status   [--home DIR]");
     eprintln!(
         "accounts are tables of the file, [accounts.ID] with {}: change one that is there with \
          `workroom config account ID set KEY VALUE`; make a new one from the page or in a text editor",
@@ -40,7 +42,7 @@ fn usage() -> ExitCode {
         HOOK_KEYS.join(", ")
     );
     eprintln!(
-        "a key account's key is never in the file: `workroom config account ID key` reads it from standard input"
+        "the key of an account or a tool is never in the file: `workroom config account ID key` and `workroom config mcp ID key` read it from standard input"
     );
     eprintln!(
         "organizations are folders of files beside the settings file (orgs/ID/org.md, orgs/ID/agents/): `workroom config orgs` reads and checks them"
@@ -103,11 +105,14 @@ pub fn main(args: &[String]) -> ExitCode {
         ["project", dir, rest @ ..] => project_main(&mut settings, dir, rest),
         ["account", id, rest @ ..] => match account_field(&mut settings, id, rest) {
             Some(code) => code,
-            None => match crate::keys_cli::main(&settings, id, rest) {
+            None => match crate::keys_cli::main(&settings, Owner::Login(id), rest) {
                 Some(code) => code,
                 None => usage(),
             },
         },
+        ["mcp", id, rest @ ..] => {
+            crate::keys_cli::main(&settings, Owner::Tool(id), rest).unwrap_or_else(usage)
+        }
         ["set", key, v] if known(key) => change(&mut settings, key, Some(v)),
         ["unset", key] if known(key) => change(&mut settings, key, None),
         [_, key, ..] if !known(key) => {

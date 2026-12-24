@@ -114,7 +114,7 @@ impl Settings {
     }
 
     /// The ids of the tools (MCP servers) in the file, in the file's order.
-    pub(crate) fn mcp_ids(&self) -> Vec<String> {
+    pub fn mcp_ids(&self) -> Vec<String> {
         entries::names(&self.doc, MCP)
     }
 
@@ -126,6 +126,8 @@ impl Settings {
             every: entries::trimmed(table, "agents") == EVERY_AGENT,
             command: entries::trimmed(table, "command"),
             url: entries::trimmed(table, "url"),
+            key_header: entries::trimmed(table, "key_header"),
+            orgs: entries::trimmed(table, "orgs"),
             args: table
                 .get("args")
                 .and_then(Item::as_array)
@@ -193,6 +195,8 @@ impl Settings {
                     "agents",
                     entries::text(if tool.every { EVERY_AGENT } else { "" }),
                 ),
+                ("key_header", entries::text(&tool.key_header)),
+                ("orgs", entries::text(&tool.orgs)),
             ]
         });
         entries::put(&mut self.doc, MCP, id, keys);

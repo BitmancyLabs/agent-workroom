@@ -53,7 +53,7 @@ def services(base, others):
         mail.status = 401
         wants = look("mail")["look"]
         mail.status = None
-        check("wants a sign-in or a key" in wants["problem"] and len(kept("mail")) == 2, "one that wants a sign-in is said to, and what it offered before is kept", str(wants))
+        check("wants a key or a sign-in" in wants["problem"] and len(kept("mail")) == 2, "one that wants a sign-in is said to, and what it offered before is kept", str(wants))
 
         # Each call asks, also of a tool that is called like one of Workroom's own, which go ahead without asking.
         before = len(docs.asked)

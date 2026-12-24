@@ -36,6 +36,10 @@ export default function AccountsPage() {
   const agents = useNamedAgents(scope);
   const [dialog, confirm] = useConfirm();
   const [editing, setEditing] = useState<{ account: Account | null } | null>(null);
+  // The form starts from what is here (which program, and whether new work needs the new account), so one asked for before
+  // the page knows that opens as soon as it does. An answer that failed is not waited for.
+  const known = (!!q.data || q.isError) && (!!programs.data || programs.isError);
+  const opening = !!editing && !known;
   const [keyFor, setKeyFor] = useState<Account | null>(null);
   const [checking, setChecking] = useState(false);
   const again = async () => { setChecking(true); await checkAgain(); setChecking(false); };
@@ -73,7 +77,7 @@ export default function AccountsPage() {
     <Page
       title="Accounts"
       purpose="The logins, API keys and model servers your agents run as, and how much of each is used."
-      actions={<Button id="account-add" className="wb-glow wb-press h-10 rounded-full px-5 md:ml-auto" onClick={() => setEditing({ account: null })}><Plus className="size-4" /> Add account</Button>}
+      actions={<Button id="account-add" className="wb-glow wb-press h-10 rounded-full px-5 md:ml-auto" onClick={() => setEditing({ account: null })}>{opening ? "Opening…" : <><Plus className="size-4" /> Add account</>}</Button>}
     >
       <ConsentNote needed={q.data?.consent_needed} />
       <ProblemNote problem={q.data?.problem} />
@@ -139,7 +143,7 @@ export default function AccountsPage() {
           </div>
         )}
       </ListCard>
-      {editing && (
+      {editing && known && (
         <AccountDialog account={editing.account} programs={programs.data?.agents ?? []} current={all.find((a) => a.new_work_default)} onClose={() => setEditing(null)} />
       )}
       {keyFor && <KeyDialog account={keyFor} onClose={() => setKeyFor(null)} />}

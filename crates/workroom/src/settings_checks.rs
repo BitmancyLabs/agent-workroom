@@ -99,7 +99,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             no_sign_in_needed,
         ));
     }
-    out.extend(key_accounts(settings, user_home, &data));
+    out.extend(kept_keys(settings, user_home, &data));
     let (more_agents, others_to_choose) = more_agents_check(settings, user_home, &data);
     out.extend(more_agents);
     if let (Some(agent), Some(home)) = (&agent, user_home) {
@@ -384,17 +384,25 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
         .collect()
 }
 
-/// Key accounts: whether each has its key, and which certificate authorities a key's place is checked against.
-/// Nothing is said on a machine with no key account and no more authorities named. No key is read into this.
-fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<Check> {
-    use crate::keys::{extra_roots, EXTRA_ROOTS};
+/// Key accounts, and tools that want a key: whether each has it, and which certificate authorities a key's place is
+/// checked against. Nothing is said on a machine with none of either and no more authorities named. No key is read into
+/// this.
+fn kept_keys(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<Check> {
+    use crate::keys::{extra_roots, Bound, Owner, EXTRA_ROOTS};
     let mut out = Vec::new();
-    let keyed: Vec<(String, crate::keys::Bound)> =
-        settings::accounts_of(settings, user_home, data, &[])
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|a| Some((a.id.clone(), crate::keys::Bound::of(a.server.as_ref()?)?)))
-            .collect();
+    let accounts = settings::accounts_of(settings, user_home, data, &[]).unwrap_or_default();
+    let tools: Vec<_> = settings
+        .mcp_ids()
+        .iter()
+        .filter_map(|id| settings.mcp_text(id)?.server(id).ok())
+        .collect();
+    let of_accounts = accounts
+        .iter()
+        .filter_map(|a| Some((Owner::Login(&a.id), Bound::of(a.server.as_ref()?)?)));
+    let of_tools = tools
+        .iter()
+        .filter_map(|t| Some((Owner::Tool(&t.id), Bound::of_tool(t)?)));
+    let keyed: Vec<(Owner, Bound)> = of_accounts.chain(of_tools).collect();
     let more = extra_roots();
     let moved: Vec<(&str, String)> = STORE_VARS
         .iter()
@@ -406,44 +414,36 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
     if keyed.is_empty() && more.is_none() && moved.is_empty() {
         return out;
     }
-    for (id, bound) in &keyed {
-        let set = format!("Set it: workroom config account {id} key");
-        out.push(match crate::keys::status(data, id) {
-            Ok(Some(held)) if held.bound == *bound => check(
-                "account key",
+    for (whose, bound) in &keyed {
+        let (id, set) = (whose.id(), format!("Set it: {}", whose.command()));
+        let (what, without) = match whose {
+            Owner::Login(_) => ("account key", "a task of it does not start"),
+            Owner::Tool(_) => ("tool key", "nothing is sent to it"),
+        };
+        let (status, said, then) = match crate::keys::status(data, *whose) {
+            Ok(Some(held)) if held.bound == *bound => (
                 Status::Pass,
-                format!(
-                    "{id}: a key is kept for {}, outside every sandbox",
-                    bound.words()
-                ),
+                format!("a key is kept for {}, outside every sandbox", bound.words()),
                 vec![],
             ),
-            Ok(Some(held)) => check(
-                "account key",
+            Ok(Some(held)) => (
                 Status::Warn,
                 format!(
-                    "{id}: its key was set for {}, and the account now names {}; it is not used",
+                    "its key was set for {}, and the {} now names {}; it is not used",
                     held.bound.words(),
+                    whose.word(),
                     bound.words()
                 ),
                 vec![set],
             ),
-            Ok(None) => check(
-                "account key",
+            Ok(None) => (
                 Status::Warn,
-                format!(
-                    "{id}: no key is set for {}; a task of it does not start",
-                    bound.words()
-                ),
+                format!("no key is set for {}; {without}", bound.words()),
                 vec![set],
             ),
-            Err(why) => check(
-                "account key",
-                Status::Warn,
-                format!("{id}: {why}"),
-                vec![set],
-            ),
-        });
+            Err(why) => (Status::Warn, why, vec![set]),
+        };
+        out.push(check(what, status, format!("{id}: {said}"), then));
     }
     out.push(match (proxy::tls_config(more.as_deref()), &more) {
         (Ok((_, roots)), None) => check(
@@ -472,7 +472,7 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
         ),
         (Err(why), _) => check(
             "certificate authorities",
-            // A warning, not a failure: it stops a key account's tasks and nothing else.
+            // A warning, not a failure: it stops a key account's tasks and a tool's calls, and nothing else.
             Status::Warn,
             format!("a key's place cannot be checked, so no key is sent: {why}"),
             vec![],

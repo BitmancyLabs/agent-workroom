@@ -330,7 +330,16 @@ const MCP: &str = "mcp";
 
 /// What a tool's table may hold: `command` with `args` (a list of words) and `env` (a table of plain values) for a
 /// program in the sandbox, or `url` for a remote server. None of them is for a key or a header.
-pub const MCP_KEYS: [&str; 6] = ["name", "command", "args", "env", "url", "agents"];
+pub const MCP_KEYS: [&str; 8] = [
+    "name",
+    "command",
+    "args",
+    "env",
+    "url",
+    "agents",
+    "key_header",
+    "orgs",
+];
 
 /// The one word `agents` of a tool may hold: every agent gets the tool, in every task. A tool without it is for the
 /// named agents whose files name it.

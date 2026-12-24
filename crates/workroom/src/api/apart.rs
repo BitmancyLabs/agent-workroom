@@ -439,8 +439,12 @@ fn tools(answer: &mut Value, open: &str) {
     for tool in answer["tools"].as_array_mut().into_iter().flatten() {
         keep(tool, "agents", |a| a["org"] == open);
     }
-    // One that only agents of others have is theirs.
+    // One that only agents of others have is theirs. Which organizations a key is for is said as an account's are.
     keep(answer, "tools", |t| {
+        // One with a key is for the organizations of its key, whoever names it.
+        if t["orgs"].as_array().is_some_and(|orgs| !orgs.is_empty()) {
+            return usable(&t["orgs"], open);
+        }
         let no_one_here = t["agents"].as_array().is_none_or(Vec::is_empty);
         t["every"] == true || !no_one_here || t["elsewhere"] == 0
     });
@@ -497,6 +501,9 @@ mod tests {
                 tool("theirs", false, json!([agent("b")])),
                 tool("all", true, json!([agent("b")])),
                 tool("nobody", false, json!([])),
+                {"id": "our key", "every": false, "agents": [], "orgs": ["a", "c"]},
+                {"id": "their key", "every": true, "agents": [agent("a")], "orgs": ["c"]},
+                {"id": "nobody's key", "every": true, "agents": [], "orgs": []},
             ],
             "problems": [{"org": "a", "problem": "x"}, {"org": "b", "problem": "y"}],
         });
@@ -505,8 +512,17 @@ mod tests {
         let ids: Vec<_> = named
             .map(|t| (t["id"].as_str().unwrap(), t["elsewhere"].as_u64().unwrap()))
             .collect();
-        assert_eq!(ids, [("ours", 1), ("all", 1), ("nobody", 0)]);
-        assert_eq!(answer["elsewhere"], 1);
+        assert_eq!(
+            ids,
+            [
+                ("ours", 1),
+                ("all", 1),
+                ("nobody", 0),
+                ("our key", 0),
+                ("nobody's key", 0)
+            ]
+        );
+        assert_eq!(answer["elsewhere"], 2);
         assert_eq!(answer["problems"], json!([{"org": "a", "problem": "x"}]));
         assert_eq!(answer["problems_elsewhere"], 1);
         assert!(!answer.to_string().contains("\"b\""));

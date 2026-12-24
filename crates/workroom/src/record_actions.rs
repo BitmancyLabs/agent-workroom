@@ -291,6 +291,8 @@ pub const ACTIONS: &[Action] = &[
         "account.key.remove",
         "removed the key of the account {account}",
     ),
+    a("tool.key.set", "kept a key for the tool {tool}"),
+    a("tool.key.remove", "removed the key of the tool {tool}"),
     a(
         "account.rest",
         "the account {account} reached its usage limit and rests",

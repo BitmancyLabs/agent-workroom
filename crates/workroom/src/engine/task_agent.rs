@@ -325,7 +325,7 @@ impl Engine {
     ///
     /// One the person took back from the named agent since (its file is there and no longer names the tool) is not
     /// among them. A turn that only reads the work is not given a tool for every agent: nobody chose it for that
-    /// step, and what the tool changes is not in Workroom's hands.
+    /// step, and what the tool changes is not in Workroom's hands. Nor is one whose key is for other organizations.
     fn tools_of_task(&self, task_id: i64, read_only: bool) -> R<Vec<String>> {
         let task = self.task(task_id)?;
         let mut tools: Vec<String> = task
@@ -343,7 +343,9 @@ impl Engine {
             }
         }
         if !read_only {
-            for id in &self.agents().mcp_every {
+            let every = &self.agents().mcp_every;
+            let away = self.tools_of_others(task_id, every)?;
+            for id in every.iter().filter(|id| !away.contains(id)) {
                 if !tools.contains(id) {
                     tools.push(id.clone());
                 }
@@ -355,6 +357,8 @@ impl Engine {
     fn task_agent_with(&self, task_id: i64, tools: &[String]) -> R<AgentEntry> {
         let agent = self.agent_of_task(task_id)?;
         let task = self.task(task_id)?;
+        // At a start and before each call: a task may have moved to another organization, or a key been taken from it.
+        self.may_have_tools(task_id, tools)?;
         let mut agent = self.with_tools(agent, tools)?;
         // The folders the person shared with the task or its project, read-only, as `agent.extra_ro` binds are.
         let shared = self.shared_binds(task_id, &agent);

@@ -182,6 +182,7 @@ fn a_tool_given_to_more_agents_asks_again_and_one_taken_back_does_not() {
                 .iter()
                 .map(|(id, name)| (id.to_string(), name.to_string()))
                 .collect(),
+            key_for: None,
         };
         f.mcp_users.insert("search".into(), may);
         f
@@ -600,6 +601,27 @@ fn where_searches_go_is_said_and_another_place_asks_again() {
     assert!(!accepts(Some(&mine), &to(&own("http://searx.example/"))));
     // From off to a service asks too.
     assert!(!accepts(Some(&accepted(&facts())), &to(&Service::Exa)));
+}
+
+/// A key lets agents do more, so giving a tool one asks again, and so does another organization for it. Taking either
+/// away does not, nor does another key in place of the old one, which is in no fact.
+#[test]
+fn a_key_for_a_tool_asks_again_and_one_taken_away_does_not() {
+    let with = |header: &str, orgs: &[&str]| {
+        let orgs: Vec<String> = orgs.iter().map(|o| o.to_string()).collect();
+        let tool =
+            agent::mcp::McpServer::parse("search", "", &[], &[], "https://mcp.example.com/mcp");
+        facts().with_mcp(&[tool.unwrap().with_key(header, &orgs).unwrap()])
+    };
+    let none = with("", &[]);
+    let one = with("authorization", &["shop"]);
+    let two = with("authorization", &["default", "shop"]);
+    assert!(!covers(&none.to_json(), &one));
+    assert!(!covers(&one.to_json(), &two));
+    for less in [&one, &none] {
+        assert!(covers(&two.to_json(), less));
+    }
+    assert!(covers(&one.to_json(), &one));
 }
 
 /// Until Workroom reached a service itself, its line said that its place joins the task's network. An agent can do less

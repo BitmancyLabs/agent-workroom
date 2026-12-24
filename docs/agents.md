@@ -1118,8 +1118,10 @@ agents = "every"
 | `args` | The words after the program, a list of strings |
 | `env` | Variables the program is started with, a table of plain values. A name that looks like a credential (`API_KEY`, `GITHUB_TOKEN`), or one Workroom sets itself (`WORKROOM_...`), is refused |
 | `url` | A remote tool, which Workroom calls for the agent: `https://HOST[:PORT][/PATH]` and nothing more. Plain `http://`, a name and password, and a question mark are refused |
+| `key_header` | Of a remote tool that wants a key: the header the key goes in, usually `authorization`. The key itself is never here ([below](#a-key-for-a-service)) |
+| `orgs` | With `key_header`: the ids of the organizations whose agents may use the tool, a list. Left out or empty: nobody |
 
-A table has `command` or `url`, not both.
+A table has `command` or `url`, not both; `key_header` and `orgs` go with `url` only.
 
 **Who may use it** is one of two things. With `agents = "every"`, every task gets the tool, whatever project it is in and
 whichever program runs it, with a named agent or without, and so does every quick chat. A turn of a workflow's step
@@ -1141,10 +1143,11 @@ since; which tools are for every agent, and what each id is, comes from the sett
 turn that runs keeps the tools it started with. A task whose own tool has gone from the settings, or with a tool whose
 program is not there, does not start: it is not run with fewer tools than its agent is given.
 
-**No keys.** A tool's table has no place for a key, a token, a password or a header, and a value that looks like one
-(in `args`, `env` or the address) is refused, so none is written in the settings file or the record. That check goes
-by shape and catches the plain cases. A server that needs a token is not supported yet: it comes with the key store
-planned for accounts ([above](#local-models)), where the proxy's side adds the key and the sandbox never holds it.
+**No key in the settings.** A tool's table has no place for a key, a token or a password itself, and a value that looks
+like one (in `args`, `env`, the address or the header's name) is refused, so none is written in the settings file or the
+record. That check goes by shape and catches the plain cases. The key of a service is given on its own
+([below](#a-key-for-a-service)). A program that needs one, and a service you sign in to on its own page, are not
+supported yet.
 
 **A program runs inside the agent's sandbox.** The agent program starts it, so it is fenced as the agent is: it sees
 the work copy, `/usr`, the tool folders, and its own file, which is shown read-only at
@@ -1164,9 +1167,43 @@ the call, and nothing of you, the project or this machine. Only what the agent's
 service is not. One whose `url` changed in the settings while a turn runs is not called until the next turn.
 
 Workroom speaks the protocol's version of 2026-07-28 and, to a service that does not know it, those from 2025-03-26 on.
-It does not follow a redirect (the row says where it leads), gives a service no key and no sign-in yet, and answers
-nothing a service asks back. The address may be on your own network, as you typed it; a name that leads to this machine
+It does not follow a redirect (the row says where it leads), gives a service a key only when you gave it one, no sign-in
+yet, and answers nothing a service asks back. The address may be on your own network, as you typed it; a name that leads to this machine
 is refused.
+
+### A key for a service
+
+Many services want a key. Give it in the form of a new tool, or from the tool's row (**Give it a key**), or in a terminal,
+where it is asked for and not shown: `workroom config mcp ID key`. With `status` after it the command says whether there
+is one, and with `remove` it takes it away.
+
+- **Where it is kept.** In one file, `keys/tools/ID.json` in Workroom's data folder, which is outside every sandbox and
+  readable by your user only, as an account's key is ([API keys](#api-keys)). The settings, the record, the database, a
+  backup and the page never hold it; the page and the record show its last four characters when it has 20 or more.
+- **Where it goes.** To the tool's address and nowhere else, in one header: `Authorization: Bearer KEY`, or a header
+  you name because the service's help pages do (`X-API-Key`), and then the key alone. A header that would change the
+  request itself, such as `Host`, `Cookie` or `Content-Length`, is refused. Workroom adds the key outside the sandbox, so
+  the agent has the tool and never the key. At another address, or with another header, the key is not used: put the tool
+  at another address and its key is deleted.
+- **Whose agents get it.** Those of the organizations you name, and at first only those of the one that is open. This
+  comes on top of who may use the tool: "every agent" then means every one of these organizations. A task or quick chat
+  of another organization does not get the tool, its named agent that lists it does not start, and the other
+  organization's page does not show it. A project moved to another organization goes by the new one. When an organization
+  is removed, the key no longer works for it, also when one is made again under its name; a key that was for that one
+  alone works for nobody until you name another.
+- **It asks again.** The first key, another header, or another organization changes what agents can do, so "Before you
+  start" asks again, and what you allowed for the service's tools goes back to *Ask me*. Another key in place of the
+  one there asks nothing.
+- **When it is missing or refused.** With the key taken away the tool stays, says that it needs a key, and nothing is
+  sent to the service. A service that does not take the key says so in the tool's row.
+- **What comes back.** Should a service repeat the key in an answer, Workroom puts `[the key]` in its place before the
+  agent sees it. One that sends it back changed (cut in two, turned around) is not caught.
+
+What an agent does with such a tool, the service takes as done by you, with all the key allows. Give it a key that can do
+no more than you need, if the service lets you make one. A key removed here still works elsewhere: revoke it where it was
+made.
+
+### What agents may do with a service
 
 **You choose for each tool of a service.** Its row on the Tools page lists what it offers, in its own words, with three
 choices for each: *Ask me* (as it starts), *Allow*, and *Off* (agents are not told of it, and a call is refused).
@@ -1220,7 +1257,7 @@ away, or back from an agent, asks nothing. What you accepted before Workroom nam
 named agents, and never for every agent.
 
 Over the API, each change in the record, by the person (`settings.mcp.add`, `settings.mcp.change`,
-`settings.mcp.users`, `settings.mcp.remove`; a named agent's file changed with it has an entry of its own):
+`settings.mcp.users`, `settings.mcp.remove`, `tool.key.set`, `tool.key.remove`; a named agent's file changed with it has an entry of its own):
 
 | Request | What it does |
 |---|---|
@@ -1228,11 +1265,13 @@ Over the API, each change in the record, by the person (`settings.mcp.add`, `set
 | `POST /api/mcp` | Add one: `{"name", "command", "args", "env"}` or `{"name", "url"}`. With no `id`, one is made from the name. `users` says who may use it, as below; without it, nobody yet |
 | `POST /api/mcp/ID` | Change one; a key left out stays as it is, and who may use it is not changed here |
 | `POST /api/mcp/ID/users` | Who may use it: `{"every": true}`, or `{"agents": [{"org", "id"}]}`, exactly these named agents (an empty list: nobody). Their files are written as the Agents page writes them. With `every`, the files stay as they are, so the same agents are picked when you take it back from the rest |
+| `POST /api/mcp/ID/key` | Give a remote one a key: `{"key", "header", "orgs"}`. Without `header` it goes where it went, else in `authorization`; without `orgs`, it is for the organizations it was for, else the one that is open. Without `key`, the one that is kept stays |
+| `POST /api/mcp/ID/key/remove` | Take the key away; the header and the organizations stay |
 | `POST /api/mcp/ID/look` | Ask a remote one now what it offers: `tools`, each with its `name`, `description`, `takes`, `reads_only` (what the service claims), `choice`, `print` (a fingerprint of all that is said of it), `gone`, and `was` when it said something else at your last say; and `look`, when it was asked and what was wrong |
 | `POST /api/mcp/ID/choice` | Choose for one of its tools: `{"tool", "choice": "ask" \| "allow" \| "off", "print"}`. `allow` is refused when `print` is not what the service says now |
 | `POST /api/mcp/ID/remove` | Take one out of the file. Refused while a named agent names it |
 
-`workroom config` reads and checks these tables with the rest of the file, and has no command that writes them.
+`workroom config` reads and checks these tables with the rest of the file, and has no command that writes them, but for the key.
 
 **What this does not hold.**
 

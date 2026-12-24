@@ -102,6 +102,7 @@ function Said({ label, said }: { label?: string; said: { description: string; ta
 
 /** What the closed row says of a service, when there is something to say. */
 export function serviceNote(t: Tool): { tone: "amber" | "muted"; words: string } | null {
+  if (t.key && !(t.key.set && t.key.usable)) return { tone: "amber", words: "Needs a key" };
   if (t.kind !== "http" || !t.offers) return null;
   const { tools, look } = t.offers;
   if (tools.some((x) => x.was && x.choice !== "off")) return { tone: "amber", words: "Changed" };

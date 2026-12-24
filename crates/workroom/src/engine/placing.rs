@@ -16,7 +16,8 @@ pub(crate) struct Placing {
     tasks: HashMap<i64, String>,
     rooms: HashMap<i64, String>,
     /// The organizations that this computer's accounts, tools and hooks are for, by `account/ID`, `tool/ID` and
-    /// `hook/ID`: those an account is limited to, those with an agent that has the tool, the one a hook makes tasks
+    /// `hook/ID`: those an account is limited to, those a tool's key is
+    /// for or else those with an agent that has the tool, the one a hook makes tasks
     /// in. One that every organization has is not here.
     only: HashMap<String, Vec<String>>,
 }
@@ -32,6 +33,8 @@ fn thing_of(entry: &Value) -> Option<String> {
         named("account", "account")
     } else if action.starts_with("settings.mcp.") || action.starts_with("service.tool_") {
         named("tool", "id")
+    } else if action.starts_with("tool.key.") {
+        named("tool", "tool")
     } else if action.starts_with("hook.") {
         named("hook", "id")
     } else {
@@ -467,6 +470,12 @@ impl Engine {
                     .push(user.org.clone());
             }
         }
+        // One with a key is for the organizations of its key, whoever names it. For none, it is no organization's.
+        for tool in &here.mcp {
+            if let Some(key) = tool.key().filter(|k| !k.orgs.is_empty()) {
+                only.insert(format!("tool/{}", tool.id), key.orgs.clone());
+            }
+        }
         for (id, hook) in &here.hooks {
             // By the organization it was made for, as on Triggers, also where its project went to another.
             let at = if hook.org.is_empty() {
@@ -601,6 +610,9 @@ mod tests {
                 "service.tool_choice",
                 json!({"id": "printer", "tool": "find", "choice": "off"}),
             ),
+            ("tool.key.set", json!({"tool": "printer"})),
+            // Its tool is gone.
+            ("tool.key.remove", json!({"tool": "old", "orgs": ["press"]})),
             ("hook.add", json!({"id": "letters"})),
             // One that is gone, by what the entry says of it.
             (
