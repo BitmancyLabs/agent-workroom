@@ -556,6 +556,17 @@ mod tests {
             let sure = c.words.contains("-tokens:") && !c.words.starts_with("other-");
             assert_eq!(c.status == Status::Pass, sure, "{}", c.words);
         }
+        let other = said.iter().find(|c| c.words.starts_with("other-tokens:"));
+        assert!(other.is_some_and(|c| c.words.contains("not every program says")));
+        for kind in agent::kinds::AgentKind::ALL {
+            let unknown = kind == agent::kinds::AgentKind::Acp;
+            assert_eq!(
+                crate::budgets::says_tokens(kind),
+                !unknown,
+                "{}",
+                kind.word()
+            );
+        }
     }
 
     #[test]

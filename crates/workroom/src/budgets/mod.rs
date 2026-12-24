@@ -51,8 +51,8 @@ pub use used::*;
 /// The organization a task without one is in (`names::DEFAULT_ORG`).
 const DEFAULT_ORG: &str = crate::names::DEFAULT_ORG;
 
-/// Does this kind of agent say how many tokens a turn used? Of a program Workroom does not know nobody can tell before
-/// its first turn; how the others say it is in `engine/acp_used.rs`.
+/// Does this kind of agent say how many tokens a turn used, where its model server tells it? Of a program Workroom does
+/// not know nobody can tell before its first turn; how the others say it is in `engine/acp_used.rs`.
 pub fn says_tokens(kind: agent::kinds::AgentKind) -> bool {
     kind != agent::kinds::AgentKind::Acp
 }
