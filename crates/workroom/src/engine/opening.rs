@@ -80,6 +80,7 @@ impl Engine {
             room: Mutex::default(),
             finish_line: finish_line::Line::default(),
             restarting: Mutex::new(restart::Restarting::default()),
+            servers_off: own_servers::ServersOff::default(),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
             cut_off_told: Mutex::new(HashMap::new()),

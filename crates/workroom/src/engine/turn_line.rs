@@ -21,8 +21,9 @@
 //!   programs hold. That is the memory limit's rule alone: a limit by number holds whatever runs, and the pause between
 //!   two starts ([`check_line::SETTLE`]) stays. When the first has waited for memory for longer than [`STILL`] all the same, its task
 //!   says once what holds it (`Engine::say_still`).
-//! - A paused project, or an account that rests after its usage limit, keeps its tasks' places without holding up
-//!   those behind them. Whatever else refuses a start (a budget, say) is asked when the turn's time comes; the task
+//! - A paused project, an account that rests after its usage limit, or a model server that is off (`server_off.rs`)
+//!   keeps its tasks' places without holding up those behind them. For its server a quick chat waits here too, and for
+//!   nothing else. Whatever else refuses a start (a budget, say) is asked when the turn's time comes; the task
 //!   then leaves the line and says why.
 //! - While Workroom waits to restart (`restart.rs`) the line starts nothing, and every task keeps its place. What was to
 //!   start meanwhile and is kept for after the restart never began: it takes no room, and asks here behind the line.
@@ -268,9 +269,28 @@ impl Entry {
     }
 }
 
+/// What else than room keeps a turn of the line from starting.
+struct Held {
+    /// The word of it: `server` for a model server that is off, `held` for anything else.
+    what: &'static str,
+    why: String,
+}
+
+impl From<String> for Held {
+    fn from(why: String) -> Held {
+        Held { what: "held", why }
+    }
+}
+
+impl From<&str> for Held {
+    fn from(why: &str) -> Held {
+        why.to_string().into()
+    }
+}
+
 /// The line as it stands: each entry, why something else than room holds it, and what the walk says of it.
 struct Look {
-    line: Vec<(Entry, Option<String>, Verdict)>,
+    line: Vec<(Entry, Option<Held>, Verdict)>,
     limits: Limits,
 }
 
@@ -391,12 +411,18 @@ impl Engine {
     }
 
     /// Why something else than room keeps a task of the line from starting now.
-    fn line_held(&self, e: &Entry) -> Option<String> {
+    fn line_held(&self, e: &Entry) -> Option<Held> {
         if let Some(why) = self.task_held(e.task_id) {
-            return Some(why);
+            return Some(why.into());
         }
         if self.starts_no_turns() {
             return Some("Workroom waits to restart, and starts no turn until it has".into());
+        }
+        if let Some(why) = self.server_holds(e.task_id, &composer::Extra::stored_in(&e.row)) {
+            return Some(Held {
+                what: "server",
+                why,
+            });
         }
         if !matches!(self.running_session(e.task_id), Ok(None)) || self.bringing_back(e.task_id) {
             return Some("its last turn has not ended yet".into());
@@ -404,11 +430,11 @@ impl Engine {
         if let Some((account, until)) =
             self.would_rest(e.task_id, &composer::Extra::stored_in(&e.row))
         {
-            return Some(format!(
-                "the account {} rests until {} after its usage limit",
-                self.account_name(&account),
-                rest::when(until)
-            ));
+            let name = self.account_name(&account);
+            let when = rest::when(until);
+            return Some(
+                format!("the account {name} rests until {when} after its usage limit").into(),
+            );
         }
         // The turn goes to the result, or is not needed any more (`made.rs`).
         if self.is_making(e.task_id) {
@@ -443,7 +469,7 @@ impl Engine {
             using.remove(task_id);
         }
         let running: Vec<Use> = using.into_values().collect();
-        let entries: Vec<(Entry, Option<String>)> = self
+        let entries: Vec<(Entry, Option<Held>)> = self
             .line_entries()?
             .into_iter()
             .filter(|e| !room.taking.contains_key(&e.task_id))
@@ -459,7 +485,8 @@ impl Engine {
                     account: Self::room_of_account(&agents, &e.account),
                     builds: !e.read_only,
                 },
-                now: e.now,
+                // Talking waits for its model server alone, never for room.
+                now: e.now || self.never_waits(e.task_id),
                 held: held.is_some(),
             })
             .collect();
@@ -485,6 +512,12 @@ impl Engine {
         Ok((Look { line, limits }, its))
     }
 
+    /// The accounts of the turns that wait in line.
+    pub(super) fn accounts_in_line(&self) -> HashSet<String> {
+        let line = self.line_entries().unwrap_or_default();
+        line.into_iter().map(|e| e.account).collect()
+    }
+
     /// A place for a turn that is about to start, under the start lock: the turn keeps what this gives until it is
     /// written. None when it has to wait ([`Engine::line_up`]).
     pub(super) fn place(
@@ -500,15 +533,16 @@ impl Engine {
             account: Self::room_of_account(&self.agents(), account),
             builds: !read_only && !talks,
         };
+        let waits = self.in_line(task_id);
+        if extra.from_line && !waits {
+            return Err(no(409, "it was taken out of the line"));
+        }
+        // Something else started a turn on a task that waits already: it waits at the same place. And nothing starts while
+        // the model server it needs is off (`server_off.rs`).
+        if waits && !extra.from_line || self.waits_for_server(task_id, account) {
+            return Ok(None);
+        }
         if !talks {
-            let waits = self.in_line(task_id);
-            if extra.from_line && !waits {
-                return Err(no(409, "it was taken out of the line"));
-            }
-            // Something else started a turn on a task that waits already: it waits at the same place.
-            if waits && !extra.from_line {
-                return Ok(None);
-            }
             let goes = if waits {
                 let (look, _) = self.look_along(&room, None)?;
                 look.line
@@ -654,13 +688,23 @@ impl Engine {
                 "turn.line",
                 json!({"session": w.sid, "for": said["for"], "ahead": said["ahead"], "account": w.account}),
             );
+            // A turn its model server cut said so at its end.
+            if w.extra.server_cuts > 0 && said["for"] == "server" {
+                self.line_changed();
+                return Ok(());
+            }
             self.tell(
                 w.task_id,
                 w.sid,
                 &format!(
-                    "{}: {}. It starts by itself when there is room.",
+                    "{}: {}. It starts by itself {}.",
                     said["words"].as_str().unwrap_or("Waiting for room"),
-                    said["why"].as_str().unwrap_or("")
+                    said["why"].as_str().unwrap_or(""),
+                    if said["for"] == "server" {
+                        "once the server answers"
+                    } else {
+                        "when there is room"
+                    }
                 ),
             );
         }
@@ -853,7 +897,13 @@ impl Engine {
         match started {
             // No room after all, or a restart was asked for meanwhile: it is in the line still, and nowhere else.
             Ok(IN_LINE | restart::HELD) => {}
-            Ok(turn) => self.asked_again_in(task_id, turn),
+            Ok(turn) => {
+                self.asked_again_in(task_id, turn);
+                if composer::Extra::stored_in(&e.row).server_cuts > 0 {
+                    let words = "Workroom started the turn again that its model server had cut.";
+                    self.tell(task_id, e.row["session_id"].as_i64().unwrap_or(0), words);
+                }
+            }
             Err(why) => {
                 // Taken out of the line, or its task closed, while its start was under way: that was said then.
                 if !self.leave_line(task_id) {
@@ -913,8 +963,8 @@ impl Engine {
     /// The person starts one now, whatever the limits say. What else holds it still does.
     pub fn line_now(&self, task_id: i64) -> R<Value> {
         let e = self.waits_or_not_found(task_id)?;
-        if let Some(why) = self.line_held(&e) {
-            return Err(conflict(format!("it cannot start now: {why}")));
+        if let Some(held) = self.line_held(&e) {
+            return Err(conflict(format!("it cannot start now: {}", held.why)));
         }
         self.db(|c| {
             db::exec(
@@ -983,7 +1033,7 @@ impl Engine {
     // ------------------------------------------------------------------ how it reads
 
     /// Every task that waits in line, with what is shown of it: `ahead` (how many before it wait for the same),
-    /// `for` (`account`, `turns`, `memory`, or `held` for something else than room), and both in words.
+    /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server` or `held`), and both in words.
     pub(super) fn line_view(&self) -> HashMap<i64, Value> {
         let room = lock(&self.room);
         if self.line_entries().map_or(true, |l| l.is_empty()) {
@@ -999,7 +1049,10 @@ impl Engine {
             .map(|(e, held, v)| {
                 let (what, ahead, why) = match v {
                     Verdict::Goes => ("", 0, "there is room, and it is starting".to_string()),
-                    Verdict::Held => ("held", 0, held.clone().unwrap_or_default()),
+                    Verdict::Held => held.as_ref().map_or_else(
+                        || ("held", 0, String::new()),
+                        |held| (held.what, 0, held.why.clone()),
+                    ),
                     Verdict::Waits(short, ahead) => {
                         let what = match short {
                             Short::Account => "account",
@@ -1010,6 +1063,7 @@ impl Engine {
                     }
                 };
                 let words = match v {
+                    Verdict::Held if what == "server" => "Waiting for its model server".to_string(),
                     Verdict::Held => "Waiting in line".to_string(),
                     _ => format!("Waiting for room: {}", task_facts::place_words(ahead)),
                 };

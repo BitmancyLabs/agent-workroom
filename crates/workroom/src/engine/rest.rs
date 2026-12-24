@@ -49,6 +49,14 @@ pub struct AfterLimit {
     pub hop: i64,
 }
 
+/// The move of an item to another account of `agent.fallback`, and until when the one it leaves rests: not known where
+/// that one's model server is off.
+pub(super) struct Moved {
+    pub from: String,
+    pub to: String,
+    pub until: Option<i64>,
+}
+
 /// What a turn asked: its prompt, or, for a turn that started a cut one again with words around it, what was asked
 /// first.
 pub(super) fn asked(ctx: &TurnCtx) -> &str {
@@ -212,16 +220,29 @@ impl Engine {
     }
 
     /// Where an item whose account rests goes on, by `agent.fallback`: the next account of the list after its own
-    /// (going round) that does not rest and that the settings offer for the item's project, or a quick chat's organization. None when its account
-    /// does not rest, is not in the list, or no other account can take it.
-    pub(super) fn fallback_to(&self, task_id: i64) -> Option<(String, String, i64)> {
+    /// (going round) that can run a turn and that the settings offer for the item's project, or a quick chat's organization. None when its account
+    /// does not rest and its model server is not off, is not in the list, or no other account can take it.
+    pub(super) fn fallback_to(&self, task_id: i64) -> Option<Moved> {
         let from = self.agent_id(task_id);
-        let (until, _) = self.resting(&from)?;
+        let until = self.resting(&from).map(|(until, _)| until);
+        if until.is_none() && !self.waits_for_server(task_id, &from) {
+            return None;
+        }
         let to = self.fallback_from(&from, task_id)?;
-        Some((from, to, until))
+        Some(Moved { from, to, until })
     }
 
-    /// The account of `agent.fallback` that takes over the item from the account `from`, which rests.
+    /// Why an account can run no turn now, as what follows its name: it rests after its usage limit, or its model server
+    /// is off (`server_off.rs`). None for one that can.
+    pub(super) fn account_out(&self, account: &str) -> Option<String> {
+        if let Some((until, _)) = self.resting(account) {
+            return Some(format!("rests until {} after its usage limit", when(until)));
+        }
+        let off = self.server_off(account);
+        off.then(|| "waits for its model server, which doesn't answer".into())
+    }
+
+    /// The account of `agent.fallback` that takes over the item from the account `from`, which can run nothing now.
     pub(super) fn fallback_from(&self, from: &str, task_id: i64) -> Option<String> {
         let task = self.task(task_id).ok()?;
         let project = self.project(task.project_id).ok()?;
@@ -233,7 +254,7 @@ impl Engine {
         order[at + 1..]
             .iter()
             .chain(order[..at].iter())
-            .find(|a| self.resting(a).is_none() && offered(a))
+            .find(|a| self.account_out(a).is_none() && offered(a))
             .cloned()
     }
 
@@ -253,9 +274,13 @@ impl Engine {
     }
 
     /// What the agent of an item that moved to another account is told first.
-    pub(super) fn fallback_told(from: &str, to: &str) -> String {
+    pub(super) fn fallback_told(Moved { from, to, until }: &Moved) -> String {
+        let why = match until {
+            Some(_) => "which reached its usage limit",
+            None => "whose model server doesn't answer",
+        };
         format!(
-            "This item was moved from the account {from}, which reached its usage limit, to {to}. The conversation so far stayed with {from}: this is a new one, in the same work. Look at what is there before you go on."
+            "This item was moved from the account {from}, {why}, to {to}. The conversation so far stayed with {from}: this is a new one, in the same work. Look at what is there before you go on."
         )
     }
 
@@ -265,7 +290,7 @@ impl Engine {
         &self,
         task_id: i64,
         sid: i64,
-        (from, to, until): &(String, String, i64),
+        Moved { from, to, until }: &Moved,
         other_kind: bool,
     ) {
         self.note(
@@ -283,8 +308,12 @@ impl Engine {
             task_id,
             sid,
             "note",
-            json!({"text": format!("The account {} rests until {} after its usage limit, so this item goes on as {} (agent.fallback), in a new conversation in the same work.{reset}",
-                    self.account_name(from), when(*until), self.account_name(to)),
+            json!({"text": format!("{}, so this item goes on as {} (agent.fallback), in a new conversation in the same work.{reset}",
+                    match until {
+                        Some(until) => format!("The account {} rests until {} after its usage limit", self.account_name(from), when(*until)),
+                        None => format!("The model server of {} doesn't answer", self.account_name(from)),
+                    },
+                    self.account_name(to)),
                 "fallback": {"from": from, "to": to}}),
         );
     }

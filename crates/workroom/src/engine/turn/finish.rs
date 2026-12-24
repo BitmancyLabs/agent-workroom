@@ -317,6 +317,11 @@ impl Engine {
         if let Some(limit) = &limit {
             return self.follows_limit(ctx, limit);
         }
+        if state == "failed" && !stopped && !sign_in_lost {
+            if let Some(after) = self.cut_by_its_server(ctx) {
+                return after;
+            }
+        }
         if sign_in_lost {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not sign in, twice. Run `claude` yourself once in a terminal to renew the sign-in, then send a follow-up.", "error": true}));
         }

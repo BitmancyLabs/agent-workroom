@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "08:00",
+  "kind": "new",
+  "title": "Tasks wait while your model server is off",
+  "body": "When a model server of your own is off or still loading, its tasks wait and go on by themselves once it answers, also one it cut in the middle.",
+  "open": "accounts",
+  "moved": []
+}

@@ -804,7 +804,7 @@ while True:
             except OSError as e:
                 last = f"no way out: {e}"
             say(last)
-        elif verb == "model":
+        elif verb in ("model", "modelorfail"):
             # As the real program does (seen with 2.1.347): a POST to the base address, the token as a bearer, and the
             # proxy variables of the environment honoured, NO_PROXY included.
             import urllib.request
@@ -822,6 +822,8 @@ while True:
                         last = "model said: " + json.loads(r.read())["content"][0]["text"]
                 except Exception as e:
                     last = f"model server not reached: {e}"
+                    if verb == "modelorfail":
+                        sys.stderr.write(f"stand-in: API Error: {e}\n"); sys.exit(1)
             say(last)
         elif verb == "modelstream":
             import urllib.request

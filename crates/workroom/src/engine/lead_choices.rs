@@ -98,7 +98,7 @@ impl Engine {
         let order = self.agents().fallback.clone();
         let taken_over = order.contains(&id)
             && order.iter().any(|o| {
-                *o != id && self.resting(o).is_none() && self.agent_of_kind(dir, o).is_some()
+                *o != id && self.account_out(o).is_none() && self.agent_of_kind(dir, o).is_some()
             });
         (!taken_over).then(|| {
             format!(
