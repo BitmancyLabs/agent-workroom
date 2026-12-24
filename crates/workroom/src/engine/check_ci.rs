@@ -19,7 +19,10 @@
 //!   one's log, when it is a GitHub Actions job, for the lines that say a failure and its last lines.
 //! - **The same result as a local check.** It is kept, shown, recorded and sent back to the agent as any check is.
 //!   What the agent's code cannot have caused (a cancelled run, one waiting for approval, a run the CI could not
-//!   start, the wait running out) ends with an error, which goes to the person, not back to the agent.
+//!   start, the wait running out) ends with an error, which goes to the person, not back to the agent. A short run
+//!   that began only when a cancelled run and all else of the same run of the workflow was over, and then failed, is
+//!   taken for the cancelled one's echo (many projects have one job that only reports whether all the others
+//!   passed), and does not make the check a failed one ([`failed_apart`]).
 //!
 //! The person's CI must run on pushes to `workroom-check/*` branches; when no check starts within [`CI_START`], the
 //! check could not run, and says so. GitHub (github.com) only.
@@ -43,15 +46,19 @@ const GH_TRIES: u32 = 4;
 const FAILED: [&str; 2] = ["failure", "timed_out"];
 /// The ends of a check run that are not a pass and that the code did not cause: the check ends with an error.
 const NOT_RUN: [&str; 4] = ["cancelled", "action_required", "startup_failure", "stale"];
+/// The one of them that a job of a workflow can end with, and so the one a job that reports on the others can echo.
+const CANCELLED: &str = "cancelled";
 /// The ends of a check run that say nothing was checked.
 const NOTHING: [&str; 2] = ["skipped", "neutral"];
+/// The longest a failed run lasts that can be the echo of one that did not run to its end ([`verdict`]): a job that
+/// only reports on the others takes seconds, one that builds or tests takes longer.
+const ECHO_SECS: i64 = 120;
 /// The last lines kept of a failed job's log.
 const LOG_LINES: usize = 25;
 /// The most of a failed job's log read: a long log's failures are often at its end.
 const MAX_LOG: u64 = 32 << 20;
 /// gh's answers about a commit's check runs and suites, a line each (its `--jq`).
-const RUNS_JQ: &str =
-    r#".check_runs[] | [.id, .name, .status, (.conclusion // ""), (.html_url // "")] | @tsv"#;
+const RUNS_JQ: &str = r#".check_runs[] | [.id, .name, .status, (.conclusion // ""), (.html_url // ""), ((.started_at // "") | (fromdateiso8601? // 0)), ((.completed_at // "") | (fromdateiso8601? // 0)), (.check_suite.id // 0)] | @tsv"#;
 const SUITES_JQ: &str = r#".check_suites[] | select(.latest_check_runs_count > 0) | .status"#;
 
 /// Does the project run its check in its CI?
@@ -143,8 +150,9 @@ pub(super) fn log_words(log: &str) -> String {
     out
 }
 
-/// One check of a commit: its id, name, whether it ended, how, and its page.
-type Run = (i64, String, bool, String, String);
+/// One check of a commit: its id, name, whether it ended, how, its page, and when it began, when it ended and which
+/// suite (one run of one workflow) it belongs to (0: not known).
+type Run = (i64, String, bool, String, String, (i64, i64, i64));
 
 /// The checks of a commit, from gh's lines ([`RUNS_JQ`]); None when a line is not one.
 fn runs_of(lines: &str) -> Option<Vec<Run>> {
@@ -153,7 +161,7 @@ fn runs_of(lines: &str) -> Option<Vec<Run>> {
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            let [id, name, status, conclusion, page] = f[..] else {
+            let [id, name, status, conclusion, page, began, ended, suite] = f[..] else {
                 return None;
             };
             Some((
@@ -162,26 +170,56 @@ fn runs_of(lines: &str) -> Option<Vec<Run>> {
                 status == "completed",
                 conclusion.to_string(),
                 page.to_string(),
+                (
+                    began.parse().ok()?,
+                    ended.parse().ok()?,
+                    suite.parse().ok()?,
+                ),
             ))
         })
         .collect()
 }
 
+/// The failed runs of a commit, apart: those that failed by themselves, and the echoes. A job that only reports
+/// whether all the others passed fails when one of them was cancelled. It belongs to the same suite (one run of one
+/// workflow), began only when the cancelled one and everything else of the suite that ran was over, and took no time.
+/// Such a failure is taken to say nothing of the commit's code: taken, because a job that really tests and fails that
+/// fast as the last of its suite looks the same, so the person is shown it.
+fn failed_apart(runs: &[Run]) -> (Vec<&Run>, Vec<&Run>) {
+    let failed = |r: &Run| FAILED.contains(&r.3.as_str());
+    let echo = |r: &&Run| {
+        let (began, ended, suite) = r.5;
+        let short = began > 0 && ended >= began && ended - began <= ECHO_SECS;
+        // What else of its suite ran: a skipped one did not, and another failed one may be a report like it.
+        let mut others = runs
+            .iter()
+            .filter(|o| o.5 .2 == suite && !failed(o) && !NOTHING.contains(&o.3.as_str()));
+        let cancelled = others.clone().any(|o| o.3 == CANCELLED);
+        let over = others.all(|o| o.2 && o.5 .1 > 0 && o.5 .1 <= began);
+        short && suite > 0 && cancelled && over
+    };
+    let (echoes, own): (Vec<&Run>, Vec<&Run>) = runs.iter().filter(|r| failed(r)).partition(echo);
+    (own, echoes)
+}
+
 /// How a commit's checks ended, once every one has: the state of the check and why.
 fn verdict(runs: &[Run]) -> (&'static str, String) {
-    let named = |ends: &[&str]| -> Vec<&Run> {
-        runs.iter()
-            .filter(|r| ends.contains(&r.3.as_str()))
-            .collect()
-    };
     let names = |rs: &[&Run]| {
         rs.iter()
             .map(|r| format!("{} {}", r.1, r.3))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let failed = named(&FAILED);
-    if !failed.is_empty() {
+    let not_run: Vec<&Run> = runs
+        .iter()
+        .filter(|r| NOT_RUN.contains(&r.3.as_str()))
+        .collect();
+    let (own, echoes) = failed_apart(runs);
+    let failed: Vec<&Run> = runs
+        .iter()
+        .filter(|r| FAILED.contains(&r.3.as_str()))
+        .collect();
+    if !own.is_empty() {
         let only: Vec<&str> = failed.iter().map(|r| r.1.as_str()).collect();
         return (
             "failed",
@@ -193,12 +231,24 @@ fn verdict(runs: &[Run]) -> (&'static str, String) {
             ),
         );
     }
-    let not_run = named(&NOT_RUN);
     if !not_run.is_empty() {
+        let ends = if echoes.is_empty() {
+            ": not something the commit's code did, so nothing was sent to the agent".to_string()
+        } else {
+            format!(
+                ", and {} failed once the others were over ({}), which Workroom takes to be only a report of that: nothing was sent to the agent",
+                echoes.len(),
+                echoes
+                    .iter()
+                    .map(|r| r.1.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
         return (
             "error",
             format!(
-                "in the project's CI, {} of {} checks did not run to an end ({}): not something the commit's code did, so nothing was sent to the agent",
+                "in the project's CI, {} of {} checks did not run to an end ({}){ends}",
                 not_run.len(),
                 runs.len(),
                 names(&not_run)
@@ -215,6 +265,20 @@ fn verdict(runs: &[Run]) -> (&'static str, String) {
         );
     }
     ("passed", String::new())
+}
+
+/// What the check's output says of each run that was taken for the report of a cancelled one ([`failed_apart`]), so
+/// that the person can look, in case it failed for a reason of its own.
+fn echoes_words(echoes: &[&Run]) -> String {
+    echoes
+        .iter()
+        .map(|(_, name, _, _, page, (began, ended, _))| {
+            format!(
+                "\n== {name}: ended {} s after it began, once a check of the same run had been cancelled and the others were over. Workroom took that for a report of the cancelled check and did not read its log. If you think it has a reason of its own, look here: {page}\n",
+                ended - began
+            )
+        })
+        .collect()
 }
 
 /// The GitHub Actions workflow runs of check runs that have not ended, by the run's number in their pages
@@ -533,7 +597,8 @@ impl Engine {
             }
             // One run that failed decides the check: the agent hears now, not once the slowest job has ended too,
             // and what still runs of that commit is stopped.
-            if runs.iter().any(|r| r.2 && FAILED.contains(&r.3.as_str())) {
+            // A failure that only echoes a cancelled job decides nothing: the rest is waited for.
+            if failed_apart(&runs).0.iter().any(|r| r.2) {
                 let stopped = self.ci_stop_rest(dir, (owner, repo), &runs);
                 if !stopped.is_empty() {
                     said.push_str(&format!(
@@ -586,7 +651,10 @@ impl Engine {
                 .join(", ")
         ));
         let (state, why) = verdict(&runs);
+        let (own, echoes) = failed_apart(&runs);
         if state != "failed" {
+            // What was taken for a report of a cancelled check is shown, in case it failed for a reason of its own.
+            said.push_str(&echoes_words(&echoes));
             return CheckEnd {
                 state,
                 exit_code: (state == "passed").then_some(0),
@@ -594,11 +662,8 @@ impl Engine {
                 why,
             };
         }
-        for (id, name, _, conclusion, page) in runs
-            .iter()
-            .filter(|r| FAILED.contains(&r.3.as_str()))
-            .take(6)
-        {
+        // Only the logs of what failed by itself: a report of a cancelled check has nothing for the agent.
+        for (id, name, _, conclusion, page, _) in own.iter().take(6) {
             said.push_str(&format!("\n== {name}: {conclusion} {page}\n"));
             let log = self.ci_run(
                 dir,
@@ -615,6 +680,7 @@ impl Engine {
             }
             said.push('\n');
         }
+        said.push_str(&echoes_words(&echoes));
         let why = format!(
             "{why}{}",
             check_fix::failures_words(
@@ -657,6 +723,7 @@ mod tests {
                 done,
                 end.to_string(),
                 page.to_string(),
+                (0, 0, 0),
             )
         };
         let runs = vec![
@@ -685,7 +752,7 @@ mod tests {
 
     #[test]
     fn the_checks_of_a_commit_are_read_from_ghs_lines() {
-        let lines = "5\tpage (1 of 3)\tcompleted\tfailure\thttps://x/5\n6\tflow\tin_progress\t\t\n";
+        let lines = "5\tpage (1 of 3)\tcompleted\tfailure\thttps://x/5\t1798000000\t1798000060\t9\n6\tflow\tin_progress\t\t\t1798000000\t0\t9\n";
         let runs = runs_of(lines).unwrap();
         assert_eq!(
             runs[0],
@@ -694,20 +761,34 @@ mod tests {
                 "page (1 of 3)".into(),
                 true,
                 "failure".into(),
-                "https://x/5".into()
+                "https://x/5".into(),
+                (1_798_000_000, 1_798_000_060, 9)
             )
         );
         assert!(!runs[1].2 && runs[1].3.is_empty());
         assert_eq!(runs_of("").unwrap(), vec![]);
         assert!(runs_of("not a line of runs").is_none());
-        assert!(runs_of("x\ta\tcompleted\tsuccess\t").is_none());
+        assert!(runs_of("x\ta\tcompleted\tsuccess\t\t0\t0\t0").is_none());
+        assert!(runs_of("7\ta\tcompleted\tsuccess\t\tsoon\t0\t0").is_none());
+        assert!(runs_of("7\ta\tcompleted\tsuccess\t\t0\t0").is_none());
+        assert!(runs_of("7\ta\tcompleted\tsuccess\t").is_none());
         assert!(in_ci(&json!({"check_ci": "github"})) && !in_ci(&json!({})));
     }
 
     #[test]
     fn only_what_the_code_can_have_caused_goes_back_as_a_failure() {
-        let run =
-            |name: &str, end: &str| (1, name.to_string(), true, end.to_string(), String::new());
+        let of = |name: &str, end: &str, times: (i64, i64), suite: i64| {
+            (
+                1,
+                name.to_string(),
+                true,
+                end.to_string(),
+                String::new(),
+                (times.0, times.1, suite),
+            )
+        };
+        let at = |name: &str, end: &str, times: (i64, i64)| of(name, end, times, 7);
+        let run = |name: &str, end: &str| at(name, end, (0, 0));
         let (state, why) = verdict(&[
             run("lint", "success"),
             run("page", "failure"),
@@ -733,6 +814,145 @@ mod tests {
             ("passed", String::new())
         );
         assert_eq!(verdict(&[run("a", "timed_out")]).0, "failed");
+
+        // A job that only reports on the others began when the cancelled one was over, and failed within seconds:
+        // nothing of the commit's code failed.
+        let cancelled = at("unit tests", "cancelled", (100, 1300));
+        let passed = at("page", "success", (100, 700));
+        let (state, why) = verdict(&[
+            cancelled.clone(),
+            passed.clone(),
+            at("checks", "failure", (1303, 1306)),
+        ]);
+        assert_eq!(state, "error", "{why}");
+        assert!(
+            why.contains("1 of 3 checks did not run to an end (unit tests cancelled), and 1 failed once the others were over (checks), which Workroom takes to be only a report of that: nothing was sent to the agent"),
+            "{why}"
+        );
+        // The borders: it began in the second the other ended, and it took exactly the longest an echo takes.
+        for echo in [(1300, 1300), (1300, 1300 + ECHO_SECS)] {
+            let (state, _) = verdict(&[cancelled.clone(), at("checks", "failure", echo)]);
+            assert_eq!(state, "error", "{echo:?}");
+        }
+        // One that failed while the other still ran, one that took long after it, and one whose times are not
+        // known are failures of their own.
+        for own in [
+            (900, 905),
+            (1303, 1303 + ECHO_SECS + 1),
+            (0, 0),
+            (1303, 0),
+            (1299, 1301),
+        ] {
+            let (state, why) = verdict(&[cancelled.clone(), at("lint", "failure", own)]);
+            assert_eq!(state, "failed", "{own:?}");
+            assert!(why.contains("1 of 2 checks did not pass (lint)"), "{why}");
+        }
+        // So are one of another workflow's run, one whose run is not known, one after a check that only waits for
+        // an approval (no job of a workflow ends so), and one that has not ended though it says it failed.
+        let quick = (1303, 1306);
+        for runs in [
+            [cancelled.clone(), of("lint", "failure", quick, 8)],
+            [
+                of("unit tests", "cancelled", (100, 1300), 0),
+                of("lint", "failure", quick, 0),
+            ],
+            [
+                at("deploy", "action_required", (100, 1300)),
+                at("lint", "failure", quick),
+            ],
+        ] {
+            assert_eq!(verdict(&runs).0, "failed", "{runs:?}");
+        }
+        // Nor is there an echo of a cancelled check whose end is not known, or while another check of the same run
+        // of the workflow had not ended when it began; one that was skipped, or that failed too, does not count.
+        let late = at("page", "success", (100, 1305));
+        for (runs, state) in [
+            (
+                vec![
+                    at("unit tests", "cancelled", (100, 0)),
+                    at("checks", "failure", quick),
+                ],
+                "failed",
+            ),
+            (
+                vec![cancelled.clone(), late, at("checks", "failure", quick)],
+                "failed",
+            ),
+            (
+                vec![
+                    cancelled.clone(),
+                    at("phone", "skipped", (1304, 1304)),
+                    at("checks", "failure", quick),
+                ],
+                "error",
+            ),
+            (
+                vec![
+                    cancelled.clone(),
+                    at("all", "failure", (1303, 1308)),
+                    at("checks", "failure", quick),
+                ],
+                "error",
+            ),
+        ] {
+            assert_eq!(verdict(&runs).0, state, "{runs:?}");
+        }
+        let said =
+            echoes_words(&failed_apart(&[cancelled.clone(), at("checks", "failure", quick)]).1);
+        assert!(
+            said.contains("== checks: ended 3 s after it began") && said.contains("look here"),
+            "{said}"
+        );
+        let mut open = at("lint", "failure", (0, 0));
+        open.2 = false;
+        assert_eq!(
+            verdict(&[open, at("page", "success", (100, 700))]).0,
+            "failed"
+        );
+        // An echo ends no wait for what still runs elsewhere (another workflow, another CI): only a failure of its
+        // own does. While a check of its own run of the workflow still runs, a failure is no echo.
+        let mut going = of("phone", "", (100, 0), 8);
+        going.2 = false;
+        let mut beside = at("phone", "", (100, 0));
+        beside.2 = false;
+        assert_eq!(
+            failed_apart(&[
+                cancelled.clone(),
+                at("checks", "failure", (1303, 1306)),
+                beside
+            ])
+            .0
+            .len(),
+            1
+        );
+        let echo = at("checks", "failure", (1303, 1306));
+        assert!(
+            failed_apart(&[cancelled.clone(), echo.clone(), going.clone()])
+                .0
+                .is_empty()
+        );
+        let with_own = [
+            cancelled.clone(),
+            echo,
+            at("lint", "failure", (100, 400)),
+            going,
+        ];
+        let own: Vec<&str> = failed_apart(&with_own)
+            .0
+            .iter()
+            .map(|r| r.1.as_str())
+            .collect();
+        assert_eq!(own, ["lint"]);
+        // With a failure of its own beside it, an echo is named with it.
+        let (state, why) = verdict(&[
+            cancelled,
+            at("lint", "failure", (100, 400)),
+            at("checks", "failure", (1303, 1306)),
+        ]);
+        assert!(
+            state == "failed" && why.contains("2 of 3 checks did not pass (lint, checks)"),
+            "{why}"
+        );
     }
 
     #[test]

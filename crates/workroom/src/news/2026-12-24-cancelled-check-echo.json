@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "07:58",
+  "kind": "fixed",
+  "title": "A cancelled check is not a failed one",
+  "body": "When a project's checks run in its own CI and one of them is cancelled, a check that only reports on the others fails with it. Workroom no longer sends an agent to repair work that was not at fault: it tells you which check did not run to its end, and shows you the one it left aside.",
+  "open": "",
+  "moved": []
+}
