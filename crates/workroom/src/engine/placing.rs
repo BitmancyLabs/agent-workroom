@@ -354,13 +354,14 @@ impl Engine {
             })?;
         }
         let still_shown = self.still_shown(folder);
-        if grants > 0 || !shares.is_empty() || !still_shown.is_empty() {
+        let together = self.together_no_more(id)?;
+        if grants > 0 || !shares.is_empty() || !still_shown.is_empty() || together > 0 {
             self.happened(
                 "workroom",
                 "project.left_behind",
                 &format!("project/{id}"),
                 json!({"project": id, "org": self.org_of_project(&project), "grants_dropped": grants, "shares": shares,
-                    "still_shown": still_shown,
+                    "still_shown": still_shown, "together_dropped": together,
                     "why": "the project is in another organization now"}),
             );
         }

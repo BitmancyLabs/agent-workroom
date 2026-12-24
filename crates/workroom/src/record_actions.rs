@@ -244,6 +244,10 @@ pub const ACTIONS: &[Action] = &[
         "took back {grants_dropped} \"always allow\" answers and the shared folders of a project that is now in the organization {org}",
     ),
     a(
+        "project.together",
+        "chose which other projects a project's tasks may change too ({count})",
+    ),
+    a(
         "project.workflow",
         "set the workflow of a project's new tasks to {workflow}",
     ),
@@ -543,6 +547,10 @@ pub const ACTIONS: &[Action] = &[
     a(
         "work.token_removed",
         "removed files that held what looks like a sign-in token: {files}",
+    ),
+    a(
+        "work.tried",
+        "the turn tried things in a copy: nothing of it is kept",
     ),
     a("work.problem", "problem: {what}"),
     a("check.run", "ran the check on {head}"),

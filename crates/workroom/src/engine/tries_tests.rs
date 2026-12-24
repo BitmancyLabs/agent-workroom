@@ -93,7 +93,16 @@ fn before_the_choice_an_attempt_is_not_finished_sent_on_or_moved() {
         "Not made to start after",
     );
     assert_eq!(p.e.fallback_from("claude", t[0]), None);
+    // An agent is given its tools in a turn: with none, neither has this one, whatever the task is.
+    let turn = "INSERT INTO turns (session_id, prompt, state, started_ts) \
+                SELECT id, 'p', 'running', 1 FROM sessions WHERE task_id = ?1";
+    p.set(turn, t[0]);
+    p.set(turn, other);
     assert!(p.e.newest_for(t[0]).is_none() && p.e.newest_for(other).is_some());
+    let over = "UPDATE turns SET state = 'done' \
+                WHERE session_id IN (SELECT id FROM sessions WHERE task_id = ?1)";
+    p.set(over, t[0]);
+    p.set(over, other);
     assert_eq!(p.read("a.txt"), "one\n", "nothing of it went in");
     p.finish(other).unwrap();
 }

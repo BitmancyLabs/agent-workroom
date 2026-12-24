@@ -241,14 +241,14 @@ pub(super) struct Waiting<'a> {
     pub preface: &'a str,
     pub extra: &'a composer::Extra,
     pub account: &'a str,
-    pub read_only: bool,
+    pub access: Access,
 }
 
 /// One row of the line.
 struct Entry {
     task_id: i64,
     account: String,
-    read_only: bool,
+    access: Access,
     now: bool,
     row: Value,
 }
@@ -258,7 +258,7 @@ impl Entry {
         Entry {
             task_id: row["task_id"].as_i64().unwrap_or(0),
             account: row["account"].as_str().unwrap_or("").to_string(),
-            read_only: row["read_only"] == json!(1),
+            access: Access::of_row(&row),
             now: row["now"] == json!(1),
             row,
         }
@@ -343,7 +343,8 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT r.task_id, r.extra, '' AS account, \
-                 (SELECT t.read_only FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS read_only \
+                 (SELECT t.read_only FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS read_only, \
+                 (SELECT t.tries FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS tries \
                  FROM resume_after_limit r WHERE r.why = 'restart' AND r.held = 0 AND r.tries = 0",
                 [],
             )
@@ -357,7 +358,7 @@ impl Engine {
         let rows = self.db(|c| {
             let mut rows = db::rows(
                 c,
-                "SELECT s.task_id, COALESCE(m.account, '') AS account, t.read_only FROM turns t \
+                "SELECT s.task_id, COALESCE(m.account, '') AS account, t.read_only, t.tries FROM turns t \
                  JOIN sessions s ON s.id = t.session_id LEFT JOIN meter m ON m.turn_id = t.id WHERE t.state = 'running'",
                 [],
             )?;
@@ -365,7 +366,7 @@ impl Engine {
             for id in &back {
                 rows.extend(db::rows(
                     c,
-                    "SELECT s.task_id, '' AS account, t.read_only FROM turns t JOIN sessions s ON s.id = t.session_id \
+                    "SELECT s.task_id, '' AS account, t.read_only, t.tries FROM turns t JOIN sessions s ON s.id = t.session_id \
                      WHERE s.task_id = ?1 ORDER BY t.id DESC LIMIT 1",
                     params![id],
                 )?);
@@ -384,7 +385,7 @@ impl Engine {
                 task_id,
                 Use {
                     account: Self::room_of_account(&agents, &account),
-                    builds: r["read_only"] != json!(1) && !self.never_waits(task_id),
+                    builds: !Access::of_row(&r).read_only() && !self.never_waits(task_id),
                 },
             );
         }
@@ -483,7 +484,7 @@ impl Engine {
             .map(|(e, held)| Want {
                 takes: Use {
                     account: Self::room_of_account(&agents, &e.account),
-                    builds: !e.read_only,
+                    builds: !e.access.read_only(),
                 },
                 // Talking waits for its model server alone, never for room.
                 now: e.now || self.never_waits(e.task_id),
@@ -519,19 +520,20 @@ impl Engine {
     }
 
     /// A place for a turn that is about to start, under the start lock: the turn keeps what this gives until it is
-    /// written. None when it has to wait ([`Engine::line_up`]).
+    /// written. None when it has to wait ([`Engine::line_up`]). `builds`: its agent may build something, so it takes
+    /// room on the machine; one that only reads does not, and one that tries things in a copy does.
     pub(super) fn place(
         self: &Arc<Self>,
         task_id: i64,
         account: &str,
-        read_only: bool,
+        builds: bool,
         extra: &composer::Extra,
     ) -> R<Option<Taken>> {
         let mut room = lock(&self.room);
         let talks = self.never_waits(task_id);
         let takes = Use {
             account: Self::room_of_account(&self.agents(), account),
-            builds: !read_only && !talks,
+            builds: builds && !talks,
         };
         let waits = self.in_line(task_id);
         if extra.from_line && !waits {
@@ -577,8 +579,8 @@ impl Engine {
             self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE turn_line SET account = ?1, read_only = ?2 WHERE task_id = ?3",
-                    params![w.account, w.read_only, w.task_id],
+                    "UPDATE turn_line SET account = ?1, read_only = ?2, tries = ?3 WHERE task_id = ?4",
+                    params![w.account, w.access.keeps_nothing(), w.access.tries(), w.task_id],
                 )
             })?;
             return Ok(());
@@ -631,21 +633,21 @@ impl Engine {
                 db::exec(
                     c,
                     "INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, queued, prompt, \
-                       preface, request, by, principal, extra, again, chain, hop, person_id) \
+                       preface, request, by, principal, extra, again, chain, hop, person_id, tries) \
                      VALUES (?1, ?2, CASE WHEN ?3 THEN (SELECT COALESCE(MIN(pos), 1) - 1 FROM turn_line) \
                        ELSE (SELECT COALESCE(MAX(pos), 0) + 1 FROM turn_line) END, \
-                       ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) \
+                       ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) \
                      ON CONFLICT (task_id) DO UPDATE SET how = excluded.how, account = excluded.account, \
-                       read_only = excluded.read_only, queued = excluded.queued, prompt = excluded.prompt, \
+                       read_only = excluded.read_only, tries = excluded.tries, queued = excluded.queued, prompt = excluded.prompt, \
                        preface = excluded.preface, request = excluded.request, by = excluded.by, \
                        principal = excluded.principal, extra = excluded.extra, again = excluded.again, \
                        chain = excluded.chain, hop = excluded.hop, person_id = excluded.person_id",
                     params![
-                        w.task_id, w.sid, w.extra.front, now(), how, w.account, w.read_only, queued,
+                        w.task_id, w.sid, w.extra.front, now(), how, w.account, w.access.keeps_nothing(), queued,
                         if how == "turn" { prompt.as_str() } else { "" },
                         old("preface", w.preface), old("request", &w.extra.request), old("by", w.by),
                         old("principal", &principal), old("extra", &stored), again, cut.chain, cut.hop,
-                        old(people::FIELD, &person)
+                        old(people::FIELD, &person), w.access.tries()
                     ],
                 )
             })?;
@@ -1335,7 +1337,7 @@ mod tests {
             preface: "",
             extra: &extra,
             account: &e.agent_id(task_id),
-            read_only: false,
+            access: Access::Writes,
         })
         .unwrap();
     }
@@ -1505,7 +1507,7 @@ mod tests {
                 .map(|t| {
                     let e = &e;
                     s.spawn(move || {
-                        e.place(*t, &e.agent_id(*t), false, &composer::Extra::default())
+                        e.place(*t, &e.agent_id(*t), true, &composer::Extra::default())
                             .unwrap()
                     })
                 })
@@ -1519,7 +1521,7 @@ mod tests {
         let had = got[0].task_id;
         let other = *tasks.iter().find(|t| **t != had).unwrap();
         let ask = |t: i64, reads: bool| {
-            e.place(t, "claude", reads, &composer::Extra::default())
+            e.place(t, "claude", !reads, &composer::Extra::default())
                 .unwrap()
                 .is_some()
         };
@@ -1613,7 +1615,7 @@ mod tests {
             .unwrap();
         assert!(composer::Extra::whole_in(&row).by_lead);
         e.leave_line(a.0);
-        assert!(e.place(c.0, "claude", false, &plain()).unwrap().is_some());
+        assert!(e.place(c.0, "claude", true, &plain()).unwrap().is_some());
     }
 
     #[test]
@@ -1660,7 +1662,7 @@ mod tests {
         assert!(e.out_of_line(a.0).unwrap());
         assert!(!e.out_of_line(a.0).unwrap());
         // A start that was on its way from the line gets no place any more.
-        assert!(e.place(a.0, "claude", false, &from_line).is_err());
+        assert!(e.place(a.0, "claude", true, &from_line).is_err());
         assert_eq!(e.queued(a.0).unwrap()[0]["held"], 1);
         e.send_queued(a.0);
         assert_eq!(e.queued(a.0).unwrap().len(), 1);
@@ -1782,7 +1784,7 @@ mod tests {
         })
         .unwrap();
         let ask = || {
-            e.place(b.0, "other", false, &composer::Extra::default())
+            e.place(b.0, "other", true, &composer::Extra::default())
                 .unwrap()
                 .is_some()
         };

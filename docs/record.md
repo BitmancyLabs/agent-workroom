@@ -135,6 +135,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.rule_lapsed` | an "always allow" of {tool} in a project lapsed after {days} days | Workroom |
 | `project.org` | put a project in the organization {org} | Workroom |
 | `project.left_behind` | took back {grants_dropped} "always allow" answers and the shared folders of a project that is now in the organization {org} | Workroom |
+| `project.together` | chose which other projects a project's tasks may change too ({count}) | Workroom |
 | `project.workflow` | set the workflow of a project's new tasks to {workflow} | Workroom |
 | `project.intake` | set the intake word a project carries to {intake} | Workroom |
 | `chats.make` | made the project of quick chats | Workroom |
@@ -265,6 +266,7 @@ prints it as it is. Another document that names an action names one of these.
 | `work.put_back` | put back into the task's copy of the project: {paths} | Workroom |
 | `work.read_only` | the turn only read: nothing to bring back | Workroom |
 | `work.token_removed` | removed files that held what looks like a sign-in token: {files} | Workroom |
+| `work.tried` | the turn tried things in a copy: nothing of it is kept | Workroom |
 | `work.problem` | problem: {what} | Workroom |
 | `check.run` | ran the check on {head} | Workroom |
 | `check.stop` | stopped the check that ran | Workroom |

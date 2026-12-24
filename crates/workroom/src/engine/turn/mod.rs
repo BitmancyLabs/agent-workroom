@@ -102,7 +102,7 @@ pub(super) struct TurnRow<'a> {
     pub task_id: i64,
     pub prompt: &'a str,
     pub head: &'a str,
-    pub read_only: bool,
+    pub access: Access,
     /// The waiting message the turn sends, which leaves the line as the turn is written.
     pub queued: Option<i64>,
     /// The person starts it (their message): an item whose workflow waits for them waits no more.
@@ -156,10 +156,10 @@ pub(super) fn begin_in_db(
     let allowed = take_allowed(&tx)?;
     let turn_id = db::insert(
         &tx,
-        "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only, by, principal, request, person_id) \
-         VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![row.sid, prompt, now(), row.head, row.read_only, row.by, row.principal,
-            if row.request.is_empty() { prompt } else { row.request }, row.person],
+        "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only, by, principal, request, person_id, tries) \
+         VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![row.sid, prompt, now(), row.head, row.access.keeps_nothing(), row.by, row.principal,
+            if row.request.is_empty() { prompt } else { row.request }, row.person, row.access.tries()],
     )?;
     db::exec(
         &tx,
@@ -444,6 +444,7 @@ mod tests {
     use super::{begin_in_db, TurnRow};
     use super::{model_flag, said_of};
     use super::{tokens_note_of, TOKENS_NOT_KEPT};
+    use crate::engine::Access;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -547,7 +548,7 @@ mod tests {
             task_id: 1,
             prompt: "as written",
             head: "",
-            read_only: false,
+            access: Access::Writes,
             queued,
             by_person: false,
             by: "workroom",

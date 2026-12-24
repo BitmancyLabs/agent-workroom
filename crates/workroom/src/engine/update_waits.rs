@@ -64,10 +64,15 @@ impl Engine {
     }
 
     /// Is `bring_in_newest` offered to the agent of this task: one of a project, with a work copy to bring it into? What
-    /// the tool is told by: the project's base, and whether it is a plain folder.
+    /// the tool is told by: the project's base, and whether it is a plain folder. Not in a turn of which nothing is kept
+    /// (its step only reads, or tries things): the merge would change the item's branch.
     pub(super) fn newest_for(&self, task_id: i64) -> Option<(String, bool)> {
         let task = self.task(task_id).ok()?;
-        if self.is_chat(task_id) || task.worktree.is_empty() || self.is_unkept_attempt(task_id) {
+        if self.is_chat(task_id)
+            || task.worktree.is_empty()
+            || self.is_unkept_attempt(task_id)
+            || self.access_now(task_id).keeps_nothing()
+        {
             return None;
         }
         let project = self.project(task.project_id).ok()?;
@@ -76,6 +81,20 @@ impl Engine {
 
     /// `bring_in_newest`, called by the task's agent: kept for the end of its turn, as the person's own Update is.
     pub(super) fn bring_in_newest(&self, task_id: i64) -> R<String> {
+        let why = match self.access_now(task_id) {
+            Access::Writes => "",
+            Access::Reads => "this step only reads the work",
+            Access::Tries => "this step tries things in a copy, and nothing of it is kept",
+        };
+        if !why.is_empty() {
+            return Err(no(
+                409,
+                format!(
+                    "{why}, so the newest version is not brought into the item from here. Say in your last message that \
+                     the item needs it: a step that changes the work, or the person, brings it in"
+                ),
+            ));
+        }
         if self.newest_for(task_id).is_none() {
             return Err(no(404, "there is no tool \"bring_in_newest\" here"));
         }

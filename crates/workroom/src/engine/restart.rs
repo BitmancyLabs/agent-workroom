@@ -603,6 +603,11 @@ impl Engine {
         }
         let task_id = task["id"].as_i64().unwrap_or(0);
         if self.in_line(task_id) {
+            let access = if extra.ask == writer::Ask::Nothing {
+                self.step_access(task)?
+            } else {
+                Access::Writes
+            };
             self.line_up(&turn_line::Waiting {
                 sid,
                 task_id,
@@ -611,7 +616,7 @@ impl Engine {
                 preface: &extra.preface,
                 extra,
                 account: &self.agent_id(task_id),
-                read_only: self.step_reads(task)?,
+                access,
             })?;
             return Ok(turn_line::IN_LINE);
         }

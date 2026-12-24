@@ -40,11 +40,25 @@ const SILENT_ASKS: u32 = 3;
 
 /// What the agent is told when the turn its model server cut starts again: on that server, or on another account that the
 /// person or `agent.fallback` gave the task meanwhile.
-fn again_prompt(request: &str) -> String {
+fn again_prompt(request: &str, access: Access) -> String {
     if rest::is_agent_command(request) {
         return request.trim().to_string();
     }
-    format!("Your last turn was cut off because its model server stopped answering. Nothing of the work is lost: go on from where it is. The request was:\n\n{request}")
+    let on = access.goes_on("Nothing of the work is lost: go on from where it is.");
+    format!("Your last turn was cut off because its model server stopped answering. {on} The request was:\n\n{request}")
+}
+
+/// What the person is told of a turn that the server of `name` cut and that starts again.
+fn cut_words(name: &str, access: Access) -> String {
+    let work = if access.tries() {
+        "The item's work is as it was, and what the agent had tried in its copy is gone"
+    } else {
+        "Nothing of the work is lost"
+    };
+    format!(
+        "The model server of {name} stopped answering, which cut this turn. {work}: Workroom starts the turn again by \
+         itself once the server answers."
+    )
 }
 
 impl Engine {
@@ -141,14 +155,7 @@ impl Engine {
             self.set_task_for_sure(task_id, TaskState::Idle, &clip_ends(&said, 300));
             return TurnAfter::Done;
         }
-        self.tell(
-            task_id,
-            sid,
-            &format!(
-                "The model server of {name} stopped answering, which cut this turn. Nothing of the work is lost: Workroom \
-                 starts the turn again by itself once the server answers."
-            ),
-        );
+        self.tell(task_id, sid, &cut_words(&name, ctx.access));
         let (chain, hop) = self.chain_of(ctx.turn_id);
         let mut extra = composer::Extra {
             after_restart: Some(AfterLimit { chain, hop }),
@@ -166,7 +173,7 @@ impl Engine {
             extra.docs = ctx.extra.docs.clone();
         }
         TurnAfter::Again {
-            prompt: again_prompt(rest::asked(ctx)),
+            prompt: again_prompt(rest::asked(ctx), ctx.access),
             by: ctx.by.clone(),
             extra: Box::new(extra),
         }
@@ -207,8 +214,22 @@ mod tests {
 
     #[test]
     fn the_request_goes_again_as_it_was_and_a_command_bare() {
-        assert_eq!(again_prompt(" /compact "), "/compact");
-        let again = again_prompt("fix it");
+        assert_eq!(again_prompt(" /compact ", Access::Tries), "/compact");
+        let again = again_prompt("fix it", Access::Writes);
         assert!(again.starts_with("Your last turn was cut off") && again.ends_with("\n\nfix it"));
+    }
+
+    #[test]
+    fn a_cut_turn_that_tried_things_is_not_said_to_have_lost_nothing() {
+        for access in [Access::Writes, Access::Reads] {
+            assert!(cut_words("Mine", access).contains("Nothing of the work is lost"));
+        }
+        let said = cut_words("Mine", Access::Tries);
+        assert!(!said.contains("Nothing of the work is lost"), "{said}");
+        assert!(
+            said.contains("The item's work is as it was")
+                && said.contains("tried in its copy is gone"),
+            "{said}"
+        );
     }
 }

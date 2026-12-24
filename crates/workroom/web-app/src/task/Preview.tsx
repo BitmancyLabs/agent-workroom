@@ -156,7 +156,7 @@ function SheetsView({ now, was }: { now: Sheet[]; was: Sheet[] | null }) {
 
 /** `head` says which state of the file it is: another one is read afresh. */
 export function FilePreview({ of, path, head }: { of: Whose | OnTab; path: string; head: string }) {
-  const kind = previewOf(path);
+  const named = previewOf(path);
   const alone = !("task" in of);
   const now = useSide(of, path, "new", head);
   const was = useSide(of, path, "old", head);
@@ -168,6 +168,8 @@ export function FilePreview({ of, path, head }: { of: Whose | OnTab; path: strin
   const fresh = o?.kind === "missing";
   const note = gone ? "This file is removed by the task's work; as it was:" : fresh && !alone ? "A new file." : null;
   const shown = gone ? o : n;
+  // A text file named like a picture is shown as its words: the server looked at its bytes, not only at its name.
+  const kind = named === "image" && shown.kind === "text" ? null : named;
   let body: React.ReactNode;
   if (shown.kind === "too_large") body = <div className="dim small">{`Too large to show here (over ${Math.round(shown.max / 1048576)} MB)${alone ? ". Save it to open it in its own program." : ": see the diff."}`}</div>;
   else if (shown.kind === "binary") body = <div className="dim small">{alone ? "This kind of file is not shown here. Save it to open it in its own program." : "Not a text file: see the diff."}</div>;

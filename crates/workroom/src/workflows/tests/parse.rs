@@ -333,6 +333,43 @@ fn a_step_says_what_its_agent_may_do_with_the_work() {
 }
 
 #[test]
+fn a_step_that_tries_things_is_stored_so_that_an_older_workroom_keeps_nothing_of_it() {
+    let text = PLAIN.replacen(
+        "    category: active\n",
+        "    category: active\n    access: try\n",
+        1,
+    );
+    assert_ne!(text, PLAIN);
+    let workflow = parse("plain", &text).unwrap().workflow;
+    assert_eq!(workflow.step("doing").unwrap().access, ACCESS_TRY);
+    // Stored: such a Workroom asks whether a step's access is `read`, and takes any other word for `write`.
+    let stored = &workflow.json()["steps"][1];
+    assert_eq!(stored["access"], ACCESS_READ);
+    assert_eq!(stored["tries"], true);
+    // The page is told the file's own word.
+    let shown = &workflow.shown()["steps"][1];
+    assert_eq!(shown["access"], ACCESS_TRY);
+    assert!(shown.get("tries").is_none());
+    // Of any other step neither says more than before.
+    let plain = parse("plain", PLAIN).unwrap().workflow;
+    assert_eq!(plain.json(), plain.shown());
+    assert!(!plain.json().to_string().contains("tries"));
+}
+
+#[test]
+fn the_words_an_older_workroom_knows_refuse_a_step_that_tries_things() {
+    let was = super::super::parse::word_refused("access", "try", &[ACCESS_WRITE, ACCESS_READ]);
+    assert_eq!(
+        was.as_deref(),
+        Some("access \"try\" is not one of write, read")
+    );
+    assert_eq!(
+        super::super::parse::word_refused("access", "try", &ACCESS),
+        None
+    );
+}
+
+#[test]
 fn a_step_can_want_a_new_conversation_each_time() {
     let with = |line: &str| {
         let text = PLAIN.replacen(
@@ -602,7 +639,7 @@ fn each_thing_that_is_wrong_refuses_the_file_and_says_where() {
                 "    agent: builder",
                 "    agent: builder\n    access: admin",
             ),
-            "step build: access \"admin\" is not one of write, read",
+            "step build: access \"admin\" is not one of write, read, try",
         ),
         (
             with(
@@ -1111,7 +1148,7 @@ fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
             ("a", "stall_after \"soon\" must be a whole number of minutes, hours or days, such as 45m, 2h or 3d, from 1m to 30d"),
             ("a", "max_visits must be a whole number from 1 to 50"),
             ("a", "show \"all\" is not one of diff, last_message, command_output, check, notes"),
-            ("a", "access \"all\" is not one of write, read"),
+            ("a", "access \"all\" is not one of write, read, try"),
             ("a", "prompt \"/x\" must be a path inside the organization's folder, written from that folder (prompts/build.md)"),
             ("a", "agent \"A b\" must be the id of a named agent of this organization: lower-case letters, digits and dashes"),
             ("a", "category \"later\" is not one of backlog, active, waiting, done, stopped"),

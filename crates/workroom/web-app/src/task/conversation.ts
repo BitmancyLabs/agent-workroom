@@ -36,11 +36,12 @@ export type Block =
   // `unsure`: it ended without an error, and is not known to have passed: neither a pass nor a failure.
   | { t: "check"; key: string; ts?: number; passed: boolean; failed: boolean; unsure: boolean; stopped: boolean; ci: boolean; words: string; why: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
   // The agent's own runs of a check (run_check): one line each, the command and output folded. `copy`: what a run in the
-  // state `room` waits for is the task's copy of the ready-made build, not a place on the machine.
-  | { t: "tried"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean;why: string; secs: number | null; failing: string[]; output: string }
+  // state `room` waits for is the task's copy of the ready-made build, not a place on the machine. `thrown`: it was of
+  // what the agent tried in a copy that is thrown away (`access: try`), not of the item's work.
+  | { t: "tried"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean; thrown: boolean; why: string; secs: number | null; failing: string[]; output: string }
   // The project's quick check, run by the agent on what the task changed so far: never shown as a check, whatever it
   // found. What it prints shows as it comes.
-  | { t: "quick"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean;why: string; secs: number | null; output: string }
+  | { t: "quick"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean; thrown: boolean; why: string; secs: number | null; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
   // `clash`: it changed the same files as the work finished here.
   | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; clash?: boolean; done: boolean }
@@ -203,6 +204,8 @@ const BEHIND = /^This project's \S+ is \d+ changes? behind /;
 type BlockOf<T extends Block["t"]> = Extract<Block, { t: T }>;
 type StepGroup = Extract<Item, { t: "steps" }>;
 type Where = { project: number; task: number };
+/** What the agent does with the work in each turn, by the turn's id, in a sentence; nothing is said of one not in it. */
+export type TurnAccess = Record<number, string>;
 
 // All that is kept from one event to the next, and the few ways to change it. The functions further down, one for each
 // kind of event and each kind of note, are given it with their event.
@@ -227,7 +230,13 @@ class Building {
    *  on the no before Workroom wrote the no down, so a no that follows still makes them "not run". */
   private failedWhileAsked: Step[] = [];
 
-  constructor(private readonly roles: Record<string, string>, private readonly speaker: string | undefined, readonly where: Where | undefined) {}
+  constructor(private readonly roles: Record<string, string>, private readonly speaker: string | undefined, readonly where: Where | undefined, private readonly access: TurnAccess) {}
+
+  /** What the agent may do with the work in the turn a prompt begins: a line of its own under it. */
+  sayAccess(e: Ev, turn: number) {
+    const text = this.access[turn];
+    if (text) this.alone({ t: "event", key: `a${e.id}`, kind: "access", text });
+  }
 
   // ---- where a thing goes
 
@@ -339,11 +348,12 @@ function showPrompt(c: Building, e: Ev, d: any) {
   if (d.by === "person") {
     const said: Item = { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], mentions: d.mentions ?? [], steered: !!d.steered };
     c.message("you", e).items.push(said);
-    return;
+    return c.sayAccess(e, d.turn);
   }
   const wake = d.by === "workroom" && wakeOf(d.text);
   if (wake) c.alone({ t: "wake", key: `e${e.id}`, ts: e.ts, ...wake });
   else c.line(e, `Workroom to the agent: ${d.text ?? ""}`);
+  c.sayAccess(e, d.turn);
 }
 
 function showSay(c: Building, e: Ev, d: any) {
@@ -542,7 +552,7 @@ function openRun<T extends "quick" | "tried">(c: Building, t: T, d: any, state: 
 
 function showQuickCheck(c: Building, e: Ev, d: any) {
   const open = openRun(c, "quick", d, d.check_quick);
-  const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), began: d.began === true, copy: d.for === "copy", why: String(d.why ?? ""), output: String(d.output ?? ""), secs: secondsIn(d) };
+  const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), began: d.began === true, copy: d.for === "copy", thrown: d.tried === true || !!open?.thrown, why: String(d.why ?? ""), output: String(d.output ?? ""), secs: secondsIn(d) };
   if (open) Object.assign(open, now);
   else c.alone({ t: "quick", key: `e${e.id}`, ...now });
 }
@@ -550,13 +560,13 @@ function showQuickCheck(c: Building, e: Ev, d: any) {
 function showTriedCheck(c: Building, e: Ev, d: any) {
   const open = openRun(c, "tried", d, d.check_try);
   if (open) {
-    open.state = String(d.check_try); open.began = d.began === true; open.copy = d.for === "copy"; open.secs = secondsIn(d);
+    open.state = String(d.check_try); open.began = d.began === true; open.copy = d.for === "copy"; open.thrown ||= d.tried === true; open.secs = secondsIn(d);
     open.failing = wordsIn(d.failing); open.output = String(d.output ?? ""); open.why = String(d.why ?? "");
     return;
   }
   // A note from before it carried the command has it in its words only.
   const command = d.command ?? (d.text ?? "").replace(/^The agent(?:'s run of| runs) `([\s\S]*)` in the check's sandbox[\s\S]*$/, "$1");
-  c.alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(command), state: String(d.check_try), began: d.began === true, copy: d.for === "copy", why: String(d.why ?? ""),
+  c.alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(command), state: String(d.check_try), began: d.began === true, copy: d.for === "copy", thrown: d.tried === true, why: String(d.why ?? ""),
     secs: secondsIn(d), failing: wordsIn(d.failing), output: String(d.output ?? "") });
 }
 
@@ -712,9 +722,10 @@ const EVENTS: Record<string, Show> = {
 export const STREAM_KINDS = new Set(Object.keys(EVENTS));
 
 // `speaker` names the agent's words where no turn of them said who answered (a task from before turns did). `where` is
-// the task's project and the task itself: an older note that the base is behind gets its button from them.
-export function buildConversation(events: Ev[], roles: Record<string, string>, speaker?: string, where?: Where): Block[] {
-  const c = new Building(roles, speaker, where);
+// the task's project and the task itself: an older note that the base is behind gets its button from them. `access`:
+// what each turn may do with the work, where the page says it (an item in a workflow of the person's own).
+export function buildConversation(events: Ev[], roles: Record<string, string>, speaker?: string, where?: Where, access: TurnAccess = {}): Block[] {
+  const c = new Building(roles, speaker, where, access);
   for (const e of events) {
     if (!STREAM_KINDS.has(e.kind)) continue;
     // One event of a shape this code does not expect leaves the rest of the conversation as it is.

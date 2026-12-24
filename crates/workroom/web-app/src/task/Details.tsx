@@ -154,7 +154,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           task.agent_on ? ["Worked last", <span id="d-agent-on">{task.agent_on.name || task.agent_on.agent || "the item's agent"}</span>] : null,
           // The account it runs as is said too: a step with no agent of its own gives the turn to the item's, which may run
           // as another account than the step's agent that worked last.
-          replyTo && !v.workflow?.builtin ? ["Messages go to", <span id="d-reply-to">{replyTo.of === "workflow" ? "this step's actions" : `${replyTo.name || "the item's agent"}${replyTo.of === "step" ? " (this step's agent)" : ""}${replyTo.account ? `, as ${runsAsName(st, task.project_id, replyTo.account)}` : ""}${replyTo.access === "read" ? ", which only reads here" : ""}`}</span>] : null,
+          replyTo && !v.workflow?.builtin ? ["Messages go to", <span id="d-reply-to">{replyTo.of === "workflow" ? "this step's actions" : `${replyTo.name || "the item's agent"}${replyTo.of === "step" ? " (this step's agent)" : ""}${replyTo.account ? `, as ${runsAsName(st, task.project_id, replyTo.account)}` : ""}${replyTo.access === "read" ? ", which only reads here" : replyTo.access === "try" ? ", which only tries things here" : ""}`}</span>] : null,
           ["Model", task.model || "agent's default"],
           ["Goes ahead", goesAhead(task, rules, v.rules)],
           ["Runtime", <span id="d-runtime">{spentWords(spent)}</span>],

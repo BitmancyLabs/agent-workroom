@@ -238,15 +238,15 @@ impl Engine {
 
     /// What the agent of a turn that is being made is told of tasks that changed the same files, where it was not told
     /// yet: put before what started the turn, with Workroom's other words. Gives what it names, for
-    /// [`Engine::same_files_told`]. A turn that only reads (a review) is not told: the word is for the agent that
-    /// changes the files, and waits for its turn.
+    /// [`Engine::same_files_told`]. A turn of which nothing is kept (a review, a try) is not told: the word is for the
+    /// agent that changes the files, and waits for its turn.
     pub(super) fn same_files_for_turn(
         &self,
         task_id: i64,
-        read_only: bool,
+        keeps_nothing: bool,
         extra: &mut composer::Extra,
     ) -> Vec<(i64, String)> {
-        if read_only {
+        if keeps_nothing {
             return Vec::new();
         }
         let untold: Vec<(i64, String)> = self

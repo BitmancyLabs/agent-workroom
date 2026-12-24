@@ -23,14 +23,15 @@
 //!                                                 take back what was written in WORK-COPY, against the list;
 //!                                                 without a list files are only added, never replaced or removed
 //!
-//! FENCE-OPTIONS: --work-copy DIR (needed)  --work-read-only  --work-same-place  --login-dir DIR  --sock-dir DIR
-//!                --relay-sock-name NAME
+//! FENCE-OPTIONS: --work-copy DIR (needed)  --more-work DIR (a further work copy; once for each)
+//!                --work-read-only  --work-same-place  --login-dir DIR  --sock-dir DIR  --relay-sock-name NAME
 //!                --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --say-bridge  --nested
 //!                --node-bin PATH
 //!                --claude-commands  --bwrap PATH
 //!                --status-file FILE (once)  --scratch DIR  --home-on-disk  --memory-dir DIR  --hold-inspector PATH
 //!                --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N  --scope-prop NAME=VALUE
 //! ARGV-OPTIONS:  --etc-fds A,B,C,D (needed)  --seccomp-fd N (needed)  --work-fd N  --login-fd N  --status-fd N
+//!                --more-work-fd N (one for each --more-work, in their order)
 //!                --assume-caps LIST    (bind-fd, disable-userns, json-status-fd; without it the bubblewrap is asked)
 //! ```
 //!
@@ -106,6 +107,7 @@ struct FenceArgs {
     etc: Option<EtcNumbers>,
     seccomp_fd: Option<i32>,
     work_fd: Option<i32>,
+    more_work_fds: Vec<i32>,
     login_fd: Option<i32>,
     status_fd: Option<i32>,
     assume_caps: Option<String>,
@@ -136,10 +138,11 @@ fn values_after(option: &OsStr) -> Option<usize> {
         | "--claude-commands" | "--scope" | "--work-read-only" | "--work-same-place"
         | "--home-on-disk" => 0,
         "--ro-bind" | "--setenv" => 2,
-        "--work-copy" | "--login-dir" | "--sock-dir" | "--relay-sock-name" | "--node-bin"
-        | "--bwrap" | "--status-file" | "--scope-unit" | "--memory-max" | "--tasks-max"
-        | "--scope-prop" | "--etc-fds" | "--seccomp-fd" | "--work-fd" | "--login-fd"
-        | "--status-fd" | "--assume-caps" | "--scratch" | "--memory-dir" | "--hold-inspector" => 1,
+        "--work-copy" | "--more-work" | "--more-work-fd" | "--login-dir" | "--sock-dir"
+        | "--relay-sock-name" | "--node-bin" | "--bwrap" | "--status-file" | "--scope-unit"
+        | "--memory-max" | "--tasks-max" | "--scope-prop" | "--etc-fds" | "--seccomp-fd"
+        | "--work-fd" | "--login-fd" | "--status-fd" | "--assume-caps" | "--scratch"
+        | "--memory-dir" | "--hold-inspector" => 1,
         _ => return None,
     })
 }
@@ -170,6 +173,7 @@ fn parse_fence(args: &[OsString]) -> Result<FenceArgs, Fail> {
                 break;
             }
             "--work-copy" => out.spec.work_copy = PathBuf::from(&take(&mut i, &name)?[0]),
+            "--more-work" => (out.spec.more_work).push(PathBuf::from(&take(&mut i, &name)?[0])),
             "--login-dir" => out.spec.login_dir = Some(PathBuf::from(&take(&mut i, &name)?[0])),
             "--sock-dir" => sock_dir = Some(PathBuf::from(&take(&mut i, &name)?[0])),
             "--relay-sock-name" => relay_name = text(&take(&mut i, &name)?[0], "the socket name")?,
@@ -254,6 +258,7 @@ fn parse_fence(args: &[OsString]) -> Result<FenceArgs, Fail> {
             }
             "--seccomp-fd" => out.seccomp_fd = Some(number(&take(&mut i, &name)?[0], &name)?),
             "--work-fd" => out.work_fd = Some(number(&take(&mut i, &name)?[0], &name)?),
+            "--more-work-fd" => (out.more_work_fds).push(number(&take(&mut i, &name)?[0], &name)?),
             "--login-fd" => out.login_fd = Some(number(&take(&mut i, &name)?[0], &name)?),
             "--status-fd" => out.status_fd = Some(number(&take(&mut i, &name)?[0], &name)?),
             "--assume-caps" => out.assume_caps = Some(text(&take(&mut i, &name)?[0], "the list")?),
@@ -301,6 +306,7 @@ fn cmd_argv(args: &[OsString]) -> Result<u8, Fail> {
         etc,
         seccomp,
         work: parsed.work_fd,
+        more_work: parsed.more_work_fds,
         login: parsed.login_fd,
         status: parsed.status_fd,
     };
@@ -434,12 +440,13 @@ fn launch(
     if parsed.etc.is_some()
         || parsed.seccomp_fd.is_some()
         || parsed.work_fd.is_some()
+        || !parsed.more_work_fds.is_empty()
         || parsed.login_fd.is_some()
         || parsed.status_fd.is_some()
         || parsed.assume_caps.is_some()
     {
         return usage(
-            "--etc-fds, --seccomp-fd, --work-fd, --login-fd, --status-fd and --assume-caps are for `argv` only",
+            "--etc-fds, --seccomp-fd, --work-fd, --more-work-fd, --login-fd, --status-fd and --assume-caps are for `argv` only",
         );
     }
     // The named bubblewrap is run to be asked what it offers: `read` is told which folders the fenced program
@@ -774,12 +781,12 @@ fn dispatch(args: &[OsString]) -> Result<u8, Fail> {
         Some("--help") => {
             println!("workroom-fence describe [--bwrap PATH]");
             println!("workroom-fence run|argv FENCE-OPTIONS -- COMMAND...   |   workroom-fence env looks|pass|build ...");
-            println!("FENCE-OPTIONS: --work-copy DIR  --work-read-only  --work-same-place  --login-dir DIR  --sock-dir DIR  --relay-sock-name NAME");
+            println!("FENCE-OPTIONS: --work-copy DIR  --more-work DIR  --work-read-only  --work-same-place  --login-dir DIR  --sock-dir DIR  --relay-sock-name NAME");
             println!("  --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --say-bridge");
             println!("  --node-bin PATH  --bwrap PATH");
             println!("  --status-file FILE  --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N");
             println!("  --scope-prop NAME=VALUE  --scratch DIR  --home-on-disk  --memory-dir DIR  --hold-inspector PATH");
-            println!("argv only: --etc-fds A,B,C,D  --seccomp-fd N  --work-fd N  --login-fd N  --status-fd N  --assume-caps LIST");
+            println!("argv only: --etc-fds A,B,C,D  --seccomp-fd N  --work-fd N  --more-work-fd N  --login-fd N  --status-fd N  --assume-caps LIST");
             println!("exit 2 = called wrongly, 70 = refused, 71 = launcher not started; else the fenced command's");
             println!("workroom-fence copy-in --from HOST-DIR --to WORK-COPY --list FILE [--max-files N] [--max-bytes N]");
             println!("workroom-fence copy-out --from WORK-COPY --to HOST-DIR [--list FILE] [--staging DIR] [--max-...]");
@@ -871,6 +878,7 @@ mod tests {
     fn a_request_written_as_options_is_read_back_as_the_same_request() {
         let full = Spec {
             work_copy: PathBuf::from("/w/work copy"),
+            more_work: vec![PathBuf::from("/w/more/a b"), PathBuf::from("/w/more/c")],
             work_read_only: true,
             work_same_place: true,
             login_dir: Some(PathBuf::from("/w/login")),
@@ -1120,6 +1128,8 @@ mod tests {
         // line. An option the reader knows and the table does not, or the reverse, fails here.
         for option in [
             "--work-copy",
+            "--more-work",
+            "--more-work-fd",
             "--login-dir",
             "--sock-dir",
             "--relay-sock-name",
@@ -1153,7 +1163,8 @@ mod tests {
             ];
             let value = match option {
                 "--etc-fds" => "10,11,12,13",
-                "--tasks-max" | "--seccomp-fd" | "--work-fd" | "--login-fd" | "--status-fd" => "7",
+                "--tasks-max" | "--seccomp-fd" | "--work-fd" | "--more-work-fd" | "--login-fd"
+                | "--status-fd" => "7",
                 _ => "/v",
             };
             line.extend(std::iter::repeat_n(value.to_string(), n));

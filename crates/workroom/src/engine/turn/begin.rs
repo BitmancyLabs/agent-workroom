@@ -11,6 +11,7 @@
 //!   only says so, and `begin_turn_with` gives back.
 
 use super::*;
+use crate::settings::sandbox_off::Runs;
 
 /// What a turn is started with, as its caller asked for it.
 #[derive(Clone, Copy)]
@@ -47,8 +48,8 @@ struct Chosen {
     session: Value,
     task: Value,
     agent: AgentEntry,
-    /// The step the item is in lets its agent only read the work.
-    read_only: bool,
+    /// What the turn may do with the item's work.
+    access: Access,
     /// The agent took the item over from another.
     switch: Option<actions::AgentSwitch>,
     /// The item moved to another account, as [`Engine::fallback_to`] gives it, and whether that is of another kind.
@@ -160,7 +161,12 @@ impl Engine {
         // Its place on the account and the machine, kept until the turn is there, and asked for before the files are
         // copied: a turn there is no room for waits in line, and what was put on the item for it is given back.
         let place = self
-            .place(task_id, &chosen.agent.id, chosen.read_only, &extra)
+            .place(
+                task_id,
+                &chosen.agent.id,
+                !chosen.access.read_only(),
+                &extra,
+            )
             .map_err(|e| put_on.give_back(e))?;
         let Some(_place) = place else {
             put_on.give_back(no(409, ""));
@@ -208,7 +214,8 @@ impl Engine {
         }
         self.meter_begin(begun.turn_id, &chosen.task, &chosen.agent, by);
         let handed = self.hand_messages(task_id, begun.turn_id, &mut extra);
-        let same_files = self.same_files_for_turn(task_id, chosen.read_only, &mut extra);
+        let same_files =
+            self.same_files_for_turn(task_id, chosen.access.keeps_nothing(), &mut extra);
         let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra, &live);
         self.say_begun(&ctx);
 
@@ -354,19 +361,28 @@ impl Engine {
             }
         }
         // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
-        // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
-        // it (the workflow, or a person's message).
+        // and nothing to change, and one that says `try` a copy to try things in, of which nothing is kept. It holds for
+        // every turn that starts while the task is in the step, whoever starts it (the workflow, or a person's message),
+        // and whatever the item's step was when the turn began to wait, or was cut.
         // What Workroom asks for changes the work, whatever the step lets its own agent do.
-        let read_only = ask.is_none() && self.step_reads(&task)?;
+        let access = match ask {
+            Some(_) => Access::Writes,
+            None => self.step_access(&task)?,
+        };
         // Before every turn: the settings' folder is bound by its path each time the program starts.
         write_wall(&self.home).map_err(|e| no(500, e))?;
-        let agent = self.task_agent_for(task_id, read_only)?;
+        let agent = self.task_agent_for(task_id, access.keeps_nothing())?;
         agent.check_tools(&self.home).map_err(|e| no(409, e))?;
+        if access.tries()
+            && self.agent_runs(task_id, &agent, self.began(task_id, asked.by))? == Runs::Open
+        {
+            return Err(no(409, access::NEEDS_SANDBOX));
+        }
         Ok(Chosen {
             session,
             task,
             agent,
-            read_only,
+            access,
             switch,
             moved,
             other_kind,
@@ -398,7 +414,7 @@ impl Engine {
             preface,
             extra,
             account: &chosen.agent.id,
-            read_only: chosen.read_only,
+            access: chosen.access,
         })?;
         // Stopped while it was on its way here: it does not wait in line either.
         let stopped = start.written();
@@ -414,7 +430,7 @@ impl Engine {
     fn make_sandbox(&self, asked: Asked, chosen: &Chosen) -> R<(Arc<Live>, String)> {
         let Asked { sid, task_id, .. } = asked;
         let Chosen { task, agent, .. } = chosen;
-        let live = self.live_for(sid, task, chosen.read_only, self.began(task_id, asked.by))?;
+        let live = self.live_for(sid, task, chosen.access, self.began(task_id, asked.by))?;
         *lock(&live.ended_for) = None;
         *lock(&live.ended_early) = None;
         live.stop_asked.store(false, Ordering::SeqCst);
@@ -462,7 +478,7 @@ impl Engine {
             task_id: asked.task_id,
             prompt: asked.text,
             head,
-            read_only: chosen.read_only,
+            access: chosen.access,
             queued: extra.queued,
             // A turn that is none of the step's answers nothing the step waits for, whoever asked for it.
             by_person: asked.by == "person" && !chosen.ask.as_ref().is_some_and(|a| a.stays),
@@ -533,11 +549,27 @@ impl Engine {
             first.tokens,
         );
         // A command of the agent's own (`/compact`) takes the words after it as its own: it is told nothing.
-        extra.folders = if super::super::rest::is_agent_command(asked.text) {
-            String::new()
+        if super::super::rest::is_agent_command(asked.text) {
+            extra.folders = String::new();
+            return;
+        }
+        extra.folders = self.folders_told(&chosen.task, &live.shares);
+        // Said again in each turn: an agent spoken to over the Agent Client Protocol is told where it runs only as its
+        // conversation begins, which may have been in a step that writes. Claude Code's own prompt says the first of the
+        // two each time (`spawn.rs`).
+        let conversation = goes_on_from(&chosen.session).conversation;
+        let told = if chosen.access.tries() && chosen.agent.kind != AgentKind::Claude {
+            access::TOLD_TRIES
+        } else if !chosen.access.keeps_nothing() && self.tried_before(task_id, &conversation) {
+            access::TOLD_TRIED_IS_GONE
         } else {
-            self.folders_told(&chosen.task, &live.shares)
+            return;
         };
+        extra.preface = [told, &extra.preface]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
     }
 
     /// The agent that takes the item over from another is said, on the item and in the record, as is a move to another
@@ -591,7 +623,7 @@ impl Engine {
         let Chosen {
             task,
             agent,
-            read_only,
+            access,
             ..
         } = chosen;
         let worktree = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
@@ -620,12 +652,12 @@ impl Engine {
             // A turn that only reads accepts no edit without asking: it accepts none at all. Nor does it plan first:
             // plan mode holds back changes until the person approves a plan, and in a turn that may change nothing
             // that plan could not be carried out. Its agent reads and reports, as the step asks. The task keeps its
-            // own mode, for the next step that writes.
+            // own mode, for the next step that writes. One that tries things changes files, so the task's mode holds.
             mode: match task["mode"].as_str().unwrap_or("ask") {
-                "accept-edits" | "plan" if *read_only => "ask".to_string(),
+                "accept-edits" | "plan" if access.read_only() => "ask".to_string(),
                 mode => mode.to_string(),
             },
-            read_only: *read_only,
+            access: *access,
             head,
             worktree,
             extra,

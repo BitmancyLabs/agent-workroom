@@ -383,11 +383,12 @@ impl Engine {
     /// The project's quick check for the agent of `task` in its turn `turn_id`, on the work copy `work` as it is now:
     /// what the agent is told, and how it ended (`nothing`, `found` or `error`). It is run `n` of the task's line, and
     /// its turn there has come, and it has its `place` on the machine (`check_line.rs`), so its time begins here.
-    /// `no_copy`: why it has no copy of the ready-made build ([`Engine::copy_for_run`]).
+    /// `no_copy`: why it has no copy of the ready-made build ([`Engine::copy_for_run`]). `tries`: the turn only tries
+    /// things, so nothing the run keeps is there for a later one, nor what an earlier one kept for it.
     pub(super) fn quick_check_call<'a>(
         &self,
         (task, project): (&Value, &Value),
-        (turn_id, n, place): (i64, i64, check_line::Place<'_>),
+        (turn_id, n, place, tries): (i64, i64, check_line::Place<'_>, bool),
         command: &str,
         (work, repo, head): (&Path, &Path, &str),
         limit: impl Into<check::Limits<'a>>,
@@ -395,7 +396,18 @@ impl Engine {
     ) -> R<check_line::End> {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let dir = self.quick_check_dir(task_id);
-        let (kept, lists) = (dir.join("kept"), dir.join("lists"));
+        let kept = dir.join(if tries { "tried-kept" } else { "kept" });
+        let lists = dir.join("lists");
+        // Before as well: one that Workroom's end cut is there still.
+        let forget_tried = || {
+            if tries {
+                self.remove_kept(
+                    &dir.join("tried-kept"),
+                    &format!("t{task_id}-quick-check-tried"),
+                );
+            }
+        };
+        forget_tried();
         for d in [&kept, &lists] {
             crate::fsutil::private_dir(d).map_err(|e| no(500, e))?;
         }
@@ -442,16 +454,20 @@ impl Engine {
                 task_id,
                 0,
                 "note",
-                json!({"text": format!("The agent runs the project's quick check on what this task has changed so far: `{command}`"),
-                    "check_quick": "running", "run": n, "command": command}),
+                json!({"text": format!("The agent runs the project's quick check on {}: `{command}`", if tries { "what it tries in its copy" } else { "what this task has changed so far" }),
+                    "check_quick": "running", "run": n, "command": command, "tried": tries}),
             );
             clock = std::time::Instant::now();
-            let mut builds = self.kept_for_runs(task_id, project, no_copy);
-            open = self.with_no_sandbox(task_id, "workroom");
+            let mut builds = (!tries).then(|| self.kept_for_runs(task_id, project, no_copy));
+            open = self
+                .with_no_sandbox(task_id, "workroom")
+                .filter(|_| !tries);
             Some(self.check_in_sandbox(
                 (
                     &format!("a{task_id}"),
-                    check::Keeps::Folder(&mut builds),
+                    builds
+                        .as_mut()
+                        .map_or(check::Keeps::Nothing, check::Keeps::Folder),
                     limit.within(ceiling).open(open.as_ref()),
                 ),
                 &self.project_agent(project),
@@ -462,6 +478,7 @@ impl Engine {
             ))
         });
         passed_on.end();
+        forget_tried();
         let ran = ran.flatten();
         if ran.is_none() && dropped() {
             // Said by the one that dropped it, to the agent and in the conversation.
@@ -493,7 +510,8 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("The quick check {ended}"), "check_quick": end.state, "run": n, "why": end.why,
+            json!({"text": format!("The quick check {}{ended}", if tries { "of what the agent tried in its copy " } else { "" }),
+                "check_quick": end.state, "run": n, "why": end.why, "tried": tries,
                 "output": check::tail(&output, SHOWN), "command": command, "duration_ms": ms}),
         );
         let printed = if output.trim().is_empty() {

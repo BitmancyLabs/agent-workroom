@@ -113,7 +113,7 @@ impl Engine {
     /// Tell the person, when a task's turn starts, that other tasks' turns already use all its model server answers
     /// at once, so its agent will take turns with them. Once a task.
     pub(in crate::engine) fn serving_notice(&self, ctx: &TurnCtx) {
-        if ctx.read_only || !ctx.own_server {
+        if ctx.access.read_only() || !ctx.own_server {
             return;
         }
         let Ok(agent) = self.task_agent(ctx.task_id) else {

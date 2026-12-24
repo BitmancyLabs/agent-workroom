@@ -40,16 +40,24 @@ impl Engine {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         // The program has ended and its work is still to be brought back: a test holds the turn here.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_KEEP_HOLD"));
-        if ctx.read_only {
+        if ctx.access.keeps_nothing() {
             // A turn that only reads leaves nothing to bring back: its work copy was read-only where the agent
-            // saw it. Nothing is copied out and nothing is committed, so nothing the program did, by whatever
-            // way, reaches the task's worktree or its branch. The sandbox and its copy end with the turn.
+            // saw it. One that tries things leaves all it wrote in its copy, which was for that alone. Nothing is
+            // copied out and nothing is committed, so nothing the program did, by whatever way, reaches the task's
+            // worktree or its branch. The sandbox and its copy end with the turn.
             self.note(
                 task_id,
                 "workroom",
-                "work.read_only",
+                if ctx.access.tries() {
+                    "work.tried"
+                } else {
+                    "work.read_only"
+                },
                 json!({"session": sid, "turn": ctx.turn_id, "head": worktree::head(&ctx.worktree).unwrap_or_default()}),
             );
+            if ctx.access.tries() {
+                self.keep_tried_in(task_id, sid);
+            }
             self.drop_live(sid, true);
             return KeptWork::default();
         }

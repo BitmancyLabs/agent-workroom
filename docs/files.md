@@ -39,6 +39,8 @@ is told the files' names at the start of each turn and has three tools:
 `project_file_save` reads only a plain file inside the work copy. The place is judged on the file as it is opened, not
 on its path: the last part of the path is opened without following a link, and the kernel's own name for the opened
 file must be inside the work copy. A link, or a path changed while it is read, cannot lead out of it.
+In a workflow's step that [tries things in a copy](workflows.md#a-step-that-tries-things) it is refused, and the agent is
+told why: nothing of such a turn is kept.
 
 ### Reading a Word document or an Excel workbook
 
@@ -72,6 +74,7 @@ Workroom makes the file in the agent's work copy. No program is written for it, 
 - **You are asked as for any file an agent writes.** The card shows the path and what goes into the file, a long text cut
   short as for any other; for a workbook its sheets, how many rows each has and how columns are shown come first. The
   rule for changing files (`rules.edits`), a task that accepts edits, plan mode and a step that only reads all hold.
+  In a step that tries things in a copy the file is made there, and goes with the copy.
 - **A file of yours is not replaced.** Only one that these tools made, and that no other program saved since, is made
   anew. For any other the agent is told to use another name.
 - **Sums are worked out at once** and stored beside the formulas, so a preview or a phone shows them, and the agent is

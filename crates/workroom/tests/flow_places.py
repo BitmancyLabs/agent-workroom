@@ -13,7 +13,7 @@ from flowlib import check, idle, new_repo, Workroom
 def places(base, others):
     """A request about a thing of another organization than the one it names is refused as one about a thing that is not
     there, whatever kind of thing it is; one that names no organization, as a person's own command does, has them all."""
-    h = Workroom(base / "h-places").start(); others.append(h)
+    h = Workroom(base / "h-places", {"WORKROOM_TEST_TOGETHER": "1"}).start(); others.append(h)
     h.ok("POST", "/api/orgs", {"id": "press", "name": "Press"})
     for org in ("default", "press"):
         for name in ("Ann", "Ben"):
@@ -322,6 +322,11 @@ def left_behind(h, base):
     moves = (("on the page", "press", lambda: h.ok("POST", f"/api/projects/{goes}/settings", {"key": "org", "value": "press"})),
              ("with the command line", "desk", lambda: command("set", "org", "desk")))
     h.ok("POST", "/api/orgs", {"id": "desk", "name": "Desk"})
+    # Projects whose tasks may change another: one way each, and none across the line.
+    also = lambda one, *others: h.call("POST", f"/api/projects/{one}/together", {"projects": list(others)})
+    linked = lambda: [{x["id"] for x in h.ok("GET", f"/api/projects/{p}/together")["projects"]} for p in (goes, stays)]
+    asked = [also(goes, stays)[0], also(stays, goes, ids["beside"])[0]]
+    tied = linked()
     for how, org, move in moves:
         made = allow()
         before = shared()
@@ -333,6 +338,11 @@ def left_behind(h, base):
               f"a project moved {how}: folders shared between two organizations are not any more, the others stay", f"{again} {made} {before} {after}")
         check(entry and entry[0]["subject"] == f"project/{goes}" and entry[0]["detail"]["grants_dropped"] == 2 and entry[0]["detail"]["org"] == org
               and sorted(entry[0]["detail"]["shares"]) == sorted(made["across"]), "and the record says once what was taken back", str(entry))
+        if org == "press":
+            across = [also(goes, stays), also(stays, goes)]
+            check(asked == [200, 200] and tied == [{stays}, {goes, ids["beside"]}] and linked() == [set(), {ids["beside"]}]
+                  and entry[0]["detail"]["together_dropped"] == 2 and [s for s, _ in across] == [404, 404],
+                  "its tasks may change no project of the other organization any more, nor theirs it, and that can't be asked for", f"{asked} {tied} {linked()} {across}")
         for name in ("one", "two"):
             asked = asks(name)
             check(len(asked) == 1, f"what was always allowed in it is asked again ({name})", str(asked))

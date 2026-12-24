@@ -84,6 +84,11 @@ const IN_PLACE: &str = "in_place_of_damaged";
 const DAMAGED: &str = "damaged";
 /// Why no copy is made, or goes on, where the disk is short.
 pub(super) const NO_ROOM: &str = "the disk has too little room for it";
+/// Why none is made for a run with no sandbox: no place is the same in two of those, so the build is of no use there.
+const OPEN: &str = "when this run was asked for it was to have no sandbox";
+/// How long after a build failed that was to take a damaged one's place it is made again from the same commit, in seconds.
+/// Until then the project has none, unlike after any other that failed, where the one before stays. It may fail each time.
+const AGAIN_AFTER: i64 = 3600;
 
 /// A time as the file system has it: seconds and nanoseconds.
 type Time = (i64, u32);
@@ -1400,7 +1405,8 @@ impl Engine {
     pub(super) fn copy_ahead(&self, ctx: &TurnCtx, floor: u64) {
         let (task_id, turn_id, head) = (ctx.task_id, ctx.turn_id, ctx.head.clone());
         let project = self.checked_project(task_id);
-        let Some(project) = project.filter(|p| !ctx.read_only && command_of(p).is_some()) else {
+        let keeps = !ctx.access.keeps_nothing();
+        let Some(project) = project.filter(|p| keeps && command_of(p).is_some()) else {
             return;
         };
         let Some(engine) = self.me.get().and_then(Weak::upgrade) else {
@@ -1427,10 +1433,15 @@ impl Engine {
         self.drop_this(task_id, copy);
     }
 
-    /// A copy for the task, not begun yet; none when it has one, or keeps a build of its own runs.
+    /// A copy for the task, not begun yet; none when it has one, or keeps a build of its own runs. None ahead (`early`)
+    /// either while a run of the task goes or waits, which can outlast its turn: what the task keeps is in that run's
+    /// sandbox then, and its folder here is empty. Asked before the folder is looked at: a run has put it back once it is over.
     fn new_copy(&self, task_id: i64, early: bool) -> Option<Arc<Copying>> {
         let mut ahead = lock(&self.ahead);
-        if ahead.contains_key(&task_id) || self.keeps_a_build(task_id) {
+        if (early && self.check_line.busy(task_id))
+            || ahead.contains_key(&task_id)
+            || self.keeps_a_build(task_id)
+        {
             return None;
         }
         // Never a name that was used: what is left of one before may still be on its way out.
@@ -1453,6 +1464,10 @@ impl Engine {
         head: &str,
         floor: u64,
     ) -> Result<Start, String> {
+        // Asked here, on a thread that acts for nobody, as the run asks it.
+        if self.with_no_sandbox(task_id, "workroom").is_some() {
+            return Err(OPEN.into());
+        }
         let project_id = project["id"].as_i64().unwrap_or(0);
         if !self.likely_to_run(project_id, task_id, turn_id)? {
             return Err("this task is not likely to run a test".into());
@@ -1531,6 +1546,9 @@ impl Engine {
         let _ = std::fs::remove_dir(self.builds().join(format!("a{task_id}")));
         if command_of(project).is_none() || !self.no_run_yet(task_id) {
             return Ok(None);
+        }
+        if self.with_no_sandbox(task_id, "workroom").is_some() {
+            return Err(OPEN.into());
         }
         let build = self.ready_dir(project["id"].as_i64().unwrap_or(0));
         let kept = check::top_names(&build.join(BUILD));
@@ -1897,7 +1915,11 @@ impl Engine {
         let tried = said["commit"].as_str() == Some(&tip)
             && said["made_by"].as_str() == Some(&made_by(project));
         let gone = said["state"] == "made" && about(&self.ready_dir(id)).is_none();
-        (!tried || gone).then_some(tip)
+        // One in place of a damaged one that merely failed does not count as tried for good.
+        let after = crate::test_hooks::number(test_hook!("WORKROOM_TEST_READY_AGAIN_SECS"));
+        let again = said[DAMAGED].as_str() == Some(&tip)
+            && now() - said["ts"].as_i64().unwrap_or(0) >= after.unwrap_or(AGAIN_AFTER);
+        (!tried || gone || again).then_some(tip)
     }
 
     /// The tasks at work that have made no test run yet, and could start from the build of the commit `old` but not from
@@ -2049,6 +2071,12 @@ impl Engine {
         // Cut off by a restart: not tried, so it is made after it.
         if gone() && said["state"] != "made" {
             return;
+        }
+        let before: Value =
+            serde_json::from_str(project["ready_said"].as_str().unwrap_or("")).unwrap_or_default();
+        if said["state"] != "made" && before[DAMAGED].as_str() == Some(&commit) {
+            // Still to be made in place of the damaged one ([`Engine::ready_wanted`]), and known as such once it is.
+            said[DAMAGED] = json!(commit);
         }
         said["commit"] = json!(commit);
         said["made_by"] = json!(made_by(&project));
@@ -3283,6 +3311,65 @@ mod tests {
         assert!(second.is_under_way(), "it was stopped");
         eng.drop_this(1, &second);
         assert!(lock(&eng.ahead).is_empty());
+    }
+
+    #[test]
+    fn while_a_run_of_the_task_goes_or_waits_no_copy_is_made_ahead() {
+        let (_d, eng, ..) = given_to("run-goes");
+        let n = eng.check_line.join_as(1, "make", false).unwrap();
+        assert!(eng.new_copy(1, true).is_none(), "it waits");
+        assert!(eng.check_line.my_turn(1, n));
+        assert!(eng.new_copy(1, true).is_none(), "it goes");
+        // The run itself may have one.
+        let copy = eng.new_copy(1, false).unwrap();
+        eng.drop_this(1, &copy);
+        let end = check_line::End {
+            text: String::new(),
+            state: "passed",
+        };
+        eng.check_line.end(1, n, end);
+        assert!(eng.new_copy(1, true).is_some());
+    }
+
+    #[test]
+    fn only_one_in_place_of_a_damaged_one_is_made_again_from_the_same_commit_after_it_failed() {
+        let (_d, eng, repo, _, project) = given_to("again");
+        for a in [
+            vec!["add", "-A"],
+            vec!["commit", "-q", "-m", "one"],
+            vec!["branch", "-M", "main"],
+        ] {
+            let git = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(a)
+                .status();
+            assert!(git.unwrap().success());
+        }
+        let tip = worktree::head(&repo).unwrap();
+        let wanted = |mut said: Value| {
+            let mut project = project.clone();
+            project["path"] = json!(repo);
+            project["base_branch"] = json!("main");
+            said["made_by"] = json!(made_by(&project));
+            project["ready_said"] = json!(said.to_string());
+            eng.ready_wanted(&project).is_some()
+        };
+        let long_ago = now() - AGAIN_AFTER;
+        let failed = |ts: i64| json!({"state": "failed", "commit": tip, "ts": ts});
+        assert!(wanted(json!({})), "none was tried");
+        assert!(!wanted(failed(long_ago)), "the one before it is there");
+        let in_place = |ts: i64| {
+            let mut said = failed(ts);
+            said[DAMAGED] = json!(tip);
+            said
+        };
+        assert!(wanted(in_place(long_ago)));
+        assert!(!wanted(in_place(now())), "not at each look");
+        // As `give_up_ready` leaves it: made at the next look.
+        assert!(wanted(
+            json!({"state": "failed", "ts": now(), DAMAGED: tip})
+        ));
     }
 
     #[test]

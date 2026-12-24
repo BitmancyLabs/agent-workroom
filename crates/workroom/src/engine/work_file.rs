@@ -12,25 +12,33 @@ pub(super) const WHOLE: usize = 25 << 20;
 const TEXT: usize = 1 << 20;
 const PICTURE: usize = 5 << 20;
 
-/// The kind of picture a path is, by its name.
-fn picture(path: &str) -> Option<&'static str> {
+/// Whether a path is a picture by its name. Its bytes have the last word ([`picture`]).
+fn named_picture(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    [
-        ("png", "image/png"),
-        ("jpg", "image/jpeg"),
-        ("jpeg", "image/jpeg"),
-        ("gif", "image/gif"),
-        ("webp", "image/webp"),
-    ]
-    .iter()
-    .find(|(end, _)| lower.ends_with(&format!(".{end}")))
-    .map(|(_, t)| *t)
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+        .iter()
+        .any(|end| lower.ends_with(end))
+}
+
+/// The kind of picture a file is, by its first bytes.
+fn picture(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
 }
 
 /// How much of a file is read to show it. A Word document or an Excel workbook is read for its text (`office`), from up
 /// to a picture's size.
 fn most(path: &str) -> usize {
-    if picture(path).is_some() || office::kind_of(path).is_some() {
+    if named_picture(path) || office::kind_of(path).is_some() {
         PICTURE
     } else {
         TEXT
@@ -38,8 +46,8 @@ fn most(path: &str) -> usize {
 }
 
 /// One file at `commit` as the page shows it, named as the `side` it was asked for: text up to 1 MB, a picture (PNG,
-/// JPEG, GIF or WebP, by its name) up to 5 MB as base64, what a Word document or an Excel workbook says. `kind` is
-/// `missing` where the commit has no such file.
+/// JPEG, GIF or WebP, by its name and its first bytes) up to 5 MB as base64, what a Word document or an Excel workbook
+/// says. `kind` is `missing` where the commit has no such file.
 pub(super) fn shown(dir: &Path, commit: &str, path: &str, side: &str) -> Value {
     let mut v = match worktree::blob_at(dir, commit, path, most(path)) {
         Some((bytes, cut)) => looks(path, &bytes, cut),
@@ -58,9 +66,10 @@ pub(super) fn opened(path: &str, bytes: &[u8]) -> Value {
     v
 }
 
-/// The file's kind and what is shown of it; `cut` when `bytes` are not all of it.
+/// The file's kind and what is shown of it; `cut` when `bytes` are not all of it. A file that only its name calls a
+/// picture is shown as what it is, and of a text no more than of any other text.
 fn looks(path: &str, bytes: &[u8], cut: bool) -> Value {
-    let picture = picture(path);
+    let picture = named_picture(path).then(|| picture(bytes)).flatten();
     let office = office::kind_of(path).is_some();
     match picture {
         _ if cut && (picture.is_some() || office) => json!({"kind": "too_large", "max": PICTURE}),
@@ -69,7 +78,10 @@ fn looks(path: &str, bytes: &[u8], cut: bool) -> Value {
         }
         None if office => office::read(path, bytes),
         None if bytes.contains(&0) => json!({"kind": "binary", "size": bytes.len()}),
-        None => json!({"kind": "text", "text": String::from_utf8_lossy(bytes), "cut": cut}),
+        None => {
+            let part = &bytes[..bytes.len().min(TEXT)];
+            json!({"kind": "text", "text": String::from_utf8_lossy(part), "cut": cut || part.len() < bytes.len()})
+        }
     }
 }
 
@@ -140,5 +152,88 @@ impl Engine {
         let (dir, head) = self.where_work_is(&self.row("tasks", task_id)?)?;
         let head = looked_at(&dir, head, at)?;
         whole_view(&dir, &head, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF\0";
+    const GIF: &[u8] = b"GIF89a\x01\0\x01\0";
+    const WEBP: &[u8] = b"RIFF\x24\0\0\0WEBPVP8 ";
+
+    /// `start`, filled up to `len` bytes.
+    fn long(start: &[u8], len: usize) -> Vec<u8> {
+        let mut v = start.to_vec();
+        v.resize(len, b'a');
+        v
+    }
+
+    #[test]
+    fn a_text_named_like_a_picture_is_shown_as_text() {
+        for name in ["notes.png", "notes.JPG", "a/notes.jpeg", "n.gif", "n.webp"] {
+            let v = opened(name, b"Two words\n");
+            assert_eq!(
+                v,
+                json!({"kind": "text", "text": "Two words\n", "cut": false, "path": name})
+            );
+        }
+        // Words that only begin like a signature, and a file with nothing in it.
+        for text in ["", "GIF", "GIF89 is a format", "RIFF, and later WEBP"] {
+            let v = opened("notes.png", text.as_bytes());
+            assert_eq!((&v["kind"], &v["text"]), (&json!("text"), &json!(text)));
+        }
+    }
+
+    #[test]
+    fn a_long_text_named_like_a_picture_is_cut_as_a_text_is() {
+        // Within a picture's limit, and past it: never sent whole, and never "too large".
+        for len in [TEXT + 1, PICTURE, PICTURE + 1] {
+            let v = opened("notes.png", &long(b"", len));
+            assert_eq!((&v["kind"], &v["cut"]), (&json!("text"), &json!(true)));
+            assert_eq!(v["text"].as_str().map(str::len), Some(TEXT), "of {len}");
+        }
+        let v = opened("notes.png", &long(b"", TEXT));
+        assert_eq!((&v["kind"], &v["cut"]), (&json!("text"), &json!(false)));
+    }
+
+    #[test]
+    fn other_bytes_named_like_a_picture_are_binary() {
+        let zip = b"PK\x03\x04\0\0".as_slice();
+        for bytes in [zip.to_vec(), long(zip, PICTURE + 1)] {
+            let v = opened("notes.png", &bytes);
+            assert_eq!(v["kind"], "binary");
+            assert!(v.get("data").is_none());
+        }
+    }
+
+    #[test]
+    fn a_picture_is_shown_with_the_type_its_bytes_say() {
+        for (bytes, kind) in [
+            (PNG, "image/png"),
+            (JPEG, "image/jpeg"),
+            (GIF, "image/gif"),
+            (WEBP, "image/webp"),
+        ] {
+            let v = opened("photo.png", bytes);
+            assert_eq!((&v["kind"], &v["type"]), (&json!("image"), &json!(kind)));
+            assert_eq!(v["data"], json!(Base64::encode_string(bytes)));
+        }
+        let v = opened("photo.png", &long(PNG, PICTURE));
+        assert_eq!(v["kind"], "image");
+        let v = opened("photo.png", &long(JPEG, PICTURE + 1));
+        assert_eq!(
+            (&v["kind"], &v["max"]),
+            (&json!("too_large"), &json!(PICTURE))
+        );
+    }
+
+    #[test]
+    fn other_names_are_shown_as_before() {
+        assert_eq!(opened("notes.txt", b"Two words\n")["kind"], "text");
+        let v = opened("offer.docx", &long(b"", PICTURE + 1));
+        assert_eq!(v["kind"], "too_large");
     }
 }

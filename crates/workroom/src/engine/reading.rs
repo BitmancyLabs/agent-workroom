@@ -574,6 +574,14 @@ impl Engine {
         // A test holds the view here, between this read and what is said of it, until a workflow's move has ended.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_VIEW_HOLD"));
         let mut task = task.ok_or_else(|| not_found("task", task_id))?;
+        // What each turn might do with the work, in the word a workflow's file has for it.
+        let turns = turns
+            .into_iter()
+            .map(|mut t| {
+                t["access"] = json!(Access::of_row(&t).word());
+                t
+            })
+            .collect::<Vec<_>>();
         // A turn that was cut or kept starts by itself; the page says that and what it waits for, not "failed".
         let all = waits::HoldsAll::default();
         say_resumes(&mut task, to_start.first());
@@ -759,8 +767,8 @@ impl Engine {
 
     /// One file of the task's change as it was where the work started (`side` "old") and as it is (`side` "new"), for
     /// the Changes view's previews (rendered Markdown, a table, a picture): text up to 1 MB, a picture (PNG, JPEG, GIF
-    /// or WebP, by its name) up to 5 MB as base64. Read from the same commits as the diff, never from the files on
-    /// disk; `kind` is `missing` where that side has no such file (a new one, a removed one).
+    /// or WebP, by its name and its first bytes) up to 5 MB as base64. Read from the same commits as the diff, never
+    /// from the files on disk; `kind` is `missing` where that side has no such file (a new one, a removed one).
     pub fn task_file(&self, task_id: i64, path: &str, side: &str) -> R<Value> {
         let task = self.row("tasks", task_id)?;
         let (dir, head) = self.where_work_is(&task)?;

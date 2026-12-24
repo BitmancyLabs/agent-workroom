@@ -404,11 +404,12 @@ impl Engine {
 /// What an agent is told of the project's own steps around its work, from the project's row: the setup that ran before
 /// it started, the check run on its commits, and what Finish does. Without it an agent that cannot push, open a pull
 /// request or run a test that needs what its sandbox lacks stops to ask how to finish, when the person's Finish (or
-/// the check) does that part. `tools`: the agent has Workroom's own tools, so it is told of `run_check`.
+/// the check) does that part. `tools`: the agent has Workroom's own tools, so it is told of `run_check`. `newest`: it has
+/// `bring_in_newest` among them ([`Engine::newest_for`]).
 ///
 /// What it cannot verify it says first, in its reply's first lines: a person reads those, and learned of unrun tests
 /// from an agent's last lines once, after its findings.
-pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
+pub(super) fn work_note(project: &Value, tools: bool, newest: bool) -> Option<String> {
     let word = |k: &str| project[k].as_str().unwrap_or("").trim().to_string();
     let (setup, check, prepare, each, group) = (
         word("task_setup"),
@@ -534,7 +535,7 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
             " A check your sandbox cannot run: say which ones you did not run, and why, in the first lines of your \
              reply, before what you found; do not ask the person to run them."
         };
-        let newest = if tools {
+        let newest = if newest {
             " If they ask you to finish and their folder has changed since, call Workroom's bring_in_newest tool and end \
              your turn; do not send them to press anything first."
         } else {
@@ -564,7 +565,7 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
              person to run them."
         ),
     });
-    lines.push(if tools {
+    lines.push(if newest {
         format!(
             "- When the person asks you to finish and {base} has newer work than your task, call Workroom's \
              bring_in_newest tool and end your turn: Workroom merges {base} in, and gives you the files to combine if \
@@ -591,7 +592,7 @@ impl Engine {
         if project["kind"].as_str() == Some(chats::CHATS) {
             return None;
         }
-        let mut note = work_note(&project, tools)?;
+        let mut note = work_note(&project, tools, tools && !ctx.access.keeps_nothing())?;
         // A language version the project asks for that the sandbox has only older: said before the agent finds out
         // from a failed test.
         for gap in self.runtime_gaps(ctx) {
@@ -631,6 +632,20 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The note of a turn whose work is kept: with Workroom's tools it has `bring_in_newest` too.
+    fn work_note(project: &Value, tools: bool) -> Option<String> {
+        super::work_note(project, tools, tools)
+    }
+
+    #[test]
+    fn a_turn_that_keeps_nothing_is_not_told_to_bring_in_the_newest_version() {
+        for project in [json!({"base_branch": "main"}), json!({"history": "/h"})] {
+            let told = |newest| super::work_note(&project, true, newest).unwrap();
+            assert!(told(true).contains("bring_in_newest"));
+            assert!(!told(false).contains("bring_in_newest"));
+        }
+    }
 
     #[test]
     fn a_setup_is_one_shell_command_of_a_bounded_length() {

@@ -114,6 +114,8 @@ workflow or a goal, in any project of the same organization.
 
 An agent asked to finish when the project has moved on brings the newest version into its own task, so you are not
 sent to press Update first. Every agent given the server has the tool, in a task with a work copy; it takes no input.
+Not in a workflow's step that [only reads](workflows.md#a-step-that-only-reads) or
+[tries things in a copy](workflows.md#a-step-that-tries-things): the task's branch does not move from there.
 The update is made when the turn ends, as your own Update is. Where both sides changed the same lines, the agent is
 given the files to combine in a turn of its own, and the project's check, if there is one, runs on the result. Nothing
 goes into your project: Finish stays yours.
