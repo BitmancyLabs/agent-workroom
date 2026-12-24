@@ -71,6 +71,14 @@ try {
   ok(/\n/.test((await get(`/api/tasks/${sly}`)).permissions[0].input.description) && !/\n/.test(await b.text("#asks .ask-why")) && /^The agent says: Count the words It runs/.test(await b.text("#asks .ask-why")),
     "a reason with line breaks stays one run after \"The agent says\", so none of it passes for Workroom's own line", await b.text("#asks .ask-why"));
 
+  // All that a request holds is on the card, not only what has a place of its own there.
+  const edits = await asks("Two places", `askuse MultiEdit ${JSON.stringify({ file_path: "brief.md", edits: [{ old_string: "Candles", new_string: "Winter candles" }, { old_string: "x", new_string: "y", replace_all: true }] })}`);
+  const behind = await asks("In the background", "bashbg touch later.txt");
+  for (const [id, has] of [[edits, ["brief.md", "- Candles", "+ Winter candles", "- x", "+ y", "replace_all: true"]], [behind, ["$ touch later.txt", "run_in_background: true"]]]) {
+    await b.goto(`${w.url}#task-${id}`); await b.wait("#asks .perm-allow", 20000);
+    ok(rising(await order("#asks pre", has)), `the card says all of it: ${has.join(", ")}`, await b.text("#asks"));
+  }
+
   // The same words on the Overview, where it can be answered too.
   await b.viewport(1280, 800); await b.goto(`${w.url}#overview`);
   const card = `.need[data-task="${long}"]`;

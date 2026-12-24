@@ -186,7 +186,8 @@ function AskCard({ t, p, v, at, open }: { t: Task; p: any; v: any; at: At; open:
   const [icon, kind, what] = askWhat(p);
   // Offered here only when it lets the whole line through from now on; the task's page has the rest.
   const always: string[] = p.still_asks?.length ? [] : p.prefixes ?? [];
-  const where = askWhere(p, placeOf(v));
+  // Whether Finish was pressed is the live state's to say: this view was read when the request came.
+  const where = askWhere(p, placeOf({ ...v, task: { ...v.task, finish_line: t.finish_line } }));
   const card = { ...at, "data-perm": p.id, tone: "amber" as const, icon, kind };
   const more = t.pending > 1 ? <div className="text-xs text-muted-foreground">{`and ${t.pending - 1} more`}</div> : null;
   if (p.tool === "AskUserQuestion") return <WaitCard {...card} actions={open("Answer", true)}>{what}{more}</WaitCard>;

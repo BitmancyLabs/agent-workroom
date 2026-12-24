@@ -41,7 +41,7 @@ try {
     "while its agent combines it, the task says so and what comes after, and offers no Finish", await b.text(LINE));
   await b.wait("#asks .perm-allow", 20000);
   const asked = await b.text("#asks .note");
-  ok(/You pressed Finish already: this work goes into your project as the project's settings say/.test(asked) && !/when you finish/.test(asked),
+  ok(/You pressed Finish already: the task's page says what comes next/.test(asked) && !/when you finish/.test(asked),
     "what it asks to run then does not promise a Finish still to come", asked);
   await w.shot("finish-combine-at-it.png");
   await b.click("#asks .perm-allow");

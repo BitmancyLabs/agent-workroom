@@ -8,7 +8,7 @@ import { act, api } from "../lib/api";
 import { agentName, capital, finishWaits, local, ordinal } from "../lib/words";
 import { toast } from "../lib/toast";
 import { ago, useNow } from "../lib/time";
-import { sentWords, ServiceAsk } from "./ServiceAsk";
+import { saidPlain, sentWords, ServiceAsk } from "./ServiceAsk";
 import { Exactly, Fold } from "./WaitCard";
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
@@ -80,8 +80,8 @@ function reachWords(place: Place) {
 const workIn = (place: Place) => (place.room ? "in its own folder of this team chat, not in a project's folder"
   : place.chat ? "in this chat's own scratch folder, not in a project" : "on this task's own copy of the project");
 // When the person's own project changes. One who pressed Finish already (the agent combines the work with what came in
-// before it) may have no Finish left to press: the project's settings say whether it goes in by itself.
-const changesWhen = (place: Place) => (place.finished ? "You pressed Finish already: this work goes into your project as the project's settings say."
+// before it) may have a Finish still to press or not, by the project's settings and by how that goes: no promise here.
+const changesWhen = (place: Place) => (place.finished ? "You pressed Finish already: the task's page says what comes next."
   : "Your project changes when you finish the task.");
 const changesWhere = (place: Place) => (place.open ? "The sandbox is off: a file is changed as if you did it yourself, wherever it is."
   : place.room ? "Only the agent's own folder of this team chat changes: your projects' files stay as they are."
@@ -100,16 +100,30 @@ export function AskWhy({ p }: { p: any }) {
   const said = COMMAND_TOOLS.includes(p.tool) ? String(p.input?.description ?? "").replace(/\s+/g, " ").trim() : "";
   return said ? <Fold><div className="ask-why"><span className="ask-says">The agent says: </span>{capital(said)}</div></Fold> : null;
 }
-// What exactly would run, be written or be sent, whole: a card folds it, with Show all.
+// What exactly would run, be written or be sent: a card folds it, with Show all. What the request holds beside what is
+// drawn in a way of its own stands under it by its name, so nothing it asks for is left out: `replace_all: true`, a
+// command that goes on in the background. Left out are a command's time limit, and whatever else a program spoken to over
+// ACP sends with a command (its own notes on it).
+const besides = (i: any, shown: string[]) => Object.entries(i).filter(([k, v]) => !shown.includes(k) && v !== false && v !== null)
+  .map(([k, v]) => `${k}: ${saidPlain(v)}`);
+const editLines = (e: any) => (typeof e?.old_string === "string" ? [...diffLines("-", e.old_string), ...diffLines("+", String(e.new_string ?? ""))] : []);
 export function askExactly(p: any): string {
   const i = p.input ?? {};
-  if (COMMAND_TOOLS.includes(p.tool) && i.command) return `$ ${local(commandOf(p))}`;
-  if (!i.file_path) return webAsk(p)?.text ?? sentWords(p) ?? local(JSON.stringify(i, null, 2));
-  const lines = [local(i.file_path)];
-  if (typeof i.content === "string") lines.push("", i.content);
+  if (COMMAND_TOOLS.includes(p.tool) && i.command) {
+    return [`$ ${local(commandOf(p))}`, ...(p.tool === "Bash" ? besides(i, ["command", "description", "timeout"]) : [])].join("\n");
+  }
+  const told = webAsk(p)?.text ?? sentWords(p);
+  if (told || typeof i.file_path !== "string") return told || JSON.stringify(i, null, 2);
+  const lines = [local(i.file_path)], shown = ["file_path"];
+  if (typeof i.content === "string") { lines.push("", i.content); shown.push("content"); }
   // Every line of the old text and of the new one is marked, as a diff marks them, not only each one's first.
-  if (typeof i.old_string === "string") lines.push("", ...diffLines("-", i.old_string), ...diffLines("+", String(i.new_string ?? "")));
-  return lines.join("\n");
+  if (typeof i.old_string === "string") { lines.push("", ...editLines(i)); shown.push("old_string", "new_string"); }
+  if (Array.isArray(i.edits) && i.edits.every((e: any) => typeof e?.old_string === "string")) {
+    for (const e of i.edits) lines.push("", ...editLines(e), ...besides(e, ["old_string", "new_string"]));
+    shown.push("edits");
+  }
+  const rest = besides(i, shown);
+  return [...lines, ...(rest.length ? ["", ...rest] : [])].join("\n");
 }
 // The turn a request came from only reads the work (`access: read` on its step when it started).
 export const askedReading = (v: any, p: any) => !!(v?.turns ?? []).find((t: any) => t.id === p.turn_id)?.read_only;

@@ -32,10 +32,11 @@ export function ServiceAsk({ s }: { s?: Service | null }) {
   );
 }
 
+// A value a request holds, as text. One of several lines is quoted, so that it cannot pass for another thing the
+// request says.
+export const saidPlain = (v: unknown) => (typeof v === "string" && !/[\n\r]/.test(v) ? v : JSON.stringify(v));
 /** What the call holds, a line for each thing it says; null when it is no such request. */
 export function sentWords(p: { service?: Service | null; input?: Record<string, unknown> | null }): string | null {
   if (!p.service) return null;
-  // A text of several lines is quoted, so that it cannot pass for another thing the call says.
-  const said = (v: unknown) => (typeof v === "string" && !/[\n\r]/.test(v) ? v : JSON.stringify(v));
-  return Object.entries(p.input ?? {}).map(([k, v]) => `${k}: ${said(v)}`).join("\n") || "(nothing)";
+  return Object.entries(p.input ?? {}).map(([k, v]) => `${k}: ${saidPlain(v)}`).join("\n") || "(nothing)";
 }
