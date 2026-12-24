@@ -360,7 +360,7 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
             let cannot = match (b.measure, kind.protocol()) {
                 (Measure::Turns, _) => None,
                 (Measure::Usd, Protocol::Acp) => Some(format!(
-                    "{} reports a cost only if it chooses to (over the Agent Client Protocol it is optional)",
+                    "{} may not say what a turn costs, as not every program does",
                     kind.name()
                 )),
                 (Measure::Tokens, _) if !crate::budgets::says_tokens(kind) => Some(
