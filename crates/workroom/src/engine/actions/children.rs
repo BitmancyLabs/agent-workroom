@@ -271,7 +271,11 @@ impl Engine {
         // the workflow runs by itself then, and after a restart nothing that was under way is run again. The items
         // stay waited for: once the person goes on (moves it, picks an outcome, writes to it), the end of that looks.
         // Nor while its move to another step waits for room: it is done here.
-        if !Flow::of(&task).waiting_for_person().is_empty() || task_facts::waits_for_room(&task) {
+        // Nor while its command waits for its place, whose list is not over.
+        if !Flow::of(&task).waiting_for_person().is_empty()
+            || task_facts::waits_for_room(&task)
+            || Flow::of(&task).waits_for_command()
+        {
             return false;
         }
         // Not while a turn runs in the task, or has ended and is still to be followed: the list's agent would not start over it, and its command would run

@@ -71,7 +71,7 @@ impl Engine {
     }
 
     /// The item's row, for what goes to its agent by itself (a waiting message, another agent's): refused while its
-    /// workflow acts on it, and while the end of its agent's turn is still to be followed, since either may leave it
+    /// workflow acts on it or its command waits, and while the end of its agent's turn is still to be followed, since either may leave it
     /// waiting for the person. The end of that looks again at what waits (`let_go`, `follow_up`); after a turn that
     /// its account's limit cut, the turn started again takes it.
     ///
@@ -95,7 +95,7 @@ impl Engine {
             if acted_on.unsteady {
                 continue;
             }
-            if ends || acted_on.has(&task) {
+            if ends || acted_on.has(&task) || Flow::of(&task).waits_for_command() {
                 return Err(no(409, self.busy_words(task_id)));
             }
             return Ok(task);
@@ -196,7 +196,7 @@ fn cut_words(flow: &Flow) -> Option<String> {
         "while the workflow was at work on this item"
     };
     Some(format!(
-        "Workroom ended {what}. What was to follow was not carried out: nothing of a workflow is run again after a restart. Move the item, choose an outcome or write to it to go on"
+        "Workroom ended {what}. What was to follow was not carried out, and is not by itself after a restart. Move the item, choose an outcome or write to it to go on"
     ))
 }
 

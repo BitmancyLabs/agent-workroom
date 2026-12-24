@@ -455,12 +455,12 @@ impl Engine {
             .into_iter()
             .map(|(id, w)| {
                 let title = self.task(id).map(|t| t.title).unwrap_or_default();
-                // `runs`: the command of its that has its place and runs, in words. `again`: false for one that
-                // nothing runs again after a restart that cut it (a workflow's command).
+                // `runs`: the command of its that has its place and runs, in words. `again`: false where
+                // its workflow runs a command that is not run again after a restart that cut it, as its step does not say so.
                 let own = runs.get(&id);
                 json!({"task": id, "title": title, "what": w.what, "since": w.since, "asks": w.asks,
                     "cuts": w.cuts, "runs": own.filter(|o| o.runs).map_or("", |o| o.what),
-                    "again": own.is_none_or(|o| o.again), "waited": w.waited,
+                    "again": self.runs_again_after_restart(id), "waited": w.waited,
                     "cut_before": own.is_some_and(|o| o.known)})
             })
             .collect()

@@ -7,7 +7,7 @@
 //! - `asks`: an agent asks a permission or a question (one per request)
 //! - `ready`: an item's turn ended and nothing more runs on it, so it waits for the person
 //! - `failed`: an item's turn failed
-//! - `interrupted`: an item's turn was cut by a restart of Workroom (`recover.rs`)
+//! - `interrupted`: an item's turn, or its workflow's command, was cut by a restart of Workroom (`recover.rs`)
 //! - `held`: a message between agents is held for the person
 //! - `budget`: a budget passed its warning mark (once per budget and period)
 //! - `made`: a schedule or a webhook made an item
@@ -195,12 +195,13 @@ impl Engine {
     }
 
     /// Its next turn runs, waits in line for room, or is kept until Workroom has restarted, its workflow waits for
-    /// the project's check or for room, or Workroom tries the quick check it made: it does not wait for the person.
-    fn goes_on_by_itself(&self, task_id: i64) -> bool {
+    /// the project's check, for its command's place or for room, or Workroom tries the quick check it made: it does not wait for the person.
+    pub(super) fn goes_on_by_itself(&self, task_id: i64) -> bool {
         matches!(self.running_session(task_id), Ok(Some(_)))
             || self.in_line(task_id)
             || self.turn_held(task_id)
             || self.waits_for_check(task_id)
+            || self.waits_for_command(task_id)
             || self.own_words_trying(task_id)
             || self
                 .row("tasks", task_id)
@@ -256,6 +257,21 @@ impl Engine {
             room_id: 0,
             title: format!("{title} needs you: it does not go on by itself"),
             body: format!("{stopped} {work} Send a follow-up to go on."),
+        });
+    }
+
+    /// The same for a command of its workflow that ran since `since`, and is not run again by itself: `why`.
+    pub(super) fn notice_command_cut(&self, task_id: i64, since: i64, why: &str) {
+        self.notice(Notice {
+            key: format!("interrupted-command-{task_id}-{since}"),
+            kind: "interrupted",
+            task_id,
+            room_id: 0,
+            title: format!(
+                "{} needs you: it does not go on by itself",
+                self.notice_title(task_id)
+            ),
+            body: format!("{why}."),
         });
     }
 

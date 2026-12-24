@@ -11,11 +11,11 @@
 //! fault too. After it the signal does what it would have done, so whoever sent it sees the end it expects.
 
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::AtomicI32;
 use std::sync::OnceLock;
 
 use rustix::process::{getpid, kill_process, Signal};
 
+use super::told::{hold_if_told, TOLD};
 use super::*;
 
 /// The signals that tell a program to stop, by their numbers, which are the same on every Linux.
@@ -31,8 +31,6 @@ const ACTIONS_AT_MOST: Duration = Duration::from_secs(5);
 
 const WHY: &str = "Workroom was told to stop (its service was stopped or restarted, it was ended in its terminal, or this machine went down)";
 
-/// The signal that came; 0 for none.
-static TOLD: AtomicI32 = AtomicI32::new(0);
 /// Written to by the handler, to wake the thread that does the work.
 static WAKE: OnceLock<UnixStream> = OnceLock::new();
 
@@ -127,15 +125,6 @@ fn end() -> ! {
         std::thread::sleep(Duration::from_millis(500));
     }
     std::process::exit(128 + number);
-}
-
-/// The turn's program has ended. When that is because Workroom and its programs were told to stop together (Ctrl+C
-/// reaches all of them, and so does a service's stop), the turn did not end: it is cut, and the next start goes on
-/// with it. So nothing more is done with it here, and the program ends in a moment.
-pub(super) fn hold_if_told() {
-    while TOLD.load(Ordering::SeqCst) != 0 {
-        std::thread::sleep(Duration::from_millis(50));
-    }
 }
 
 #[cfg(test)]

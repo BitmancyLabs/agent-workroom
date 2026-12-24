@@ -1074,7 +1074,9 @@ the reader drop a repeat by its id.
 Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the record copied while
 the record's lock keeps appends out, and the database after, without the lock, with SQLite's `VACUUM INTO`; the anchor
 rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
-moment, and appends are not held up for the database's copy. With them goes the settings folder; keys stay out, as each
+moment, and appends are not held up for the database's copy. In the copy, a workflow's command that waited or ran is
+stopped and its item waits for the person, by the same statement as for a copy that `workroom database put-back` puts back
+(`db/commands.rs`): once put back, it may have run since. With them goes the settings folder; keys stay out, as each
 is promised to be in one file only, and so does what is secret in the settings folder (`backup/secrets.rs`): the local
 authority's folder `https/`, `page-password`, `page-account` and `page-sessions`, the file `https.key` names, agents' sign-in files and
 accounts' login folders, all known by their real paths wherever in the folder they are; and any other file that is a
@@ -1414,10 +1416,18 @@ it was before. What is promised of them:
   nothing a workflow, a schedule, an agent or a coordinator does begins one, so no loop gives itself more tries. At most 20 moves follow one another with no turn of an
   agent between them; a workflow moves one task 100 times in all; made items are at most 20 an action, 50 for one
   task, and two deep. At each limit the task stops and waits for the person. A person's own moves are not held.
-- **Nothing is run again after a restart, but a cut turn goes on.** What a workflow does on a task is written to the
-  task's row before it starts. A start that finds such a note leaves the task in its step, waiting for the person
-  (`workflow.interrupted`). A turn the workflow had started is the exception: like every turn a restart cuts, it goes
-  on by itself in the same conversation (below), and the workflow carries out what follows its end.
+- **What a restart cut is not run again unless the workflow's file allows it, but a cut turn goes on.** What a workflow
+  does on a task is written to the task's row before it starts. A start that finds such a note leaves the task in its step,
+  waiting for the person (`workflow.interrupted`), with a notification for a command. A command that waits for its place on
+  the machine has not begun (`engine/actions/command_wait.rs`): its row says `waits`, what its list carries is kept beside it
+  (`workflow_kept`), and nothing holds the item, so what a person does first takes its place. Whoever gets the place takes
+  the item, reads the row again, takes the word away in the database, and only then starts the command: where that write
+  fails, it does not start. So after a restart only a row with that word is asked again; one without it may have run. A
+  command that was cut waits for its place anew, on the same commit, only where its step has `run_again_after_restart: true`,
+  and not after the third end in a row that nobody asked for. A copy of the database that is put back
+  runs neither by itself, nor does a daily backup copied back by hand, which is made with those commands stopped. A turn
+  the workflow had started goes on too: like every turn a restart cuts, it goes on by itself in the same conversation
+  (below), and the workflow carries out what follows its end.
 - **A restart does not lose work under way.** An agent's turn that a restart cuts (an update, a crash, a restart from
   the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says
@@ -1448,25 +1458,24 @@ it was before. What is promised of them:
   says nothing of the long one), after a restart that waited the longest for it and cut it all the same, after a
   day, and after a stop nobody asked for. So the restart after one that cut a long command waits for that command when it runs again, and a
   command that hangs holds up one restart, not every one. (An entry whose command never runs as long again stays for
-  its day: a restart then waits for the task's commands of that kind until they end by themselves.) A workflow's command and a project's ready-made
-  build are not remembered: nothing runs the first again, and the second gives way by itself. The price: while such
+  its day: a restart then waits for the task's commands of that kind until they end by themselves.) A project's ready-made
+  build is not remembered: it gives way by itself. The price: while such
   a restart waits, no new turn and no new long command starts for anyone, for up to 45 minutes in place of ten;
   "Restart now" ends that. From the ask on no new turn starts and no new
   command that takes long (none that goes through that line, also one known to be small): a turn that asks for one
   stands in line and is told why; what an agent runs itself in its sandbox, such as git or reading files, goes on. A
   check that runs in the project's CI is not waited for: its runs go on there while Workroom restarts, and the check
-  that begins again afterwards reads them, so a cut costs it nothing. The one
-  exception is a workflow's own command: nothing of a workflow is run again after a restart, so one that comes due
-  during the wait still starts, and is waited for from when it is asked for, also while it waits for room on the
-  machine. Once the wait is over and the restart is being made, none starts at all: it would only be cut. A workflow's
-  command that is cut in the end is not run again, and its task says so (`GET /api/restart` marks it `again: false`).
+  that begins again afterwards reads them, so a cut costs it nothing. A
+  workflow's command that comes due during the wait is held back too, and starts after the restart, or once it is called
+  off. One that is cut in the end is run again only where its step allows that; where it does not, its task says so
+  (`GET /api/restart` marks it `again: false`).
   What would have started is kept: a message in its line, any other turn in the store (`resume_after_limit`, `held`), and
   starts after the restart, or at once when the person calls it off (`POST /api/restart/cancel`). The line for
   heavy commands is in memory, so its order is written down as the restart is made (`engine/kept_places.rs`, one row
   of `upkeep`) and put back by the start as marks: for half an hour a task's next command of the same kind stands
   where that one stood, before whatever waits and came after the start (`flow_kept_places.py`). A mark holds nobody
   back (with room, whoever asks goes), another kind of command of the task does not take it (the setup of the
-  sandbox a cut turn goes on in comes first), a workflow's command leaves none, and a stop nobody asked for keeps
+  sandbox a cut turn goes on in comes first), and a stop nobody asked for keeps
   none (the tests in `engine/check_line.rs`).
   `GET /api/restart`
   says what is at work and, for each, whether the restart waits for it (`waited`). A turn whose files are still being

@@ -184,6 +184,18 @@ impl Engine {
         })
     }
 
+    /// Whether an item's workflow has a command that waits for its place on this machine (`actions/command_wait.rs`).
+    pub(super) fn waits_for_command(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id).is_ok_and(|t| {
+            let flow = t["flow"].as_str().unwrap_or("");
+            let flow: Value = serde_json::from_str(flow).unwrap_or_default();
+            let runs = &flow["running"];
+            runs["action"] == "run_command"
+                && runs["waits"] == json!(true)
+                && !TaskState::is_closed(&t)
+        })
+    }
+
     /// Whether a turn of the step's agent is under way with the project's check beside it (`actions/beside.rs`).
     pub(super) fn check_is_beside(&self, task_id: i64) -> bool {
         self.row("tasks", task_id).is_ok_and(|t| {
