@@ -381,6 +381,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
   const ended = { ...task, chat, line, finish_line: place };
   const toFinish = finishLeft(ended) && !failed && !place;
+  // The details say the same place in either line as the head and the line under it, also before this task is read again.
+  const seen = { ...v, task: { ...task, line, finish_line: place } };
   // The button that takes the task further is in the details, and Finish and Make it a task under Changes too. Out of
   // sight (a narrow page, a page beside, hidden by the person, another tab), it stands in the head, or on a phone on the
   // line under it, with its words. Not while the task goes on by itself, nor where the page says already what comes next.
@@ -526,7 +528,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           view={withPendingQueue(chatView(st, v, textBack, agentMenu(v.chat ? here?.st ?? st : st, v)), stillPending(pending, events, v.queued ?? []), events)} bridge={bridge}
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} onFinish={show.merge ? () => void actions.merge() : undefined} now={now} />
       </div>
-      <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}
+      <Details v={seen} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}
         tabs={tabBar} pane={tab !== "session" ? panes : undefined}
         onReview={() => { setInfo(false); setTab("changes"); }}
         primary={<>
