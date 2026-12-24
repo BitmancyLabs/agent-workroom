@@ -73,10 +73,12 @@ fn an_answer_fits_what_is_asked() {
             .collect();
         json!({"id": 5, "waiting": [{"kind": "question", "request": 9, "questions": all}]})
     };
-    let got = |status: &Value, args: &[&str]| answer_for(status, &given(args));
+    let got = |status: &Value, args: &[&str]| {
+        answer_for(status, &given(args)).map(|(one, body)| (one["request"].clone(), body))
+    };
 
     let (n, body) = got(&ask, &["5", "--allow"]).ok().unwrap();
-    assert_eq!((n, &body), (9, &json!({"decision": "allow"})));
+    assert_eq!((n, &body), (json!(9), &json!({"decision": "allow"})));
     let (_, body) = got(&ask, &["5", "--deny", "--message", "not that"])
         .ok()
         .unwrap();
@@ -102,7 +104,9 @@ fn an_answer_never_goes_to_a_request_that_was_not_meant() {
     let two = status(
         json!([{"kind": "permission", "request": 9}, {"kind": "permission", "request": 10}]),
     );
-    let got = |s: &Value, args: &[&str]| answer_for(s, &given(args));
+    let got = |s: &Value, args: &[&str]| {
+        answer_for(s, &given(args)).map(|(one, body)| (one["request"].clone(), body))
+    };
     let said = why(got(&two, &["5", "--allow"]));
     assert!(said.contains("--request (9, 10)"), "{said}");
     assert_eq!(

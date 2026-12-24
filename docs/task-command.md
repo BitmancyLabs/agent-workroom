@@ -53,7 +53,9 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   a named agent of its organization. Without it, the project's own agent runs the task. A wrong name lists the right
   ones.
 - **The title** is the first line of the text when you give none.
-- **Several requests at once:** `answer` asks you to name one with `--request N`; `show` prints the numbers.
+- **Which request is answered:** `show` and `wait` print the command with the request's number, `--request N`. With it,
+  the answer goes to what you read, or to nothing when that was answered meanwhile. Without it, the answer goes to the
+  one request that waits at that moment, and `answer` says what that was. Several at once need the number.
 - **`finish` with others ahead**, or while the task's check runs, puts the task in the project's line of finished work
   and ends with 0: it goes in by itself. `wait` then returns when the work is in, or with 3 when it was sent back
   ([architecture.md](architecture.md#the-path-of-a-task)).

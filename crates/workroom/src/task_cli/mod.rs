@@ -489,8 +489,8 @@ fn send(client: &Client, given: &Given) -> Done {
     Ok(0)
 }
 
-/// Which request is answered, and with what: the number of the request, and the body of the answer.
-fn answer_for(status: &Value, given: &Given) -> Result<(i64, Value), Fault> {
+/// Which request is answered, as the task's status tells it, and the body of the answer.
+fn answer_for<'a>(status: &'a Value, given: &Given) -> Result<(&'a Value, Value), Fault> {
     let failed = |why: String| Err(Fault::Failed(why));
     let id = &status["id"];
     let asked: Vec<&Value> = status["waiting"]
@@ -523,19 +523,18 @@ fn answer_for(status: &Value, given: &Given) -> Result<(i64, Value), Fault> {
             ));
         }
     };
-    let request = one["request"].as_i64().unwrap_or(0);
     let words = given.words.get(1..).unwrap_or(&[]);
     let wrong = |why: &str| Err(Fault::Wrong(why.into()));
     let why = given.value("--message").unwrap_or("");
     match (given.on("--allow"), given.on("--deny"), words) {
         (true, true, _) => wrong("--allow or --deny, not both"),
-        (_, true, []) => Ok((request, json!({"decision": "deny", "message": why}))),
+        (_, true, []) => Ok((one, json!({"decision": "deny", "message": why}))),
         (_, _, _) if !why.is_empty() => wrong("--message goes with --deny: it says why"),
         (_, true, _) => wrong("--deny takes no answer beside it (--message says why)"),
         (true, _, []) if one["kind"] == "question" => {
             wrong("it asks a question: give the answer itself, in quotes")
         }
-        (true, _, []) => Ok((request, json!({"decision": "allow"}))),
+        (true, _, []) => Ok((one, json!({"decision": "allow"}))),
         (false, _, []) => wrong("say the answer, --allow or --deny"),
         (_, _, _) if one["kind"] != "question" => {
             wrong("it asks for a permission: answer with --allow or --deny")
@@ -559,17 +558,25 @@ fn answer_for(status: &Value, given: &Given) -> Result<(i64, Value), Fault> {
                 .zip(words)
                 .map(|(q, a)| (q.to_string(), json!(a)))
                 .collect();
-            Ok((request, json!({"decision": "allow", "answers": answers})))
+            Ok((one, json!({"decision": "allow", "answers": answers})))
         }
     }
 }
 
 fn answer(client: &Client, given: &Given) -> Done {
     let id = given.task().map_err(Fault::Wrong)?;
-    let (request, body) = answer_for(&status(client, id)?, given)?;
-    client.post(&format!("/api/permissions/{request}/answer"), &body)?;
+    let before = status(client, id)?;
+    let (one, body) = answer_for(&before, given)?;
+    client.post(
+        &format!("/api/permissions/{}/answer", one["request"]),
+        &body,
+    )?;
     let status = status(client, id)?;
-    print(given, &status, || format!("Answered task {id}.\n"));
+    print(given, &status, || {
+        // What was asked since the caller looked is not what the caller saw: the answer says what it was given to.
+        let next = said::waiting(&status, text(&status, "page"));
+        said::answered(id, one, &body) + &next
+    });
     Ok(0)
 }
 
