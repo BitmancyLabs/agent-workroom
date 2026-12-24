@@ -11,6 +11,7 @@ import { taskAgentName } from "./chatView";
 import type { DiffFile } from "./Diff";
 import { spentWords, timeSpent } from "../lib/time";
 import { CopyText } from "@/components/app/copy";
+import { ClashingFiles, clashesInShort, useClashes } from "./ClashCount";
 import { Links } from "./Links";
 import { Requests } from "./Requests";
 import { SharedFolders } from "./Shares";
@@ -77,6 +78,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const spend = taskCost(v);
   const replyTo = v.workflow?.reply_to;
   const combines = combinesOf(v);
+  const clashes = useClashes(v);
   const noCost: string = sessions.map((s: any) => s.no_cost).filter(Boolean).pop() ?? "";
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const pending = v.permissions.length;
@@ -122,6 +124,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
         <KV id="d-status" className="kv small" pairs={[
           ["Changes", diffPending ? "…" : files.length ? `+${add} −${del} · ${fileCount} file${fileCount === 1 ? "" : "s"}` : "none yet"],
           !chat && ["Check", checkWords, checkTone],
+          clashes && showWork && ["Clashes now", <span id="d-clash-count" title="How many of this task's files don't fit together with the project's newest version by themselves">{clashesInShort(clashes)}</span>, clashes.count ? "warn" : ""],
           // Said before Update or Finish is pressed: nobody else than the one who wrote the work, if it can be helped.
           combines && showWork && ["If newer work clashes", <span id="d-combines" title={combines.why ? `${combines.instead_of} wrote this work and cannot take it now: ${combines.why}` : `${combines.name} is asked to bring the two together`}>{`${combines.name} combines it${combines.instead_of ? `, as ${combines.instead_of} can't now` : ""}`}</span>],
           // Named by whoever made the task: a word to the others, not a limit.
@@ -130,6 +133,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           {files.slice(0, 8).map((f) => <div key={f.path} className="f"><span className="p" title={f.path}>{f.path}</span><span className="add">{`+${f.add}`}</span>{f.del ? <span className="del">{`−${f.del}`}</span> : null}</div>)}
           {files.length > 8 ? <div className="dim">{`and ${files.length - 8} more`}</div> : null}
         </div> : <div id="d-files" hidden />}
+        <ClashingFiles id="d-clashes" clashes={showWork ? clashes : null} project={project} className="text-xs text-muted-foreground" />
         {/* Other unfinished tasks that changed the same files: known before one of them is finished. */}
         {task.same_files?.length ? <ul id="d-same" className="mt-2 grid list-none gap-1 p-0 text-xs text-muted-foreground" aria-label="Also changed by other tasks">
           {task.same_files.map((s: any) => <li key={s.task} className="wrap-anywhere">

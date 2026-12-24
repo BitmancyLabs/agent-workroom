@@ -29,7 +29,7 @@ pub enum Online {
 }
 
 /// The largest file that is compared line by line.
-const LARGEST_FILE: usize = 8 << 20;
+pub(crate) const LARGEST_FILE: usize = 8 << 20;
 
 /// What taking a change over would do to the files that are here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,10 +43,14 @@ enum Taken {
 }
 
 /// A file as a commit has it: its mode and its blob, all zeros where there is none.
-type Entry = (String, String);
+pub(crate) type Entry = (String, String);
 
 /// The files in which two commits differ, each as it is in the one and in the other.
-fn between(repo: &Path, one: &str, other: &str) -> Result<HashMap<String, (Entry, Entry)>, String> {
+pub(crate) fn between(
+    repo: &Path,
+    one: &str,
+    other: &str,
+) -> Result<HashMap<String, (Entry, Entry)>, String> {
     let raw = git(
         repo,
         &[
@@ -101,7 +105,7 @@ impl Drop for Scratch {
 }
 
 /// The bytes of a blob; None where it is larger than [`LARGEST_FILE`].
-fn blob(repo: &Path, id: &str) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn blob(repo: &Path, id: &str) -> Result<Option<Vec<u8>>, String> {
     let size = one_line(repo, &["cat-file", "-s", id])?;
     if size.parse::<usize>().map_or(true, |n| n > LARGEST_FILE) {
         return Ok(None);
@@ -116,11 +120,11 @@ fn blob(repo: &Path, id: &str) -> Result<Option<Vec<u8>>, String> {
 }
 
 /// One text that both sides changed, merged line by line.
-struct Merged {
+pub(crate) struct Merged {
     ours: Vec<u8>,
     /// What it becomes. Where both sides changed the same lines, ours stand.
     text: Vec<u8>,
-    clash: bool,
+    pub(crate) clash: bool,
 }
 
 /// Merge what both sides made of `was`. None where that cannot be done by lines: one side has no such file, it is a
@@ -139,14 +143,21 @@ fn merged(
         return Ok(None);
     }
     left.set(left.get() - 1);
+    let (Some(was), Some(ours), Some(theirs)) = (
+        blob(repo, &was.1)?,
+        blob(repo, &ours.1)?,
+        blob(repo, &theirs.1)?,
+    ) else {
+        return Ok(None);
+    };
+    by_lines(&was, ours, &theirs)
+}
+
+/// Merge what both sides made of the text `was`. None where one of them is no text.
+pub(crate) fn by_lines(was: &[u8], ours: Vec<u8>, theirs: &[u8]) -> Result<Option<Merged>, String> {
     let dir = Scratch::new()?;
-    let mut mine = Vec::new();
-    for (name, (_, id)) in [("was", was), ("theirs", theirs), ("ours", ours)] {
-        let Some(bytes) = blob(repo, id)? else {
-            return Ok(None);
-        };
-        std::fs::write(dir.0.join(name), &bytes).map_err(|e| format!("{name}: {e}"))?;
-        mine = bytes;
+    for (name, bytes) in [("was", was), ("theirs", theirs), ("ours", &ours)] {
+        std::fs::write(dir.0.join(name), bytes).map_err(|e| format!("{name}: {e}"))?;
     }
     let merge = |how: &[&str]| {
         let args = [&["merge-file", "-p", "-q"], how, &["ours", "was", "theirs"]].concat();
@@ -158,14 +169,14 @@ fn merged(
     let out = merge(&[])?;
     match out.status.code() {
         Some(0) => Ok(Some(Merged {
-            ours: mine,
+            ours,
             text: out.stdout,
             clash: false,
         })),
         Some(1..=127) => {
             let out = merge(&["--ours"])?;
             Ok((out.status.code() == Some(0)).then_some(Merged {
-                ours: mine,
+                ours,
                 text: out.stdout,
                 clash: true,
             }))
@@ -324,24 +335,15 @@ pub fn online_brings(repo: &Path, base: &str, up: &Upstream) -> Result<Online, S
 }
 
 /// The files that `base` and the remote-tracking ref of `up` both changed since they parted, each in its own way, so
-/// that git does not put the two together: at most what [`MOST_MERGED`] allows to look at. As near as can be told without
-/// merging: a file that one side renamed counts as well. Fetch first.
+/// that git does not put the two together ([`clashing`]). One that was not looked at any more counts as well. Fetch
+/// first.
 pub fn clashes_online(repo: &Path, base: &str, up: &Upstream) -> Result<Vec<String>, String> {
     let ours = head_of(repo, base)?;
     let Some(fork) = parted_at(repo, &ours, &up.tracking) else {
         return Ok(Vec::new());
     };
-    let left = Cell::new(MOST_MERGED);
-    let mut here = between(repo, &fork, &ours)?;
-    let mut files = Vec::new();
-    for (path, (was, theirs)) in between(repo, &fork, &up.tracking)? {
-        let Some((_, ours)) = here.remove(&path).filter(|(_, ours)| *ours != theirs) else {
-            continue;
-        };
-        if merged(repo, &was, &ours, &theirs, &left)?.is_none_or(|m| m.clash) {
-            files.push(path);
-        }
-    }
+    let found = clashing(repo, &fork, &ours, &up.tracking, None, &[])?.clashes;
+    let mut files = [found.files, found.not_looked].concat();
     files.sort();
     Ok(files)
 }

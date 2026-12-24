@@ -246,6 +246,7 @@ pub fn show(status: &Value, page: &str) -> String {
         out.push_str(&format!("  Cut:     {}\n", plain(text(last, "outcome"))));
     }
     out.push_str(&may_be_cut(&status["restart"]));
+    out.push_str(&clashes(&status["clashes"]));
     let queued = status["queued"].as_i64().unwrap_or(0);
     if queued > 0 {
         out.push_str(&format!("  Messages that wait for its turn: {queued}\n"));
@@ -338,6 +339,41 @@ fn may_be_cut(restart: &Value) -> String {
     }
 }
 
+/// How many of the task's files clash with the newest version of its project now; empty where nothing is newer.
+fn clashes(c: &Value) -> String {
+    let count = c["count"].as_u64().unwrap_or(0);
+    if c["newer"] != true {
+        return String::new();
+    }
+    if count == 0 {
+        let none = if c["more"] == true {
+            "not known: too many files were changed here and in the project"
+        } else {
+            "none with the project's newest version"
+        };
+        return format!("  Clashes: {none}\n");
+    }
+    let files: Vec<String> = c["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(plain)
+        .collect();
+    let rest = count.saturating_sub(files.len() as u64);
+    format!(
+        "  Clashes: {}{count} {} with the project's newest version: {}{}\n",
+        if c["more"] == true { "at least " } else { "" },
+        if count == 1 { "file" } else { "files" },
+        files.join(", "),
+        if rest > 0 {
+            format!(" and {rest} more")
+        } else {
+            String::new()
+        }
+    )
+}
+
 /// What `GET /api/restart` says of the task `id`: until when it is waited for, and how often it was cut. Null when no
 /// restart waits, or the task has nothing it would cut.
 pub fn of_restart(view: &Value, id: i64) -> Value {
@@ -402,6 +438,26 @@ mod tests {
         assert_eq!(
             check_words(&check(false), false),
             "Check passed, on an earlier version of the work: make check\n"
+        );
+    }
+
+    #[test]
+    fn what_clashes_is_said_once_the_project_has_something_newer() {
+        let said = |newer: bool, count: u64, files: &[&str], more: bool| {
+            clashes(&json!({"newer": newer, "count": count, "files": files, "more": more}))
+        };
+        // An older Workroom does not say it.
+        assert_eq!(clashes(&Value::Null), "");
+        assert_eq!(said(false, 0, &[], false), "");
+        assert!(said(true, 0, &[], false).starts_with("  Clashes: none with"));
+        assert!(said(true, 0, &[], true).starts_with("  Clashes: not known: "));
+        assert_eq!(
+            said(true, 1, &["a\u{1b}.txt"], false),
+            "  Clashes: 1 file with the project's newest version: a.txt\n"
+        );
+        assert_eq!(
+            said(true, 30, &["a.txt", "b.txt"], true),
+            "  Clashes: at least 30 files with the project's newest version: a.txt, b.txt and 28 more\n"
         );
     }
 
