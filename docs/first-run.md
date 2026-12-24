@@ -216,7 +216,7 @@ No sign-in for the agent program was found. Start /usr/local/bin/claude now, her
   tasks offers it first, since only an offered one can be the default, and so asks "Before you start" again. "Check
   again" asks each program for its sign-in and each server for its models, and calls no model. For a model server
   on this machine the form finds it: "Look for one on this computer" lists what answers at the usual addresses of
-  Ollama, LM Studio, llama.cpp and vLLM, and a pick fills the form in. "Try it" is the one thing there that calls a
+  Ollama, LM Studio, llama.cpp, vLLM and SGLang, and at the ports from 8001 to 8099, and a pick fills the form in. "Try it" is the one thing there that calls a
   model: one short question, only when pressed, that says whether the model can do tasks. When no server answers, the
   form links to Ollama and LM Studio; Workroom installs none itself ([Local models](agents.md#local-models)).
 
