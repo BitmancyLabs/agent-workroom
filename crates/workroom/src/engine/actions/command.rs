@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::engine::check::{place_word, Limits};
+use crate::engine::check_line::Place;
 use crate::engine::how_runs::{open_path, NoSandbox};
 
 /// The first line of a command that ran again without the build output kept from the item's earlier commands.
@@ -9,37 +10,27 @@ const TOO_BIG_NOTE: &str =
     "[Workroom] The build output kept from this item's earlier commands had grown past what a \
 sandbox is handed, so it was removed and this command ran on the commit alone.";
 
+/// The words of the action's command.
+fn words_to_run(value: &Value) -> Vec<String> {
+    let words = value["run"].as_array().into_iter().flatten();
+    words
+        .filter_map(|w| w.as_str().map(str::to_string))
+        .collect()
+}
+
 impl Engine {
-    /// Run the action's program behind a fence of its own and say how it ended: `Ok(true)` for 0, `Ok(false)` for
-    /// anything else it ended with, for a part of a `bash -c` command that failed, and for a run that took too long. A command that could not run at all, or that
-    /// a person stopped, is neither: the task waits for the person.
+    /// Make the action's program ready to run, and let it wait for its place on this machine (`command_wait.rs`).
     pub(super) fn act_run_command(
-        &self,
+        self: &Arc<Self>,
         at: &At,
         value: &Value,
         chain: &mut Chain,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let task_id = at.task_id;
-        let run: Vec<String> = value["run"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|w| w.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let run = words_to_run(value);
         if run.is_empty() {
             return Err("run_command names no program".into());
         }
-        let timeout = value["timeout"]
-            .as_i64()
-            .unwrap_or(crate::workflows::DEFAULT_TIMEOUT)
-            .clamp(1, crate::workflows::MAX_TIMEOUT);
-        let shown = run
-            .iter()
-            .map(|w| agent::accounts::shell_word(w))
-            .collect::<Vec<_>>()
-            .join(" ");
         let refused = |why: String| {
             self.flow_log(
                 at,
@@ -57,38 +48,48 @@ impl Engine {
         self.worktree_and_session(task_id, &at.actor)
             .map_err(|r| refused(r.text))?;
         let task = self.task(task_id).map_err(|r| refused(r.text))?;
-        let project = self
-            .row("projects", task.project_id)
-            .map_err(|r| refused(r.text))?;
+        let head = worktree::head(Path::new(&task.worktree)).unwrap_or_default();
+        self.command_waits(at, value, chain, &head)
+    }
+
+    /// Run the action's program behind a fence of its own, in the place it was given, and say how it ended: `Ok(true)`
+    /// for 0, `Ok(false)` for anything else it ended with, for a part of a `bash -c` command that failed, and for a run
+    /// that took too long. A command that could not run at all, or that a person stopped, is neither: the task waits for
+    /// the person. The caller holds the item, whose row says that the command runs.
+    pub(super) fn command_runs(
+        &self,
+        at: &At,
+        value: &Value,
+        chain: &mut Chain,
+        head: &str,
+        stop: &AtomicBool,
+        place: Place<'_>,
+    ) -> Result<bool, String> {
+        let task_id = at.task_id;
+        let run = words_to_run(value);
+        let timeout = value["timeout"]
+            .as_i64()
+            .unwrap_or(crate::workflows::DEFAULT_TIMEOUT)
+            .clamp(1, crate::workflows::MAX_TIMEOUT);
+        let shown = run
+            .iter()
+            .map(|w| agent::accounts::shell_word(w))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let task = self.task(task_id).map_err(|r| r.text)?;
+        let project = self.row("projects", task.project_id).map_err(|r| r.text)?;
         let worktree = PathBuf::from(&task.worktree);
-        let head = worktree::head(&worktree).unwrap_or_default();
         // The project's tool folders, folders shown and downloaded packages are there, as they are for its agent and
         // its check.
         let agent = self.project_agent(&project);
-        let stop = Arc::new(AtomicBool::new(false));
-        lock(&self.commands).insert(task_id, stop.clone());
-        let step_id = at.step_id().to_string();
-        // Written before the command starts: nothing is run again after a restart.
-        self.flow_put(task_id, |f| {
-            f["waiting"] = json!("");
-            f["why"] = json!("");
-            f["running"] =
-                json!({"action": "run_command", "step": step_id, "run": run, "since": now()});
-        });
-        // A place on this machine, waited for before its time begins. A stop ends the wait as it ends the command.
-        // A restart that waits does not hold it back, and waits for it: nothing asks for it again after a restart.
-        let gone = || stop.load(Ordering::SeqCst);
-        let place =
-            self.heavy_place_through_restart(task_id, "The workflow's command", &gone, &|| {});
-        if place.is_some() {
-            self.emit(
-                task_id,
-                0,
-                "workflow",
-                json!({"step": at.step_id(), "trigger": at.trigger, "action": "run_command", "result": "running",
-                    "text": format!("running {shown}"), "run": run, "head": head}),
-            );
-        }
+        self.flow_state(task_id);
+        self.emit(
+            task_id,
+            0,
+            "workflow",
+            json!({"step": at.step_id(), "trigger": at.trigger, "action": "run_command", "result": "running",
+                "text": format!("running {shown}"), "run": run, "head": head}),
+        );
         let clock = std::time::Instant::now();
         let env = BTreeMap::from([
             ("WORKROOM_ITEM_ID".to_string(), task_id.to_string()),
@@ -97,24 +98,19 @@ impl Engine {
         ]);
         let (followed, argv) = parts::Followed::of_words(&run);
         let open = self.with_no_sandbox(task_id, "workroom");
-        let ran = match &place {
-            Some(_) => self.command_in_sandbox(
-                task_id,
-                &agent,
-                &worktree,
-                &head,
-                (&argv, &followed),
-                timeout,
-                &stop,
-                env,
-                open.as_ref(),
-            ),
-            None => Fenced {
-                end: FencedEnd::Stopped,
-                output: String::new(),
-                said: Vec::new(),
-            },
-        };
+        let ran = self.command_in_sandbox(
+            task_id,
+            &agent,
+            &worktree,
+            head,
+            (&argv, &followed),
+            timeout,
+            stop,
+            env,
+            open.as_ref(),
+        );
+        // Ended with Workroom, when both were told to stop: it is cut, and the next start sees to it.
+        told::hold_if_told();
         drop(place);
         lock(&self.commands).remove(&task_id);
         self.flow_put(task_id, |f| f["running"] = Value::Null);
@@ -210,9 +206,9 @@ impl Engine {
         if matches!(result, COMMAND_OK | COMMAND_FAILED) {
             // `ok` and `failed` are followed only while the task's branch is still at the commit the command
             // ran on: now, and again when a later `use_outcome` of the list reads the word.
-            still_at(&head, &head_after, BY_COMMAND)
+            still_at(head, &head_after, BY_COMMAND)
                 .map_err(|why| format!("{why}, so its result ({result}) was not followed"))?;
-            chain.about = Some((head.clone(), BY_COMMAND));
+            chain.about = Some((head.to_string(), BY_COMMAND));
             chain.stale = None;
         }
         match result {
@@ -220,6 +216,28 @@ impl Engine {
             COMMAND_FAILED => Ok(false),
             "stopped" => Err(format!("the command {shown} was stopped by a person")),
             _ => Err(format!("the command {shown} could not be run: {why}")),
+        }
+    }
+
+    /// Where the end of its command leads the item: on in the list, to another step, or to the person.
+    pub(super) fn command_did(&self, at: &At, ran: Result<bool, String>, chain: &mut Chain) -> Did {
+        match ran {
+            Ok(true) => {
+                chain.reported = Some(Ok(Reported {
+                    word: COMMAND_OK.into(),
+                    from: "command",
+                }));
+                Did::Next
+            }
+            // A command that failed ends the list: its word is followed at once, where the step has it.
+            Ok(false) => match follow(&at.step, COMMAND_FAILED) {
+                Ok(to) => Did::Move {
+                    to,
+                    word: COMMAND_FAILED.into(),
+                },
+                Err(why) => Did::Flag(format!("a command failed, and {why}")),
+            },
+            Err(why) => Did::Flag(why),
         }
     }
 
@@ -369,12 +387,18 @@ impl Engine {
         end
     }
 
-    /// Stop the command a task's workflow runs now. Returns whether there was one.
+    /// Stop the command a task's workflow runs now, or its wait for a place. Returns whether there was one.
     pub(in crate::engine) fn stop_command(&self, task_id: i64) -> R<bool> {
         let Some(stop) = lock(&self.commands).get(&task_id).cloned() else {
-            return Ok(false);
+            return self.stop_command_wait(task_id);
         };
         stop.store(true, Ordering::SeqCst);
+        // Stopped by a person, it is not run again, also where Workroom ends before it has.
+        self.flow_put(task_id, |f| {
+            if f["running"]["action"] == "run_command" {
+                f["running"]["again"] = json!(false);
+            }
+        });
         self.happened(
             "person",
             "workflow.stop",

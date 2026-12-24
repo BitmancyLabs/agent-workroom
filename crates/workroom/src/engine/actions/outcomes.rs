@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// What an agent is told of the words the person gave with an outcome they chose or a move they made; none where they gave
+/// none.
+pub(super) fn choice_told(choice: &Value) -> Option<String> {
+    let said = choice["message"].as_str().filter(|m| !m.is_empty())?;
+    Some(match choice["moved"].as_str() {
+        // A move by hand says where the person put the item, not an outcome word.
+        Some(how) => format!("The person {how}: {said}"),
+        None => format!(
+            "The person chose {}: {said}",
+            choice["word"].as_str().unwrap_or("an outcome")
+        ),
+    })
+}
+
 impl Engine {
     /// Whether the step a task is in says what a person's message sets off (`on: comment`).
     pub(in crate::engine) fn takes_comment(&self, task: &Value) -> R<bool> {
@@ -62,6 +76,32 @@ impl Engine {
         Ok(())
     }
 
+    /// What the person said with an outcome or a move goes with the turn of their next message, where that message took
+    /// the place of a command that waited ([`Self::message_comes_first`]): the list that was to tell it is over.
+    pub(in crate::engine) fn choice_with_message(&self, task_id: i64, extra: &mut composer::Extra) {
+        let choice = self.flow_kept(task_id, "choice");
+        let Some(told) = choice_told(&choice).filter(|_| choice["with_message"] == json!(true))
+        else {
+            return;
+        };
+        // It stands there already where the turn waited in line since.
+        if !extra.preface.contains(&told) {
+            extra.preface = [std::mem::take(&mut extra.preface), told]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+        }
+    }
+
+    /// The turn `turn` of that message began: its agent was told, and the next one is not told it again. One that waits
+    /// in line has no number yet.
+    pub(in crate::engine) fn choice_went(&self, task_id: i64, turn: i64) {
+        if turn > 0 && self.flow_kept(task_id, "choice")["with_message"] == json!(true) {
+            self.flow_keep(task_id, "choice", &json!({}));
+        }
+    }
+
     /// A person chooses one of the words the task's step offers, as the agent or a command would report it. The
     /// task goes where the step says the word leads, by the person's hand: no limit of the workflow's holds it, and
     /// every step has its full number of tries again (`limits.rs`).
@@ -80,7 +120,7 @@ impl Engine {
         )?;
         self.not_for_a_chat(task_id, "choose an outcome for")?;
         let claim = self.flow_claim(task_id)?;
-        let waited = self.room_message(&self.row("tasks", task_id)?);
+        let waited = self.message_that_waits(&self.row("tasks", task_id)?);
         let moved = (|| {
             // The same lock a turn starts under: no turn of this task starts while it is being moved.
             let _one_at_a_time = self.starting.of(task_id);

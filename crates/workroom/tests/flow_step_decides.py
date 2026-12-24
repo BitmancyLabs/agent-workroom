@@ -1,6 +1,6 @@
 """The flow check's parts about whose word counts when an item goes to another step while a turn of it waits, each in a
 Workroom of its own: `flow.py WORKROOM --only step_decides` runs the first alone. What the parts share is in flowlib.py."""
-import json, pathlib
+import json, os, pathlib
 from flowlib import check, idle, new_repo, rested, says, step_yaml, workflow_yaml
 from flow_account_limits import Clocked, HOUR, MARGIN
 
@@ -27,7 +27,9 @@ def decides(base, others, name, pairs):
 
     def begun(what, word, first):
         """An item in a step of that kind, whose agent is told `first` as it comes in."""
-        (prompts / "first.md").write_text(first + "\n")
+        # Put there whole: the item before may be reading the file just now, and would be told nothing by one cut short.
+        (prompts / "next.md").write_text(first + "\n")
+        os.replace(prompts / "next.md", prompts / "first.md")
         t = h.new_task(w.project, "Do it.", title=f"{what} {word}", workflow="moves")
         h.move(t, f"from-{word}")
         return t

@@ -218,7 +218,7 @@ fn at_the_latest(waiting: &Value) -> String {
             "Workroom restarts as soon as a command that it waits longer for, since an earlier restart ended one \
              like it, has ended and what follows its end is done: in {left} at the latest ({until}). It does not \
              wait for turns: what still runs then is cut, and a turn goes on by itself after the restart. No new \
-             turn and no new long command starts until then; only a command that a workflow runs still does."
+             turn and no new long command starts until then."
         );
     }
     if let Some(usual) = usual.filter(|_| for_commands(waiting)) {
@@ -228,16 +228,14 @@ fn at_the_latest(waiting: &Value) -> String {
             "Workroom restarts once the checks and other long commands that run now have ended, in {soon} at the \
              latest ({usual}); only for a command like one that an earlier restart ended it waits longer, until \
              it has ended, {until} at the latest. It does not wait for turns: one that still runs then is cut, and goes on by \
-             itself after the restart. No new turn and no new long command starts until then; only a command that a \
-             workflow runs still does."
+             itself after the restart. No new turn and no new long command starts until then."
         );
     }
     if for_commands(waiting) {
         return format!(
             "Workroom restarts once the checks and other long commands that run now have ended, in {left} at the \
              latest ({until}). It does not wait for turns: one that still runs then is cut, and goes on by itself \
-             after the restart. No new turn and no new long command starts until then; only a command that a \
-             workflow runs still does."
+             after the restart. No new turn and no new long command starts until then."
         );
     }
     if closes(waiting) {

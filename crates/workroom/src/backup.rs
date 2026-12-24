@@ -460,6 +460,13 @@ fn make_with(
         conn.execute("VACUUM INTO ?1", [into.to_string_lossy()])
             .map_err(|e| format!("the database could not be copied: {e}"))?;
         drop(conn);
+        // Put back by hand, it may be of long ago: what a command did since is not known then.
+        rusqlite::Connection::open(&into)
+            .map_err(|e| e.to_string())
+            .and_then(|c| crate::db::commands::stop_in_copy(&c, "main"))
+            .map_err(|e| {
+                format!("the commands that wait or run could not be stopped in the database's copy: {e}")
+            })?;
         // The copy is of a later moment than the record's. Its anchor rows up to the record's last are the same as
         // they were then: rows are only ever added, each for the next number, never changed or taken away. Rows past
         // it are of entries appended since, which the copied record does not hold, so they go; and the entry being
@@ -564,6 +571,42 @@ mod tests {
         }
         out.sort();
         out
+    }
+
+    /// A person puts a backup back by copying its files: a command that waited or ran as it was made does not run a
+    /// second time then.
+    #[test]
+    fn a_backup_holds_no_command_of_a_workflow_that_goes_on_by_itself() {
+        let t = testdir::TestDir::new("wr-backup", "commands");
+        let home = data_folder(t.path());
+        let flows = |home: &Path| -> Vec<serde_json::Value> {
+            let c = rusqlite::Connection::open(crate::paths::db_file(home)).unwrap();
+            let mut all = c.prepare("SELECT flow FROM tasks ORDER BY id").unwrap();
+            let rows = all.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            rows.map(|f| serde_json::from_str(&f.unwrap()).unwrap())
+                .collect()
+        };
+        rusqlite::Connection::open(crate::paths::db_file(&home))
+            .unwrap()
+            .execute_batch(
+                r#"CREATE TABLE tasks (id INTEGER PRIMARY KEY, flow TEXT);
+                   INSERT INTO tasks (flow) VALUES ('{"moves":2,"running":{"action":"run_command","waits":true,"n":1}}'),
+                     ('{"running":{"action":"run_command","again":true}}'), ('{"running":{"action":"run_check"}}');"#,
+            )
+            .unwrap();
+        let before = flows(&home);
+        let made = make(&home, None, 7, crate::cron::utc(2026, 12, 25, 9, 5)).unwrap();
+        let kept = flows(&home.join(FOLDER).join(&made.name));
+        for flow in &kept[..2] {
+            assert!(
+                flow["running"].is_null() && flow["waiting"] == "flagged",
+                "{flow}"
+            );
+            assert!(flow["why"].as_str().unwrap().contains("may have run since"));
+        }
+        assert_eq!(kept[0]["moves"], 2);
+        assert_eq!(kept[2], before[2], "a check that waited goes on");
+        assert_eq!(flows(&home), before, "the database in use is as it was");
     }
 
     #[test]

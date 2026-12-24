@@ -1174,6 +1174,49 @@ fn what_a_finish_left_that_was_cut_and_not_looked_at_since_stays_known() {
     );
 }
 
+/// A command that waited, or was cut and may run again, may have run after the copy was taken.
+#[test]
+fn a_copy_put_back_runs_no_command_of_a_workflow_by_itself() {
+    let t = TestDir::new("wr-database", "commands-stopped");
+    let home = data(&t);
+    let set = |id: i64, flow: Value| {
+        raw(&home)
+            .execute(
+                "UPDATE tasks SET flow = ?1 WHERE id = ?2",
+                rusqlite::params![flow.to_string(), id],
+            )
+            .unwrap();
+    };
+    set(
+        1,
+        json!({"moves": 2, "running": {"action": "run_command", "waits": true, "n": 1}}),
+    );
+    set(
+        2,
+        json!({"running": {"action": "run_command", "again": true, "n": 1}}),
+    );
+    let copy = went_on(&home);
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    let flows = all(
+        &home,
+        "SELECT flow FROM tasks WHERE id IN (1, 2) ORDER BY id",
+    );
+    assert_eq!(flows.len(), 2);
+    for flow in flows {
+        let flow: Value = serde_json::from_str(flow["flow"].as_str().unwrap()).unwrap();
+        assert!(
+            flow["running"].is_null() && flow["waiting"] == "flagged",
+            "{flow}"
+        );
+        assert!(flow["why"].as_str().unwrap().contains("may have run since"));
+    }
+    let kept = all(
+        &home,
+        "SELECT json_extract(flow, '$.moves') AS moves FROM tasks WHERE id = 1",
+    );
+    assert_eq!(kept, [json!({"moves": 2})]);
+}
+
 /// The rows of every table of an open database but the log of its changes, and of `project_rows` where it has one.
 fn everything(conn: &Connection) -> Vec<(String, Vec<Value>)> {
     let names = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \

@@ -10,7 +10,7 @@ import { logAction } from "@/components/workbench/log";
 import { api } from "../lib/api";
 import { loadState } from "../lib/appState";
 import { ELSEWHERE, useHere } from "../lib/here";
-import { GONE_WORDS, NOT_AGAIN, movedTo, restartWorkroom, waitedFor, workWords, type Restart } from "../lib/restart";
+import { GONE_WORDS, NOT_ALL_AGAIN, movedTo, restartWorkroom, waitedFor, workWords, type Restart } from "../lib/restart";
 import { restEnds } from "../lib/time";
 import { toast } from "../lib/toast";
 import { plural } from "../lib/words";
@@ -47,7 +47,7 @@ export function Restarting({ now }: { now: Restart | undefined }) {
   const go = async () => {
     logAction("page.restart_now");
     if (work.length && !(await confirm({ name: "restart-now", title: "Restart now?", yes: "Restart now", no: "Keep waiting", danger: true,
-      body: `${stops ? `${stops} still ${commands + turns === 1 ? "runs and is" : "run and are"} cut. ` : ""}What was written so far is kept, and the work goes on by itself after the restart.${held.some((w) => w.again === false) ? ` ${NOT_AGAIN}` : ""}` }))) return;
+      body: `${stops ? `${stops} still ${commands + turns === 1 ? "runs and is" : "run and are"} cut. ` : ""}What was written so far is kept, and the work goes on by itself after the restart.${held.some((w) => w.again === false) ? ` ${NOT_ALL_AGAIN}` : ""}` }))) return;
     setBusy(true);
     try { if ((await restartWorkroom(true)) === "gone") { toast(GONE_WORDS, true); setBusy(false); } }
     catch (e) { toast((e as Error).message, true); setBusy(false); }
@@ -70,7 +70,7 @@ export function Restarting({ now }: { now: Restart | undefined }) {
           <span key={w.task}>{i ? ", " : ""}<a className="underline underline-offset-2" href={`#task-${w.task}`}>{w.title || `#${w.task}`}</a> ({workWords(w)})</span>
         ))}{named.length > NAMED ? ` and ${named.length - NAMED} more` : ""}{away.length ? `${named.length ? ", and " : ""}${plural(away.length, "task")} in ${away.length === 1 ? ELSEWHERE : "other organizations"}${asks ? ` (${asks} ${asks === 1 ? "waits" : "wait"} for your answer)` : ""}` : ""}.</span> : null}{" "}
         {cut ? <><span id="restart-cuts">It does not wait for {cut === 1 ? `one ${held.length ? "other " : ""}task that is` : `${cut} ${held.length ? "other " : ""}tasks that are`} at work: a turn is cut at the restart, and goes on by itself afterwards.</span>{" "}</> : null}
-        <span className="text-muted-foreground">Until then no new turn, check or build starts; only a command that a workflow runs still does. At {restEnds(until)} at the latest it restarts, and cuts what still runs; a turn or a check goes on by itself afterwards.</span>
+        <span className="text-muted-foreground">Until then no new turn, check, build or command of a workflow starts. At {restEnds(until)} at the latest it restarts, and cuts what still runs; a turn or a check goes on by itself afterwards, and so does a workflow's command where its step allows it.</span>
         {next ? <>{" "}<span>The page is then at <a className="underline underline-offset-2" href={next}>{next.replace(/#.*$/, "")}</a>.</span></> : null}
       </div>
       <div className="flex flex-none gap-2">

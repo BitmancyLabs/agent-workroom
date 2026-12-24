@@ -78,7 +78,8 @@ impl Engine {
         .unwrap_or_default()
     }
 
-    /// Workroom is about to end and knows why: each turn that runs keeps the reason, unless it has one. Gives those
+    /// Workroom is about to end and knows why: each turn that runs, and each command of a workflow,
+    /// keeps the reason, unless it has one. Gives those
     /// turns' rows (`id`, `session_id`, `task_id`). Not a turn the end before this one cut, whose work is still being
     /// brought back: it keeps the reason of that end, or that there was none.
     pub(super) fn cut_on_purpose(&self, why: &str) -> Vec<Value> {
@@ -102,6 +103,7 @@ impl Engine {
                 )
             });
         }
+        self.commands_cut_on_purpose(why, &back);
         running
     }
 }
