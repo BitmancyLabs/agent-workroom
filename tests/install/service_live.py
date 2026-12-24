@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -120,12 +121,25 @@ def main():
         if "Kept" not in again.stdout:
             failures.append(f"installed again with nothing changed, the unit file is kept:\n{again.stdout}")
 
-        # A restart waits for an agent at work, unless told not to.
+        # What a restart waits for, asked of the Workroom that runs.
         def api(method, path, body=None):
             req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, headers={"content-type": "application/json"},
                                          data=None if method == "GET" else json.dumps(body or {}).encode())
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.loads(r.read())
+
+        def until(there, what, secs=60):
+            end = time.time() + secs
+            while time.time() < end:
+                try:
+                    got = there()
+                    if got:
+                        return got
+                except OSError:
+                    pass  # it starts again
+                time.sleep(0.1)
+            failures.append(f"never: {what}")
+            return None
 
         def turns(task, want, secs=60):
             end = time.time() + secs
@@ -146,16 +160,45 @@ def main():
         for words in (["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first"]):
             subprocess.run(["git", "-C", str(repo), *words], check=True, capture_output=True)
         project = api("POST", "/api/projects", {"path": str(repo)})["id"]
-        for words, sleeps, ends in (([], 8, ["done"]), (["--now"], 80, ["interrupted", "done"])):
-            task = api("POST", "/api/tasks", {"project_id": project, "title": "At work", "prompt": f"sleepfirst {sleeps}\nsay done"})["id"]
+        # A restart waits for a check that runs. The check stands still until the restart is waiting for it, so nothing
+        # here leans on how fast this machine is.
+        gate = "touch at-gate; until test -e go; do sleep 0.05; done; rm at-gate go"
+        api("POST", f"/api/projects/{project}/check-command", {"command": f"{gate}; echo checked"})
+        checked = api("POST", "/api/tasks", {"project_id": project, "title": "Checked", "prompt": "writenow a.txt a\nsay wrote", "mode": "accept-edits"})["id"]
+        api("POST", f"/api/tasks/{checked}/start")
+        turns(checked, ["done"])
+        at_gate = until(lambda: list((tmp / "data" / "checks").glob("c*/work/at-gate")), "the check to run after the turn")
+        first = (api("GET", f"/api/tasks/{checked}")["check"] or {}).get("id")
+        before = main_pid()
+        said = []
+        asked = threading.Thread(target=lambda: said.append(run("restart")))
+        asked.start()
+        waits = until(lambda: api("GET", "/api/restart")["waiting"], "the restart to wait")
+        if not waits or [(w["task"], w["waited"]) for w in waits["at_work"]] != [(checked, True)] or main_pid() != before:
+            failures.append(f"service restart waits for the check that runs, and nothing is restarted meanwhile: {waits}")
+        if at_gate:
+            (at_gate[0].parent / "go").write_text("")
+        asked.join(120)
+        r, after = (said or [None])[0], main_pid()
+        if r is None or f"Waiting for #{checked} Checked (the project's check runs)" not in r.stdout or after in ("", "0", before):
+            failures.append(f"service restart says what it waits for, and systemd has started the program anew once the check ended:\n{r and r.stdout}{r and r.stderr}{seen(name, before, after)}")
+        check = until(lambda: (api("GET", f"/api/tasks/{checked}")["check"] or {}).get("state") == "passed" and api("GET", f"/api/tasks/{checked}")["check"], "the check to have passed")
+        if not check or check.get("id") != first:
+            failures.append(f"the check that was waited for passed, and was not run again: first {first}, now {check}")
+        api("POST", f"/api/projects/{project}/check-command", {"command": ""})
+
+        # It does not wait for a turn: one that runs is cut, and goes on by itself in the new program. So with --now.
+        for words in ([], ["--now"]):
+            ends = ["interrupted", "done"]
+            task = api("POST", "/api/tasks", {"project_id": project, "title": "At work", "prompt": "sleepfirst 80\nsay done"})["id"]
             api("POST", f"/api/tasks/{task}/start")
             turns(task, ["running"])
             time.sleep(2)  # its agent has begun
             before = main_pid()
             r = run("restart", *words)
             after = main_pid()
-            if ("Waiting for #" in r.stdout) != (not words) or after in ("", "0", before):
-                failures.append(f"service restart {words} says what it waits for, and systemd has started the program anew:\n{r.stdout}{r.stderr}{seen(name, before, after)}")
+            if "Waiting for #" in r.stdout or after in ("", "0", before):
+                failures.append(f"service restart {words} waits for no turn, and systemd has started the program anew:\n{r.stdout}{r.stderr}{seen(name, before, after)}")
             got = turns(task, ends)
             if got != ends:
                 failures.append(f"after service restart {words} the turns are {ends}: {got}")
