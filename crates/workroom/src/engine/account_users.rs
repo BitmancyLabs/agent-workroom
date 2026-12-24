@@ -50,14 +50,15 @@ impl Engine {
         let mut n = 0;
         for u in users {
             if let Some((org, agent)) = &u.agent {
-                let mut a = named_agent_file(org, agent)?;
+                let mut a = named_agent_file(org, agent).map_err(|e| of_user(u, e))?;
                 if other_program {
                     a.model.clear();
                     a.effort.clear();
                 }
                 a.kind = kind.clone();
                 a.account = account.clone();
-                self.change_named_agent(org, agent, &a.json())?;
+                self.change_named_agent(org, agent, &a.json())
+                    .map_err(|e| of_user(u, e))?;
                 n += 1;
             }
         }
@@ -116,22 +117,28 @@ impl Engine {
     /// no model or thinking level of the old one. One whose kind is no longer the account's is not used until the
     /// person changes its file, which says so, and is left as it is.
     pub(super) fn agents_of_other_program(&self, users: &[User]) -> R<()> {
-        for (org, agent) in users.iter().filter_map(|u| u.agent.as_ref()) {
-            let mut a = named_agent_file(org, agent)?;
+        for u in users {
+            let Some((org, agent)) = &u.agent else {
+                continue;
+            };
+            let mut a = named_agent_file(org, agent).map_err(|e| of_user(u, e))?;
             if a.model.is_empty() && a.effort.is_empty() {
                 continue;
             }
             a.model.clear();
             a.effort.clear();
-            self.change_named_agent(org, agent, &a.json())?;
+            self.change_named_agent(org, agent, &a.json())
+                .map_err(|e| of_user(u, e))?;
         }
         Ok(())
     }
 
     /// What uses the account `id`: each item not merged or discarded that runs as it or has a conversation of it that
     /// could be resumed, and each named agent whose file names it.
+    /// Asked from one organization (`open`), those of the others are marked, and [`told`] only counts them.
     /// An error when the database cannot be read: the rules that ask this refuse then, rather than pass.
-    pub(super) fn account_users(&self, id: &str) -> R<Vec<User>> {
+    pub(super) fn account_users(&self, id: &str, open: Option<&str>) -> R<Vec<User>> {
+        let placed = open.map(|_| self.placed()).transpose()?;
         let mut out: Vec<User> = self
             .db(|c| items_using(c, id))?
             .into_iter()
@@ -144,6 +151,7 @@ impl Engine {
                 item: Some(t),
                 agent: None,
                 working,
+                elsewhere: placed.as_ref().is_some_and(|p| p.of_task(t) != open),
             })
             .collect();
         if let Some(root) = crate::orgs::root() {
@@ -159,6 +167,7 @@ impl Engine {
                             item: None,
                             agent: Some((org.id.clone(), a.id.clone())),
                             working: false,
+                            elsewhere: open.is_some_and(|open| open != org.id),
                         });
                     }
                 }
@@ -167,17 +176,12 @@ impl Engine {
         Ok(out)
     }
 
-    /// Stop the turn of each item of `users` that is working, in its words. One whose turn cannot be stopped (it ended
+    /// Stop the turn of each item of `users` that is working, and say which. One whose turn cannot be stopped (it ended
     /// meanwhile) is left out.
-    pub(super) fn stop_working(&self, users: &[User]) -> Vec<String> {
+    pub(super) fn stop_working<'a>(&self, users: &'a [User]) -> Vec<&'a User> {
         users
             .iter()
-            .filter(|u| u.working)
-            .filter_map(|u| {
-                u.item
-                    .filter(|t| self.stop_running(*t).is_ok())
-                    .map(|_| u.words.clone())
-            })
+            .filter(|u| u.working && u.item.is_some_and(|t| self.stop_running(t).is_ok()))
             .collect()
     }
 
@@ -257,6 +261,31 @@ pub(super) struct User {
     /// A named agent's organization and id, when it is one.
     pub(super) agent: Option<(String, String)>,
     pub(super) working: bool,
+    /// It is in another organization than the one it is asked from.
+    pub(super) elsewhere: bool,
+}
+
+/// What uses an account, in words: each by its own, and of other organizations only how many.
+pub(super) fn told<'a>(users: impl IntoIterator<Item = &'a User>) -> Vec<String> {
+    let (away, here): (Vec<&User>, Vec<&User>) = users.into_iter().partition(|u| u.elsewhere);
+    let mut words: Vec<String> = here.into_iter().map(|u| u.words.clone()).collect();
+    match away.len() {
+        0 => {}
+        1 => words.push("an item or agent of another organization".into()),
+        n => words.push(format!("{n} items and agents of other organizations")),
+    }
+    words
+}
+
+/// What went wrong with one of them, which names it: of another organization's only that it did.
+fn of_user(user: &User, refusal: Refusal) -> Refusal {
+    match user.elsewhere {
+        true => no(
+            refusal.status,
+            "an agent of another organization could not be changed: open that organization to see what is wrong with it",
+        ),
+        false => refusal,
+    }
 }
 
 #[cfg(test)]

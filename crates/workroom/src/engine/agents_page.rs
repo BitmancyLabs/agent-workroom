@@ -349,12 +349,27 @@ pub(super) fn kind_logins(now: &crate::settings::Agents, home: Option<&Path>) ->
 
 impl Engine {
     /// Every agent program Workroom knows, as the Agents page shows it. Each program is asked its version and, where
-    /// it can say, whether it is signed in; the programs are asked at the same time.
-    pub fn agents_view(&self, fresh: bool) -> R<Value> {
-        let projects = self.db(project_folder::all)?;
+    /// it can say, whether it is signed in; the programs are asked at the same time. For the organization that is
+    /// `open`, with its projects and the programs of the accounts it may use; else with every one's.
+    pub fn agents_view(&self, fresh: bool, open: Option<&str>) -> R<Value> {
+        let mut projects = self.db(project_folder::all)?;
         let reports = self.reports_by_agent();
         // The agents as the settings file says now.
-        let now = self.agents();
+        let mut now = self.agents();
+        if let Some(open) = open {
+            let placed = self.placed()?;
+            projects
+                .retain(|p| p["id"].as_i64().and_then(|id| placed.of_project(id)) == Some(open));
+            let limited = self.orgs_of_accounts();
+            let here = Arc::make_mut(&mut now);
+            here.projects
+                .retain(|dir, _| projects.iter().any(|p| p.folder() == dir));
+            here.choices.retain(|_, a| {
+                limited
+                    .get(&a.id)
+                    .is_none_or(|orgs| orgs.iter().any(|o| o == open))
+            });
+        }
         let user_home = now.every.user_home.clone().or_else(crate::paths::user_home);
         let mut rows = Vec::new();
         std::thread::scope(|scope| {

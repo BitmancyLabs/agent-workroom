@@ -15,7 +15,7 @@ use super::super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::keys::{self, Owner};
 use crate::keys_cli;
-use crate::settings::Settings;
+use crate::settings::{McpText, Settings};
 use crate::web::Keyed;
 
 /// How the key of a service is read for each request to it. None for one that wants no key.
@@ -57,27 +57,6 @@ impl Engine {
         ))
     }
 
-    /// The organization a task is in now, wherever it was made: its project's, or for a quick chat its own. None for
-    /// one that is not there any more.
-    fn org_now(&self, task_id: i64) -> R<Option<String>> {
-        let task = self.row("tasks", task_id)?;
-        let project = match task["lead_of"].as_i64().unwrap_or(0) {
-            0 => task["project_id"].as_i64().unwrap_or(0),
-            led => led,
-        };
-        let org = if self.is_chats_project(project) {
-            task["org"].as_str().unwrap_or("").to_string()
-        } else {
-            self.org_of_project(&self.row("projects", project)?)
-        };
-        let org = if org.is_empty() {
-            crate::orgs::DEFAULT.to_string()
-        } else {
-            org
-        };
-        Ok(super::super::orgs::usable(&org).is_ok().then_some(org))
-    }
-
     /// The tools of `ids` whose key is not for the organization the task is in now. No file and no table is read
     /// where no tool has a key.
     pub(in crate::engine) fn tools_of_others(
@@ -94,8 +73,9 @@ impl Engine {
         if with_key.is_empty() {
             return Ok(Vec::new());
         }
-        let org = self.org_now(task_id)?;
-        let may = |m: &McpServer| org.as_deref().is_some_and(|org| m.works_in(org));
+        // Where it is now, wherever it was made: the project may have moved.
+        let is_in = |org: &String| self.is_open_in(&Thing::Task(task_id), org);
+        let may = |m: &McpServer| m.key().is_some_and(|k| k.orgs.iter().any(is_in));
         Ok(with_key
             .into_iter()
             .filter(|m| !may(m))
@@ -141,7 +121,7 @@ impl Engine {
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = before.mcp_text(id).ok_or_else(|| not_found("tool", id))?;
-        let checked = |text: &crate::settings::McpText| {
+        let checked = |text: &McpText| {
             text.server(id)
                 .map_err(|why| no(400, format!("not saved: [mcp.{id}]: {why}")))
         };
@@ -186,7 +166,8 @@ impl Engine {
             self.save_mcp(&before, &after, "settings.mcp.change", shown, Some(id))?;
         }
         if let Some(key) = &key {
-            keys_cli::set_recorded(&self.home, whose, key, &bound, "page", |detail| {
+            keys_cli::set_recorded(&self.home, whose, key, &bound, "page", |mut detail| {
+                detail["orgs"] = json!(now.key().map(|k| &k.orgs));
                 self.rec("person", "mcp.key.set", keys_cli::SUBJECT, detail)
             })
             .map_err(|why| {
@@ -228,8 +209,8 @@ impl Engine {
     pub fn remove_tool_key(self: &Arc<Self>, id: &str) -> R<Value> {
         let _one = lock(&SAVING_SETTINGS);
         let settings = Settings::load().map_err(unusable)?;
-        settings.mcp_text(id).ok_or_else(|| not_found("tool", id))?;
-        let removed = self.drop_tool_key(id).map_err(|why| no(500, why))?;
+        let tool = settings.mcp_text(id).ok_or_else(|| not_found("tool", id))?;
+        let removed = self.drop_tool_key(id, &tool).map_err(|why| no(500, why))?;
         Ok(json!({
             "ok": true, "same": !removed, "key": {"set": false, "usable": false},
             "said": if removed {
@@ -242,7 +223,11 @@ impl Engine {
     }
 
     /// Delete the key's file of a tool, if there is one, and write that down. Whether there was one.
-    pub(in crate::engine) fn drop_tool_key(&self, id: &str) -> Result<bool, String> {
+    pub(in crate::engine) fn drop_tool_key(
+        &self,
+        id: &str,
+        tool: &McpText,
+    ) -> Result<bool, String> {
         let whose = Owner::Tool(id);
         let bound = keys::status(&self.home, whose)
             .ok()
@@ -251,9 +236,13 @@ impl Engine {
         keys_cli::remove_recorded(
             &self.home,
             whose,
-            |last4| match &bound {
-                Some(bound) => keys_cli::detail(whose, bound, last4, "page"),
-                None => json!({"tool": id, "via": "page"}),
+            |last4| {
+                let mut detail = match &bound {
+                    Some(bound) => keys_cli::detail(whose, bound, last4, "page"),
+                    None => json!({"tool": id, "via": "page"}),
+                };
+                detail["orgs"] = json!(tool.org_ids());
+                detail
             },
             // The key is gone by then: what is left to do is to say so.
             |detail| {
@@ -261,6 +250,31 @@ impl Engine {
                 Ok(())
             },
         )
+    }
+}
+
+impl Engine {
+    /// An organization that was taken away has no tool's key any more: another one made later under its name is not
+    /// the one the person gave it for. Why not, when it could not be done.
+    pub(in crate::engine) fn no_keys_for(self: &Arc<Self>, org: &str) -> R<()> {
+        let _one = lock(&SAVING_SETTINGS);
+        for id in Settings::load().map_err(unusable)?.mcp_ids() {
+            let before = Settings::load().map_err(unusable)?;
+            let Some(mut text) = before.mcp_text(&id) else {
+                continue;
+            };
+            let mut orgs = text.org_ids();
+            if !orgs.iter().any(|o| o == org) {
+                continue;
+            }
+            orgs.retain(|o| o != org);
+            text.orgs = orgs.join(", ");
+            let mut after = before.clone();
+            after.put_mcp(&id, Some(&text));
+            let shown = self.mcp_in(&after, &id)?;
+            self.save_mcp(&before, &after, "settings.mcp.change", shown, Some(&id))?;
+        }
+        Ok(())
     }
 }
 

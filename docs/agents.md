@@ -963,15 +963,25 @@ that organization first. Only going there does: a turn that ends elsewhere never
 
 The server keeps to it for single things: the page names the open organization with every request, and a task, a project,
 a team chat, an answer to an ask or any other one thing of another organization is refused as if it did not exist
-([architecture.md](architecture.md#the-http-apis-answers)). The lists still hold every organization's things where nothing
-below says otherwise.
+([architecture.md](architecture.md#the-http-apis-answers)). Lists and the live updates hold the open organization's things
+and this computer's; of the others the page is sent no title, no name and no word, only how many there are and which of
+their tasks wait. "Show all" asks for everything. What the page does not have it cannot show by mistake.
 
 This is for one person with several organizations. It does not keep people apart: whoever is signed in to the page is
-this computer's one person, and may open every organization. These requests give
-one organization's part when asked with `?org=ID`, with `elsewhere`, the number left out: `GET /api/notices` (and its
-`read` and `clear`, whose `all` is then that organization's alone), `GET /api/record`, `GET /api/budgets` and
-`GET /api/usage`. `GET /api/find`, the search of what was said, looks only at that organization's conversations then, so
-it cannot say what the others hold. An organization that is not there is not found (404).
+this computer's one person, and may open every organization. An agent without a sandbox, or any program of yours, can ask
+for everything too.
+
+A request of your own gives one organization's part when it says `?org=ID` (or the header `workroom-org: ID`): the
+projects and tasks (`GET /api/state`, `GET /api/tasks`), team chats, goals, schedules, webhooks, accounts, tools,
+notifications (and their `read` and `clear`, whose `all` is then that organization's alone), the record, budgets, usage
+and `GET /api/events`. `elsewhere` beside a list is the number left out, and on a row it says that the thing is another
+organization's and that its words are left out. `GET /api/find`, the search of what was said, looks only at that
+organization's conversations then. `?org=*`, or no `org` at all, gives every organization's. One that is not there any
+more gives the built-in one's part.
+
+Three answers about this whole computer still hold a word for something only another organization may use: the setting
+`agent.kinds` and the checks of the computer (`workroom doctor`, in the first steps on the page) list every account's id,
+and "Before you start" names everything that is set up.
 
 Some things are refused across two organizations, whoever asks: a link between their tasks (409), a named agent, goal or
 workflow of the other, a quick chat that runs as an account only the other may use, and an agent's message.

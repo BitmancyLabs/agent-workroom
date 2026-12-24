@@ -1,21 +1,28 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
-import { useAppState } from "./appState";
-import { callsFrom } from "./call";
+import { live } from "../live";
+import { getAppState, goToState, isGoing, stay } from "./appState";
+import { at, callsFrom, EVERY } from "./call";
 import { queryClient } from "./query";
 import { getRoute, replace, useRoute, type View } from "./route";
+import { toast } from "./toast";
 
 // Organizations: folders of agents and workflows that projects belong to (GET /api/orgs). The page shows one at a time
 // on its organization pages; which one is this browser's choice, kept here. A browser that has made none (another
 // device, a new profile) opens where the work is, as a chat app opens the workspace last used: the organization of the
-// project worked on most recently, else the only one with projects, else the built-in one. That is worked out once a
-// visit, when the organizations and the state are first read, and not saved as a choice: a turn that ends in another
-// organization's project while the person works does not move the page (and close what they were writing) under them.
-// The next visit opens where the work is then.
+// project worked on most recently, else the only one with projects, else the built-in one. That is worked out as the
+// page opens (`openWhereTheWorkIs`), and not saved as a choice: a turn that ends in another organization's project while
+// the person works does not move the page (and close what they were writing) under them. The next visit opens where the
+// work is then.
+//
+// The page has the things of one organization at a time, as the server gives them: another one is opened by reading its
+// part of the state first, and then all at once (`setOrg`): which one is open, its state, the lists the page keeps by no
+// organization's name (`OF_THE_OPEN`), what the calls name and what the live connection tells.
 export type Org = {
   id: string; name: string; about: string; builtin: boolean; folder: string; ok: boolean; problems: string[];
-  agents: string[]; projects: number[]; notes: string;
+  // Of one that is not open its agents are only counted, and its notes, folder and limits not known.
+  agents: unknown[]; projects: number[]; notes: string;
   // What it holds its projects' rules and reach to, by key (docs/agents.md, "Limits only narrow").
   limits?: Record<string, string>;
 };
@@ -23,27 +30,40 @@ export type Orgs = { folder: string; orgs: Org[] };
 
 const ORGS = { queryKey: ["orgs"], queryFn: () => api<Orgs>("GET", "/api/orgs"), staleTime: 10_000 };
 export const useOrgs = () => useQuery<Orgs>(ORGS);
+/** All of them with everything each has, for the Organizations page. */
+export const useEveryOrg = () => useQuery<Orgs>({ queryKey: ["orgs", EVERY], queryFn: () => api("GET", at(EVERY, "/api/orgs")), staleTime: 10_000 });
 // Read as the page opens, so its lists show the open organization's things from the first.
 export const readOrgs = () => queryClient.prefetchQuery(ORGS);
 
 const KEY = "workroom.org";
-let current: string | null = (() => { try { return localStorage.getItem(KEY); } catch { return null; } })();
-if (current) callsFrom(current);
+const saved: string | null = (() => { try { return localStorage.getItem(KEY); } catch { return null; } })();
+let current = saved ?? "default";
+callsFrom(current);
 const fns = new Set<() => void>();
-export function setOrg(id: string) {
+// The lists that are the open organization's, under keys that do not say so. They are read anew in another one.
+const OF_THE_OPEN = ["accounts", "account-users", "agent-programs", "budgets", "goals", "hooks", "mcp", "rooms", "schedules"];
+function opened(id: string) {
   current = id;
   callsFrom(id);
-  try { localStorage.setItem(KEY, id); } catch { /* private mode */ }
   for (const fn of fns) fn();
+  void queryClient.resetQueries({ predicate: (q) => OF_THE_OPEN.includes(String(q.queryKey[0])) });
+  // Named in the menu all the same, so what is there stays until it is read again.
+  void queryClient.invalidateQueries({ queryKey: ["orgs"] });
+  live.anew();
+}
+const keep = (id: string) => { try { localStorage.setItem(KEY, id); } catch { /* private mode */ } };
+/** Opens an organization, and makes it this browser's choice. Until its things are read the page stays as it is. Whether
+ *  it is open then: not when another was asked for meanwhile, or when Workroom could not be asked, which is said. */
+export async function setOrg(id: string, then?: () => void): Promise<boolean> {
+  if (id === current) { stay(); keep(id); then?.(); return true; }
+  try { return await goToState(id, () => { opened(id); keep(id); then?.(); }); }
+  catch (e) { toast(`The organization was not opened: ${(e as Error).message}`, true); return false; }
 }
 // The person choosing an organization in the left column: counted, so a page of one organization's things can tell it
 // from the organization this browser looks at changing for another reason (the one it had chosen was removed, and the
 // built-in one is shown once the organizations are read; an address names another).
 let chosen = 0;
-export function chooseOrg(id: string) {
-  chosen++;
-  setOrg(id);
-}
+export const chooseOrg = (id: string) => setOrg(id, () => { chosen++; });
 // Where the work is, for a browser that has chosen no organization: the organization of the project whose task moved
 // last (quick chats are no project's), else the only one that has projects, else none.
 export function usualOrg(orgs: Org[], st: any): string | undefined { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -55,29 +75,33 @@ export function usualOrg(orgs: Org[], st: any): string | undefined { // eslint-d
   const withProjects = orgs.filter((o) => o.projects.some((id) => id !== st?.chats_project));
   return withProjects.length === 1 ? withProjects[0].id : undefined;
 }
-// Where the work was when this visit first looked (`usualOrg`), once the organizations and the state are read: "" for
-// nowhere in particular.
-let usualThisVisit: string | null = null;
+/** As the page opens, once the organizations and the state are read: a browser that has chosen none, or one that is
+ *  gone, opens where the work is. An address that leads into an organization goes before it (`useOrgOfPlace`). */
+export async function openWhereTheWorkIs() {
+  const orgs = queryClient.getQueryData<Orgs>(ORGS.queryKey)?.orgs ?? [];
+  if (!orgs.length || isGoing() || (saved !== null && orgs.some((o) => o.id === saved))) return;
+  const id = usualOrg(orgs, getAppState()) ?? "default";
+  if (id !== current) await goToState(id, () => opened(id));
+}
 // The same empty list each time: a new one would make what is worked out from it (lib/here.ts) new with every drawing.
 const NONE: Org[] = [];
-// The organization this browser looks at: the chosen one while it still exists, else where the work was when the page
-// opened (`usualOrg`, worked out once a visit), else the built-in one.
+// The organization this browser looks at. One that is removed while it is open gives way to the built-in one.
 export function useOrg(): { id: string; org: Org | undefined; orgs: Org[] } {
   const id = useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => current);
-  const orgs = useOrgs().data?.orgs ?? NONE;
-  const st = useAppState();
-  if (usualThisVisit === null && orgs.length && st) usualThisVisit = usualOrg(orgs, st) ?? "";
-  const usual = id ? undefined : usualThisVisit || undefined;
-  const org = orgs.find((o) => o.id === id) ?? orgs.find((o) => o.id === usual) ?? orgs.find((o) => o.builtin) ?? orgs[0];
-  // The one shown is not always the one chosen (that one may be gone): the calls name what is shown.
-  useLayoutEffect(() => { if (org) callsFrom(org.id); }, [org?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { id: org?.id ?? id ?? "default", org, orgs };
+  const { data, isFetching } = useOrgs();
+  const orgs = data?.orgs ?? NONE;
+  const org = orgs.find((o) => o.id === id);
+  // One made a moment ago is not in the list yet.
+  const gone = orgs.length > 0 && !org && !isFetching;
+  useEffect(() => { if (gone && !isGoing()) void setOrg("default"); }, [gone]);
+  return { id, org, orgs };
 }
 
 // A page of one organization's things, by its address: #VIEW/ORG/THING?... The organization the address names is the
-// one shown, and becomes this browser's choice, so a link to another organization's workflow opens it there. Another
-// organization picked in the left column takes the address back to the page itself: its list, not a thing of the one
-// before; nothing else does. `rest` is the parts after the organization; `query` what follows the `?`.
+// one shown, and becomes this browser's choice (`useOrgOfPlace`, lib/here.ts), so a link to another organization's
+// workflow opens it there. Another organization picked in the left column takes the address back to the page itself: its
+// list, not a thing of the one before; nothing else does. `rest` is the parts after the organization; `query` what
+// follows the `?`.
 //
 // `placeHere(org, where)` writes a place of the page over the address, as `replace` does, but only while the address is
 // still on this page and on that organization: an answer that comes after a wait (a save, a removal) does not pull
@@ -89,8 +113,6 @@ export function useOrgPlace(view: View): {
   const { id, orgs } = useOrg();
   const here = route.view === view;
   const named = here ? route.path[0] : undefined;
-  // Taken as this browser's choice once the organizations are read and it is one of them.
-  useEffect(() => { if (named && named !== current && orgs.some((o) => o.id === named)) setOrg(named); }, [named, orgs]);
   const pick = useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => chosen);
   const was = useRef(pick);
   useEffect(() => {

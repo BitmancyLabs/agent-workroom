@@ -1,10 +1,13 @@
 // The page's one live connection to Workroom (/api/events, server-sent events). Everything on the page that follows
 // what agents do listens here, so there is one connection however many parts of the page are open.
+import { at, openNow } from "./lib/call";
 import { signInEnded } from "./lib/signin";
 
 export type LiveEvent = {
   id: number;
   kind: string;
+  // It is about a thing of another organization: nothing more is said of it.
+  elsewhere?: true;
   task_id?: number | null;
   session_id?: string | null;
   data?: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- each kind has its own shape
@@ -46,6 +49,13 @@ class Live {
     this.open();
   }
 
+  /** Another organization was opened: the connection is opened anew for it, from the event the page has. */
+  anew() {
+    if (!this.source) return;
+    this.source.close();
+    this.open();
+  }
+
   private catching = false;
   /** After a skipped number: read again what the page shows (each listener's `gap`), one catch-up at a time. */
   private async catchUp() {
@@ -60,7 +70,7 @@ class Live {
   }
 
   private open() {
-    const es = new EventSource(`/api/events?after=${this.last}`);
+    const es = new EventSource(at(openNow(), `/api/events?after=${this.last}`));
     this.source = es;
     es.onopen = () => {
       const recovered = this.hadError;

@@ -3,7 +3,7 @@
 // same endpoints, the same settings file, the same record), so skipping it loses nothing.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
-import { act, api } from "../lib/api";
+import { act, api, at as inOrg } from "../lib/api";
 import { loadState, useAppState } from "../lib/appState";
 import { acceptConsent } from "../lib/acceptConsent";
 import { getConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
@@ -121,7 +121,7 @@ const INITIATIVE_WORDS: Option[] = [
 function Initiative() {
   const [said, setSaid] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  useEffect(() => { void api("GET", "/api/orgs").then((o: any) => setSaid(o?.orgs?.find((x: any) => x.builtin)?.initiative ?? "")).catch(() => setSaid("")); }, []);
+  useEffect(() => { void api("GET", inOrg("default", "/api/orgs")).then((o: any) => setSaid(o?.orgs?.find((x: any) => x.builtin)?.initiative ?? "")).catch(() => setSaid("")); }, []);
   if (said === null) return null;
   const options = said === "own" ? [...INITIATIVE_WORDS, ["own", "My own words", "As written in your organization's notes"] as Option] : INITIATIVE_WORDS;
   const save = async (choice: string) => {

@@ -134,7 +134,7 @@ impl Engine {
                     params![named, chats::CHATS],
                 )
             })?;
-            let placing = self.placing(crate::orgs::DEFAULT)?;
+            let placing = self.placed()?;
             by_name
                 .iter()
                 .filter_map(|r| r["id"].as_i64())

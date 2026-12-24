@@ -6,6 +6,8 @@
 // what an element says of itself. A page that is new or gets a new list is held to it without a line here.
 // The word may stand in three places: the Organizations page, the open menu that switches, and "Before you start",
 // which is about the whole computer and is never cut (the Sandbox page and the record's entry of it quote it).
+// The same for what the page is sent, shown or not: every answer and every live event the browser gets the whole way
+// through, by the organization it was asked for. What is not sent can't show through a mistake of the page.
 // Then what the server gives when it is asked for one organization (`?org=ID`), and what it refuses across two.
 //   node pages-org-apart.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
@@ -79,7 +81,35 @@ const look = (word) => b.evaluate(`(() => {
   return [...out].slice(0, 8);
 })()`);
 
+// What the browser is sent, once both organizations have their things and until one goes over to the other: an answer's
+// address and organization, and its text, and each live event.
+const sent = [], asked = new Map(), reading = new Set();
+const orgOf = (url, headers) => new URL(url).searchParams.get("org") ?? headers["workroom-org"] ?? "none";
+b.listen(({ method, params }) => {
+  if (method === "Network.requestWillBeSent" && params.request.url.includes("/api/")) asked.set(params.requestId, { what: `${params.request.method} ${new URL(params.request.url).pathname}`, org: orgOf(params.request.url, params.request.headers) });
+  const ask = asked.get(params?.requestId);
+  if (method === "Network.eventSourceMessageReceived" && ask) sent.push({ ...ask, text: params.data });
+  if (method === "Network.loadingFinished" && ask) {
+    // An answer to a page that was left meanwhile can no longer be read.
+    const read = b.send("Network.getResponseBody", { requestId: params.requestId }).then((v) => { sent.push({ ...ask, text: v.body }); }, () => {});
+    reading.add(read); void read.finally(() => reading.delete(read));
+  }
+});
+// What of the other organization is in what was sent for one. Its name and id may be: the menu that switches has them,
+// and an account says who may use it. So may "Before you start", and `agent.kinds`, this computer's setting, which holds
+// a word for each account (`agent_choices` says which of them are the other's).
+const spilled = (org, word) => {
+  const cut = (text) => { try { return JSON.stringify(JSON.parse(text, (k, v) => (v?.key === "agent.kinds" || v?.action === "consent.accept" || (v?.elsewhere && v.word) ? null : v))); } catch { return text; } };
+  const found = new Map();
+  for (const x of sent.filter((x) => x.org === org && !x.what.endsWith("/api/consent"))) {
+    const text = cut(x.text).replace(/quokka[ -]lab/gi, ""), at = text.search(new RegExp(word, "i"));
+    if (at >= 0) found.set(x.what, text.slice(Math.max(0, at - 120), at + 60));
+  }
+  return [...found].map(([what, text]) => `${what}: ${text}`).slice(0, 8);
+};
+
 try {
+  await b.send("Network.enable", { maxTotalBufferSize: 100_000_000, maxResourceBufferSize: 20_000_000 });
   const home = w.project.id;
   await post("/api/orgs", { name: "Quokka lab", about: "quokka about" });
   const dir = `${w.base}/quokka-press`;
@@ -89,6 +119,7 @@ try {
   const OF = { default: { word: "garden", other: "quokka", name: "Default", project: home }, [LAB]: { word: "quokka", other: "garden", name: "Quokka lab", project: press } };
   [OF.default.has, OF[LAB].has] = await Promise.all([work("default", "garden", home, w.project.name), work(LAB, "quokka", press, "quokka-press")]);
   await accept();
+  await Promise.all(reading); sent.length = 0;
 
   // ------------------------------------------------------------------------------------------------- the pages
   // Each page shows the open one's own things (so the search is of a page that is filled), and nothing of the other.
@@ -187,6 +218,18 @@ try {
   await b.wait("#project-settings:not([hidden]) #ps-title", 10000).catch(() => {}); await b.settle();
   ok(/quokka/i.test(await b.text("#ps-title")) && /Quokka lab/.test(await b.text("#org-switch")), "the settings of a project of the other open with its organization", `${await b.text("#ps-title")} ${await b.text("#org-switch")} ${await b.text("#toast")}`);
   await b.click("#ps-close");
+  // ------------------------------------------------------------------------------------------------- what the page was sent
+  await Promise.all(reading);
+  for (const [org, { name, other }] of Object.entries(OF)) {
+    const its = sent.filter((x) => x.org === org), events = its.filter((x) => x.what.endsWith("/api/events")), found = spilled(org, other);
+    ok(its.length > 100 && events.length > 0 && its.some((x) => x.what.endsWith("/api/state")), `the page with ${name} open was sent answers and live events`, `${its.length} ${events.length}`);
+    ok(!found.length, `and none of them holds a word of the other`, found.join("\n"));
+  }
+  const wrong = (await get("/api/places")).not.filter((x) => x.from === "page" && x.why === "in another organization");
+  ok(!wrong.length, "nor did the page ask for a thing of another organization than the one it named", JSON.stringify(wrong));
+  ok(!sent.some((x) => x.org === "none"), "every request of the page says which organization it is for", [...new Set(sent.filter((x) => x.org === "none").map((x) => x.what))].join(" "));
+
+  // ------------------------------------------------------------------------------------------------- what goes over
   // A task that is open while its project goes to another organization takes the page along, and is still read.
   await b.goto(`${w.url}#task-${OF[LAB].has.letter}`); await b.wait("#task #composer", 10000);
   await post(`/api/projects/${theirs}/settings`, { key: "org", value: "default" }); await b.until("/Default/.test(document.querySelector('#org-switch')?.innerText)", "the page to follow", 10000).catch(() => {});
@@ -206,11 +249,18 @@ try {
       ok(at < 0 && (new RegExp(word, "i").test(said) || p === "usage?by=org" || p === "usage?by=account"), `/api/${p} for ${name} holds its own and nothing of the other`, said.slice(Math.max(0, at - 150), at + 80));
     }
   }
+  sent.length = 0;
+  for (const org of ["default", LAB]) {
+    for (const p of ["state", "tasks", "rooms", "goals", "schedules", "hooks", "mcp", "accounts", `accounts/${OF[org].word}-login/users`, "orgs", "requests", "settings", "agent-programs", "program-runs", "abilities", "track-record", "restart", "notices", "budgets", "usage?by=item", "record?limit=2000"])
+      sent.push({ what: `/api/${p}`, org, text: JSON.stringify(await get(`/api/${p}${p.includes("?") ? "&" : "?"}org=${org}`)) });
+    const found = spilled(org, OF[org].other);
+    ok(!found.length, `nor does any list for ${OF[org].name}, asked for by a program`, found.join("\n"));
+  }
   const all = await get("/api/notices"), mine = await get("/api/notices?org=default"), its = await get(`/api/notices?org=${LAB}`);
   ok(mine.elsewhere > 0 && mine.elsewhere === its.unread && mine.unread + its.unread === all.unread, "a notice is one organization's or the other's, and each says how many the other has", JSON.stringify([mine.unread, mine.elsewhere, its.unread, all.unread]));
   await post("/api/notices/read?org=default", { all: true });
   ok((await get("/api/notices?org=default")).unread === 0 && (await get(`/api/notices?org=${LAB}`)).unread === its.unread, "marking all read in one leaves the other's unread");
-  ok(await get("/api/notices?org=nowhere").then(() => false, (e) => /404/.test(e.message)), "an organization that is not there is not found");
+  ok((await get("/api/notices?org=nowhere")).notices.length === (await get("/api/notices?org=default")).notices.length, "a page left open on an organization that was removed gets the built-in one's");
 
   // ------------------------------------------------------------------------------------------------- what it refuses
   const link = await refused(`/api/tasks/${OF.default.has.letter}/links`, { task: OF[LAB].has.letter, as: "blocked_by" });

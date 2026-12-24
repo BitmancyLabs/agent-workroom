@@ -26,6 +26,7 @@ use std::sync::Arc;
 use agent::accounts::{self, Account};
 
 use super::account_keys::key_told;
+use super::account_users::{told, User};
 use super::agents_page::{from_home, kind_logins, kinds_facts, probe, program_of, SignIn};
 use super::settings_page::SAVING_SETTINGS;
 use super::*;
@@ -472,7 +473,7 @@ impl Engine {
 
     /// A new account: `{"id", "kind", "label", "login_dir", "program"}`, with `base_url`, `model` and
     /// `context_tokens` for a local-model account. Without an id it is named after its label.
-    pub fn add_account(self: &Arc<Self>, body: &Value) -> R<Value> {
+    pub fn add_account(self: &Arc<Self>, body: &Value, open: Option<&str>) -> R<Value> {
         let text = text_of(body, None);
         let id = match body["id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
             Some(id) => id.to_string(),
@@ -492,7 +493,7 @@ impl Engine {
         // An id that was removed while items or named agents still used it: a new account under it would be another
         // program that resumes the old one's conversations, the change `change_account` refuses. Refused while
         // anything uses the id, whatever the new account's kind.
-        let users = self.account_users(&id)?;
+        let users = self.account_users(&id, open)?;
         if !users.is_empty() {
             return Err(no(
                 409,
@@ -500,7 +501,7 @@ impl Engine {
                     "the id {id} is still used by {}, from an account of that id that was removed: a new account \
                      under it could resume the old program's conversations. Give the new account another id, or \
                      merge or discard those items and take the id out of those named agents first",
-                    in_words(&users.into_iter().map(|u| u.words).collect::<Vec<_>>())
+                    in_words(&told(&users))
                 ),
             ));
         }
@@ -565,8 +566,14 @@ impl Engine {
         }))
     }
 
-    /// An account changed in place. A key the body leaves out stays as it is; an empty value takes it out.
-    pub fn change_account(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+    /// An account changed in place. A key the body leaves out stays as it is; an empty value takes it out. Asked from
+    /// one organization (`open`), what uses it in the others is counted, not named.
+    pub fn change_account(
+        self: &Arc<Self>,
+        id: &str,
+        body: &Value,
+        open: Option<&str>,
+    ) -> R<Value> {
         let one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
@@ -581,11 +588,12 @@ impl Engine {
         let program_changed =
             was.program != text.program && (was.kind == "acp" || text.kind == "acp");
         let mut fresh_items = vec![];
+        let mut fresh_said = vec![];
         let mut fresh_agents = vec![];
         if was.kind != text.kind || program_changed {
-            let users = self.account_users(id)?;
+            let users = self.account_users(id, open)?;
             if !users.is_empty() {
-                let words = in_words(&users.iter().map(|u| u.words.clone()).collect::<Vec<_>>());
+                let words = in_words(&told(&users));
                 let name = if was.label.is_empty() {
                     id.to_string()
                 } else {
@@ -603,29 +611,32 @@ impl Engine {
                             if users.len() == 1 { "runs" } else { "run" }
                         ),
                     );
-                    refusal.api = Some(
-                        json!({"switch": {"fresh": true, "users": users.iter().map(|u| &u.words).collect::<Vec<_>>(),
-                        "from": old, "to": new}}),
-                    );
+                    refusal.api = Some(json!({"switch": {"fresh": true, "users": told(&users),
+                        "from": old, "to": new}}));
                     return Err(refusal);
                 }
-                let working: Vec<String> = users
-                    .iter()
-                    .filter(|u| u.working)
-                    .map(|u| u.words.clone())
-                    .collect();
+                let working: Vec<&User> = users.iter().filter(|u| u.working).collect();
                 if !working.is_empty() {
                     return Err(no(
                         409,
                         format!(
                             "{} {} working now: switch {name} to {new} once {} turn ends, or stop it first",
-                            in_words(&working),
+                            in_words(&told(working.iter().copied())),
                             if working.len() == 1 { "is" } else { "are" },
                             if working.len() == 1 { "its" } else { "their" }
                         ),
                     ));
                 }
                 fresh_items = users.iter().filter_map(|u| u.item).collect();
+                let anew = users.iter().filter(|u| u.item.is_some());
+                let (away, here): (Vec<&User>, Vec<&User>) = anew.partition(|u| u.elsewhere);
+                let numbers = here.iter().filter_map(|u| u.item);
+                fresh_said = numbers.map(|t| format!("item {t}")).collect();
+                match away.len() {
+                    0 => {}
+                    1 => fresh_said.push("an item of another organization".into()),
+                    n => fresh_said.push(format!("{n} items of other organizations")),
+                }
                 if was.kind == text.kind {
                     fresh_agents = users;
                 }
@@ -658,12 +669,7 @@ impl Engine {
             );
             said.push(format!(
                 "{} {} a new conversation from {} next turn.",
-                in_words(
-                    &fresh_items
-                        .iter()
-                        .map(|t| format!("item {t}"))
-                        .collect::<Vec<_>>()
-                ),
+                in_words(&fresh_said),
                 if fresh_items.len() == 1 {
                     "starts"
                 } else {
@@ -770,15 +776,19 @@ impl Engine {
     }
 
     /// What uses the account `id` now: each named agent whose file names it, and each open item that runs as it.
-    pub fn account_users_view(&self, id: &str) -> R<Value> {
+    pub fn account_users_view(&self, id: &str, open: Option<&str>) -> R<Value> {
         let s = Settings::load().map_err(unusable)?;
         self.written(&s, id)?;
-        let users = self.account_users(id)?;
+        let users = self.account_users(id, open)?;
         Ok(json!({
-            "users": users.iter().map(|u| json!({
-                "words": u.words, "item": u.item, "working": u.working,
-                "agent": u.agent.as_ref().map(|(org, a)| json!({"org": org, "id": a})),
-            })).collect::<Vec<_>>(),
+            // Of another organization only that there is one, and whether it works now: removing the account stops it.
+            "users": users.iter().map(|u| match u.elsewhere {
+                true => json!({"elsewhere": true, "working": u.working}),
+                false => json!({
+                    "words": u.words, "item": u.item, "working": u.working,
+                    "agent": u.agent.as_ref().map(|(org, a)| json!({"org": org, "id": a})),
+                }),
+            }).collect::<Vec<_>>(),
         }))
     }
 
@@ -787,7 +797,12 @@ impl Engine {
     /// agent and open item that runs as it is first moved to that login, so nothing is left that cannot run. Without
     /// it, a task made to run as it no longer runs: it is not given another login. Either way a turn running as it
     /// is stopped.
-    pub fn remove_account(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+    pub fn remove_account(
+        self: &Arc<Self>,
+        id: &str,
+        body: &Value,
+        open: Option<&str>,
+    ) -> R<Value> {
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
@@ -796,7 +811,7 @@ impl Engine {
         }
         // A turn running as it now could do nothing more once it is gone (every call it makes is refused), and would
         // hang there: it is stopped, whether what uses it is moved or not.
-        let users = self.account_users(id)?;
+        let users = self.account_users(id, open)?;
         let moved = match body["move_to"]
             .as_str()
             .map(str::trim)
@@ -860,7 +875,7 @@ impl Engine {
         } else {
             format!(
                 " {} {} stopped: {} could do nothing more without it.",
-                in_words(&stopped),
+                in_words(&told(stopped.iter().copied())),
                 if stopped.len() == 1 { "was" } else { "were" },
                 if stopped.len() == 1 {
                     "its turn"

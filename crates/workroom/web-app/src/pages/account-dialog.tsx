@@ -21,7 +21,7 @@ import { useQuery } from "@tanstack/react-query";
 
 // Who uses an account, as the page says it: those of the open organization by name, and of the others only how many.
 function usersSaid(users: AccountUser[], here: Here | null) {
-  const named = users.filter((u) => !here || (u.agent ? here.holdsOrg(u.agent.org) : u.item === null || here.holdsTask(u.item)));
+  const named = users.filter((u) => !u.elsewhere && (!here || (u.agent ? here.holdsOrg(u.agent.org) : u.item === null || here.holdsTask(u.item))));
   const more = users.length - named.length;
   return { named, more, elsewhere: more ? `${more} ${more === 1 ? "agent or task" : "agents and tasks"} in other organizations` : "" };
 }
@@ -475,8 +475,9 @@ export function KeyDialog({ account, onClose }: { account: Account; onClose: () 
   );
 }
 
-/** What uses an account: a named agent (with its organization), or an item, in words (GET /api/accounts/ID/users). */
-export type AccountUser = { words: string; item: number | null; working: boolean; agent: { org: string; id: string } | null };
+/** What uses an account: a named agent (with its organization), or an item, in words (GET /api/accounts/ID/users); of
+ *  another organization only that there is one (`elsewhere`), and whether it works now. */
+export type AccountUser = { elsewhere?: true; words: string; item: number | null; working: boolean; agent: { org: string; id: string } | null };
 
 /** Removing an account that agents or items run as: they are listed, and moved to another login first (one on the same
  *  model server where there is one, else the login new work runs as), so nothing is left that cannot run. Removing it

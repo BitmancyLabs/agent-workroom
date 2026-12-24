@@ -370,10 +370,15 @@ pub struct McpText {
 }
 
 impl McpText {
+    /// The organizations its key is for, each id once.
+    pub fn org_ids(&self) -> Vec<String> {
+        words_of(&self.orgs)
+    }
+
     /// The tool, checked, or why it is refused.
     pub fn server(&self, id: &str) -> Result<McpServer, String> {
         McpServer::parse(id, &self.command, &self.args, &self.env, &self.url)?
-            .with_key(&self.key_header, &words_of(&self.orgs))
+            .with_key(&self.key_header, &self.org_ids())
     }
 }
 

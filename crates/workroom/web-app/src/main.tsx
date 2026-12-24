@@ -10,7 +10,7 @@ import { live, type LiveEvent } from "./live";
 import { messagesChanged } from "./task/Messages";
 import { getAppState, loadState, reloadSoon, setAppState } from "./lib/appState";
 import { getConsent, loadConsent, showConsent } from "./lib/consent";
-import { readOrgs } from "./lib/org";
+import { openWhereTheWorkIs, readOrgs } from "./lib/org";
 import { queryClient } from "./lib/query";
 import { taskChanged, tasksNamingChanged } from "./lib/queries";
 import { getRoute } from "./lib/route";
@@ -58,6 +58,7 @@ async function boot() {
   try { last = (await loadState()).last_event ?? 0; }
   catch (e) { toast(`The program did not answer: ${(e as Error).message}`, true); }
   await orgs;
+  await openWhereTheWorkIs().catch(() => {});
   markReady();
   // A first run (no project yet, setup not done or skipped in this browser) opens the setup steps.
   const st = getAppState();

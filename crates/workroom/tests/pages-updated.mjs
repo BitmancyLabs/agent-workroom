@@ -16,7 +16,7 @@ const mark = () => b.evaluate("window.__same === 1");
 const build = () => b.evaluate("document.querySelector('meta[name=page-build]').content");
 // The page asked for the state once more, so what it says of the update is what it knows now.
 const readAgain = () => b.until("window.__states > 0", "the page to read the state again", 40000);
-const counting = () => b.evaluate(`(() => { window.__same = 1; window.__states = 0; if (!window.__fetch) { window.__fetch = window.fetch; window.fetch = async (...a) => { const r = await window.__fetch(...a); if (String(a[0]) === "/api/state") r.clone().text().then(() => setTimeout(() => window.__states++, 50)); return r; }; } })()`);
+const counting = () => b.evaluate(`(() => { window.__same = 1; window.__states = 0; if (!window.__fetch) { window.__fetch = window.fetch; window.fetch = async (...a) => { const r = await window.__fetch(...a); if (String(a[0]).split("?")[0] === "/api/state") r.clone().text().then(() => setTimeout(() => window.__states++, 50)); return r; }; } })()`);
 
 // The program as an update puts it there: the same one, with another title in the page it holds.
 function updated() {

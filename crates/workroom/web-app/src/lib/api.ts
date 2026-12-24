@@ -6,7 +6,7 @@ import { toast, whereNow } from "./toast";
 
 // The bare call is a file of its own (call.ts), below the state and the consent that `act` reads again. What those two
 // need of the API they take from there; everything else takes it from here.
-export { api, ApiError, at } from "./call";
+export { api, ApiError, at, EVERY } from "./call";
 
 // Run an action; show what the program answered, refusals included, in its own words. Then everything shown is asked
 // for again.

@@ -544,7 +544,7 @@ try {
       "Workroom stopped 3 times while this work ran. It does not go on by itself. Send a follow-up to go on.");
     assert.equal(cut(null), "Workroom was stopped while this turn ran. Send a follow-up to go on.");
   });
-  const restart = await load("restart", { "./api": "export const api = async () => ({});" });
+  const restart = await load("restart", { "./api": "export const api = async () => ({});", "./call": "export const openNow = () => 'default';" });
   check("a restart that moves the page to another port says where it is then", () => {
     const here = (href) => { const u = new URL(href); return { href: u.href, port: u.port, protocol: u.protocol }; };
     assert.equal(restart.movedTo(7480, here("http://127.0.0.1:7480/#task-3")), null);
@@ -563,6 +563,54 @@ try {
     assert.match(may(8), /goes on by itself after the restart\.$/);
     assert.equal(may(9) + restart.mayBeCut(null, 7, String), "");
   });
+  // What comes late, after another organization was opened or the person stayed. Each read waits in `asked` until the
+  // test answers it.
+  {
+    const asked = globalThis.webLibAsked = [];
+    const calls = `let open = "a"; export const callsFrom = (o) => { open = o; }; export const openNow = () => open; export const EVERY = "*";
+      export const at = (org, path) => path + "?org=" + org;
+      export const api = (method, path) => new Promise((done, failed) => globalThis.webLibAsked.push({ path, done, failed }));`;
+    const kept = globalThis.webLibKept = {};
+    const query = "export const queryClient = { invalidateQueries() {}, setQueryData: ([key], value) => { globalThis.webLibKept[key] = value; } };";
+    const settled = () => new Promise((r) => setTimeout(r, 0));
+    const state = await load("appState", { "./call": calls, "./query": query, "./soon": "export const later = (run) => ({ soon: run });",
+      "./consent": "export const getConsent = () => null; export const loadConsent = async () => {};", "./newest": readFileSync(join(app, "src/lib/newest.ts"), "utf8").replace(/<T>|: \(\) => Promise<T>|: \(answer: T\) => void|: Promise<boolean>/g, "") });
+    const paths = () => asked.splice(0).map((a) => a.path);
+    const going = state.goToState("b", () => assert.fail("opened")).then((opened) => ({ opened }));
+    const first = asked[0];
+    void state.loadState();
+    const during = paths();
+    state.stay();
+    const after = [...asked];
+    first.done({ of: "b" }); after[0]?.done({ of: "a" });
+    const left = await going; await settled();
+    const shown = state.getAppState();
+    asked.length = 0;
+    const unread = state.goToState("b", () => assert.fail("opened")).then(() => "", (e) => e.message);
+    asked[0].failed(new Error("no answer"));
+    const why = await unread; await settled();
+    const again = paths();
+    check("an organization that is not opened after all, or can't be read, has the open one read again: what was read meanwhile was the other's", () => {
+      assert.deepEqual(during, ["/api/state?org=b", "/api/state?org=b"]);
+      assert.deepEqual([left, after.map((a) => a.path), shown], [{ opened: false }, ["/api/state?org=a"], { of: "a" }]);
+      assert.equal(why, "no answer");
+      assert.deepEqual(again, ["/api/state?org=b", "/api/state?org=a"]);
+    });
+    const queries = await load("queries", { "./call": calls, "./api": 'export * from "./queries-stub-call.mjs";', "./query": query });
+    const stub = await import(pathToFileURL(join(out, "queries-stub-call.mjs")).href);
+    const same = queries.checkAgain();
+    for (const a of asked.splice(0)) a.done("of a");
+    await same;
+    const here = { ...kept };
+    const late = queries.checkAgain();
+    stub.callsFrom("b");
+    for (const a of asked.splice(0)) a.done("late, of a");
+    await late;
+    check("\"Check again\" whose answers come once another organization is open keeps none of them", () => {
+      assert.deepEqual(here, { accounts: "of a", "agent-programs": "of a" });
+      assert.deepEqual(kept, here);
+    });
+  }
   // The theme's role classes the page's source uses are built into ui.css: a class with no rule draws nothing (a
   // status pill with no fill) and nothing else says so.
   check("every class of a theme role the page uses (bg-wb-s-green-bg and the like) has a rule in the built ui.css", () => {

@@ -215,7 +215,7 @@ impl Engine {
             .unwrap_or_default();
         // A folder is offered from the projects of the asking agent's own organization, never another's, also where the
         // agent guessed its path.
-        let placing = self.placing(crate::orgs::DEFAULT).ok();
+        let placing = self.placed().ok();
         for r in rows.iter_mut() {
             let id = |v: &Value| v.as_i64().unwrap_or(0);
             let asking = placing.as_ref().and_then(|p| p.of_task(id(&r["task_id"])));

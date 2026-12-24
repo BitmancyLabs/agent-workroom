@@ -49,10 +49,25 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ));
     }
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
-    reading(|| place::check(engine, req, &parts, &body))?;
-    // An answer about one organization's things and this computer's own (`engine::placing`): the page asks for the open one.
-    let org = req.query.get("org").map(String::as_str);
-    match (req.method.as_str(), parts.as_slice()) {
+    // The open organization, which an answer is about beside this computer's own things (`engine::placing`).
+    let org = reading(|| place::check(engine, req, &parts, &body))?;
+    let answer = answer(engine, req, &parts, body, org.as_deref())?;
+    match org {
+        Some(org) => reading(|| apart::cut(engine, &req.method, &parts, &org, answer)),
+        None => Ok(answer),
+    }
+}
+
+/// What a request is answered. Lists that can be large are asked for one organization (`org`) where they are read; the
+/// others are cut to it afterwards ([`apart::cut`]).
+fn answer(
+    engine: &Arc<Engine>,
+    req: &Request,
+    parts: &[&str],
+    body: Value,
+    org: Option<&str>,
+) -> R<Value> {
+    match (req.method.as_str(), parts) {
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
         ("GET", ["api", "state"]) => reading(|| engine.state()).map(|mut state| {
             state["page_build"] = json!(page_build());
@@ -332,7 +347,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "restart", "cancel"]) => engine.restart_call_off(),
         ("GET", ["api", "doctor"]) => engine.doctor_view(),
         ("GET", ["api", "agent-programs"]) => {
-            engine.agents_view(req.query.get("fresh").is_some_and(|v| v == "1"))
+            let fresh = req.query.get("fresh").is_some_and(|v| v == "1");
+            engine.agents_view(fresh, org)
         }
         // Named agents live in an organization, under its path; a project's are those of the organization it is in.
         ("GET", ["api", "projects", id, "agents"]) => engine.named_agents_of_project(id_of(id)?),
@@ -351,7 +367,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "track-record"]) => {
             let get = |k: &str| req.query.get(k).map(String::as_str);
             engine.track_record(&crate::engine::track::Asked {
-                org: get("org"),
+                org,
                 by: get("by"),
                 days: get("days"),
                 agent: get("agent"),
@@ -433,10 +449,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "accounts"]) => {
             engine.accounts_view(req.query.get("fresh").is_some_and(|v| v == "1"))
         }
-        ("POST", ["api", "accounts"]) => engine.add_account(&body),
-        ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),
-        ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id, &body),
-        ("GET", ["api", "accounts", id, "users"]) => engine.account_users_view(id),
+        ("POST", ["api", "accounts"]) => engine.add_account(&body, org),
+        ("POST", ["api", "accounts", id]) => engine.change_account(id, &body, org),
+        ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id, &body, org),
+        ("GET", ["api", "accounts", id, "users"]) => engine.account_users_view(id, org),
         ("POST", ["api", "accounts", id, "offer"]) => engine.offer_account(id, &body),
         // A program's own sign-in, update or install, run in a terminal of Workroom's own and shown on the page.
         ("POST", ["api", "accounts", id, "run"]) => engine.start_program_run(id, &body),
@@ -461,10 +477,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // Tools: what agents can do with Workroom's own, and the MCP servers of this machine, which a named agent's file names by their ids.
         ("GET", ["api", "abilities"]) => Ok(engine.abilities_view()),
         ("GET", ["api", "mcp"]) => engine.mcp_view(),
-        ("POST", ["api", "mcp"]) => engine.add_mcp(&body),
+        ("POST", ["api", "mcp"]) => engine.add_mcp(&body, org),
         ("POST", ["api", "mcp", id]) => engine.change_mcp(id, &body),
-        ("POST", ["api", "mcp", id, "users"]) => engine.set_mcp_users(id, &body),
-        ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id),
+        ("POST", ["api", "mcp", id, "users"]) => engine.set_mcp_users(id, &body, org),
+        ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id, org),
         // The key a service wants: kept outside every sandbox, for the organizations it is given for, and in no answer.
         ("POST", ["api", "mcp", id, "key"]) => engine.set_tool_key(id, &body, org),
         ("POST", ["api", "mcp", id, "key", "remove"]) => engine.remove_tool_key(id),
@@ -498,13 +514,17 @@ const STILL_EVERY: Duration = Duration::from_secs(1);
 
 /// The live stream: every event after `after`, then each new one as it happens, as server-sent events. `still` says
 /// whether the sign-in that opened it holds (None: this user's own browser, which needs none); the stream ends when
-/// it does not.
+/// it does not. It is told as the organization it names has it ([`apart::Feed`]).
 pub(super) fn events(
     engine: &Arc<Engine>,
     req: &Request,
     stream: &mut Conn,
     still: Option<&dyn Fn() -> bool>,
 ) {
+    let Ok(open) = place::open_at(req) else {
+        return respond_json(stream, 400, &json!({"error": place::TWO}));
+    };
+    let feed = apart::Feed::new(engine, place::part(engine, open));
     // Subscribe first, then read what is stored: an event that lands in between arrives twice and is dropped
     // by its number; none is missed.
     let live = engine.subscribe();
@@ -531,7 +551,8 @@ pub(super) fn events(
         let n = batch.len();
         for e in batch {
             let id = e["id"].as_i64().unwrap_or(0);
-            if !put_event(stream, id, &e.to_string()) {
+            let told = feed.told(e.to_string());
+            if told.is_some_and(|text| !put_event(stream, id, &text)) {
                 return;
             }
             last = last.max(id);
@@ -540,7 +561,7 @@ pub(super) fn events(
             break;
         }
     }
-    follow(&live, stream, last, still)
+    follow(&live, stream, last, still, &|text| feed.told(text))
 }
 
 fn put_event(stream: &mut Conn, id: i64, text: &str) -> bool {
@@ -558,12 +579,13 @@ fn put_event(stream: &mut Conn, id: i64, text: &str) -> bool {
 }
 
 /// The part of [`events`] that waits for new ones, after event `last`. The sign-in is asked for before every event
-/// and at least every [`STILL_EVERY`], so none is sent once it ended.
+/// and at least every [`STILL_EVERY`], so none is sent once it ended. `told` says how each is sent, or that it is not.
 pub(super) fn follow(
     live: &Receiver<(i64, String)>,
     stream: &mut Conn,
     mut last: i64,
     still: Option<&dyn Fn() -> bool>,
+    told: &dyn Fn(String) -> Option<String>,
 ) {
     let wait = if still.is_some() {
         STILL_EVERY
@@ -581,7 +603,7 @@ pub(super) fn follow(
                 if id != 0 && id <= last {
                     continue;
                 }
-                if !put_event(stream, id, &text) {
+                if told(text).is_some_and(|text| !put_event(stream, id, &text)) {
                     return;
                 }
                 last = last.max(id);
