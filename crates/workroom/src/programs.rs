@@ -2,7 +2,7 @@
 //!
 //! Workroom starts the sandbox program (`workroom-fence`) for every turn, check and command, and shows this very
 //! program inside a turn's sandbox (the check before each tool call, `run-check`, the tools' bridge). An update puts new
-//! files in the place of both, and only then asks for the restart. From then until the restart, a turn that starts
+//! files in the place of both, and only then asks for the restart. From then until the restart, a sandbox that starts
 //! would run the old Workroom with the next version's sandbox program, a pair nobody tested together. So each start
 //! copies both into a folder of its own, and what it starts is started from there.
 //!
@@ -17,7 +17,8 @@
 //! - What a sandbox is made of, where its files are shown and what it may reach stay as they are.
 //!
 //! When they cannot be kept (that rule, a full disk, a data folder no program may run from), Workroom runs the installed ones as
-//! it did before, says so, and has no part of a restart in which new turns start (`engine/restart.rs`).
+//! it did before, and says so. No new turn starts once a restart is asked for (`engine/restart.rs`), but the turns that
+//! run then go on until it happens, and what they start is started from here.
 //!
 //! The tests start a Workroom several hundred times in one run, each from a debug build of more than 200 MB. Copied
 //! each time, that is tens of gigabytes written beside the tests, enough to make a slower machine's disk hold up
@@ -42,11 +43,6 @@ struct Kept {
 }
 
 static KEPT: OnceLock<Kept> = OnceLock::new();
-
-/// Whether this Workroom has its own programs, whatever is installed meanwhile.
-pub fn kept() -> bool {
-    KEPT.get().is_some()
-}
 
 /// The file to show in a sandbox for the program at `path`: this Workroom's own copy when that is the installed
 /// Workroom, else `path`.

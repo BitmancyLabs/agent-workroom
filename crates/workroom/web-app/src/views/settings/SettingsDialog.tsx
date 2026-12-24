@@ -48,7 +48,7 @@ function RestartBar({ id, waiting }: { id: string; waiting: number }) {
     } catch (e) { bad = (e as Error).message; }
     restarting = false; setBusy(false); setSaid(bad ? { text: bad, bad: true } : null);
   };
-  const words = said?.text ?? (planned ? "Workroom restarts once running work has ended. The line at the top of the page says what it waits for."
+  const words = said?.text ?? (planned ? "Workroom restarts once running commands have ended. The line at the top of the page says what it waits for."
     : `Where the page is served from changed. ${waiting === 1 ? "It is" : "These are"} used from the next start of Workroom; everything else is used without one.`);
   return (
     <div id={id} className="restart-bar" hidden={!waiting && !busy}>

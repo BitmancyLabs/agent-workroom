@@ -126,7 +126,7 @@ impl Engine {
         // one task, and no turn starts in a task that was merged or discarded meanwhile.
         let one_at_a_time = self.starting.of(task_id);
         let (task, role) = self.may_start(asked)?;
-        // Workroom waits for running work to end, to restart: no turn starts until it has. This one is kept and starts
+        // Workroom waits for the commands that run to end, to restart: no turn starts until it has. This one is kept and starts
         // then. Asked under the lock, before anything is put on the item, so nothing of it is half done. From here on
         // the turn counts as one that runs, for a Stop and for a restart asked for while its files are copied.
         // Marked before the restart is asked about: one asked for at the same moment either holds the turn back or

@@ -10,7 +10,7 @@ import path from "node:path";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-restart-words");
-const { b, ok, get, post, restartNow } = w;
+const { b, ok, get, post, restartNow, checkAtGate } = w;
 const start = async (title, prompt) => {
   const t = (await post("/api/tasks", { project_id: w.project.id, title, prompt })).id;
   await post(`/api/tasks/${t}/start`);
@@ -39,6 +39,8 @@ try {
   await w.restart(undefined, bin);
   const long = await start("Long work", "sleepfirst 90\nsay went on after it");
   await waitFor(async () => (await get(`/api/tasks/${long}`)).events.some((e) => e.kind === "say"), "the agent to have begun");
+  // A check that runs, which the restart waits for: with turns alone it would happen at once.
+  await checkAtGate("Checked work");
   fs.copyFileSync(path.join(from, "workroom"), `${bin}.new`); fs.chmodSync(`${bin}.new`, 0o755); fs.renameSync(`${bin}.new`, bin);
   const { run } = (await post("/api/restart")).restart;
   const late = await start("Comes late", "say started after all");

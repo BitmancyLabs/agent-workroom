@@ -1022,7 +1022,8 @@ pub struct Engine {
     servers_off: own_servers::ServersOff,
     /// The order in which finished work goes into its project (`finish_line.rs`).
     finish_line: finish_line::Line,
-    /// The restart that was asked for and waits for running work to end; no turn starts meanwhile (`restart.rs`).
+    /// The restart that was asked for and waits for the commands that run to end; no turn starts meanwhile
+    /// (`restart.rs`).
     restarting: Mutex<restart::Restarting>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
     retried: Mutex<HashSet<i64>>,
@@ -1373,12 +1374,15 @@ impl Engine {
         );
     }
 
-    /// Whether a restart is in its closing part, so that no turn starts (`restart.rs`).
+    /// Whether a restart waits (`restart.rs`): until it happens or is called off, no turn starts and no command that
+    /// takes long.
+    pub fn restart_closes(&self) -> bool {
+        lock(&self.restarting).waiting.is_some()
+    }
+
+    /// Whether a restart waits, so that no turn starts.
     fn starts_no_turns(&self) -> bool {
-        lock(&self.restarting)
-            .waiting
-            .as_ref()
-            .is_some_and(|w| w.closing)
+        self.restart_closes()
     }
 
     /// The open pages read the lines again, and the task they show: that of turns, of heavy commands or of finished work.

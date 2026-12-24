@@ -6,8 +6,8 @@
 //!   workroom service uninstall | status | start | stop [--name NAME]
 //!   workroom service logs [-f] [--name NAME]
 //!
-//! `restart`, and `install` over a service that runs, wait for running agents (`service/restart.rs`) unless `--now` is
-//! given; `stop` does not.
+//! `restart`, and `install` over a service that runs, wait for running checks and other long commands
+//! (`service/restart.rs`) unless `--now` is given; `stop` does not.
 //!
 //! It writes one unit file, `~/.config/systemd/user/NAME.service` (NAME is `workroom` unless given), that runs this
 //! very program with `start`, and asks this user's systemd to start it at login. Nothing runs as root and no system
@@ -193,7 +193,7 @@ pub fn restart_unit(name: &str) -> Result<(), String> {
     systemctl(&["restart", "--no-block", "--", &format!("{name}.service")])
 }
 
-/// Restart the service that runs, once running work has ended (`service/restart.rs`). False: called off meanwhile.
+/// Restart the service that runs, once the commands that run have ended (`service/restart.rs`). False: called off meanwhile.
 fn restart_kindly(w: &Words, unit: &str) -> Result<bool, String> {
     let default = Settings::load().map_or(0, |s| s.restart_wait_secs()) / 60;
     // A settings file that cannot be read names no page to ask; `--now` works all the same.
@@ -312,7 +312,7 @@ struct Words {
     name: String,
     dry_run: bool,
     follow: bool,
-    /// How long a restart waits for running agents.
+    /// How long a restart waits for running commands.
     wait: restart::Wait,
 }
 
@@ -363,9 +363,9 @@ fn parse(verb: &str, args: &[String]) -> Result<Words, String> {
 
 const USAGE: &str = "usage: workroom service install [--dry-run] [WAIT] | restart [WAIT] | uninstall | status | start | stop | logs [-f]  (each takes --name NAME)
   WAIT: --now | [--wait MINUTES] [--at-most MINUTES]
-  restart, and install over a service that runs, wait for running agents to end their turns, longer for a turn that
-  an earlier restart already cut. --now does not wait. --wait: for how many minutes no new turn starts before it.
-  --at-most: no longer than this in all, whatever runs";
+  restart, and install over a service that runs, wait for the checks and other long commands that run, not for
+  agents' turns: a turn is cut at the restart and goes on by itself. --now does not wait. --wait: for how many
+  minutes at most, in place of the settings'. --at-most: no longer than this, whatever else is said";
 
 /// `workroom service`.
 pub fn main(args: &[String]) -> ExitCode {
@@ -534,7 +534,7 @@ fn install(w: &Words) -> Result<bool, String> {
         }
     }
     println!(
-        "\n  workroom service status   whether it runs\n  workroom service logs -f  what it prints\n  workroom service restart  after an update (it waits for running agents; --now does not)\n  workroom service uninstall"
+        "\n  workroom service status   whether it runs\n  workroom service logs -f  what it prints\n  workroom service restart  after an update (it waits for running checks and long commands; --now does not)\n  workroom service uninstall"
     );
     Ok(true)
 }

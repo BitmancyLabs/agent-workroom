@@ -6,7 +6,7 @@ use super::*;
 /// Settings that earlier versions had and this one no longer has. A file that still holds one is read, and the line
 /// does nothing: what it set is gone from the program, so no default is quietly taken in its place. Setting one again
 /// is refused like any key this program does not know.
-pub(crate) const RETIRED: [&str; 1] = ["rules.finish_unreviewed"];
+pub(crate) const RETIRED: [&str; 2] = ["rules.finish_unreviewed", "restart.wait_longer_minutes"];
 
 /// A file with a key this program does not know, or a value that is not plain, is refused as a whole: a typo
 /// must not quietly leave a setting at its default.

@@ -37,11 +37,15 @@ const OWN_WORK: Duration = Duration::from_secs(3600);
 /// let go first.
 const RESTARTS: u32 = 2;
 
-/// How long it may run before it is ended: [`OWN_WORK`] and [`RESTARTS`] of the longest wait a restart can have under
-/// the settings (`restart.rs`), so that a command that restarts Workroom is never ended for having waited.
-fn limit(wait_secs: u64, longer_secs: u64) -> Duration {
-    let longest = wait_secs.max(longer_secs);
-    OWN_WORK + Duration::from_secs(longest) * RESTARTS
+/// How long each of those waits may take at least, whatever the settings say of a restart's own wait: the command also
+/// waits for the other one's command to end, and it had an hour for each while a restart still waited for turns.
+const EACH_WAIT: Duration = Duration::from_secs(3600);
+
+/// How long it may run before it is ended: [`OWN_WORK`] and [`RESTARTS`] times the wait a restart has under the
+/// settings (`restart.rs`), [`EACH_WAIT`] at least, so that a command that restarts Workroom is never ended for having
+/// waited.
+fn limit(wait_secs: u64) -> Duration {
+    OWN_WORK + Duration::from_secs(wait_secs).max(EACH_WAIT) * RESTARTS
 }
 /// How much of what it printed the conversation and the record keep: the end of it.
 const KEPT: usize = 4000;
@@ -458,7 +462,7 @@ impl Engine {
         let dir = PathBuf::from(project.folder());
         let started = now();
         let agents = self.agents();
-        let limit = limit(agents.restart_wait_secs, agents.restart_longer_secs).as_secs();
+        let limit = limit(agents.restart_wait_secs).as_secs();
         // A folder of its own for each run, also for two in the same second (a run again right after one that failed
         // at once): a second run in the first's folder would find its ending there and never say its own.
         let runs = self.home.join("after-finish");
@@ -921,10 +925,10 @@ mod tests {
 
     #[test]
     fn it_may_wait_for_two_of_the_longest_restarts_and_still_do_its_own_work() {
-        let minutes = |wait: u64, longer: u64| limit(wait * 60, longer * 60).as_secs() / 60;
-        assert_eq!(minutes(15, 60), 180, "as the settings are by default");
-        assert_eq!(minutes(15, 0), 90, "with no longer wait");
-        assert_eq!(minutes(90, 60), 240, "the longer of the two");
+        let minutes = |wait: u64| limit(wait * 60).as_secs() / 60;
+        assert_eq!(minutes(10), 180, "as the settings are by default");
+        assert_eq!(minutes(0), 180, "with no wait for a restart");
+        assert_eq!(minutes(90), 240, "a longer wait than an hour");
         assert_eq!(limit_of(&json!({"limit": 10_800})), 10_800);
         assert_eq!(
             limit_of(&json!({})),
