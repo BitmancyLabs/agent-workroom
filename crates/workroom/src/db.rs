@@ -497,6 +497,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // minutes the first of them waits for the others at most; empty is the default (`engine/finish_command.rs`)
         ("projects", "after_group"),
         ("projects", "after_group_wait"),
+        // whether what is finished meanwhile waits for that command's end: empty is yes, `no` is not
+        ("projects", "after_group_waits"),
         // whether finished work that its agent combined with newer work goes in by itself (`goes_in`) or is shown to the
         // person first; empty is shown (`engine/finish_combine.rs`)
         ("projects", "after_combine"),

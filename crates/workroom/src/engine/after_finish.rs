@@ -52,9 +52,15 @@ fn limit_of(about: &Value) -> i64 {
     about["limit"].as_i64().unwrap_or(OWN_WORK.as_secs() as i64)
 }
 
-/// What `projects.after_finish_waits` says where the next task goes in without waiting for the command's end; empty
-/// where it waits, as it does unless the person says otherwise.
-const NOT_WAITED_FOR: &str = "no";
+/// How the last run of a task's own command went.
+pub(super) enum OwnRun {
+    Runs,
+    /// `at`: when it ended. `well`: nothing says that it failed.
+    Ended {
+        well: bool,
+        at: i64,
+    },
+}
 
 /// What a command runs for.
 enum For<'a> {
@@ -157,19 +163,34 @@ const PASSED: [&str; 8] = [
     "DBUS_SESSION_BUS_ADDRESS",
 ];
 
-/// The task whose run has its folder and did not start: Workroom was stopped in between, today. One that could not start
-/// was told of, and has its `result`.
-fn never_began(run: &Path) -> Option<i64> {
+/// At a start of Workroom: a run whose end was said, or that never began, and whose end the last Workroom did not come to
+/// keep. Without it the run would be taken to go on for ever.
+fn keep_end(run: &Path) {
+    let kept = run.join("result");
+    if kept.exists() {
+        return;
+    }
+    let read = |name: &str| std::fs::read_to_string(run.join(name)).unwrap_or_default();
+    let about: Value = serde_json::from_str(&read("about.json")).unwrap_or_default();
+    let command = about["command"].as_str().unwrap_or("");
+    let well = read("status").trim() == "0" && matches!(parts_of(run, command), Ok(None));
+    let how = if well { "done" } else { "failed" };
+    let _ = crate::fsutil::write_atomic(&kept, how.as_bytes(), crate::fsutil::WriteOpts::default());
+}
+
+/// The task whose run has its folder and did not start, as Workroom was stopped in between, and whether that was today.
+/// One that could not start was told of, and has its `result`.
+fn never_began(run: &Path) -> Option<(i64, bool)> {
     let (task, time) = run
         .file_name()?
         .to_str()?
         .strip_prefix('t')?
         .split_once('-')?;
     let began: i64 = time.split('-').next()?.parse().ok()?;
-    if run.join("result").exists() || now() - began > 24 * 60 * 60 {
+    if run.join("result").exists() {
         return None;
     }
-    task.parse().ok()
+    Some((task.parse().ok()?, now() - began <= 24 * 60 * 60))
 }
 
 impl Engine {
@@ -180,7 +201,7 @@ impl Engine {
             return Err(no(409, "a quick chat is never finished"));
         }
         let command = command_in(&body["command"])?;
-        let waited_for = project.after_finish_waits != NOT_WAITED_FOR;
+        let waited_for = project.waits_for_each();
         let waits = match &body["next_waits"] {
             Value::Null => waited_for,
             given => given
@@ -188,7 +209,12 @@ impl Engine {
                 .ok_or_else(|| no(400, "next_waits: true or false"))?,
         };
         if !body["group"].is_null() {
-            self.set_after_group(&project, &body["group"], &body["group_minutes"])?;
+            self.set_after_group(
+                &project,
+                &body["group"],
+                &body["group_minutes"],
+                &body["group_waits"],
+            )?;
         }
         if project.after_finish == command && waited_for == waits {
             return self.row("projects", project_id);
@@ -196,7 +222,11 @@ impl Engine {
         let set = self.save_project_setting(
             project_id,
             &project_folder::set("after_finish = ?1, after_finish_waits = ?2", 3),
-            params![command, if waits { "" } else { NOT_WAITED_FOR }, project_id],
+            params![
+                command,
+                if waits { "" } else { rows::NOT_WAITED_FOR },
+                project_id
+            ],
             "project.after_finish",
             json!({"project": project_id, "command": command, "next_waits": waits}),
         )?;
@@ -246,6 +276,13 @@ impl Engine {
             ));
         }
         let _alone = self.after_finish_free(project)?;
+        // Where the line does not wait for it, there is one at a time all the same.
+        if let Some(out) = self.finish_group_runs(project["id"].as_i64().unwrap_or(0))? {
+            return Err(conflict(format!(
+                "It runs now, for {}. Run it again when that has ended.",
+                self.finish_named(&out.tasks)
+            )));
+        }
         let run = self
             .after_group_launch(project, tasks, true)
             .map_err(|why| no(500, why))?;
@@ -340,24 +377,30 @@ impl Engine {
         Ok(json!({"ok": true, "run": run.to_string_lossy(), "merge_commit": merged}))
     }
 
-    /// A run of this task's command that has not been said to have ended yet.
-    pub(super) fn after_finish_running(&self, task_id: i64) -> Option<PathBuf> {
-        let prefix = format!("t{task_id}-");
+    /// The runs of every project's commands that have not been said to have ended yet, each its folder. Read from the
+    /// disk alone: it waits for no line and holds none.
+    pub(super) fn after_finish_runs(&self) -> impl Iterator<Item = PathBuf> {
         std::fs::read_dir(self.home.join("after-finish"))
-            .ok()?
+            .into_iter()
+            .flatten()
             .flatten()
             .map(|e| e.path())
-            .find(|run| {
-                run.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(&prefix))
-                    && run.join("about.json").is_file()
-                    && !run.join("told").exists()
-            })
+            .filter(|run| run.join("about.json").is_file() && !run.join("told").exists())
     }
 
-    /// Whether a run of this task's command began at `since` or later: its folder (`tN-TIME`) says when.
-    pub(super) fn after_finish_began(&self, task_id: i64, since: i64) -> bool {
+    /// A run of this task's command that has not been said to have ended yet.
+    fn after_finish_running(&self, task_id: i64) -> Option<PathBuf> {
+        let prefix = format!("t{task_id}-");
+        self.after_finish_runs().find(|run| {
+            run.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&prefix))
+        })
+    }
+
+    /// The last run of this task's command that began at `since` or later: its folder (`tN-TIME`, `tN-TIME-1`) says
+    /// when.
+    pub(super) fn after_finish_last(&self, task_id: i64, since: i64) -> Option<PathBuf> {
         let prefix = format!("t{task_id}-");
         std::fs::read_dir(self.home.join("after-finish"))
             .into_iter()
@@ -365,10 +408,37 @@ impl Engine {
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
-                let time = name.strip_prefix(&prefix)?.split('-').next()?.to_string();
-                time.parse::<i64>().ok()
+                let mut parts = name.strip_prefix(&prefix)?.split('-');
+                let time: i64 = parts.next()?.parse().ok()?;
+                let nth: i64 = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                (time >= since).then(|| ((time, nth), e.path()))
             })
-            .any(|began| began >= since)
+            .max_by_key(|(when, _)| *when)
+            .map(|(_, run)| run)
+    }
+
+    /// Whether a run of this task's command began at `since` or later.
+    pub(super) fn after_finish_began(&self, task_id: i64, since: i64) -> bool {
+        self.after_finish_last(task_id, since).is_some()
+    }
+
+    /// How the last run of this task's command that began at `since` or later went; None where there is none.
+    pub(super) fn after_finish_end_of(&self, task_id: i64, since: i64) -> Option<OwnRun> {
+        let run = self.after_finish_last(task_id, since)?;
+        let kept = run.join("result");
+        let Ok(result) = std::fs::read_to_string(&kept) else {
+            return Some(OwnRun::Runs);
+        };
+        let at = std::fs::metadata(&kept)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |t| i64::try_from(t.as_secs()).unwrap_or(0));
+        Some(OwnRun::Ended {
+            // One that cannot be judged ended with 0, and would end so each time.
+            well: matches!(result.trim(), "done" | "unsure"),
+            at,
+        })
     }
 
     fn after_finish_launch(
@@ -405,7 +475,7 @@ impl Engine {
             .unwrap_or_else(|| runs.join(format!("{whose}-{started}-{}", std::process::id())));
         let made = crate::fsutil::private_dir(&run);
         // Kept before it starts, so that nothing goes in beside it.
-        let kept = if group || project["after_finish_waits"] != NOT_WAITED_FOR {
+        let kept = if group || project["after_finish_waits"] != rows::NOT_WAITED_FOR {
             self.finish_waits_for(project_id, group, &tasks, &run)
         } else {
             Ok(())
@@ -579,15 +649,23 @@ impl Engine {
         };
         for entry in list.flatten() {
             let run = entry.path();
-            if !run.is_dir() || run.join("told").exists() {
+            if !run.is_dir() {
+                continue;
+            }
+            if run.join("told").exists() {
+                keep_end(&run);
                 continue;
             }
             if run.join("about.json").is_file() {
                 let me = self.clone();
                 std::thread::spawn(move || me.after_finish_watch(run));
-            } else if let Some(task) = never_began(&run) {
-                // One that nothing waits for has no row that would tell of it (`finish_commands_resume`).
-                if std::fs::write(run.join("told"), "").is_ok() {
+            } else if let Some((task, today)) = never_began(&run) {
+                // One that nothing waits for has no row that would tell of it (`finish_commands_resume`). One of days ago
+                // is told of where the command for several still comes for its task.
+                if (today || self.finish_group_waits_for(task, &run))
+                    && std::fs::write(run.join("told"), "").is_ok()
+                {
+                    keep_end(&run);
                     self.after_finish_never_began(&[task], false);
                 }
             }

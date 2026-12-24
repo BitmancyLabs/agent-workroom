@@ -30,7 +30,7 @@ try {
   await w.open("tasks");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
   await b.wait("#ps-after-command", 10000);
-  ok(await b.evaluate("document.querySelector('#ps-after-waits').checked && document.querySelector('#ps-after-group-wait').value === '20' && document.querySelector('#ps-after-save').disabled"),
+  ok(await b.evaluate("document.querySelector('#ps-after-waits').checked && document.querySelector('#ps-after-group-waits').checked && document.querySelector('#ps-after-group-wait').value === '20' && document.querySelector('#ps-after-save').disabled"),
     "nothing is set at first; the next task waits, and the others are waited for 20 minutes", await b.text("#ps-after"));
   await b.type("#ps-after-command", each);
   await b.type("#ps-after-group", "echo sent all");
@@ -43,6 +43,16 @@ try {
   await b.click("#ps-after-save");
   await waitFor(async () => { const p = await project(); return p.after_finish === each && p.after_group === "echo sent all" && p.after_group_wait === "5"; }, "both to be saved", 10000);
   ok(true, "both commands and the time are saved together");
+  // Whether finished tasks wait for the one that runs for several is a choice of its own.
+  await b.until("document.querySelector('#ps-after-save').disabled", "the card to show what is saved", 10000);
+  await b.click("#ps-after-group-waits");
+  await b.click("#ps-after-save");
+  await waitFor(async () => (await project()).after_group_waits === "no", "that nothing waits for it to be saved", 10000);
+  ok((await project()).after_finish_waits === "" && (await project()).after_group_wait === "5", "switched off by itself, the rest stays");
+  await b.until("document.querySelector('#ps-after-save').disabled && !document.querySelector('#ps-after-group-waits').checked", "the card to show that", 10000);
+  await b.click("#ps-after-group-waits");
+  await b.click("#ps-after-save");
+  await waitFor(async () => (await project()).after_group_waits === "", "it to be on again", 10000);
   await b.click("#ps-close");
 
   const letter = await make("Write the letter", "a.txt");

@@ -72,6 +72,28 @@ def finish_commands(base, others):
         until(lambda: standing(three) == "finished" and len(h.entries("project.after_group_end")) == 2, "the end of both in the record")
         told = lambda t: sum("for all that was finished together ended well" in e["data"].get("text", "") for e in h.task(t)["events"] if e["kind"] == "note")
         check([told(t) for t in (one, two, three)] == [1, 1, 1], "each task's conversation says how it ended, once")
+
+        # Where the line does not wait for it, what is finished while it runs goes in, and is in one more run. Workroom
+        # stopped in between loses none of them, and runs none twice.
+        wrote.unlink(); go.unlink()
+        after(command="", group=f"while [ ! -e {go} ]; do sleep 0.1; done; [ ! -e {bad} ] || exit 5; echo \"$WORKROOM_TASKS $(git ls-tree --name-only $WORKROOM_MERGE_COMMIT | grep -c fc-free)\" >> {wrote}", group_waits=False)
+        free = works("fc-free-1.txt", "fc-free-2.txt", "fc-free-3.txt", "fc-free-4.txt")
+        h.finish(free[0])
+        until(lambda: len(h.entries("project.after_group_start")) == 3, "the command for the first to start")
+        for t in free[1:3]:
+            h.finish(t)
+            h.wait(t, lambda v: v["task"]["state"] == "merged")
+        check([standing(t) for t in free[:3]] == ["finishing"] * 3, "two more go in while it runs, and theirs is still to come")
+        h.kill()
+        h.start()
+        bad.write_text("")
+        go.write_text("")
+        until(lambda: len(h.entries("project.after_group_end")) == 4, "both runs to fail", secs=30)
+        bad.unlink()
+        h.finish(free[3])
+        h.wait(free[3], lambda v: v["task"]["state"] == "merged")
+        until(lambda: [standing(t) for t in free] == ["finished"] * 4 and lines(), "all four to be finished")
+        check(lines() == [" ".join(map(str, free)) + " 4"], "one that failed stopped nobody, and the next was for its tasks too, on the commit that holds them all", str(lines()))
         h.kill()
     except Exception as e:
         check(False, "the commands after Finish could not be followed to their end", f"{type(e).__name__}: {str(e)[:300]}")

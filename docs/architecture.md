@@ -549,6 +549,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`projects.after_group`) runs once for all that were finished together: when nobody waits in the line any more, or
    when the first of them has waited as long as the person set (`after_group_wait`, 20 minutes). It gets `WORKROOM_TASKS` (numbers with blanks between) and `WORKROOM_TITLES` (one a
    line) in place of the task and its branch, holds the line in the same way, and each of its tasks says how it ended.
+   It is for those whose own command did not fail: one whose own still runs is waited for no longer than that time,
+   counted from when the first was ready, and is in the next run; one whose own failed is, once that was run again. The
+   person can switch off that the line waits for it (`projects.after_group_waits`), for a command that takes the commit
+   in `WORKROOM_MERGE_COMMIT` and not the files in the folder. Then others go in meanwhile. There is still one run at a
+   time, and one that did not end well stops nobody: the next run is for its tasks too.
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
    events a task's conversation is read from stay. The conversation an ACP agent sends again while it is loaded is
    not stored a second time (`engine/repeats.rs`): the request, its answer and every line that is no piece of that
