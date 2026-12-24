@@ -468,6 +468,9 @@ impl Engine {
             None => {}
         }
         // The other projects the task changes, each in a copy of its own.
+        if !self.is_side(task_id) {
+            self.parts_again(task_id)?;
+        }
         let parts = self.copies_of_parts(task_id)?;
         for part in &parts {
             built_for.push_str(&format!(" with {} for {}", part.here(), part.id));

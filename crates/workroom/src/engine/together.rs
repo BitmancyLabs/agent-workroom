@@ -147,6 +147,27 @@ impl Engine {
         }))
     }
 
+    /// For the page's state: each project's others that its tasks may change now, by number. None while this can't be used.
+    pub(super) fn together_now(&self) -> R<Option<BTreeMap<i64, Vec<i64>>>> {
+        if !in_use() {
+            return Ok(None);
+        }
+        let linked = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT DISTINCT project_id FROM project_links ORDER BY project_id",
+                [],
+            )
+        })?;
+        let mut now = BTreeMap::new();
+        for link in linked {
+            let id = link["project_id"].as_i64().unwrap_or(0);
+            let others = self.may_also_change(id)?;
+            now.insert(id, others.iter().map(|p| p.id).collect());
+        }
+        Ok(Some(now))
+    }
+
     /// The other projects that this one's tasks may change now, by name.
     pub(super) fn may_also_change(&self, project_id: i64) -> R<Vec<rows::Project>> {
         self.linked("project_id", "also_id", project_id)

@@ -1,0 +1,185 @@
+//! The check of a task that changes several projects: each project's own, on the work in it, one after the other. It is
+//! one check of the task, with one row and one result, and passes when each of them does.
+//!
+//! A project in which the task has changed nothing is not checked, nor is one that has no check. With neither a part
+//! (`task_parts.rs`) nor work in one, it is the project's check as it always was.
+//!
+//! Area: Checks.
+
+use super::check::CheckEnd;
+use super::*;
+
+/// A project's check on the work a task has in it.
+pub(super) struct OneCheck {
+    /// The project's name; empty for the only one of a task that has no work in another project.
+    pub name: String,
+    pub project: Value,
+    pub worktree: PathBuf,
+    pub head: String,
+    /// The check copy's name (`Engine::check_commit`).
+    pub key: String,
+}
+
+impl OneCheck {
+    fn command(&self) -> &str {
+        self.project["check_command"].as_str().unwrap_or("").trim()
+    }
+}
+
+/// These as one command, as a person reads it and as a check's row keeps it.
+pub(super) fn command_words(all: &[OneCheck]) -> String {
+    match all {
+        [one] if one.name.is_empty() => one.command().to_string(),
+        _ => {
+            let each = |c: &OneCheck| format!("{}: {}", c.name, c.command());
+            all.iter().map(each).collect::<Vec<_>>().join("; ")
+        }
+    }
+}
+
+/// How each of several ended, for the record: a project by its number alone, as an entry about one names no other. Null
+/// where there is one.
+pub(super) fn for_the_record(all: &[OneCheck], ends: &[(String, CheckEnd)]) -> Value {
+    if all.iter().all(|c| c.name.is_empty()) {
+        return Value::Null;
+    }
+    let each = |(c, (_, end)): (&OneCheck, &(String, CheckEnd))| {
+        json!({"project": c.project["id"], "command": c.command(), "state": end.state, "exit_code": end.exit_code,
+            "why": clip(&end.why, 600)})
+    };
+    all.iter().zip(ends).map(each).collect()
+}
+
+/// How a check that is over says of the work, the worst first.
+fn rank(state: &str) -> usize {
+    let order = ["failed", "error", "unsure", "passed"];
+    order.iter().position(|s| *s == state).unwrap_or(1)
+}
+
+/// The ends of all of them as one. What did not pass is last in the output, whose end is what is kept.
+pub(super) fn one_end(mut ends: Vec<(String, CheckEnd)>) -> CheckEnd {
+    if ends.len() == 1 && ends[0].0.is_empty() {
+        return ends.remove(0).1;
+    }
+    ends.sort_by_key(|(_, end)| std::cmp::Reverse(rank(end.state)));
+    let why: Vec<String> = ends
+        .iter()
+        .rev()
+        .filter(|(_, end)| !end.why.is_empty())
+        .map(|(name, end)| format!("{name}: {}", end.why))
+        .collect();
+    let output: Vec<String> = ends
+        .iter()
+        .map(|(name, end)| format!("== {name}: {}\n{}", end.state, end.output.trim_end()))
+        .collect();
+    let (state, exit_code) = ends
+        .last()
+        .map_or(("error", None), |(_, end)| (end.state, end.exit_code));
+    CheckEnd {
+        state,
+        exit_code,
+        output: output.join("\n\n"),
+        why: why.join("; "),
+    }
+}
+
+impl Engine {
+    /// The checks that are run on the task's work as it is now.
+    pub(super) fn checks_of(&self, task: &Value) -> R<Vec<OneCheck>> {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let one = |row: &Value, head: String, name: bool| -> R<OneCheck> {
+            let project = self.row("projects", row["project_id"].as_i64().unwrap_or(0))?;
+            let name = if name { &project["name"] } else { &Value::Null };
+            Ok(OneCheck {
+                name: name.as_str().unwrap_or("").to_string(),
+                worktree: PathBuf::from(row["worktree"].as_str().unwrap_or("")),
+                key: format!("t{}", row["id"]),
+                project,
+                head,
+            })
+        };
+        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+        let head = worktree::head(wt).unwrap_or_default();
+        let changed = |row: &Value, head: &str| {
+            let text = |key: &str| row[key].as_str().unwrap_or("");
+            !worktree::same_files(Path::new(text("worktree")), text("base_sha"), head)
+        };
+        let mut parts = self.parts_with_work(task_id)?;
+        parts.retain(|(part, at)| changed(part, at));
+        let mut all = Vec::new();
+        if parts.is_empty() || changed(task, &head) {
+            all.push(one(task, head, !parts.is_empty())?);
+        }
+        for (part, at) in parts {
+            all.push(one(&part, at, true)?);
+        }
+        all.retain(|c| !c.command().is_empty());
+        Ok(all)
+    }
+
+    /// Whether the task's project or one that it changes too has a check.
+    pub(super) fn any_check(&self, task_id: i64) -> R<bool> {
+        let mut projects = vec![self.task(task_id)?.project_id];
+        for part in self.parts_of(task_id)? {
+            projects.push(part["project_id"].as_i64().unwrap_or(0));
+        }
+        for id in projects {
+            if !self.project(id)?.check_command.trim().is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The command that checks the task's work as it is now, in words; empty where nothing does.
+    pub(super) fn check_words_of(&self, task: &Value) -> String {
+        self.checks_of(task)
+            .map(|all| command_words(&all))
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn end(state: &'static str, code: i32, output: &str) -> CheckEnd {
+        CheckEnd {
+            state,
+            exit_code: Some(code),
+            output: output.into(),
+            why: match state {
+                "passed" => String::new(),
+                _ => format!("it ended with {code}"),
+            },
+        }
+    }
+
+    #[test]
+    fn it_passes_when_each_does_and_says_last_what_did_not() {
+        let both = one_end(vec![
+            ("app".into(), end("passed", 0, "fine\n")),
+            ("login".into(), end("passed", 0, "good\n")),
+        ]);
+        assert_eq!((both.state, both.exit_code), ("passed", Some(0)));
+        assert_eq!(both.why, "");
+        let one = one_end(vec![
+            ("app".into(), end("failed", 2, "broken\n")),
+            ("login".into(), end("passed", 0, "good\n")),
+            ("docs".into(), end("unsure", 0, "?\n")),
+        ]);
+        assert_eq!((one.state, one.exit_code), ("failed", Some(2)));
+        assert_eq!(one.why, "app: it ended with 2; docs: it ended with 0");
+        assert_eq!(
+            one.output,
+            "== login: passed\ngood\n\n== docs: unsure\n?\n\n== app: failed\nbroken"
+        );
+    }
+
+    #[test]
+    fn the_only_check_of_a_task_with_one_project_is_as_it_ended() {
+        let alone = one_end(vec![(String::new(), end("failed", 1, "broken\n"))]);
+        assert_eq!(alone.output, "broken\n");
+        assert_eq!(alone.why, "it ended with 1");
+    }
+}

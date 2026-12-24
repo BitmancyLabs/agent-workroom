@@ -431,6 +431,7 @@ impl Engine {
         if self.set_task_for_sure(task_id, TaskState::Merged, "merged") {
             self.drop_live(sid, true);
             self.drop_task_copies(task_id);
+            self.quiet_parts_end(task_id);
         }
     }
 

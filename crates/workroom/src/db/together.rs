@@ -3,7 +3,9 @@
 //!
 //! And what the database itself holds of such a task's parts, rows of `tasks` with `part_of` (`engine/task_parts.rs`). They
 //! go with the task's row. No Finish takes the task alone, or a part: an earlier Workroom, which a person can go back to,
-//! knows no parts and takes each for an ordinary task, but every Finish of it writes a row in `finish_line` first.
+//! knows no parts and takes each for an ordinary task, but every Finish of it writes a row in `finish_line` first, and moves
+//! that to `going`. Whoever takes the parts along says so in the column `parts`: it is more than 0, and one more with each
+//! time the row begins to go in. An earlier Workroom writes nothing there, and is refused both.
 //!
 //! No step of the database's version is needed for any of it: a table of its own, and a column with a default.
 
@@ -23,8 +25,11 @@ CREATE TRIGGER IF NOT EXISTS parts_go_with_task AFTER DELETE ON tasks WHEN OLD.p
   DELETE FROM tasks WHERE part_of = OLD.id;
 END;
 CREATE TRIGGER IF NOT EXISTS parts_no_finish BEFORE INSERT ON finish_line
-WHEN EXISTS (SELECT 1 FROM tasks WHERE part_of = NEW.task_id AND state != 'discarded')
-  OR EXISTS (SELECT 1 FROM tasks WHERE id = NEW.task_id AND part_of != 0)
+WHEN NEW.parts = 0 AND (EXISTS (SELECT 1 FROM tasks WHERE part_of = NEW.task_id AND state != 'discarded')
+  OR EXISTS (SELECT 1 FROM tasks WHERE id = NEW.task_id AND part_of != 0))
+BEGIN SELECT RAISE(ABORT, 'this task changes several projects, and this version of Workroom cannot finish them together'); END;
+CREATE TRIGGER IF NOT EXISTS parts_no_going BEFORE UPDATE OF state ON finish_line
+WHEN NEW.state = 'going' AND OLD.state != 'going' AND OLD.parts > 0 AND NEW.parts <= OLD.parts
 BEGIN SELECT RAISE(ABORT, 'this task changes several projects, and this version of Workroom cannot finish them together'); END;
 ";
 
@@ -84,6 +89,17 @@ mod tests {
             assert!(refused.contains("several projects"), "{refused}");
         }
         finishes(&c, 3).expect("any other task is");
+        // One in line when the person goes back to an earlier version does not go in either.
+        let set = |sql: &str| c.execute_batch(sql);
+        set("INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, parts) VALUES (1, 1, 9, 1, 1, 'waits', 'c', 1)")
+            .expect("by who takes its parts along it is");
+        let goes = "UPDATE finish_line SET state = 'going' WHERE task_id = 1";
+        assert!(set(goes)
+            .unwrap_err()
+            .to_string()
+            .contains("several projects"));
+        set("UPDATE finish_line SET state = 'going' WHERE task_id = 3").unwrap();
+        set("UPDATE finish_line SET state = 'going', parts = parts + 1 WHERE task_id = 1").unwrap();
     }
 
     #[test]

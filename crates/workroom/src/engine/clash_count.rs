@@ -31,12 +31,25 @@ impl Engine {
     /// or one whose files are being combined.
     pub fn clash_count(&self, task_id: i64) -> R<Value> {
         let found = self.beside_newest(task_id)?;
-        let files = &found.clashes.files;
+        let (mut newer, mut more) = (found.newer, !found.clashes.not_looked.is_empty());
+        let mut files = found.clashes.files;
+        // In the other projects it changes, each by that project's name.
+        for (part, there) in self
+            .parts_of(task_id)?
+            .iter()
+            .zip(self.parts_view(task_id)?)
+        {
+            let found = self.beside_newest(part["id"].as_i64().unwrap_or(0))?;
+            newer |= found.newer;
+            more |= !found.clashes.not_looked.is_empty();
+            let name = there["project"].as_str().unwrap_or("");
+            files.extend(found.clashes.files.iter().map(|f| format!("{name}: {f}")));
+        }
         Ok(json!({
-            "newer": found.newer,
+            "newer": newer,
             "count": files.len(),
             "files": files.iter().take(NAMED).collect::<Vec<_>>(),
-            "more": !found.clashes.not_looked.is_empty(),
+            "more": more,
         }))
     }
 

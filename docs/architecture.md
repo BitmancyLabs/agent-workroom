@@ -685,8 +685,8 @@ A task that changes other projects too (not to be used yet) has a part in each: 
 check, by that project's settings, through the same code as any task's. A part has no agent, conversation or turns of its
 own, is left out by the same view, and is answered 404 by its number. Only a person gives a task one, when they make
 it, in a project that they let this one's tasks change, that takes new work and that offers the task's agent. Such a
-task is not finished, updated or pushed until that is done for all its projects together: the engine says so, and a
-trigger on `finish_line` refuses it to an earlier Workroom, which knows no parts. Discarding the task discards them.
+task is not pushed, and its keep in a plain folder is not undone: both would take its own project alone. Two triggers on
+`finish_line` refuse its Finish to an earlier Workroom, which knows no parts. Discarding the task discards them.
 
 In a turn each of those projects has a work copy beside the task's, at `../more/NAME` (`engine/turn/keep_parts.rs`), with
 its own read-only view of git. The agent is told where each is, and each project's own instructions. After the turn each
@@ -694,7 +694,21 @@ is brought back, looked at for sign-in tokens and committed by itself, on the pa
 turn by its project's name, and the others are kept. So it is after a turn that a stop of Workroom cut. Each project
 holds the task as its own does: the stricter answer to every request, only the places on the network that all of them
 name, no turn while one is paused or may not be changed any more, and always a sandbox, also where the task's own project
-asks for none. The setup and the check of the other projects do not run yet.
+asks for none. Each project's setup runs on its copy.
+
+One commit stands for the work in all of them: the task's own newest commit names each part's in its message
+(`Workroom-Part: ID COMMIT`, `engine/parts_heads.rs`), and where only another project's work moved on, a commit that
+changes no file says so. So whatever holds for a commit, a check, a workflow's step or the diff a person looked at, holds
+for the whole. The check is each changed project's own, one after the other, and passes when all of them do
+(`engine/whole_check.rs`). Update brings each copy up to date with its project, and the agent combines what clashes in
+whichever it is (`engine/parts_update.rs`).
+
+There is one Finish (`engine/finish_parts.rs`). It holds the line of finished work of each of the projects, tries first
+whether the work fits into every one, aside, and puts nothing in where it does not. Then it goes into one after the other,
+as one commit in each that has the task's name, the task's own project last. Nothing takes work out of a project
+again: where Workroom is stopped in between, or somebody commits to a project in those moments, a part of it is in, the
+task says in which project, stays unfinished, and the next look or Finish puts in the rest. Each project's command after Finish runs there. A
+message to the finished task gives it a copy of each project again, from what is there then.
 
 ## The parts
 

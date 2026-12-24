@@ -12,6 +12,7 @@ import { toast } from "../lib/toast";
 import { combiner, doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
 import { CLOSE_TITLE, CLOSED } from "./done";
 import { StatePill } from "./pills";
+import { partsOf } from "./Diff";
 import { keepChoice, letAgentCombine, useChooseVersions, type Pick, type Versions } from "./versions";
 
 // The project's own commands that run once the work is in, for the task and once for all that are finished together.
@@ -19,8 +20,29 @@ const commandsAfter = (diff: any, folder: string) =>
   (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in ${folder}, outside the sandbox: ${diff.after_finish}` : "")
   + (diff?.after_group ? `${diff.after_finish ? ". And once" : " Then, once"} for all that is finished together, it runs there: ${diff.after_group}` : "");
 
+/** The projects a task's work goes into: how many files change in each, and where they go there. */
+export const changesByProject = (diff: any, base: string): { name: string; count: number; where: string }[] =>
+  [{ name: diff?.project ?? "", base, d: diff }, ...partsOf(diff).map((p) => ({ name: p.project, base: p.into, d: p }))]
+    .map(({ name: n, base: b, d }) => ({ name: n, count: d?.files?.length ?? 0, where: d?.kept ? "its folder" : b }))
+    .filter((x) => x.count > 0);
+
+function finishSeveralAsk(diff: any, base: string): { title: string; body: string; yes: string } {
+  const all = changesByProject(diff, base);
+  const left = [diff, ...partsOf(diff)].reduce((n, d) => n + (d?.uncommitted ?? 0), 0);
+  const commands = [{ name: diff.project, d: diff }, ...partsOf(diff).map((p) => ({ name: p.project, d: p }))].filter(({ d }) => d?.after_finish || d?.after_group).map(({ name }) => name);
+  return {
+    title: all.length > 1 ? `Add this task's work to ${all.length} projects?` : `Add this task's work to ${all[0]?.name ?? diff.project}?`,
+    body: `The task's work as you read it goes into ${all.map((x) => `${x.name} (${x.where}, ${plural(x.count, "file")})`).join(", ") || diff.project}. `
+      + "Workroom tries all of it first: where one of them has newer work that doesn't fit, nothing goes in anywhere."
+      + (left ? ` ${plural(left, "file")} in the work copies ${left === 1 ? "is" : "are"} not committed and not part of this: send a follow-up first, or they stay behind.` : "")
+      + (commands.length ? ` Then Workroom runs the commands for after Finish of ${commands.join(" and ")}, outside the sandbox.` : ""),
+    yes: all.length > 1 ? "Add to all of them" : "Add the work",
+  };
+}
+
 // What the confirm says a Finish does, from the task's diff: the branch at the commit read, into the base branch.
 export function finishAsk(diff: any, base: string): { title: string; body: string; yes: string } {
+  if (partsOf(diff).length) return finishSeveralAsk(diff, base);
   const files = diff?.files?.length ?? 0;
   // Finish of a task that changed no file closes it: nothing goes into the project, and nothing waits in line.
   if (diff?.files && !files && !diff.uncommitted) return { title: "Close this task?", body: CLOSE_TITLE, yes: "Close it" };
@@ -49,8 +71,10 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
 
 /** Finish refused for newer work in the base on the same files (the answer's `api.combine`): what the page asks then,
  *  so that one press goes on, where the person was before told to find another button. */
-export type Combine = { base: string; files: string[]; under_way: boolean; why?: string; who?: string; by?: string | null };
-export function combineAsk({ base, files, under_way, why, who, by }: Combine): { title: string; body: string; yes: string } {
+export type Combine = { base: string; in?: string; files: string[]; under_way: boolean; why?: string; who?: string; by?: string | null };
+export function combineAsk({ base: branch, in: other, files, under_way, why, who, by }: Combine): { title: string; body: string; yes: string } {
+  // `in`: the project it is in, of a task that changes several. Nothing went into any of them, then.
+  const base = other ? "any of its projects" : branch;
   // `by`: the agent that wrote the work, where the task goes through several.
   const agent = by || "The agent", it = combiner(by);
   // The project's command that writes some of these files did not work: that is why they are the agent's to combine.
@@ -59,12 +83,12 @@ export function combineAsk({ base, files, under_way, why, who, by }: Combine): {
   const which = files.length ? ` (${some})` : "";
   return under_way ? {
     title: "The two versions are not combined yet",
-    body: `${agent} has not finished combining this task with the newer work in ${base}${which}. Nothing was added to ${base}. It can go on with it now; you finish when it is done.`,
+    body: `${agent} has not finished combining this task with the newer work in ${other ? `the project ${other}` : base}${which}. Nothing was added to ${base}. It can go on with it now; you finish when it is done.`,
     yes: `Let ${it} go on`,
   } : {
     title: `Newer work changed the same ${files.length === 1 ? "file" : "files"}`,
     // `who`: the server's sentence that names the other task, or the person, where that is known.
-    body: `${who || `Since this task started, ${base} got other work that changed ${files.length === 1 ? "a file" : files.length ? `${files.length} files` : "files"} this task changed too${which}`}. Nothing was added to ${base}. `
+    body: `${other ? `In the project ${other}: ` : ""}${who || `${other ? "since" : "Since"} this task started, ${other ? "it" : base} got other work that changed ${files.length === 1 ? "a file" : files.length ? `${files.length} files` : "files"} this task changed too${which}`}. Nothing was added to ${base}. `
       + `${agent} can combine the two so that both are kept; you finish when it is done.`,
     yes: `Let ${it} combine them`,
   };
@@ -83,7 +107,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     const at = head || diff?.head;
     if (!at) { toast("The task has no work to merge yet.", true); return false; }
     if (!(await confirm({ name: "task-finish", ...finishAsk({ ...diff, head: at }, base), no: "Not yet" }))) return false;
-    const ok = diff?.kept ? "Kept in your folder." : `Added to ${base}.`;
+    const ok = partsOf(diff).length ? "Added to its projects." : diff?.kept ? "Kept in your folder." : `Added to ${base}.`;
     const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, choices });
     // Some files have two versions: the answer names them, and the person chooses before anything changes.
     const asked: { versions?: Versions; combine?: Combine } = {};

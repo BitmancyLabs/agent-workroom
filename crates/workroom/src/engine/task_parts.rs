@@ -9,9 +9,10 @@
 //! **Only a person gives a task a part**, when they make it, and only in a project they chose for that before
 //! (`together.rs`). That project must take new work and offer the task's agent.
 //!
-//! **Nothing goes in by halves.** Until a Finish takes the task and all its parts together, such a task is not finished,
-//! updated or pushed ([`Engine::not_with_parts`]), nor by an earlier Workroom, which the database refuses
-//! (`db/together.rs`). Discarding the task discards its parts (`tasks.rs`).
+//! **Nothing goes in by halves.** One Finish takes the task and all its parts (`finish_parts.rs`), and one Update brings
+//! each up to date (`parts_update.rs`). What takes the task's own project alone is refused: a push and the undoing of a
+//! keep ([`Engine::not_with_parts`]), and any Finish of an earlier Workroom, by the database (`db/together.rs`).
+//! Discarding the task discards its parts (`tasks.rs`).
 //!
 //! Area: Project setup.
 
@@ -80,6 +81,25 @@ impl Engine {
             }
             tx.commit().map_err(|e| format!("database: {e}"))
         })
+    }
+
+    /// The tasks that change other projects too, for the lists of tasks.
+    pub(super) fn tasks_with_parts(&self) -> HashSet<i64> {
+        let of = "SELECT DISTINCT part_of FROM tasks WHERE part_of != 0 AND state != 'discarded'";
+        let rows = self.db(|c| db::rows(c, of, [])).unwrap_or_default();
+        rows.iter().filter_map(|r| r["part_of"].as_i64()).collect()
+    }
+
+    /// The row whose files are meant by a request about a task that names a project: the task's own, or its part there.
+    pub fn work_there(&self, task_id: i64, project: Option<&str>) -> R<i64> {
+        let Some(project) = project.filter(|p| !p.is_empty()) else {
+            return Ok(task_id);
+        };
+        let parts = self.parts_of(task_id)?;
+        let there = project.parse::<i64>().unwrap_or(0);
+        let part = parts.iter().find(|p| p["project_id"] == there);
+        part.and_then(|p| p["id"].as_i64())
+            .ok_or_else(|| no(404, "the task changes no such project"))
     }
 
     /// The other projects a task changes too, as the page is told: their numbers and names. One that went to another
@@ -152,6 +172,7 @@ mod tests {
     fn linked(p: &Place, name: &str) -> i64 {
         let folder = p.dir.join(name);
         std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "one\n").unwrap();
         let id =
             p.e.db(|c| project_folder::for_a_test(c, name, &folder.to_string_lossy()))
                 .unwrap();
@@ -209,12 +230,30 @@ mod tests {
         p.e.make_parts(task, &[docs]).unwrap();
         let row = p.e.row("tasks", task).unwrap();
         let head = worktree::head(Path::new(row["worktree"].as_str().unwrap())).unwrap();
-        refused(
-            p.e.merge(task, Some(&head), None),
-            409,
-            "changes other projects too",
-        );
-        refused(p.e.update(task, false), 409, "Not updated");
+        // Before its first turn it has no copy there, and so no work: this program's own folder is not looked at.
+        assert!(p.e.parts_with_work(task).unwrap().is_empty());
+        // What names no work in the other project is not what the person looked at, once there is some.
+        refused(p.e.not_with_parts(task, "pushed"), 409, "Not pushed");
+        for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"]] {
+            let mut git = std::process::Command::new("git");
+            let ran = git.current_dir(p.dir.join("docs")).args(args).status();
+            assert!(ran.unwrap().success());
+        }
+        worktree::commit_all(&p.dir.join("docs"), "first", "test").unwrap();
+        p.e.parts_worktrees(task, "person").unwrap();
+        let part = part_rows(&p)[0]["id"].as_i64().unwrap();
+        let there = p.e.row("tasks", part).unwrap()["worktree"].clone();
+        let there = PathBuf::from(there.as_str().unwrap());
+        assert!(there.starts_with(p.dir.path()), "{}", there.display());
+        std::fs::write(there.join("d.txt"), "new\n").unwrap();
+        worktree::commit_all(&there, "there", "test").unwrap();
+        refused(p.e.merge(task, Some(&head), None), 409, "not the one you");
+        assert!(!p.dir.join("docs").join("d.txt").exists());
+        // A copy that is gone is said, and not taken for one without work.
+        let away = p.dir.join("away");
+        std::fs::rename(&there, &away).unwrap();
+        refused(p.e.parts_with_work(task), 409, "is not there");
+        std::fs::rename(&away, &there).unwrap();
         p.e.discard(task).unwrap();
         assert_eq!(part_rows(&p)[0]["state"], "discarded");
         assert_eq!(p.e.parts_view(task).unwrap(), [Value::Null; 0]);

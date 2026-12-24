@@ -587,8 +587,8 @@ impl Engine {
         }
         // A project whose check runs only when the person asks for it.
         let asked_only = self
-            .row("projects", task["project_id"].as_i64().unwrap_or(0))
-            .is_ok_and(|p| check_when(&p) == "asked");
+            .checks_of(&task)
+            .is_ok_and(|all| all.iter().any(|c| check_when(&c.project) == "asked"));
         if asked_only {
             return;
         }
@@ -596,7 +596,9 @@ impl Engine {
         let head = worktree::head(wt).unwrap_or_default();
         // Nothing of the task's own to check (a turn that only answered, or failed before it did anything): a check
         // would be of the base, and a failure in it would be sent to an agent that has nothing to do with it.
-        if worktree::same_files(wt, task["base_sha"].as_str().unwrap_or(""), &head) {
+        if worktree::same_files(wt, task["base_sha"].as_str().unwrap_or(""), &head)
+            && !self.parts_differ(task_id)
+        {
             return;
         }
         let last = self.last_check(task_id);
@@ -610,9 +612,7 @@ impl Engine {
     /// the check of whoever asked for it: the person's ask is not shown as Workroom's own after-turn check.
     pub(super) fn start_check(self: &Arc<Self>, task_id: i64, by: &str) -> R<()> {
         let task = self.row("tasks", task_id)?;
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let command = project["check_command"].as_str().unwrap_or("").to_string();
-        if command.is_empty() {
+        if self.checks_of(&task)?.is_empty() {
             return Err(no(
                 409,
                 "this project has no check command; set one beside the project",
@@ -730,7 +730,9 @@ impl Engine {
         let Ok(project) = self.row("projects", task["project_id"].as_i64().unwrap_or(0)) else {
             return;
         };
-        let command = project["check_command"].as_str().unwrap_or("").to_string();
+        // Each project's own, where the task changes several (`whole_check.rs`).
+        let checks = self.checks_of(&task).unwrap_or_default();
+        let command = whole_check::command_words(&checks);
         let worktree = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
         if command.is_empty() || !worktree.is_dir() {
             return;
@@ -750,7 +752,7 @@ impl Engine {
         // A place on this machine, which one that runs in the project's CI needs none of. A task that is finished or
         // discarded meanwhile gives up its wait. Its time begins after it.
         let was_closed = TaskState::is_closed(&task);
-        let here = !check_ci::in_ci(&project);
+        let here = checks.iter().any(|c| !check_ci::in_ci(&c.project));
         let why_gone = std::cell::Cell::new("");
         let stop = Stop::default();
         lock(&self.check_stops).insert(task_id, stop.clone());
@@ -782,17 +784,29 @@ impl Engine {
             why,
         };
         let open = self.with_no_sandbox(task_id, by);
+        let mut each = Value::Null;
         // A task whose agent the settings do not offer gets no check: it is not run with the project's agent instead.
         // The check itself runs with the project's tool folders and folders shown, which are the task's agent's too.
         let end = match self.agent_of_task(task_id) {
             _ if given_up => not_run(why_gone.get().into()),
-            Ok(_) => self.check_commit(
-                (cid, &format!("t{task_id}"), &stop.asked),
-                &project,
-                &worktree,
-                &head,
-                open.as_ref(),
-            ),
+            Ok(_) => {
+                let mut ends = Vec::new();
+                for one in &checks {
+                    if stop.asked() {
+                        break;
+                    }
+                    let end = self.check_commit(
+                        (cid, &one.key, &stop.asked),
+                        &one.project,
+                        &one.worktree,
+                        &one.head,
+                        open.as_ref(),
+                    );
+                    ends.push((one.name.clone(), end));
+                }
+                each = whole_check::for_the_record(&checks, &ends);
+                whole_check::one_end(ends)
+            }
             Err(refused) => not_run(refused.text),
         };
         lock(&self.check_stops).remove(&task_id);
@@ -822,13 +836,14 @@ impl Engine {
             )
         });
         // Kept and recorded before the closing event, so whoever acts on the event finds both.
-        self.note(
-            task_id,
-            "workroom",
-            "check.run",
-            json!({"check": cid, "by": by, "command": command, "in_ci": check_ci::in_ci(&project), "no_sandbox": open.is_some() && here, "head": head, "state": end.state, "exit_code": end.exit_code,
-                   "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
-        );
+        let mut detail = json!({"check": cid, "by": by, "command": command, "in_ci": !here, "no_sandbox": open.is_some() && here, "head": head, "state": end.state, "exit_code": end.exit_code,
+                   "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)});
+        if !each.is_null() {
+            detail["command"] = json!("each project's check");
+            detail["why"] = json!("");
+            detail["checks"] = each;
+        }
+        self.note(task_id, "workroom", "check.run", detail);
         let failed = check_fix::failures(&output);
         self.emit(
             task_id,

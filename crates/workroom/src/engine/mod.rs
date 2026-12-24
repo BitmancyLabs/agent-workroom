@@ -103,6 +103,7 @@ mod finish_combine;
 mod finish_command;
 mod finish_line;
 mod finish_online;
+mod finish_parts;
 mod gate;
 mod git_view;
 mod glance;
@@ -134,6 +135,7 @@ mod named_files;
 mod new_task;
 mod news;
 mod no_sandbox;
+mod not_kept;
 mod notices;
 mod offers;
 mod office;
@@ -147,7 +149,10 @@ mod own_lists;
 mod own_servers;
 mod own_words;
 mod packages;
+mod part_copies;
 mod parts;
+mod parts_heads;
+mod parts_update;
 mod parts_worktrees;
 mod per_turn;
 mod pi_thinking;
@@ -220,6 +225,7 @@ mod waits;
 mod warm;
 mod web;
 mod who_runs;
+mod whole_check;
 pub mod whose_move;
 mod work_file;
 mod workflows;
@@ -830,7 +836,7 @@ pub struct Live {
     handed_from: Mutex<String>,
     /// The copies of the other projects the task changes too (`turn/keep_parts.rs`), each with the commit it holds, as
     /// `handed_from` says it of the work copy.
-    parts: Mutex<Vec<turn::PartCopy>>,
+    parts: Mutex<Vec<part_copies::PartCopy>>,
     /// The next turn gets a new sandbox: this one's work copy holds a file a turn was refused for (`own_lists.rs`),
     /// which the person puts right in the task's worktree.
     remake: AtomicBool,
@@ -892,7 +898,7 @@ struct TurnCtx {
     /// The person's folders the turn's sandbox shows (`Live::shares`).
     shares: Vec<Value>,
     /// The other projects' copies the turn can change (`Live::parts`).
-    parts: Vec<turn::PartCopy>,
+    parts: Vec<part_copies::PartCopy>,
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
     /// program never starts.
     allowed: Vec<i64>,

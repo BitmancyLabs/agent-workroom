@@ -32,13 +32,14 @@ export function useClashes(v: any): Clashes | null {
 /** "3 files", and "none" when what is newer fits. */
 export const clashesInShort = (c: Clashes): string => (c.count ? `${c.more ? "at least " : ""}${filesWord(c.count)}` : c.more ? "not known: too many files" : "none");
 
-/** The files by name, and what comes of it; nothing when none clashes. `kept`: the project is a plain folder. */
-export function ClashingFiles({ id, clashes: c, project, className }: { id: string; clashes: Clashes | null; project: any; className?: string }) {
+/** The files by name, and what comes of it; nothing when none clashes. `several`: the task changes other
+ *  projects too, and a file there is named with its project. */
+export function ClashingFiles({ id, clashes: c, project, several = false, className }: { id: string; clashes: Clashes | null; project: any; several?: boolean; className?: string }) {
   if (!c?.count) return null;
   const named = c.files.slice(0, NAMED), rest = c.count - named.length;
   return (
     <p id={id} className={`m-0 mt-2 text-pretty wrap-anywhere ${className ?? ""}`}>
-      <b>{`${clashesInShort(c)} ${c.count === 1 ? "clashes" : "clash"} with ${project.history ? "your folder's newest files" : `the newest ${project.base_branch}`}: `}</b>
+      <b>{`${clashesInShort(c)} ${c.count === 1 ? "clashes" : "clash"} with ${several ? "the newest files of its projects" : project.history ? "your folder's newest files" : `the newest ${project.base_branch}`}: `}</b>
       {`${named.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}. `}
       {`Both sides changed ${c.count === 1 ? "it, so it has" : "them, so they have"} to be combined, or one version chosen, before this work goes in.`}
     </p>

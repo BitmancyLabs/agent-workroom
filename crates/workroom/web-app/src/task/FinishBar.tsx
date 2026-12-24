@@ -6,6 +6,7 @@ import { CUT_FINISH, short } from "../lib/words";
 import { PutInProject } from "./ChatFiles";
 import { ClashingFiles, useClashes } from "./ClashCount";
 import { filesWord, type Size } from "./Diff";
+import { changesByProject } from "./finish";
 import { HandOn } from "./HandOn";
 
 /** What the task offers now, by the name of the action: is it shown, its words, and what it does. */
@@ -19,18 +20,20 @@ export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }
   if (v.chat) return <ChatBar id={id} diff={diff} offered={offered} />;
   // A plain folder Workroom keeps the history of: said without branches, commits or merges.
   const kept = !!v.project.history;
+  const several: any[] = v.task.also ?? [];
   const head = short(looked ?? "").slice(0, 7);
   return (
     <div className="box finish-bar">
       <div className="fb-text">
         {cut && show.merge ? <div id="fin-cut" className="warn-text">{CUT_FINISH}</div> : null}
-        {kept ? <FolderWords diff={diff} diffError={diffError} size={size} words={words} />
+        {several.length ? <SeveralWords diff={diff} diffError={diffError} size={size} words={words} branch={v.project.base_branch} />
+          : kept ? <FolderWords diff={diff} diffError={diffError} size={size} words={words} />
           : <CodeWords diff={diff} diffError={diffError} size={size} words={words} branch={v.project.base_branch} />}
-        <ClashingFiles id="fin-clashes" clashes={clashes} project={v.project} className="small" />
+        <ClashingFiles id="fin-clashes" clashes={clashes} project={v.project} several={several.length > 0} className="small" />
       </div>
       <div className="row">
         <ActionButton name="update" offered={offered}>{words.update}</ActionButton>
-        <ActionButton name="merge" main={!cut} offered={offered}>{head && show.merge && !kept ? `Finish ${head}` : words.merge}</ActionButton>
+        <ActionButton name="merge" main={!cut} offered={offered}>{head && show.merge && !kept && !several.length ? `Finish ${head}` : words.merge}</ActionButton>
       </div>
       <HandOn id={id} task={v.task} />
     </div>
@@ -68,6 +71,21 @@ function FolderWords({ diff, diffError, size, words }: WordsOf) {
         <div><b>{words.merge}</b>: puts the agent's work into your folder. Files you changed meanwhile stay as you left them.</div>
       </div>
       <div id="diff-head" className="small dim">{headLine(diff, diffError, () => `${filesWord(size.files)} changed`, "The task has not started yet.")}</div>
+    </>
+  );
+}
+
+/** Of a task that changes several projects: what it changes in each, and that it goes in whole or not at all. */
+function SeveralWords({ diff, diffError, size, words, branch }: WordsOf & { branch: string }) {
+  const all = diff ? changesByProject(diff, branch) : [];
+  return (
+    <>
+      <div>Finishing takes <b>the version you read</b>, in every project this task changes.</div>
+      <div id="fin-what" className="small dim">
+        <div><b>{words.update}</b>: gives the task what is new in each of them.</div>
+        <div><b>{words.merge}</b>: puts the work into each of them. Nothing goes in unless all of it fits.</div>
+      </div>
+      <div id="diff-head" className="small dim">{headLine(diff, diffError, () => `${filesWord(size.files)} changed: ${all.map((x) => `${x.count} in ${x.name}`).join(", ")}`, "The task has not started yet.")}</div>
     </>
   );
 }

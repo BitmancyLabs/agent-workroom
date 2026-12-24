@@ -6,7 +6,8 @@
 //!
 //! Area: Finish.
 
-use super::tasks::{has_worktree, NewWorktree, WORKTREE_MADE};
+use super::part_copies::has_worktree;
+use super::tasks::{NewWorktree, WORKTREE_MADE};
 use super::*;
 
 impl Engine {
@@ -66,8 +67,58 @@ impl Engine {
         }
     }
 
+    /// A turn begins: the task gets a copy again of each project its work went into since, from that project as it is now.
+    pub(super) fn parts_again(&self, task_id: i64) -> R<()> {
+        for part in self.parts_of(task_id)? {
+            if part["state"] != TaskState::Merged {
+                continue;
+            }
+            let id = part["id"].as_i64().unwrap_or(0);
+            // What follows its finish may still have to be done, and looks at the row as it is.
+            self.finish_not_owed(id)?;
+            let project = self.row("projects", part["project_id"].as_i64().unwrap_or(0))?;
+            let name = project["name"].as_str().unwrap_or("");
+            let failed = |e: String| {
+                no(
+                    409,
+                    format!("the task's copy of {name} could not be made again: {e}"),
+                )
+            };
+            let (repo, base) = (Path::new(project.folder()), project.base_branch());
+            let branch = part["branch"].as_str().unwrap_or("");
+            let wt = Path::new(part["worktree"].as_str().unwrap_or(""));
+            self.save_kept(&project, &format!("task {task_id} was taken up again"))?;
+            if wt.is_dir() && !worktree::is_worktree(wt) {
+                self.remove_worktree(repo, wt).map_err(failed)?;
+            }
+            if !wt.is_dir() {
+                worktree::worktree_readd(repo, wt, branch, base).map_err(failed)?;
+            }
+            let message = format!("Merge {base} into {branch} (Workroom)");
+            if let worktree::Updated::Conflicts(files) =
+                worktree::restart_from_base(wt, base, &message).map_err(failed)?
+            {
+                worktree::leave_update(wt).map_err(failed)?;
+                return Err(failed(format!(
+                    "what it had there clashes with the project now, in {}",
+                    files.join(", ")
+                )));
+            }
+            let tip = worktree::head_of(repo, base).map_err(failed)?;
+            self.part_is_at(id, &tip, wt).map_err(failed)?;
+            self.db(|c| task_state(c, id, TaskState::New, ""))?;
+            self.happened(
+                "workroom",
+                "task.reopen",
+                &subject(id),
+                json!({"part_of": task_id, "branch": branch, "base": base, "base_sha": tip}),
+            );
+        }
+        Ok(())
+    }
+
     /// A discarded task is taken up again: so are its parts, each back on its branch with the work it had. Those of a
-    /// task that was not discarded are there already.
+    /// task that was not discarded are there already, or are made again with its turn ([`Engine::parts_again`]).
     pub(super) fn parts_back(&self, task_id: i64) -> R<()> {
         let gone = self.db(|c| {
             db::rows(

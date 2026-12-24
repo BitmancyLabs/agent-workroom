@@ -353,6 +353,7 @@ impl Engine {
         let all = waits::HoldsAll::default();
         // And those whose finished work waits to go into the project (`finish_line.rs`).
         let mut finished = self.finish_view();
+        let several = self.tasks_with_parts();
         for task in tasks.iter_mut() {
             facts.add_to(task, every);
             // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
@@ -364,6 +365,9 @@ impl Engine {
             task["command_waits"] = heavy.remove(&tid).unwrap_or(Value::Null);
             task["own_words_tries"] = json!(self.own_words_tries(tid));
             task["finish_line"] = finished.remove(&tid).unwrap_or(Value::Null);
+            if several.contains(&tid) {
+                task["several"] = json!(true);
+            }
             actions::show_own_agent(task);
             task["chat"] = json!(chats_id == Some(&task["project_id"]));
             // `/api/state` carries the per-agent report map at top level; omit the raw blob from each task row.
@@ -399,8 +403,13 @@ impl Engine {
             .find(|p| p["kind"] == chats::CHATS)
             .map(|p| p["id"].clone());
         projects.retain(|p| p["kind"] != chats::CHATS);
+        let mut together = self.together_now()?;
         for project in projects.iter_mut() {
             self.add_to_project(project, &agents, &granted);
+            // The other projects its tasks may change; nothing where no task can be given one.
+            if let (Some(now), Some(id)) = (&mut together, project["id"].as_i64()) {
+                project["together"] = json!(now.remove(&id).unwrap_or_default());
+            }
         }
         let facts = TaskFacts::of(beside, &held);
         self.add_to_tasks(&mut tasks, &facts, &every, chats_id.as_ref());
@@ -663,7 +672,30 @@ impl Engine {
     }
 
     pub fn diff(&self, task_id: i64) -> R<Value> {
-        self.diff_cut(task_id, MAX_PATCH)
+        let mut diff = self.diff_cut(task_id, MAX_PATCH)?;
+        // Read at Finish as one with it: the task's own commit names theirs (`parts_heads.rs`).
+        let also = self.parts_diff(task_id, MAX_PATCH)?;
+        if !also.is_empty() {
+            let own = self.task(task_id)?.project_id;
+            diff["project"] = json!(self.project(own)?.name.as_str());
+            diff["also"] = json!(also);
+        }
+        Ok(diff)
+    }
+
+    /// The work of a task in the other projects it changes, each as `diff` gives a task's, with its project.
+    fn parts_diff(&self, task_id: i64, max_patch: usize) -> R<Vec<Value>> {
+        let (parts, names) = (self.parts_of(task_id)?, self.parts_view(task_id)?);
+        let mut all = Vec::new();
+        for (part, name) in parts.iter().zip(names) {
+            let mut diff = self.diff_cut(part["id"].as_i64().unwrap_or(0), max_patch)?;
+            diff["project_id"] = name["project_id"].clone();
+            diff["project"] = name["project"].clone();
+            let other = self.project(part["project_id"].as_i64().unwrap_or(0))?;
+            diff["into"] = json!(other.base_branch());
+            all.push(diff);
+        }
+        Ok(all)
     }
 
     /// The task's change as `diff` gives it, with its patch cut at `max_patch` bytes: 0 for the list of files alone.
@@ -770,6 +802,14 @@ impl Engine {
         self.no_side_as_task(&task_id.unwrap_or(0).to_string())?;
         let (total, entries) = self.record_last(limit, &mut asked(task_id, actions))?;
         Ok(json!({"total": total, "entries": entries}))
+    }
+
+    /// Whether the record has an entry of this action about a row of `tasks`, a task's part in another project too, whose
+    /// detail says `value` under `key`.
+    pub(super) fn is_recorded(&self, id: i64, action: &str, key: &str, value: &str) -> R<bool> {
+        let mut of_it = asked(Some(id), Some(action));
+        let (total, _) = self.record_last(1, &mut |e| of_it(e) && e["detail"][key] == value)?;
+        Ok(total != 0)
     }
 
     /// The record's last `limit` entries that are an organization's or this computer's own, newest last, as

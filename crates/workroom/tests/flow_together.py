@@ -6,8 +6,8 @@ from flowlib import check, idle, new_repo, Workroom
 # fits: crates/workroom/src/engine/together.rs crates/workroom/src/engine/task_parts.rs crates/workroom/src/db/together.rs
 # seconds: 5
 def together(base, others):
-    """A task that changes another project too: only where the person chose that before, never by halves, and its part
-    there is a task to nobody. Its agent works in its own project alone still."""
+    """A task that changes another project too: only where the person chose that before, and its part there is a task to
+    nobody. What would take one of them alone is refused."""
     h = Workroom(base / "h-together", {"WORKROOM_TEST_TOGETHER": "1"}).start(); others.append(h)
     app, login, docs = (h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"together-{n}")), "name": n})["id"] for n in ("app", "login", "docs"))
     ask = lambda *also, project=app: h.call("POST", "/api/tasks", {"project_id": project, "title": "Sign in", "prompt": "writenow a.txt one",
@@ -29,8 +29,8 @@ def together(base, others):
     part = [h.call("GET", f"/api/tasks/{t + 1}")[0], h.call("POST", f"/api/tasks/{t + 1}/start")[0], h.call("POST", f"/api/tasks/{t + 1}/discard")[0]]
     check(part == [404, 404, 404], "its part in the other project is no task to ask for, start or discard", str(part))
     h.ok("POST", f"/api/tasks/{t}/start"); h.wait(t, idle)
-    s, said = h.finish(t)
-    check(s == 409 and "changes other projects too" in said["error"] and h.task(t)["task"]["state"] == "idle", "it is not finished by halves", str(said))
+    s, said = h.call("POST", f"/api/tasks/{t}/publish", {})
+    check(s == 409 and "changes other projects too" in said["error"] and h.task(t)["task"]["state"] == "idle", "it is not pushed by halves", str(said))
     h.kill(); h.start(); h.wait(t, idle)
     check(tasks() == [t] and h.task(t)["task"]["also"] == seen, "after a restart it is as it was")
     h.ok("POST", f"/api/tasks/{t}/discard")

@@ -417,6 +417,9 @@ impl Engine {
         } else if author {
             commit = self.recover_work(sid, task_id).unwrap_or_default();
             self.recover_parts(sid, task_id);
+            if let Some(named) = self.name_recovered(task_id) {
+                commit = named;
+            }
         }
         let _ = self.db(|c| {
             db::exec(

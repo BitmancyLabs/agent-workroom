@@ -12,35 +12,10 @@
 
 use super::keep_work::takeback_lines;
 use super::*;
+use crate::engine::part_copies::{has_worktree, PartCopy, MORE};
 
 /// The file in a session's folder that says which further copy belongs to which part: `[{"name", "part"}]`.
 const LIST: &str = "parts.json";
-/// The folder of the further copies beside the work copy (`fence::session`).
-const MORE: &str = "more";
-
-/// A copy of another project that a turn can change.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(in crate::engine) struct PartCopy {
-    /// The part's row in `tasks`.
-    pub id: i64,
-    /// What its folder is called in the sandbox: plain letters, from the project's name, no two the same.
-    pub name: String,
-    /// The project's own name.
-    pub project: String,
-    pub worktree: PathBuf,
-    pub branch: String,
-    pub base: String,
-    /// The commit the copy holds; empty when it is not known to hold one, and before it is handed in.
-    pub held: String,
-}
-
-impl PartCopy {
-    /// Where the agent finds it, from its working folder.
-    pub fn here(&self) -> String {
-        format!("../{MORE}/{}", self.name)
-    }
-}
-
 /// What became of a turn's work in the other projects.
 #[derive(Default)]
 pub(super) struct KeptParts {
@@ -54,67 +29,7 @@ pub(super) struct KeptParts {
     pub pending: Option<String>,
 }
 
-/// Names for the folders of these projects, `(name, number)`, in their order.
-fn plain_names(projects: &[(&str, i64)]) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for (name, id) in projects {
-        let plain = match slug(name) {
-            none if none.is_empty() => format!("project-{id}"),
-            plain => plain,
-        };
-        let taken = names.contains(&plain);
-        names.push(if taken {
-            format!("{plain}-{id}")
-        } else {
-            plain
-        });
-    }
-    names
-}
-
 impl Engine {
-    /// The copies a turn of the task gets now, before they are handed in. A side question gets its task's.
-    pub(in crate::engine) fn copies_of_parts(&self, task_id: i64) -> R<Vec<PartCopy>> {
-        let parts = self.parts_of(together::whose_parts(&self.task(task_id)?))?;
-        let mut copies = Vec::new();
-        for part in &parts {
-            let project = self.project(part["project_id"].as_i64().unwrap_or(0))?;
-            let text = |key: &str| part[key].as_str().unwrap_or("").to_string();
-            if !super::super::tasks::has_worktree(part) {
-                return Err(no(
-                    409,
-                    format!(
-                        "the task's copy of {} is not there: {}",
-                        project.name,
-                        text("worktree")
-                    ),
-                ));
-            }
-            copies.push((
-                project.id,
-                PartCopy {
-                    id: part["id"].as_i64().unwrap_or(0),
-                    name: String::new(),
-                    project: project.name.to_string(),
-                    worktree: PathBuf::from(text("worktree")),
-                    branch: text("branch"),
-                    base: text("base_sha"),
-                    held: String::new(),
-                },
-            ));
-        }
-        let named: Vec<(&str, i64)> = copies
-            .iter()
-            .map(|(id, c)| (c.project.as_str(), *id))
-            .collect();
-        let names = plain_names(&named);
-        Ok(copies
-            .into_iter()
-            .zip(names)
-            .map(|((_, copy), name)| PartCopy { name, ..copy })
-            .collect())
-    }
-
     /// Hand these in to a sandbox just made, whose folder is `dir`.
     pub(in crate::engine) fn hand_in_parts(
         &self,
@@ -241,11 +156,16 @@ impl Engine {
 
     /// Bring back and commit what the turn did in the other projects. Before the sandbox can end for what became of
     /// the task's own work: it holds the only copy of this.
-    pub(super) fn keep_parts(&self, live: &Arc<Live>, ctx: &TurnCtx) -> KeptParts {
+    pub(super) fn keep_parts(
+        &self,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        ended_well: bool,
+    ) -> KeptParts {
         let mut kept = KeptParts::default();
         let parts = lock(&live.parts).clone();
         for part in parts {
-            let held = self.keep_part(live, ctx, &part, &mut kept);
+            let held = self.keep_part(live, ctx, (&part, ended_well), &mut kept);
             if let Some(p) = lock(&live.parts).iter_mut().find(|p| p.id == part.id) {
                 p.held = held;
             }
@@ -258,7 +178,7 @@ impl Engine {
         &self,
         live: &Arc<Live>,
         ctx: &TurnCtx,
-        part: &PartCopy,
+        (part, ended_well): (&PartCopy, bool),
         kept: &mut KeptParts,
     ) -> String {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
@@ -345,7 +265,7 @@ impl Engine {
             }
         }
         let message = self.turn_commit_message(ctx);
-        let commit = match self.commit_part(task_id, sid, part, &message) {
+        let commit = match self.commit_part(task_id, sid, (part, ended_well), &message) {
             Ok(done) => {
                 self.left_out_build_output(
                     task_id,
@@ -369,14 +289,29 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// Commit what is in a part's worktree, say so, and write down where its branch is.
+    /// Commit what is in a part's worktree, say so, and write down where its branch is. An update there that is not
+    /// concluded (`parts_update.rs`) is by this commit, when the turn `ended_well` and has left no file with two versions.
     fn commit_part(
         &self,
         task_id: i64,
         sid: i64,
-        part: &PartCopy,
+        (part, ended_well): (&PartCopy, bool),
         message: &str,
     ) -> Result<worktree::Committed, String> {
+        let merging = worktree::merge_head(&part.worktree);
+        if merging.is_some() {
+            let mut left = worktree::still_marked(&part.worktree)?;
+            if left.is_empty() && !ended_well {
+                left = worktree::unmerged(&part.worktree)?;
+            }
+            if !left.is_empty() {
+                let left: Vec<String> = left.iter().map(|f| Tree::of(part).named(f)).collect();
+                return Err(format!(
+                    "the two versions of these files are not combined yet: {}. Press Finish or Update to go on with it",
+                    left.join(", ")
+                ));
+            }
+        }
         let done = worktree::commit_work(&part.worktree, message, &self.agent_id(task_id))?;
         if let Some(sha) = &done.commit {
             let short = &sha[..sha.len().min(10)];
@@ -391,6 +326,14 @@ impl Engine {
                 "workroom",
                 "work.commit",
                 json!({"part_of": task_id, "session": sid, "commit": sha}),
+            );
+        }
+        if let (Some(tip), Some(_)) = (&merging, &done.commit) {
+            self.part_is_at(part.id, tip, &part.worktree)?;
+            self.tell(
+                task_id,
+                sid,
+                &format!("This task has the newest files of {} now.", part.project),
             );
         }
         let head = worktree::head(&part.worktree)?;
@@ -427,7 +370,7 @@ impl Engine {
             let Ok(row) = self.row("tasks", id) else {
                 continue;
             };
-            if !work.is_dir() || !handed.is_file() || !super::super::tasks::has_worktree(&row) {
+            if !work.is_dir() || !handed.is_file() || !has_worktree(&row) {
                 continue;
             }
             let project = self.row("projects", row["project_id"].as_i64().unwrap_or(0));
@@ -458,7 +401,7 @@ impl Engine {
             let message = format!("T{task_id}: recovered after a stop mid-turn");
             let done = self
                 .drop_tokens(task_id, sid, &Tree::of(&part), &[])
-                .and_then(|_| self.commit_part(task_id, sid, &part, &message));
+                .and_then(|_| self.commit_part(task_id, sid, (&part, false), &message));
             if let Err(why) = done {
                 self.tell_failed(
                     task_id,
@@ -473,6 +416,17 @@ impl Engine {
         }
     }
 
+    /// The commit that names what came back in the other projects, where one is needed. Not into an update of the task's
+    /// own that is not concluded: the commit that concludes it does.
+    pub(in crate::engine) fn name_recovered(&self, task_id: i64) -> Option<String> {
+        let task = self.row("tasks", task_id).ok()?;
+        let wt = Path::new(task["worktree"].as_str()?);
+        if worktree::merge_head(wt).is_some() {
+            return None;
+        }
+        self.name_parts(task_id, wt).ok().flatten()
+    }
+
     /// The session's folder holds work that did not come out of it: it is kept when the next sandbox is made.
     pub(super) fn work_is_pending(&self, sid: i64, why: &str) {
         let _ = self.db(|c| {
@@ -482,43 +436,5 @@ impl Engine {
                 params![clip(why, 600), sid],
             )
         });
-    }
-}
-
-/// A worktree whose files are looked at, and what goes before a file's name where a person reads it: nothing for the
-/// task's own, the copy's name for another project's.
-pub(in crate::engine) struct Tree<'a> {
-    pub wt: &'a Path,
-    pub within: String,
-}
-
-impl<'a> Tree<'a> {
-    pub fn own(wt: &'a Path) -> Tree<'a> {
-        Tree {
-            wt,
-            within: String::new(),
-        }
-    }
-
-    fn of(part: &'a PartCopy) -> Tree<'a> {
-        Tree {
-            wt: &part.worktree,
-            within: format!("{}/", part.here()),
-        }
-    }
-
-    pub fn named(&self, path: &str) -> String {
-        format!("{}{path}", self.within)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::plain_names;
-
-    #[test]
-    fn each_folder_has_a_plain_name_of_its_own() {
-        let names = plain_names(&[("Sign-in & keys", 2), ("Büro", 3), ("日本", 4), ("büro", 5)]);
-        assert_eq!(names, ["sign-in-keys", "b-ro", "project-4", "b-ro-5"]);
     }
 }

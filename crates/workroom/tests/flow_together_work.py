@@ -67,9 +67,9 @@ def together_work(base, others):
 
     # A turn that only changes the other project, and one whose copy moved on by a commit made by hand.
     (of(login) / "by-hand.txt").write_text("mine\n"); git(of(login), "add", "-A"); git(of(login), "commit", "-q", "-m", "by hand")
-    before = git(own, "rev-parse", "HEAD")
+    before = git(own, "rev-parse", "HEAD").strip()
     h.prompt(t, "cat ../more/login-keys/by-hand.txt\nwritenow ../more/login-keys/c.txt third"); v = h.wait(t, idle)
-    check("mine" in says(v)[-2] and show(login, "c.txt") == "third" and git(own, "rev-parse", "HEAD") == before,
+    check("mine" in says(v)[-2] and show(login, "c.txt") == "third" and git(own, "diff", "--name-only", before, "HEAD") == "",
           "a commit made there by hand is in the next turn's copy, and work in one project alone is kept", str(says(v)[-2:]))
 
     # One whose work can't come back: the others are kept, and the folder that holds it is, even where the sandbox ends.

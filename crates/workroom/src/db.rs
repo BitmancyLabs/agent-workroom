@@ -744,6 +744,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("finish_line", "went", "INTEGER NOT NULL DEFAULT 0"),
         // how often the line had its agent combine it with newer work (`engine/finish_combine.rs`)
         ("finish_line", "rounds", "INTEGER NOT NULL DEFAULT 0"),
+        // 0 for a task that is finished alone. One that changes several projects has more, one more each time it goes in
+        // (`db/together.rs`).
+        ("finish_line", "parts", "INTEGER NOT NULL DEFAULT 0"),
         // The task's last turn before its agent was asked to combine it.
         ("finish_line", "turn", "INTEGER NOT NULL DEFAULT 0"),
         // of a `blocks` link: 1 while the blocked task is to start by itself once the other is finished

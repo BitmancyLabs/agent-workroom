@@ -151,8 +151,10 @@ export const finishWords = (t: any, base?: string) =>
   `Done in its workflow${t?.ended_in?.name ? ` (${t.ended_in.name})` : ""}: finish it to merge its work into ${base || "the base branch"}.`;
 // Finish, in the words of a person who does not use git: the task's work is added to the base in the project folder.
 // The git words (a merge of the task's branch) are in its title, for whoever wants them.
-export const finishLabel = (base: string) => `Finish: add to ${base}`;
-export const finishTitle = (base: string) => `Adds the task's work to ${base} in your project folder. In git words: merges the task's branch into ${base}; you are asked first.`;
+// `several`: the task changes other projects too, and goes into all of them or into none.
+export const finishLabel = (base: string, several = false) => (several ? "Finish: add to its projects" : `Finish: add to ${base}`);
+export const finishTitle = (base: string, several = false) => several ? "Puts the work into each project it changes. Nothing goes in unless all of it fits; you are asked first."
+  : `Adds the task's work to ${base} in your project folder. In git words: merges the task's branch into ${base}; you are asked first.`;
 export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
   if (isHeld(t)) return "held";

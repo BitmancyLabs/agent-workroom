@@ -14,7 +14,7 @@ export function HowTested({ v, head }: { v: any; head?: string }) {
       <h4 className="rv-h">How it was tested</h4>
       <div id="rv-tested" className="small">
         {ran && <WorkflowCommand ran={ran} step={stepName(v.workflow, ran.step)} head={head} />}
-        {command ? (v.check ? <ProjectCheck c={v.check} head={head} /> : <NotCheckedYet command={command} />) : ran ? null : <NothingTests />}
+        {v.check ? <ProjectCheck c={v.check} head={head} /> : command ? <NotCheckedYet command={command} /> : ran ? null : <NothingTests />}
       </div>
     </>
   );
