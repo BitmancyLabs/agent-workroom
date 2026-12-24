@@ -282,6 +282,11 @@ impl Engine {
                 v
             })
             .collect();
+        let look = look.map(|mut look| {
+            // What the person can do about it by signing in, for the page to offer.
+            look["wants"] = json!(crate::web::wants(look["problem"].as_str().unwrap_or("")));
+            look
+        });
         Ok(json!({"tools": tools, "look": look}))
     }
 
@@ -312,7 +317,7 @@ impl Engine {
     }
 
     /// The service `id` of the settings file as it is now, with its address.
-    fn service_now(&self, id: &str) -> R<(McpServer, String)> {
+    pub(super) fn service_now(&self, id: &str) -> R<(McpServer, String)> {
         let here = self.agents();
         let tool = here.mcp.iter().find(|m| m.id == id);
         let tool = tool.ok_or_else(|| not_found("tool", id))?;
@@ -329,7 +334,7 @@ impl Engine {
     /// is no refusal, for that is what there is to show.
     pub fn look_at_service(&self, id: &str) -> R<Value> {
         let (tool, url) = self.service_now(id)?;
-        let service = ToolService::at(&url, account_keys::keyed(&self.home, &tool))
+        let service = ToolService::at(&url, account_keys::keyed(&self.home, &tool, web::web))
             .map_err(|e| no(400, e))?;
         let web = web::web();
         let gave = service.list(&Way {

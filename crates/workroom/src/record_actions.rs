@@ -293,6 +293,8 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("tool.key.set", "kept a key for the tool {tool}"),
     a("tool.key.remove", "removed the key of the tool {tool}"),
+    a("tool.sign_in.set", "signed in to the service of the tool {tool}, at {at}"),
+    a("tool.sign_in.remove", "signed out of the service of the tool {tool}"),
     a(
         "account.rest",
         "the account {account} reached its usage limit and rests",

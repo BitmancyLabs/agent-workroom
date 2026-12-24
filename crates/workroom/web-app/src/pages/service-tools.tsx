@@ -100,9 +100,21 @@ function Said({ label, said }: { label?: string; said: { description: string; ta
   return label ? words : <Fold>{words}</Fold>;
 }
 
+/** Does a service want something of the person that a sign-in gives? The words of the row and of its button. */
+export function signInWanted(t: Tool): { words: string; said: string } | null {
+  const s = t.sign_in, wants = t.offers?.look?.wants;
+  if (s && !s.usable) return { words: "Sign in again", said: s.ended ? "Its sign-in has ended. Nothing is sent to it until you sign in again." : `Its sign-in cannot be used${s.why ? `: ${s.why}` : ""}. Sign in again.` };
+  if (s && wants === "again") return { words: "Sign in again", said: "It does not take the sign-in any more. Sign in again." };
+  if (s && (s.more?.length || wants === "more")) return { words: "Wants more rights", said: "For something an agent wanted there, the service asks for more than you gave. Sign in again if you want to give it." };
+  if (!s && wants === "sign_in") return { words: "Wants a sign-in", said: "It wants you to sign in on its own page, or a key if it gives you one. Agents cannot use it until then." };
+  return null;
+}
+
 /** What the closed row says of a service, when there is something to say. */
 export function serviceNote(t: Tool): { tone: "amber" | "muted"; words: string } | null {
-  if (t.key && !(t.key.set && t.key.usable)) return { tone: "amber", words: "Needs a key" };
+  if (t.key && !(t.key.set && t.key.usable)) return { tone: "amber", words: "Needs a key or sign-in" };
+  const wanted = signInWanted(t);
+  if (wanted) return { tone: "amber", words: wanted.words };
   if (t.kind !== "http" || !t.offers) return null;
   const { tools, look } = t.offers;
   if (tools.some((x) => x.was && x.choice !== "off")) return { tone: "amber", words: "Changed" };

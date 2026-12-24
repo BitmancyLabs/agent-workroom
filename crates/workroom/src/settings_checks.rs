@@ -386,6 +386,35 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
         .collect()
 }
 
+/// Of a tool the person signed in to: whether that can be used. None for any other.
+fn signed_in_to(data: &Path, id: &str, bound: &crate::keys::Bound) -> Option<Check> {
+    let (status, said) = match crate::signins::read(data, id) {
+        Ok(None) => return None,
+        Ok(Some(one)) if one.ended => (Status::Warn, "the sign-in to it has ended".to_string()),
+        Ok(Some(one)) if one.bound != *bound => (
+            Status::Warn,
+            format!(
+                "the sign-in was made for {}, and the tool now names {}; it is not used",
+                one.bound.words(),
+                bound.words()
+            ),
+        ),
+        Ok(Some(one)) => (
+            Status::Pass,
+            format!(
+                "you are signed in to it at {}, and that is kept outside every sandbox",
+                one.client.issuer
+            ),
+        ),
+        Err(why) => (Status::Warn, why),
+    };
+    let then = match status {
+        Status::Pass => vec![],
+        _ => vec!["Sign in to it again: on the Tools page, open its row.".to_string()],
+    };
+    Some(check("tool sign-in", status, format!("{id}: {said}"), then))
+}
+
 /// Key accounts, and tools that want a key: whether each has it, and which certificate authorities a key's place is
 /// checked against. Nothing is said on a machine with none of either and no more authorities named. No key is read into
 /// this.
@@ -418,6 +447,12 @@ fn kept_keys(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<
     }
     for (whose, bound) in &keyed {
         let (id, set) = (whose.id(), format!("Set it: {}", whose.command()));
+        if let Owner::Tool(id) = whose {
+            if let Some(one) = signed_in_to(data, id, bound) {
+                out.push(one);
+                continue;
+            }
+        }
         let (what, without) = match whose {
             Owner::Login(_) => ("account key", "a task of it does not start"),
             Owner::Tool(_) => ("tool key", "nothing is sent to it"),

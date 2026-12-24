@@ -918,8 +918,8 @@ fn say_added_folders(s: &Setup, say: &mut Abilities) {
 fn say_tools(s: &Setup, say: &mut Abilities) {
     const FIRST: &str = "Each call of a tool comes to your rules for other tools first";
     const FOR_YOU: &str =
-        "The service takes your key for you yourself, so what they do there is done in your name. \
-                           They are never shown the key";
+        "The service takes your key or sign-in for you yourself, so what they do there is done in your name. \
+                           They are never shown the key or the sign-in";
     let every: Vec<String> = s
         .facts
         .mcp_users
@@ -940,12 +940,12 @@ fn say_tools(s: &Setup, say: &mut Abilities) {
             let whose = match (may.every, may.agents.is_empty()) {
                 _ if orgs.is_empty() => continue,
                 (true, _) => {
-                    ", which you added for every agent and gave a key, in any task and any quick chat, but not in a \
-                     step that only reads the work"
+                    ", which you added for every agent and gave a key or signed in to, in any task and any quick chat, \
+                     but not in a step that only reads the work"
                         .to_string()
                 }
                 (false, false) => format!(
-                    ", which you added and gave a key, in the tasks of {}",
+                    ", which you added and gave a key or signed in to, in the tasks of {}",
                     and_list(&agents_of(may))
                 ),
                 (false, true) => continue,
@@ -1108,7 +1108,7 @@ fn good_to_know(s: &Setup) -> Vec<String> {
     {
         let with_key = f.mcp_users.values().any(|may| may.key_for.is_some());
         let key = if with_key {
-            "It adds a key only for a tool you gave one, sends that key to that tool's address alone, and"
+            "It adds a key only for a tool you gave one or signed in to, sends it to that tool's address alone, and"
         } else {
             "Workroom adds no key for it, and"
         };

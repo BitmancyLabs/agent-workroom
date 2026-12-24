@@ -8,6 +8,7 @@
 //!   service. An answer of any kind, a refusal too, is never asked for again.
 //! - SearXNG is the person's own server, at the address they typed (`web.searxng`), asked for its JSON, once.
 
+use crate::query::in_query;
 use crate::settings::web_search::Service;
 use proxy::{Reach, Web, WebAddress, WebAnswer, WebAsk, WEB_TIME};
 use serde_json::{json, Value};
@@ -143,19 +144,6 @@ fn once(
             Ok(listed(list, results, "publishedDate"))
         }
     }
-}
-
-/// `text` as a value in an address's query.
-fn in_query(text: &str) -> String {
-    let mut out = String::new();
-    for b in text.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(char::from(b));
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 /// A service's list of results as text, the first `most` of them.

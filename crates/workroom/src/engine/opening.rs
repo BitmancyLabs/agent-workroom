@@ -76,6 +76,7 @@ impl Engine {
             live: Mutex::new(HashMap::new()),
             bringing: Mutex::new(HashMap::new()),
             starting: starting::Gate::default(),
+            connecting: services::Connecting::default(),
             room: Mutex::default(),
             finish_line: finish_line::Line::default(),
             restarting: Mutex::new(restart::Restarting::default()),

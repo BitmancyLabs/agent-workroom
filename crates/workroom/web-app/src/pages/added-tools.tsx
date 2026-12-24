@@ -1,10 +1,10 @@
 // The tools a person added (MCP servers, GET /api/mcp), as the Tools page shows them: the list, the form that adds or
 // changes one, and who may use it. A tool is for every agent, or for the named agents picked here or on their own pages:
-// both write the same (POST /api/mcp/ID/users). The key of a service has a form of its own (tool-key.tsx); a value that
+// both write the same (POST /api/mcp/ID/users). The key of a service has a form of its own (tool-key.tsx), and so has signing in to one (tool-sign-in.tsx); a value that
 // looks like one anywhere else is refused by the server.
 import { useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChevronDown, CircleAlert, CircleCheck, Globe, KeyRound, Pencil, ShieldOff, Terminal, Trash2, Users } from "lucide-react";
+import { ChevronDown, CircleAlert, CircleCheck, Globe, KeyRound, LogIn, LogOut, Pencil, ShieldOff, Terminal, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Switch } from "@/components/ui/switch";
@@ -22,7 +22,8 @@ import { go } from "@/lib/route";
 import { ListCard, RowMenu } from "./accounts-shared";
 import { giveKey, KeyFields, KeyLine, orgsMissing, removeKey, ToolKeyDialog, useKeyForm, useOrgNames, type KeyForm } from "./tool-key";
 import type { KnownService } from "./known-services";
-import { lookAt, offersWords, serviceNote, ServiceTools } from "./service-tools";
+import { lookAt, offersWords, serviceNote, ServiceTools, signInWanted } from "./service-tools";
+import { SignInDialog, SignInLine, signOut } from "./tool-sign-in";
 
 export const LINK = "rounded text-left font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 // A link that stands on a line of its own is as tall as a finger needs.
@@ -55,6 +56,7 @@ export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tool
   const [editing, setEditing] = useState<Tool | null>(null);
   const [choosing, setChoosing] = useState<Tool | null>(null);
   const [keying, setKeying] = useState<Tool | null>(null);
+  const [signing, setSigning] = useState<Tool | null>(null);
   const [dialog, confirm] = useConfirm();
   const remove = async (t: Tool) => {
     const yes = await confirm({
@@ -72,6 +74,13 @@ export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tool
     });
     if (yes) await removeKey(t.id);
   };
+  const leave = async (t: Tool) => {
+    const yes = await confirm({
+      name: "tool-sign-out", danger: true, yes: "Sign out", title: `Sign out of ${toolName(t)}?`,
+      body: "What Workroom kept of the sign-in is deleted from this computer, and the service is told. Agents cannot use the tool until you sign in again.",
+    });
+    if (yes) await signOut(t.id);
+  };
   return (
     <ListCard id="tool-list" title="Added by you" count={tools.length || undefined}>
       {q.isError ? <ErrorState name="tools" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
@@ -86,13 +95,14 @@ export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tool
           <>
             <ul className="divide-y border-t">
               {tools.map((t) => <ToolRow key={t.id} t={t} scope={scope} onWho={() => setChoosing(t)} onEdit={() => setEditing(t)} onRemove={() => void remove(t)}
-                onKey={() => setKeying(t)} onTakeKey={() => void takeKey(t)} />)}
+                onKey={() => setKeying(t)} onTakeKey={() => void takeKey(t)} onSignIn={() => setSigning(t)} onSignOut={() => void leave(t)} />)}
             </ul>
             <p className="border-t px-5 py-3 text-xs text-muted-foreground">Every call of a tool goes by your rule for other tools, which asks you first unless you changed it. For a service you can choose for each of its tools: open its row.</p>
           </>
         )}
       {editing && <ToolDialog tool={editing} scope={scope} onClose={() => setEditing(null)} />}
       {keying && <KeyThenRead tool={keying} onClose={() => setKeying(null)} />}
+      {signing && <SignInThenRead tool={signing} onClose={() => setSigning(null)} />}
       {choosing && <WhoDialog tool={choosing} scope={scope} onClose={() => setChoosing(null)} />}
       {dialog}
     </ListCard>
@@ -114,8 +124,16 @@ function KeyThenRead({ onClose, ...form }: { tool: Tool; start?: KeyForm; refuse
   return <ToolKeyDialog {...form} name={toolName(form.tool)} onClose={onClose} onSaved={(needed) => (needed ? setConsent(true) : onClose())} />;
 }
 
-function ToolRow({ t, scope, onWho, onEdit, onRemove, onKey, onTakeKey }: {
+/** Signing in to a tool's service, and after it "Before you start" when that has to be read again. */
+function SignInThenRead({ tool, onClose }: { tool: Tool; onClose: () => void }) {
+  const [consent, setConsent] = useState(false);
+  if (consent) return <ReadAgain onClose={onClose} />;
+  return <SignInDialog tool={tool} name={toolName(tool)} onClose={onClose} onSaved={(needed) => (needed ? setConsent(true) : onClose())} />;
+}
+
+function ToolRow({ t, scope, onWho, onEdit, onRemove, onKey, onTakeKey, onSignIn, onSignOut }: {
   t: Tool; scope: Scope; onWho: () => void; onEdit: () => void; onRemove: () => void; onKey: () => void; onTakeKey: () => void;
+  onSignIn: () => void; onSignOut: () => void;
 }) {
   const remote = t.kind === "http";
   const Icon = remote ? Globe : Terminal;
@@ -154,7 +172,7 @@ function ToolRow({ t, scope, onWho, onEdit, onRemove, onKey, onTakeKey }: {
               {env.map(([k, v]) => <span key={k} className="max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{k}={v}</span>)}
             </div>
           )}
-          {remote ? <><RemoteNote /><KeyLine t={t} onKey={onKey} /><ServiceTools t={t} /></> : <ProgramNote />}
+          {remote ? <><RemoteNote />{t.sign_in || signInWanted(t) ? <SignInLine t={t} onSignIn={onSignIn} onKey={onKey} /> : <KeyLine t={t} onKey={onKey} onSignIn={onSignIn} />}<ServiceTools t={t} /></> : <ProgramNote />}
         </CollapsibleContent>
       </Collapsible>
       <div className="absolute right-3 top-3">
@@ -162,6 +180,8 @@ function ToolRow({ t, scope, onWho, onEdit, onRemove, onKey, onTakeKey }: {
           { label: "Who may use it", icon: Users, run: onWho, id: `tool-who-${t.id}` },
           { label: "Edit", icon: Pencil, run: onEdit, id: `tool-edit-${t.id}` },
           ...(remote ? [{ label: t.key?.set ? "Change its key" : "Give it a key", icon: KeyRound, run: onKey, id: `tool-key-${t.id}` }] : []),
+          ...(remote ? [{ label: t.sign_in ? "Sign in again" : "Sign in", icon: LogIn, run: onSignIn, id: `tool-sign-in-${t.id}` }] : []),
+          ...(t.sign_in ? [{ label: "Sign out", icon: LogOut, run: onSignOut, danger: true, id: `tool-sign-out-${t.id}` }] : []),
           ...(t.key?.set ? [{ label: "Remove key", icon: ShieldOff, run: onTakeKey, danger: true, id: `tool-key-remove-${t.id}` }] : []),
           { label: "Remove", icon: Trash2, run: onRemove, danger: true, id: `tool-remove-${t.id}` },
         ]} />
@@ -254,7 +274,7 @@ function WhoDialog({ tool, scope, onClose }: { tool: Tool; scope: Scope; onClose
   return (
     <FormDialog id="tool-who-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} submit="Save"
       title={`Who may use ${toolName(tool)}?`} description="Taking it back holds from a task’s next turn. Giving it to more agents asks “Before you start” again.">
-      <WhoPicker who={who} scope={scope} elsewhere={tool.elsewhere} within={tool.key ? tool.orgs : undefined} onChange={setWho} />
+      <WhoPicker who={who} scope={scope} elsewhere={tool.elsewhere} within={tool.key || tool.sign_in ? tool.orgs : undefined} onChange={setWho} />
       <Refusal text={refused} />
     </FormDialog>
   );
@@ -295,6 +315,8 @@ export function ToolDialog({ tool, known, scope, onClose }: { tool: Tool | null;
   const [k, setK] = useKeyForm(null);
   // The tool that was added, whose key was not taken: only that is left to do.
   const [keyless, setKeyless] = useState<{ tool: Tool; refused: string | null } | null>(null);
+  // The listed service that was added and wants a sign-in: that comes next.
+  const [signing, setSigning] = useState<Tool | null>(null);
   const [more, setMore] = useState(editing && (!!start.args || !!start.env));
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -340,15 +362,17 @@ export function ToolDialog({ tool, known, scope, onClose }: { tool: Tool | null;
       return;
     }
     setBusy(false);
-    // A service is asked at once what it offers: the row shows it, or why there was no answer.
+    // A service is asked at once what it offers: the row shows it, or what it wants first, or why there was no answer.
     if (!program && r.tool) void lookAt(r.tool.id);
+    if (!editing && listed?.needs === "sign-in" && r.tool) { setSigning({ name: f.name.trim(), ...r.tool } as Tool); return; }
     if (r.consent_needed) setConsent(true); else onClose();
   };
   if (consent) return <ReadAgain onClose={onClose} />;
+  if (signing) return <SignInThenRead tool={signing} onClose={onClose} />;
   if (keyless) return <KeyThenRead tool={keyless.tool} start={k} refused={keyless.refused} onClose={onClose} />;
   return (
     <FormDialog id="tool-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} wide
-      title={editing ? `Edit ${toolName(tool)}` : known ? `Add ${known.name}` : "Add a tool"} submit={editing ? "Save" : "Add tool"}
+      title={editing ? `Edit ${toolName(tool)}` : known ? `Add ${known.name}` : "Add a tool"} submit={editing ? "Save" : listed?.needs === "sign-in" ? "Add and sign in" : "Add tool"}
       description={editing ? undefined : known ? <KnownSaid s={known} /> : "A tool lets agents use something outside Workroom, such as your documents or a tracker. Whoever makes it says how to add it: an address, or a program to run."}>
       <Field label="Name" error={missing.name} hint="What you call it, such as Company documents.">
         {(p) => <TextInput {...p} name="name" autoComplete="off" maxLength={60} value={f.name} onChange={(e) => set("name", e.target.value)} />}
@@ -374,8 +398,10 @@ export function ToolDialog({ tool, known, scope, onClose }: { tool: Tool | null;
           <RemoteNote />
         </div>
       )}
-      {!program && !editing && listed?.needs !== "nothing" && <KeyFields f={k} set={setK} optional orgsError={missing.orgs}
-        hint={listed ? `${listed.key} You can also give it later. Workroom keeps it away from every agent.` : "Only if the service wants one: it gives you one, often under Settings or API. Workroom keeps it away from every agent. A service that wants you to sign in on its own page does not work yet."} />}
+      {!program && !editing && listed?.needs !== "nothing" && listed?.needs !== "sign-in" && <KeyFields f={k} set={setK} optional orgsError={missing.orgs}
+        hint={listed ? `${listed.how} You can also give it later. Workroom keeps it away from every agent.` : "Only if the service wants one: it gives you one, often under Settings or API. Workroom keeps it away from every agent. If it wants you to sign in on its own page instead, leave this empty: once it is added, its row has a button for that."} />}
+      {!program && !editing && listed?.needs === "sign-in" && <p id="tool-sign-in-next" className="text-pretty text-sm text-muted-foreground">Next, you sign in on the service’s own page. {listed.how}</p>}
+      {!program && editing && tool.sign_in && <p id="tool-sign-in-moves" className="text-pretty text-xs text-muted-foreground">Your sign-in is for this address alone: at another one, you sign in again.</p>}
       {!program && editing && tool.key && <p id="tool-key-moves" className="text-pretty text-xs text-muted-foreground">Its key is for this address alone: at another one, you give it one again.</p>}
       {!editing && <WhoPicker who={who} scope={scope} within={!program && k.key.trim() ? k.orgs : undefined} onChange={setWho} />}
       {(program || !editing) && (

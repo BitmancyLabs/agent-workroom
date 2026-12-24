@@ -1000,8 +1000,7 @@ fn a_tool_with_a_key_is_said_with_the_organizations_it_works_in() {
     );
     let good = t["good_to_know"].to_string();
     assert!(
-        good.contains("sends that key to that tool's address alone")
-            && !good.contains("adds no key"),
+        good.contains("sends it to that tool's address alone") && !good.contains("adds no key"),
         "{good}"
     );
     let details = t["details"].to_string();

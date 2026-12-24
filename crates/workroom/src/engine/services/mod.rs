@@ -11,7 +11,8 @@
 //!   ([`Engine::allowed`]), whoever in the sandbox makes it: the agent program, or a command that knows the address.
 //!   What an agent program asks by itself about such a tool is let through without a word ([`Engine::asked_here`]), or
 //!   the person would be asked twice.
-//! - A service may want a key, which is for the organizations the person named and no others (`key.rs`).
+//! - A service may want a key, which is for the organizations the person named and no others (`key.rs`), or that the
+//!   person signs in to it (`connect.rs`).
 //! - What the person chose for the tool under Tools counts where the rules would ask; what they refuse stays refused.
 //! - The service is asked what it offers before each call, unless that was moments ago, and again after the person
 //!   took their time: a tool that is not what it was when the agent or the person read it is not called (`table.rs`).
@@ -26,8 +27,10 @@ use agent::mcp::{McpServer, Transport};
 use std::sync::Condvar;
 use std::time::Instant;
 
+mod connect;
 mod key;
 mod table;
+pub(super) use connect::{tell, Connecting};
 use table::{Choice, Kept};
 
 /// How long a service may take to say what it offers. An agent program gives a tool server 20 seconds to start.
@@ -170,7 +173,10 @@ impl Engine {
             return None;
         };
         let (url, host) = (url.clone(), host.clone());
-        let (key_header, keyed) = (header_of(given), account_keys::keyed(&self.home, given));
+        let (key_header, keyed) = (
+            header_of(given),
+            account_keys::keyed(&self.home, given, web::web),
+        );
         let name = self.agents().mcp_names.get(id).cloned();
         Some(At {
             sid,

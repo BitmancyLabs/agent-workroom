@@ -8,7 +8,8 @@ use super::*;
 use crate::keys::{self, Owner};
 use crate::keys_cli;
 use crate::settings::Settings;
-use crate::web::Keyed;
+use crate::signins;
+use crate::web::{Kept, Keyed, Secret, Trouble};
 use agent::mcp::McpServer;
 
 /// What is told of a key account's key: never the key. None for an account with no key.
@@ -17,14 +18,58 @@ pub(super) fn key_told(home: &Path, row: &Row) -> Option<Value> {
     Some(told(home, Owner::Login(&row.id), &bound))
 }
 
-/// How the key of a service is read for each request to it. None for one that wants no key.
-pub(super) fn keyed(home: &Path, tool: &McpServer) -> Option<Keyed> {
-    let bound = keys::Bound::of_tool(tool)?;
-    let header = tool.key()?.header.clone();
-    let (home, id) = (home.to_path_buf(), tool.id.clone());
+/// Where the key of a service is, or the person's sign-in there.
+struct OfTool {
+    home: PathBuf,
+    id: String,
+    bound: keys::Bound,
+    web: fn() -> proxy::Web,
+}
+
+impl Kept for OfTool {
+    fn given(&self) -> Result<Secret, Trouble> {
+        if self.signed_in() {
+            return signins::given(&self.home, &self.id, &self.bound, &self.web);
+        }
+        let key = keys::for_place(&self.home, Owner::Tool(&self.id), &self.bound);
+        key.map(|word| Secret {
+            word,
+            hide: Vec::new(),
+        })
+        .map_err(|why| {
+            Trouble::new(
+                "it wants a key, and there is none Workroom may give it",
+                why,
+            )
+        })
+    }
+
+    fn signed_in(&self) -> bool {
+        signins::is_there(&self.home, &self.id)
+    }
+
+    fn another(&self, refused: &str) -> Option<Result<Secret, Trouble>> {
+        let web = &self.web;
+        self.signed_in()
+            .then(|| signins::another(&self.home, &self.id, &self.bound, refused, web))?
+    }
+
+    fn wants_more(&self, rights: &str) {
+        signins::wants_more(&self.home, &self.id, rights);
+    }
+}
+
+/// How the key of a service, or the sign-in there, is read for each request to it. None for one that wants neither.
+/// `web` makes the requests that renew a sign-in.
+pub(super) fn keyed(home: &Path, tool: &McpServer, web: fn() -> proxy::Web) -> Option<Keyed> {
     Some(Keyed {
-        header,
-        key: Arc::new(move || keys::for_place(&home, Owner::Tool(&id), &bound)),
+        header: tool.key()?.header.clone(),
+        kept: Arc::new(OfTool {
+            home: home.to_path_buf(),
+            id: tool.id.clone(),
+            bound: keys::Bound::of_tool(tool)?,
+            web,
+        }),
     })
 }
 

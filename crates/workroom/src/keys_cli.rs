@@ -6,6 +6,9 @@
 //!   workroom config account ID key status     say whether one is set, when, and its last four characters
 //!   workroom config mcp ID key [remove|status]
 //!
+//! A tool the person signed in to has that in place of a key: `status` says so, `remove` takes it away, and a key given
+//! here takes its place. Signing in is done in the page, since it takes a browser.
+//!
 //! The key is read from standard input (typed without being shown, or piped in), never from the command line: a
 //! command line is in the shell's history and in the list of processes. It goes to the key file (`keys.rs`) and
 //! nowhere else; the record gets an entry that a key was set or removed, with what [`keys::Held`] tells.
@@ -17,6 +20,7 @@ use serde_json::{json, Value};
 
 use crate::keys::{self, Bound, Owner};
 use crate::settings::{self, Settings};
+use crate::signins;
 
 /// What the record's entries about a key are about.
 pub const SUBJECT: &str = "settings";
@@ -151,6 +155,8 @@ fn set(place: &Place, whose: Owner) -> Result<String, String> {
     ))?;
     let key = key.trim();
     keys::acceptable(key)?;
+    // A tool has one or the other.
+    sign_out(place, whose)?;
     let held = set_recorded(data, whose, key, bound, "terminal", |detail| match whose {
         Owner::Login(_) => place.append("account.key.set", detail),
         Owner::Tool(_) => place.append("tool.key.set", detail),
@@ -177,7 +183,32 @@ fn next(whose: Owner) -> &'static str {
     }
 }
 
+/// Delete a tool's sign-in, when it has one. Whether it had.
+fn sign_out(place: &Place, whose: Owner) -> Result<bool, String> {
+    let Owner::Tool(id) = whose else {
+        return Ok(false);
+    };
+    if !signins::is_there(&place.data, id) {
+        return Ok(false);
+    }
+    let held = signins::Lock::of(&place.data, id)?;
+    if !signins::remove(&place.data, id, &held)? {
+        return Ok(false);
+    }
+    let detail = json!({"tool": id, "url": place.bound.url, "via": "terminal"});
+    place.append("tool.sign_in.remove", detail).map_err(|e| {
+        format!("the sign-in is removed, but that could not be written to the record: {e}")
+    })?;
+    Ok(true)
+}
+
 fn remove(place: &Place, whose: Owner) -> Result<String, String> {
+    if sign_out(place, whose)? {
+        return Ok(format!(
+            "signed out of the {whose}: what was kept of the sign-in is deleted. A running Workroom sends nothing to it \
+             from the next request on. The service was not told: take Workroom out of its list of connected apps too"
+        ));
+    }
     let Place { data, bound, .. } = place;
     let removed = remove_recorded(
         data,
@@ -200,6 +231,22 @@ fn remove(place: &Place, whose: Owner) -> Result<String, String> {
 
 fn status(place: &Place, whose: Owner) -> Result<String, String> {
     let Place { data, bound, .. } = place;
+    if let Owner::Tool(id) = whose {
+        if let Some(one) = signins::read(data, id)? {
+            let told = one.told(bound);
+            return Ok(format!(
+                "the {whose} is signed in to at {} since {} (seconds since 1970) for {}{}",
+                one.client.issuer,
+                one.since,
+                one.bound.words(),
+                match (told["ended"] == true, told["moved"] == true) {
+                    (true, _) => "; that has ended: sign in again on the Tools page",
+                    (_, true) => "; the tool now names another address, so it is not used",
+                    _ => "",
+                }
+            ));
+        }
+    }
     Ok(match keys::status(data, whose)? {
         None => format!("the {whose} has no key ({})", bound.words()),
         Some(held) => format!(

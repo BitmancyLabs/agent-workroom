@@ -4,6 +4,7 @@
 import { useEffect, useSyncExternalStore, type ComponentType } from "react";
 import { getAppState } from "./appState";
 import { loadedBuild } from "./pageBuild";
+import "./pageSource";
 
 export type Later<T> = {
   /** Fetch it now, unless it is here or on its way. Never throws: `now` says how it went. */
@@ -18,7 +19,8 @@ export type Later<T> = {
 // taken when it comes.
 const LONG = 15_000;
 
-export function later<T extends object>(get: () => Promise<T>): Later<T> {
+/** `builtFrom`: PAGE_SOURCE as the part's own file has it. */
+export function later<T extends { builtFrom: string }>(get: () => Promise<T>): Later<T> {
   let now: T | "coming" | "missing" = "coming";
   let asked = false;
   const fns = new Set<() => void>();
@@ -27,7 +29,8 @@ export function later<T extends object>(get: () => Promise<T>): Later<T> {
     // The file served now belongs to the page served now: with this tab's ui.js from before it would not work.
     const served = getAppState()?.page_build;
     if (served && loadedBuild() && served !== loadedBuild()) return null;
-    return get().catch(() => null);
+    // Updated a moment ago, the state does not say so yet: then the part itself does.
+    return get().then((part) => (part.builtFrom === PAGE_SOURCE ? part : null), () => null);
   };
   return {
     now: () => now,
@@ -54,6 +57,7 @@ export const LATER = ["board", "workflows", "triggers", "accounts", "usage", "to
 export type LaterPage = (typeof LATER)[number];
 /** What pages/registry.tsx holds: those pages, and the dialogs that are not there at first either. */
 export type Pages = {
+  builtFrom: string;
   KIT_PAGES: Record<LaterPage, ComponentType>;
   Setup: ComponentType; SettingsDialog: ComponentType<{ openSetup: () => void }>; ProjectSettingsDialog: ComponentType;
 };

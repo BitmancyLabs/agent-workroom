@@ -14,6 +14,8 @@ import { itemsIn, takenNow } from "../../lib/workflowItems";
 import { placeMissing, type Positions } from "./layout";
 import { follow, glided, hold, offFrom, type Moving, type Off } from "./moving";
 
+export const builtFrom = PAGE_SOURCE;
+
 type StepData = { step: Step; start: boolean; agentName: string; here: number; working: number };
 type StepNode = Node<StepData, "step">;
 

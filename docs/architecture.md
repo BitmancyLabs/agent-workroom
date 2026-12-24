@@ -1371,6 +1371,31 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   start" and to every "allow". The key is taken out of whatever the service answers, as it is and in the spellings JSON,
   an address and base64 give it; a service that sends it back in another shape is not noticed.
   `crates/workroom/tests/flow_tool_keys.py` holds it with two organizations and a service that repeats the key.
+- **Signing in to a service is OAuth 2.1 as the tools' protocol of 2026-07-28 has it, and every address in it is a
+  stranger's.** The service says where one signs in, so each address it leads to is `https`, no redirect is followed, and one
+  on another host than the typed one has to be on the public internet (`web/sign_in.rs`, `proxy::Reach::Public`). The
+  service has to call itself what the person typed or a parent of it, and the place to sign in what the service called it, to
+  the letter. A place that does not say it holds to PKCE with S256 is not used. Workroom introduces itself on the spot
+  (dynamic registration), once for each sign-in; the protocol calls that way old since 2026-07-28 and keeps it for a year at
+  least, and a published description of Workroom is to follow it. A service that lets in only programs it knows is said to
+  be one.
+- **The way back from the browser is a listener of its own, not a door in the page's server** (`services/connect.rs`):
+  on 127.0.0.1 at a free port, for one sign-in and ten minutes at most, closed as soon as it is answered. It takes one path,
+  asked for by its own address and not by a name that leads here, and only with the `state` of that sign-in, compared in
+  constant time; the place has to name itself (`iss`) where it promised to, and when it names another, nothing it says is
+  shown. The page it gives back repeats nothing of what came. A browser on another device cannot reach it, so the
+  address can be pasted into Workroom, where the same checks hold.
+- **What a sign-in gives is kept as a key is** (`signins.rs`: `keys/signins/ID.json`, 0600, in no backup), bound to
+  the tool's whole address, for the organizations it was given in, and it takes a key's place as a key takes its. It is
+  renewed a minute before it ends, or once after a 401, which says that the request was not done. One renewal at a time
+  for each tool, held by a lock on a file: a place may take everything back when what renews a sign-in is used twice.
+  The new one is on the disk before it is used, and a disk that takes nothing is noticed before the place is asked.
+  Only the place's own `invalid_grant` or `invalid_client` ends a sign-in; one that cannot be reached ends nothing.
+  When a service wants more rights than the sign-in has, nothing is asked for by itself: they are kept, and asked for when
+  the person signs in again. The first sign-in, one at another place, or another organization puts what was allowed for the
+  tool back to asking. Signing out deletes the file first and then tells the place, if it can be told.
+  `crates/workroom/tests/flow_service_sign_in.py` holds it with stand-ins that lie, point at the home network, are slow,
+  refuse, and end a sign-in used twice. No real service was signed in to for it.
 - **A call is asked about like any other tool's.** It comes to the person's rules as one of the other tools, by its
   name; nothing about MCP is allowed by default. The one exception is Workroom's own server, `workroom`, below: its
   tools (`mcp__workroom__` and a name) are Workroom's, and a server of the settings cannot take that id.
@@ -1763,7 +1788,8 @@ The page is React. Its program is in `crates/workroom/web-app` (React, TypeScrip
 What a visit does not start with is in two files beside it, so that a first visit fetches less (`web-app/src/lib/later.ts`):
 `web/ui-pages.js`, most pages of the left column, the settings and the setup steps, fetched a moment after the page
 shows, and `web/ui-graph.js`, the workflow graph, fetched when one is shown. A tab from before an update asks for neither
-(the state says which page is served now) and offers the reload instead.
+(the state says which page is served now) and offers the reload instead. Each file also has in it the sum of all that the
+page was built from (`PAGE_SOURCE`), so that one of another build is not used even before the tab was told.
 `web/index.html` only holds the places the program draws into: the frame's parts and the dialogs, each shown by taking
 its `hidden` away. git does not keep the built files, because any two changes to the page would clash in them:
 `scripts/build_page.sh` builds them, and `crates/workroom/build.rs` puts them into the program. The build writes down

@@ -2,7 +2,7 @@
 // organizations (POST /api/mcp/ID/key), and the fields of it that the form of a new tool uses too. A key goes to the
 // server and is never shown again; which organizations' agents it works for is always said, and starts with the open one.
 import { useEffect, useState } from "react";
-import { ChevronDown, KeyRound } from "lucide-react";
+import { ChevronDown, KeyRound, LogIn } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
@@ -46,18 +46,37 @@ export function useKeyForm(tool: Tool | null, start?: KeyForm) {
 }
 
 /** What keeps the form from being sent, in words. */
-export const orgsMissing = (f: KeyForm) => (f.orgs.length ? null : "Choose one at least: a key for no organization works for nobody.");
+export const orgsMissing = (f: { orgs: string[] }) => (f.orgs.length ? null : "Choose one at least: for no organization it works for nobody.");
 
-export function KeyFields({ f, set, error, orgsError, hint, optional }: {
-  f: KeyForm; set: (f: KeyForm) => void; error?: string | null; orgsError?: string | null; hint: string; optional?: boolean;
-}) {
+/** The organizations whose agents may use a key or a sign-in. */
+export function WhoseAgents({ orgs: picked, onChange, error, what }: { orgs: string[]; onChange: (orgs: string[]) => void; error?: string | null; what: string }) {
   const query = useOrgs();
   // Asked anew each time the form opens: an organization made a moment ago is offered too.
   const { refetch } = query;
   useEffect(() => { void refetch(); }, [refetch]);
   const orgs = query.data?.orgs ?? [];
   const names = useOrgNames();
-  const flip = (id: string) => set({ ...f, orgs: f.orgs.includes(id) ? f.orgs.filter((x) => x !== id) : [...f.orgs, id] });
+  const flip = (id: string) => onChange(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
+  return (
+    <div id="tool-key-orgs" role="group" aria-label={`Whose agents may use the ${what}`} className="grid gap-1.5">
+      <span className="text-sm font-semibold">Whose agents may use it</span>
+      {orgs.length > 1 && (
+        <div className="flex flex-wrap gap-1.5">
+          {orgs.map((o) => (
+            <Button key={o.id} type="button" variant={picked.includes(o.id) ? "default" : "outline"} className="h-10 rounded-full px-4" data-org={o.id}
+              aria-pressed={picked.includes(o.id)} onClick={() => flip(o.id)}>{orgName(o)}</Button>
+          ))}
+        </div>
+      )}
+      {error ? <p className="text-xs font-medium text-destructive">{error}</p>
+        : <p className="text-pretty text-xs text-muted-foreground">Only the agents of the {picked.length === 1 ? "organization" : "organizations"} {names(picked)}. What they do with this tool, the service takes as done by you.</p>}
+    </div>
+  );
+}
+
+export function KeyFields({ f, set, error, orgsError, hint, optional }: {
+  f: KeyForm; set: (f: KeyForm) => void; error?: string | null; orgsError?: string | null; hint: string; optional?: boolean;
+}) {
   return (
     <div className="grid gap-4">
       <Field label="Key" optional={optional} error={error ?? null} hint={hint}>
@@ -65,19 +84,7 @@ export function KeyFields({ f, set, error, orgsError, hint, optional }: {
       </Field>
       {(!optional || f.key) && (
         <>
-          <div id="tool-key-orgs" role="group" aria-label="Whose agents may use the key" className="grid gap-1.5">
-            <span className="text-sm font-semibold">Whose agents may use it</span>
-            {orgs.length > 1 && (
-              <div className="flex flex-wrap gap-1.5">
-                {orgs.map((o) => (
-                  <Button key={o.id} type="button" variant={f.orgs.includes(o.id) ? "default" : "outline"} className="h-10 rounded-full px-4" data-org={o.id}
-                    aria-pressed={f.orgs.includes(o.id)} onClick={() => flip(o.id)}>{orgName(o)}</Button>
-                ))}
-              </div>
-            )}
-            {orgsError ? <p className="text-xs font-medium text-destructive">{orgsError}</p>
-              : <p className="text-pretty text-xs text-muted-foreground">Only the agents of the {f.orgs.length === 1 ? "organization" : "organizations"} {names(f.orgs)}. What they do with this tool, the service takes as done by you.</p>}
-          </div>
+          <WhoseAgents orgs={f.orgs} onChange={(orgs) => set({ ...f, orgs })} error={orgsError} what="key" />
           <Collapsible defaultOpen={!!f.header && f.header !== USUAL}>
             <CollapsibleTrigger id="tool-key-more" className="group flex min-h-10 items-center gap-1.5 rounded text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               More about the key <ChevronDown className="size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-180" aria-hidden />
@@ -120,7 +127,7 @@ export function ToolKeyDialog({ tool, name, start, refused: first = null, onClos
       {k?.set && <p id="tool-key-now" className="text-sm text-muted-foreground">{keySaid(tool)}</p>}
       <KeyFields f={f} set={setF} hint={kept ? "Paste another one to replace it, or leave this empty to keep it." : "The service gives you one, often under Settings or API. If it can, make one for this use alone."}
         error={tried && !f.key.trim() && !kept ? "Paste the key." : null} orgsError={tried ? orgsMissing(f) : null} />
-      {!kept && !k?.set && <p className="text-pretty text-xs text-muted-foreground">With a key agents can do more, so “Before you start” asks you again, and each tool of the service asks you first until you allow it.</p>}
+      {!kept && !k?.set && <p className="text-pretty text-xs text-muted-foreground">{tool.sign_in ? "The key takes the place of the sign-in, which is deleted here. " : ""}With a key agents can do more, so “Before you start” asks you again, and each tool of the service asks you first until you allow it.</p>}
       <Refusal text={refused} />
     </FormDialog>
   );
@@ -134,11 +141,11 @@ const keySaid = (t: Tool) => {
 };
 
 /** The key in the open row of a service: that there is one and for whom, or how to give one. */
-export function KeyLine({ t, onKey }: { t: Tool; onKey: () => void }) {
+export function KeyLine({ t, onKey, onSignIn }: { t: Tool; onKey: () => void; onSignIn: () => void }) {
   const names = useOrgNames();
   const orgs = t.orgs ?? [];
   const words = !t.key ? "It is used without a key."
-    : !t.key.set ? "Its key was taken away. Nothing is sent to it until you give it one."
+    : !t.key.set ? "Its key or sign-in was taken away. Nothing is sent to it until you give it one."
     : keySaid(t);
   return (
     <div data-key={!t.key ? "none" : t.key.set && t.key.usable ? "kept" : "missing"} className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -146,6 +153,7 @@ export function KeyLine({ t, onKey }: { t: Tool; onKey: () => void }) {
       <Button id={`tool-key-line-${t.id}`} variant="outline" className="wb-press h-10 rounded-full px-4 text-xs" onClick={onKey}>
         <KeyRound className="size-3.5" /> {t.key?.set ? "Change" : "Give it a key"}
       </Button>
+      {t.key && !t.key.set && <Button id={`tool-sign-in-line-${t.id}`} variant="outline" className="wb-press h-10 rounded-full px-4 text-xs" onClick={onSignIn}><LogIn className="size-3.5" /> Sign in</Button>}
     </div>
   );
 }

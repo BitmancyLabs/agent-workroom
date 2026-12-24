@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "02:40",
+  "kind": "new",
+  "title": "Sign in to a service",
+  "body": "Some services give no key and want you to sign in on their own page. You can do that from the Tools page now, for example for Notion or Todoist. Workroom never sees your password, no agent sees the sign-in, and only agents of the organizations you choose can use it.",
+  "open": "tools",
+  "moved": []
+}
