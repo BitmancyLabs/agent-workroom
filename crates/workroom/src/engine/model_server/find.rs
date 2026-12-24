@@ -381,8 +381,10 @@ mod tests {
             ..server
         };
         assert_eq!(
-            known_props(&one).as_deref().and_then(share_of),
-            Some((2, Some(131_072)))
+            known_props(&one)
+                .as_deref()
+                .map(|said| (share_of(said), room_of(said))),
+            Some((Some(2), Some(131_072)))
         );
     }
 
@@ -761,7 +763,7 @@ mod tests {
             said_before(s, recent, old.clone());
         }
         look(&server).unwrap();
-        let slots = |s: &ModelServer| known_props(s).as_deref().and_then(share_of).map(|s| s.0);
+        let slots = |s: &ModelServer| known_props(s).as_deref().and_then(share_of);
         assert_eq!(slots(&new), Some(4));
         assert_eq!(
             (slots(&before), slots(&by_name)),

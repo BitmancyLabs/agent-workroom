@@ -612,7 +612,7 @@ esac
   await press("Done"); await noDialog();
   const oneRow = "#account-list li[data-account=one-at-a-time]";
   await b.until(`/one agent at a time/.test(document.querySelector('${oneRow}')?.innerText ?? '')`, "the row to say how many it answers at once");
-  ok(/Answers one agent at a time: other agents and helpers on it wait their turn\. Each gets room for 32,768 tokens\./.test(await b.text(oneRow)),
+  ok(/Answers one agent at a time: other agents and helpers on it wait their turn\. Each agent gets room for 32,768 tokens\./.test(await b.text(oneRow)),
     "a model server's row says it answers one agent at a time, and the room each gets", await b.text(oneRow));
   await post("/api/accounts/one-at-a-time", { context_tokens: 131072 });
   await b.reload();
@@ -621,6 +621,26 @@ esac
     "an account whose context size is more than the server gives each agent is told to make it smaller", await b.text(oneRow));
   await forget("one-at-a-time");
   slots.close();
+
+  // vLLM has no /props: it says the room in its list of models, and nothing of how many agents it answers at once.
+  const vllm = http.createServer((req, res) => {
+    const list = req.url === "/v1/models";
+    res.writeHead(list ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(list ? { object: "list", data: [{ id: "qwen-4", owned_by: "vllm", max_model_len: 40960 }] } : {}));
+  });
+  await new Promise((r) => vllm.listen(0, "127.0.0.1", r));
+  await post("/api/accounts", { id: "in-its-list", kind: "claude", label: "In its list", base_url: `http://127.0.0.1:${vllm.address().port}`, model: "qwen-4" });
+  await b.reload();
+  const listRow = "#account-list li[data-account=in-its-list]";
+  await b.until(`/room for 40,960/.test(document.querySelector('${listRow}')?.innerText ?? '')`, "the row to say the room");
+  ok(/Each agent gets room for 40,960 tokens\./.test(await b.text(listRow)) && !/Answers/.test(await b.text(listRow)),
+    "the row of a server that says only the room says that alone", await b.text(listRow));
+  await post("/api/accounts/in-its-list", { context_tokens: 131072 });
+  await b.reload();
+  await b.until(`/gives each agent room for 40,960/.test(document.querySelector('${listRow}')?.innerText ?? '')`, "the row to say the context size is too large");
+  ok(/set its context size to 40,960/.test(await b.text(listRow)), "it warns of a larger context size there too", await b.text(listRow));
+  await forget("in-its-list");
+  vllm.close();
   }
 
   // ---------------------------------------------------------------------------------------------- usage

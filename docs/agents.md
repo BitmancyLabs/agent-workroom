@@ -335,7 +335,7 @@ An `https://` server can't be tried this way.
   size (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` did not change what it reported). Give the size your server was started
   with (llama.cpp: `--ctx-size`, per slot when it serves several at once), not the most the model could take.
   Workroom does not change an account's number by what the server says, but where the server says the room each
-  request gets (llama.cpp's `GET /props`), Accounts warns when this number is larger. It is a whole number from
+  request gets (llama.cpp, vLLM and SGLang do), Accounts warns when this number is larger. It is a whole number from
   1024 to 10000000, and only a local-model account has one: beside `login_dir`, `api` or `key_header` it is
   refused, since a program on its maker's service knows its models' sizes. Without it nothing is set, as before.
 - MCP tools, Workroom's own [message tools](messages.md) included, are sent to your server whole with each request:
@@ -366,17 +366,18 @@ reading their conversations again, and none ran beside another.
 
 - Workroom asks such a server `GET /props?model=MODEL&autoload=false` (a plain-HTTP server of your own with no key;
   `autoload=false` so a llama.cpp router answers only of a model it has loaded, and never loads one to answer):
-  `total_slots` is how many it answers at once, and `default_generation_settings.n_ctx` the room each gets. Another
-  kind of server says nothing, and nothing is said. The same answer says whether the
-  model reads pictures (`modalities.vision`), so it is asked once and kept for both: ten minutes when it says either,
-  one minute when there is no answer or it says neither. When you have Workroom ask the server afresh (Accounts' Check
-  again, the form's "Look for one on this computer" or "Try it"), that answer is used from then on, so after a restart
-  of your server with other settings no task waits for the ten minutes to pass. If it does not answer you then, what it
-  said before is dropped. Accounts also asks by itself now and then: a server that is only slow then keeps its last
+  `total_slots` is how many it answers at once, and `default_generation_settings.n_ctx` the room each gets. vLLM and
+  SGLang have no such page: they say the room in their list of models (`max_model_len` of `GET /v1/models`), and
+  nothing of how many they answer at once. What a server does not say is not guessed. llama.cpp's answer also says
+  whether the model reads pictures (`modalities.vision`), so a server is asked once and its answer kept for all of it:
+  ten minutes when it says any of it, one minute when there is no answer or it says none. When you have Workroom ask
+  the server afresh (Accounts' Check again, the form's "Look for one on this computer" or "Try it"), that answer is
+  used from then on, so after a restart of your server with other settings no task waits for the ten minutes to pass.
+  If it does not answer you then, what it said before is dropped. Accounts also asks by itself now and then: a server that is only slow then keeps its last
   answer, and one that refuses the connection loses it.
-- Accounts says it on the server's row ("Answers one agent at a time... Each gets room for 32,768 tokens"), and warns
-  when the account's `context_tokens` is more than that room: a long conversation would be refused by the server
-  instead of shortened by the program first.
+- Accounts says it on the server's row ("Answers one agent at a time... Each agent gets room for 32,768 tokens"),
+  and warns when the account's `context_tokens` is more than that room: a long conversation would be refused by the
+  server instead of shortened by the program first.
 - The agent is told, beside where it runs, whether helpers it starts, and the agents of other tasks on the same
   server, run beside it or take turns with it. What it does with that is its own judgment and your notes; Workroom
   forbids nothing.
