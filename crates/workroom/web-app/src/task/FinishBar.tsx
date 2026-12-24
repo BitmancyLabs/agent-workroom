@@ -4,6 +4,7 @@
 import { useState, type ReactNode } from "react";
 import { CUT_FINISH, short } from "../lib/words";
 import { PutInProject } from "./ChatFiles";
+import { ClashingFiles, useClashes } from "./ClashCount";
 import { filesWord, type Size } from "./Diff";
 import { HandOn } from "./HandOn";
 
@@ -14,6 +15,7 @@ export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }
   id: number; v: any; diff: any; diffError: Error | null; size: Size; looked: string | null; cut: boolean; offered: Offered;
 }) {
   const { show, words } = offered;
+  const clashes = useClashes(v);
   if (v.chat) return <ChatBar id={id} diff={diff} offered={offered} />;
   // A plain folder Workroom keeps the history of: said without branches, commits or merges.
   const kept = !!v.project.history;
@@ -24,6 +26,7 @@ export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }
         {cut && show.merge ? <div id="fin-cut" className="warn-text">{CUT_FINISH}</div> : null}
         {kept ? <FolderWords diff={diff} diffError={diffError} size={size} words={words} />
           : <CodeWords diff={diff} diffError={diffError} size={size} words={words} branch={v.project.base_branch} />}
+        <ClashingFiles id="fin-clashes" clashes={clashes} project={v.project} className="small" />
       </div>
       <div className="row">
         <ActionButton name="update" offered={offered}>{words.update}</ActionButton>

@@ -63,6 +63,19 @@ limit: the task may change any file.
 The project's files that a command writes are left out. The project's settings turn it off under **Tasks that change
 the same file**; a new project has it on.
 
+## Files that clash with the newest version
+
+While a task is open, others finish theirs and you change files of the project yourself. Under **Changes** in a task's
+Details, **Clashes now** says how many of its files would not fit together with the project's newest version by
+themselves, and names them; **Review & finish** says it above the buttons, and so does `workroom task show`. Combining
+costs an agent's turn, or a choice of yours, so it helps to know before you press Update or Finish
+(`engine/clash_count.rs`).
+
+It is counted from the work the task has saved, at the end of its agent's last turn. In a plain folder, what you changed
+there counts at once. Two changes to different parts of one text don't clash; two versions of a document or a picture
+always do. Files that a command writes don't count. Nothing is said while the project has nothing newer, and nothing is
+started, held back or saved for it.
+
 ## A file that tasks keep clashing in
 
 Some files are changed by nearly every task: a price list, a calendar, a list each task adds a line to. When the same
@@ -95,6 +108,7 @@ on itself through others. **Starts after** is also refused on a task that has st
 | `POST /api/tasks` | With `"after": [M, ...]`, the new task starts by itself once those are finished. A `start` of it starts it at once. With `"start": false` they only block it. `"changes": ["prices.txt", "plans/"]` says which files or folders it is to change |
 | `GET /api/tasks/N` | Its `task` has `same_files`, the open tasks that changed the same files (`task`, `title`, `files`, `count`), and `changes`, what it is to change |
 | `POST /api/projects/N/same-files` | `{"on": false}`: nothing is said of tasks that change the same file |
+| `GET /api/tasks/N/clashes` | How many of an open task's files clash with the project's newest version now: `count`, the first of them (`files`), whether the project has anything `newer`, and `more` when there were too many to look at them all |
 | `GET /api/projects/N/clashes` | `clash`: the `file` the last finished tasks keep clashing in, in how many (`tasks`) `of` them, and the `title` and `prompt` of the task that is offered; null for none |
 | `POST /api/projects/N/clashes/quiet` | `{"file": NAME}`: nothing more is said of this file in this project |
 | `POST /api/links/ID/remove` | Take one away |

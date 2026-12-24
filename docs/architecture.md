@@ -108,6 +108,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    Once a turn's work is committed, the files it changed are held against those of the project's other open tasks, and
    what two of them share is said once to the person and to each agent (`engine/same_files.rs`, `flow_same_files.py`;
    [links.md](links.md#tasks-that-change-the-same-file)).
+   How many of a task's files clash with the newest version of its project is worked out when its page asks for it, file
+   by file and with nothing written anywhere (`worktree::Sides::beside`, `engine/clash_count.rs`, `flow_clash_count.py`;
+   [links.md](links.md#files-that-clash-with-the-newest-version)).
    Git in the sandbox reads a view of the repository instead (`worktree::view`, `engine/git_view.rs`): a git folder
    of Workroom's own, outside every folder the sandbox can write, with no objects of its own (it reads the
    repository's object folder), the repository's branches, remote-tracking branches and tags, the task's branch at

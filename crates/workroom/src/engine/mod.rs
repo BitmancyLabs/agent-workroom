@@ -77,6 +77,7 @@ mod check;
 mod check_ci;
 mod check_fix;
 mod check_line;
+mod clash_count;
 mod clashing_files;
 mod clock;
 mod command_memory;
@@ -987,7 +988,7 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `changed_files`, `restarting`, `servers_off`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -1122,6 +1123,8 @@ pub struct Engine {
     after_looking: Mutex<HashSet<i64>>,
     /// The files each open task has changed, as last read (`same_files.rs`).
     changed_files: Mutex<HashMap<i64, same_files::Changed>>,
+    /// How many files of a task clash with the newest version of its project, as last worked out (`clash_count.rs`).
+    clash_counts: Mutex<HashMap<i64, clash_count::Counted>>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.

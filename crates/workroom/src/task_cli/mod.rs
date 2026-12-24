@@ -410,6 +410,9 @@ fn show(client: &Client, given: &Given) -> Done {
     // A Workroom of another version may not say it: the task is shown all the same.
     let restart = client.get("/api/restart").unwrap_or_default();
     status["restart"] = said::of_restart(&restart, id);
+    status["clashes"] = client
+        .get(&format!("/api/tasks/{id}/clashes"))
+        .unwrap_or_default();
     print(given, &status, || {
         said::show(&status, text(&status, "page"))
     });
