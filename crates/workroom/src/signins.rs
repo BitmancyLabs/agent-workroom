@@ -107,7 +107,7 @@ impl SignIn {
         }
         Some(SignIn {
             bound: Bound {
-                password: false,
+                own_server: false,
                 host: text(&v["host"])?,
                 port: u16::try_from(v["port"].as_u64()?).ok()?,
                 url: text(&v["url"])?,

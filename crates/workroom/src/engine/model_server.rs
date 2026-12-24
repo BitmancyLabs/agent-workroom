@@ -80,7 +80,7 @@ impl Password {
             port: server.port,
             url: String::new(),
             header: agent::server::PASSWORD_HEADER.into(),
-            password: true,
+            own_server: true,
         };
         bound.accepts(word)?;
         Ok(Some(Password(word.to_string())))
@@ -779,7 +779,7 @@ pub(super) mod tests {
 
     /// The same, but only to one that brings this password. Anybody else is told off with the words they brought, as
     /// some servers do.
-    pub(super) fn serve_to(password: &'static str, pages: Pages) -> ModelServer {
+    pub(super) fn serve_to(wanted: &'static str, pages: Pages) -> ModelServer {
         let far = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = far.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -803,7 +803,7 @@ pub(super) mod tests {
                     .map(|(_, rest)| rest);
                 let brought = brought.and_then(|rest| rest.lines().next()).unwrap_or("");
                 let told_off = json!({"error": {"message": format!("Invalid API Key {brought}")}});
-                let (status, body) = match password {
+                let (status, body) = match wanted {
                     word if word.is_empty() || word == brought => (status, body),
                     _ => (&401, &told_off),
                 };

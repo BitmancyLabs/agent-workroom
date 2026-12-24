@@ -764,7 +764,7 @@ impl Engine {
             if keys::status(&self.home, keys::Owner::Login(id))
                 .is_ok_and(|held| held.is_some_and(|h| h.bound != bound))
             {
-                said.push(if bound.password {
+                said.push(if bound.own_server {
                     format!(
                         "Its password was set for another server and is not used for {}: set the password again.",
                         bound.words()

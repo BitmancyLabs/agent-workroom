@@ -16,7 +16,7 @@
 //!   characters when it is long enough that they give nothing away ([`LAST_SHOWN_FROM`]).
 //! - A tool the person signed in to has no key here: what a sign-in gives is kept beside the keys, by the same rules
 //!   (`signins.rs`).
-//! - A password that a model server of the person's own asks for ([`Bound::password`]) is kept and given out by the same
+//! - A password that a model server of the person's own asks for ([`Bound::own_server`]) is kept and given out by the same
 //!   rules, and may be short: the person chose it, or the server's settings did.
 //! - What this is not: a keyring. The file is plain text on this machine's disk, as a program's own sign-in file
 //!   is; whoever can read this user's files can read it. The system's keyring is for later.
@@ -82,8 +82,8 @@ pub struct Bound {
     pub url: String,
     /// The header's name, in lower case.
     pub header: String,
-    /// It is the password of a model server of the person's own, not a key.
-    pub password: bool,
+    /// It goes to a model server of the person's own, which asks for a password: it is that, not a key.
+    pub own_server: bool,
 }
 
 impl Bound {
@@ -94,13 +94,13 @@ impl Bound {
             port: server.port,
             url: String::new(),
             header: header.to_string(),
-            password: server.key.is_none(),
+            own_server: server.key.is_none(),
         })
     }
 
     /// What it is called: a key or a password.
     pub fn word(&self) -> &'static str {
-        if self.password {
+        if self.own_server {
             "password"
         } else {
             "key"
@@ -120,7 +120,7 @@ impl Bound {
                 port: *port,
                 url: url.clone(),
                 header: key.header.header.clone(),
-                password: false,
+                own_server: false,
             }),
             _ => None,
         }
@@ -129,7 +129,7 @@ impl Bound {
     /// Can this be the key or the password that goes there? A password may be of one character: the server's settings
     /// chose it, and Workroom only passes it on.
     pub fn accepts(&self, key: &str) -> Result<(), String> {
-        if self.password {
+        if self.own_server {
             one_word("password", 1, key)
         } else {
             acceptable(key)
@@ -137,7 +137,7 @@ impl Bound {
     }
 
     pub fn words(&self) -> String {
-        if self.password {
+        if self.own_server {
             format!("{}:{}", self.host, self.port)
         } else if self.url.is_empty() {
             format!("{}:{}, header {}", self.host, self.port, self.header)
@@ -342,7 +342,7 @@ fn read(home: &Path, whose: Owner) -> Result<Option<(Held, String)>, String> {
         port,
         url: v["url"].as_str().unwrap_or("").to_string(),
         header: header.to_string(),
-        password: v["password"] == true,
+        own_server: v["password"] == true,
     };
     if v["schema_version"] != 1 || bound.accepts(key).is_err() {
         return Err(unreadable());
@@ -429,7 +429,7 @@ pub fn set(home: &Path, whose: Owner, key: &str, bound: &Bound, now: i64) -> Res
     if !bound.url.is_empty() {
         text["url"] = json!(bound.url);
     }
-    if bound.password {
+    if bound.own_server {
         text["password"] = json!(true);
     }
     write(home, whose, format!("{text:#}\n").as_bytes())?;
@@ -496,7 +496,7 @@ mod tests {
             port: 443,
             url: String::new(),
             header: "x-api-key".into(),
-            password: false,
+            own_server: false,
         }
     }
 
@@ -573,10 +573,10 @@ mod tests {
             port: 8000,
             url: String::new(),
             header: "authorization".into(),
-            password: true,
+            own_server: true,
         };
         let as_key = Bound {
-            password: false,
+            own_server: false,
             ..to_server.clone()
         };
         assert_eq!(

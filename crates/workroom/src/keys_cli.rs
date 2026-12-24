@@ -157,7 +157,7 @@ fn set(place: &Place, whose: Owner) -> Result<String, String> {
     let Place { data, bound, .. } = place;
     let key = crate::password::read_secret(&format!(
         "{} for the {whose} ({}), not shown: ",
-        if bound.password { "Password" } else { "Key" },
+        if bound.own_server { "Password" } else { "Key" },
         bound.words()
     ))?;
     let key = key.trim();
@@ -230,7 +230,7 @@ fn remove(place: &Place, whose: Owner) -> Result<String, String> {
     if !removed {
         return Ok(format!("the {whose} had no {}", bound.word()));
     }
-    if bound.password {
+    if bound.own_server {
         return Ok(format!(
             "password of the {whose} removed. A running Workroom sends it nowhere from the next connection on"
         ));

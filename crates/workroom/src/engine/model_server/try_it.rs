@@ -247,15 +247,16 @@ fn question(api: Api, model: &str) -> (&'static str, Value) {
     }
 }
 
-/// What a server's answer to the question means for the person. It is quoted without the `password` it was asked with.
+/// What a server's answer to the question means for the person. It is quoted without the password it was
+/// asked with (`unsaid`).
 fn judge(
     api: Api,
     model: &str,
     status: u16,
     body: Option<&Value>,
-    password: Option<&Password>,
+    unsaid: Option<&Password>,
 ) -> Verdict {
-    let own = body.map(|b| own_words(b, password)).unwrap_or_default();
+    let own = body.map(|b| own_words(b, unsaid)).unwrap_or_default();
     let quote = if own.is_empty() {
         String::new()
     } else {
@@ -390,8 +391,9 @@ fn answered(api: Api, body: &Value) -> Option<Verdict> {
 }
 
 /// A server's own words for what went wrong, short and on one line: `error.message` in most, `error`, `message` or
-/// `detail` in others. The password is taken out while it is whole, before the words are cut short.
-fn own_words(body: &Value, password: Option<&Password>) -> String {
+/// `detail` in others. The password (`unsaid`) is taken out while it is whole, before the words
+/// are cut short.
+fn own_words(body: &Value, unsaid: Option<&Password>) -> String {
     let words = [
         &body["error"]["message"],
         &body["error"],
@@ -408,7 +410,7 @@ fn own_words(body: &Value, password: Option<&Password>) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    let line = password.map_or(line.clone(), |p| p.out_of(&line));
+    let line = unsaid.map_or(line.clone(), |p| p.out_of(&line));
     if line.chars().count() <= MAX_QUOTE {
         return line;
     }

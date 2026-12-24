@@ -581,7 +581,7 @@ impl Engine {
                         None => format!("Bearer {key}"),
                     })
                 });
-                if bound.password {
+                if bound.own_server {
                     (None, Some(proxy::Password { value, tls }))
                 } else {
                     let keyed = proxy::Keyed {

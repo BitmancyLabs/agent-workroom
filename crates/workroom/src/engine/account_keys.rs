@@ -133,7 +133,7 @@ impl Engine {
         drop(one);
         let mut told = held.to_json();
         told["usable"] = json!(true);
-        if bound.password {
+        if bound.own_server {
             let asked = server_usage(&server, Afresh::Everything);
             return Ok(json!({
                 "ok": true, "key": told, "usage": asked,
