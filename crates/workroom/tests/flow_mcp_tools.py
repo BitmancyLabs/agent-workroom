@@ -1,7 +1,7 @@
 """The flow check's `mcp_tools` part, in a Workroom of its own: `flow.py WORKROOM --only mcp_tools` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, shutil, signal, sqlite3, subprocess, time
-from flowlib import answer_all, check, FAKE, FAKE_ACP, git, idle, new_repo, OWN_PROGRAM, OWN_SERVER, record_of, says, Workroom
+from flowlib import answer_all, check, FAKE, FAKE_ACP, git, idle, new_repo, OWN_PROGRAM, OWN_SERVER, record_of, says, until, Workroom
 
 
 FAKE_MCP = str(pathlib.Path(__file__).resolve().parent / "fake_mcp.py")
@@ -265,11 +265,12 @@ def mcp_tools(base, others):
         db.commit()
         by_hand = cfg.read_text()
         cfg.write_text(by_hand.replace('"echo3"', '"echo4"'))
+        # Whichever call sees the change first takes them, which need not be this one; the record's entry comes last.
         h.ok("GET", "/api/state")
+        dropped = until(lambda: h.entries("settings.mcp.grants_dropped"), "the answers for the changed tool to go")
         given = sorted(r[0] for r in db.execute("SELECT tool FROM rules UNION ALL SELECT tool FROM project_rules"))
         db.close()
-        dropped = h.entries("settings.mcp.grants_dropped")
-        check(given == ["Bash", "Bash", "mcp__echo-two__t"] and dropped and dropped[-1]["detail"]["id"] == "echo" and dropped[-1]["detail"]["grants_dropped"] == 4,
+        check(given == ["Bash", "Bash", "mcp__echo-two__t"] and dropped[-1]["detail"]["id"] == "echo" and dropped[-1]["detail"]["grants_dropped"] == 4,
               "a tool changed in a text editor takes its \"always allow\" answers with it, an ACP agent's too, and the record says how many",
               str(given) + str(dropped)[:300])
         cfg.write_text(kept)

@@ -138,6 +138,10 @@ export const FITS = "document.scrollingElement.scrollWidth <= innerWidth && (doc
 const DIALOG_BUTTONS = "[data-slot=dialog-content] button, [data-slot=alert-dialog-content] button";
 export const MENU_ITEM = "[data-slot=popover-content] [data-slot=command-item]";
 
+// The section of a view that shows, with its page in it: many pages are a file of their own (lib/later.ts), and right
+// after a load the section says "Loading" until that file is here.
+export const drawn = (view) => `#view-${view}:not([hidden]):not(:has(> [aria-busy=true]))`;
+
 // What the checks do on the page with the design kit's parts, in browser `b` (startWorkroom gives them with its own).
 export function kit(b) {
   const q = JSON.stringify;
@@ -218,8 +222,8 @@ export async function startWorkroom(name, { browserArgs = [], env = {} } = {}) {
     // After the spread, so that it reads the program of now, after a restart too.
     get server() { return w.server; },
     shot: (file) => (pictures ? b.shot(path.join(pictures, file)) : null),
-    // Opens a view by its address, freshly loaded, and waits for its section.
-    async open(view) { await b.goto(`${url}#${view}`); await b.wait(`#view-${view}:not([hidden])`, 20000); await b.settle(); },
+    // Opens a view by its address, freshly loaded, and waits for its section and for what it draws.
+    async open(view) { await b.goto(`${url}#${view}`); await b.wait(drawn(view), 20000); await b.settle(); },
     // Ends the run: the errors the page made count as a failed check, then the count is printed and the exit says it.
     async done(error) {
       if (error) ok(false, `the walk through ${name} ran to its end`, error.stack ?? String(error));
