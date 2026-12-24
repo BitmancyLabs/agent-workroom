@@ -113,6 +113,7 @@ mod moved;
 mod named_files;
 mod new_task;
 mod news;
+mod no_sandbox;
 mod notices;
 mod offers;
 mod office;
@@ -169,6 +170,7 @@ mod starts_after;
 mod stopping;
 mod task_agent;
 mod task_facts;
+use no_sandbox::{reads_only, where_it_runs};
 use task_agent::*;
 mod tasks;
 mod tidy;
@@ -535,6 +537,23 @@ pub(super) fn end_program(child: &Mutex<Child>) {
     let _ = child.kill();
 }
 
+impl Live {
+    /// End the turn's program ([`end_program`]). With no sandbox nothing ends with it what left its group, as a command
+    /// of Claude Code's does, so every process below it is ended first.
+    fn end_program(&self, child: &Mutex<Child>) {
+        if self.open.is_some() {
+            let mut child = lock(child);
+            if let Ok(None) = child.try_wait() {
+                fence::pause::end_tree(child.id(), OPEN_TREE_WAIT);
+            }
+        }
+        end_program(child);
+    }
+}
+
+/// How long the processes of a program with no sandbox are given to hold still before they are ended as they are.
+const OPEN_TREE_WAIT: Duration = Duration::from_millis(500);
+
 /// End the process group that `child` leads (it was started with `process_group(0)`), so that what it started ends
 /// with it. Only for a program that has not been waited for yet: until then its number, and so its group's, cannot
 /// be given to another process.
@@ -710,7 +729,14 @@ enum Pending {
 /// A session's fence and what runs in it now. It lives as long as this Workroom process: after a restart the next
 /// turn makes a new fence over the same folders.
 pub struct Live {
+    /// Which session it is, and of which task.
+    sid: i64,
+    task_id: i64,
     fence: Mutex<Session>,
+    /// It has no sandbox, by the person's choice (`no_sandbox.rs`).
+    open: Option<no_sandbox::Open>,
+    /// Why Workroom ended the turn that runs, when it did for a reason of its own; cleared as the next one starts.
+    ended_for: Mutex<Option<String>>,
     egress: Option<Proxy>,
     /// The agent program it was made for, for what is said when that is only a launcher (`launchers.rs`).
     started: launchers::Started,
@@ -800,6 +826,8 @@ struct TurnCtx {
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,
+    /// The turn runs with no sandbox (`Live::open`).
+    open: Option<no_sandbox::Open>,
     /// The person's folders the turn's sandbox shows (`Live::shares`).
     shares: Vec<Value>,
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
@@ -840,6 +868,7 @@ impl TurnCtx {
             head: String::new(),
             worktree: PathBuf::new(),
             extra: composer::Extra::default(),
+            open: None,
             shares: Vec::new(),
             allowed: Vec::new(),
             switch_told: String::new(),

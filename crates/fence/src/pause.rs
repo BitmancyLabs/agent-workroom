@@ -302,6 +302,64 @@ pub fn hold(root: u32, wait: Duration) -> Result<Vec<Id>, String> {
     Ok(held)
 }
 
+/// End `root` and every process below it: for a program with no fence around it, whose processes nothing else ends with
+/// it, also those that left its group. They are held still first, so that none starts another meanwhile, for at most
+/// `wait`; where that is not done in time, those that are there then are ended.
+pub fn end_tree(root: u32, wait: Duration) {
+    let there = hold(root, wait).unwrap_or_else(|_| {
+        let all = Processes::now();
+        let tree = all.tree(root);
+        tree.into_iter().filter_map(|pid| all.id(pid)).collect()
+    });
+    end(&there);
+}
+
+/// End every process that was started with `mark` (`NAME=value`) in its environment, wherever it is by now: a process
+/// passes it on to what it starts, so this finds also what a program that has ended left running. One that was started
+/// with an environment of its own making is not found.
+pub fn end_marked(mark: &str) {
+    // Again while there are any: one may have started another before it was ended.
+    for _ in 0..MARKED_LOOKS {
+        let there = marked(mark);
+        if there.is_empty() {
+            return;
+        }
+        end(&there);
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// How often [`end_marked`] looks again. An ended process is still there for a moment.
+const MARKED_LOOKS: u32 = 100;
+
+fn marked(mark: &str) -> Vec<Id> {
+    let all = Processes::now();
+    let has = |pid: u32| {
+        // Only of this user's processes can it be read; of one that has ended nothing is left in it.
+        let vars = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+        vars.split(|b| *b == 0).any(|var| var == mark.as_bytes())
+    };
+    all.0
+        .keys()
+        .filter(|pid| has(**pid))
+        .filter_map(|pid| all.id(*pid))
+        .collect()
+}
+
+fn end(processes: &[Id]) {
+    for &id in processes {
+        let Some(pid) = i32::try_from(id.pid).ok().and_then(Pid::from_raw) else {
+            continue;
+        };
+        // Asked after the handle is open, so that the answer is about the process that is ended.
+        if let Ok(handle) = rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
+            if Id::of(id.pid) == Some(id) {
+                let _ = rustix::process::pidfd_send_signal(&handle, Signal::KILL);
+            }
+        }
+    }
+}
+
 /// Whether each of `held` ([`hold`]) still lives. A held process runs nothing and so cannot end by itself: one that is
 /// gone was ended from outside, by a person or by a system short of memory. What is above it does not notice before it
 /// is let go.
@@ -443,6 +501,50 @@ mod tests {
             })
         );
         assert_eq!(parse_stat("nothing here"), None);
+    }
+
+    #[test]
+    fn a_tree_is_ended_with_what_left_its_group() {
+        use std::io::BufRead;
+        let mut root = std::process::Command::new("/bin/sh")
+            .args(["-c", "setsid sleep 60 & echo $!; wait"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(root.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let below = Id::of(line.trim().parse().unwrap()).unwrap();
+        end_tree(root.id(), Duration::from_secs(5));
+        assert!(!root.wait().unwrap().success());
+        let since = Instant::now();
+        while Processes::now().lives(below) {
+            assert!(since.elapsed() < Duration::from_secs(5), "it still runs");
+            std::thread::sleep(LOOK_EVERY);
+        }
+        // One that is gone: nothing to end, and no other process with its number.
+        end_tree(root.id(), Duration::from_millis(50));
+    }
+
+    #[test]
+    fn what_a_program_that_has_ended_left_running_is_ended() {
+        let mark = format!("WORKROOM_SESSION=test-{}", std::process::id());
+        let started = |mark: &str| {
+            let (name, value) = mark.split_once('=').unwrap();
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!"])
+                .env(name, value)
+                .output()
+                .unwrap();
+            let pid = String::from_utf8(out.stdout).unwrap();
+            Id::of(pid.trim().parse().unwrap()).unwrap()
+        };
+        let (left, others) = (started(&mark), started(&format!("{mark}0")));
+        end_marked(&mark);
+        let now = Processes::now();
+        assert!(!now.lives(left) && now.lives(others));
+        end(&[others]);
     }
 
     #[test]

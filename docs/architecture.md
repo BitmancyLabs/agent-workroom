@@ -746,6 +746,38 @@ sandbox when Claude Code is on offer, and say so when it does not start: as a wa
 work, and as a failure, which stops setup, where Claude Code is the only one ([first-run.md](first-run.md)). A trial
 that takes too long is ended with all it started, so it never keeps Workroom from starting, and is a warning always.
 
+### No sandbox, where the person chose that
+
+NOT TO BE CHOSEN YET: the settings are refused until every part is there, and only a debug build's test hook turns it on.
+
+`settings/sandbox_off.rs` gives the one answer to how something runs, from this computer's switch, the project's
+choice and the strictest organization of the whole computer. The engine asks it before each turn
+(`engine/no_sandbox.rs`), and a clock asks it again for each turn that runs so and ends one that may no longer. A
+sandbox that cannot be made still refuses the start: it is never a reason to do without.
+
+- **What reverses an earlier rule.** `fence::none` used to want a written allowance with a date, at most 30 days ahead.
+  It now wants the person's choice, handed in by whoever starts the session (`none::Chosen`), and looks for none itself:
+  no variable and no file. A date that runs out in a file was replaced by a question asked before every start, which a
+  change of the settings, or of an organization, answers differently at once.
+- **What it gives up.** Everything a sandbox holds: the program runs as the person, reaches their files, their sign-ins
+  and any place on the network, and the page, which answers any program of that person. The network list, the approvals
+  and the record are no walls there, and "Before you start", the conversation and the record say so.
+- **`attended`** lets only what a person started run so. A schedule, a webhook and another agent's message start work in
+  the sandbox, as does anything whose start nobody is known to have made. One narrow case is let through: another
+  agent's message that reaches a turn the person started, while it runs, is read in that turn.
+- **An API key** is kept from an agent only by the sandbox (the proxy adds it outside), so such an account keeps it.
+- **Workroom's tools** are two scripts that name the session's own socket, since there is no bridge. A list of tools
+  says of those in its `_meta` that Workroom asks the person where the call arrives, so the program does not ask too.
+- **Claude Code's own command sandbox is off too**: left on, it would look like a wall around a program that has none.
+  Its file tools are still refused the sign-in file, which keeps it from a slip and from nothing else. It finds the
+  person's sign-in by `CLAUDE_SECURESTORAGE_CONFIG_DIR`, so that a renewal does not sign out their other sessions, while
+  its settings and conversations stay in the session's folder. That variable is not in Claude Code's documentation (seen
+  with 2.1.357); without it the program says that it is not signed in, and nothing else is lost.
+- **Ending it.** A sandbox ends every process with its program. Here a stop holds the program's tree still and ends all of
+  it (`fence::pause::end_tree`), and what is left when the program has ended is found by the session's id in its
+  environment (`WORKROOM_SESSION`), where systemd is not there to end its scope. Only a process that was started
+  with an environment of its own making, and left the tree, goes on. No program is kept ready for the next turn.
+
 ### The HTTP API's answers
 
 The page's HTTP API (`crates/workroom/src/api/`, which hands each request to the engine) answers JSON. A request

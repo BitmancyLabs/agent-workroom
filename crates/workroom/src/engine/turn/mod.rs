@@ -259,7 +259,7 @@ impl Engine {
     pub(super) fn abandon_turn(&self, live: &Arc<Live>, ctx: &TurnCtx, why: &str) {
         self.take_sign_in_out(live, ctx);
         if let Some(h) = lock(&live.turn).take() {
-            end_program(&h.child);
+            live.end_program(&h.child);
             if let Some(unit) = &h.unit {
                 kill_unit(unit);
             }
@@ -339,8 +339,9 @@ pub(super) fn end_at_once(live: &Arc<Live>) {
     let Some((_, child, unit)) = turn_input(live) else {
         return;
     };
+    let live = live.clone();
     std::thread::spawn(move || {
-        end_program(&child);
+        live.end_program(&child);
         if let Some(unit) = &unit {
             kill_unit(unit);
         }
@@ -364,7 +365,7 @@ fn close_turn_input(live: &Arc<Live>, (stdin, child, unit): TurnInput) {
             }
         }
         live.lingered.store(true, Ordering::SeqCst);
-        end_program(&child);
+        live.end_program(&child);
         if let Some(unit) = &unit {
             kill_unit(unit);
         }

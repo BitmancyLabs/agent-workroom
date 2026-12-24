@@ -659,6 +659,32 @@ pub struct Scope {
     pub extra_props: Vec<String>,
 }
 
+impl Scope {
+    /// The `systemd-run` command that starts what follows it in this scope.
+    pub(crate) fn argv(&self) -> Vec<OsString> {
+        let unit = self.unit.clone().unwrap_or_else(|| {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0);
+            format!("workroom-fence-{}-{nanos:09}.scope", std::process::id())
+        });
+        let mut argv: Vec<OsString> = Vec::new();
+        push(&mut argv, &[SYSTEMD_RUN, "--user", "--scope", "--quiet"]);
+        argv.push(format!("--unit={unit}").into());
+        argv.push("-p".into());
+        argv.push(format!("MemoryMax={}", self.memory_max).into());
+        push(&mut argv, &["-p", "MemorySwapMax=0", "-p"]);
+        argv.push(format!("TasksMax={}", self.tasks_max).into());
+        for prop in &self.extra_props {
+            argv.push("-p".into());
+            argv.push(prop.into());
+        }
+        argv.push("--".into());
+        argv
+    }
+}
+
 impl Default for Scope {
     fn default() -> Self {
         Scope {
@@ -1241,27 +1267,7 @@ pub fn build_argv(
     } = check_layout(spec)?;
     let etc = fds.etc;
 
-    let mut argv: Vec<OsString> = Vec::new();
-    if let Some(scope) = &spec.scope {
-        let unit = scope.unit.clone().unwrap_or_else(|| {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.subsec_nanos())
-                .unwrap_or(0);
-            format!("workroom-fence-{}-{nanos:09}.scope", std::process::id())
-        });
-        push(&mut argv, &[SYSTEMD_RUN, "--user", "--scope", "--quiet"]);
-        argv.push(format!("--unit={unit}").into());
-        argv.push("-p".into());
-        argv.push(format!("MemoryMax={}", scope.memory_max).into());
-        push(&mut argv, &["-p", "MemorySwapMax=0", "-p"]);
-        argv.push(format!("TasksMax={}", scope.tasks_max).into());
-        for prop in &scope.extra_props {
-            argv.push("-p".into());
-            argv.push(prop.into());
-        }
-        argv.push("--".into());
-    }
+    let mut argv: Vec<OsString> = spec.scope.as_ref().map(Scope::argv).unwrap_or_default();
 
     argv.push(bwrap.into_os_string());
     argv.push("--unshare-all".into());

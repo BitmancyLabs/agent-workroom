@@ -88,7 +88,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   // person's own reaches that server, not what the program's own login does. None when the settings no longer offer
   // what the task runs as: its next turn is refused, and nothing is reached.
   const network: string[] | null = v.network === undefined ? a.network ?? [] : v.network;
-  const fence: string[] = [...v.events].reverse().find((e: any) => e.kind === "note" && /^Sandbox ready/.test(e.data?.text ?? ""))?.data?.lines ?? [];
+  const fence: string[] = [...v.events].reverse().find((e: any) => e.kind === "note" && /^(Sandbox ready|No sandbox)/.test(e.data?.text ?? ""))?.data?.lines ?? [];
   const sees = fence.find((l) => /sees/.test(l));
   const chat = !!v.chat;
   // A plain folder Workroom keeps the history of: no branch or base is shown, and the copy is said in plain words.

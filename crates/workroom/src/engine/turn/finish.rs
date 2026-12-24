@@ -50,7 +50,9 @@ impl Engine {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         // A turn cut before its answer: what its program wrote down until then.
         self.acp_records(ctx, &mut end);
-        self.say_remote_settings(task_id, sid);
+        if live.open.is_none() {
+            self.say_remote_settings(task_id, sid);
+        }
         lock(&live.turn).take();
         self.end_runs(task_id);
         let stopped = live.stop_asked.load(Ordering::SeqCst);
@@ -116,7 +118,11 @@ impl Engine {
         let made_told = made_told.filter(|_| !live.stop_asked.load(Ordering::SeqCst));
         let head_end = self.head_kept(live, ctx, &commit);
         if let Ok(agent) = self.agent_of_task(task_id) {
-            self.keep_login_link(&self.home.join("login").join(format!("s{sid}")), &agent);
+            self.keep_login_link(
+                &self.home.join("login").join(format!("s{sid}")),
+                &agent,
+                live,
+            );
         }
         if let Some(text) = &problem {
             if state == "done" {

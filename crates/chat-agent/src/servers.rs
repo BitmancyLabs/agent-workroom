@@ -49,7 +49,7 @@ pub(super) struct Servers {
 /// Is the person asked here before a call of this server's tools? Not where Workroom answers: its own server, and the
 /// services it reaches.
 fn asked_here(entry: &Value) -> bool {
-    entry["name"] != agent::mcp::WORKROOM && entry["command"] != agent::mcp::WORKROOM_BRIDGE
+    !agent::mcp::answered_by_workroom(entry)
 }
 
 impl Server {

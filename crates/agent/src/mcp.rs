@@ -664,6 +664,65 @@ pub fn acp_servers(servers: &[McpUse], http: bool, messages: bool) -> Vec<Value>
     out
 }
 
+/// In the `_meta` of a server that Workroom answers for, where its program is not at [`WORKROOM_BRIDGE`]: the person is
+/// asked where a call arrives, so the agent program does not ask too ([`answered_by_workroom`]).
+const ANSWERS: &str = "workroom/answers";
+
+/// Whether Workroom itself answers for this server of [`acp_servers`]: its own, or a service it reaches.
+pub fn answered_by_workroom(entry: &Value) -> bool {
+    entry["name"] == WORKROOM
+        || entry["command"] == WORKROOM_BRIDGE
+        || entry["_meta"][ANSWERS] == true
+}
+
+/// `servers` ([`acp_servers`]) for a program with no sandbox around it: every word that names a place the sandbox would
+/// show is given the place it has on this machine, by `here`.
+pub fn placed(servers: Vec<Value>, here: impl Fn(&str) -> String) -> Vec<Value> {
+    let said = |v: &mut Value| {
+        if let Some(word) = v.as_str() {
+            *v = json!(here(word));
+        }
+    };
+    servers
+        .into_iter()
+        .map(|mut one| {
+            if one["command"] == WORKROOM_BRIDGE {
+                one["_meta"] = json!({ANSWERS: true});
+            }
+            said(&mut one["command"]);
+            one["args"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .for_each(said);
+            for var in one["env"].as_array_mut().into_iter().flatten() {
+                said(&mut var["value"]);
+            }
+            one
+        })
+        .collect()
+}
+
+/// The file Claude Code is given with `--mcp-config` where it has no sandbox around it: the same tools as
+/// [`claude_config`], each a program. `servers` are the ones [`acp_servers`] gives an agent that takes no remote tools.
+pub fn claude_programs(servers: &[Value]) -> Value {
+    let entry = |one: &Value| {
+        let env: Map<String, Value> = one["env"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| Some((v["name"].as_str()?.to_string(), v["value"].clone())))
+            .collect();
+        json!({"type": "stdio", "command": one["command"], "args": one["args"], "env": env,
+            "timeout": WORKROOM_TIMEOUT_MS})
+    };
+    let out: Map<String, Value> = servers
+        .iter()
+        .filter_map(|one| Some((one["name"].as_str()?.to_string(), entry(one))))
+        .collect();
+    json!({ "mcpServers": out })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -992,5 +1051,30 @@ mod tests {
             programs[1],
             json!({"name": "search", "command": WORKROOM_BRIDGE, "args": ["search"], "env": []})
         );
+    }
+
+    #[test]
+    fn with_no_sandbox_every_tool_is_a_program_where_it_is() {
+        let here = |word: &str| word.replace("/opt/workroom/bin", "/data/open/s1/bin");
+        let own = |name: &str, args: &[&str]| json!({"name": name, "command": WORKROOM_BRIDGE, "args": args, "env": []});
+        let theirs = json!({"name": "docs", "command": "/opt/mcp/docs", "args": ["--root", "/srv/docs"],
+            "env": [{"name": "DOCS_LANG", "value": "en"}]});
+        let given = placed(
+            vec![own(WORKROOM, &[]), own("search", &["search"]), theirs],
+            here,
+        );
+        assert_eq!(given[0]["command"], "/data/open/s1/bin/workroom-tools");
+        // The person is asked where a call of these arrives, so the agent program need not; a program's calls are its own.
+        assert_eq!(
+            given.iter().map(answered_by_workroom).collect::<Vec<_>>(),
+            [true, true, false]
+        );
+        let file = claude_programs(&given);
+        assert_eq!(
+            file["mcpServers"]["docs"],
+            json!({"type": "stdio", "command": "/opt/mcp/docs", "args": ["--root", "/srv/docs"],
+                "env": {"DOCS_LANG": "en"}, "timeout": WORKROOM_TIMEOUT_MS})
+        );
+        assert_eq!(file["mcpServers"]["search"]["args"], json!(["search"]));
     }
 }

@@ -345,7 +345,6 @@ impl Engine {
                 extra_props: Vec::new(),
             });
         }
-        start.now = now();
         let mut fence =
             Session::start(start).map_err(|e| format!("the sandbox could not be made: {e}"))?;
         if let Err(e) = fence.hand_in(work) {

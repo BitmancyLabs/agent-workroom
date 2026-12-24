@@ -943,7 +943,6 @@ impl Engine {
             matches!(&keeps, Keeps::Folder(kept) if kept.waits(copy, |n| left_out_of(copy, n)));
         let same_place = !waits && matches!(&keeps, Keeps::Folder(kept) if kept.same_place());
         start.work_same_place = same_place;
-        start.now = now();
         let mut fence = match Session::start(start) {
             Ok(f) => f,
             Err(e) => return failed(format!("the sandbox could not be made: {e}")),
@@ -1233,7 +1232,7 @@ impl Engine {
             output: String::new(),
             said: Vec::new(),
         };
-        let mut run = match fence.command(argv, now()) {
+        let mut run = match fence.command(argv) {
             Ok(run) => run,
             Err(e) => return not_started(format!("the sandbox refused to run it: {e}")),
         };

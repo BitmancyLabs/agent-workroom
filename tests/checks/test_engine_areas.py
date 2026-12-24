@@ -44,7 +44,7 @@ AREAS = [
     ("Team", """chats leads mcp mcp_server new_task own_words/ask own_words/first proposals reach
         referred requests same_files find_said services/ session_reading wait_for messages/"""),
     ("Workflow", "attached chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
-    ("Turns", """acp acp_used asking cuts gate lapses own_lists own_words/mend recover restart session standing stopping
+    ("Turns", """acp acp_used asking cuts gate lapses no_sandbox own_lists own_words/mend recover restart session standing stopping
         turn_line warm waits turn/ composer/"""),
     ("Upkeep", "archive backups clock opening space"),
 ]

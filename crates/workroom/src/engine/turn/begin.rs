@@ -201,7 +201,7 @@ impl Engine {
         self.meter_begin(begun.turn_id, &chosen.task, &chosen.agent, by);
         let handed = self.hand_messages(task_id, begun.turn_id, &mut extra);
         let same_files = self.same_files_for_turn(task_id, chosen.read_only, &mut extra);
-        let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra, &live.shares);
+        let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra, &live);
         self.say_begun(&ctx);
 
         // It runs.
@@ -395,15 +395,16 @@ impl Engine {
     fn make_sandbox(&self, asked: Asked, chosen: &Chosen) -> R<(Arc<Live>, String)> {
         let Asked { sid, task_id, .. } = asked;
         let Chosen { task, agent, .. } = chosen;
-        let live = self.live_for(sid, task, chosen.read_only)?;
+        let live = self.live_for(sid, task, chosen.read_only, self.began(sid, asked.by))?;
+        *lock(&live.ended_for) = None;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
         live.plan_approved.store(false, Ordering::SeqCst);
         lock(&live.refused).clear();
         let login = self.home.join("login").join(format!("s{sid}"));
-        self.keep_login_link(&login, agent);
+        self.keep_login_link(&login, agent, &live);
         let replaced = self
-            .write_pi_files(&login, agent, task_id, sid)
+            .write_pi_files(&login, agent, &live)
             .map_err(|e| no(500, format!("Pi's settings could not be written: {e}")))?;
         if self.drop_agent_settings(&login, agent, task_id, sid) | replaced {
             // A program kept ready since the last turn may have read the settings file the agent wrote: it ends,
@@ -565,7 +566,7 @@ impl Engine {
         begun: &Begun,
         head: String,
         mut extra: composer::Extra,
-        shares: &[Value],
+        live: &Live,
     ) -> TurnCtx {
         let Chosen {
             task,
@@ -607,7 +608,8 @@ impl Engine {
             head,
             worktree,
             extra,
-            shares: shares.to_vec(),
+            open: live.open.clone(),
+            shares: live.shares.clone(),
             allowed: begun.allowed.clone(),
             switch_told: chosen
                 .switch
