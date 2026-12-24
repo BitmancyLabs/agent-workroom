@@ -721,6 +721,10 @@ fn looks(command: &str, built: &[String]) -> Option<Looks> {
     })
 }
 
+/// What [`Engine::check_extras`] reads: the rounds, what the check may use, where it runs (`check_ci`) and what its CI
+/// does about a failure (`check_ci_again`); `None` for what was not sent.
+pub(super) type CheckExtras = (Option<i64>, Option<String>, Option<String>, Option<String>);
+
 impl Engine {
     /// Does this command of the agent's need no build? One that names a folder of the ready-made build may be looking for
     /// what is in it, so it is as any other until the task has its copy.
@@ -1240,9 +1244,9 @@ impl Engine {
         );
     }
 
-    /// The rounds, and what the check may use, when the person sends them with the check (`set_check_command`).
-    /// Checked before anything is changed; `None` for what was not sent.
-    pub(super) fn check_extras(body: &Value) -> R<(Option<i64>, Option<String>, Option<String>)> {
+    /// The rounds, what the check may use, where it runs and what its CI does about a failure, when the person sends
+    /// them with the check (`set_check_command`). Checked before anything is changed; `None` for what was not sent.
+    pub(super) fn check_extras(body: &Value) -> R<CheckExtras> {
         let rounds = match &body["fix_rounds"] {
             Value::Null => None,
             v => match v.as_i64() {
@@ -1297,14 +1301,26 @@ impl Engine {
                 ))
             }
         };
-        Ok((rounds, needs, ci))
+        // Whether the project's CI runs what failed once more before the check counts as failed (`check_ci.rs`).
+        let again = match &body["ci_again"] {
+            Value::Null => None,
+            Value::Bool(true) => Some("once".to_string()),
+            Value::Bool(false) => Some(String::new()),
+            _ => {
+                return Err(no(
+                    400,
+                    "ci_again is true (the project's CI runs what failed once more before the check counts as failed) or false",
+                ))
+            }
+        };
+        Ok((rounds, needs, ci, again))
     }
 
     /// Save what [`Engine::check_extras`] read, each only when it changed, and record it.
     pub(super) fn set_check_extras(
         &self,
         project: &Value,
-        (rounds, needs, ci): (Option<i64>, Option<String>, Option<String>),
+        (rounds, needs, ci, again): CheckExtras,
     ) -> R<()> {
         let project_id = project["id"].as_i64().unwrap_or(0);
         let rounds = rounds
@@ -1315,6 +1331,7 @@ impl Engine {
             .filter(|n| project["check_fix"].as_str() != Some(n.as_str()));
         let needs = needs.filter(|n| project["check_needs"].as_str().unwrap_or("") != n);
         let ci = ci.filter(|c| project["check_ci"].as_str().unwrap_or("") != c);
+        let again = again.filter(|a| project["check_ci_again"].as_str().unwrap_or("") != a);
         if let Some(rounds) = rounds {
             self.save_project_word(project_id, "check_fix", &rounds)?;
             self.happened(
@@ -1333,13 +1350,30 @@ impl Engine {
                 json!({"project": project_id, "needs": if needs.is_empty() { "nothing more".to_string() } else { needs.clone() }}),
             );
         }
-        if let Some(ci) = ci {
-            self.save_project_word(project_id, "check_ci", &ci)?;
+        if ci.is_some() || again.is_some() {
+            // One line of the record for where the check runs, with what its CI does about a failure.
+            let was = |column: &str| project[column].as_str().unwrap_or("").to_string();
+            if let Some(ci) = &ci {
+                self.save_project_word(project_id, "check_ci", ci)?;
+            }
+            if let Some(again) = &again {
+                self.save_project_word(project_id, "check_ci_again", again)?;
+            }
+            let again_sent = again.is_some();
+            let place = match (
+                ci.unwrap_or_else(|| was("check_ci")).as_str(),
+                again.unwrap_or_else(|| was("check_ci_again")).as_str(),
+            ) {
+                ("", _) => "this machine",
+                (_, "") if again_sent => "the project's CI on GitHub, with nothing run once more",
+                (_, "") => "the project's CI on GitHub",
+                _ => "the project's CI on GitHub, which runs what failed once more before the check counts as failed",
+            };
             self.happened(
                 "person",
                 "project.check_ci",
                 &format!("project/{project_id}"),
-                json!({"project": project_id, "where": if ci.is_empty() { "this machine" } else { "the project's CI on GitHub" }}),
+                json!({"project": project_id, "where": place}),
             );
         }
         Ok(())
@@ -1350,6 +1384,7 @@ impl Engine {
         let word = match column {
             "check_fix" => "check_fix = ?1",
             "check_ci" => "check_ci = ?1",
+            "check_ci_again" => "check_ci_again = ?1",
             _ => "check_needs = ?1",
         };
         let sql = project_folder::set(word, 2);
@@ -1838,7 +1873,7 @@ mod tests {
                 &json!({"fix_rounds": 0, "needs": ["browsers", "nested", "nested"]})
             )
             .unwrap(),
-            (Some(0), Some("nested,browsers".to_string()), None)
+            (Some(0), Some("nested,browsers".to_string()), None, None)
         );
     }
 }

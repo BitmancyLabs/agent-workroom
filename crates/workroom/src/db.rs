@@ -497,6 +497,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // where the check runs: empty on this machine, `github` in the project's own CI on GitHub
         // (`engine/check_ci.rs`)
         ("projects", "check_ci"),
+        // what a check in the project's CI does about a failure that names no file the commit changes: empty takes
+        // it as the check's failure, `once` has the CI run what failed once more first (`engine/check_ci.rs`)
+        ("projects", "check_ci_again"),
         // a command of the person's that looks at what a task changed, for its agent while it works; never the
         // project's check; empty is none (`engine/quick_check.rs`)
         ("projects", "quick_check"),
