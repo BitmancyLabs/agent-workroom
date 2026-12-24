@@ -22,7 +22,7 @@ fn say_resumes(task: &mut Value, row: Option<&Value>) {
 const TO_START: &str = "SELECT t.id AS task_id, r.at, r.held, r.restart, r.tries, r.since, r.cut_turn, \
      q.now AS message_now, q.rest AS message_rest, q.created_ts AS message_since, \
      t.id IN (SELECT to_task FROM messages WHERE state = 'waiting') AS told \
-   FROM tasks t \
+   FROM seen_tasks t \
    LEFT JOIN (SELECT task_id, MAX(at) AS at, MAX(held) AS held, MAX(why = 'restart') AS restart, MAX(tries) AS tries, \
      MAX(since) AS since, MAX(cut_turn) AS cut_turn FROM resume_after_limit GROUP BY task_id) r ON r.task_id = t.id \
    LEFT JOIN queued q ON q.id = (SELECT w.id FROM queued w WHERE w.task_id = t.id AND (w.held = 0 OR w.now = 1) \
@@ -70,7 +70,7 @@ impl StateRows {
         let projects = project_folder::all(c)?;
         let tasks = db::rows(
             c,
-            "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC",
+            "SELECT * FROM seen_tasks WHERE state != 'discarded' ORDER BY id DESC",
             [],
         )?;
         let sessions = db::rows(
@@ -82,7 +82,7 @@ impl StateRows {
         let waiting = db::rows(
             c,
             "SELECT p.id AS permission_id, p.task_id, p.tool, p.input, p.asked_ts, t.title FROM permissions p \
-             JOIN tasks t ON t.id = p.task_id WHERE p.state = 'pending' AND t.state != 'discarded' ORDER BY p.id",
+             JOIN seen_tasks t ON t.id = p.task_id WHERE p.state = 'pending' AND t.state != 'discarded' ORDER BY p.id",
             [],
         )?;
         let granted = db::rows(c, "SELECT * FROM project_rules ORDER BY id", [])?;
@@ -101,7 +101,7 @@ impl StateRows {
         let held = db::rows(
             c,
             "SELECT m.id, m.uid, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
-             t.title AS to_title, f.title AS from_title FROM messages m JOIN tasks t ON t.id = m.to_task \
+             t.title AS to_title, f.title AS from_title FROM messages m JOIN seen_tasks t ON t.id = m.to_task \
              LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
             [],
         )?;
@@ -766,6 +766,7 @@ impl Engine {
         actions: Option<&str>,
         limit: usize,
     ) -> R<Value> {
+        self.no_side_as_task(&task_id.unwrap_or(0).to_string())?;
         let (total, entries) = self.record_last(limit, &mut asked(task_id, actions))?;
         Ok(json!({"total": total, "entries": entries}))
     }

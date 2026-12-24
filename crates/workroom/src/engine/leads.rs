@@ -520,8 +520,8 @@ impl Engine {
         let (this_turn, open) = self.db(|c| {
             let n = |row: Option<Value>| row.and_then(|r| r["n"].as_i64()).unwrap_or(0);
             Ok((
-                n(db::one(c, "SELECT COUNT(*) AS n FROM tasks WHERE source = ?1 AND created_ts >= ?2", params![source, since])?),
-                n(db::one(c, "SELECT COUNT(*) AS n FROM tasks WHERE source = ?1 AND state NOT IN ('merged', 'done', 'discarded')", params![source])?),
+                n(db::one(c, "SELECT COUNT(*) AS n FROM seen_tasks WHERE source = ?1 AND created_ts >= ?2", params![source, since])?),
+                n(db::one(c, "SELECT COUNT(*) AS n FROM seen_tasks WHERE source = ?1 AND state NOT IN ('merged', 'done', 'discarded')", params![source])?),
             ))
         })?;
         if this_turn >= MAX_MADE_PER_TURN {
@@ -617,13 +617,13 @@ impl Engine {
                 Ok((
                     db::rows(
                         c,
-                        "SELECT * FROM tasks WHERE project_id = ?1 AND (state NOT IN ('merged', 'done', 'discarded') \
+                        "SELECT * FROM seen_tasks WHERE project_id = ?1 AND (state NOT IN ('merged', 'done', 'discarded') \
                          OR id IN (SELECT task_id FROM events WHERE kind = 'state' AND ts >= ?2)) ORDER BY id DESC",
                         params![project_id, since],
                     )?,
                     db::rows(
                         c,
-                        "SELECT task_id, data FROM events WHERE id IN (SELECT MAX(e.id) FROM events e JOIN tasks t ON \
+                        "SELECT task_id, data FROM events WHERE id IN (SELECT MAX(e.id) FROM events e JOIN seen_tasks t ON \
                          t.id = e.task_id WHERE t.project_id = ?1 AND e.kind = 'say' GROUP BY e.task_id)",
                         params![project_id],
                     )?,
@@ -782,7 +782,7 @@ impl Engine {
                      (SELECT MAX(u.id) || ':' || u.state FROM turns u JOIN sessions s ON s.id = u.session_id WHERE s.task_id = t.id) AS turn, \
                      (SELECT c.id FROM checks c WHERE c.id = (SELECT MAX(id) FROM checks WHERE task_id = t.id) \
                       AND c.state IN ('failed', 'error', 'unsure')) AS bad_check \
-                     FROM tasks t WHERE t.project_id = ?1 AND t.state != 'discarded' ORDER BY t.id",
+                     FROM seen_tasks t WHERE t.project_id = ?1 AND t.state != 'discarded' ORDER BY t.id",
                     params![project_id],
                 )
             })

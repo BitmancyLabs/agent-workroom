@@ -5,7 +5,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 // address is read as it is, and the links people keep (#task-7) stay what they were. The views after "sandbox" are the
 // pages built from the design source's kit (pages/registry.tsx).
 const VIEWS = ["overview", "needs", "tasks", "agents", "record", "sandbox",
-  "board", "workflows", "triggers", "accounts", "usage", "tools", "orgs", "team", "goals", "project"] as const;
+  "board", "workflows", "triggers", "accounts", "usage", "tools", "orgs", "team", "goals", "project", "side"] as const;
 export type View = (typeof VIEWS)[number] | "task";
 // A view's own place in it comes after its name: #workflows/ORG/ID?step=S&view=text is one workflow of one
 // organization, at one step, in its Text tab. `path` is the parts after the name, each decoded; `query` is what follows
@@ -69,6 +69,7 @@ const withBeside = (where: string, aside: boolean) => `${main}?${aside ? "aside"
 // Whether the page beside lies over the conversation now, as on a phone (shell/Beside.tsx says).
 let covered = false;
 export function setCovered(is: boolean) { covered = is; }
+export const isCovered = () => covered;
 
 // Going where the page already is draws that view again (a second tap on Overview reads it afresh). Going to the task
 // that is open leaves the page beside it where it is, or puts it aside where it covers the task.

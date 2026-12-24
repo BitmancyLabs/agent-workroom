@@ -481,7 +481,7 @@ impl Engine {
         let read = self.at_once(None, |c| {
             db::rows(
                 c,
-                "SELECT * FROM tasks WHERE state = 'idle' AND driver != 'person' \
+                "SELECT * FROM seen_tasks WHERE state = 'idle' AND driver != 'person' \
                  AND (driver != '' OR parent_id != 0 OR source LIKE 'lead:%') ORDER BY id",
                 [],
             )

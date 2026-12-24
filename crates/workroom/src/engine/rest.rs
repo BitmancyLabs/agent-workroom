@@ -228,8 +228,12 @@ impl Engine {
 
     /// Where an item whose account rests goes on, by `agent.fallback`: the next account of the list after its own
     /// (going round) that can run a turn and that the settings offer for the item's project, or a quick chat's organization. None when its account
-    /// does not rest and its model server is not off, is not in the list, or no other account can take it.
+    /// does not rest and its model server is not off, is not in the list, or no other account can take it. Nor for a side
+    /// question, which runs as its task does or not at all.
     pub(super) fn fallback_to(&self, task_id: i64) -> Option<Moved> {
+        if self.is_side(task_id) {
+            return None;
+        }
         let from = self.agent_id(task_id);
         let until = self.resting(&from).map(|(until, _)| until);
         if until.is_none() && !self.waits_for_server(task_id, &from) {
@@ -415,8 +419,9 @@ impl Engine {
             .db(|c| keep_rest(c, account, said, &limit.kind, now))
             .unwrap_or((said, limit.kind.clone()));
         // Started again once already: not again, and the request is what was asked first, never the words that
-        // started it again around it.
-        let again = ctx.extra.after_limit.is_none();
+        // started it again around it. A side question is asked again by the person, or not at all.
+        let side = self.is_side(task_id);
+        let again = !side && ctx.extra.after_limit.is_none();
         if again {
             let request = asked(ctx);
             let (chain, hop) = self.chain_of(ctx.turn_id);
@@ -443,7 +448,13 @@ impl Engine {
         } else {
             format!(" ({kind})")
         };
-        let told = if again {
+        let told = if side {
+            format!(
+                "The account {} reached its usage limit{window}. It rests until {}. Ask again after that.",
+                self.account_name(account),
+                when(until)
+            )
+        } else if again {
             format!(
                 "The account {} reached its usage limit{window}. It rests until {}, and Workroom starts this turn again by itself then. A message you send meanwhile waits for the reset and goes after it; to go on sooner, give the item another account.",
                 self.account_name(account),

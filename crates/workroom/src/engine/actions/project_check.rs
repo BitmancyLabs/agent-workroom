@@ -297,7 +297,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id FROM tasks WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.running.action') END = 'run_check'",
+                    "SELECT id FROM seen_tasks WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.running.action') END = 'run_check'",
                     [],
                 )
             })

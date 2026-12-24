@@ -127,7 +127,7 @@ impl Engine {
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.kind != ?1 \
+                "SELECT t.id FROM seen_tasks t JOIN projects p ON p.id = t.project_id WHERE p.kind != ?1 \
                  AND (?2 = 0 OR t.project_id = ?2) \
                  AND (?3 OR (t.state NOT IN ('merged', 'done', 'discarded') AND t.archived_ts = 0)) ORDER BY t.id DESC",
                 params![chats::CHATS, project.unwrap_or(0), all],

@@ -406,6 +406,8 @@ pub const ACTIONS: &[Action] = &[
     a("task.done", "ended it: nothing had changed, so there was nothing to bring in"),
     a("task.hand_over", "gave the next move to the person: {why}"),
     a("task.discard", "discarded"),
+    a("side.ask", "asked on the side: {text}"),
+    a("side.discard", "discarded a side question"),
     a("try.make", "gave one task to {count} agents"),
     a("try.keep", "kept task {kept}, one of {count} attempts at the same work"),
     a("try.none", "kept none of {count} attempts at the same work"),

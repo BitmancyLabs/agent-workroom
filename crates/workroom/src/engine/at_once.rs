@@ -135,7 +135,7 @@ impl AtOnce {
             of("task_id")
         ))?;
         let open = rows(format!(
-            "SELECT id AS task_id, id, state, flow, title, lead_of FROM tasks \
+            "SELECT id AS task_id, id, state, flow, title, lead_of FROM seen_tasks \
              WHERE state NOT IN ('merged', 'done', 'discarded') AND {}",
             of("id")
         ))?;

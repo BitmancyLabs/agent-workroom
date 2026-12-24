@@ -295,6 +295,10 @@ impl Engine {
             if other == task_id {
                 return Err(bad_input("a message cannot carry its own task's summary"));
             }
+            // A side question is no task to refer to, and is answered as in a path (`no_side_as_task`).
+            if self.is_side(other) {
+                return Err(not_found("task", other));
+            }
             let s = self.task_summary(other).map_err(named_in_body)?;
             *a = json!({"name": s.name, "text": s.text});
             referred.push((other, s.name));

@@ -4,7 +4,7 @@ use super::*;
 
 /// The tasks that wait for their items to end. `flow` is JSON, or `''` for a task no workflow ever ran on: a plain
 /// `json_extract` fails the whole query on that, so it is asked only of JSON.
-pub(in crate::engine) const WAITING_FOR_ITEMS: &str = "SELECT id FROM tasks \
+pub(in crate::engine) const WAITING_FOR_ITEMS: &str = "SELECT id FROM seen_tasks \
      WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.kids') END = 'waiting' \
      AND state NOT IN ('merged', 'done', 'discarded')";
 
@@ -21,7 +21,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, step, flow FROM tasks WHERE flow LIKE '%\"running\":{%'",
+                    "SELECT id, step, flow FROM seen_tasks WHERE flow LIKE '%\"running\":{%'",
                     [],
                 )
             })
@@ -141,7 +141,7 @@ impl Engine {
                 db::rows(
                     c,
                     "SELECT to_task AS id FROM messages WHERE state = 'waiting' UNION SELECT task_id AS id FROM queued \
-                     UNION SELECT id FROM tasks WHERE update_after != '' ORDER BY id",
+                     UNION SELECT id FROM seen_tasks WHERE update_after != '' ORDER BY id",
                     [],
                 )
             })

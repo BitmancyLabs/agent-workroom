@@ -278,7 +278,7 @@ impl Engine {
             .db(|c| {
                 db::one(
                     c,
-                    "SELECT * FROM tasks WHERE source = ?1 ORDER BY id DESC LIMIT 1",
+                    "SELECT * FROM seen_tasks WHERE source = ?1 ORDER BY id DESC LIMIT 1",
                     params![source],
                 )
             })

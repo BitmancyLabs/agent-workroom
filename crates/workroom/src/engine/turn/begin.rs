@@ -134,6 +134,7 @@ impl Engine {
         // waits for it, and never misses it.
         let mut start = self.starting.start(task_id, one_at_a_time);
         if self.starts_no_turns() {
+            self.side_never_waits(task_id, aside::RESTARTS)?;
             return self.hold_turn(sid, &task, text, by, &extra);
         }
         self.message_waits_still(task_id, extra.queued)?;
@@ -170,6 +171,7 @@ impl Engine {
             .map_err(|e| put_on.give_back(e))?;
         let Some(_place) = place else {
             put_on.give_back(no(409, ""));
+            self.side_never_waits(task_id, aside::SERVER_OFF)?;
             return self.wait_in_line(start, asked, &chosen, &first.given, &extra);
         };
         drop(server_known);

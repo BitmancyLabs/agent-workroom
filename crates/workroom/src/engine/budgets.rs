@@ -106,7 +106,10 @@ fn no_acp_tokens(kind: AgentKind) -> String {
 /// turn the person allowed, those past their warning, and those that cannot count it, each with its status then.
 #[derive(Debug, Default)]
 pub(super) struct BudgetPass {
+    /// The task it counts on: of a side question, the task that is about.
     task_id: i64,
+    /// Whose conversation says it: the turn's own.
+    said_on: i64,
     account: String,
     by: String,
     lifted: Vec<(Budget, budgets::Status)>,
@@ -307,10 +310,12 @@ impl Engine {
     /// `budget.unmeasured` are written, by [`Engine::budget_passed`] once the turn is there.
     pub(super) fn budget_gate(&self, task: &Value, agent: &AgentEntry, by: &str) -> R<BudgetPass> {
         let all = self.agents().budgets.clone();
-        let turn = Self::budget_turn(task, agent);
+        let turn = Self::budget_turn(&self.counted_on(task), agent);
         let task_id = turn.task_id;
+        let said_on = task["id"].as_i64().unwrap_or(0);
         let mut pass = BudgetPass {
             task_id,
+            said_on,
             account: turn.account.clone(),
             by: by.to_string(),
             ..BudgetPass::default()
@@ -395,7 +400,7 @@ impl Engine {
                 self.note(task_id, "workroom", "budget.stop", pass.detail(b, s));
             }
             self.emit(
-                task_id,
+                said_on,
                 0,
                 "note",
                 json!({"text": format!("Budget: {text}"), "error": true,
@@ -421,7 +426,7 @@ impl Engine {
             d["allowed_turns_left"] = json!(s.allowed_left - 1);
             self.note(task_id, "workroom", "budget.pass", d);
             self.emit(
-                task_id,
+                pass.said_on,
                 0,
                 "note",
                 json!({"text": format!(
@@ -447,7 +452,7 @@ impl Engine {
                     ),
                 });
                 self.emit(
-                    task_id,
+                    pass.said_on,
                     0,
                     "note",
                     json!({"text": format!(
@@ -468,7 +473,7 @@ impl Engine {
                 d["why"] = json!(why);
                 self.note(task_id, "workroom", "budget.unmeasured", d);
                 self.emit(
-                    task_id,
+                    pass.said_on,
                     0,
                     "note",
                     json!({"text": format!(
@@ -533,8 +538,10 @@ impl Engine {
         }
     }
 
-    /// The meter's row of a turn that has started.
+    /// The meter's row of a turn that has started. A side question's is its task's, so that what it cost is there and
+    /// counted once.
     pub(super) fn meter_begin(&self, turn_id: i64, task: &Value, agent: &AgentEntry, by: &str) {
+        let task = &self.counted_on(task);
         let turn = Self::budget_turn(task, agent);
         let missing =
             [Measure::Usd, Measure::Tokens].map(|m| expected_missing(agent, m).unwrap_or_default());
@@ -817,6 +824,7 @@ impl Engine {
             })?;
         let item = match (&b.scope, body["item"].as_i64()) {
             (budgets::Scope::Item, Some(n)) => {
+                self.no_side_as_task(&n.to_string())?;
                 self.row("tasks", n).map_err(named_in_body)?;
                 n
             }

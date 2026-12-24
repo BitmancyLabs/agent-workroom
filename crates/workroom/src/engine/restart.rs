@@ -451,8 +451,10 @@ impl Engine {
                 .or_insert_with(|| AtWork::of("check", true))
                 .waited = true;
         }
+        // Not a side question: it is no task, and does not go on after the restart that cuts it (`aside.rs`).
         found
             .into_iter()
+            .filter(|(id, _)| !self.is_side(*id))
             .map(|(id, w)| {
                 let title = self.task(id).map(|t| t.title).unwrap_or_default();
                 // `runs`: the command of its that has its place and runs, in words. `again`: false where

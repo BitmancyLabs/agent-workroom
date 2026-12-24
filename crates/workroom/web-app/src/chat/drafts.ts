@@ -24,9 +24,11 @@ export function keepFiles(task: number, list: File[]) {
 }
 
 // A message that was refused comes back into its task's box. One that is open takes it, unless something newer is being
-// written there. With none open it waits for the next one, before what was written since.
-const open = new Map<number, (back: Draft) => void>();
-export function openBox(task: number, take: (back: Draft) => void) {
+// written there. With none open it waits for the next one, before what was written since. Words the person adds
+// (`addBelow`) come `below` what is typed, always.
+type Take = (back: Draft, below?: boolean) => void;
+const open = new Map<number, Take>();
+export function openBox(task: number, take: Take) {
   open.set(task, take);
   return () => { if (open.get(task) === take) open.delete(task); };
 }
@@ -35,6 +37,13 @@ export function giveBack(task: number, back: Draft) {
   if (take) return take(back);
   const newer = readDraft(task);
   keepWords(task, [back.text, newer.text].filter((t) => t.trim()).join("\n")); keepFiles(task, [...back.files, ...newer.files]);
+}
+
+/** Words put in a task's box for the person, below what is typed there. They are the person's from then on. */
+export const below = (typed: string, more: string) => (typed.trim() ? `${typed.trimEnd()}\n\n${more}` : more);
+export function addBelow(task: number, more: string) {
+  const take = open.get(task);
+  if (take) take({ text: more, files: [] }, true); else keepWords(task, below(readDraft(task).text, more));
 }
 
 // Signing out leaves no words behind for whoever uses this browser next. Its other tabs see the mark of a signed-in

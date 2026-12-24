@@ -127,6 +127,7 @@ impl Engine {
             after_looking: Mutex::new(HashSet::new()),
             changed_files: Mutex::new(HashMap::new()),
             moves: whose_move::Moves::default(),
+            asides: Mutex::new(HashSet::new()),
             note_changes: Mutex::default(),
             clash_counts: Mutex::new(HashMap::new()),
         });

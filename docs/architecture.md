@@ -645,6 +645,38 @@ Each of its agents speaks in a quick chat of its own, so each runs with the same
 chat; the team chat only decides whose turn it is (the agents a message @mentions, in order) and tells each agent
 what was said since it last spoke. It gives no agent anything a quick chat does not have.
 
+A side question ([agents.md](agents.md#side-questions), `engine/aside.rs`) is asked beside a task and never reaches it. It
+is a row of `tasks` of its own kind: `side_of` names its task. So its turns run as every turn does, in a sandbox of the
+same make, behind the same proxy, by the same rules, and it is allowed less, never more:
+
+- **Its work copy is read-only**, by the same three things that hold a step with `access: read` (below), at the task's last
+  commit. Nothing is brought back and nothing is committed.
+- **It has no tools of others.** Neither the person's tool servers nor Workroom's own tools are given to it, and it is shown
+  only the shared folders its task is shown. A request that would go to the person is refused (`gate.rs`).
+- **The task's conversation is only read.** For Claude Code, Workroom copies its file, up to the last whole line, from
+  the task's settings folder into the side question's own, following no link in either (`copy_conversation`), and the
+  program goes on there under a new name (`--resume ID --fork-session`). The copy keeps the system prompt it was made
+  with, so what the side agent must know (that it only reads, which folder it has) is said with the question; what
+  holds it is the sandbox and the gate, not those words. Its first request then begins as the task's last one did, which
+  makes most of it cheap to read again. `tests/checks/test_side_copy.py` holds that with the real program, where it is
+  installed. Another program gets the newest part of what was said as text.
+- **It is no task a person sees.** Every list, search and count of tasks, the page's, the terminal's and the agents', reads
+  the view `seen_tasks` (`db.rs`), which is the one place that says so. A unit test goes through the source and
+  refuses a new reading of the table `tasks` itself. A request for a side question as a task (`/api/tasks/N/...`) is
+  answered 404, and so is one that gives its number in the body or the query as a task's. What it uses is metered on its
+  task, once. The record has its steps, and `side.ask` and `side.discard` on the task.
+- **It is given up rather than kept waiting.** With no room, before a restart or with its model server off it is refused, and
+  a restart that cuts it does not begin it again. So the list of what a restart that waits would cut, which says that all of
+  it goes on, leaves it out (`engine/restart.rs`).
+- **It goes with its task.** A discard, its own or the task's, stops it and removes its sandbox and its copy of the
+  conversation (`engine/aside_gone.rs`).
+
+The page reads `GET /api/tasks/N/sides` (the list, what a first question costs in words, and why none can be asked) and
+`GET /api/tasks/N/sides/M`, and posts to `.../sides`, `.../sides/M/ask`, `/stop` and `/discard`. The task's conversation
+has no event of any of it: open pages are told with one that is not kept.
+
+`crates/workroom/tests/flow_aside.py` tries each of these with an agent that writes, asks for tools and names its servers.
+
 ## The parts
 
 | Where | What it does |

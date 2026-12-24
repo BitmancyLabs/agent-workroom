@@ -68,6 +68,11 @@ def no_sandbox(base, others):
     got = json.dumps([e["data"] for e in v["events"] if e["kind"] in ("result", "tool_result")])
     check((wt / "made.txt").read_text() == "by an open agent\n" and git(repo, "show", f"{v['task']['branch']}:made.txt").strip() == "by an open agent",
           "its work comes back and is committed as any agent's", str(said)[-600:])
+    # A side question may only read, which nothing holds here: the task says so, and none is begun.
+    aside = h.ok("GET", f"/api/tasks/{t}/sides")
+    status, refused = h.call("POST", f"/api/tasks/{t}/sides", {"text": "say aside"})
+    check("without a sandbox" in (aside["why_not"] or "") and status >= 400 and "without a sandbox" in json.dumps(refused)
+          and h.ok("GET", f"/api/tasks/{t}/sides")["sides"] == [], "no side question is asked where no sandbox would hold it to reading", f"{aside} {status} {refused}"[:600])
     check("a file of the person's" in json.dumps(v["events"]), "it reads a file outside its working folder", got[-600:])
     check(f"CLAUDE_SECURESTORAGE_CONFIG_DIR={sign_in.parent}" in said and sign_in.read_text() == "not a real sign-in\n",
           "Claude Code is told where the person's own sign-in is kept", str(said)[-600:])

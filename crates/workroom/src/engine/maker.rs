@@ -237,7 +237,7 @@ impl Engine {
         let rows = self.db(|c| {
             db::exec(
                 c,
-                "DELETE FROM same_work WHERE head NOT IN (SELECT head_sha FROM tasks)",
+                "DELETE FROM same_work WHERE head NOT IN (SELECT head_sha FROM seen_tasks)",
                 [],
             )?;
             db::rows(c, "SELECT base, head, same FROM same_work", [])

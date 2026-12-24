@@ -119,6 +119,10 @@ impl Engine {
             end.error = Some(crate::engine::task_agent::no_program_said());
             return end;
         }
+        // A side question reads and answers: nothing is set up for it, and the notices below are the task's.
+        if self.is_side(ctx.task_id) {
+            return self.run_turn(live, ctx, &agent);
+        }
         // A sandbox new to this turn gets the project's setup first, in a sandbox of its own (`setup.rs`).
         // The person learns at the start, not from the agent's last lines, that nothing will check this work.
         self.no_check_notice(ctx);
@@ -192,6 +196,10 @@ impl Engine {
         }
         if !ctx.resume.is_empty() {
             add(&["--resume", &ctx.resume]);
+            // The first turn of a side question goes on in a copy, under a name of its own.
+            if self.is_copy(ctx.task_id, &ctx.resume) {
+                add(&["--fork-session"]);
+            }
         }
         // The program is started with its user settings only (below), so it does not load the project's CLAUDE.md
         // itself. Workroom hands the text over, with the project's AGENTS.md: the project's instructions are

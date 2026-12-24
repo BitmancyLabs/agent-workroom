@@ -26,6 +26,7 @@ KNOWN = {
     "lib/beside.ts": "Ctrl Enter (FIXED) and a click with Ctrl held: beside",
     "pages/Project.tsx": "Ctrl Enter (FIXED): sends",
     "pages/CardPanel.tsx": "Ctrl Enter (FIXED): sends",
+    "task/Sides.tsx": "Ctrl Enter (FIXED): sends",
     "pages/Board.tsx": "a click with Ctrl held is the browser's own",
 }
 
