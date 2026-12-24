@@ -193,6 +193,33 @@ mod tests {
         ));
     }
 
+    /// An item taken off its workflow while its turn ran: nothing takes the turn's end up, and a later start must not
+    /// take it for cut.
+    #[test]
+    fn a_turn_that_nothing_takes_up_leaves_no_mark() {
+        let dir = testdir::TestDir::new("wr", "between-no-mark");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let task = e
+            .db(|c| {
+                let project = project_folder::for_a_test(c, "p", "/tmp/no-such-project")?;
+                let task = db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                    params![project],
+                )?;
+                Engine::turn_ended_in(c, task, 4)?;
+                Ok(task)
+            })
+            .ok()
+            .unwrap();
+        let mark = || Flow::of(&e.row("tasks", task).ok().unwrap()).0[ENDED].clone();
+        // Another turn's end is not this one's.
+        e.turn_was_followed(task, 3);
+        assert_eq!(mark(), json!(4));
+        e.flow_turn_end(task, 4, "", crate::workflows::Silence::default());
+        assert_eq!(mark(), Value::Null);
+    }
+
     #[test]
     fn a_step_with_no_list_has_nothing_to_be_cut() {
         let put = |step: Value| Flow(json!({})).entering(&step).0["acts"].clone();

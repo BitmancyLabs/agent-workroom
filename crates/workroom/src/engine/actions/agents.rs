@@ -675,6 +675,7 @@ impl Engine {
             .row("tasks", task_id)
             .is_ok_and(|t| Self::on_own_workflow(&t));
         if !own {
+            self.turn_was_followed(task_id, turn_id);
             return;
         }
         // What Workroom asked for itself was no turn of the step the item is in (`writer.rs`): nothing of the step
@@ -685,6 +686,7 @@ impl Engine {
                 task_id,
                 "the agent's turn ended while the workflow was still acting on the item, so what follows the turn was not carried out",
             );
+            self.turn_was_followed(task_id, turn_id);
             return;
         };
         // Whether the workflow started this turn (`start_agent`, or asking again for an outcome), not a person's
