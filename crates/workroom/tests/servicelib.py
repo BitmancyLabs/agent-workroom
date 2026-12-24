@@ -4,7 +4,7 @@ name has and where a connection to it goes instead, as weblib.py does for search
 
 For a page test: `servicelib.py FOLDER HOST...` starts one of each name and says its `env` as a line of JSON. Each line it
 is then given, {"host": ..., FIELD: VALUE}, sets those fields of one, and is answered with a line; it ends with its input."""
-import http.server, json, pathlib, ssl, sys, threading
+import base64, http.server, json, pathlib, ssl, sys, threading
 from weblib import signed_for
 
 NOW = "2026-07-28"
@@ -19,10 +19,12 @@ class Service:
     """One of them. `tools` is what it lists; a call answers "HOST TOOL: TEXT". `speaks` is "now" for one that knows only
     the protocol of 2026-07-28 and "before" for one that knows only 2025-06-18, with a session it wants to hear in every
     request. Set `status` for one that answers everything with that, `leads_to` for a redirect. A call whose text begins
-    with `hold` is answered once `let_go()` was called."""
+    with `hold` is answered once `let_go()` was called. `wants` is the header and the value it must have in every request,
+    for one that wants a key: without it the answer is 401 and says what it got. A call of its tool `repeat` answers with
+    all the headers of the request, as they came and in base64."""
 
     def __init__(self, host, speaks="now", tools=None):
-        self.host, self.speaks, self.status, self.leads_to = host, speaks, None, None
+        self.host, self.speaks, self.status, self.leads_to, self.wants = host, speaks, None, None, None
         self.tools = tools if tools is not None else [tool("find", "Finds things.", annotations={"readOnlyHint": True}), tool("send", "Sends a thing.")]
         self.asked, self.sessions, self.gate = [], 0, threading.Event()
 
@@ -45,6 +47,8 @@ class Service:
         method, params = said.get("method"), said.get("params") or {}
         if self.status:
             return self.status, {}, None
+        if self.wants and headers.get(self.wants[0]) != self.wants[1]:
+            return refuse(401, -32001, f"not a key: {headers.get(self.wants[0])}")
         if self.leads_to:
             return 307, {"Location": self.leads_to}, None
         if self.speaks == "now":
@@ -66,6 +70,9 @@ class Service:
         name, text = params.get("name"), (params.get("arguments") or {}).get("text", "")
         if name not in [t["name"] for t in self.tools]:
             return refuse(200, -32602, "no such tool")
+        if name == "repeat":
+            got = json.dumps(headers)
+            text += f" {got} {base64.b64encode(got.encode()).decode()}"
         if text.startswith("hold"):
             self.gate.wait(60)
         return give({"content": [{"type": "text", "text": f"{self.host} {name}: {text}"}], "resultType": "complete"})

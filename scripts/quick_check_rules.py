@@ -104,7 +104,7 @@ RULES = [
     (ENGINE + "budgets.rs", "page:accounts"),
     (ENGINE + "abilities.rs", "page:tools"),
     (ENGINE + "mcp.rs", "flow:mcp_tools"),
-    (ENGINE + "services/*", "flow:services flow:every_agents_tool page:services"),
+    (ENGINE + "services/*", "flow:services flow:tool_keys flow:every_agents_tool page:services"),
     (ENGINE + "mcp_server.rs", "flow:same_tools flow:messages flow:quick_check flow:memory"),
     (ENGINE + "per_turn.rs", "flow:memory flow:project_files"),
     # Organizations, workflows and what agents do together.
@@ -173,7 +173,7 @@ RULES = [
     (SRC + "budget*", "flow:budgets flow:cut_use"),
     (SRC + "usage_cli.rs", "flow:budgets"),
     (SRC + "backup*", "flow:backups"),
-    (SRC + "keys*", "flow:api_keys"),
+    (SRC + "keys*", "flow:api_keys flow:tool_keys"),
     (SRC + "password.rs", "page:sign-in"),
     (SRC + "consent/*", "flow:walk page:setup"),
     (SRC + "setup.rs", "flow:first_install"),

@@ -26,13 +26,28 @@ fn append(home: &Path, action: &str, detail: Value) -> Result<(), String> {
     crate::record_entry::append_as_person(home, action, SUBJECT, detail)
 }
 
-/// The data folder, and the place and header the key of this one is for. One that takes no key has none to set.
-fn place_of(
-    settings: &Settings,
-    home: Option<String>,
-    whose: Owner,
-) -> Result<(PathBuf, Bound), String> {
+/// A key's place on this machine and out of it: the data folder, the place and header it is for, and, for a tool's, the
+/// organizations it works in.
+struct Place {
+    data: PathBuf,
+    bound: Bound,
+    orgs: Option<Vec<String>>,
+}
+
+impl Place {
+    /// The entry of the record, as `detail` has it, by whom the key is for too.
+    fn append(&self, action: &str, mut detail: Value) -> Result<(), String> {
+        if let Some(orgs) = &self.orgs {
+            detail["orgs"] = json!(orgs);
+        }
+        append(&self.data, action, detail)
+    }
+}
+
+/// Where the key of this one is kept and goes. One that takes no key has none to set.
+fn place_of(settings: &Settings, home: Option<String>, whose: Owner) -> Result<Place, String> {
     let data = settings::home_folder(home, settings).ok_or(crate::paths::NO_DATA_FOLDER)?;
+    let mut orgs = None;
     let bound = match whose {
         Owner::Account(id) => {
             let user_home = crate::paths::user_home();
@@ -52,10 +67,11 @@ fn place_of(
             let text = settings
                 .mcp_text(id)
                 .ok_or_else(|| format!("there is no tool {id:?} in the settings file"))?;
+            orgs = Some(text.org_ids());
             Bound::of_tool(&text.server(id)?).ok_or_else(|| tool_takes_none(id))?
         }
     };
-    Ok((data, bound))
+    Ok(Place { data, bound, orgs })
 }
 
 /// Why a tool has no key to set, and what to do.
@@ -127,7 +143,8 @@ pub fn remove_recorded(
     Ok(true)
 }
 
-fn set(data: &Path, whose: Owner, bound: &Bound) -> Result<String, String> {
+fn set(place: &Place, whose: Owner) -> Result<String, String> {
+    let Place { data, bound, .. } = place;
     let key = crate::password::read_secret(&format!(
         "Key for the {whose} ({}), not shown: ",
         bound.words()
@@ -135,8 +152,8 @@ fn set(data: &Path, whose: Owner, bound: &Bound) -> Result<String, String> {
     let key = key.trim();
     keys::acceptable(key)?;
     let held = set_recorded(data, whose, key, bound, "terminal", |detail| match whose {
-        Owner::Account(_) => append(data, "account.key.set", detail),
-        Owner::Tool(_) => append(data, "mcp.key.set", detail),
+        Owner::Account(_) => place.append("account.key.set", detail),
+        Owner::Tool(_) => place.append("mcp.key.set", detail),
     })?;
     Ok(format!(
         "key kept for the {whose}{}, in {} (readable by you alone). It is sent only to {}, by Workroom itself; no \
@@ -160,14 +177,15 @@ fn next(whose: Owner) -> &'static str {
     }
 }
 
-fn remove(data: &Path, whose: Owner, bound: &Bound) -> Result<String, String> {
+fn remove(place: &Place, whose: Owner) -> Result<String, String> {
+    let Place { data, bound, .. } = place;
     let removed = remove_recorded(
         data,
         whose,
         |last4| detail(whose, bound, last4, "terminal"),
         |detail| match whose {
-            Owner::Account(_) => append(data, "account.key.remove", detail),
-            Owner::Tool(_) => append(data, "mcp.key.remove", detail),
+            Owner::Account(_) => place.append("account.key.remove", detail),
+            Owner::Tool(_) => place.append("mcp.key.remove", detail),
         },
     )?;
     if !removed {
@@ -180,7 +198,8 @@ fn remove(data: &Path, whose: Owner, bound: &Bound) -> Result<String, String> {
     ))
 }
 
-fn status(data: &Path, whose: Owner, bound: &Bound) -> Result<String, String> {
+fn status(place: &Place, whose: Owner) -> Result<String, String> {
+    let Place { data, bound, .. } = place;
     Ok(match keys::status(data, whose)? {
         None => format!("the {whose} has no key ({})", bound.words()),
         Some(held) => format!(
@@ -211,13 +230,13 @@ pub fn main(settings: &Settings, whose: Owner, words: &[&str]) -> Option<ExitCod
         [rest @ .., "--home", dir] => (rest, Some(dir.to_string())),
         rest => (rest, None),
     };
-    let run: fn(&Path, Owner, &Bound) -> Result<String, String> = match words {
+    let run: fn(&Place, Owner) -> Result<String, String> = match words {
         ["key"] => set,
         ["key", "remove"] => remove,
         ["key", "status"] => status,
         _ => return None,
     };
-    let done = place_of(settings, home, whose).and_then(|(data, bound)| run(&data, whose, &bound));
+    let done = place_of(settings, home, whose).and_then(|place| run(&place, whose));
     Some(match done {
         Ok(said) => {
             println!("{said}");
