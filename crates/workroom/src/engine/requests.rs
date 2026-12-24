@@ -205,13 +205,22 @@ impl Engine {
                 cut(&summary, MAX_ANSWER)
             )
         };
-        let at = self.placed().ok();
+        // Not known where the two are: it stays open, rather than say something untrue or give what it should not.
+        let at = match self.placed() {
+            Ok(at) => at,
+            Err(e) => {
+                eprintln!(
+                    "workroom: the request that task {task_id} answers stays open: {}",
+                    e.text
+                );
+                return;
+            }
+        };
         for r in open {
             let id = r["id"].as_i64().unwrap_or(0);
             let from = r["from_task"].as_i64().unwrap_or(0);
             // Either project may have gone to another organization since it was asked: nothing of the work goes there.
-            let here = |at: &placing::Placing| at.of_task(from) == at.of_task(task_id);
-            let apart = !at.as_ref().is_some_and(here);
+            let apart = at.of_task(from) != at.of_task(task_id);
             let (declined, answer) = if apart {
                 let said = format!(
                     "Your request (task {task_id}) gets no answer: it and this task are in two organizations now."

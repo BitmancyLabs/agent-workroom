@@ -342,10 +342,20 @@ impl Engine {
             match (picked.contains(&account), only.is_empty()) {
                 (false, true) => only.clone_from(&others),
                 (true, false) if !only.iter().any(|o| o == id) => only.push(id.to_string()),
-                // Still for one of this name that was removed. For that one alone it stays so: a list with none in it
-                // would be every organization's.
-                (false, false) if only.len() > 1 && only.iter().any(|o| o == id) => {
+                // Still for one of this name that was removed.
+                (false, false) if only.iter().any(|o| o == id) => {
                     only.retain(|o| o != id);
+                    // A list with none in it would be every organization's.
+                    if only.is_empty() {
+                        return Err(no(
+                            409,
+                            format!(
+                                "the account {} is only for an organization {id:?} that was removed: pick it for \
+                                 this one, say on Accounts who may use it, or give this one another id",
+                                self.account_name(&account)
+                            ),
+                        ));
+                    }
                 }
                 _ => continue,
             }

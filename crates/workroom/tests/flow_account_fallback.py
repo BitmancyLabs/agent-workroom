@@ -91,6 +91,15 @@ def account_fallback(base, others):
         h.ok("POST", "/api/orgs/desk/remove")
         h.ok("POST", "/api/orgs", {"name": "Desk", "accounts": ["c"]})
         check(orgs_of() == {"b": ["default"], "c": ["default", "lab", "desk"]}, "made again under an old name, it does not have what the one before was given", str(orgs_of()))
+        # One that was for the removed one alone: a list with none in it would be everyone's, so the person says.
+        h.ok("POST", "/api/orgs/desk/remove")
+        h.ok("POST", "/api/accounts/b", {"orgs": ["desk"]})
+        before = orgs_of()
+        status, said = h.call("POST", "/api/orgs", {"name": "Desk", "accounts": []})
+        check(status == 409 and "Second plan" in said["error"] and orgs_of() == before and "desk" not in [o["id"] for o in h.ok("GET", "/api/orgs")["orgs"]],
+              "an account that was for the removed one alone is not passed on unasked: it is named, and nothing is made", str(said))
+        h.ok("POST", "/api/orgs", {"name": "Desk", "accounts": ["b"]})
+        check(orgs_of()["b"] == ["desk"], "picked, it is the new one's", str(orgs_of()))
         h.ok("POST", "/api/accounts/b", {"orgs": ["default", "desk"]})
         h.ok("POST", "/api/accounts/c", {"orgs": []})
         h.ok("POST", "/api/orgs", {"name": "Porch"})

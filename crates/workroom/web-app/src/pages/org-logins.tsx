@@ -8,18 +8,22 @@ import { useAccounts } from "../lib/queries";
 
 export type Logins = { all: Account[]; picked: string[]; setPicked: (ids: string[]) => void; loading: boolean; failed: boolean; body: { accounts?: string[] } };
 
-/** The accounts of every organization, asked for while the form for a new one is open, and those picked in it. The only
- *  account there is comes picked: there is nothing else it could mean. */
+/** The accounts of every organization, asked for each time the form for a new one opens, and those picked in it. Until
+ *  the answer to that is there, what was read before is not gone by: an account may have been added since. The only
+ *  account there is comes picked, unless it is for some organizations only: that is the person's to change. */
 export function useLogins(open: boolean): Logins {
   const q = useAccounts({ enabled: open }, true);
-  // Asked anew each time the form opens: an account added a moment ago is there to pick too.
+  const [opened, setOpened] = useState(0);
+  if (open !== opened > 0) setOpened(open ? Date.now() : 0);
   const { refetch } = q;
   useEffect(() => { if (open) void refetch(); }, [open, refetch]);
-  const all = open ? (q.data?.accounts ?? []).filter((a) => !a.default) : [];
+  const read = opened > 0 && q.dataUpdatedAt >= opened;
+  const failed = opened > 0 && !read && q.isError && q.errorUpdatedAt >= opened;
+  const all = read ? (q.data?.accounts ?? []).filter((a) => !a.default) : [];
   const [picked, setPicked] = useState<string[]>([]);
-  const only = all.length === 1 ? all[0].id : "";
+  const only = all.length === 1 && !all[0].orgs?.length ? all[0].id : "";
   useEffect(() => setPicked(only ? [only] : []), [open, only]);
-  return { all, picked, setPicked, loading: open && q.isLoading, failed: open && q.isError && !q.data, body: all.length ? { accounts: picked } : {} };
+  return { all, picked, setPicked, loading: open && !read && !failed, failed, body: all.length ? { accounts: picked } : {} };
 }
 
 export function LoginsField({ logins: { all, picked, setPicked, failed } }: { logins: Logins }) {
