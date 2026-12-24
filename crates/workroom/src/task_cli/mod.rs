@@ -55,13 +55,14 @@ struct Command {
 const COMMANDS: &[Command] = &[
     Command {
         name: "start",
-        usage: "TEXT | - | --file FILE  [--project NAME|FOLDER|ID] [--title TITLE] [--agent AGENT] [--model MODEL] [--after TASK,TASK]",
+        usage: "TEXT | - | --file FILE  [--project NAME|FOLDER|ID] [--title TITLE] [--agent AGENT] [--model MODEL] [--workflow WORKFLOW] [--after TASK,TASK]",
         valued: &[
             "--file",
             "--project",
             "--title",
             "--agent",
             "--model",
+            "--workflow",
             "--after",
         ],
         switches: &[],
@@ -296,6 +297,27 @@ fn agent_of(
     ))
 }
 
+/// The workflow of the project's organization that is meant, by its id or its name.
+fn workflow_of(listed: &[Value], want: &str) -> Result<String, String> {
+    let same = |w: &&Value| text(w, "name").eq_ignore_ascii_case(want);
+    let by_id = listed.iter().find(|w| text(w, "id") == want);
+    let mut by_name = listed.iter().filter(same);
+    match (by_id, by_name.next(), by_name.next()) {
+        (Some(w), _, _) | (None, Some(w), None) => Ok(text(w, "id").to_string()),
+        (None, Some(_), Some(_)) => Err(format!(
+            "more than one workflow is called {want:?}: name its id"
+        )),
+        (None, None, _) => Err(format!(
+            "this project has no workflow {want:?}: it can follow {}",
+            listed
+                .iter()
+                .map(|w| text(w, "id"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
 /// The first line of the text that says something, as the page titles a task that was given none.
 fn title_of(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty());
@@ -336,6 +358,14 @@ fn start(client: &Client, given: &Given) -> Done {
         let named = named["agents"].as_array().map_or(&[][..], Vec::as_slice);
         let (key, word) = agent_of(&project, named, want).map_err(Fault::Failed)?;
         body[key] = json!(word);
+    }
+    if let Some(want) = given.value("--workflow") {
+        let org = text(&project, "org");
+        let listed = client.get(&format!("/api/orgs/{org}/workflows"))?;
+        let listed = listed["workflows"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        body["workflow"] = json!(workflow_of(listed, want).map_err(Fault::Failed)?);
     }
     let id = client.post("/api/tasks", &body)?["id"]
         .as_i64()
