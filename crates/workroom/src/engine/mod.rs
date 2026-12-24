@@ -1076,6 +1076,8 @@ pub struct Engine {
     /// What the clock thread has done lately (`clock.rs`): when it last got on, whether a look is under way, and
     /// how many looks in a row failed. `health` reads it.
     clock_seen: health::ClockSeen,
+    /// Which of the parts that are held for a moment only could not be had at the last looks of the thread that watches them (`health.rs`).
+    held_seen: health::HeldSeen,
     /// When this engine started.
     started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.

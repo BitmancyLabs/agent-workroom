@@ -113,6 +113,7 @@ impl Engine {
             backing_up: AtomicBool::new(false),
             space: space::Space::default(),
             clock_seen: health::ClockSeen::default(),
+            held_seen: health::HeldSeen::default(),
             started_ts: now(),
             tidied: Mutex::new(0),
             disk_room: disk_room::Room::default(),
