@@ -132,9 +132,10 @@ impl Engine {
             .ok_or("the turn was stopped")?;
         let (mut ends, _) = self
             .run_in_place(ctx.task_id, place, &stopped, &|| {}, |ceiling| {
+                let open = self.with_no_sandbox(ctx.task_id, "workroom");
                 self.run_on_copy(
                     &self.home.join("setups").join(format!("d{}", ctx.task_id)),
-                    "describe",
+                    ("describe", open.as_ref()),
                     &self.project_agent(project),
                     work,
                     &[DESCRIBE],

@@ -751,8 +751,8 @@ that takes too long is ended with all it started, so it never keeps Workroom fro
 NOT TO BE CHOSEN YET: the settings are refused until every part is there, and only a debug build's test hook turns it on.
 
 `settings/sandbox_off.rs` gives the one answer to how something runs, from this computer's switch, the project's
-choice and the strictest organization of the whole computer. The engine asks it before each turn
-(`engine/no_sandbox.rs`), and a clock asks it again for each turn that runs so and ends one that may no longer. A
+choice and the strictest organization of the whole computer. The engine asks it before each turn, check and command
+(`engine/how_runs.rs`), asks it again for each that runs so, and ends one that may no longer. A
 sandbox that cannot be made still refuses the start: it is never a reason to do without.
 
 - **What reverses an earlier rule.** `fence::none` used to want a written allowance with a date, at most 30 days ahead.
@@ -766,6 +766,9 @@ sandbox that cannot be made still refuses the start: it is never a reason to do 
   the sandbox, as does anything whose start nobody is known to have made. One narrow case is let through: another
   agent's message that reaches a turn the person started, while it runs, is read in that turn.
 - **An API key** is kept from an agent only by the sandbox (the proxy adds it outside), so such an account keeps it.
+- **A task's checks and commands** (the project's setup and check, `run_check`, a workflow's command) run as its agent does,
+  by the same answer (`engine/how_runs.rs`), since they run what it wrote. A project's ready-made build belongs to no task
+  and is always made in the sandbox; a run with none takes nothing from it that is tied to the place it was built at.
 - **Workroom's tools** are two scripts that name the session's own socket, since there is no bridge. A list of tools
   says of those in its `_meta` that Workroom asks the person where the call arrives, so the program does not ask too.
 - **Claude Code's own command sandbox is off too**: left on, it would look like a wall around a program that has none.

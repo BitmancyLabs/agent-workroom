@@ -21,6 +21,8 @@
 //! - It runs in a folder of its own, so a tool that writes the folder's path into what it installs (a Python virtual
 //!   environment) makes a copy that does not run in the agent's folder: install those with a path of their own.
 
+use super::check::place_word;
+use super::how_runs::{open_path, NoSandbox};
 use std::time::Instant;
 
 use super::check::{offline_hint, tail, Fenced, FencedEnd};
@@ -55,7 +57,7 @@ fn setup_end(followed: &parts::Followed, ran: Fenced) -> SetupEnd {
         FencedEnd::NotStarted(why) => (false, None, why),
         FencedEnd::Unread => (false, None, "its end could not be read".to_string()),
         FencedEnd::Stopped => (false, None, "it was stopped by a person".to_string()),
-        FencedEnd::DiskFull(why) => (false, None, format!("Workroom stopped it: {why}")),
+        FencedEnd::ByWorkroom(why) => (false, None, format!("Workroom stopped it: {why}")),
         // Only an agent's run is ended for its silence.
         FencedEnd::TimedOut | FencedEnd::Silent => (
             false,
@@ -174,11 +176,18 @@ impl Engine {
             ctx.task_id,
             ctx.sid,
             "note",
-            json!({"text": format!("Running the project's setup before the agent starts, in a sandbox of its own with no network: {command}"),
+            json!({"text": format!("Running the project's setup before the agent starts, {}: {command}", if live.open.is_some() { "with no sandbox" } else { "in a sandbox of its own with no network" }),
                 "setup": "started"}),
         );
         let started = Instant::now();
-        let end = self.setup_in_sandbox(ctx.task_id, &agent, &work, &command, &live.stop_asked);
+        let end = self.setup_in_sandbox(
+            ctx.task_id,
+            &agent,
+            &work,
+            &command,
+            &live.stop_asked,
+            live.open.as_ref().map(|open| &open.by),
+        );
         let ms = started.elapsed().as_millis() as i64;
         // One that is not known to have gone well may have done only a part.
         place.ran(whose, &command, end.ok && end.why.is_empty());
@@ -238,6 +247,7 @@ impl Engine {
         work: &Path,
         command: &str,
         stop: &AtomicBool,
+        open: Option<&NoSandbox>,
     ) -> SetupEnd {
         let not_run = |why: String, stopped: bool| SetupEnd {
             ok: false,
@@ -251,7 +261,7 @@ impl Engine {
         // agent's to see, as it would be had the agent run the command. After a stop nothing does.
         let ran = self.run_on_copy(
             &dir,
-            "setup",
+            ("setup", open),
             agent,
             work,
             &[command],
@@ -301,7 +311,7 @@ impl Engine {
     pub(super) fn run_on_copy(
         &self,
         dir: &Path,
-        what: &str,
+        (what, open): (&str, Option<&NoSandbox>),
         agent: &AgentEntry,
         work: &Path,
         commands: &[&str],
@@ -314,8 +324,10 @@ impl Engine {
             let _ = fence::remove::empty_dir(&top);
         }
         crate::fsutil::private_dir(dir)?;
-        let limits = check::Limits::from(SETUP_TIMEOUT).within(ceiling);
-        let mut start = Start::new(Backend::Bwrap, what, dir, &self.cfg.fence_bin);
+        let limits = check::Limits::from(SETUP_TIMEOUT)
+            .within(ceiling)
+            .open(open);
+        let mut start = self.start_for(what, dir, open.is_some());
         start.scratch = self.scratch_root()?;
         start.home_on_disk = true;
         start.limits.link_roots = agent::entry::LINK_ROOTS;
@@ -327,7 +339,11 @@ impl Engine {
         }
         start.ro_binds.extend(agent.tool_binds());
         start.ro_binds.extend(agent.extra_ro.iter().cloned());
-        if let Some(path) = agent.fenced_path() {
+        let path = match open {
+            Some(_) => Some(open_path(agent.fenced_path())),
+            None => agent.fenced_path(),
+        };
+        if let Some(path) = path {
             start.env.insert("PATH".into(), path);
         }
         if let Some(dir) = self.packages_shown(agent) {
@@ -345,8 +361,8 @@ impl Engine {
                 extra_props: Vec::new(),
             });
         }
-        let mut fence =
-            Session::start(start).map_err(|e| format!("the sandbox could not be made: {e}"))?;
+        let mut fence = Session::start(start)
+            .map_err(|e| format!("{} could not be made: {e}", place_word(open.is_some())))?;
         if let Err(e) = fence.hand_in(work) {
             let _ = fence.discard();
             let _ = std::fs::remove_dir(dir);
@@ -782,7 +798,7 @@ mod tests {
             FencedEnd::TimedOut,
             FencedEnd::Stopped,
             FencedEnd::Unread,
-            FencedEnd::DiskFull("the disk was almost full".into()),
+            FencedEnd::ByWorkroom("the disk was almost full".into()),
             FencedEnd::NotStarted("no".into()),
             FencedEnd::Ended(Outcome::Killed(9)),
         ] {

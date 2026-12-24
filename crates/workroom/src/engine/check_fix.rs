@@ -952,11 +952,12 @@ impl Engine {
         );
         let clock = std::time::Instant::now();
         let mut kept = self.kept_for_runs(task_id, &run.project);
+        let open = self.with_no_sandbox(task_id, "workroom");
         let mut end = self.check_in_sandbox(
             (
                 &format!("a{task_id}"),
                 check::Keeps::Folder(&mut kept),
-                check::Limits::of_an_agent(&stop),
+                check::Limits::of_an_agent(&stop).open(open.as_ref()),
             ),
             &run.agent,
             &run.work,
@@ -980,7 +981,7 @@ impl Engine {
             task_id,
             "agent",
             "check.tried",
-            json!({"turn": turn_id, "command": command, "whole": whole, "state": end.state, "exit_code": end.exit_code,
+            json!({"turn": turn_id, "command": command, "whole": whole, "no_sandbox": open.is_some(), "state": end.state, "exit_code": end.exit_code,
                 "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         self.emit(

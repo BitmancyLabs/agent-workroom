@@ -9,6 +9,7 @@
 //! `CHECK_TIMEOUT` at most. The result changes nothing by itself: nothing is merged or refused because of it.
 
 use super::command_memory::Ceiling;
+use super::how_runs::{open_path, NoSandbox};
 use super::parts::Followed;
 use super::*;
 use std::cell::Cell;
@@ -220,6 +221,8 @@ pub(super) struct Limits<'a> {
     stop: Option<&'a AtomicBool>,
     /// The memory it is held to, when that is less than any other's.
     ceiling: Option<&'a Ceiling>,
+    /// It runs with no sandbox, by this right, and for as long as that stands.
+    open: Option<&'a NoSandbox>,
 }
 
 impl From<Duration> for Limits<'_> {
@@ -229,11 +232,17 @@ impl From<Duration> for Limits<'_> {
             silent: None,
             stop: None,
             ceiling: None,
+            open: None,
         }
     }
 }
 
 impl<'a> Limits<'a> {
+    /// The same for what runs with no sandbox, where `open` says that it does.
+    pub(super) fn open(self, open: Option<&'a NoSandbox>) -> Limits<'a> {
+        Limits { open, ..self }
+    }
+
     /// A run that an agent asked for: as long as the project's own check, not when it is stuck, and not when its flag
     /// in the task's line says that it is to end.
     pub(super) fn of_an_agent(stop: &'a AtomicBool) -> Limits<'a> {
@@ -242,6 +251,7 @@ impl<'a> Limits<'a> {
             silent: Some(silent_timeout()),
             stop: Some(stop),
             ceiling: None,
+            open: None,
         }
     }
 
@@ -252,6 +262,7 @@ impl<'a> Limits<'a> {
             silent: None,
             stop: Some(stop),
             ceiling: None,
+            open: None,
         }
     }
 
@@ -350,10 +361,22 @@ pub(super) enum FencedEnd {
     Silent,
     /// It was ended because a stop was asked for.
     Stopped,
-    /// It was ended because the disk was almost full and its scratch files took the most of it (`scratch.rs`); the
-    /// words say how much.
-    DiskFull(String),
+    /// Workroom ended it, for the reason that the words say: the disk was almost full and its scratch files took the most
+    /// of it (`scratch.rs`), or it may run with no sandbox no longer (`how_runs.rs`).
+    ByWorkroom(String),
     Ended(Outcome),
+}
+
+/// How often it is asked whether what runs with no sandbox still may.
+const OPEN_LOOK: Duration = Duration::from_secs(3);
+
+/// Where a run is made, for the words that say it could not be.
+pub(super) fn place_word(open: bool) -> &'static str {
+    if open {
+        "its own copy of the work"
+    } else {
+        "the sandbox"
+    }
 }
 
 /// Where a run in the check's sandbox keeps what it built, for the next one.
@@ -717,6 +740,7 @@ impl Engine {
             output: String::new(),
             why,
         };
+        let open = self.with_no_sandbox(task_id, by);
         // A task whose agent the settings do not offer gets no check: it is not run with the project's agent instead.
         // The check itself runs with the project's tool folders and folders shown, which are the task's agent's too.
         let end = match self.agent_of_task(task_id) {
@@ -726,6 +750,7 @@ impl Engine {
                 &project,
                 &worktree,
                 &head,
+                open.as_ref(),
             ),
             Err(refused) => not_run(refused.text),
         };
@@ -754,7 +779,7 @@ impl Engine {
             task_id,
             "workroom",
             "check.run",
-            json!({"check": cid, "by": by, "command": command, "in_ci": check_ci::in_ci(&project), "head": head, "state": end.state, "exit_code": end.exit_code,
+            json!({"check": cid, "by": by, "command": command, "in_ci": check_ci::in_ci(&project), "no_sandbox": open.is_some() && here, "head": head, "state": end.state, "exit_code": end.exit_code,
                    "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         let failed = check_fix::failures(&output);
@@ -763,6 +788,7 @@ impl Engine {
             0,
             "check",
             json!({"check": cid, "state": end.state, "command": command, "head": head, "exit_code": end.exit_code,
+                   "no_sandbox": open.is_some() && here,
                    "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by, "workflow": followed,
                    "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
         );
@@ -786,6 +812,7 @@ impl Engine {
         project: &Value,
         repo: &Path,
         head: &str,
+        open: Option<&NoSandbox>,
     ) -> CheckEnd {
         let agent = self.project_agent(project);
         let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
@@ -810,7 +837,7 @@ impl Engine {
                     (
                         &format!("c{cid}"),
                         Keeps::CheckCopy(key),
-                        Limits::of_the_check(stop),
+                        Limits::of_the_check(stop).open(open),
                     ),
                     &agent,
                     &copy,
@@ -860,6 +887,8 @@ impl Engine {
             output: String::new(),
             why,
         };
+        let limits: Limits<'a> = limits.into();
+        let open = limits.open.is_some();
         let dir = self.home.join("checks").join(run);
         // What a run that Workroom's end cut off left behind goes first, as for a setup (`setup.rs`): an agent's runs
         // take the same name each time (`a12` for task 12), and the sandbox refuses a folder that is not empty. Runs
@@ -870,7 +899,7 @@ impl Engine {
         if let Err(e) = crate::fsutil::private_dir(&dir) {
             return failed(e);
         }
-        let mut start = Start::new(Backend::Bwrap, "check", &dir, &self.cfg.fence_bin);
+        let mut start = self.start_for("check", &dir, open);
         start.scratch = match self.scratch_root() {
             Ok(root) => root,
             Err(why) => return failed(why),
@@ -901,7 +930,7 @@ impl Engine {
         let mut path = agent.fenced_path();
         // What the person let the check use besides its files (`check_fix.rs`): sandboxes of its own, and the
         // machine's Playwright browsers, read-only, with the fonts they draw with. Still no network and no sign-in.
-        start.nested = needs.contains(&"nested");
+        start.nested = needs.contains(&"nested") && !open;
         if needs.contains(&"browsers") {
             let parts = check_fix::BrowserParts::find(&self.home);
             start.ro_binds.extend(parts.binds.iter().cloned());
@@ -911,6 +940,9 @@ impl Engine {
                     .insert("PLAYWRIGHT_BROWSERS_PATH".into(), b.clone());
             }
             path = parts.path(path);
+        }
+        if open {
+            path = Some(open_path(path));
         }
         if let Some(path) = path {
             start.env.insert("PATH".into(), path);
@@ -923,7 +955,7 @@ impl Engine {
         if let Some(given) = quick {
             given.show_in(&mut start);
         }
-        let mut limit: Limits<'a> = limits.into();
+        let mut limit = limits;
         // A check that starts sandboxes or a browser runs many more processes and threads than one test program.
         let heavy = !needs.is_empty();
         if std::env::var_os("XDG_RUNTIME_DIR").is_some()
@@ -939,13 +971,14 @@ impl Engine {
         // A run that starts from a ready-made build finds its work where that build was made (`ready.rs`): the same
         // copy of the work, under another name.
         let left_out_of = |tree: &Path, name: &str| worktree::ignores_in(repo, tree, name);
-        let waits =
-            matches!(&keeps, Keeps::Folder(kept) if kept.waits(copy, |n| left_out_of(copy, n)));
+        // With no sandbox no place is the same in two runs, so such a build is of no use there.
+        let waits = matches!(&keeps, Keeps::Folder(kept)
+            if (open && kept.same_place()) || kept.waits(copy, |n| left_out_of(copy, n)));
         let same_place = !waits && matches!(&keeps, Keeps::Folder(kept) if kept.same_place());
         start.work_same_place = same_place;
         let mut fence = match Session::start(start) {
             Ok(f) => f,
-            Err(e) => return failed(format!("the sandbox could not be made: {e}")),
+            Err(e) => return failed(format!("{} could not be made: {e}", place_word(open))),
         };
         // The agent's own runs (`run_check`, no check copy of their own): what an earlier run built is put back (see
         // `built_in` and `built_out`), so a run where nothing to build changed does not build it all again. The folder
@@ -1131,7 +1164,7 @@ impl Engine {
                     why: "it was ended, as the agent's work was stopped or its task is over".into(),
                 }
             }
-            FencedEnd::DiskFull(why) => {
+            FencedEnd::ByWorkroom(why) => {
                 return CheckEnd {
                     state: "error",
                     exit_code: None,
@@ -1334,6 +1367,16 @@ impl Engine {
                 .any(|s| s.load(Ordering::SeqCst))
         };
         let full = || disk.as_ref().and_then(|w| w.ended());
+        // With no sandbox: asked for again and again, as the choice may be taken back while it runs.
+        let over: Cell<Option<&'static str>> = Cell::new(None);
+        let looked = Cell::new(Instant::now());
+        let no_longer = || {
+            if let Some(by) = limits.open.filter(|_| looked.get().elapsed() >= OPEN_LOOK) {
+                looked.set(Instant::now());
+                over.set(over.get().or(self.no_longer(by)));
+            }
+            over.get().is_some()
+        };
         // It may be paused while memory is short, which is not a part of its time.
         let memory = self.watch_command(child.id());
         let past = || limits.ceiling.is_some_and(|c| c.is_past(memory.most()));
@@ -1360,8 +1403,11 @@ impl Engine {
             &mut child,
             limits.most,
             || memory.paused_for(),
-            || asked() || full().is_some() || past() || silent(),
+            || asked() || full().is_some() || no_longer() || past() || silent(),
             |child| {
+                if limits.open.is_some() {
+                    fence::pause::end_tree(child.id(), OPEN_TREE_WAIT);
+                }
                 kill_group(child);
                 if let Some(unit) = run.unit() {
                     kill_unit(unit);
@@ -1374,8 +1420,16 @@ impl Engine {
             kill_unit(unit);
             forget_unit(unit);
         }
+        // What a command with no sandbox left running does not end with it, and may hold its output open.
+        fence.end_left();
+        let since = Instant::now();
         for r in readers {
-            let _ = r.join();
+            while limits.open.is_some() && !r.is_finished() && since.elapsed() < LEFT_WAIT {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if limits.open.is_none() || r.is_finished() {
+                let _ = r.join();
+            }
         }
         let mut output = std::mem::take(&mut *lock(&output));
         // Bash prints a command it cannot read whole, with what it was given before it.
@@ -1392,7 +1446,11 @@ impl Engine {
             Err(_) => FencedEnd::Unread,
             // A stop that a person asked for comes before the clock: it was their word that ended it.
             Ok(worktree::wait::Waited::Stopped) => match full().filter(|_| !asked()) {
-                Some(why) => FencedEnd::DiskFull(why.to_string()),
+                Some(why) => FencedEnd::ByWorkroom(why.to_string()),
+                None if over.get().is_some() && !asked() => FencedEnd::ByWorkroom(format!(
+                    "it ran with no sandbox, and may not now: {}",
+                    over.get().unwrap_or_default()
+                )),
                 None if stuck.get() && !asked() => FencedEnd::Silent,
                 None => FencedEnd::Stopped,
             },

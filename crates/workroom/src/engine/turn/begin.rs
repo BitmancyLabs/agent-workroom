@@ -395,7 +395,7 @@ impl Engine {
     fn make_sandbox(&self, asked: Asked, chosen: &Chosen) -> R<(Arc<Live>, String)> {
         let Asked { sid, task_id, .. } = asked;
         let Chosen { task, agent, .. } = chosen;
-        let live = self.live_for(sid, task, chosen.read_only, self.began(sid, asked.by))?;
+        let live = self.live_for(sid, task, chosen.read_only, self.began(task_id, asked.by))?;
         *lock(&live.ended_for) = None;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);

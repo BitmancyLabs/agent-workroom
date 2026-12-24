@@ -177,7 +177,7 @@ pub(super) fn end_of(
         FencedEnd::NotStarted(why) => ("error", None, why),
         FencedEnd::Unread => ("error", None, "its end could not be read".into()),
         FencedEnd::Stopped => ("error", None, ENDED_WITH_TURN.into()),
-        FencedEnd::DiskFull(why) => ("error", None, format!("Workroom stopped it: {why}")),
+        FencedEnd::ByWorkroom(why) => ("error", None, format!("Workroom stopped it: {why}")),
         FencedEnd::TimedOut | FencedEnd::Silent => (
             "error",
             None,
@@ -429,6 +429,7 @@ impl Engine {
             }
         };
         let (mut clock, mut times) = (std::time::Instant::now(), 0);
+        let mut open = None;
         let ran = self.run_in_place(task_id, place, &gone, &waits, |ceiling| {
             if !self.check_line.room(task_id, n, false) {
                 return None;
@@ -444,11 +445,12 @@ impl Engine {
             );
             clock = std::time::Instant::now();
             let mut builds = self.kept_for_runs(task_id, project);
+            open = self.with_no_sandbox(task_id, "workroom");
             Some(self.check_in_sandbox(
                 (
                     &format!("a{task_id}"),
                     check::Keeps::Folder(&mut builds),
-                    limit.within(ceiling),
+                    limit.within(ceiling).open(open.as_ref()),
                 ),
                 &self.project_agent(project),
                 work,
@@ -481,7 +483,7 @@ impl Engine {
             task_id,
             "agent",
             "check.quick",
-            json!({"turn": turn_id, "command": command, "state": end.state, "exit_code": end.exit_code,
+            json!({"turn": turn_id, "command": command, "no_sandbox": open.is_some(), "state": end.state, "exit_code": end.exit_code,
                 "duration_ms": ms, "why": clip(&end.why, 600), "head": head, "base": given.base,
                 "changed": counts.0, "removed": counts.1, "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
@@ -598,7 +600,7 @@ mod tests {
             FencedEnd::TimedOut,
             FencedEnd::Silent,
             FencedEnd::Unread,
-            FencedEnd::DiskFull("the disk was almost full".into()),
+            FencedEnd::ByWorkroom("the disk was almost full".into()),
             FencedEnd::NotStarted("no".into()),
             FencedEnd::Ended(Outcome::Fence("no".into())),
             FencedEnd::Ended(Outcome::Killed(9)),
