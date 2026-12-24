@@ -487,10 +487,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    own.
    After a merge the task's worktree is removed, and its branch deleted only when the base branch holds its last
    commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays, but
-   for build output that a task's commits leave out anyway (a `__pycache__` a test run wrote, say). Tasks
-   merged earlier are looked at the same way after a start and once a day (`workroom.tidy`). The diff of a task
-   whose worktree is gone is read in the project folder; a message to it makes worktree and branch again from the
-   base branch. A discarded task's worktree is removed and its branch kept, since its work is nowhere else.
+   for build output that a task's commits leave out anyway (a `__pycache__` a test run wrote, say) and folders
+   with no file in them that the ignore rules leave out. Tasks merged earlier are looked at the same way after a
+   start and once a day (`workroom.tidy`). The diff of a task whose worktree is gone is read in the project folder; a
+   message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
+   branch kept, since its work is nowhere else.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
    (`engine/publish.rs`): `git push REMOTE BRANCH`, and for the second `gh pr create --draft` after it, run on this
    machine outside the sandbox, in the project folder, as the person would type them there, with their own git and gh

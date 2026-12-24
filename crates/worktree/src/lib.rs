@@ -250,8 +250,9 @@ pub fn uncommitted_work(dir: &Path) -> Result<usize, String> {
 /// The paths in a worktree that the ignore rules leave out of every commit and that are not build output (see
 /// [`BUILD_OUTPUT`]) nor below one of the folders of `also` (paths from the top, such as the folders a check carries
 /// in): a `.env` or a local settings file copied in by hand, say. [`uncommitted_work`] does not count them, yet they
-/// are in no commit, so a worktree that holds one is not done with. A folder an ignore rule names is one entry, and
-/// is not looked into.
+/// are in no commit, so a worktree that holds one is not done with. A folder an ignore rule names is one entry; it is
+/// looked into only to see whether it holds anything: one with nothing in it, or only such folders, is nobody's work
+/// (a tool made it in passing) and is not named.
 pub fn ignored_work(dir: &Path, also: &[String]) -> Result<Vec<String>, String> {
     let out = git(
         dir,
@@ -274,8 +275,40 @@ pub fn ignored_work(dir: &Path, also: &[String]) -> Result<Vec<String>, String> 
                 .iter()
                 .any(|a| p == a || p.starts_with(&format!("{a}/")))
         })
+        // Git ends the path of a real folder in `/`, never that of a link. A path with U+FFFD may stand for a name that
+        // is not UTF-8, and then another folder than the one meant would be looked into: it is named.
+        .filter(|path| {
+            !(path.ends_with('/')
+                && !path.contains(char::REPLACEMENT_CHARACTER)
+                && holds_no_file(&dir.join(path)))
+        })
         .map(str::to_string)
         .collect())
+}
+
+/// How many entries of an ignored folder are looked at to tell whether there is a file in it.
+const MOST_LOOKED_AT: usize = 1000;
+
+/// Is there nothing but folders in the folder at `top`, however deep? A link counts as a file and is not followed. A
+/// folder that cannot be read, or that has too many in it to tell, holds something.
+fn holds_no_file(top: &Path) -> bool {
+    let mut open = vec![top.to_path_buf()];
+    let mut looked = 0;
+    while let Some(folder) = open.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return false;
+        };
+        for entry in entries {
+            looked += 1;
+            match entry {
+                Ok(e) if looked <= MOST_LOOKED_AT && e.file_type().is_ok_and(|t| t.is_dir()) => {
+                    open.push(e.path());
+                }
+                _ => return false,
+            }
+        }
+    }
+    true
 }
 
 /// The files a task's copy starts with, the ones in the commit at HEAD: how many, and their size in bytes.

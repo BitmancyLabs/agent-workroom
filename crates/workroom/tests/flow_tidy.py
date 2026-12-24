@@ -10,8 +10,8 @@ def tidy(base, others):
     merged before, at the look Workroom takes after a start and once a day. A message to the task makes them again."""
     try:
         home, repo = base / "h-tidy", new_repo(base / "repo-tidy")
-        (repo / ".gitignore").write_text(".env\n")
-        git(repo, "add", ".gitignore"); git(repo, "commit", "-q", "-m", "ignore .env")
+        (repo / ".gitignore").write_text(".env\n.drafts/\n")
+        git(repo, "add", ".gitignore"); git(repo, "commit", "-q", "-m", "ignore .env and .drafts")
         h = Workroom(home).start(); others.append(h)
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
 
@@ -25,15 +25,17 @@ def tidy(base, others):
         def has_branch(b):
             return git(repo, "branch", "--list", b).strip() != ""
 
-        # The agent ran the tests too: a __pycache__ folder is left in the worktree, never committed.
+        # The agent ran the tests too: a __pycache__ folder is left in the worktree, never committed. So is a folder with
+        # nothing in it that the ignore rules leave out.
         a, va = made("Cleared", "writenow a.txt a\nwritenow __pycache__/a.cpython-312.pyc x")
         wt_a, br_a = pathlib.Path(va["task"]["worktree"]), va["task"]["branch"]
+        (wt_a / ".drafts" / "empty").mkdir(parents=True)
         cache = (wt_a / "__pycache__").is_dir()
         status, _ = h.finish(a)
         merged = record_of(h, a, "task.merge")
         check(cache and status == 200 and not wt_a.exists() and not has_branch(br_a) and merged and merged[0]["worktree_removed"] and merged[0]["branch_removed"]
               and any("worktree is removed" in n and f"branch {br_a} is deleted" in n for n in notes(a)),
-              "at the merge the task's worktree is removed, build output a test run left in it with it, and its branch, which the base branch now holds, deleted; the task says so",
+              "at the merge the task's worktree is removed, build output a test run left and an ignored folder with nothing in it with it, and its branch, which the base branch now holds, deleted; the task says so",
               f"{status} {wt_a.exists()} {has_branch(br_a)} {merged} {notes(a)[-1:]}")
         d = h.ok("GET", f"/api/tasks/{a}/diff")
         check([f["path"] for f in d["files"]] == ["a.txt"] and d["head"] == merged[0]["head"] and "+a" in d["patch"],
@@ -86,6 +88,8 @@ def tidy(base, others):
         # Once the file is gone, the look after the next start clears what the merge kept. A task merged before
         # Workroom kept its last commit (head_sha) still shows its change once its branch is deleted.
         (wt_b / "by-hand.txt").unlink()
+        (wt_b / ".drafts").mkdir()
+        (wt_c / ".drafts").mkdir()
         h.kill(signal.SIGTERM)
         # Lines of an agent's program from 31 days ago, and from now.
         con = sqlite3.connect(home / "workroom.db")
