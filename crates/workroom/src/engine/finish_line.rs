@@ -70,6 +70,9 @@ pub(super) struct Line {
     pub(super) cut: Mutex<&'static str>,
 }
 
+/// How long what the person asks for beside the line waits for a look at it to be over.
+const ALONE_WAITS: Duration = Duration::from_secs(6);
+
 /// A project whose line moves: nothing else goes in until it is dropped.
 pub(super) struct Moving {
     engine: Arc<Engine>,
@@ -490,14 +493,22 @@ impl Engine {
         })
     }
 
+    /// Whether nobody moves this project's line just now. It only watches: [`Engine::finish_begin`] makes the one at it
+    /// look once more, so who asks for it again and again keeps a slow look from ever being over.
+    pub(super) fn finish_is_free(&self, project_id: i64) -> bool {
+        !lock(&self.finish_line.going).contains_key(&project_id)
+    }
+
     /// The same for what the person asks for beside the line: a look at it is soon over, and is waited for.
     pub(super) fn finish_alone(&self, project_id: i64) -> R<Moving> {
-        for _ in 0..20 {
-            if let Some(alone) = self.finish_begin(project_id) {
-                return Ok(alone);
+        let since = std::time::Instant::now();
+        while since.elapsed() < ALONE_WAITS {
+            if self.finish_is_free(project_id) {
+                if let Some(alone) = self.finish_begin(project_id) {
+                    return Ok(alone);
+                }
             }
-            // Each ask makes the one at it look once more, so not in one go.
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(50));
         }
         Err(conflict(
             "finished work goes into the project now; try again when it is in",

@@ -147,7 +147,7 @@ impl Place {
     /// for the line makes the one at it look once more.
     fn until_free(&self) {
         let since = std::time::Instant::now();
-        while lock(&self.e.finish_line.going).contains_key(&self.project) {
+        while !self.e.finish_is_free(self.project) {
             assert!(since.elapsed() < SOON, "the line is never free");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -196,29 +196,27 @@ impl Place {
         }
     }
 
-    /// One look at the line, whole, with nobody else at it, as `finish_soon` has it.
-    pub(in crate::engine) fn walk(&self) {
+    /// The line, with nobody else at it.
+    fn alone(&self) -> Moving {
         let since = std::time::Instant::now();
-        let _moving = loop {
+        loop {
             self.until_free();
             if let Some(m) = self.e.finish_begin(self.project) {
-                break m;
+                return m;
             }
             assert!(since.elapsed() < SOON, "the line is never free");
-        };
+        }
+    }
+
+    /// One look at the line, whole, with nobody else at it, as `finish_soon` has it.
+    pub(in crate::engine) fn walk(&self) {
+        let _moving = self.alone();
         self.e.finish_walk(self.project);
     }
 
     /// `does` with nobody looking along the line meanwhile.
     pub(in crate::engine) fn held(&self, does: impl FnOnce()) {
-        let since = std::time::Instant::now();
-        let _moving = loop {
-            if let Some(m) = self.e.finish_begin(self.project) {
-                break m;
-            }
-            assert!(since.elapsed() < SOON, "the line is never free");
-            std::thread::sleep(Duration::from_millis(5));
-        };
+        let _moving = self.alone();
         does();
     }
 
@@ -273,6 +271,26 @@ fn with_nothing_ahead_a_finish_goes_in_at_once_and_leaves_nothing_in_the_line() 
         assert!(p.e.finish_rows(p.project).is_empty());
         assert_eq!(p.state(two), "idle");
     });
+}
+
+/// Whoever waits for the line does not keep the one at it there: each look that was asked for meanwhile is one more.
+#[test]
+fn a_slow_look_is_over_also_while_somebody_waits_for_the_line() {
+    let p = place("fl-slow-look", false);
+    let mut moving = p.e.finish_begin(p.project).unwrap();
+    // As `finish_soon` looks, each time for longer than anybody waits between two asks.
+    let looks = std::thread::spawn(move || {
+        let mut looks = 1;
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            if moving.over() || looks == 20 {
+                return looks;
+            }
+            looks += 1;
+        }
+    });
+    assert!(p.e.finish_alone(p.project).is_ok());
+    assert_eq!(looks.join().unwrap(), 1);
 }
 
 #[test]
