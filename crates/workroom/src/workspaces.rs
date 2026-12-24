@@ -33,9 +33,9 @@ use crate::orgs::{self, id_ok, MAX_ABOUT, MAX_NAME, SCHEMA_VERSION};
 /// The keys a `workspace.md` header may have.
 const KEYS: [&str; 3] = ["schema_version", "name", "about"];
 /// The file of a workspace, in its folder.
-const FILE: &str = "workspace.md";
+pub const FILE: &str = "workspace.md";
 /// The most workspaces read of an organization, and the longest file read as one.
-const MAX_WORKSPACES: usize = 100;
+pub const MAX_WORKSPACES: usize = 100;
 const MAX_FILE: u64 = 4096;
 
 /// A workspace as its `workspace.md` says it.
@@ -91,6 +91,49 @@ impl Workspace {
         agent_files::plain("about", &it.about, MAX_ABOUT)?;
         Ok(it)
     }
+
+    /// Whether it can be written: what its file would say is read back as the same workspace.
+    pub fn check(&self) -> Result<(), String> {
+        if !id_ok(&self.id) {
+            return Err(format!(
+                "{:?} is not a folder name of lower-case letters, digits and dashes",
+                self.id
+            ));
+        }
+        agent_files::plain("name", &self.name, MAX_NAME)?;
+        agent_files::plain("about", &self.about, MAX_ABOUT)?;
+        if Workspace::parse(&self.id, &self.render())? != *self {
+            return Err("its name or the line about it would not be read back as written".into());
+        }
+        Ok(())
+    }
+
+    /// The file's text.
+    pub fn render(&self) -> String {
+        let about = match self.about.as_str() {
+            "" => String::new(),
+            about => format!("about: {about}\n"),
+        };
+        format!(
+            "---\nschema_version: {SCHEMA_VERSION}\nname: {}\n{about}---\n",
+            self.name
+        )
+    }
+}
+
+/// Write a workspace's file, in place of the one it has, and make its folder. Written whole, then moved into place.
+pub fn save(root: &Path, org: &str, workspace: &Workspace) -> Result<PathBuf, String> {
+    workspace.check()?;
+    let dir = folder_of(root, org).join(&workspace.id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    let path = dir.join(FILE);
+    crate::fsutil::write_atomic(
+        &path,
+        workspace.render().as_bytes(),
+        crate::fsutil::WriteOpts::PLAIN,
+    )
+    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(path)
 }
 
 /// One folder of an organization's `workspaces/`: the workspace its file says, or why it is not used.
@@ -100,13 +143,35 @@ pub struct Listed {
     pub workspace: Result<Workspace, String>,
 }
 
-/// Every workspace of an organization, by id. Files that are not folders, and names that start with a dot, are none.
+/// Whether a folder of an organization's files is a link to somewhere else, where nothing is changed or removed: it can
+/// be another organization's.
+pub fn is_link(dir: &Path) -> bool {
+    dir.symlink_metadata().is_ok_and(|m| m.is_symlink())
+}
+
+/// The folders of an organization's `workspaces/` that are its own, with a `workspace.md` or not: no link, and no name
+/// that starts with a dot. None when `workspaces` itself is a link.
+pub fn own_folders(root: &Path, org: &str) -> Vec<PathBuf> {
+    let folder = folder_of(root, org);
+    if is_link(&folder) {
+        return Vec::new();
+    }
+    let own = |e: &std::fs::DirEntry| {
+        e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.')
+    };
+    std::fs::read_dir(&folder)
+        .map(|read| read.flatten().filter(own).map(|e| e.path()).collect())
+        .unwrap_or_default()
+}
+
+/// Every workspace of an organization, by id. Files that are not folders, folders without a `workspace.md` (what is left
+/// of a workspace that was removed, say), and names that start with a dot, are none.
 pub fn list(root: &Path, org: &str) -> Vec<Listed> {
     let folder = folder_of(root, org);
     let mut names: Vec<String> = std::fs::read_dir(&folder)
         .map(|read| {
             read.flatten()
-                .filter(|e| e.path().is_dir())
+                .filter(|e| e.path().is_dir() && e.path().join(FILE).symlink_metadata().is_ok())
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .filter(|n| !n.starts_with('.'))
                 .collect()
@@ -132,11 +197,21 @@ fn read(id: &str, file: &Path) -> Result<Workspace, String> {
         return Err("its folder name is not lower-case letters, digits and dashes".into());
     }
     match std::fs::metadata(file) {
-        Err(_) => Err(format!("its folder has no {FILE}")),
+        Err(e) => Err(format!("it cannot be read: {e}")),
         Ok(m) if m.len() > MAX_FILE => Err("the file is too long to be a workspace".into()),
         Ok(_) => std::fs::read_to_string(file)
             .map_err(|e| format!("it cannot be read: {e}"))
             .and_then(|text| Workspace::parse(id, &text)),
+    }
+}
+
+/// The workspace a project of the organization is to be put in: one that is there and can be used, or why not.
+pub fn load(root: &Path, org: &str, id: &str) -> Result<Workspace, String> {
+    match list(root, org).into_iter().find(|l| l.id == id) {
+        None => Err(format!("there is no workspace {id:?}")),
+        Some(l) => l
+            .workspace
+            .map_err(|why| format!("the workspace {id:?} cannot be used: {why}")),
     }
 }
 
@@ -204,6 +279,32 @@ mod tests {
     }
 
     #[test]
+    fn what_is_written_reads_back_and_what_would_not_is_refused() {
+        let w = Workspace {
+            id: "marketing".into(),
+            name: "Marketing: 茶 & more".into(),
+            about: String::new(),
+        };
+        assert_eq!(w.check(), Ok(()));
+        assert_eq!(Workspace::parse("marketing", &w.render()), Ok(w.clone()));
+        for (id, name, about) in [
+            ("", "x", ""),
+            ("../x", "x", ""),
+            ("x", "", ""),
+            ("x", "a\nabout: b", ""),
+            ("x", "x", "a\n---\nnotes"),
+            ("x", &"n".repeat(MAX_NAME + 1), ""),
+        ] {
+            let w = Workspace {
+                id: id.into(),
+                name: name.into(),
+                about: about.into(),
+            };
+            assert!(w.check().is_err(), "{w:?}");
+        }
+    }
+
+    #[test]
     fn each_organization_has_its_own_and_a_wrong_one_is_listed_with_the_reason() {
         let root = testdir::TestDir::new("wr", "workspaces");
         let put = |org: &str, id: &str, text: &str| {
@@ -228,19 +329,16 @@ mod tests {
         assert_eq!(of(orgs::DEFAULT), [("marketing".to_string(), true)]);
         assert_eq!(
             of("tea"),
-            [
-                ("Big Ideas", false),
-                ("empty", false),
-                ("labs", false),
-                ("marketing", true)
-            ]
-            .map(|(id, ok)| (id.to_string(), ok))
+            [("Big Ideas", false), ("labs", false), ("marketing", true)]
+                .map(|(id, ok)| (id.to_string(), ok)),
+            "a folder without a workspace.md is no workspace"
         );
         let tea = list(&root, "tea");
+        assert!(missing(&tea, "empty").unwrap().contains("no workspace"));
         assert_eq!(missing(&tea, "marketing"), None);
         assert!(missing(&tea, "labs").unwrap().contains("mended"));
         assert!(missing(&tea, "sales").unwrap().contains("no workspace"));
-        assert_eq!(tea[3].json(&[json!(4)])["about"], "Tea");
-        assert_eq!(tea[3].json(&[json!(4)])["projects"], json!([4]));
+        assert_eq!(tea[2].json(&[json!(4)])["about"], "Tea");
+        assert_eq!(tea[2].json(&[json!(4)])["projects"], json!([4]));
     }
 }

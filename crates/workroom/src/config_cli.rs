@@ -17,6 +17,9 @@ fn usage() -> ExitCode {
     eprintln!("       workroom config project DIR list | get KEY | set KEY VALUE | unset KEY");
     eprintln!("       workroom config project DIR get org | set org ID | unset org");
     eprintln!("       workroom config orgs");
+    eprintln!(
+        "       workroom config project DIR get workspace | set workspace ID | unset workspace"
+    );
     eprintln!("       workroom config project DIR get workflow | set workflow ID | unset workflow");
     eprintln!("       workroom config workflows");
     eprintln!("       workroom config project DIR get intake | set intake WORD | unset intake");
@@ -155,6 +158,15 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
         }
         ["set", PROJECT_ORG, id] => change_project_org(settings, &dir, Some(id)),
         ["unset", PROJECT_ORG] => change_project_org(settings, &dir, None),
+        ["get", PROJECT_WORKSPACE] => match settings.project_workspaces().get(&dir) {
+            Some(id) => {
+                println!("{id}");
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::from(1),
+        },
+        ["set", PROJECT_WORKSPACE, id] => change_project_workspace(settings, &dir, Some(id)),
+        ["unset", PROJECT_WORKSPACE] => change_project_workspace(settings, &dir, None),
         ["get", PROJECT_WORKFLOW] => match settings.project_workflow(&dir) {
             Some(id) => {
                 println!("{id}");
@@ -254,6 +266,45 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
                 path.display()
             );
             println!("A running Workroom uses it for the next task made on the project. Tasks made before keep the organization they were made in. What you always allowed in the project is asked again, and folders are no longer shared between it and projects of another organization.");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("workroom config: not saved: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `workroom config project DIR set workspace ID`: one of the project's own organization that can be used, so a typing
+/// mistake does not leave the project in none.
+fn change_project_workspace(settings: &mut Settings, dir: &str, new: Option<&str>) -> ExitCode {
+    let org = settings.project_org(dir);
+    if let Some(id) = new {
+        let found = crate::orgs::root()
+            .ok_or_else(|| "no place for workspaces: set HOME or WORKROOM_CONFIG".to_string())
+            .and_then(|root| {
+                crate::orgs::load(&root, &org)?;
+                crate::workspaces::load(&root, &org, id)
+            });
+        if let Err(why) = found {
+            eprintln!("workroom config: not saved: {why}");
+            return ExitCode::FAILURE;
+        }
+    }
+    settings.put_project_workspace(dir, new);
+    match check_all(settings, None).and_then(|()| settings.save()) {
+        Ok(path) => {
+            match new {
+                Some(id) => println!(
+                    "the project {dir} is in the workspace {id} of the organization {org}, in {}",
+                    path.display()
+                ),
+                None => println!(
+                    "the project {dir} is in no workspace of the organization {org}, in {}",
+                    path.display()
+                ),
+            }
+            println!("It changes where the page lists the project, and nothing its agents are told or may do.");
             ExitCode::SUCCESS
         }
         Err(why) => {

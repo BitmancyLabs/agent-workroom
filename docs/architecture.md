@@ -1286,8 +1286,10 @@ every entry of this machine: it names the installation, not one of the person's 
 
 A workspace (`workspaces.rs`, [agents.md](agents.md#organizations)) is a part of an organization, for its projects: a folder
 in the organization's `workspaces/` with a header (`schema_version`, `name`, `about`) and nothing else. A project names it by
-the key `workspace` of its table. An earlier Workroom does not start with a settings file that holds a word it does not know, so a
-new word of that file is read one version before anything writes it: this one is read, and written by hand only.
+the key `workspace` of its table. The page and `workroom config` write both (`engine/workspaces.rs`), with the record's entry
+beside each. An earlier Workroom does not start with a settings file that holds a word it does not know, so a new word of that
+file is read by one change before a later one writes it, as this one was. A Workroom from before it was read still does not start
+once a project is in a workspace: take the `workspace` lines out of the settings file to go back that far.
 
 A person (`people.rs`, [record.md](record.md#which-person)) is a row of the table `people`: an id no other Workroom gives,
 and a name that may be empty. The first start makes one, for whoever runs the computer, with no name: the page asks for that. Which

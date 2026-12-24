@@ -44,6 +44,7 @@ import { AskName } from "./AskName";
 import { pages, type Icon } from "./places";
 import { frameClass, pageOf, wantOf } from "./PlaceView";
 import { STAGE_DOT } from "./stageDot";
+import { ByWorkspace } from "./ByWorkspace";
 import { Restarting } from "./Restarting";
 import { Updated } from "./Updated";
 import { openNews, WhatsNew } from "./WhatsNew";
@@ -540,7 +541,7 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
             <SidebarGroupLabel className="font-mono text-[11px]">Projects</SidebarGroupLabel>
             <SidebarGroupAction id="project-new" title="Add a project" aria-label="Add a project" onClick={() => { close(); openProjectDialog(); }}><Plus /></SidebarGroupAction>
             <div id="projects" className="flex flex-col gap-2">
-              {!here ? null : projects.length ? projects.map((p) => (
+              {!here ? null : projects.length ? <ByWorkspace here={here} projects={projects}>{(p) => (
                 <div className="project" data-project={p.id} key={p.id}>
                   <div className={cn("pname group/p flex items-center gap-1 rounded-md pr-1 text-[13px] font-semibold", projectOpen === p.id && "bg-sidebar-accent text-sidebar-accent-foreground")}>
                     {/* The project's name opens its own page: its tasks by where they stand, its box, what every task starts with. */}
@@ -558,7 +559,7 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
                     <ProjectTasks tasks={tasks.filter((t) => t.project_id === p.id)} projectId={p.id} openId={openId} />
                   </SidebarMenu>
                 </div>
-              )) : <div className="empty-note px-2 text-xs text-muted-foreground">{here.projects.length ? "Every project here is archived. Tasks lists them." : `${noProjectYet(here)}. The + beside Projects adds one.`}</div>}
+              )}</ByWorkspace> : <div className="empty-note px-2 text-xs text-muted-foreground">{here.projects.length ? "Every project here is archived. Tasks lists them." : `${noProjectYet(here)}. The + beside Projects adds one.`}</div>}
             </div>
           </SidebarGroup>
         </SidebarContent>

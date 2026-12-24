@@ -240,6 +240,10 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("project.org", "put a project in the organization {org}"),
     a(
+        "project.workspace",
+        "set the workspace a project is in to {workspace}",
+    ),
+    a(
         "project.left_behind",
         "took back {grants_dropped} \"always allow\" answers and the shared folders of a project that is now in the organization {org}",
     ),
@@ -635,6 +639,9 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("org.change", "changed the organization {org}"),
     a("org.remove", "removed the organization {org}"),
+    a("workspace.add", "added the workspace {name}"),
+    a("workspace.change", "changed the workspace {name}"),
+    a("workspace.remove", "removed the workspace {name}"),
     a("workflow.add", "added the workflow {id}"),
     a("workflow.change", "changed the workflow {id}"),
     a(
@@ -1148,11 +1155,12 @@ mod tests {
             "docs/record.md does not print the list as it is; put this between its markers:\n{}",
             doc_table()
         );
-        // Words of other kinds that a document writes the same way: settings keys, a file, and fields of the API's
+        // Words of other kinds that a document writes the same way: settings keys, two files, and fields of the API's
         // views. Every other `noun.verb` whose noun is one of the actions' is an action, and must be one.
         let settings: BTreeSet<&str> = crate::settings::SETTINGS.iter().map(|s| s.key).collect();
         let not_actions = [
             "org.md",
+            "workspace.md",
             "workflow.held",
             "workflow.choice",
             "workflow.reply_to",

@@ -6,7 +6,9 @@ import { act, api } from "../lib/api";
 import { rel } from "../lib/time";
 import { Icon } from "../lib/icons";
 import { loadState, useAppState } from "../lib/appState";
-import { projectsIn } from "../lib/here";
+import { projectsIn, useHere } from "../lib/here";
+import { Choose } from "../lib/Choose";
+import { workspaceOptions } from "../lib/workspaces";
 import { useOrg } from "../lib/org";
 import { go, place } from "../lib/route";
 import { byId, hide, show } from "../lib/overlay";
@@ -241,7 +243,8 @@ export async function checkFolder(path: string): Promise<any | null> {
 // Add a folder that was checked. A plain folder is kept by Workroom (its history in Workroom's own data folder, nothing
 // written into the folder), so nobody needs to know what git is. The project added, or null.
 // It is put in the organization given: the open one, whose lists the person adds it from.
-export const addChecked = (v: any, org: string) => act(() => api("POST", "/api/projects", { path: v.path, keep_history: !!v.keep, org }), "Project added.");
+// `workspace`: the part of it, "" for none; left out where the person was not asked.
+export const addChecked = (v: any, org: string, workspace?: string) => act(() => api("POST", "/api/projects", { path: v.path, keep_history: !!v.keep, org, workspace }), "Project added.");
 
 export function openProjectDialog() {
   opened++;
@@ -283,9 +286,14 @@ export function ProjectCheckDialog() {
   useStore();
   const v = checked;
   const { id: org } = useOrg();
+  const here = useHere();
+  // Picked for this adding: the next one starts with none again.
+  const [picked, setPicked] = useState({ opened, id: "" });
   if (!v) return null;
+  const all = here?.workspaces ?? [];
+  const workspace = picked.opened === opened && all.some((w) => w.id === picked.id) ? picked.id : "";
   const add = async () => {
-    const p = await addChecked(v, org);
+    const p = await addChecked(v, org, all.length ? workspace : undefined);
     if (p) {
       const typed = byId("project-path") as HTMLInputElement | null;
       if (typed) typed.value = "";
@@ -302,6 +310,13 @@ export function ProjectCheckDialog() {
       <p className="dim">Workroom checked the folder before it becomes a project, and changed nothing in it.</p>
       <div id="pc-path" className="mono pc-path">{v.path}</div>
       <div id="pc-body"><ChecksTable v={v} /></div>
+      {all.length && v.ok && !v.already ? (
+        <div className="kit mt-3 grid gap-1.5">
+          <div className="text-sm font-semibold">Workspace</div>
+          <Choose id="pc-workspace" name="add-workspace" variant="field" label="Workspace" options={workspaceOptions(all)} value={workspace} onChange={(id) => setPicked({ opened, id })} />
+          <div className="text-xs text-muted-foreground">The part of your work it is listed under. You can change it later in the project's settings.</div>
+        </div>
+      ) : null}
       <div className="row spaced">
         <button id="pc-back" type="button" onClick={() => hide("project-check")}>Back</button>
         <button id="pc-add" className="primary" type="button" disabled={!v.ok || v.already} onClick={() => void add()}>Add project</button>

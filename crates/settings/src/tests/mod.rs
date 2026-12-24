@@ -316,6 +316,17 @@ fn a_project_is_in_one_organization_which_is_no_setting_of_its_own() {
     assert_eq!(w.project_workspaces().len(), 1, "it did not move");
     w.put_project_org("/srv/letter", Some("studio"));
     assert!(w.project_workspaces().is_empty());
+    w.put_project_workspace("/srv/letter", Some("print"));
+    assert_eq!(
+        w.doc.to_string(),
+        "[projects.\"/srv/letter\"]\norg = \"studio\"\nworkspace = \"print\"\n"
+    );
+    w.put_project_org("/srv/letter", None);
+    assert_eq!(
+        w.doc.to_string(),
+        "",
+        "the move and the word are one change"
+    );
     for bad in [
         "workspace = \"Weekly letter\"",
         "workspace = \"../x\"",

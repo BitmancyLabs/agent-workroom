@@ -183,6 +183,7 @@ RULES = [
     (SRC + "agent_files.rs", "flow:orgs flow:step_options"),
     (SRC + "orgs.rs", "flow:org_edges page:orgs"),
     (SRC + "workspaces.rs", "unit:workroom flow:orgs"),
+    (ENGINE + "workspaces.rs", "unit:workroom flow:orgs page:workspaces"),
     (SRC + "workflows/*", "flow:workflow_edges flow:workflow_actions flow:step_options"),
     (SRC + "yaml.rs", "flow:workflows flow:workflow_examples"),
     (SRC + "cron.rs", "flow:intake"),

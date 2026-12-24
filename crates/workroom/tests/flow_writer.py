@@ -1,7 +1,7 @@
 """The flow check's `writer` part, in a Workroom of its own: `flow.py WORKROOM --only writer` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib
-from flowlib import check, git, idle, new_repo, record_of, rested, step_yaml, workflow_yaml, Workroom
+from flowlib import check, git, idle, new_repo, record_of, rested, says, step_yaml, workflow_yaml, Workroom
 
 
 # seconds: 55
@@ -18,7 +18,7 @@ def writer(base, others):
     (root / "agents").mkdir(parents=True); (root / "prompts").mkdir()
     agent = lambda name, runs: (root / "agents" / f"{name}.md").write_text(f"---\nname: {name.capitalize()}\nkind: claude\n{runs}---\nDo the {name}'s work.\n")
     for name, text in (("plan", "md Here is the plan.\noutcome done\n"), ("review", "md Read.\noutcome approve\n"),
-                       ("build", "onclash both.txt both-sides\nwritenow both.txt task-side\nsleep 0.1\noutcome done\n"),
+                       ("build", "onclash both.txt both-sides\nwritenow both.txt task-side\nsay It is written.\nwaitfor go\noutcome done\n"),
                        ("slow", "md Read.\nlimit 25 sign-in of b\noutcome approve\n")):
         (root / "prompts" / f"{name}.md").write_text(text)
     h = Workroom(base / "h-wr", {"WORKROOM_CONFIG": str(cfg), "HOME": str(me)})
@@ -60,12 +60,14 @@ def writer(base, others):
     def built(p, title, workflow="team"):
         """An item that was planned, built and reviewed, and rests at the person's step. Also the builder's conversation."""
         t = h.new_task(p, "Change the page.", title=title, workflow=workflow)
-        kept = {}
-        def there(v):
-            if v["task"]["step"] == "build" and talk(v):
-                kept["talk"] = talk(v)
-            return ready(v)
-        return t, h.wait(t, there, secs=60), kept.get("talk", "")
+        wrote_in = written(t)
+        return t, h.wait(t, ready, secs=60), wrote_in
+
+    def written(t):
+        """Wait until the builder has written its work and stands still, see its conversation, and let it go on."""
+        seen = talk(h.wait(t, lambda v: "It is written." in says(v), secs=60))
+        h.go(t)
+        return seen
 
     p, repo = project("repo-wr")
     t, v, wrote_in = built(p, "Three agents")
@@ -154,6 +156,7 @@ def writer(base, others):
     # A restart cuts it in the middle: the same agent goes on with it, in the same conversation.
     c, crepo = project("repo-wr-cut")
     t = h.new_task(c, "sleepfirst 4", title="Cut in the middle", workflow="team")
+    written(t)
     v = h.wait(t, ready, secs=60)
     newer(crepo, "main-side")
     h.ok("POST", f"/api/tasks/{t}/update")
@@ -188,6 +191,7 @@ def writer(base, others):
     # review, and neither is asked. The item's own agent combines it at once.
     r, rrepo = project("repo-wr-rest")
     t = h.new_task(r, "Change the page.", title="Resting", workflow="team-limit")
+    written(t)
     v = h.wait(t, lambda v: idle(v) and v["task"]["step"] == "review" and v["turns"][-1]["state"] == "failed", secs=60)
     check(who(v)["of"] == "item" and who(v)["instead_of"] == "Builder" and "Second plan rests until" in who(v)["why"],
           "an agent whose account rests is passed over, and so is one that only reads", json.dumps(who(v)))

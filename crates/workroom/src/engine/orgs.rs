@@ -417,9 +417,9 @@ impl Engine {
         Ok(json!({"ok": true, "org": org.json()}))
     }
 
-    /// An organization taken away: its `org.md` and its named agents' files are removed, and the record keeps
-    /// what each said. Refused while a project is in it. Anything else a person keeps in the folder (workflows,
-    /// notes of their own, a `.git`) is left, and the answer says so; the folder goes only when it is empty.
+    /// An organization taken away: its `org.md`, its named agents' files and its workspaces' are removed, and the record
+    /// keeps what each said. Refused while a project is in it. Anything else a person keeps in the folder (workflows,
+    /// notes of their own, a `.git`, a link) is left, and the answer says so; the folder goes only when it is empty.
     /// The tools' keys that were for it: `services/key.rs`, which calls this.
     pub(super) fn remove_org_files(&self, id: &str) -> R<Value> {
         let root = root()?;
@@ -457,6 +457,8 @@ impl Engine {
         let agents = agent_files::list(&agents_dir);
         let mut files = vec![dir.join("org.md")];
         files.extend(agents.iter().map(|a| a.file.clone()));
+        let of_workspaces = workspaces::own_folders(&root, id);
+        files.extend(of_workspaces.iter().map(|d| d.join(workspaces::FILE)));
         let mut kept: Vec<(PathBuf, String)> = files
             .into_iter()
             .filter_map(|f| std::fs::read_to_string(&f).ok().map(|text| (f, text)))
@@ -479,13 +481,16 @@ impl Engine {
             },
             cannot_remove,
         )?;
+        for d in &of_workspaces {
+            let _ = std::fs::remove_dir(d);
+        }
         for a in &agents {
             agent_files::notes::remove_folders(&agents_dir, &a.id);
         }
         self.org_was_removed(id);
         // What was suggested for its agents waits for nobody any more.
         self.emit(0, 0, "state", json!({"org": id}));
-        for d in ["agents", "workflows", ""] {
+        for d in ["agents", "workflows", "workspaces", ""] {
             let _ = std::fs::remove_dir(dir.join(d));
         }
         let left = dir.exists();
@@ -493,7 +498,7 @@ impl Engine {
             "ok": true,
             "left": left,
             "said": if left {
-                format!("Its org.md and its named agents are removed. {} holds other files, which are left as they are; an organization added again with the id {id:?} has them.", dir.display())
+                format!("Its org.md, its named agents and its workspaces are removed. {} holds other files, which are left as they are; an organization added again with the id {id:?} has them.", dir.display())
             } else {
                 String::new()
             },

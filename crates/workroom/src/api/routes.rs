@@ -465,6 +465,15 @@ fn answer(
         ("POST", ["api", "orgs", org, "agents", id, "remove"]) => {
             engine.remove_named_agent(org, id)
         }
+        // Workspaces: the parts of an organization that its projects stand under (`crate::workspaces`). `GET /api/orgs`
+        // lists them; which one a project is in is a key of its settings.
+        ("POST", ["api", "orgs", org, "workspaces"]) => engine.add_workspace(org, &body),
+        ("POST", ["api", "orgs", org, "workspaces", id]) => {
+            engine.change_workspace(org, &http::percent_decode(id), &body)
+        }
+        ("POST", ["api", "orgs", org, "workspaces", id, "remove"]) => {
+            engine.remove_workspace(org, &http::percent_decode(id))
+        }
         ("GET", ["api", "orgs", org, "agents", id, "notes"]) => engine.agent_notes_view(org, id),
         ("POST", ["api", "orgs", org, "agents", id, "notes"]) => {
             engine.add_agent_note(org, id, &body)

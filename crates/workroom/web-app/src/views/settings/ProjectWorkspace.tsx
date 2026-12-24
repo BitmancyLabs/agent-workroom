@@ -1,0 +1,27 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { useState } from "react";
+import { api } from "../../lib/api";
+import { Choose } from "../../lib/Choose";
+import type { Here } from "../../lib/here";
+import { queryClient } from "../../lib/query";
+import { workspaceOptions } from "../../lib/workspaces";
+
+// The workspace a project is in, a part of its organization. Shown only where the organization has one.
+export function ProjectWorkspace({ v, here, onSaved }: { v: any; here: Here; onSaved: (v: any) => void }) {
+  const [why, setWhy] = useState("");
+  const put = async (value: string) => {
+    if (value === (v.workspace ?? "")) return;
+    setWhy("");
+    try {
+      onSaved(await api("POST", `/api/projects/${v.project}/settings`, { key: "workspace", value }));
+      void queryClient.invalidateQueries({ queryKey: ["orgs"] });
+    } catch (e) { setWhy((e as Error).message); }
+  };
+  return (
+    <section className="settings-sec" data-section="workspace" id="ps-workspace"><h3 className="text-balance">Workspace</h3>
+      <p className="dim small">The part of {here.many ? here.name : "your work"} this project is listed under. It changes where you find the project, and nothing its agents are told or may do.</p>
+      <div className="kit"><Choose id="ps-workspace-pick" name="ps-workspace" variant="field" className="w-full" label="Workspace" options={workspaceOptions(here.workspaces, v.workspace)} value={v.workspace ?? ""} onChange={(id) => void put(id)} /></div>
+      {why && <p className="del small" role="alert">{why}</p>}
+    </section>
+  );
+}

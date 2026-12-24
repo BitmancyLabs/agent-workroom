@@ -99,6 +99,11 @@ impl Settings {
             .collect()
     }
 
+    /// Put the project in `dir` in a workspace of its organization, or (none) in none.
+    pub fn put_project_workspace(&mut self, dir: &str, new: Option<&str>) {
+        self.put_project_word(dir, PROJECT_WORKSPACE, new)
+    }
+
     /// The workflow the project in `dir` names for its new tasks, when it names one.
     pub fn project_workflow(&self, dir: &str) -> Option<String> {
         self.project_word(dir, PROJECT_WORKFLOW)

@@ -434,6 +434,8 @@ impl Engine {
         Ok(json!({
             "project": project_id,
             "org": self.org_of_project(&project),
+            // The workspace of its organization it says it is in, if any.
+            "workspace": s.project_workspaces().remove(&dir),
             // The workflow the project names for its new tasks (none: its organization's default), and the one
             // they get as the files are now.
             "workflow": workflow,
@@ -456,8 +458,9 @@ impl Engine {
     /// Give a project its own value of a setting, or take it out so the project has the one every project has.
     /// Checked as the next start would check it, written to the file and to the record.
     ///
-    /// Three more keys of the project's table are changed here too, each with its own checks and its own entry in
-    /// the record: `org`, the organization it is in (`project.org`), `workflow`, the one its new tasks get
+    /// Four more keys of the project's table are changed here too, each with its own checks and its own entry in
+    /// the record: `org`, the organization it is in (`project.org`), `workspace`, the part of that organization it
+    /// stands under (`project.workspace`), `workflow`, the one its new tasks get
     /// (`project.workflow`), and `intake`, the word schedules name it by (`project.intake`). They are not
     /// `PROJECT_KEYS`: none changes what an agent can reach or do.
     pub fn change_project_setting(
@@ -468,6 +471,9 @@ impl Engine {
     ) -> R<Value> {
         match key {
             settings::PROJECT_ORG => return self.set_project_org(project_id, value.unwrap_or("")),
+            settings::PROJECT_WORKSPACE => {
+                return self.set_project_workspace(project_id, value.unwrap_or(""))
+            }
             settings::PROJECT_WORKFLOW => {
                 return self.set_project_workflow(project_id, value.unwrap_or(""))
             }
@@ -483,9 +489,10 @@ impl Engine {
             return Err(no(
                 400,
                 format!(
-                    "{key} is not a setting a project can have of its own ({}, {}, {}, {})",
+                    "{key} is not a setting a project can have of its own ({}, {}, {}, {}, {})",
                     PROJECT_KEYS.join(", "),
                     settings::PROJECT_ORG,
+                    settings::PROJECT_WORKSPACE,
                     settings::PROJECT_WORKFLOW,
                     settings::PROJECT_INTAKE,
                 ),
