@@ -102,23 +102,25 @@ export function AskWhy({ p }: { p: any }) {
 }
 // What exactly would run, be written or be sent: a card folds it, with Show all. What the request holds beside what is
 // drawn in a way of its own stands under it by its name, so nothing it asks for is left out: `replace_all: true`, a
-// command that goes on in the background. Left out are a command's time limit, and whatever else a program spoken to over
-// ACP sends with a command (its own notes on it).
-const besides = (i: any, shown: string[]) => Object.entries(i).filter(([k, v]) => !shown.includes(k) && v !== false && v !== null)
+// command that goes on in the background or runs in another folder. Left out are only a command's time limit, and those
+// two where they say no.
+const USUAL = ["replace_all", "run_in_background"];
+const besides = (i: any, shown: string[]) => Object.entries(i).filter(([k, v]) => !shown.includes(k) && !(v === false && USUAL.includes(k)))
   .map(([k, v]) => `${k}: ${saidPlain(v)}`);
-const editLines = (e: any) => (typeof e?.old_string === "string" ? [...diffLines("-", e.old_string), ...diffLines("+", String(e.new_string ?? ""))] : []);
+const isEdit = (e: any) => typeof e?.old_string === "string" && ["string", "undefined"].includes(typeof e.new_string);
+const editLines = (e: any) => [...diffLines("-", e.old_string), ...diffLines("+", e.new_string ?? "")];
 export function askExactly(p: any): string {
   const i = p.input ?? {};
   if (COMMAND_TOOLS.includes(p.tool) && i.command) {
-    return [`$ ${local(commandOf(p))}`, ...(p.tool === "Bash" ? besides(i, ["command", "description", "timeout"]) : [])].join("\n");
+    return [`$ ${local(commandOf(p))}`, ...besides(i, ["command", "description", "timeout"])].join("\n");
   }
   const told = webAsk(p)?.text ?? sentWords(p);
   if (told || typeof i.file_path !== "string") return told || JSON.stringify(i, null, 2);
   const lines = [local(i.file_path)], shown = ["file_path"];
   if (typeof i.content === "string") { lines.push("", i.content); shown.push("content"); }
   // Every line of the old text and of the new one is marked, as a diff marks them, not only each one's first.
-  if (typeof i.old_string === "string") { lines.push("", ...editLines(i)); shown.push("old_string", "new_string"); }
-  if (Array.isArray(i.edits) && i.edits.every((e: any) => typeof e?.old_string === "string")) {
+  if (isEdit(i)) { lines.push("", ...editLines(i)); shown.push("old_string", "new_string"); }
+  if (Array.isArray(i.edits) && i.edits.every(isEdit)) {
     for (const e of i.edits) lines.push("", ...editLines(e), ...besides(e, ["old_string", "new_string"]));
     shown.push("edits");
   }

@@ -74,7 +74,8 @@ try {
   // All that a request holds is on the card, not only what has a place of its own there.
   const edits = await asks("Two places", `askuse MultiEdit ${JSON.stringify({ file_path: "brief.md", edits: [{ old_string: "Candles", new_string: "Winter candles" }, { old_string: "x", new_string: "y", replace_all: true }] })}`);
   const behind = await asks("In the background", "bashbg touch later.txt");
-  for (const [id, has] of [[edits, ["brief.md", "- Candles", "+ Winter candles", "- x", "+ y", "replace_all: true"]], [behind, ["$ touch later.txt", "run_in_background: true"]]]) {
+  const elsewhere = await asks("In another folder", `askuse Bash ${JSON.stringify({ command: "touch there.txt", cwd: "/srv/other", dry_run: false })}`);
+  for (const [id, has] of [[edits, ["brief.md", "- Candles", "+ Winter candles", "- x", "+ y", "replace_all: true"]], [behind, ["$ touch later.txt", "run_in_background: true"]], [elsewhere, ["$ touch there.txt", "cwd: /srv/other", "dry_run: false"]]]) {
     await b.goto(`${w.url}#task-${id}`); await b.wait("#asks .perm-allow", 20000);
     ok(rising(await order("#asks pre", has)), `the card says all of it: ${has.join(", ")}`, await b.text("#asks"));
   }
