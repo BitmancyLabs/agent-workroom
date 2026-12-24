@@ -1,9 +1,9 @@
 """The flow check's `server_password` part, in a Workroom of its own: `flow.py WORKROOM --only server_password` runs it alone.
 What the parts share is in flowlib.py."""
-import base64, json, uuid
+import base64, json, subprocess, uuid
 from flow_hermes_flow import stand_in_hermes
 from flow_pi_flow import stand_in_pi
-from flowlib import answer_all, check, idle, ModelServer, new_repo, record_of, says, Workroom
+from flowlib import answer_all, check, idle, ModelServer, new_repo, record_of, says, Workroom, WORKROOM
 
 PLACEHOLDER = "workroom-placeholder-the-key-is-added-outside-the-sandbox"  # leak-gate: allow the placeholder every program is given
 
@@ -159,5 +159,19 @@ def server_password(base, others):
               "an account whose server asks for none any more has its password removed", off["said"])
         gone = h.ok("POST", "/api/accounts/pq/remove")
         check("Its password is removed" in gone["said"] and not (home / "keys" / "pq.json").exists(), "removing an account removes its password with it", gone["said"][:300])
+        # The same in a terminal: without the wish for one no password stays behind, to be used again unseen.
+        cli = lambda *words, give=None: subprocess.run([WORKROOM, "config", "account", "mo", *words], env=dict(h.env, WORKROOM_HOME=str(home)), input=give,
+                                                       capture_output=True, text=True, timeout=30)
+        file, removed = home / "keys" / "mo.json", lambda: len(h.entries("account.key.remove"))
+        had, n = file.exists(), removed()
+        off = cli("set", "wants_password", "false")
+        check(had and off.returncode == 0 and "password the account mo still had is removed" in off.stdout and not file.exists() and removed() == n + 1,
+              "set to false in a terminal, the password is removed too, and that is in the record", off.stdout + off.stderr)
+        cli("set", "wants_password", "true"); cli("key", give=word + "\n")
+        there = file.exists()
+        cfg.write_text(cfg.read_text().replace("wants_password = true", ""))
+        out = cli("key", "remove")
+        check(there and out.returncode == 0 and not file.exists() and removed() == n + 2 and cli("key", "remove").returncode != 0,
+              "one left behind by hand in the settings file can be removed", out.stdout + out.stderr)
     finally:
         server.close(); other.close()

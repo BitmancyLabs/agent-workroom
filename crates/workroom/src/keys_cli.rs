@@ -242,6 +242,30 @@ fn remove(place: &Place, whose: Owner) -> Result<String, String> {
     ))
 }
 
+/// Remove what an account that names no key and no password any more still has of one, and write that to the record.
+/// Left there, it would be used again unseen once the account names one again. None: it has none.
+pub fn remove_left_over(
+    settings: &Settings,
+    home: Option<String>,
+    id: &str,
+) -> Result<Option<String>, String> {
+    let data = settings::home_folder(home, settings).ok_or(crate::paths::NO_DATA_FOLDER)?;
+    let whose = Owner::Login(id);
+    let Some(held) = keys::status(&data, whose)? else {
+        return Ok(None);
+    };
+    remove_recorded(
+        &data,
+        whose,
+        |last4| detail(whose, &held.bound, last4, "terminal"),
+        |detail| append(&data, "account.key.remove", detail),
+    )?;
+    Ok(Some(format!(
+        "the {} the {whose} still had is removed from this machine",
+        held.bound.word()
+    )))
+}
+
 fn status(place: &Place, whose: Owner) -> Result<String, String> {
     let Place { data, bound, .. } = place;
     if let Owner::Tool(id) = whose {
@@ -298,7 +322,14 @@ pub fn main(settings: &Settings, whose: Owner, words: &[&str]) -> Option<ExitCod
         ["key", "status"] => status,
         _ => return None,
     };
-    let done = place_of(settings, home, whose).and_then(|place| run(&place, whose));
+    let done = match (place_of(settings, home.clone(), whose), words, whose) {
+        (Ok(place), ..) => run(&place, whose),
+        // It names none any more: one it had before is taken away all the same.
+        (Err(why), ["key", "remove"], Owner::Login(id)) if settings.account_text(id).is_some() => {
+            remove_left_over(settings, home, id).and_then(|said| said.ok_or(why))
+        }
+        (Err(why), ..) => Err(why),
+    };
     Some(match done {
         Ok(said) => {
             println!("{said}");

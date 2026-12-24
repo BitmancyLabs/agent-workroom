@@ -381,7 +381,8 @@ out. The agent holds a placeholder, whichever program runs it: Claude Code, Herm
 - An account that says its server asks for a password and has none starts no task. A server that asks for one, or does
   not accept the one it is given, is said on the account's row.
 - "The server asks for none now" in the account's form takes the password away from this computer, as removing the
-  account does.
+  account does, and as `workroom config account ID set wants_password false` does. One left behind by an edit of the
+  settings file goes with `workroom config account ID key remove`.
 - A password may be short, but is one word of printable characters. The agent can't read it and can still use the
   server, as it can without one: that is what the account is for.
 

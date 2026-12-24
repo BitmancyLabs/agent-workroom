@@ -147,11 +147,7 @@ fn try_it(
     time: Duration,
     gone: &dyn Fn() -> bool,
 ) -> Value {
-    let mut found = ask(server, password, api, time, gone);
-    // Only what is quoted of the server can hold the password.
-    if let Some((password, (ours, theirs))) = password.zip(found.said.split_once('“')) {
-        found.said = format!("{ours}“{}", password.out_of(theirs));
-    }
+    let found = ask(server, password, api, time, gone);
     let context = (found.result != LET_GO)
         .then(|| find::look(server, password))
         .flatten()
@@ -213,7 +209,13 @@ fn ask(
             Some(false),
             "The server didn't accept the password. Check it, and try again.",
         ),
-        Ok(a) => judge(api, &server.model, a.status, json_in(&a.text).as_ref()),
+        Ok(a) => judge(
+            api,
+            &server.model,
+            a.status,
+            json_in(&a.text).as_ref(),
+            password,
+        ),
         Err(NoAnswer::Slow) => slow("No answer"),
         Err(NoAnswer::LetGo) => verdict(LET_GO, None, "Nobody waited for the answer any more."),
         Err(NoAnswer::Closed | NoAnswer::NoHttp) => verdict(
@@ -245,9 +247,15 @@ fn question(api: Api, model: &str) -> (&'static str, Value) {
     }
 }
 
-/// What a server's answer to the question means for the person.
-fn judge(api: Api, model: &str, status: u16, body: Option<&Value>) -> Verdict {
-    let own = body.map(own_words).unwrap_or_default();
+/// What a server's answer to the question means for the person. It is quoted without the `password` it was asked with.
+fn judge(
+    api: Api,
+    model: &str,
+    status: u16,
+    body: Option<&Value>,
+    password: Option<&Password>,
+) -> Verdict {
+    let own = body.map(|b| own_words(b, password)).unwrap_or_default();
     let quote = if own.is_empty() {
         String::new()
     } else {
@@ -382,8 +390,8 @@ fn answered(api: Api, body: &Value) -> Option<Verdict> {
 }
 
 /// A server's own words for what went wrong, short and on one line: `error.message` in most, `error`, `message` or
-/// `detail` in others.
-fn own_words(body: &Value) -> String {
+/// `detail` in others. The password is taken out while it is whole, before the words are cut short.
+fn own_words(body: &Value, password: Option<&Password>) -> String {
     let words = [
         &body["error"]["message"],
         &body["error"],
@@ -400,6 +408,7 @@ fn own_words(body: &Value) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
+    let line = password.map_or(line.clone(), |p| p.out_of(&line));
     if line.chars().count() <= MAX_QUOTE {
         return line;
     }
@@ -471,7 +480,7 @@ mod tests {
     }
 
     fn result(api: Api, status: u16, body: Value) -> (&'static str, Option<bool>) {
-        let v = judge(api, "m", status, Some(&body));
+        let v = judge(api, "m", status, Some(&body), None);
         (v.result, v.works)
     }
 
@@ -505,7 +514,7 @@ mod tests {
             (400, "\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"),
             (500, "tools param requires --jinja flag"),
         ] {
-            let v = judge(Api::Chat, "m", status, Some(&json!({"error": {"message": why}})));
+            let v = judge(Api::Chat, "m", status, Some(&json!({"error": {"message": why}})), None);
             assert_eq!((v.result, v.works), ("tools_refused", Some(false)), "{why}");
             assert!(v.said.contains(why), "{}", v.said);
         }
@@ -541,19 +550,26 @@ mod tests {
                 "{status} {body}"
             );
         }
-        let v = judge(Api::Chat, "m", 200, None);
+        let v = judge(Api::Chat, "m", 200, None, None);
         assert_eq!((v.result, v.works), ("no_answer", Some(false)));
     }
 
     #[test]
     fn a_servers_own_words_are_short_and_on_one_line() {
         assert_eq!(
-            own_words(&json!({"error": "a\n\tb\u{1b}[31m c"})),
+            own_words(&json!({"error": "a\n\tb\u{1b}[31m c"}), None),
             "a b [31m c"
         );
-        let long = own_words(&json!({"detail": "é".repeat(5000)}));
+        let long = own_words(&json!({"detail": "é".repeat(5000)}), None);
         assert_eq!(long.chars().count(), MAX_QUOTE + 1);
-        assert_eq!(own_words(&json!({"error": {"message": 4}})), "");
+        assert_eq!(own_words(&json!({"error": {"message": 4}}), None), "");
+        // A password that lies across the cut is out before it: no part of it is left.
+        let word = Password("made-up-word-of-many-letters".into());
+        for before in [MAX_QUOTE - 40, MAX_QUOTE - 8, MAX_QUOTE - 1] {
+            let said = format!("{}{} is wrong", "é".repeat(before), word.0);
+            let own = own_words(&json!({"error": said}), Some(&word));
+            assert!(own.contains("é…") && !own.contains('m'), "{own}");
+        }
     }
 
     /// The size is told after the question too: Ollama says it only of a model in memory, which the question loads.

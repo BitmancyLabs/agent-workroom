@@ -758,6 +758,7 @@ fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&s
         eprintln!("workroom config: there is no account {id} in the settings file");
         return ExitCode::FAILURE;
     };
+    let had_password = !text.wants_password.is_empty();
     let v = value.unwrap_or("").to_string();
     match key {
         "kind" => text.kind = v,
@@ -777,6 +778,7 @@ fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&s
         }
     }
     settings.put_account(id, Some(&text));
+    let no_password_now = had_password && text.wants_password.is_empty();
     // Checked as `start` would check the file, before anything is written: a value the checks refuse leaves the
     // file as it was.
     if let Err(why) = check_all(settings, None) {
@@ -794,6 +796,20 @@ fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&s
                 None => println!("[{ACCOUNTS}.{id}] {key} removed from {}", path.display()),
             }
             println!("{LIVE_NOTE}");
+            // A password goes with the wish for one, as on the page.
+            if no_password_now {
+                match crate::keys_cli::remove_left_over(settings, None, id) {
+                    Ok(Some(said)) => println!("{said}"),
+                    Ok(None) => {}
+                    Err(why) => {
+                        eprintln!(
+                            "workroom config: its password could not be removed: {why}. Remove it with \
+                             `workroom config account {id} key remove`"
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
             ExitCode::SUCCESS
         }
         Err(why) => {
