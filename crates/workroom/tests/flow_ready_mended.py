@@ -100,7 +100,7 @@ def ready_mended(base, others):
 
     # With no sandbox the build is of no use: no copy is begun, ahead or for the run.
     h.kill()
-    h.env["WORKROOM_TEST_SANDBOX_OFF"] = "always"
+    h.env.update(WORKROOM_SANDBOX_OFF="always", WORKROOM_AGENT_SANDBOX="off")
     h.start()
     slow.write_text(""); rest.write_text("")
     bare = begin("Bare", "waitfor go\n" + run("make"))
@@ -115,7 +115,8 @@ def ready_mended(base, others):
 
     # Room for one copy beside the 2 GB that stay free, and none is made ahead.
     h.kill()
-    h.env.pop("WORKROOM_TEST_SANDBOX_OFF")
+    for name in ("WORKROOM_SANDBOX_OFF", "WORKROOM_AGENT_SANDBOX"):
+        h.env.pop(name)
     h.env.update(WORKROOM_TEST_FREE_BYTES=str((2 << 30) + 20_000_000), WORKROOM_MACHINE_FREE_DISK="16")
     h.start()
     rest.write_text("")
