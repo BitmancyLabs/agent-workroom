@@ -13,7 +13,7 @@ import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { Said } from "@/components/app/said";
 import { act, api } from "../lib/api";
-import { commandWaits } from "../lib/words";
+import { checkWaits, commandWaits } from "../lib/words";
 import { CATEGORY_DOT, checkAwaited, workflowPlace } from "../lib/workflows";
 
 type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null; starts?: boolean };
@@ -24,12 +24,15 @@ const RUNNING_WORDS: Record<string, string> = {
 };
 
 // What the workflow does on an item now. The project's check can run beside the step's agent: the item goes on once both have ended.
-function runningWords(flow: any): string {
+// `room`: the check has not begun, it waits until the machine has room.
+function runningWords(flow: any, room: boolean): string {
   const { action, beside, said } = flow.running ?? {};
+  const inLine = "the project's check waits for room on this machine";
   if (action === "start_agent" && beside) {
+    if (room) return `its agent is working, and ${inLine}`;
     return flow.can_stop_check ? "its agent is working, and the project's check runs at the same time" : "its agent is working; the item goes on once it and the project's check have ended";
   }
-  if (action === "run_check" && said) return `its agent has reported ${said.word}, and it waits for the project's check`;
+  if (action === "run_check" && said) return `its agent has reported ${said.word}, and ${room ? inLine : "it waits for the project's check"}`;
   return RUNNING_WORDS[action] ?? "the workflow is acting";
 }
 
@@ -114,8 +117,10 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   const release = () => run(() => api("POST", `/api/tasks/${id}/release`), "Let in: its first step runs.");
 
   let status: { tone: "live" | "warn" | "bad" | "quiet"; text: string } | null = null;
-  if (flow.busy && commandWaits(task)) status = { tone: "quiet", text: "In this step a command waits for room on this machine." };
-  else if (flow.busy) status = { tone: "live", text: `In this step ${runningWords(flow)}.` };
+  // The agent goes on while the check beside it waits, but not while the project's setup does, which comes before its turn.
+  const goesOn = !!flow.running?.said || (!!flow.running?.beside && checkWaits(task));
+  if (flow.busy && commandWaits(task) && !goesOn) status = { tone: "quiet", text: "In this step a command waits for room on this machine." };
+  else if (flow.busy) status = { tone: "live", text: `In this step ${runningWords(flow, checkWaits(task))}.` };
   else if (flow.held) status = { tone: "warn", text: flow.why || "It came from outside and waits for you to let it in." };
   else if (flow.needs_person) status = { tone: "bad", text: flow.why || "The workflow could not go on by itself." };
   else if (asked) status = { tone: "warn", text: flow.why || "The step waits for you: choose an outcome or move it." };
