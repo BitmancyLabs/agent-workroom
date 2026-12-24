@@ -1778,7 +1778,8 @@ The page is React. Its program is in `crates/workroom/web-app` (React, TypeScrip
 What a visit does not start with is in two files beside it, so that a first visit fetches less (`web-app/src/lib/later.ts`):
 `web/ui-pages.js`, most pages of the left column, the settings and the setup steps, fetched a moment after the page
 shows, and `web/ui-graph.js`, the workflow graph, fetched when one is shown. A tab from before an update asks for neither
-(the state says which page is served now) and offers the reload instead.
+(the state says which page is served now) and offers the reload instead. Each file also has in it the sum of all that the
+page was built from (`PAGE_SOURCE`), so that one of another build is not used even before the tab was told.
 `web/index.html` only holds the places the program draws into: the frame's parts and the dialogs, each shown by taking
 its `hidden` away. git does not keep the built files, because any two changes to the page would clash in them:
 `scripts/build_page.sh` builds them, and `crates/workroom/build.rs` puts them into the program. The build writes down

@@ -41,17 +41,15 @@ function licences(): Plugin {
 // `sha256sum` prints them, from the folder crates/workroom. By it the program's build (build.rs) and
 // scripts/build_page.sh tell a page that is older than its source, or cut off while it was written. The source is read
 // before the build, so a file edited during it leaves the page out of date; the list is written last of all.
+// The sum of that list is in each file of the page as PAGE_SOURCE (src/lib/pageSource.ts).
+const top = path.resolve(import.meta.dirname, "..");
+const files = (dir: string): string[] => fs.readdirSync(path.join(top, dir), { withFileTypes: true }).flatMap((f) =>
+  f.name === "node_modules" ? [] : f.isDirectory() ? files(`${dir}/${f.name}`) : f.isFile() ? [`${dir}/${f.name}`] : []);
+const lines = (names: string[]) => names.map((f) => `${createHash("sha256").update(fs.readFileSync(path.join(top, f))).digest("hex")}  ${f}`);
+const read = lines([...files("web-app"), ...files("web/design")]);
 function source(): Plugin {
-  const top = path.resolve(import.meta.dirname, "..");
-  const files = (dir: string): string[] => fs.readdirSync(path.join(top, dir), { withFileTypes: true }).flatMap((f) =>
-    f.name === "node_modules" ? [] : f.isDirectory() ? files(`${dir}/${f.name}`) : f.isFile() ? [`${dir}/${f.name}`] : []);
-  const lines = (names: string[]) => names.map((f) => `${createHash("sha256").update(fs.readFileSync(path.join(top, f))).digest("hex")}  ${f}`);
-  let read: string[] = [];
   return {
     name: "workroom-source",
-    buildStart() {
-      read = lines([...files("web-app"), ...files("web/design")]);
-    },
     writeBundle(_, bundle) {
       const name = (line: string) => Buffer.from(line.slice(66)); // behind the sum and two spaces
       const all = [...read, ...lines(Object.keys(bundle).map((f) => `web/${f}`))].sort((a, b) => Buffer.compare(name(a), name(b)));
@@ -70,6 +68,7 @@ function lazyFile(c: { name: string }): string {
 }
 
 export default defineConfig({
+  define: { PAGE_SOURCE: JSON.stringify(createHash("sha256").update(read.join("\n")).digest("hex").slice(0, 16)) },
   plugins: [react(), tailwindcss(), licences(), source()],
   // `@/` is the app's src, as shadcn/ui and the design kit write their imports. "sonner" is Workroom's own toast strip
   // (src/lib/sonner-shim.ts), so the kit's toasts and the page's are one.

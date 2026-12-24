@@ -15,6 +15,7 @@ import GoalsPage from "./Goals";
 // setup steps. They are one file of their own, ui-pages.js, which the page fetches a moment after it shows
 // (lib/later.ts). Each page is a file here, by the address that opens it: a new one goes in this list and in
 // LATER there.
+export const builtFrom = PAGE_SOURCE;
 export { Setup } from "../views/Setup";
 export { ProjectSettingsDialog } from "../views/settings/ProjectSettingsDialog";
 export { SettingsDialog } from "../views/settings/SettingsDialog";

@@ -295,6 +295,7 @@ RULES = [
     (APP + "pages/Page.tsx", "page:frame"),
     (APP + "pages/registry.tsx", "page:frame page:later"),
     (APP + "lib/later.ts", "page:later"),
+    (APP + "lib/pageSource.ts", "page:later"),
     (APP + "lib/openSetup.ts", "page:setup"),
     (APP + "lib/pageBuild.ts", "page:later"),
     (APP + "components/app/fetched.tsx", "page:later"),

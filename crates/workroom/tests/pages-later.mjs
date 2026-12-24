@@ -1,5 +1,5 @@
 // seconds: 20
-// fits: crates/workroom/web-app/src/lib/later.ts crates/workroom/web-app/src/lib/openSetup.ts crates/workroom/web-app/src/components/app/fetched.tsx crates/workroom/web-app/src/pages/registry.tsx
+// fits: crates/workroom/web-app/src/lib/later.ts crates/workroom/web-app/src/lib/pageSource.ts crates/workroom/web-app/src/lib/openSetup.ts crates/workroom/web-app/src/components/app/fetched.tsx crates/workroom/web-app/src/pages/registry.tsx
 // The parts of the page that are a file of their own, ui-pages.js: the page shows without them and fetches them a moment
 // later. While they are on their way a page of theirs waits; when they do not come, or belong to another Workroom than
 // this tab, the page and the dialogs say so in plain words and offer the reload, on a phone and at a desktop's width.
@@ -12,11 +12,18 @@ const FILE = "/ui-pages.js", LOST = "[data-not-fetched]";
 const go = async (view) => { await b.evaluate(`void (location.hash = "#${view}")`); await b.wait(`#view-${view}:not([hidden])`); await b.settle(); };
 const asked = () => b.evaluate(`performance.getEntriesByType("resource").filter((r) => r.name.endsWith("${FILE}")).length`);
 // What happens to the file when the page asks for it: it is held until `letGo`, or lost.
+// `other`: it comes as another build has it.
 let how = "come", held = [];
+const other = async (requestId) => {
+  const text = await (await fetch(new URL(FILE, w.url))).text(), theirs = text.replace(/(["'`])[0-9a-f]{16}\1/g, "$1of another build$1");
+  ok(theirs !== text, "the file says what it was built from");
+  await b.send("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "text/javascript" }], body: Buffer.from(theirs).toString("base64") });
+};
 b.listen((m) => {
   if (m.method !== "Fetch.requestPaused") return;
   const { requestId } = m.params;
   if (how === "hold") held.push(requestId);
+  else if (how === "other") void other(requestId);
   else void b.send(...(how === "lose" ? ["Fetch.failRequest", { requestId, errorReason: "ConnectionReset" }] : ["Fetch.continueRequest", { requestId }]));
 });
 // Settings, from the side column, which a phone opens first.
@@ -90,6 +97,12 @@ async function walk(width, height, at) {
   await go("agents"); await b.wait(LOST, 10000);
   ok((await asked()) === 0, `${at}: a tab from before an update asks for no file of the new one`, String(await asked()));
   await off();
+  // Updated a moment ago, before this tab was told: the file itself says that it is another build's.
+  how = "other";
+  await go("overview"); await b.reload();
+  await go("agents"); await b.wait(LOST, 10000);
+  ok((await asked()) > 0 && !(await b.evaluate("!!document.querySelector('#page-updated')")), `${at}: a file of another build is not used, also when this tab was not told of an update yet`);
+  how = "come";
   await b.evaluate("window.__beforeReload = true");
   await b.click(`#view-agents #part-reload`);
   await b.until("!window.__beforeReload && !!document.querySelector('#view-agents:not([hidden]) h1')", "the page to load again at the same place", 20000);
