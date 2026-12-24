@@ -751,6 +751,10 @@ try {
     // One that waits for the one before it, then for the machine, then goes.
     const room = ["waiting", "room", "running", "passed"].map((s, i) => ev(i + 1, { check_try: s, run: 1, command: "a" }));
     assert.deepEqual([1, 2, 3, 4].map((n) => lines(room.slice(0, n)).map((l) => l[1]).join()), ["waiting", "room", "running", "passed"]);
+    // A restart of Workroom ended one that went and one that waited: each line is closed, and the page shows a time for neither.
+    const cut = [...events.slice(0, 5), ev(7, { check_try: "cut", run: 2, command: "b", began: true, went_s: 240 }), ev(8, { check_try: "cut", run: 3, command: "c", began: false })];
+    assert.deepEqual(convo.buildConversation(cut, {}, undefined, { task: 7, project: 1 }).filter((b) => b.t === "tried").map((b) => [b.command, b.state, b.began, b.secs]),
+      [["a", "passed", false, 1], ["b", "cut", true, null], ["c", "cut", false, null]], "and no time is shown for it: when it ended is only about known");
     // As conversations from before runs had a number keep them.
     const old = [ev(1, { check_try: "running", command: "a" }), ev(2, { check_try: "failed", command: "a" }), ev(3, { check_try: "running", command: "b" })];
     assert.deepEqual(lines(old), [["a", "failed", ""], ["b", "running", ""]]);
@@ -798,6 +802,7 @@ try {
     const states = (events) => convo.buildConversation(events, {}, undefined, { task: 1, project: 1 }).map((b) => [b.t, b.run, b.state]);
     assert.deepEqual(states(steps), [["quick", 1, "found"], ["quick", 2, "running"]]);
     assert.deepEqual(states([...steps.slice(0, 2), note(3, { check_quick: "dropped", run: 2 })]), [["quick", 1, "running"], ["quick", 2, "dropped"]]);
+    assert.deepEqual(states([...steps.slice(0, 2), note(3, { check_quick: "cut", run: 1 }), note(4, { check_quick: "cut", run: 2 })]), [["quick", 1, "cut"], ["quick", 2, "cut"]], "a restart of Workroom closes both");
     const room = ["waiting", "room", "running", "nothing"].map((s, i) => note(i + 1, { check_quick: s, run: 1 }));
     assert.deepEqual([1, 2, 3, 4].map((n) => states(room.slice(0, n))), ["waiting", "room", "running", "nothing"].map((s) => [["quick", 1, s]]));
     const called = convo.stepWords("mcp__workroom__run_check", { quick: true }, null);
@@ -1087,6 +1092,7 @@ try {
     assert.equal(thinks({ efforts: [{ value: "low" }] }), "|Thinking: High|2", "a level the agent no longer lists keeps its name");
     assert.equal(thinks({ efforts: [] }), "· high||0");
     assert.equal(thinks(undefined), "· high||0");
+    assert.equal(thinks({ efforts: [], effort_why: "None." }), "· high|Thinking|1", "with a reason, the menu says it and lets the level go");
   });
   const { ownWordsWaits } = await load("ownWords", { "./words": "export const lineOf = (t) => t.line ?? null, commandWaits = (t) => t.command_waits ?? null, isResting = (t) => !!t.waits, restWhy = (t) => t.waits.why;" });
   check("a quick check in own words: that it is tried is said only while it is, and else what is waited for", () => {

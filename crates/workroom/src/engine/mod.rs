@@ -83,6 +83,7 @@ mod clock;
 mod command_memory;
 mod composer;
 mod copilot_login;
+mod cut_runs;
 pub mod cuts;
 mod disk_room;
 mod ended_early;
@@ -111,6 +112,7 @@ mod links;
 mod made;
 mod mcp;
 mod mcp_server;
+mod me;
 mod memory;
 mod memory_watch;
 mod messages;
@@ -135,6 +137,7 @@ mod own_words;
 mod packages;
 mod parts;
 mod per_turn;
+mod pi_thinking;
 mod placing;
 pub(crate) use placing::{of_scope, Placing, Thing};
 mod plan_usage;
@@ -763,6 +766,8 @@ pub struct Live {
     egress: Option<Proxy>,
     /// The agent program it was made for, for what is said when that is only a launcher (`launchers.rs`).
     started: launchers::Started,
+    /// How much the model thinks in the turn that runs or starts, for Pi (`pi_thinking.rs`).
+    pi_thinks: Mutex<Option<pi_thinking::PiThinks>>,
     turn: Mutex<Option<TurnHandle>>,
     /// A person asked to stop the turn that is running or starting. The turn's thread reads it around the start
     /// of the program, so a stop that comes before the program exists still ends it.

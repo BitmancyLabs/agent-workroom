@@ -2,9 +2,11 @@
 // fits: crates/workroom/web-app/src/views/NewTask.tsx crates/workroom/web-app/src/task/carryChat.ts crates/workroom/web-app/src/lib/startTask.ts crates/workroom/web-app/src/lib/newTask.ts
 // A quick chat that turns into work, as a person carries it on: Make it a task opens New task with what was said and the
 // files the agent made there, and Start the task makes the task and starts it, so that its agent has those files at
-// once. Create, start later only makes one. On a phone the form fits with all of it.
+// once. Create, start later only makes one. On a phone the form fits with all of it. What the agent asked on a card and the
+// person's answer go along too, and with more than one project the form asks which one the task is for.
 //   node pages-chat-to-task.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, waitFor } from "./kitpage.mjs";
+import fs from "node:fs";
+import { git, startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-chat-to-task");
 const { b, ok, get, post } = w;
@@ -14,14 +16,39 @@ const answered = (id) => waitFor(async () => { const v = await get(`/api/tasks/$
 const opened = async () => { await b.until("document.querySelector('#task-dialog').hidden && !document.querySelector('#task').hidden", "the task's page", 20000); return Number(await b.evaluate("document.querySelector('#t-key').dataset.id")); };
 
 try {
-  const chat = await post("/api/chats", { title: "Prices", prompt: ["writenow prices.csv pot,36", ...[1, 2, 3, 4, 5, 6].map((n) => `writenow notes-${n}.md note ${n}`), "say here they are"].join("\n") });
+  const shop = `${w.base}/shop`;
+  fs.mkdirSync(shop); git(shop, "init", "-q", "-b", "main"); fs.writeFileSync(`${shop}/a.txt`, "a\n"); git(shop, "add", "-A"); git(shop, "commit", "-q", "-m", "a");
+  const second = (await post("/api/projects", { path: shop, name: "Spring shop" })).id;
+  const chat = await post("/api/chats", { title: "Prices", prompt: ["ask What does a pot cost?|36 dollars|40 dollars", "writenow prices.csv pot,36", ...[1, 2, 3, 4, 5, 6].map((n) => `writenow notes-${n}.md note ${n}`), "say here they are"].join("\n") });
+  const asked = await waitFor(async () => (await get(`/api/tasks/${chat.id}`)).permissions[0], "the chat's question", 30000);
+  await post(`/api/permissions/${asked.id}/answer`, { decision: "allow", answers: { "What does a pot cost?": "36 dollars" } });
   await answered(chat.id);
   await w.open("overview"); await b.goto(`${w.url}#task-${chat.id}`); await b.wait("#act-carry:not([hidden])", 20000);
+  await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
+  await w.pick("#task-project", "Spring shop"); await b.type("#task-prompt", "my own draft"); await b.click("#task-cancel");
   await b.click("#act-carry"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 15000);
   await b.until("document.querySelectorAll('#task-chips .cm-chip').length === 6", "the chat's files", 10000).catch(() => {});
   const all = await chips();
   ok(all.length === 6 && all.includes("notes-1.md") && /prices\.csv does not go along/.test(await b.text("#task-dialog-help")),
     "Make it a task attaches the files the chat's agent made, as many as a message takes, and names what stays behind", `${all} | ${await b.text("#task-dialog-help")}`);
+  // Closed, it leaves nothing of the chat in the next new task, which stands on the project chosen last.
+  const form = () => b.evaluate("({ prompt: document.querySelector('#task-prompt').value, title: document.querySelector('#task-title').value, project: document.querySelector('#task-project').dataset.value })");
+  const text = (await form()).prompt;
+  await b.type("#task-prompt", `${text}half a thought`); await b.type("#task-title", "Changed");
+  await b.click("#task-cancel"); await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
+  const after = await form();
+  ok(after.prompt === "my own draft" && after.title === "" && after.project === String(second), "a chat's form that was closed, written in or not, is not in the next new task: what the person had begun there is", JSON.stringify(after));
+  await b.click("#task-cancel"); await b.click("#act-carry"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 15000);
+  ok(/\n\nAgent: What does a pot cost\?\n\nMe: 36 dollars\n\nAgent: /.test(text), "what the agent asked and the person's answer are in the prompt", text);
+  const tasks = async () => (await get("/api/state")).tasks.length;
+  const before = await tasks();
+  await b.type("#task-prompt", `${text}blocks\nattached`);
+  await b.click("#task-start"); await b.wait("#task-project-missing", 5000).catch(() => {});
+  ok(await b.evaluate("document.querySelector('#task-project').dataset.value") === "" && /Choose one/.test(await b.text("#task-project"))
+    && /Choose the project/.test(await b.text("#task-project-missing")) && await tasks() === before,
+    "with two projects none is chosen for the person: the form says so, and no task is made", await b.text("#task-form"));
+  ok(await b.evaluate("document.querySelector('#task-project').contains(document.activeElement)"), "and the keyboard stands on the choice of project");
+  await w.shot("chat-to-task-which-project.png");
   await b.viewport(390, 664); await b.settle();
   ok(await b.evaluate("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#task-start, #task-create, #task-cancel')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })"),
     "on a phone the form with its files and its three buttons fits the width");
@@ -29,16 +56,17 @@ try {
   await b.viewport(1280, 800); await b.settle(); await w.shot("chat-to-task.png");
 
   // Started from the form: no second press on the task's own page.
-  await b.type("#task-prompt", `${await b.evaluate("document.querySelector('#task-prompt').value")}blocks\nattached`);
+  await w.pick("#task-project", "Spring shop");
+  ok(!(await b.evaluate("!!document.querySelector('#task-project-missing')")), "chosen, the form asks no more");
   await b.click("#task-start");
   const id = await opened();
   const v = await answered(id);
   const heard = says(v).join("\n");
-  ok(id !== chat.id && v.turns.length === 1 && /notes-1\.md/.test(heard), "Start the task makes the task and starts it, and its agent has the chat's files", heard.slice(0, 600));
+  ok(id !== chat.id && v.task.project_id === second && v.turns.length === 1 && /notes-1\.md/.test(heard), "Start the task makes the task and starts it, and its agent has the chat's files", heard.slice(0, 600));
 
   // Made and left for later.
   await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
-  ok((await chips()).length === 0, "the next new task starts with no file of that chat", String(await chips()));
+  ok((await chips()).length === 0 && (await form()).prompt === "my own draft", "the next new task starts with no file of that chat, and with what was begun before it", `${await chips()} | ${(await form()).prompt}`);
   await b.type("#task-prompt", "say later"); await b.click("#task-create");
   const later = await opened();
   await b.wait("#act-start", 10000);

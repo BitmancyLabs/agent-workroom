@@ -41,7 +41,7 @@ export type View = {
   // The agent or account the task runs as, and the others it can be switched to.
   agent: { main: string; title: string; items: Choice[]; foot: string };
   model: { main: string; sub: string; short: string; title: string };
-  effort: null | { main: string; title: string };
+  effort: null | { main: string; title: string; why?: string }; // why: there is nothing to choose, said in the menu's place
   modelMenu: { head: string; items: Choice[]; note: string; efforts: Choice[]; foot: string[] };
   ctx: null | { cls: string; words: string; pct: string; title: string; head: string; big: string; bigPct: string; bar: number | null; level: string; foot: string[]; compact: string | null };
   plus: { attachSub: string };
@@ -539,8 +539,8 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
               <Head>Thinking · how hard the model works on each turn</Head>
               {v.modelMenu.efforts.map((e) => <Opt key={e.value || "default"} c={e} attr={{ "data-effort": e.value }}
                 onClick={() => bridge.config({ effort: e.value }, e.value ? `Thinking: ${e.name}, from the next turn.` : "Thinking: the agent's default, from the next turn.")} />)}
-              <DropdownMenuSeparator />
-              <Foot>More thinking is slower and costs more. A change applies from the next turn.</Foot>
+              {v.modelMenu.efforts.length ? <DropdownMenuSeparator /> : null}
+              <Foot>{v.effort.why ?? "More thinking is slower and costs more. A change applies from the next turn."}</Foot>
             </Menu>
           ) : null}
           {/* Words spoken go into the box, after what is there, to be read over and sent. */}

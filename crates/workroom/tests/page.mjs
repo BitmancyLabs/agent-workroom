@@ -1026,6 +1026,8 @@ try {
     `${await b.text("#task-dialog")} | tasks ${tasksBefore} -> ${await taskCount()}`);
   await b.type("#task-prompt", `${carried}say carried on`);
   ok(await b.evaluate("!document.querySelector('#task-prompt-missing')"), "the refusal goes once the person writes", await b.text("#task-dialog"));
+  // There are several projects here, so the form asks which one: none is chosen for the person.
+  await pick("#task-project", "writing");
   await b.click("#task-create");
   await b.until(`document.querySelector('#t-key')?.dataset.id !== '${chatId}' && document.querySelector('#t-key')?.textContent !== 'Quick chat' && !document.querySelector('#task').hidden`, "the carried task to open");
   ok(await b.evaluate(`fetch('/api/tasks/${chatId}').then((r) => r.json()).then((v) => v.events.some((e) => e.kind === 'note' && /Carried into/.test(e.data.text)))`), "the chat says which task it was carried into");

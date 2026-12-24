@@ -573,11 +573,12 @@ workflow is never touched. What goes is only what Workroom's own runs made in Wo
 work, its branch or its conversation, nor what an agent has not saved yet. The next run in the task builds it again
 and takes longer. The task says in one line what went and how much, and so does the record (`builds.cleared`).
 
-When there is still too little room, a new task says so before its agent starts: how much is free, and which tasks hold
-the most, each with a button that removes the build files there, those in the task's own copy of the project too
-(`POST /api/tasks/N/clear-builds`). Those are only folders that git ignores and that a known tool made and makes again
-with no network. They are deleted whole and at once, also a file that you put inside one yourself. The new task starts
-all the same.
+When there is still too little room, a new task says so before its agent starts: how much is free, and which tasks of its
+organization hold the most, each with a button that removes the build files there, those in the task's own copy of the
+project too (`POST /api/tasks/N/clear-builds`). Those are only folders that git ignores and that a known tool made and
+makes again with no network. They are deleted whole and at once, also a file that you put inside one yourself. It is said
+once a day in each organization, and at every start once less than half of the room is free. Where only tasks of another
+organization hold something, it is said only then, and none of them is named. The new task starts all the same.
 
 Docker keeps a tenth of the disk or 10 GB for its builds and clears the oldest first; Gradle and GitHub drop a build
 nobody used for 7 days. Workroom's numbers follow them.
@@ -1712,13 +1713,16 @@ session, in place of whatever is there:
 
 | File | What it says |
 |---|---|
-| `~/.pi/agent/models.json` | One provider, `workroom`: the sandbox's own address for your server (or the HTTPS address itself) with `/v1`, the OpenAI chat API, the placeholder key `workroom-local-model-no-key`, and the account's model, with `contextWindow` when the account sets `context_tokens` |
-| `~/.pi/agent/settings.json` | That model as the default, and `quietStartup`, so the adapter does not send Pi's start-up summary as the first words of a reply |
+| `~/.pi/agent/models.json` | One provider, `workroom`: the sandbox's own address for your server (or the HTTPS address itself) with `/v1`, the OpenAI chat API, the placeholder key `workroom-local-model-no-key`, and the account's model, with `contextWindow` when the account sets `context_tokens`, and [how much it can think](#how-much-the-model-thinks) |
+| `~/.pi/agent/settings.json` | That model as the default, `quietStartup`, so the adapter does not send Pi's start-up summary as the first words of a reply, and the thinking level to start with (`defaultThinkingLevel`) where the model has some |
 
 A launcher that brings a local-model provider of its own reads the same server from `PI_LOCAL_BASE_URL` (with `/v1`),
 `PI_LOCAL_MODEL`, `PI_LOCAL_API_KEY` (the placeholder) and, when the account sets `context_tokens`, `PI_LOCAL_CTX` and
 `PI_LOCAL_MAX_TOKENS`, the longest reply to ask for, thinking included: a quarter of `context_tokens`, at most 16384,
-which is what Pi itself asks for.
+which is what Pi itself asks for. `PI_LOCAL_MODEL_JSON` holds the model's entry of `models.json` as JSON, whatever Pi
+the launcher starts: its id, size and, where the server says it, `reasoning`, `thinkingLevelMap` and `compat`. Beside
+these it has `defaultThinkingLevel`, the level to start with, which Pi reads from its settings and not from an entry.
+It holds no address and no password. A launcher that does not read it runs as before.
 `PI_OFFLINE=1` and `PI_SKIP_VERSION_CHECK=1` keep Pi and the adapter from looking for a newer model catalogue or
 version on the network, and `PI_SANDBOX=off` turns off the container of a sandbox extension a launcher may load:
 Workroom's sandbox is around it. On Bun, `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0` keeps it from writing compiled files.
@@ -1744,6 +1748,38 @@ its outcome at a workflow step or what the next step's agent is shown. What an e
 way. It also passes on what the model server says each answer used, which the adapter leaves out, so a turn's
 [tokens are counted](budgets.md#the-meter) as any agent's are, those of shortening the conversation
 too. This needs pi-acp 0.0.32 or newer (`npm install -g pi-acp`); with an older one the notes stay in the answer.
+
+### How much the model thinks
+
+For a task Pi runs, the reply box offers the thinking levels your server's model really takes. This needs Pi 0.79.9 or
+newer (0.80.6 for the level `max`) and pi-acp 0.0.33 or newer: an older Pi would refuse the whole model list, so it is
+given the list without them.
+
+Workroom asks the server, from outside the sandbox and with the account's password if it has one. No model is loaded and
+no answer is written:
+
+| Server | What it is asked | What is read |
+|---|---|---|
+| llama.cpp | `GET /props` | Its own list (`chat_template_caps.reasoning_effort_levels`); an empty one with `enable_thinking` in the chat template is on and off alone |
+| llama.cpp, unless its model sleeps | `POST /apply-template?autoload=false` | The prompt each level gives, which shows the server's own default, and the levels of an older server that lists none. A sleeping model is not asked: this would load it |
+| vLLM, and any server whose list of models gives the model's `max_model_len` | `POST /tokenize` | The tokens of the prompt each level gives. A level refused with a 400 is not offered |
+
+- A level that gives the same prompt as another, or as a word nobody knows, is offered once or not at all. Some chat
+  templates write any word they are given into the prompt, so a difference proves nothing: of such a model `low`,
+  `medium` and `high` are offered, as far as the server refuses none of them.
+- The answer is kept with what else the server said of itself, for as long
+  ([above](#several-agents-on-one-model-server)), and all the questions together are given three seconds. A server that
+  could not be asked is asked again after a minute; until then the levels found last still count, unless it says that it
+  serves another model or you had it asked anew.
+- **When you choose nothing, the server's own default holds.** Workroom sets Pi to the level whose prompt is the same as
+  with no level at all. Where none is known to be, Pi sends nothing about thinking.
+- A chosen level goes to the server in `chat_template_kwargs`: `enable_thinking`, and `reasoning_effort` only for a model
+  that has efforts.
+- A level the server no longer takes (you loaded another model) is left out of the turn, and the task says so.
+- Where there is nothing to choose, the menu says why in one line: the server can't be asked (an `https://` one, or one
+  with neither page), the model always thinks the same, or Pi is too old.
+- A launcher that brings its own provider is offered as it says itself, and no level is set in it that you did not
+  choose.
 
 ## Model only
 

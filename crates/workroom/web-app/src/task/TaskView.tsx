@@ -57,8 +57,8 @@ import { useKey, useKeyWords, withKeys } from "../lib/keys";
 import { lastSent } from "../chat/lastMessage";
 import { DETAILS_KEY, useKeptOpen } from "../lib/panels";
 
-// A note that a quick check began or ended: not that one waits, or was dropped, while another runs.
-const quickRan = (e: { kind: string; data?: any }) => e.kind === "note" && !!e.data?.check_quick && !["waiting", "room", "dropped"].includes(e.data.check_quick);
+// A note that a quick check began or ended: not that one waits, or was dropped or ended by a restart, while another runs.
+const quickRan = (e: { kind: string; data?: any }) => e.kind === "note" && !!e.data?.check_quick && !["waiting", "room", "dropped", "cut"].includes(e.data.check_quick);
 
 // The task, and every event of it the page has seen: what /api/tasks/:id said, and what came live since.
 function useTask(id: number) {

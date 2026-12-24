@@ -69,6 +69,26 @@ def people(base, others):
           "a project, a task, a conversation, a turn, a request and a shared folder each say the id they have everywhere",
           str([(x["id"], x.get("uid")) for x in things]))
 
+    # What they are called: in their row alone. The page asks until they answer; the record and the agents get no name.
+    called = "Zoë 李 of the test"
+    st = h.ok("GET", "/api/state")
+    asked = st["me"]
+    check(st["others"] == {ben: "Ben"}, "the page is told what others are called, to put it to their steps", str(st["others"]))
+    said = h.ok("POST", "/api/me", {"name": f" \u202e{called}\u202c "})["me"]
+    h.ok("POST", "/api/me", {"name": called})
+    check(asked == {"name": "", "ask": True} and said == {"name": called, "ask": False}
+          and rows("SELECT name FROM people ORDER BY computer DESC") == [(called,), ("Ben",)],
+          "a name is kept in the row of the person whose request it is, without what turns the text around", str((asked, said)))
+    check([h.call("POST", "/api/me", {"name": n})[0] for n in ("x" * 81, "two\nlines", 7)] == [400] * 3,
+          "a name that is too long, has two lines or is no text is refused")
+    h.prompt(t, "say after the name")
+    h.wait(t, lambda v: idle(v) and "after the name" in says(v))
+    ledger = (home / "record" / "ledger.ndjson").read_text("utf-8")
+    hidden = [called, json.dumps(called)[1:-1]]
+    check(kept("person.name") == [("person", me)] and not any(n in ledger for n in hidden)
+          and not any(n in body for (body,) in rows("SELECT body FROM frames") for n in hidden),
+          "the record says once that the name changed and never what it is, and no agent is told it")
+
     # With a command.
     before = len(kept("consent.accept"))
     subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(home)], env=h.env, check=True,

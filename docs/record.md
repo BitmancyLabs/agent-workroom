@@ -86,6 +86,7 @@ prints it as it is. Another document that names an action names one of these.
 | `page.password_chosen` | chose the page password | Workroom |
 | `page.sign_in` | signed in to the page | Workroom |
 | `page.sign_out` | signed out of the page | Workroom |
+| `person.name` | changed what Workroom calls them | Workroom |
 | `consent.accept` | accepted Before you start | Workroom |
 | `consent.withdraw` | took back Before you start | Workroom |
 | `project.add` | added a project {name} | Workroom |

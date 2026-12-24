@@ -14,7 +14,7 @@ import {
   SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, useSidebar,
 } from "@/components/ui/sidebar";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { logAction } from "@/components/workbench/log";
@@ -23,6 +23,7 @@ import { reloadSoon, useAppState } from "../lib/appState";
 import { asksBeside, goOrBeside, openBeside } from "../lib/beside";
 import { NarrowPlace, PHONE_PX, useNarrow } from "@/hooks/use-narrow";
 import { needsCount, orgName, useBesideFits, useHere, useNewOrgs, useOrgOfPlace, type Here } from "../lib/here";
+import { useMe } from "../lib/me";
 import { useOrg } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place, setCovered, useBeside, useRoute, type View } from "../lib/route";
@@ -39,6 +40,7 @@ import { Beside } from "./Beside";
 import { Jump, PhoneFind } from "./Jump";
 import { OrgMenu, WAITS } from "./OrgMenu";
 import { NotWritten } from "./NotWritten";
+import { AskName } from "./AskName";
 import { pages, type Icon } from "./places";
 import { frameClass, pageOf, wantOf } from "./PlaceView";
 import { STAGE_DOT } from "./stageDot";
@@ -172,6 +174,7 @@ export function Shell() {
         <Updated now={st?.page_build} />
         <Restarting now={st?.restart} />
         <NotWritten />
+        <AskName />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
         {/* The page, and with a task open one more beside it: each is a container "main" of its own, so a page lays itself
             out by the width it has where it stands. */}
@@ -613,10 +616,11 @@ async function signOut() {
 }
 
 // The bottom-left corner: Settings, where it is easy to find, and a menu of the rest (the record, the sandbox, light
-// or dark, the setup steps).
+// or dark, the setup steps, Sign out), headed by the person's name when they have said it.
 function Corner({ view }: { view: View }) {
   const { setOpenMobile } = useSidebar();
   const dark = useDark();
+  const name = useMe()?.name;
   const to = (v: View) => (e: React.MouseEvent) => { logAction("nav.open", { id: v }); setOpenMobile(false); goOrBeside(e, v); };
   return (
     <div className="flex items-center gap-1">
@@ -630,6 +634,7 @@ function Corner({ view }: { view: View }) {
           <MoreHorizontal className="size-4" />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="end" className="w-56">
+          {name ? <><DropdownMenuGroup><DropdownMenuLabel id="corner-name" dir="auto" title={name} className="truncate text-sm font-semibold text-foreground">{name}</DropdownMenuLabel></DropdownMenuGroup><DropdownMenuSeparator /></> : null}
           {pages("corner").map(([v, { icon: Ic, words }]) => (
             <DropdownMenuItem key={v} data-view={v} onClick={to(v)}><Ic className="size-4" />{words}{view === v ? <Check className="ml-auto size-4 text-primary" /> : null}</DropdownMenuItem>
           ))}

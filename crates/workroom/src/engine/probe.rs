@@ -420,7 +420,15 @@ fn drop_stale_scratch() {
 }
 
 /// The parts of a turn's report that say what the agent offers to every task of it, not only to the one that ran.
-const OFFER_KEYS: [&str; 5] = ["protocol", "models", "efforts", "images", "commands"];
+/// `effort_why` says why there is no thinking level to choose, where that is known (`pi_thinking.rs`).
+const OFFER_KEYS: [&str; 6] = [
+    "protocol",
+    "models",
+    "efforts",
+    "effort_why",
+    "images",
+    "commands",
+];
 
 /// What an agent offers, after a turn's agent said `offer`: each part it said (present, and not null) replaces what was
 /// known before, and every part it did not say is kept, since an ACP agent says them in pieces (its commands in an
@@ -639,6 +647,10 @@ impl Engine {
                 // A model server is asked whether its model reads pictures, here, before any lock is held.
                 if let Some(server) = agent.server.as_ref() {
                     offers::server_vision(server);
+                }
+                // Pi is not asked for its levels here: they are the ones its model list will name.
+                if let Some(thinks) = pi_thinking::PiThinks::of(agent, "") {
+                    thinks.before_a_turn(&mut report);
                 }
                 // Asked with no server, the program lists its own models: an account that fixes its model offers
                 // that one.

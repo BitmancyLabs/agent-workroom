@@ -19,7 +19,7 @@ import { setTheme, themeChoice } from "./lib/theme";
 import { toast } from "./lib/toast";
 import { SignInAgain } from "./shell/SignIn";
 import { startViewport } from "./shell/viewport";
-import { openSetup, setupDone } from "./lib/openSetup";
+import { firstRun, openSetup } from "./lib/openSetup";
 import "./ui.css";
 
 // Components that add a <style> element (a menu's scroll lock) mark it with this response's nonce, so the page's
@@ -66,7 +66,7 @@ async function boot() {
   // A first run (no project yet, setup not done or skipped in this browser) opens the setup steps.
   const st = getAppState();
   const consent = getConsent();
-  if (st && !st.projects.length && !setupDone()) openSetup();
+  if (firstRun(st)) openSetup();
   else if (consent && !consent.accepted) showConsent();
   // When the connection drops, the page asks for the state again before it reconnects from the last event it has.
   live.listen({ event: onEvent, gap: () => { taskChanged(); return loadState(); } });

@@ -24,6 +24,8 @@ export async function loadConsent(showIt = true) {
   else hide("consent");
   return consent;
 }
+/** Nobody has accepted it yet: not one that asks again after a change, nor one that was taken back. */
+export const neverAccepted = (c: Consent) => !!c && !c.accepted && !c.withdrawn && !c.changed?.length;
 // What a page says when a change lets agents do more than was accepted, and what says it before anything was.
 export const ASKS_AGAIN = "What agents may do has changed, so “Before you start” asks you again before the next agent starts.";
 export const NOT_READ = "No agent starts until you read “Before you start”.";
