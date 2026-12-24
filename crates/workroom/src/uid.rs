@@ -205,6 +205,10 @@ mod tests {
             "very many; a line between Workroom and an agent program",
         ),
         ("project_folders", "says which project uses which folder"),
+        (
+            "project_links",
+            "says which other project a project's tasks may change",
+        ),
         ("room_members", "says which task is in which team chat"),
         ("links", "says how two tasks go together"),
         (

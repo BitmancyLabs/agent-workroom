@@ -353,7 +353,16 @@ fn verified(home: &Path) -> bool {
 fn a_copy_put_back_brings_the_work_back_and_leaves_the_record_and_the_permissions_as_they_are() {
     let t = TestDir::new("wr-database", "put-back");
     let home = data(&t);
+    let link = "INSERT INTO project_links (project_id, also_id, created_ts) VALUES";
+    raw(&home)
+        .execute_batch(&format!("{link} (1, 8, 1), (1, 9, 1)"))
+        .unwrap();
     let copy = went_on(&home);
+    raw(&home)
+        .execute_batch(&format!(
+            "DELETE FROM project_links WHERE also_id = 9; {link} (1, 10, 2)"
+        ))
+        .unwrap();
     let lost = put_back::lost(&home, &copy).unwrap();
     assert_eq!(lost.tasks, [(7, "New one".to_string())]);
     assert_eq!(
@@ -414,6 +423,11 @@ fn a_copy_put_back_brings_the_work_back_and_leaves_the_record_and_the_permission
     assert_eq!(
         all(&home, "SELECT prefix, until_ts FROM project_rules"),
         [json!({"prefix": "ls", "until_ts": 77})]
+    );
+    assert_eq!(
+        all(&home, "SELECT also_id FROM project_links"),
+        [json!({"also_id": 8})],
+        "which other projects a project's tasks may change"
     );
     assert_eq!(
         all(

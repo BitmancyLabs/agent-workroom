@@ -189,6 +189,7 @@ use no_sandbox::{reads_only, where_it_runs};
 use task_agent::*;
 mod tasks;
 mod tidy;
+pub mod together;
 pub mod track;
 pub mod tries;
 mod turn;
