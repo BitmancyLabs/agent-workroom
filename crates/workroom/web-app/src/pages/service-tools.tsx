@@ -106,7 +106,7 @@ export function signInWanted(t: Tool): { words: string; said: string } | null {
   if (s && !s.usable) return { words: "Sign in again", said: s.ended ? "Its sign-in has ended. Nothing is sent to it until you sign in again." : `Its sign-in cannot be used${s.why ? `: ${s.why}` : ""}. Sign in again.` };
   if (s && wants === "again") return { words: "Sign in again", said: "It does not take the sign-in any more. Sign in again." };
   if (s && (s.more?.length || wants === "more")) return { words: "Wants more rights", said: "For something an agent wanted there, the service asks for more than you gave. Sign in again if you want to give it." };
-  if (!s && wants === "sign_in") return { words: "Wants a sign-in", said: "It wants you to sign in on its own page. Agents cannot use it until then." };
+  if (!s && wants === "sign_in") return { words: "Wants a sign-in", said: "It wants you to sign in on its own page, or a key if it gives you one. Agents cannot use it until then." };
   return null;
 }
 

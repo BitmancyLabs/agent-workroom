@@ -18,7 +18,7 @@ const KEYS = [["mcp"]];
 const pathOf = (id: string) => `/api/mcp/${encodeURIComponent(id)}`;
 
 type Found = { site: string; address: string; rights: string[]; orgs: string[]; back: string; until: number };
-type Stage = { stage: "none" | "waiting" | "changing" | "done" | "failed" | "late" | "left"; why?: string; details?: string };
+type Stage = { stage: "none" | "waiting" | "changing" | "done" | "failed" | "late" | "left"; back?: string; why?: string; details?: string };
 
 /** Is this browser on Workroom's own computer, as far as its address tells? The way back is open there alone. */
 const onThisComputer = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
@@ -46,7 +46,9 @@ export function SignInDialog({ tool, name, onClose, onSaved }: { tool: Tool; nam
   const over = useRef(false);
 
   const heard = async (s: Stage) => {
-    if (over.current) return;
+    if (over.current || !found) return;
+    // Another form's, for the same tool: this one is not waited for any more.
+    if (s.back && s.back !== found.back) s = { stage: "left" };
     if (s.stage === "done") {
       over.current = true;
       setBusy(true);
@@ -87,7 +89,7 @@ export function SignInDialog({ tool, name, onClose, onSaved }: { tool: Tool; nam
   };
   const close = () => {
     if (over.current) return;
-    if (found) void send(`${pathOf(tool.id)}/connect/stop`, {}, [], null);
+    if (found) void send(`${pathOf(tool.id)}/connect/stop`, { back: found.back }, [], null);
     onClose();
   };
   const again = !!tool.sign_in, more = tool.sign_in?.more ?? [];

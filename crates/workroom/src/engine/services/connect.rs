@@ -39,6 +39,10 @@ const MOST_CALLERS: usize = 8;
 /// The path a browser is sent back to.
 const BACK: &str = "/back";
 
+fn back_at(port: u16) -> String {
+    format!("http://127.0.0.1:{port}{BACK}")
+}
+
 /// The sign-ins that wait for the person to come back, the last for each tool.
 #[derive(Default)]
 pub(in crate::engine) struct Connecting(Mutex<HashMap<String, Arc<One>>>);
@@ -69,6 +73,11 @@ enum Stage {
 }
 
 impl One {
+    /// Where its browser is sent back to: no two that wait have the same, so it says which of them is meant.
+    fn back(&self) -> String {
+        back_at(self.port)
+    }
+
     fn waits(&self) -> bool {
         self.until > Instant::now()
             && matches!(*lock(&self.stage), Stage::Waiting(_) | Stage::Changing)
@@ -83,7 +92,8 @@ impl One {
             Stage::Failed(trouble) => ("failed", Some(trouble.clone())),
             Stage::Left => ("left", None),
         };
-        let mut told = json!({"stage": stage, "site": self.site, "until": self.ends_at});
+        let mut told =
+            json!({"stage": stage, "site": self.site, "until": self.ends_at, "back": self.back()});
         if let Some(trouble) = trouble {
             told["why"] = json!(trouble.why);
             told["details"] = json!(trouble.details);
@@ -148,7 +158,7 @@ impl Engine {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failed)?;
         listener.set_nonblocking(true).map_err(failed)?;
         let port = listener.local_addr().map_err(failed)?.port();
-        let to = format!("http://127.0.0.1:{port}{BACK}");
+        let to = back_at(port);
         let client = sign_in::register(&way, service.address(), &found, &to).map_err(unanswered)?;
         let asked = Asked::new(&found, client, to.clone()).map_err(unanswered)?;
         let time = back_time();
@@ -187,10 +197,18 @@ impl Engine {
             .map_or(json!({"stage": "none"}), |one| one.told()))
     }
 
-    /// The person let it be: what comes back is not taken any more.
-    pub fn connect_stop(&self, id: &str) -> R<Value> {
-        if let Some(one) = lock(&self.connecting.0).remove(id) {
-            leave(&one);
+    /// The person let it be: what comes back is not taken any more. `{"back"}` says which one is meant, so that it is not
+    /// another that was begun for the tool since; without it, whichever waits.
+    pub fn connect_stop(&self, id: &str, body: &Value) -> R<Value> {
+        let mut all = lock(&self.connecting.0);
+        let meant = body["back"].as_str();
+        if all
+            .get(id)
+            .is_some_and(|one| meant.is_none_or(|back| back == one.back()))
+        {
+            if let Some(one) = all.remove(id) {
+                leave(&one);
+            }
         }
         Ok(json!({"ok": true}))
     }
@@ -202,13 +220,13 @@ impl Engine {
             .on_its_way(id)
             .ok_or_else(|| no(409, "no sign-in waits for this: begin it again"))?;
         let query = text
-            .strip_prefix(&format!("http://127.0.0.1:{}{BACK}?", one.port))
+            .strip_prefix(&format!("{}?", one.back()))
             .ok_or_else(|| {
                 no(
                     400,
                     format!(
-                        "that is not the address of the page that did not open: it begins with http://127.0.0.1:{}{BACK}",
-                        one.port
+                        "that is not the address of the page that did not open: it begins with {}",
+                        one.back()
                     ),
                 )
             })?;

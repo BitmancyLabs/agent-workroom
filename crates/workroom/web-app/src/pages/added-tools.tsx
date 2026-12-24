@@ -362,9 +362,9 @@ export function ToolDialog({ tool, known, scope, onClose }: { tool: Tool | null;
       return;
     }
     setBusy(false);
-    if (!editing && listed?.needs === "sign-in" && r.tool) { setSigning({ name: f.name.trim(), ...r.tool } as Tool); return; }
-    // A service is asked at once what it offers: the row shows it, or why there was no answer.
+    // A service is asked at once what it offers: the row shows it, or what it wants first, or why there was no answer.
     if (!program && r.tool) void lookAt(r.tool.id);
+    if (!editing && listed?.needs === "sign-in" && r.tool) { setSigning({ name: f.name.trim(), ...r.tool } as Tool); return; }
     if (r.consent_needed) setConsent(true); else onClose();
   };
   if (consent) return <ReadAgain onClose={onClose} />;

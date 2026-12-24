@@ -489,7 +489,7 @@ fn answer(
         ("POST", ["api", "mcp", id, "connect"]) => engine.connect_tool(id, &body, org),
         ("GET", ["api", "mcp", id, "connect"]) => engine.connect_stage(id),
         ("POST", ["api", "mcp", id, "connect", "back"]) => engine.connect_back(id, &body),
-        ("POST", ["api", "mcp", id, "connect", "stop"]) => engine.connect_stop(id),
+        ("POST", ["api", "mcp", id, "connect", "stop"]) => engine.connect_stop(id, &body),
         ("POST", ["api", "mcp", id, "disconnect"]) => engine.disconnect_tool(id),
         // A service among them: what it offers, asked now, and the person's choice for one of its tools.
         ("POST", ["api", "mcp", id, "look"]) => engine.look_at_service(id),

@@ -213,8 +213,10 @@ def service_sign_in(base, others):
               and all("client_id" not in q for _, q in other.asked[1:]), "a sign-in takes the place of a key, at another place too, and what was allowed asks again", json.dumps([page, stage(), told()]))
 
         # Let be, and too late.
-        said = connect()[1]
-        h.ok("POST", "/api/mcp/notes/connect/stop")
+        before, said = connect()[1], connect()[1]
+        h.ok("POST", "/api/mcp/notes/connect/stop", {"back": before["back"]})
+        check(stage()["stage"] == "waiting" and stage()["back"] == said["back"] != before["back"], "who lets an earlier one be does not end the one begun since", json.dumps([stage(), before, said])[:600])
+        h.ok("POST", "/api/mcp/notes/connect/stop", {"back": said["back"]})
         time.sleep(0.3)
         check(browse(said["back"])[0] is None and stage()["stage"] == "none" and told()["usable"], "a sign-in that is let be leaves the one there as it is")
 

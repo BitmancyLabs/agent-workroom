@@ -80,6 +80,9 @@ async function walk(width, height, at) {
   await b.wait("#tool-sign-in-form", 10000);
   ok((await b.text("#tool-sign-in-form")).includes(`Sign in to ${door.name}`) && (await get("/api/mcp")).tools.some((x) => x.url === door.url && !x.sign_in), `${at}: it is added, and the sign-in comes next`);
   await press("Cancel"); await noDialog(); await accept();
+  const added = (await get("/api/mcp")).tools.find((x) => x.url === door.url).id;
+  await b.until(`/Wants a sign-in/.test(document.querySelector('#tool-list [data-tool="${added}"]').innerText)`, "the row to say that it wants a sign-in", 10000);
+  ok(true, `${at}: given up, its row says that it wants one`);
   for (const x of (await get("/api/mcp")).tools) await post(`/api/mcp/${x.id}/remove`, {});
 }
 

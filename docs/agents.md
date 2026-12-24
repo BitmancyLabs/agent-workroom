@@ -1306,9 +1306,9 @@ Over the API, each change in the record, by the person (`settings.mcp.add`, `set
 | `POST /api/mcp/ID/key` | Give a remote one a key: `{"key", "header", "orgs"}`. Without `header` it goes where it went, else in `authorization`; without `orgs`, it is for the organizations it was for, else the one that is open. Without `key`, the one that is kept stays |
 | `POST /api/mcp/ID/key/remove` | Take the key away; the header and the organizations stay |
 | `POST /api/mcp/ID/connect` | Begin to sign in to the service of a remote one: `{"orgs"}`, as for a key. The answer has the `site` where you sign in, the `address` to open in a browser, the `rights` asked for, `orgs`, `back` (where the browser is sent) and `until`. Nothing is changed yet |
-| `GET /api/mcp/ID/connect` | How far that is: `stage` (`none`, `waiting`, `changing`, `done`, `late`, `left`, or `failed` with `why` and `details`), `site`, `until` |
+| `GET /api/mcp/ID/connect` | How far that is: `stage` (`none`, `waiting`, `changing`, `done`, `late`, `left`, or `failed` with `why` and `details`), `site`, `until`, `back` (which one it is: another may have been begun since) |
 | `POST /api/mcp/ID/connect/back` | The address the browser was sent back to, when it did not open: `{"address"}` |
-| `POST /api/mcp/ID/connect/stop` | Let it be: what comes back is not taken any more |
+| `POST /api/mcp/ID/connect/stop` | Let it be: what comes back is not taken any more. With `{"back"}` only that one, not another begun since |
 | `POST /api/mcp/ID/disconnect` | Sign out: delete what is kept and tell the site. `said` says what was done |
 | `POST /api/mcp/ID/look` | Ask a remote one now what it offers: `tools`, each with its `name`, `description`, `takes`, `reads_only` (what the service claims), `choice`, `print` (a fingerprint of all that is said of it), `gone`, and `was` when it said something else at your last say; and `look`, when it was asked and what was wrong |
 | `POST /api/mcp/ID/choice` | Choose for one of its tools: `{"tool", "choice": "ask" \| "allow" \| "off", "print"}`. `allow` is refused when `print` is not what the service says now |

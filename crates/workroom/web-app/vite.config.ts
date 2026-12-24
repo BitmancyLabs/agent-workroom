@@ -46,7 +46,8 @@ const top = path.resolve(import.meta.dirname, "..");
 const files = (dir: string): string[] => fs.readdirSync(path.join(top, dir), { withFileTypes: true }).flatMap((f) =>
   f.name === "node_modules" ? [] : f.isDirectory() ? files(`${dir}/${f.name}`) : f.isFile() ? [`${dir}/${f.name}`] : []);
 const lines = (names: string[]) => names.map((f) => `${createHash("sha256").update(fs.readFileSync(path.join(top, f))).digest("hex")}  ${f}`);
-const read = lines([...files("web-app"), ...files("web/design")]);
+// In an order of its own: a folder is not listed in the same one everywhere.
+const read = lines([...files("web-app"), ...files("web/design")].sort());
 function source(): Plugin {
   return {
     name: "workroom-source",

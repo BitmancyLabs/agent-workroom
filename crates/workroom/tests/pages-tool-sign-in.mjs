@@ -118,6 +118,15 @@ async function walk(width, height, at) {
   await b.until("fetch('/api/mcp/our-notes/connect').then((r) => r.json()).then((d) => d.stage === 'none')", "nothing to wait any more", 5000);
   ok(true, `${at}: closing the form gives the sign-in up`);
 
+  // Begun again somewhere else for the same tool: this form says so, and what it does then leaves the other one alone.
+  await b.click("#tool-sign-in-line-our-notes"); await b.wait(FORM); await begin();
+  const second = await post("/api/mcp/our-notes/connect", { orgs: ["default"] });
+  await b.until(`/begun again somewhere else/.test(document.querySelector("${FORM}").innerText)`, "the form to say that another was begun", 10000);
+  await press("Cancel"); await noDialog();
+  const now = await get("/api/mcp/our-notes/connect");
+  ok(now.stage === "waiting" && now.back === second.back, `${at}: a sign-in begun somewhere else is said, and closing this form does not end it`, JSON.stringify(now));
+  await post("/api/mcp/our-notes/connect/stop");
+
   // A key takes its place, and says so.
   await menu("tool-key"); await b.wait("#tool-key-form");
   ok(/takes the place of the sign-in/.test(await b.text("#tool-key-form")), `${at}: the form of a key says that it takes the sign-in's place`);
