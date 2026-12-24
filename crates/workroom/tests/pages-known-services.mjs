@@ -61,7 +61,7 @@ async function walk(width, height, at) {
   // One that needs a key: where to get it stands beside the box.
   await b.click(`${row(keyed)} button`); await b.wait(`${FORM} input[name=tool-key]`);
   form = await b.text("[data-slot=dialog-content]");
-  ok(form.includes(keyed.how), `${at}: one that needs a key says where to get it`, form);
+  ok(form.includes(keyed.how) && /Paste it here, or give it later/.test(form) && !/Key\s*\(optional\)/.test(form), `${at}: one that needs a key says where to get it, that it goes in here, and does not call it optional`, form);
   await b.type(`${FORM} input[name=tool-key]`, KEY);
   await b.wait("#tool-key-orgs", 10000);
   await b.click(`${FORM} [data-value=every]`);
