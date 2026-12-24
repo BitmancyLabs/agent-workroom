@@ -29,6 +29,8 @@ use super::*;
 
 /// How long a push (with the person's pre-push hooks) or `gh pr create` may run before it is ended.
 const RUN_TIME: Duration = Duration::from_secs(600);
+/// How long git or ssh may take to say what a remote's address stands for. Neither reaches the network for it.
+const LOOK_TIME: Duration = Duration::from_secs(5);
 /// The longest first line of the commit that is sent.
 const SUBJECT_LONG: usize = 72;
 /// How many of the base's commits that go along the page names.
@@ -81,6 +83,50 @@ fn commit_words(task_id: i64, title: &str) -> String {
         format!("{title}\n\n")
     };
     format!("{first}\n\n{whole}Workroom item T{task_id}.")
+}
+
+/// The repository a remote's address names, as gh takes it (`--repo HOST/OWNER/NAME`). None where the address does not
+/// name one with certainty (a folder on this machine, a host gh can't be given): gh finds it out by itself then.
+/// `named` says what a host of the person's ssh settings stands for.
+fn repo_for_gh(url: &str, named: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let (host, owner, repo) = check_ci::hosted_repo(url)?;
+    let http = url.starts_with("https://") || url.starts_with("http://");
+    let host = if http {
+        host
+    } else {
+        if url.contains("://") && !url.starts_with("ssh://") {
+            return None;
+        }
+        let host = host.split(':').next()?.to_string();
+        let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+        if host.starts_with('-') || !host.chars().all(plain) {
+            return None;
+        }
+        named(&host).unwrap_or(host)
+    };
+    let host = host.to_ascii_lowercase();
+    // GitHub's ssh on the port of https, for networks that let nothing else out.
+    let host = match host.as_str() {
+        "ssh.github.com" => "github.com",
+        host => host,
+    };
+    let known = host.contains('.') && !host.contains(':');
+    known.then(|| format!("{host}/{owner}/{repo}"))
+}
+
+/// The repository `remote` leads to, by the person's own git and ssh settings: both may give an address another name.
+fn opens_in(dir: &Path, remote: &str) -> Option<String> {
+    let says = |program: &str, args: &[&str]| {
+        let program = entry::find_program(program)?;
+        let out = crate::ask::ask(&program, args, LOOK_TIME, &[], Some(dir)).ok()?;
+        out.status.success().then_some(out.stdout)
+    };
+    let url = says("git", &["ls-remote", "--get-url", remote])?;
+    repo_for_gh(url.trim(), |host| {
+        let said = says("ssh", &["-G", host])?;
+        let name = said.lines().find_map(|l| l.strip_prefix("hostname "))?;
+        Some(name.trim().to_string())
+    })
 }
 
 /// The words of a draft pull request's body: where it came from.
@@ -163,15 +209,18 @@ impl Engine {
             .map(|s| s.to_string())
             .collect();
         let as_person = worktree::person_name(&dir).map(|(name, mail)| format!("{name} <{mail}>"));
+        // Into the repository the branch is pushed to: with several remotes gh takes another one by itself (one named
+        // "upstream" before "origin"), where the branch is not.
         let pr = entry::find_program("gh").map(|_| {
-            [
-                "gh", "pr", "create", "--draft", "--base", &base, "--head", &branch, "--title",
-                &title, "--body",
-            ]
-            .iter()
-            .map(|s| s.to_string())
-            .chain([pr_body(task_id)])
-            .collect()
+            let mut words = vec!["gh", "pr", "create", "--draft"];
+            let into = opens_in(&dir, &remote);
+            if let Some(into) = &into {
+                words.extend(["--repo", into]);
+            }
+            let body = pr_body(task_id);
+            words.extend(["--base", &base, "--head", &branch]);
+            words.extend(["--title", &title, "--body", &body]);
+            words.iter().map(|s| s.to_string()).collect()
         });
         Ok(Plan {
             dir,

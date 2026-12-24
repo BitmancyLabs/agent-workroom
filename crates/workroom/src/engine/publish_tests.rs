@@ -151,3 +151,35 @@ fn the_message_says_the_title_and_the_item() {
         "{said}"
     );
 }
+
+#[test]
+fn the_repository_a_pull_request_opens_in_is_read_from_the_remotes_address() {
+    let ssh = |host: &str| match host {
+        "github.com-work" => Some("github.com".to_string()),
+        "github.com" => Some("ssh.github.com".to_string()),
+        host => Some(host.to_string()),
+    };
+    for (url, repo) in [
+        ("https://github.com/o/r.git", Some("github.com/o/r")),
+        ("https://pat@GitHub.com/o/r", Some("github.com/o/r")),
+        ("git@github.com:o/r.git", Some("github.com/o/r")),
+        ("git@github.com-work:o/r.git", Some("github.com/o/r")),
+        (
+            "ssh://git@ssh.github.com:443/o/r.git",
+            Some("github.com/o/r"),
+        ),
+        (
+            "https://git.example.invalid/o/r",
+            Some("git.example.invalid/o/r"),
+        ),
+        ("https://git.example.invalid:8443/o/r", None),
+        ("short:o/r", None),
+        ("-oProxyCommand=x:o/r", None),
+        ("https://git.example.invalid/group/o/r", None),
+        ("file:///srv/o/r", None),
+        ("/srv/o/r.git", None),
+        ("../o/r", None),
+    ] {
+        assert_eq!(repo_for_gh(url, ssh).as_deref(), repo, "{url}");
+    }
+}

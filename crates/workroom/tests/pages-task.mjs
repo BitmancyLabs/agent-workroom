@@ -164,11 +164,15 @@ try {
   ok(pushed.length === 1 && pushed[0].actor === "person" && pushed[0].detail.result === "done" && pushed[0].detail.commands[0] === shown,
     "the record says the person pushed it, with the command that ran", JSON.stringify(pushed));
 
-  // Open draft PR: the push and gh's command, word for word, then gh is run in the project folder.
+  // Open draft PR: the push and gh's command, word for word, then gh is run in the project folder. It names the
+  // repository the branch is pushed to: with a second remote, gh by itself would take "upstream", where it is not.
+  git(w.repo, "remote", "set-url", "origin", "https://github.com/pat/project.git");
+  git(w.repo, "remote", "set-url", "--push", "origin", remote);
+  git(w.repo, "remote", "add", "upstream", "https://github.com/somebody/project.git");
   await b.click("#fin-draft-pr");
   await b.wait("#publish-commands", 5000);
   const lines = await b.text("#publish-commands");
-  ok(lines.split("\n")[1] === `gh pr create --draft --base main --head ${branch} --title 'Draft the summary' --body 'Opened from Workroom task T${t}, as a draft. Read the change, then mark it ready for review.'`,
+  ok(lines.split("\n")[1] === `gh pr create --draft --repo github.com/pat/project --base main --head ${branch} --title 'Draft the summary' --body 'Opened from Workroom task T${t}, as a draft. Read the change, then mark it ready for review.'`,
     "Open draft PR shows gh's command word for word", lines);
   ok((await b.evaluate("!document.querySelector('#publish-along')")), "after the push nothing of main goes along any more");
   await w.answer("Push and open");
