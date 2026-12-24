@@ -403,6 +403,24 @@ fn in_build_folder(program: &Path) -> bool {
         .any(|w| w[0] == "target" && (w[1] == "release" || w[1] == "debug"))
 }
 
+/// Is the page password (`stored`) ready for a service that listens on `host`? On an address other machines reach, with none
+/// yet, `start` prints a one-time link that chooses it. Printed by a service, it would go to the journal, where its
+/// readers could use it first and you would not see it.
+fn password_ready(host: IpAddr, stored: Result<Option<String>, String>) -> Result<(), String> {
+    match stored {
+        _ if host.is_loopback() => Ok(()),
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(format!(
+            "not installed: the page would listen on {host}, and there is no page password yet. A service would \
+             print the one-time link that chooses it into the journal, where you would not see it.\n  Choose one \
+             first, then run this again: workroom password set"
+        )),
+        Err(why) => Err(format!(
+            "not installed: the page would listen on {host}, and {why}.\n  Then run this again."
+        )),
+    }
+}
+
 fn install(w: &Words) -> Result<bool, String> {
     let program = std::env::current_exe()
         .and_then(std::fs::canonicalize)
@@ -427,16 +445,8 @@ fn install(w: &Words) -> Result<bool, String> {
     let settings = Settings::load()?;
     let mut checks = doctor::all(&settings, None, None)?;
     let (at, port) = page_place(&settings)?;
-    // On an address other machines reach, with no page password yet, `start` prints a one-time link that chooses it.
-    // Printed by a service, it would go to the journal, where its readers could use it first and you would not see it.
     let host = settings::host(None, &settings)?;
-    if !host.is_loopback() && !crate::password::is_set(settings.path.as_deref()) {
-        return Err(format!(
-            "not installed: the page would listen on {host}, and there is no page password yet. A service would \
-             print the one-time link that chooses it into the journal, where you would not see it.\n  Choose one \
-             first, then run this again: workroom password set"
-        ));
-    }
+    password_ready(host, crate::password::stored(settings.path.as_deref()))?; // leak-gate: allow password module call, no secret
     let ours_running = state_of("is-active", &unit) == "active";
     // The port check is a warning in `doctor`; for a service it decides, unless it is this service that holds it.
     if ours_running {
@@ -604,6 +614,22 @@ fn logs(w: &Words) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_others_reach_needs_its_password_and_a_damaged_one_is_not_called_missing() {
+        let dir = testdir::TestDir::new("wr", "service-password");
+        let settings = dir.join("config.toml");
+        let (away, here) = (Ipv4Addr::UNSPECIFIED.into(), Ipv4Addr::LOCALHOST.into());
+        let ready = |host| password_ready(host, crate::password::stored(Some(&settings))); // leak-gate: allow password module call, no secret
+        assert!(ready(away).unwrap_err().contains("no page password yet"));
+        std::fs::write(dir.join("page-password"), "damaged").unwrap();
+        let why = ready(away).unwrap_err();
+        assert!(why.contains("is damaged or cannot be read") && !why.contains("no page password"));
+        assert_eq!(ready(here), Ok(()));
+        let made_up = crate::password::random_hex::<16>().unwrap(); // leak-gate: allow password module call, no secret
+        crate::password::choose(Some(&settings), &made_up).unwrap(); // leak-gate: allow password module call, no secret
+        assert_eq!(ready(away), Ok(()));
+    }
 
     #[test]
     fn each_verb_takes_only_its_own_options() {

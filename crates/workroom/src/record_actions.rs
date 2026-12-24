@@ -707,6 +707,7 @@ mod tests {
         ("save_budgets", 2),
         ("save_accounts", 2),
         ("save_project_setting", 3),
+        ("let_in", 2),
     ];
 
     /// The list as docs/record.md prints it, between its two markers.

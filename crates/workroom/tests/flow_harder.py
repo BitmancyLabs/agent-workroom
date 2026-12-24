@@ -892,7 +892,7 @@ true
         check(raw(port, "POST", "/api/setup", host=away, body={"code": code, "password": "a page password from the link"},
                   extra={"Origin": "https://evil.example"})[0] == 403 and not pfile.exists(), "nor does another site's page with the right one")
         status, d, _ = raw(port, "POST", "/api/setup", host=away, body={"code": code, "password": "short"})
-        check(status == 400 and "at least 12" in d and not pfile.exists(), "a short password is refused", d)
+        check(status == 400 and "at least 15" in d and not pfile.exists(), "a short password is refused", d)
         status, d, cookie = raw(port, "POST", "/api/setup", host=away, body={"code": code, "password": "a page password from the link"})
         token = cookie.split(";")[0]
         check(status == 200 and token.startswith("workroom_session=") and pfile.exists() and stat.S_IMODE(pfile.stat().st_mode) == 0o600,
@@ -907,7 +907,7 @@ true
         w.kill(signal.SIGTERM)
         check(run("password", "clear").returncode == 0 and not pfile.exists(), "`password clear` removes it")
         r = run("password", "set", stdin="short\n")
-        check(r.returncode != 0 and "at least 12" in r.stderr, "a short password is refused", r.stderr)
+        check(r.returncode != 0 and "at least 15" in r.stderr, "a short password is refused", r.stderr)
         pw = "a page password for the flow"
         r = run("password", "set", stdin=pw + "\n")
         check(r.returncode == 0 and pfile.exists() and stat.S_IMODE(pfile.stat().st_mode) == 0o600
@@ -946,7 +946,17 @@ true
         kept = cfg.parent / "page-sessions"
         check(kept.exists() and stat.S_IMODE(kept.stat().st_mode) == 0o600 and token.split("=", 1)[1] not in kept.read_text(),
               "the sign-in is kept beside the password, readable by its owner alone, without its token")
+        # Whose the password is stands beside it, not in the database. One that lost the person gets them back at the next
+        # start, in the place of the one it made meanwhile.
+        whose = cfg.parent / "page-account"
+        me = whose.read_text().split()[0]
+        did = [e["detail"].get("person_id") for e in w.entries() if e["action"] in ("page.password_chosen", "page.sign_in")]
+        check(stat.S_IMODE(whose.stat().st_mode) == 0o600 and did == [me, me] and f" {me} " in kept.read_text(),
+              "the password, the sign-ins and what the record says of them are one person's", f"{me} {did}")
         w.kill(signal.SIGTERM)
+        with sqlite3.connect(home27 / "workroom.db") as con:
+            con.execute("UPDATE people SET id = 'just-made'")
+        con.close()
         w.proc = subprocess.Popen([WORKROOM, "start", "--home", str(home27), "--host", "0.0.0.0", "--port", "0"], env=w.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         first = w.proc.stdout.readline()
@@ -956,6 +966,11 @@ true
         raw = functools.partial(raw.func, port)
         status, d, _ = raw("GET", "/api/state", host=away, cookie=token)
         check(status == 200 and "tasks" in d, "a signed-in browser is still signed in after Workroom restarts", f"{status} {d[:200]}")
+        with sqlite3.connect(home27 / "workroom.db") as con:
+            people = sorted(con.execute("SELECT computer, id, name FROM people"))
+        con.close()
+        check(people == [(0, "just-made", ""), (1, me, "")] and whose.read_text().split()[0] == me,
+              "and the person whose password it is runs the computer again, with the id they had", str(people))
         try:
             other = [a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith("127.")]
         except OSError:

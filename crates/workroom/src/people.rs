@@ -4,8 +4,9 @@
 //! holds the id beside the word "person", never the name: a name changes, the record cannot. A row is never deleted, so an
 //! old step still says who. What was kept before there were people has no id, and none is filled in: nobody knows it.
 //!
-//! There is one person so far, the one who runs this computer ([`own`]), and every request and every command is theirs.
-//! Which person a request is from is answered in one place, `api::person_of`; the commands ask [`own`].
+//! There is one person so far, the one who runs this computer ([`own`]). Which person a request is from is answered in one
+//! place, `api::person_of`: with a sign-in, whose account it is (`crates/signin`), which holds their id; the commands ask
+//! [`own`].
 //!
 //! Who is at hand goes with the thread, as what set a workflow's run off does (`engine/acting.rs`): [`by`] says it for as
 //! long as something runs, [`carried`] takes it along to a thread that goes on with what the person asked for, and whoever
@@ -13,7 +14,7 @@
 
 use std::cell::RefCell;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::uid;
 
@@ -60,7 +61,8 @@ pub fn carried<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
 
 /// The person who runs this computer, made with a new id when there is none yet: the first start does it, or a command
 /// that writes to the record before one. That is who uses the page on this computer without signing in, and whoever gives a
-/// command in its terminal. The id is not the same for ever: a database that is put back or made anew may name another.
+/// command in its terminal. The id is not the same for ever: a database that is put back or made anew may name another,
+/// until the next start when the page's password is somebody's ([`at_start`]).
 pub fn own(conn: &Connection) -> Result<String, String> {
     let find = || {
         conn.query_row("SELECT id FROM people WHERE computer = 1", [], |r| r.get(0))
@@ -80,6 +82,104 @@ pub fn own_in(file: &std::path::Path) -> Result<String, String> {
     conn.busy_timeout(store::giving_way::WAIT).map_err(err)?;
     conn.execute_batch(TABLE).map_err(err)?;
     own(&conn)
+}
+
+/// Who runs this computer from this start on. `named` is the id in the account of the page's sign-in
+/// (`signin::account`), which outlives the database: one that is put back or made anew may not know them, and another was
+/// just made in their place. There must never be two of one person, so they are made again with the id they had, and run
+/// this computer; the one just made keeps their row, not that place. One who has a row stays as they are. And where the
+/// person here has something already, the account is another data folder's ([`is_strange`]): nobody changes.
+pub fn at_start(file: &std::path::Path, named: Option<&str>) -> Result<String, String> {
+    let conn = Connection::open(file).map_err(err)?;
+    conn.busy_timeout(store::giving_way::WAIT).map_err(err)?;
+    if let Some(id) = named {
+        // Takes the write lock when it begins: it reads first, then writes.
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).map_err(err)?;
+        if standing(&tx, id)? == Standing::Unknown && !is_strange(&tx, id)? {
+            tx.execute("UPDATE people SET computer = 0 WHERE computer = 1", [])
+                .map_err(err)?;
+            make(&tx, Some(id), true)?;
+        }
+        tx.commit().map_err(err)?;
+    }
+    own(&conn)
+}
+
+/// What this database knows of a person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Here,
+    Removed,
+    /// They have no row: a person of another data folder, or of a database that was there before.
+    Unknown,
+}
+
+/// What this database knows of the person with this id.
+pub fn standing(conn: &Connection, id: &str) -> Result<Standing, String> {
+    let ts = conn
+        .query_row("SELECT removed_ts FROM people WHERE id = ?1", [id], |r| {
+            r.get::<_, i64>(0)
+        })
+        .optional()
+        .map_err(err)?;
+    Ok(match ts {
+        None => Standing::Unknown,
+        Some(0) => Standing::Here,
+        Some(_) => Standing::Removed,
+    })
+}
+
+/// Why nobody signs in with an account of somebody this database does not know.
+pub const STRANGE: &str = "nobody can sign in: this page password belongs to a person this data folder does not know \
+     (page-account, beside the settings file, names them). Another data folder may have been started with the same settings. \
+     If this is your data folder, delete page-account on the machine that runs Workroom: the password is then yours";
+
+/// Is the account's person (`named`) somebody else than the one whose data this is? So when they have no row here, and
+/// the person who runs the computer has something: a name, or anything kept with their id. One who was only just made has
+/// nothing, and gives the account's person their place ([`at_start`]).
+pub fn is_strange(conn: &Connection, named: &str) -> Result<bool, String> {
+    // A database from before there were people, which `workroom password` may find: the next start makes the first one.
+    let people = conn
+        .prepare("SELECT 1 FROM sqlite_master WHERE name = 'people'")
+        .and_then(|mut ask| ask.exists([]))
+        .map_err(err)?;
+    if !people || standing(conn, named)? != Standing::Unknown {
+        return Ok(false);
+    }
+    let own: Option<(String, String)> = conn
+        .query_row("SELECT id, name FROM people WHERE computer = 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()
+        .map_err(err)?;
+    let Some((id, name)) = own else {
+        return Ok(false);
+    };
+    if !name.is_empty() {
+        return Ok(true);
+    }
+    for (table, column) in kept_with(conn)? {
+        let ask = format!("SELECT EXISTS (SELECT 1 FROM \"{table}\" WHERE \"{column}\" = ?1)");
+        if conn.query_row(&ask, [&id], |r| r.get(0)).map_err(err)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Every column of the database that holds a person's id, by its name ([`FIELD`], or one that ends like it, and who made
+/// a task), so that one added later counts too.
+fn kept_with(conn: &Connection) -> Result<Vec<(String, String)>, String> {
+    let mut ask = conn
+        .prepare(
+            "SELECT m.name, c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c \
+             WHERE m.type = 'table' AND (c.name GLOB '*person_id' OR c.name = 'made_by_id')",
+        )
+        .map_err(err)?;
+    let found = ask
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(err)?;
+    found.collect::<Result<_, _>>().map_err(err)
 }
 
 /// The person a database row was kept with: empty for one from before people were kept. A read that forgot to ask for
@@ -163,6 +263,81 @@ mod tests {
         assert!(make(&conn, Some("another"), true).is_err());
         assert_eq!(name("another"), None);
         assert_eq!(own(&conn).unwrap(), own_id);
+    }
+
+    #[test]
+    fn the_accounts_person_is_made_again_in_the_place_of_one_just_made_and_only_then() {
+        let dir = testdir::TestDir::new("wr", "people-at-start");
+        let file = dir.join("workroom.db");
+        let just_made = own_in(&file).unwrap();
+        assert_eq!(at_start(&file, None).unwrap(), just_made, "no account yet");
+        for _ in 0..2 {
+            assert_eq!(at_start(&file, Some("ada")).unwrap(), "ada");
+        }
+        let conn = Connection::open(&file).unwrap();
+        let mut ask = conn
+            .prepare("SELECT id, name, computer FROM people ORDER BY computer")
+            .unwrap();
+        let rows: Vec<(String, String, i64)> = ask
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let row = |id: &str, computer| (id.to_string(), String::new(), computer);
+        assert_eq!(rows, [row(&just_made, 0), row("ada", 1)]);
+        // Somebody who has a row stays as they are, also one who was removed.
+        conn.execute(
+            "UPDATE people SET removed_ts = 5 WHERE id = ?1",
+            [&just_made],
+        )
+        .unwrap();
+        assert_eq!(at_start(&file, Some(&just_made)).unwrap(), "ada");
+        let is = |id: &str| standing(&conn, id).unwrap();
+        assert_eq!(
+            (is(&just_made), is("ada"), is("no row")),
+            (Standing::Removed, Standing::Here, Standing::Unknown)
+        );
+    }
+
+    #[test]
+    fn a_name_or_anything_kept_with_their_id_keeps_the_computers_person_in_their_place() {
+        for way in ["a name", "tasks.person_id", "tasks.made_by_id", "nothing"] {
+            let dir = testdir::TestDir::new("wr", "people-strange");
+            let file = dir.join("workroom.db");
+            let own_id = own_in(&file).unwrap();
+            let conn = Connection::open(&file).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE tasks (id INTEGER PRIMARY KEY, person_id TEXT NOT NULL, made_by_id TEXT NOT NULL);
+                 INSERT INTO tasks (person_id, made_by_id) VALUES ('', ''), ('somebody else', '')",
+            )
+            .unwrap();
+            match way.split_once('.') {
+                Some((_, column)) => {
+                    let (person, made_by) = match column {
+                        "person_id" => (own_id.as_str(), ""),
+                        _ => ("", own_id.as_str()),
+                    };
+                    conn.execute(
+                        "INSERT INTO tasks (person_id, made_by_id) VALUES (?1, ?2)",
+                        [person, made_by],
+                    )
+                    .unwrap();
+                }
+                None if way == "a name" => {
+                    conn.execute("UPDATE people SET name = 'Ada'", []).unwrap();
+                }
+                None => {}
+            }
+            let strange = way != "nothing";
+            assert_eq!(is_strange(&conn, "ben").unwrap(), strange, "{way}");
+            assert!(!is_strange(&conn, &own_id).unwrap(), "{way}");
+            let (now, known) = match strange {
+                true => (own_id.as_str(), Standing::Unknown),
+                false => ("ben", Standing::Here),
+            };
+            assert_eq!(at_start(&file, Some("ben")).unwrap(), now, "{way}");
+            assert_eq!(standing(&conn, "ben").unwrap(), known, "{way}");
+        }
     }
 
     #[test]

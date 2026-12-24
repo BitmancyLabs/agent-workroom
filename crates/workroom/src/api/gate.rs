@@ -4,8 +4,9 @@
 //! cookie, and what the crate says is passed on.
 
 use super::*;
-use signin::SignIns;
+use crate::people::{Standing, STRANGE};
 pub(super) use signin::SESSION_SECS;
+use signin::{Account, Device, SignIns};
 #[cfg(test)]
 pub(super) use signin::{SESSION_KEEP_SECS, TRIES_PER_HOUR_ALL, TRIES_PER_MINUTE};
 
@@ -55,21 +56,15 @@ impl Gate {
             .then(|| session_cookie(req, token))
     }
 
-    /// Has this request's browser signed in under the password that is set now?
-    pub(super) fn signed_in(&self, req: &Request, hash: &str, at: i64) -> bool {
-        self.signed_in_with(&req.headers, hash, at)
-    }
-
-    pub(super) fn signed_in_with(
-        &self,
-        headers: &HashMap<String, String>,
-        hash: &str,
-        at: i64,
-    ) -> bool {
-        let Some(token) = cookie_in(headers) else {
-            return false;
-        };
-        self.sign_ins.holds(token, hash, at)
+    /// Whose sign-in, one that holds now, a request with this head brings: the person's id. None without one, and for
+    /// everyone while the password or whose it is cannot be read. What the database knows of the person is not asked here
+    /// (`person_of`).
+    pub(super) fn who(&self, headers: &HashMap<String, String>, at: i64) -> Option<String> {
+        let token = cookie_in(headers)?;
+        let account = self.sign_ins.account().ok()??;
+        self.sign_ins
+            .holds(token, &account, at)
+            .then_some(account.person)
     }
 
     pub(super) fn sign_out(&self, req: &Request) {
@@ -104,6 +99,75 @@ pub(super) fn session_cookie(req: &Request, token: &str) -> String {
     )
 }
 
+/// What kind of device a request comes from, in words of our own.
+fn device_of(req: &Request) -> Device {
+    Device::of(req.headers.get("user-agent").map_or("", String::as_str))
+}
+
+/// What a request is told when it could not be read just now whether its person may be let in.
+const CANNOT_TELL: &str =
+    "Workroom cannot tell just now whether you may be let in: try again in a moment";
+
+/// The person showed that the account is theirs. Let them in, unless they were removed or this data folder does not know
+/// them: `action`, which until now was nobody's, goes into the record as theirs. One that is not in the record does not
+/// count.
+pub(super) fn let_in(
+    engine: &Engine,
+    person: &str,
+    action: &str,
+    detail: Value,
+) -> Result<(), (u16, String)> {
+    match engine.person_standing(person) {
+        Ok(Standing::Here) => {}
+        Ok(Standing::Removed) => {
+            return Err((
+                403,
+                "the person whose page password this is was removed from this Workroom".into(),
+            ))
+        }
+        Ok(Standing::Unknown) => return Err((403, STRANGE.into())),
+        Err(_) => return Err((503, CANNOT_TELL.into())),
+    }
+    crate::people::by(person, || engine.rec("person", action, "page", detail))
+        .map(|_| ())
+        .map_err(|e| {
+            let why = "nobody was let in: it could not be written to the record";
+            (500, format!("{why}: {e}"))
+        })
+}
+
+/// The account that can be signed in to here now ([`SignIns::account`]). An error too, in words for the person, when it is
+/// of somebody this data folder does not know: another one's Workroom may have written it.
+pub(super) fn account_here(engine: &Engine, gate: &Gate) -> Result<Option<Account>, String> {
+    let account = gate.account()?;
+    match engine.person_standing(&gate.person()?) {
+        Ok(Standing::Unknown) => Err(STRANGE.into()),
+        // Where it cannot be read, who signs in is asked about again (`let_in`).
+        _ => Ok(account),
+    }
+}
+
+/// A request with a sign-in that holds, of which it cannot be told just now whether its person may still be let in. That
+/// is no sign-in that ended: it stays, and the page asks again.
+pub(super) fn cannot_tell(req: &Request, stream: &mut Conn) {
+    let (kind, body) = if req.path.starts_with("/api/") {
+        let body = json!({"error": CANNOT_TELL}).to_string();
+        ("application/json; charset=utf-8", body)
+    } else {
+        ("text/plain; charset=utf-8", format!("{CANNOT_TELL}\n"))
+    };
+    respond_with(stream, 503, kind, body.as_bytes(), "Retry-After: 2\r\n")
+}
+
+/// A request from elsewhere that nobody can sign in with now, and why.
+pub(super) fn refused(req: &Request, stream: &mut Conn, why: &str) {
+    if req.path.starts_with("/api/") {
+        return respond_json(stream, 403, &json!({"error": why}));
+    }
+    let text = format!("{why}\n");
+    respond(stream, 403, "text/plain; charset=utf-8", text.as_bytes())
+}
+
 /// A request that needs the password and has not signed in: the sign-in page and what it needs, the sign-in
 /// itself, and nothing else.
 pub(super) fn signed_out(
@@ -111,7 +175,7 @@ pub(super) fn signed_out(
     gate: &Gate,
     req: &Request,
     stream: &mut Conn,
-    hash: &str,
+    account: &Account,
     from: &str,
 ) {
     match (req.method.as_str(), req.path.as_str()) {
@@ -137,39 +201,34 @@ pub(super) fn signed_out(
                 return respond_json(stream, status, &json!({"error": why}));
             }
             let given: Value = serde_json::from_slice(&req.body).unwrap_or_default();
-            match gate.sign_in(
-                given["password"].as_str().unwrap_or_default(),
-                hash,
-                from,
-                now(),
-            ) {
-                Ok(token) => {
-                    // A sign-in that is not in the record does not count.
-                    if let Err(e) =
-                        engine.rec("person", "page.sign_in", "page", json!({"from": from}))
-                    {
-                        gate.sign_out(&Request::with_cookie(&token));
-                        return respond_json(
-                            stream,
-                            500,
-                            &json!({"error": format!("the sign-in could not be written to the record: {e}")}),
-                        );
-                    }
-                    respond_with(
-                        stream,
-                        200,
-                        "application/json; charset=utf-8",
-                        b"{\"ok\":true,\"signed_in\":true}",
-                        &session_cookie(req, &token),
-                    )
-                }
-                Err((status, why)) => respond_json(stream, status, &json!({"error": why})),
-            }
+            let password = given["password"].as_str().unwrap_or_default(); // leak-gate: allow form field, no secret
+            let signed_in = gate
+                .check(password, account, from, now())
+                .and_then(|right| {
+                    let detail = json!({"from": from});
+                    let_in(engine, &account.person, "page.sign_in", detail)?;
+                    gate.begin(right, device_of(req), now())
+                });
+            answer_sign_in(req, stream, signed_in)
         }
         (_, path) if path.starts_with("/api/") => {
             respond_json(stream, 401, &json!({"error": "sign in first"}))
         }
         _ => respond(stream, 401, "text/plain; charset=utf-8", b"sign in first\n"),
+    }
+}
+
+/// Answer a sign-in: with the cookie of the one that began, or why there is none.
+fn answer_sign_in(req: &Request, stream: &mut Conn, signed_in: Result<String, (u16, String)>) {
+    match signed_in {
+        Ok(token) => respond_with(
+            stream,
+            200,
+            "application/json; charset=utf-8",
+            b"{\"ok\":true,\"signed_in\":true}",
+            &session_cookie(req, &token),
+        ),
+        Err((status, why)) => respond_json(stream, status, &json!({"error": why})),
     }
 }
 
@@ -206,27 +265,13 @@ pub(super) fn setting_up(
                 from,
                 now(),
                 || {
-                    engine
-                        .rec(
-                            "person",
-                            "page.password_chosen",
-                            "page",
-                            json!({"from": from, "with": "setup link"}),
-                        )
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
+                    let person = gate.person().map_err(|why| (403, why))?;
+                    let detail = json!({"from": from, "with": "setup link"});
+                    let_in(engine, &person, "page.password_chosen", detail)
                 },
             );
-            match chosen {
-                Ok(token) => respond_with(
-                    stream,
-                    200,
-                    "application/json; charset=utf-8",
-                    b"{\"ok\":true,\"signed_in\":true}",
-                    &session_cookie(req, &token),
-                ),
-                Err((status, why)) => respond_json(stream, status, &json!({"error": why})),
-            }
+            let signed_in = chosen.and_then(|right| gate.begin(right, device_of(req), now()));
+            answer_sign_in(req, stream, signed_in)
         }
         (_, path) if path.starts_with("/api/") => {
             respond_json(stream, 401, &json!({"error": NO_PASSWORD_YET}))

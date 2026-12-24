@@ -5,13 +5,15 @@
 
 use std::path::{Path, PathBuf};
 
+use argon2::password_hash::phc::PasswordHash; // leak-gate: allow argon2 type import
 use argon2::password_hash::{PasswordHasher, PasswordVerifier}; // leak-gate: allow argon2 trait import
 use argon2::Argon2;
 use basics::random::random;
 use sha2::{Digest, Sha256};
 
-/// The shortest password taken. The page may face a network, where a short one is guessed.
-pub const MIN_LEN: usize = 12;
+/// The shortest new password taken (Latchwise's SI-5). The page may face a network, where a short one is guessed. One
+/// chosen when 12 were enough still signs in, until it is changed.
+pub const MIN_LEN: usize = 15;
 
 /// Where the password is kept for these settings: beside the settings file.
 pub fn file_for(settings_file: Option<&Path>) -> Option<PathBuf> {
@@ -23,8 +25,10 @@ pub fn file_for(settings_file: Option<&Path>) -> Option<PathBuf> {
 /// Where the page's sign-ins are kept for these settings: `page-sessions`, beside the password and with its reach,
 /// so that a restart (an update, a deploy) does not sign every browser out ([`crate::SignIns`]). Each line is one
 /// session: the SHA-256 of its token (never the token, so the file cannot be used to sign in), when it ends if it is not used
-/// again, the fingerprint of the password hash it was made under, and when it was made. Only its owner may read it.
-/// Setting or clearing the password removes it.
+/// again, the fingerprint of the password hash it was made under, when it was made, whose it is (the person's id), when it
+/// was last used, and what kind of device it was made on ([`crate::Device`]). Only its owner may read it.
+/// Setting or clearing the password removes it. New words go at the end of a line: an older Workroom reads the ones it
+/// knows and passes over the rest.
 pub fn sessions_file_for(settings_file: Option<&Path>) -> Option<PathBuf> {
     settings_file
         .and_then(Path::parent)
@@ -38,16 +42,34 @@ pub fn forget_sessions(settings_file: Option<&Path>) {
     }
 }
 
-/// The stored hash, as read now. None when there is no password (no file, or an empty one).
-pub fn stored(settings_file: Option<&Path>) -> Option<String> {
-    let text = std::fs::read_to_string(file_for(settings_file)?).ok()?;
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_string())
+const DAMAGED: &str = "nobody can sign in: the file with the page password (page-password, beside the settings file) is \
+     damaged or cannot be read. On the machine that runs Workroom, run `workroom password set`";
+
+/// The stored hash, as read now. None when there is no password (no file); an error, in words for the person, when there
+/// is a file that cannot be read or holds no hash as [`hash`] makes one.
+pub fn stored(settings_file: Option<&Path>) -> Result<Option<String>, String> {
+    let Some(file) = file_for(settings_file) else {
+        return Ok(None);
+    };
+    match std::fs::read_to_string(file) {
+        Ok(text) if whole(text.trim()) => Ok(Some(text.trim().to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => Err(DAMAGED.into()),
+    }
 }
 
-/// Is a password set for these settings?
-pub fn is_set(settings_file: Option<&Path>) -> bool {
-    stored(settings_file).is_some()
+/// Is this a whole Argon2id hash, no weaker than OWASP's minimum (Latchwise's SI-6)? One below it matches nothing.
+fn whole(text: &str) -> bool {
+    let Ok(h) = PasswordHash::new(text) else {
+        return false;
+    };
+    let at_least = |name: &str, least: u32| h.params.get_decimal(name).is_some_and(|n| n >= least);
+    h.algorithm.as_str() == "argon2id"
+        && at_least("m", 19_456)
+        && at_least("t", 2)
+        && at_least("p", 1)
+        && h.salt.is_some_and(|s| s.len() >= 16)
+        && h.hash.is_some_and(|out| out.len() >= 32)
 }
 
 /// A short fingerprint of a stored hash. A session remembers the one it was made under, so a changed or cleared
@@ -140,20 +162,51 @@ mod tests {
     fn the_password_is_kept_beside_the_settings_file_and_read_by_its_owner_alone() {
         let dir = std::env::temp_dir().join(format!("workroom-password-{}", std::process::id()));
         let cfg = dir.join("config.toml");
-        assert!(!is_set(Some(&cfg)));
+        assert_eq!(stored(Some(&cfg)), Ok(None));
         let path = file_for(Some(&cfg)).unwrap();
         assert_eq!(path, dir.join("page-password"));
         let chosen = made_up();
         save(&path, &hash(&chosen).unwrap()).unwrap();
-        assert!(is_set(Some(&cfg)));
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        assert!(verify(&chosen, &stored(Some(&cfg)).unwrap()));
-        std::fs::write(&path, "\n").unwrap();
-        assert!(!is_set(Some(&cfg)), "an empty file is no password");
-        let _ = std::fs::remove_dir_all(dir);
+        let kept = stored(Some(&cfg)).unwrap().unwrap();
+        assert!(verify(&chosen, &kept));
+        // Empty, cut short, not text, or weaker than what is made here in any one part: there, but nothing to sign in with.
+        let part = |n: usize| kept.split('$').nth(n).unwrap();
+        let (salt, out) = (part(4), part(5));
+        let weaker = [
+            ("$argon2id$", "$argon2i$"),
+            ("m=19456", "m=19455"),
+            ("t=2", "t=1"),
+            ("p=1", "p=0"),
+            (salt, &salt[..20]), // 15 bytes of its 16
+            (out, &out[..40]),   // 30 bytes of its 32
+        ]
+        .map(|(is, less)| {
+            let weaker = kept.replacen(is, less, 1);
+            assert_ne!(weaker, kept, "{less}");
+            assert!(PasswordHash::new(&weaker).is_ok(), "{less}: it reads"); // leak-gate: allow argon2 type, no secret
+            weaker
+        });
+        let damaged = ["\n", &kept[..kept.len() - 9], "$argon2id$"];
+        for damaged in damaged.into_iter().chain(weaker.iter().map(String::as_str)) {
+            std::fs::write(&path, damaged).unwrap();
+            let why = stored(Some(&cfg)).expect_err(damaged);
+            assert!(why.contains("page-password"));
+        }
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(stored(Some(&cfg)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(stored(Some(&cfg)), Ok(None), "no file, no password");
+    }
+
+    #[test]
+    fn a_password_that_was_long_enough_before_still_matches() {
+        let short = &made_up()[..12];
+        assert!(acceptable(short).is_err());
+        assert!(verify(short, &hash(short).unwrap()));
     }
 }
