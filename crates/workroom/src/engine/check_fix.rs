@@ -985,7 +985,10 @@ impl Engine {
             .check_line
             .wait(task_id, n, most, &|| !caller.waits())
         {
-            Seen::Unknown => self.run_kept(task_id, n).ok_or_else(|| no(
+            Seen::Unknown => self
+                .run_kept(task_id, n)
+                .or_else(|| Some((self.run_cut(task_id, n)?, "dropped")))
+                .ok_or_else(|| no(
                 404,
                 format!("there is no run {n} of yours: it ended long ago, or Workroom was started again before it ended. Ask for the check again with run_check"),
             )),

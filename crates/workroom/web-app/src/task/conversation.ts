@@ -37,10 +37,10 @@ export type Block =
   | { t: "check"; key: string; ts?: number; passed: boolean; failed: boolean; unsure: boolean; stopped: boolean; ci: boolean; words: string; why: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
   // The agent's own runs of a check (run_check): one line each, the command and output folded. `copy`: what a run in the
   // state `room` waits for is the task's copy of the ready-made build, not a place on the machine.
-  | { t: "tried"; key: string; run: number | null; command: string; state: string; copy: boolean;why: string; secs: number | null; failing: string[]; output: string }
+  | { t: "tried"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean;why: string; secs: number | null; failing: string[]; output: string }
   // The project's quick check, run by the agent on what the task changed so far: never shown as a check, whatever it
   // found. What it prints shows as it comes.
-  | { t: "quick"; key: string; run: number | null; command: string; state: string; copy: boolean;why: string; secs: number | null; output: string }
+  | { t: "quick"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean;why: string; secs: number | null; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
   // `clash`: it changed the same files as the work finished here.
   | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; clash?: boolean; done: boolean }
@@ -528,7 +528,7 @@ function openRun<T extends "quick" | "tried">(c: Building, t: T, d: any, state: 
 
 function showQuickCheck(c: Building, e: Ev, d: any) {
   const open = openRun(c, "quick", d, d.check_quick);
-  const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), copy: d.for === "copy", why: String(d.why ?? ""), output: String(d.output ?? ""), secs: secondsIn(d) };
+  const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), began: d.began === true, copy: d.for === "copy", why: String(d.why ?? ""), output: String(d.output ?? ""), secs: secondsIn(d) };
   if (open) Object.assign(open, now);
   else c.alone({ t: "quick", key: `e${e.id}`, ...now });
 }
@@ -536,13 +536,13 @@ function showQuickCheck(c: Building, e: Ev, d: any) {
 function showTriedCheck(c: Building, e: Ev, d: any) {
   const open = openRun(c, "tried", d, d.check_try);
   if (open) {
-    open.state = String(d.check_try); open.copy = d.for === "copy"; open.secs = secondsIn(d);
+    open.state = String(d.check_try); open.began = d.began === true; open.copy = d.for === "copy"; open.secs = secondsIn(d);
     open.failing = wordsIn(d.failing); open.output = String(d.output ?? ""); open.why = String(d.why ?? "");
     return;
   }
   // A note from before it carried the command has it in its words only.
   const command = d.command ?? (d.text ?? "").replace(/^The agent(?:'s run of| runs) `([\s\S]*)` in the check's sandbox[\s\S]*$/, "$1");
-  c.alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(command), state: String(d.check_try), copy: d.for === "copy", why: String(d.why ?? ""),
+  c.alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(command), state: String(d.check_try), began: d.began === true, copy: d.for === "copy", why: String(d.why ?? ""),
     secs: secondsIn(d), failing: wordsIn(d.failing), output: String(d.output ?? "") });
 }
 
