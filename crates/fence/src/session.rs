@@ -654,13 +654,14 @@ impl Session {
     /// the fence and everything in it (bubblewrap is started with "die with the parent"), and this call does not
     /// reach it.
     pub fn stop(&mut self) -> Vec<String> {
-        self.end_left();
         let mut stopped = Vec::new();
         for unit in std::mem::take(&mut self.units) {
             if stop_unit(&unit) {
                 stopped.push(unit);
             }
         }
+        // After the scopes: a scope whose programs are ended first is gone by itself, and is not named as stopped.
+        self.end_left();
         stopped
     }
 
