@@ -369,6 +369,9 @@ impl Engine {
             ));
         }
         let task_id = body["task"].as_i64().unwrap_or(0);
+        for named in [task_id, body["combine"].as_i64().unwrap_or(0)] {
+            self.no_side_as_task(&named.to_string())?;
+        }
         if task_id > 0 && self.task(task_id)?.project_id != project_id {
             return Err(no(400, "that task is not in this project"));
         }

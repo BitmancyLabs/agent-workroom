@@ -283,7 +283,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    &format!("SELECT t.id, p.path, p.base_branch FROM tasks t JOIN {projects} p ON p.id = t.project_id \
+                    &format!("SELECT t.id, p.path, p.base_branch FROM seen_tasks t JOIN {projects} p ON p.id = t.project_id \
                      WHERE t.state = 'merged' ORDER BY t.id"),
                     [],
                 )

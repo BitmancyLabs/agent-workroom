@@ -400,6 +400,8 @@ pub const ACTIONS: &[Action] = &[
     a("task.push", "pushed {branch} to {remote}"),
     a("task.draft_pr", "opened a draft pull request of {branch} into {into}"),
     a("task.discard", "discarded"),
+    a("side.ask", "asked on the side: {text}"),
+    a("side.discard", "discarded a side question"),
     a("try.make", "gave one task to {count} agents"),
     a("try.keep", "kept task {kept}, one of {count} attempts at the same work"),
     a("try.none", "kept none of {count} attempts at the same work"),

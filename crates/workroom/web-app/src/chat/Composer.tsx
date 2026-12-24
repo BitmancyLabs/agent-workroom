@@ -21,7 +21,7 @@ import { StatePill } from "../task/pills";
 import { chipLetters, filesIn, readAttachment, wireOf, type Picked } from "./attach";
 import { Thumb } from "./AttachChips";
 import { canCapture, pasteKeys, shortcutWords, takeScreenshot } from "./screenshot";
-import { giveBack, keepFiles, keepWords, openBox, readDraft, type Draft } from "./drafts";
+import { below, giveBack, keepFiles, keepWords, openBox, readDraft, type Draft } from "./drafts";
 import { bringBack, type Sent } from "./lastMessage";
 import { joinSpoken, stopDictation } from "./dictation";
 import { MicButton } from "./MicButton";
@@ -318,7 +318,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
     };
     void fill(readDraft(task)).then(() => { back.current.files = true; });
     back.current.words = true;
-    return openBox(task, (d) => { if (aui.composer().getState().isEmpty) { keepFocus(root.current); void fill(d); } });
+    return openBox(task, (d, more) => { if (more) { keepFocus(root.current); aui.composer().setText(below(aui.composer().getState().text, d.text)); } else if (aui.composer().getState().isEmpty) { keepFocus(root.current); void fill(d); } });
   }, [task, aui]);
   const backed = useRef(0);
   useEffect(() => {

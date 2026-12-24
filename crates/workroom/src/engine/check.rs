@@ -529,7 +529,7 @@ impl Engine {
             let tasks = self.db(|c| {
                 db::rows(
                     c,
-                    "SELECT id FROM tasks WHERE project_id = ?1",
+                    "SELECT id FROM seen_tasks WHERE project_id = ?1",
                     params![project_id],
                 )
             })?;

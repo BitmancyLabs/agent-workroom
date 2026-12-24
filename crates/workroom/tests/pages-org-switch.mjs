@@ -168,6 +168,12 @@ try {
     await b.until(`localStorage.getItem('workroom.org') === '${DESK}'`, "the project's organization", 5000).catch(() => {});
     ok((await opened()) === DESK && /letters/.test(await b.text("#project-page")), `${at}, so does a link to a project`, await opened());
     await open("Default"); await shut();
+    // A link to the side questions of a task of the other one.
+    await b.evaluate(`location.hash = '#side/${invite}'`);
+    await b.wait("#main #side-told", 10000).catch(() => {});
+    ok((await opened()) === DESK && /Side questions about\s+Write the invitation/.test(await b.text("#view-side h1")) && await has("#main #side-told"),
+      `${at}, and a link to a task's side questions`, `${await opened()} ${await b.text("#view-side")}`);
+    await open("Default"); await shut();
   };
   await walk("Default", "on a desktop"); await walk("Letters desk", "on a desktop"); await follow("on a desktop");
   await b.viewport(390, 844);

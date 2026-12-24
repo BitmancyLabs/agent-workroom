@@ -241,6 +241,37 @@ fn a_choice_that_was_only_written_is_brought_to_its_end_later() {
 }
 
 #[test]
+fn an_attempt_that_is_not_kept_takes_its_side_questions_along() {
+    let p = place("tries-side", false);
+    let (id, t) = attempts(&p, 2);
+    let ask = |task: i64| {
+        let row = p.e.row("tasks", task).unwrap();
+        let side = p.e.new_side(&row, "Why this way?").unwrap();
+        let sid = p.e.author_session(side).unwrap()["id"].as_i64().unwrap();
+        p.e.emit(side, sid, "say", json!({"text": "It is shorter."}));
+        let login = p.e.home.join(format!("login/s{sid}"));
+        std::fs::create_dir_all(login.join("projects")).unwrap();
+        (side, login)
+    };
+    let (kept, gone) = (ask(t[0]), ask(t[1]));
+    p.e.keep_attempt(p.project, id, &json!({"task": t[0]}))
+        .unwrap();
+    let said = |side: i64| {
+        let sql = "SELECT id FROM events WHERE task_id = ?1 AND kind = 'say'";
+        p.e.db(|c| db::rows(c, sql, params![side])).unwrap().len()
+    };
+    assert_eq!((p.state(t[1]), p.state(gone.0)), {
+        let ended = || "discarded".to_string();
+        (ended(), ended())
+    });
+    assert!(said(gone.0) == 0 && !gone.1.exists());
+    assert!(p.e.side_rows(t[1]).unwrap().is_empty());
+    // The kept one's stays with it.
+    assert_eq!(p.state(kept.0), "idle");
+    assert!(said(kept.0) == 1 && kept.1.exists());
+}
+
+#[test]
 fn one_an_earlier_workroom_finished_is_the_one_that_was_kept() {
     let p = place("tries-older", false);
     let (id, t) = attempts(&p, 2);

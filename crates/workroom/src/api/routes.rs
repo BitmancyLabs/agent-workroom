@@ -76,6 +76,11 @@ fn answer(
     org: Option<&str>,
     gone: &dyn Fn() -> bool,
 ) -> R<Value> {
+    // A side question is no task to ask for or act on: it is reached through its task alone. Looked up as a page reads,
+    // or an open task would wait here for a change that waits for the database.
+    if let [_, "tasks", id, ..] = parts {
+        reading(|| engine.no_side_as_task(id))?;
+    }
     // One task for several agents: refused as a whole until the page has its part.
     if parts.get(1) == Some(&"projects")
         && parts.get(3) == Some(&"tries")
@@ -91,6 +96,21 @@ fn answer(
         return Err(crate::engine::together::not_yet());
     }
     match (req.method.as_str(), parts) {
+        // Side questions (`engine::aside`): asked beside a task, which never sees them.
+        ("GET", ["api", "tasks", id, "sides"]) => reading(|| engine.sides_view(id_of(id)?)),
+        ("POST", ["api", "tasks", id, "sides"]) => engine.ask_aside(id_of(id)?, None, &body),
+        ("GET", ["api", "tasks", id, "sides", side]) => {
+            reading(|| engine.side_view(id_of(id)?, id_of(side)?))
+        }
+        ("POST", ["api", "tasks", id, "sides", side, "ask"]) => {
+            engine.ask_aside(id_of(id)?, Some(id_of(side)?), &body)
+        }
+        ("POST", ["api", "tasks", id, "sides", side, "stop"]) => {
+            engine.stop_aside(id_of(id)?, id_of(side)?)
+        }
+        ("POST", ["api", "tasks", id, "sides", side, "discard"]) => {
+            engine.discard_aside(id_of(id)?, id_of(side)?)
+        }
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
         ("GET", ["api", "state"]) => reading(|| {
             let mut state = engine.state()?;

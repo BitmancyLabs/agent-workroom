@@ -212,6 +212,8 @@ prints it as it is. Another document that names an action names one of these.
 | `task.push` | pushed {branch} to {remote} | Workroom |
 | `task.draft_pr` | opened a draft pull request of {branch} into {into} | Workroom |
 | `task.discard` | discarded | Workroom |
+| `side.ask` | asked on the side: {text} | Workroom |
+| `side.discard` | discarded a side question | Workroom |
 | `try.make` | gave one task to {count} agents | Workroom |
 | `try.keep` | kept task {kept}, one of {count} attempts at the same work | Workroom |
 | `try.none` | kept none of {count} attempts at the same work | Workroom |

@@ -550,7 +550,7 @@ impl Engine {
                 .db(|c| {
                     db::one(
                         c,
-                        "SELECT agent_report FROM tasks WHERE agent_report != '' \
+                        "SELECT agent_report FROM seen_tasks WHERE agent_report != '' \
                          AND json_extract(agent_report, '$.agent') = ?1 ORDER BY id DESC LIMIT 1",
                         params![agent.id],
                     )

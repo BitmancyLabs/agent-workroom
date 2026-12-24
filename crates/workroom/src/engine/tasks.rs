@@ -1333,8 +1333,18 @@ impl Engine {
     /// Give a task up: its sandboxes and its worktree go, its branch stays in the project. For a task that
     /// cannot be started, or whose work is not wanted.
     pub fn discard(&self, task_id: i64) -> R<Value> {
+        let done = self.discard_alone(task_id)?;
+        self.drop_sides(task_id);
+        Ok(done)
+    }
+
+    fn discard_alone(&self, task_id: i64) -> R<Value> {
         let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
+        // The worktree in a side question's row is its task's: it never goes with the question (`aside_gone.rs`).
+        if self.is_side(task_id) {
+            return Err(not_found("task", task_id));
+        }
         match TaskState::of(&task) {
             Some(TaskState::Merged) => {
                 return Err(no(

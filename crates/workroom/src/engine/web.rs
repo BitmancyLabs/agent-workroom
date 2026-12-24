@@ -275,9 +275,15 @@ pub(super) fn own_tools_of(agent: &agent::entry::AgentEntry) -> Own {
 }
 
 impl Engine {
-    /// The web tools the agent at work on this task is given; none only when its agent cannot be read.
+    /// The web tools the agent at work on this task is given; none only when its agent cannot be read, and in a side
+    /// question. Claude Code's own that are off in the task are off in a side question too, so that its request begins as
+    /// the task's does (`aside.rs`): for it this says what the task has, though it is given none of Workroom's.
     pub(super) fn web_for(&self, task_id: i64) -> Option<WebTools> {
-        let own = own_tools_of(&self.agent_of_task(task_id).ok()?);
+        let agent = self.agent_of_task(task_id).ok()?;
+        if agent.kind != AgentKind::Claude && self.is_side(task_id) {
+            return None;
+        }
+        let own = own_tools_of(&agent);
         Some(WebTools {
             searches: (own == Own::Nothing)
                 .then(|| self.agents().searches.clone())

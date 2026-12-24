@@ -602,8 +602,15 @@ mod tests {
     #[test]
     fn no_other_file_writes_who_runs_a_task() {
         // A new row, and the program that runs telling its own conversation's id and cost.
-        let allowed: [(&str, &str, &[&str]); 6] = [
+        let allowed: [(&str, &str, &[&str]); 8] = [
             ("engine/new_task.rs", "tasks", &WHO),
+            // A side question's row, as its task runs, and its conversation, which begins as a copy of the task's.
+            ("engine/aside.rs", "tasks", &WHO),
+            (
+                "engine/aside.rs",
+                "sessions",
+                &["agent", "agent_session", "agent_cost"],
+            ),
             ("engine/tasks.rs", "sessions", &["agent"]),
             ("engine/acp.rs", "sessions", &["agent_session"]),
             ("engine/turn/stream.rs", "sessions", &["agent_session"]),
@@ -642,7 +649,7 @@ mod tests {
                     if of.is_some_and(|(_, _, may)| {
                         columns.iter().all(|c| may.contains(&c.as_str()))
                     }) {
-                        seen.insert(name.clone());
+                        seen.insert((name.clone(), table));
                     } else {
                         wrong.push(format!("{name}: {table}.{}", columns.join(", ")));
                     }

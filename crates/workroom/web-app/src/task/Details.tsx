@@ -15,6 +15,7 @@ import { ClashingFiles, clashesInShort, useClashes } from "./ClashCount";
 import { Links } from "./Links";
 import { Requests } from "./Requests";
 import { SharedFolders } from "./Shares";
+import { SidesCard } from "./Sides";
 import { WhyThis } from "./WhyThis";
 import { grantWords } from "./Asks";
 import { act, api } from "../lib/api";
@@ -178,6 +179,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
 
       {v.task_rules?.length ? <TaskAllowed taskId={task.id} chat={chat} list={v.task_rules} /> : null}
 
+      {chat ? null : <SidesCard task={task.id} />}
       {chat ? null : <WhyThis taskId={task.id} />}
 
       <section className="d-card d-connected" aria-label="Connected work">

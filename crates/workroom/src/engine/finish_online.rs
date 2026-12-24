@@ -48,7 +48,7 @@ impl Engine {
         let row = self.db(|c| {
             db::one(
                 c,
-                "SELECT id FROM tasks WHERE project_id = ?1 AND (merge_sha = ?2 OR id = ?3) ORDER BY merge_sha = ?2 DESC LIMIT 1",
+                "SELECT id FROM seen_tasks WHERE project_id = ?1 AND (merge_sha = ?2 OR id = ?3) ORDER BY merge_sha = ?2 DESC LIMIT 1",
                 params![project_id, commit, versions::finished_task(message).unwrap_or(0)],
             )
         });

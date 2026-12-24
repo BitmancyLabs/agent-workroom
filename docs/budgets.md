@@ -22,6 +22,8 @@ the turn ran as, and who started it. What the turn uses is filled in **while it 
 by: the model, tokens in and out, tokens read from and written to the cache, and a cost in US dollars. So a turn
 counts what it used however it ends: by itself, by your stop, by a restart of Workroom, or by a crash. The same numbers
 are in the record, in the `usage` of the turn's `turn.end` entry, and of `workroom.recover` for a turn a restart cut.
+A [side question](agents.md#side-questions) about a task is a turn whose row names that task: every budget that counts the
+task counts it, once. The task's own Cost, in its details, is that of its own conversation without them.
 
 **Workroom has no price list and works out no price.** A number is in the meter only when the program reported
 it. What a program did not report is stored as unknown, with the reason in words, and is never counted as 0.

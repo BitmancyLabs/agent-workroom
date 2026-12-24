@@ -65,6 +65,10 @@ mod agents_page;
 mod ahead;
 mod allowed;
 mod archive;
+mod aside;
+mod aside_gone;
+#[cfg(test)]
+mod aside_tests;
 mod asking;
 mod attached;
 mod attempts;
@@ -1156,6 +1160,8 @@ pub struct Engine {
     after_looking: Mutex<HashSet<i64>>,
     /// The files each open task has changed, as last read (`same_files.rs`).
     changed_files: Mutex<HashMap<i64, same_files::Changed>>,
+    /// Tasks beside which something is being asked now (`aside.rs`): one side question of a task at a time.
+    asides: Mutex<HashSet<i64>>,
     /// The changes of agents' notes that the database does not have to their end yet (`agent_notes.rs`).
     note_changes: Mutex<agent_notes::Unended>,
     /// How many files of a task clash with the newest version of its project, as last worked out (`clash_count.rs`).

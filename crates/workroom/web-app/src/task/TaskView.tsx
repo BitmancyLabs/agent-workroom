@@ -43,6 +43,7 @@ import type { Place, Tab, Want } from "../lib/openTask";
 import { SHOWN_MS, showPlace } from "./showPlace";
 import { ownWordsOf, ownWordsUsed } from "../lib/ownWords";
 import { useNav } from "../lib/route";
+import { AskAside } from "./Sides";
 import { AsideButton } from "../shell/AsideButton";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
 import { CHAT_WORDS } from "../lib/chats";
@@ -506,6 +507,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
           {/* One group, at the right end of whichever line it is on. */}
           <div className="head-end ml-auto flex flex-none items-center gap-2">
+            {chat || ["new", "discarded"].includes(task.state) ? null : <AskAside task={id} />}
             {phone ? null : nextStep}
             <Button id="t-panel" variant="ghost" size="icon" className="text-muted-foreground" aria-controls="details" aria-expanded={detailsShown}
               aria-label={withKeys(`${detailsShown ? "Hide" : "Show"} the details`, detailsKeys)} title={withKeys(`${detailsShown ? "Hide" : "Show"} the details`, detailsKeys)}

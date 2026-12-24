@@ -14,7 +14,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT t.id AS id FROM tasks t JOIN workflow_versions v ON v.sha = t.workflow_sha \
+                    "SELECT t.id AS id FROM seen_tasks t JOIN workflow_versions v ON v.sha = t.workflow_sha \
                      WHERE t.state NOT IN ('merged', 'discarded') AND v.parsed LIKE '%\"stall_secs\"%'",
                     [],
                 )
