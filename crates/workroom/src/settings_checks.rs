@@ -363,7 +363,9 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
                     "{} reports a cost only if it chooses to (over the Agent Client Protocol it is optional)",
                     kind.name()
                 )),
-                (Measure::Tokens, Protocol::Acp) => Some(format!("{} reports no tokens for a turn", kind.name())),
+                (Measure::Tokens, _) if !crate::budgets::says_tokens(kind) => Some(
+                    "not every program says how many tokens a turn used".to_string(),
+                ),
                 (Measure::Usd, _) if own_server => Some(
                     "its model runs on a server of your own, for which no program reports a cost".to_string(),
                 ),
@@ -526,6 +528,35 @@ fn new_work_needs_no_sign_in(agents: &settings::Agents, dirs: &[String]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A budget in tokens is only doubted for a program Workroom does not know: the others say what they used.
+    #[test]
+    fn a_budget_in_tokens_is_doubted_only_for_a_program_that_may_not_say_them() {
+        let dir =
+            std::env::temp_dir().join(format!("workroom-doctor-tokens-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.toml");
+        let mut text = "[agent]\nprogram = \"/bin/sh\"\nlogin_file = \"none\"\n\n\
+                        [accounts.other]\nkind = \"acp\"\nprogram = \"/bin/sh\"\n"
+            .to_string();
+        let accounts = ["antigravity", "copilot", "other"];
+        for id in accounts {
+            for measure in ["tokens", "usd"] {
+                text += &format!(
+                    "\n[budgets.{id}-{measure}]\nscope = \"account:{id}\"\nmeasure = \"{measure}\"\nlimit = 5\nperiod = \"day\"\n"
+                );
+            }
+        }
+        std::fs::write(&file, text).unwrap();
+        let settings = Settings::load_from(Some(file)).unwrap();
+        let said = budget_checks(&settings, None, &dir.join("data"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(said.len(), 6);
+        for c in &said {
+            let sure = c.words.contains("-tokens:") && !c.words.starts_with("other-");
+            assert_eq!(c.status == Status::Pass, sure, "{}", c.words);
+        }
+    }
 
     #[test]
     fn no_sign_in_is_needed_only_where_all_new_work_runs_as_a_server_account() {

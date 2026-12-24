@@ -46,9 +46,8 @@ fn expected_missing(agent: &AgentEntry, measure: Measure) -> Option<String> {
             "{name} has reported no cost in US dollars: over the Agent Client Protocol a cost is optional, and \
              Workroom works out no price of its own"
         )),
-        // Of a program Workroom does not know: the others say theirs (`acp_used.rs`).
         (Measure::Tokens, Protocol::Acp) => {
-            (agent.kind == AgentKind::Acp).then(|| no_acp_tokens(agent.kind))
+            (!budgets::says_tokens(agent.kind)).then(|| no_acp_tokens(agent.kind))
         }
         (Measure::Usd, _) => agent.server.as_ref().map(|_| SERVER_NO_COST.to_string()),
         (Measure::Tokens, _) => None,
