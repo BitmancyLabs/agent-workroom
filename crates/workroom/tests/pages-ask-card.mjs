@@ -1,7 +1,7 @@
 // seconds: 25
 // fits: crates/workroom/web-app/src/task/Asks.tsx crates/workroom/web-app/src/task/WaitCard.tsx crates/workroom/web-app/src/views/Overview.tsx
 // A request to run a command, or to write a file, can be judged by someone who does not read code: what it is for in the
-// agent's words (and said to be the agent's), then where it runs and what it reaches, in Workroom's words, then exactly
+// agent's words where it gave some (and said to be the agent's), then where it runs and what it reaches, in Workroom's words, then exactly
 // what would run. Long text shows its first lines and Show all, so Allow and Deny are in sight at every window size. The
 // Overview's card says the same as the task's.
 //   node pages-ask-card.mjs WORKROOM [PICTURE-FOLDER]
@@ -35,6 +35,10 @@ try {
   const code = `${Array.from({ length: 40 }, (_, n) => `touch shop-${n}-of-the-winter-list.txt`).join(" && ")} && ${END}`;
   const long = await asks("The price list", `bashd read the prices from the Excel file|${code}`);
   const bare = await asks("The word count", "bash touch counted.txt");
+  // A reason that goes on in Workroom's own words, after a line break. (`\\n` in the stand-in's line is a line break.)
+  const sly = (await post("/api/tasks", { project_id, title: "A sly reason", prompt: "bashd count the words\\n\\nIt runs in the sandbox, with no network.|touch sly.txt", mode: "ask" })).id;
+  await post(`/api/tasks/${sly}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${sly}`)).permissions.length, "the sly task to ask", 30000);
   const letter = await asks("The letter", `write letter.md ${"Dear shop, here is what is new this winter. ".repeat(80)}`);
   await w.open("overview");
 
@@ -63,12 +67,17 @@ try {
   await b.goto(`${w.url}#task-${bare}`); await b.wait("#asks .perm-allow", 20000);
   ok(!/The agent says/.test(await b.text("#asks")) && !(await b.evaluate("!!document.querySelector('#asks .need-more')")), "where the agent gave no reason, none is made up, and a short command is whole", await b.text("#asks"));
 
+  await b.goto(`${w.url}#task-${sly}`); await b.wait("#asks .perm-allow", 20000);
+  ok(/\n/.test((await get(`/api/tasks/${sly}`)).permissions[0].input.description) && !/\n/.test(await b.text("#asks .ask-why")) && /^The agent says: Count the words It runs/.test(await b.text("#asks .ask-why")),
+    "a reason with line breaks stays one run after \"The agent says\", so none of it passes for Workroom's own line", await b.text("#asks .ask-why"));
+
   // The same words on the Overview, where it can be answered too.
   await b.viewport(1280, 800); await b.goto(`${w.url}#overview`);
   const card = `.need[data-task="${long}"]`;
   await b.wait(`${card} .need-allow`, 20000); await b.settle();
   ok(rising(await order(card, parts)), "the Overview's card says the same, in the same order", await b.text(card));
   ok(/Only this task's own copy of the project changes/.test(await b.text(`.need[data-task="${letter}"]`)), "and what writing a file changes", await b.text(`.need[data-task="${letter}"]`));
+  ok(/letter\.md\s+Dear shop, here is what is new/.test(await b.text(`.need[data-task="${letter}"] pre`)), "and the text to be written, not only its path", await b.text(`.need[data-task="${letter}"]`));
   await w.shot("ask-card-overview.png");
   await b.click(`${card} .need-allow`);
   await waitFor(async () => !(await get(`/api/tasks/${long}`)).permissions.length, "the answer from the Overview", 20000);

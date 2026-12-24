@@ -580,7 +580,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 #asks .ask-card { margin:8px 0 0 40px; }
 .ask-card .head { display:flex; align-items:center; gap:8px; } .ask-card .head .wait { margin-left:auto; font-size:12px; color:var(--wb-muted); font-weight:400; }
 .ask-card .head h4 { margin:0; font-size:14.5px; } .ask-card .head h4::before { content:"● "; }
-.ask-why { font-size:15px; line-height:1.45; color:var(--wb-ink); overflow-wrap:anywhere; white-space:pre-line; } .ask-why .ask-says { color:var(--wb-muted); font-size:13px; }
+.ask-why { font-size:15px; line-height:1.45; color:var(--wb-ink); overflow-wrap:anywhere; } .ask-why .ask-says { color:var(--wb-muted); font-size:13px; }
 .ask-card .ask-why { margin:6px 0 2px; }
 .ask-card pre { margin:8px 0 6px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .ask-card pre[data-slot=exactly] { margin:0; padding:0; border:0; background:none; max-height:none; overflow:visible; }

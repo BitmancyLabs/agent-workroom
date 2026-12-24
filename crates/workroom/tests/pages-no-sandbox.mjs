@@ -52,6 +52,11 @@ try {
   }
   await b.goto(`${w.url}#overview`); await b.wait(`.need[data-task="${id}"] .need-allow`, 20000);
   ok(/The sandbox is off: it runs as you/.test(await b.text(`.need[data-task="${id}"]`)), "so does its card on the Overview, beside Allow", await b.text(`.need[data-task="${id}"]`));
+  const { id: writes } = await post("/api/tasks", { project_id: pid, title: "Write the notes", prompt: "write two.txt two", mode: "ask" });
+  await post(`/api/tasks/${writes}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${writes}`)).permissions.length, "a file to be asked about", 30000);
+  await b.goto(`${w.url}#task-${writes}`); await b.wait("#asks .note", 20000);
+  ok(/The sandbox is off: a file is changed as if you did it yourself, wherever it is/.test(await b.text("#asks .note")), "and a request to write a file", await b.text("#asks"));
   await b.goto(`${w.url}#task-${id}`); await b.wait("#asks .note", 20000);
   await b.viewport(1280, 900, false); await b.reload(); await b.wait("#d-wall", 20000);
   const wall = await b.text("#d-wall");
