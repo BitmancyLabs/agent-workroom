@@ -22,6 +22,9 @@ use super::*;
 const WROTE: &str = "wrote";
 /// The key that says what Workroom asked in the item's newest turn of that kind.
 const ASKED: &str = "workroom_asked";
+/// How long after its last turn an agent that comes back to an item goes on in its conversation, in seconds. Model
+/// services keep what they read of a conversation for an hour at most; after that, all of it is read and paid again.
+const GOES_ON_SECS: i64 = 3600;
 /// Why the writer is passed over once its turn ended for it.
 pub(super) const SIGNED_OUT: &str = "its account is not signed in any more";
 
@@ -393,6 +396,31 @@ impl Engine {
         Ok(true)
     }
 
+    /// The step's own agent has the item again after another agent's turn, as when a review sent it back: where it wrote
+    /// the work, a short while ago, it goes on in the conversation it wrote it in and doesn't read everything again. Not
+    /// in a step that only reads, or that wants a new conversation (`conversation: new`). Asked with that agent on the
+    /// item already. Says whether it does.
+    pub(super) fn comes_back(&self, task_id: i64, sid: i64) -> R<bool> {
+        let step = self.step_now(&self.row("tasks", task_id)?);
+        let ended = self.flow_kept(task_id, WROTE)["ts"].as_i64().unwrap_or(0);
+        if step["access"] == crate::workflows::ACCESS_READ
+            || step["conversation"] == crate::workflows::CONVERSATION_NEW
+            || crate::clock::clock() - ended > GOES_ON_SECS
+        {
+            return Ok(false);
+        }
+        // Its account rests, so the turn will go on with the next one of `agent.fallback`. Where the item was moved to
+        // that one before and the work was written there, it goes back there now, in that conversation; else the turn's
+        // start moves it, in a new one.
+        if let Some(moved) = self.fallback_to(task_id) {
+            if text(&self.flow_kept(task_id, WROTE), "account") != moved.to {
+                return Ok(false);
+            }
+            self.fall_back(task_id, &moved.to)?;
+        }
+        self.writer_goes_on(task_id, sid)
+    }
+
     /// The turn `turn_id` has begun, on something Workroom asked for.
     pub(super) fn ask_kept(&self, task_id: i64, turn_id: i64, extra: &composer::Extra, f: &ForAsk) {
         self.flow_keep(
@@ -543,7 +571,7 @@ impl Engine {
             WROTE,
             &json!({"agent": task["named_agent"], "name": task["agent_name"], "account": self.agent_id(task_id),
                 "program": task["runs_program"], "step": step, "turn": turn,
-                "conversation": session["agent_session"], "cost": session["agent_cost"]}),
+                "conversation": session["agent_session"], "cost": session["agent_cost"], "ts": crate::clock::clock()}),
         );
     }
 

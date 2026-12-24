@@ -330,7 +330,7 @@ impl Engine {
         // The item's account rests after its usage limit: where the person listed accounts to go on with
         // (`agent.fallback`), the item moves to the next one free, in a new conversation.
         // The move is made here, and given back with the rest when no turn starts; it is said once the turn is there.
-        let moved = self.fallback_to(task_id);
+        let mut moved = self.fallback_to(task_id);
         let mut other_kind = false;
         if let Some(super::rest::Moved { to, .. }) = &moved {
             put_on.changed = true;
@@ -338,9 +338,17 @@ impl Engine {
             (session, task) = self.session_and_task(asked)?;
         }
         // The account is settled: where it is the one the work was written with, its conversation is there still.
-        if let (Some(sw), true) = (&mut switch, ask.as_ref().is_some_and(|a| a.writer)) {
-            if self.writer_goes_on(task_id, asked.sid)? {
-                sw.goes_on();
+        if let Some(sw) = &mut switch {
+            let goes_on = match &ask {
+                Some(a) => a.writer && self.writer_goes_on(task_id, asked.sid)?,
+                None => self.comes_back(task_id, asked.sid)?,
+            };
+            if goes_on {
+                sw.goes_on(&self.agent_id(task_id));
+                // Its conversation is on the account the item was moved to: that was said when it moved, and nothing of
+                // it is new.
+                moved = None;
+                other_kind = false;
                 (session, task) = self.session_and_task(asked)?;
             }
         }

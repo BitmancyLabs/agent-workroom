@@ -471,12 +471,18 @@ impl Engine {
         let sid = self
             .worktree_and_session(task_id, &at.actor)
             .map_err(|r| r.text)?;
-        // Another agent than the one that ran last does not go on in that one's conversation.
-        if put.switched {
+        // Another agent than the one that ran last does not go on in that one's conversation, but in its own where it
+        // wrote the work a short while ago. It is told the item all the same: a program that cannot find that
+        // conversation starts a new one.
+        if put.switched || at.step["conversation"] == crate::workflows::CONVERSATION_NEW {
             self.fresh_conversation(task_id, sid)?;
         }
+        let comes_back = put.switched && self.comes_back(task_id, sid).map_err(|r| r.text)?;
+        if comes_back {
+            parts.push(WROTE_IT.to_string());
+        }
         let session = self.row("sessions", sid).map_err(|r| r.text)?;
-        let told_item = session["agent_session"].as_str().unwrap_or("").is_empty();
+        let told_item = comes_back || session["agent_session"].as_str().unwrap_or("").is_empty();
         if told_item {
             parts.push(format!("The item: {}\n\n{}", text("title"), text("prompt")));
         }

@@ -88,7 +88,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   const idle = idleSteps([step]).length > 0;
   // What its agent may do, and the check beside it, are asked where an agent is started.
   const works = !final(step) && startsAgent(step), reads = step.access === "read", beside = !!step.beside?.length;
-  const settles = step.stop_rest_on ?? [];
+  const anew = step.conversation === "new", settles = step.stop_rest_on ?? [];
   const settle = (word: string) => {
     const next = settles.includes(word) ? settles.filter((w) => w !== word) : [...settles, word];
     onKey("stop_rest_on", next.length ? next : undefined);
@@ -138,7 +138,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
       </Field>
       {own && (
         <p id="wf-reads-own" role="note" className="-mt-3 flex items-start gap-1.5 text-xs text-foreground"><CircleAlert className="mt-px size-3.5 shrink-0 text-wb-s-amber" aria-hidden />
-          {`The same agent works in ${own}, so here it reads its own work, in the same conversation. Pick another agent for a fresh look.`}</p>
+          {`The same agent works in ${own}, so here it reads its own work${anew ? "" : ", in the same conversation"}. Pick another agent for a fresh look.`}</p>
       )}
       <StepPrompt org={org} workflow={workflow} step={step.id} path={step.prompt} readOnly={readOnly}
         onPick={(p) => onKey("prompt", p)} />
@@ -177,6 +177,15 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
               <Switch id="wf-reads" checked={reads} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("access", c ? "read" : undefined)} />
             </div>
             <p className="text-xs text-muted-foreground">{reads ? "It says what it found, and changes nothing. For a review, say." : "Off: it may change the work."}</p>
+          </div>
+          <div className="grid gap-1">
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="wf-anew" className="text-sm">Start a new conversation each time</Label>
+              <Switch id="wf-anew" checked={anew} disabled={readOnly} onCheckedChange={(c: boolean) => onKey("conversation", c ? "new" : undefined)} />
+            </div>
+            <p className="text-xs text-muted-foreground">{anew ? "It is told the item again and remembers nothing of its earlier turns."
+              : reads ? "Off: after another agent's turn it starts a new one by itself."
+              : "Off: when an item comes back within an hour, the agent that wrote the work still knows it."}</p>
           </div>
           {(beside || (reads && has(step, FOLLOWS))) && (
             <div className="grid gap-1">
