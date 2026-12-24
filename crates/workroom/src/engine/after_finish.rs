@@ -55,7 +55,7 @@ fn limit_of(about: &Value) -> i64 {
 /// How the last run of a task's own command went.
 pub(super) enum OwnRun {
     Runs,
-    /// `at`: when it ended.
+    /// `at`: when it ended. `well`: nothing says that it failed.
     Ended {
         well: bool,
         at: i64,
@@ -178,19 +178,19 @@ fn keep_end(run: &Path) {
     let _ = crate::fsutil::write_atomic(&kept, how.as_bytes(), crate::fsutil::WriteOpts::default());
 }
 
-/// The task whose run has its folder and did not start: Workroom was stopped in between, today. One that could not start
-/// was told of, and has its `result`.
-fn never_began(run: &Path) -> Option<i64> {
+/// The task whose run has its folder and did not start, as Workroom was stopped in between, and whether that was today.
+/// One that could not start was told of, and has its `result`.
+fn never_began(run: &Path) -> Option<(i64, bool)> {
     let (task, time) = run
         .file_name()?
         .to_str()?
         .strip_prefix('t')?
         .split_once('-')?;
     let began: i64 = time.split('-').next()?.parse().ok()?;
-    if run.join("result").exists() || now() - began > 24 * 60 * 60 {
+    if run.join("result").exists() {
         return None;
     }
-    task.parse().ok()
+    Some((task.parse().ok()?, now() - began <= 24 * 60 * 60))
 }
 
 impl Engine {
@@ -435,7 +435,8 @@ impl Engine {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |t| i64::try_from(t.as_secs()).unwrap_or(0));
         Some(OwnRun::Ended {
-            well: result.trim() == "done",
+            // One that cannot be judged ended with 0, and would end so each time.
+            well: matches!(result.trim(), "done" | "unsure"),
             at,
         })
     }
@@ -658,9 +659,12 @@ impl Engine {
             if run.join("about.json").is_file() {
                 let me = self.clone();
                 std::thread::spawn(move || me.after_finish_watch(run));
-            } else if let Some(task) = never_began(&run) {
-                // One that nothing waits for has no row that would tell of it (`finish_commands_resume`).
-                if std::fs::write(run.join("told"), "").is_ok() {
+            } else if let Some((task, today)) = never_began(&run) {
+                // One that nothing waits for has no row that would tell of it (`finish_commands_resume`). One of days ago
+                // is told of where the command for several still comes for its task.
+                if (today || self.finish_group_waits_for(task, &run))
+                    && std::fs::write(run.join("told"), "").is_ok()
+                {
                     keep_end(&run);
                     self.after_finish_never_began(&[task], false);
                 }

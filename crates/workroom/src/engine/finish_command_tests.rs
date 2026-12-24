@@ -842,3 +842,85 @@ fn an_end_that_was_said_and_not_kept_is_known_after_a_restart() {
     assert!(p.e.after_finish_last(7, 0).unwrap().ends_with("t7-100-1"));
     assert!(p.e.after_finish_end_of(7, 101).is_none());
 }
+
+/// Such a command ends so each time, and there is nothing to run again.
+#[test]
+fn one_whose_own_command_cannot_be_judged_is_not_left_out() {
+    let p = place("fc-unsure", false);
+    let one = p.task("a.txt", "2\n");
+    p.sets_unwaited("sh -c 'true | cat; true'", &p.once("go", "$WORKROOM_TASKS"));
+    p.opens("go");
+    p.finish(one).unwrap();
+    p.wait("it ran for it", || p.wrote() == [one.to_string()]);
+    let run = p.e.after_finish_last(one, 0).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(run.join("result")).unwrap(),
+        "unsure"
+    );
+}
+
+#[test]
+fn a_task_that_is_taken_up_again_leaves_nothing_owed_for_ever() {
+    let p = place("fc-taken-up", false);
+    let [one, two, three, four] = ["a.txt", "b.txt", "c.txt", "d.txt"].map(|f| p.task(f, "2\n"));
+    let mended = p.dir.join("mended");
+    let writes = p.once("go", "$WORKROOM_TASKS");
+    p.sets_unwaited(
+        "",
+        &format!("[ -e '{}' ] || exit 1; {writes}", mended.display()),
+    );
+    p.opens("go");
+    p.held(|| {
+        p.finish(one).unwrap();
+        p.finish(two).unwrap();
+    });
+    p.wait("it failed for both", || p.group_failed());
+    // The person wrote to it again.
+    p.set("UPDATE tasks SET state = 'idle' WHERE id = ?1", two);
+    p.opens("mended");
+    p.finish(three).unwrap();
+    p.wait("nothing is owed", || {
+        p.wrote().len() == 1 && p.e.finish_commands(p.project).unwrap().is_empty()
+    });
+    p.finish(four).unwrap();
+    p.wait("the next ran", || p.wrote().len() == 2);
+    assert_eq!(p.wrote(), [format!("{one} {three}"), four.to_string()]);
+}
+
+/// Workroom was stopped just before a task's own command, and was away for days.
+#[test]
+fn one_whose_own_command_never_began_days_ago_is_told_of_and_holds_up_no_other() {
+    let p = place("fc-days", false);
+    let (one, two) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+    p.sets_unwaited("true", &p.once("go", "$WORKROOM_TASKS"));
+    p.finish(one).unwrap();
+    p.wait("it runs", || {
+        p.e.finish_group_runs(p.project).unwrap().is_some()
+    });
+    p.opens("go");
+    p.wait("it ended", || {
+        p.standing(one) == "finished" && p.e.finish_rows(p.project).is_empty()
+    });
+    let (at, runs) = (now() - 200_000, p.e.home.join("after-finish"));
+    p.held(|| {
+        std::fs::remove_dir_all(&runs).unwrap();
+        std::fs::create_dir_all(runs.join(format!("t{one}-{at}"))).unwrap();
+        p.set("DELETE FROM events WHERE task_id = ?1", one);
+        let sql =
+            "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, went) \
+                   VALUES (?1, ?2, 1, ?3, 1, 'in', '', ?3)";
+        p.e.db(|c| db::exec(c, sql, params![one, p.project, at]))
+            .unwrap();
+    });
+    assert_eq!(p.standing(one), "finishing");
+    p.e.after_finish_resume();
+    assert_eq!(
+        p.standing(one),
+        "finished",
+        "it is told that it did not start"
+    );
+    p.finish(two).unwrap();
+    p.wait("the other's", || {
+        p.wrote() == [one.to_string(), two.to_string()]
+    });
+}

@@ -10,7 +10,7 @@
 //!   anyway". The person can go on anyway while it runs, too.
 //! - **Once for all of them** (`projects.after_group`): a second command that runs when nobody waits in the line any
 //!   more, or when the first of them has waited long enough (`projects.after_group_wait`). It is told which tasks it is
-//!   for: those whose own command ended well. One whose own still runs, or failed, is in a later one. While it runs,
+//!   for: those whose own command did not fail. One whose own still runs, or failed, is in a later one. While it runs,
 //!   nothing goes into the project. The person can turn that off for a command that takes the commit it is told of, not
 //!   what is in the folder (`projects.after_group_waits`). Either way there is one run at a time, and those finished
 //!   meanwhile are the next ones. Where nothing waits for it, one that did not end well stops nobody: the tasks it was
@@ -148,13 +148,14 @@ impl Engine {
         self.db(|c| {
             let tx = db::write_tx(c)?;
             // It stands for the last one of the same tasks, or of some of them. One of other tasks that did not end well
-            // stays beside it.
+            // stays beside it. A task that is not in the project any more is in no later one, so it keeps none here.
             db::exec(
                 &tx,
                 "DELETE FROM finish_command WHERE project_id = ?1 AND kind = ?2 AND NOT EXISTS (SELECT 1 FROM \
                  json_each(CASE WHEN json_valid(finish_command.tasks) THEN finish_command.tasks ELSE '[0]' END) t \
-                 WHERE t.value NOT IN (SELECT value FROM json_each(?3)))",
-                params![project_id, kind, list],
+                 WHERE t.value NOT IN (SELECT value FROM json_each(?3)) AND (kind != 'group' OR EXISTS \
+                 (SELECT 1 FROM tasks WHERE id = t.value AND state = ?4)))",
+                params![project_id, kind, list, TaskState::Merged.as_str()],
             )?;
             db::exec(
                 &tx,
@@ -417,6 +418,18 @@ impl Engine {
             rows.iter()
                 .filter_map(|r| r["run"].as_str())
                 .any(|run| run.is_empty() || ended(Path::new(run)).is_none())
+        })
+    }
+
+    /// Whether the command for all that was finished together is still to run for the task, and waits for the end of this
+    /// run of its own.
+    pub(super) fn finish_group_waits_for(&self, task_id: i64, run: &Path) -> bool {
+        self.finish_row(task_id).is_some_and(|r| {
+            r["state"] == "in"
+                && self
+                    .after_finish_last(task_id, r["since"].as_i64().unwrap_or(0))
+                    .as_deref()
+                    == Some(run)
         })
     }
 
