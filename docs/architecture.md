@@ -342,7 +342,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    discards the task, it is ended too.
    Just before its sandbox starts, a run takes a place on the machine (`Lines::place`), and so do the project's check,
    its setup, the command that writes its made files and a workflow's command: with too little memory free for one more they wait, oldest first, before their
-   time begins; a setup that took little the last times (`engine/command_memory.rs`) waits for little (`flow_heavy_commands.py`; [agents.md](agents.md#heavy-commands-wait-for-each-other)).
+   time begins; a setup that took little the last times (`engine/command_memory.rs`), and Workroom's own
+   reader for a check in the person's own words, held to what it was measured to need, wait for little (`flow_heavy_commands.py`; [agents.md](agents.md#heavy-commands-wait-for-each-other)).
    An agent program that takes no remote tools (Pi through its ACP adapter, say) runs the same from its shell:
    `run-check [--quick | COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
    the PATH, and asks the same tool on Workroom's own path through the sandbox's relay socket; it ends with 0 when the

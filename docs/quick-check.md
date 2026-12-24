@@ -71,6 +71,13 @@ it on a short part of the file. If it ends there, the file is too big: the card 
 anything. Put a smaller copy in the project, or tell the agent to try the check on another file. If it does not end there
 either, the rule never ends, and that goes back to the agent.
 
+**It does not wait for other tasks' builds.** Reading your files needs little memory (about 20 MB for a few files or for
+5,000 small ones, 125 MB for a workbook of 10,000 rows and 12 columns), so the look at them, the trial and each later run
+start as soon as 512 MB are free beside what is to [stay free](agents.md#heavy-commands-wait-for-each-other). They are
+held to that. When your files or a rule take more, Workroom does the same once more as a big command, which waits for
+room as a build does; the task says that it waits, and nothing is wrong with your check. `machine.command_memory`, when
+you set it, holds here too.
+
 **Your yes belongs to exactly the files you were shown.** Each time an agent asks for the check, Workroom compares the
 files with those. When a later task changed a rule, when somebody changed one by hand, or when a check was made again and
 finished without a yes, the check is not used. You read that the rules changed since you said yes, see the new ones tried

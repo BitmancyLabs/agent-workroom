@@ -8,6 +8,7 @@
 //! metadata, as the agent's has none, so a command that runs git finds no repository. It may run for
 //! `CHECK_TIMEOUT` at most. The result changes nothing by itself: nothing is merged or refused because of it.
 
+use super::command_memory::Ceiling;
 use super::parts::Followed;
 use super::*;
 use std::cell::Cell;
@@ -215,6 +216,8 @@ pub(super) struct Limits<'a> {
     silent: Option<Duration>,
     /// Set when it is to end now.
     stop: Option<&'a AtomicBool>,
+    /// The memory it is held to, when that is less than any other's.
+    ceiling: Option<&'a Ceiling>,
 }
 
 impl From<Duration> for Limits<'_> {
@@ -223,6 +226,7 @@ impl From<Duration> for Limits<'_> {
             most,
             silent: None,
             stop: None,
+            ceiling: None,
         }
     }
 }
@@ -235,7 +239,19 @@ impl<'a> Limits<'a> {
             most: HEAVY_CHECK_TIMEOUT,
             silent: Some(silent_timeout()),
             stop: Some(stop),
+            ceiling: None,
         }
+    }
+
+    /// The same, held to the memory `ceiling` says, if one is given.
+    pub(super) fn within(self, ceiling: Option<&'a Ceiling>) -> Limits<'a> {
+        Limits { ceiling, ..self }
+    }
+
+    /// The most memory its sandbox may hold, `most` when it has no ceiling, as systemd reads it.
+    pub(super) fn memory_max(&self, most: &str) -> String {
+        self.ceiling
+            .map_or_else(|| most.to_string(), |c| c.bytes().to_string())
     }
 
     /// Both limits of an agent's run, for the description of the tool that starts it.
@@ -878,6 +894,7 @@ impl Engine {
         if let Some(given) = quick {
             given.show_in(&mut start);
         }
+        let mut limit: Limits<'a> = limits.into();
         // A check that starts sandboxes or a browser runs many more processes and threads than one test program.
         let heavy = !needs.is_empty();
         if std::env::var_os("XDG_RUNTIME_DIR").is_some()
@@ -885,7 +902,7 @@ impl Engine {
         {
             start.scope = Some(Scope {
                 unit: None,
-                memory_max: if heavy { "8G" } else { "4G" }.to_string(),
+                memory_max: limit.memory_max(if heavy { "8G" } else { "4G" }),
                 tasks_max: if heavy { 4096 } else { 512 },
                 extra_props: Vec::new(),
             });
@@ -940,7 +957,6 @@ impl Engine {
                         let _ = worktree::view_work_at(&view_dir, fence::bwrap::SANDBOX_WORK);
                     }
                 };
-                let mut limit = limits.into();
                 limit.most = limit.most.min(if heavy {
                     HEAVY_CHECK_TIMEOUT
                 } else {
@@ -1292,6 +1308,7 @@ impl Engine {
         let full = || disk.as_ref().and_then(|w| w.ended());
         // It may be paused while memory is short, which is not a part of its time.
         let memory = self.watch_command(child.id());
+        let past = || limits.ceiling.is_some_and(|c| c.is_past(memory.most()));
         let quiet = Cell::new(Quiet {
             writes: 0,
             since: Instant::now(),
@@ -1315,7 +1332,7 @@ impl Engine {
             &mut child,
             limits.most,
             || memory.paused_for(),
-            || asked() || full().is_some() || silent(),
+            || asked() || full().is_some() || past() || silent(),
             |child| {
                 kill_group(child);
                 if let Some(unit) = run.unit() {
@@ -1356,6 +1373,17 @@ impl Engine {
                 FencedEnd::Ended(fence.outcome(&run, status))
             }
         };
+        if let (Some(ceiling), FencedEnd::Ended(outcome)) = (limits.ceiling, &end) {
+            // How it ends when the kernel held it to its ceiling: the program killed (9), or all of its scope (15).
+            if matches!(
+                outcome,
+                Outcome::Killed(9 | 15)
+                    | Outcome::Program(137 | 143)
+                    | Outcome::Unrecorded(137 | 143)
+            ) {
+                ceiling.went_past();
+            }
+        }
         scratch::clear_later(run, disk);
         let said = std::mem::take(&mut *lock(&parts));
         Fenced { end, output, said }

@@ -36,8 +36,7 @@ def own_words_between(base, others):
 
     def restarted():
         """A restart of Workroom in the middle of a trial, and while another waits behind it."""
-        # The look at the second project's files is a heavy command: short of memory, it would wait for the trial at the gate.
-        h = workroom("h-between-restart", {"WORKROOM_MACHINE_COMMAND_MEMORY": "0"})
+        h = workroom("h-between-restart")
         good, t_good = button(h, "Good", [samples.put(GATED + GOOD)])
         at_gate(h, f"w{t_good}")
         bad, t_bad = button(h, "Bad", [samples.put(BAD)], [samples.put(GOOD)])

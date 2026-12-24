@@ -480,7 +480,7 @@ impl Engine {
                 &self.project_agent(ask.project),
                 dir,
                 &commands,
-                ask.stop,
+                (ask.stop, None),
                 |copy| {
                     for f in files_at(copy, named) {
                         let _ = std::fs::File::open(copy.join(&f))

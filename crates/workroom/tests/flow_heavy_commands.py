@@ -2,6 +2,7 @@
 What the parts share is in flowlib.py."""
 import http.client, json, pathlib, subprocess, threading, time
 from types import SimpleNamespace
+import own_words_samples as samples
 from flowlib import check, git, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
 
 GB = 1024 * 1024  # in the kB of /proc/meminfo
@@ -125,7 +126,7 @@ def heavy_commands(base, others):
     t = begin("Too little")
     until(lambda: waits(t), "the setup to wait")
     w = waits(t)
-    check(w["why"] == "another heavy command is running, and 4.2 GB of memory must be free for this one, which took little the last times: 4 GB is free now"
+    check(w["why"] == "another heavy command is running, and 4.2 GB of memory must be free for this one, which takes little: 4 GB is free now"
           and w["words"] == "The project's setup waits for room: it is next", "with less free than is to stay free beside it, it waits and says so", json.dumps(w))
     # A person's own number holds for it as for any other.
     cfg.write_text('[machine]\ncommand_memory = "6"\n')
@@ -243,6 +244,78 @@ def heavy_commands(base, others):
 
     # A line that moved is told to every page, and kept in no task's events.
     check(not [e for x in (c, d, t) for e in h.task(x)["events"] if e["data"].get("line")], "that the line moved is not among a task's events")
+
+
+# Put before rules: reading them takes more memory than the reader of a quick check in a person's own words is held to.
+HUNGRY = "import time\nheld = b'x' * (900 << 20)\ntime.sleep(2)\n"
+
+
+# fits: crates/workroom/src/engine/own_words.rs crates/workroom/src/engine/own_words/first.rs crates/workroom/src/engine/command_memory.rs
+# seconds: 25
+def heavy_commands_look(base, others):
+    """A quick check in a person's own words is read by a program of Workroom's own that needs little. From its first run
+    on it waits behind no big command, however little memory is free; and one that takes more after all is ended and made
+    again as a big command, which nobody is told of as a fault."""
+    w = bench(base, others, "hl")
+    h, p, free, waits, state, occupy, written = w.h, w.p, w.free, w.waits, w.state, w.occupy, w.written
+    h.ok("POST", f"/api/projects/{p}/check-command", {"command": "echo checked"})
+    occupy()
+    free(4)
+    theirs = written("Its check")
+    until(lambda: waits(theirs), "the project's own check to wait")
+    much = "8 GB of memory must be free for one more"
+    still = lambda: much in (waits(theirs) or {}).get("why", "") and state(theirs) == "running"
+    own = lambda pid: json.loads(next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == pid)["own_words"])
+    faults = lambda t: [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and (e["data"].get("error") or e["data"].get("warn"))]
+
+    def button(name, rules):
+        samples.lay_out(base / name, {**samples.TEXTS, **samples.turns([samples.put(rules)])})
+        pid = h.ok("POST", "/api/projects", {"path": str(base / name), "keep_history": True})["id"]
+        return pid, h.ok("POST", f"/api/projects/{pid}/own-words", {"text": "\n".join(samples.TEXT_SENTENCES)})["task"]
+
+    def in_use(pid, making):
+        h.wait(making, idle)
+        h.ok("POST", f"/api/projects/{pid}/own-words/yes", {"tree": own(pid)["shown"]["tree"]})
+        h.finish(making)
+        until(lambda: own(pid)["used"], "the check to be in use")
+
+    def asks(pid):
+        """A task whose agent asks for the quick check on a letter with a word that is never wanted."""
+        return h.new_task(pid, 'writenow l1.md The cheapest tin.\nwr run_check {"quick": true}', title="Work", mode="accept-edits", start=True)
+
+    clock = time.time()
+    pid, making = button("Brand", samples.TEXT_RULES)
+    shown = until(lambda: own(pid)["shown"], "the card, with little memory free")
+    print(f"note    from the button to the card beside a big command, with little memory free: {time.time() - clock:.1f} s", flush=True)
+    looked = record_of(h, making, "check.described")
+    check(shown["state"] == "ready" and looked and looked[0]["ok"] and still(),
+          "the look at the files and the trial start with little memory free, and a project's own check waits on", json.dumps([shown["state"], shown["why"], looked, waits(theirs)])[:800])
+    in_use(pid, making)
+    t = asks(pid)
+    ran = until(lambda: record_of(h, t, "check.quick"), "the quick check with little memory free")
+    check(ran[0]["state"] == "found" and still(), "and so does each later run that an agent asks for", json.dumps([ran, waits(theirs)]))
+
+    # One that takes more than it is held to.
+    pid, making = button("Hungry", HUNGRY + samples.TEXT_RULES)
+    until(lambda: waits(making), "the trial that went past what it is held to")
+    wait = waits(making)
+    check(wait["words"].startswith("The trial of the quick check waits for room") and much in wait["why"] and own(pid)["shown"] is None,
+          "one that takes more memory than it is held to waits as a big command, and its card says so", json.dumps(wait))
+    free(40)
+    shown = until(lambda: own(pid)["shown"], "the trial as a big command")
+    check(shown["state"] == "ready" and not faults(making), "it ends well then, and nobody reads of a fault", json.dumps([shown["state"], shown["why"], faults(making)]))
+    in_use(pid, making)
+    until(lambda: not waits(theirs), "the project's own check to go")
+    free(4)
+    t = asks(pid)
+    until(lambda: waits(t), "the agent's quick check that went past it")
+    wait = waits(t)
+    free(40)
+    ran = until(lambda: record_of(h, t, "check.quick"), "that quick check as a big command")
+    h.wait(t, idle)
+    ends = [e["data"]["check_quick"] for e in h.task(t)["events"] if e["kind"] == "note" and e["data"].get("check_quick")]
+    check(wait["words"].startswith("The agent's quick check waits for room") and [r["state"] for r in ran] == ["found"] and ends == ["running", "found"],
+          "an agent's quick check does the same, and its agent hears one result", json.dumps([wait, ran, ends])[:800])
 
 
 # fits: crates/workroom/src/engine/check_line.rs crates/workroom/src/engine/made.rs

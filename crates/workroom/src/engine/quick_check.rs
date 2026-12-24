@@ -33,6 +33,7 @@ const MAX_COMMAND: usize = 2000;
 const PASS_ON: Duration = Duration::from_millis(500);
 /// How much of the end of that they are sent, and how much the conversation keeps.
 const SHOWN: usize = 4000;
+const ENDED_WITH_TURN: &str = "it was ended with the agent's turn";
 
 /// What a quick check is given beside the work copy, for [`Engine::check_in_sandbox`].
 pub(super) struct Given<'a> {
@@ -175,7 +176,7 @@ pub(super) fn end_of(
         }
         FencedEnd::NotStarted(why) => ("error", None, why),
         FencedEnd::Unread => ("error", None, "its end could not be read".into()),
-        FencedEnd::Stopped => ("error", None, "it was ended with the agent's turn".into()),
+        FencedEnd::Stopped => ("error", None, ENDED_WITH_TURN.into()),
         FencedEnd::DiskFull(why) => ("error", None, format!("Workroom stopped it: {why}")),
         FencedEnd::TimedOut | FencedEnd::Silent => (
             "error",
@@ -376,11 +377,11 @@ impl Engine {
 
     /// The project's quick check for the agent of `task` in its turn `turn_id`, on the work copy `work` as it is now:
     /// what the agent is told, and how it ended (`nothing`, `found` or `error`). It is run `n` of the task's line, and
-    /// its turn there has come, and it has its place on the machine (`check_line.rs`), so its time begins here.
+    /// its turn there has come, and it has its `place` on the machine (`check_line.rs`), so its time begins here.
     pub(super) fn quick_check_call<'a>(
         &self,
         (task, project): (&Value, &Value),
-        (turn_id, n): (i64, i64),
+        (turn_id, n, place): (i64, i64, check_line::Place<'_>),
         command: &str,
         (work, repo, head): (&Path, &Path, &str),
         limit: impl Into<check::Limits<'a>>,
@@ -413,20 +414,31 @@ impl Engine {
             counts: Mutex::new((0, 0)),
             may_run: Box::new(|work| self.own_words_may_run(task_id, repo, work)),
         };
-        let clock = std::time::Instant::now();
-        let mut builds = self.kept_for_runs(task_id, project);
-        let mut end = self.check_in_sandbox(
-            (
-                &format!("a{task_id}"),
-                check::Keeps::Folder(&mut builds),
-                limit,
-            ),
-            &self.project_agent(project),
-            work,
-            (repo, head),
-            ("", command, &check_fix::check_needs(project), false),
-            (Some(&given), &|| self.check_line.copied(task_id, n)),
-        );
+        let limit: check::Limits<'a> = limit.into();
+        let stopped = || given.stop.load(Ordering::SeqCst);
+        let mut clock = std::time::Instant::now();
+        let ran = self.run_in_place(task_id, place, &stopped, |ceiling| {
+            clock = std::time::Instant::now();
+            let mut builds = self.kept_for_runs(task_id, project);
+            self.check_in_sandbox(
+                (
+                    &format!("a{task_id}"),
+                    check::Keeps::Folder(&mut builds),
+                    limit.within(ceiling),
+                ),
+                &self.project_agent(project),
+                work,
+                (repo, head),
+                ("", command, &check_fix::check_needs(project), false),
+                (Some(&given), &|| self.check_line.copied(task_id, n)),
+            )
+        });
+        let mut end = ran.unwrap_or_else(|| CheckEnd {
+            state: "error",
+            exit_code: None,
+            output: String::new(),
+            why: ENDED_WITH_TURN.into(),
+        });
         passed_on.end();
         self.say_what_is_big(task_id, &mut end, (repo, work));
         let ms = clock.elapsed().as_millis() as i64;

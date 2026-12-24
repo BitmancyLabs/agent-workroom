@@ -24,6 +24,7 @@
 use std::time::Instant;
 
 use super::check::{offline_hint, tail, Fenced, FencedEnd};
+use super::command_memory::Ceiling;
 use super::*;
 
 /// The longest command taken.
@@ -248,7 +249,16 @@ impl Engine {
         let dir = self.home.join("setups").join(format!("t{task_id}"));
         // What it wrote goes back into the agent's work copy, also after a failure: a half-made install is the
         // agent's to see, as it would be had the agent run the command. After a stop nothing does.
-        let ran = self.run_on_copy(&dir, "setup", agent, work, &[command], stop, |_| {}, |_| {});
+        let ran = self.run_on_copy(
+            &dir,
+            "setup",
+            agent,
+            work,
+            &[command],
+            (stop, None),
+            |_| {},
+            |_| {},
+        );
         let (mut ends, back) = match ran {
             Ok(ran) => ran,
             Err(why) => return not_run(why, false),
@@ -286,7 +296,7 @@ impl Engine {
     /// asked for ends the one that runs, and the ones after it do not start; nothing is brought back then, which for a
     /// half-made install of many files would keep the person's stop waiting. `before` and `after` are given the
     /// sandbox's copy when nothing runs in it. Gives how each that started ended, and what came back; an error when
-    /// none could be started.
+    /// none could be started. `ceiling`: the memory they are held to, when that is less than any other's.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_on_copy(
         &self,
@@ -295,7 +305,7 @@ impl Engine {
         agent: &AgentEntry,
         work: &Path,
         commands: &[&str],
-        stop: &AtomicBool,
+        (stop, ceiling): (&AtomicBool, Option<&Ceiling>),
         before: impl FnOnce(&Path),
         after: impl FnOnce(&Path),
     ) -> Result<(Vec<SetupEnd>, Result<fence::session::Receipt, String>), String> {
@@ -304,6 +314,7 @@ impl Engine {
             let _ = fence::remove::empty_dir(&top);
         }
         crate::fsutil::private_dir(dir)?;
+        let limits = check::Limits::from(SETUP_TIMEOUT).within(ceiling);
         let mut start = Start::new(Backend::Bwrap, what, dir, &self.cfg.fence_bin);
         start.scratch = self.scratch_root()?;
         start.home_on_disk = true;
@@ -329,7 +340,7 @@ impl Engine {
         {
             start.scope = Some(Scope {
                 unit: None,
-                memory_max: "4G".to_string(),
+                memory_max: limits.memory_max("4G"),
                 tasks_max: 512,
                 extra_props: Vec::new(),
             });
@@ -354,7 +365,7 @@ impl Engine {
             let ran = self.run_in_fence(
                 &mut fence,
                 (&argv, Some(&followed)),
-                SETUP_TIMEOUT,
+                limits,
                 MAX_SETUP_OUTPUT,
                 Some(stop),
                 None,

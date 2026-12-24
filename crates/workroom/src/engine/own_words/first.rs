@@ -120,19 +120,30 @@ impl Engine {
         work: &Path,
     ) -> Result<String, String> {
         let stopped = || live.stop_asked.load(Ordering::SeqCst);
-        let _place = self
-            .heavy_place(ctx.task_id, "The look at your files", &stopped, &|| {})
+        let place = self
+            .look_place(
+                ctx.task_id,
+                project,
+                "The look at your files",
+                DESCRIBE,
+                &stopped,
+                &|| {},
+            )
             .ok_or("the turn was stopped")?;
-        let (mut ends, _) = self.run_on_copy(
-            &self.home.join("setups").join(format!("d{}", ctx.task_id)),
-            "describe",
-            &self.project_agent(project),
-            work,
-            &[DESCRIBE],
-            &live.stop_asked,
-            |_| {},
-            |_| {},
-        )?;
+        let (mut ends, _) = self
+            .run_in_place(ctx.task_id, place, &stopped, |ceiling| {
+                self.run_on_copy(
+                    &self.home.join("setups").join(format!("d{}", ctx.task_id)),
+                    "describe",
+                    &self.project_agent(project),
+                    work,
+                    &[DESCRIBE],
+                    (&live.stop_asked, ceiling),
+                    |_| {},
+                    |_| {},
+                )
+            })
+            .ok_or("the turn was stopped")??;
         let end = ends.pop().ok_or("the turn was stopped")?;
         if end.exit_code == Some(127) {
             return Err(NO_PYTHON.into());

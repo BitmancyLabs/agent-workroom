@@ -11,6 +11,10 @@
 //! that did not go well says nothing of the next. When the person set the memory themselves
 //! (`machine.command_memory`), their number holds for a small one too; it still takes no place of the big ones.
 //!
+//! A program of Workroom's own whose needs were measured (`look.py`, `own_words.rs`) is small from its first run on:
+//! that run is given a [`Ceiling`], and is ended when it holds more. The same is then done once more as a big command
+//! ([`Place::run`](super::check_line::Place)), and the next times it waits as one too, until its last runs were small.
+//!
 //! It is kept in memory: after a restart of Workroom each command runs once as an unknown one.
 
 use super::turn_line::GB;
@@ -48,6 +52,39 @@ pub(super) struct Run {
     pub time: Duration,
 }
 
+/// The most memory a command may hold that was let in as a small one without having been seen. Where Workroom has
+/// systemd's scopes the kernel holds it to that; everywhere the memory watch looks at what it holds.
+#[derive(Debug)]
+pub(super) struct Ceiling {
+    bytes: u64,
+    past: AtomicBool,
+}
+
+impl Ceiling {
+    pub(super) fn new(bytes: u64) -> Ceiling {
+        Ceiling {
+            bytes,
+            past: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    /// It was seen to hold `most`: whether that is past it, now or before.
+    pub(super) fn is_past(&self, most: u64) -> bool {
+        if most > self.bytes {
+            self.went_past();
+        }
+        self.past.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn went_past(&self) {
+        self.past.store(true, Ordering::SeqCst);
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Needs(Mutex<HashMap<Whose, Known>>);
 
@@ -61,6 +98,16 @@ impl Needs {
         }
         let most = known.runs.iter().map(|r| r.most).max()?;
         Some((most + most / 2).max(LEAST)).filter(|need| *need <= SMALL)
+    }
+
+    /// The same for a program whose needs were measured: `most`, unless one of its last runs held more or took long.
+    pub(super) fn within(&self, whose: Whose, command: &str, most: u64) -> Option<u64> {
+        let all = lock(&self.0);
+        let known = all.get(&whose).filter(|k| k.command == command);
+        let big = |r: &Run| r.most > most || r.time > SOON;
+        known
+            .is_none_or(|k| !k.runs.iter().any(big))
+            .then_some(most)
     }
 
     /// A run of it is over: what it took, and whether it went well. `let_in`: what it was taken to need.
@@ -102,6 +149,26 @@ mod tests {
             most,
             time: Duration::from_secs(secs),
         }
+    }
+
+    #[test]
+    fn a_measured_program_is_small_until_it_was_seen_to_be_big() {
+        let needs = Needs::default();
+        let small = || needs.within(SETUP, "look", 512 * MB);
+        assert_eq!(small(), Some(512 * MB), "nobody has seen it yet");
+        needs.ran(SETUP, "look", took(20 * MB, 1), true, small());
+        assert_eq!(small(), Some(512 * MB), "it is told its ceiling");
+        for big in [took(600 * MB, 1), took(20 * MB, 121)] {
+            needs.ran(SETUP, "look", big, true, None);
+            for _ in 0..RUNS {
+                assert_eq!(small(), None);
+                needs.ran(SETUP, "look", took(20 * MB, 1), true, None);
+            }
+            assert_eq!(small(), Some(512 * MB), "its last runs were small");
+        }
+        let ceiling = Ceiling::new(512 * MB);
+        assert!(!ceiling.is_past(512 * MB));
+        assert!(ceiling.is_past(513 * MB) && ceiling.is_past(0));
     }
 
     #[test]
