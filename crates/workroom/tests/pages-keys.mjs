@@ -13,8 +13,8 @@ const { b, ok, get, post } = w;
 const ED = "#main #composer [contenteditable]";
 // A value as a literal of the code the browser runs: characters that could end a script or a line in it are escaped too.
 const literal = (value) => JSON.stringify(value).replace(/[<>\/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-const press = async (key, modifiers = 0) => {
-  const e = { key, code: key, modifiers, windowsVirtualKeyCode: { F2: 113, ArrowUp: 38, Escape: 27 }[key] };
+const press = async (key, modifiers = 0, code = key) => {
+  const e = { key, code, modifiers, windowsVirtualKeyCode: { F2: 113, ArrowUp: 38, Escape: 27 }[key] };
   await b.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...e });
   await b.send("Input.dispatchKeyEvent", { type: "keyUp", ...e });
   await b.settle();
@@ -98,6 +98,9 @@ try {
   ok(await words() === "say Ready. Again", "the up arrow in an empty box brings the last message back, the cursor behind it", await words());
   await press("ArrowUp");
   ok(await words() === "say Ready. Again", "in a box with words the up arrow changes none", await words());
+  await b.write(ED, "");
+  await press("ArrowUp", 0, "Numpad8");
+  ok(await words() === "say Ready.", "the up arrow of a number pad does the same", await words());
   await b.write(ED, "say One\nwaitfor go"); await b.click("#followup-send");
   await b.until("!!document.querySelector('#cm-stop')?.checkVisibility()", "the turn to run", 10000);
   for (const text of ["say Two", "say Three"]) { await b.write(ED, text); await b.click("#followup-send"); await b.until(`[...document.querySelectorAll("#queue .qi[data-queued]:not([data-queued=sending])")].some((e) => e.innerText.includes(${literal(text)}))`, `${text} to wait`, 10000); }

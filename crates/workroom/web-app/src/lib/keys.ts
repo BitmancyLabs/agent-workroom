@@ -51,7 +51,8 @@ export function pressed(e: KeyboardEvent): string | null {
   // By the letter it types; where that is none of A to Z (Option B on a Mac is "∫", a Russian keyboard), by its place.
   if (/^[a-z]$/i.test(e.key)) key = e.key.toUpperCase();
   else if (letter && !/^[\x20-\x7e]$/.test(e.key)) key = letter;
-  else if (digit) key = digit;
+  // A number pad with Num Lock off has the arrows and such on the same places: there the key is what it says.
+  else if (digit && e.key.length === 1) key = digit;
   else if (e.key === " ") key = "Space";
   else if (e.key === "Dead") return null;
   // Any other character is itself: whether it takes Shift depends on the keyboard.
