@@ -810,6 +810,7 @@ impl Engine {
         );
         // Last: what goes in next goes in after all of it is said.
         self.finish_command_ended(run, result);
+        self.look_online_after(tasks);
     }
 }
 
