@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "12:55",
+  "kind": "improved",
+  "title": "workroom task answer says what it answered",
+  "body": "After an answer in the terminal you see what you allowed or refused. The command that Workroom prints also names the request, so your answer can't go to one that came later.",
+  "open": "",
+  "moved": []
+}

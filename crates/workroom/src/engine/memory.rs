@@ -385,6 +385,8 @@ impl Engine {
     pub(in crate::engine) fn memory_note_with(&self, ctx: &TurnCtx, tools: bool) -> Option<String> {
         let project_id = self.memory_project(ctx.task_id)?;
         let files = self.memory_list_of(project_id);
+        // An attempt reads the memory and does not write to it before it is kept.
+        let tools = tools && !self.is_unkept_attempt(ctx.task_id);
         if files.is_empty() && !tools {
             return None;
         }

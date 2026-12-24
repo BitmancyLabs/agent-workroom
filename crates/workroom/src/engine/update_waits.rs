@@ -67,7 +67,7 @@ impl Engine {
     /// the tool is told by: the project's base, and whether it is a plain folder.
     pub(super) fn newest_for(&self, task_id: i64) -> Option<(String, bool)> {
         let task = self.task(task_id).ok()?;
-        if self.is_chat(task_id) || task.worktree.is_empty() {
+        if self.is_chat(task_id) || task.worktree.is_empty() || self.is_unkept_attempt(task_id) {
             return None;
         }
         let project = self.project(task.project_id).ok()?;

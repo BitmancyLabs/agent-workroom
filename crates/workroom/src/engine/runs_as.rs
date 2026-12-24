@@ -112,6 +112,7 @@ impl Engine {
                 "this task is finished: start a new one to run it as another agent",
             ));
         }
+        self.not_an_attempt(task_id, "given to another agent")?;
         if self.running_session(task_id)?.is_some() {
             return Err(no(
                 409,

@@ -1,0 +1,192 @@
+//! Attempts: tasks that several agents were given at once, as one piece of work, of which one is kept.
+//!
+//! The piece of work is a row of `tries`; `attempts` says which tasks are its attempts. An attempt is a task like any
+//! other (its own number, work copy, turns, check and cost), so all that runs tasks runs it too. What it may *not* do
+//! until it is the one that was kept stands here, asked in one line at each place where a task is finished, sent on,
+//! written to or moved. Making a try, choosing and discarding are in `tries.rs`.
+//!
+//! **Which tasks a list shows** is said here once, by [`UNDER_A_TRY`]: every list of tasks a person or a program is
+//! shown is to read it from here, and none works it out again.
+//!
+//! Attempts work apart: none is told of the others, by Workroom's tools or its words. The wall between them is no
+//! stronger than between any two tasks: an agent's git shows the project's other branches (`git_view.rs`).
+//!
+//! Area: Base.
+
+use super::*;
+
+/// The one rule for which tasks have a row of their own in a list: all but the ones this gives (SQL, task numbers). Those
+/// are the attempts of a piece of work that were not kept, or not yet: they stand under it, and it has the one row.
+/// The attempt that was kept is a task like any other again.
+pub(super) const UNDER_A_TRY: &str =
+    "SELECT a.task_id FROM attempts a JOIN tries t ON t.id = a.try_id \
+     WHERE t.state != 'kept' OR t.kept_task != a.task_id";
+
+/// Tools of Workroom's that change what others read or do: an attempt gets none of them before it is kept. (The message
+/// tools and `bring_in_newest` are not given to it either: `messaging_for`, `newest_for`.)
+const NOT_YET: [&str; 4] = [
+    "memory_write",
+    "memory_delete",
+    "project_file_save",
+    "propose_task",
+];
+
+/// One start notes the commit of a piece of work, and the others wait for it.
+static NOTING: Mutex<()> = Mutex::new(());
+
+/// The piece of work a task is an attempt of.
+pub(super) struct AttemptOf {
+    pub try_id: i64,
+    /// `open`, `kept` or `none`.
+    pub state: String,
+    pub kept_task: i64,
+    /// How many attempts it has.
+    pub count: i64,
+}
+
+impl Engine {
+    /// The piece of work the task is an attempt of; None for any other task.
+    pub(super) fn attempt_of(&self, task_id: i64) -> R<Option<AttemptOf>> {
+        let row = self.db(|c| {
+            db::one(
+                c,
+                "SELECT t.*, (SELECT COUNT(*) FROM attempts b WHERE b.try_id = t.id) AS count \
+                 FROM attempts a JOIN tries t ON t.id = a.try_id WHERE a.task_id = ?1",
+                params![task_id],
+            )
+        })?;
+        Ok(row.map(|r| AttemptOf {
+            try_id: r["id"].as_i64().unwrap_or(0),
+            state: r["state"].as_str().unwrap_or("").to_string(),
+            kept_task: r["kept_task"].as_i64().unwrap_or(0),
+            count: r["count"].as_i64().unwrap_or(0),
+        }))
+    }
+
+    /// Refuse what only a task of its own may do, for an attempt that was not kept, or not yet. `what`: what was asked
+    /// for, to follow "Not".
+    pub(super) fn not_an_attempt(&self, task_id: i64, what: &str) -> R<()> {
+        let why = match self.attempt_of(task_id)? {
+            Some(of) if of.state == "open" => format!(
+                "this task is one of {} attempts at the same work. Choose the one to keep first",
+                of.count
+            ),
+            Some(of) if of.state == "kept" && of.kept_task != task_id => format!(
+                "another attempt at the same work was kept, task {}. Go on there, or make a new task",
+                of.kept_task
+            ),
+            Some(of) if of.state != "kept" => {
+                "no attempt at this work was kept. Make a new task for it".into()
+            }
+            _ => return Ok(()),
+        };
+        Err(no(409, format!("Not {what}: {why}.")))
+    }
+
+    /// No turn starts in an attempt once the choice is made and it is another one, or none.
+    pub(super) fn not_given_up(&self, task_id: i64) -> R<()> {
+        match self.attempt_of(task_id)? {
+            Some(of) if of.state != "open" => self.not_an_attempt(task_id, "started"),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the task is an attempt that was not kept, or not yet. Where that cannot be read, it counts as one: what is
+    /// asked for then is refused rather than let through.
+    pub(super) fn is_unkept_attempt(&self, task_id: i64) -> bool {
+        self.not_an_attempt(task_id, "").is_err()
+    }
+
+    /// The attempts of work whose choice is still to be made: agents of other tasks see none of them, nor they each other.
+    pub(super) fn open_attempts(&self) -> R<HashSet<i64>> {
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT a.task_id FROM attempts a JOIN tries t ON t.id = a.try_id WHERE t.state = 'open'",
+                [],
+            )
+        })?;
+        Ok(rows.iter().filter_map(|r| r["task_id"].as_i64()).collect())
+    }
+
+    /// The tools of `tools` that the agent of this task is given.
+    pub(super) fn tools_for_attempt(&self, task_id: i64, mut tools: Vec<Value>) -> Vec<Value> {
+        if self.is_unkept_attempt(task_id) {
+            tools.retain(|t| !NOT_YET.contains(&t["name"].as_str().unwrap_or("")));
+        }
+        tools
+    }
+
+    /// What the server's instructions, which name every tool, say to an agent that is not given all of them.
+    pub(super) fn not_given_words(&self, task_id: i64) -> String {
+        if !self.is_unkept_attempt(task_id) {
+            return String::new();
+        }
+        format!(
+            " In this task you have none of these tools, whatever is said of them above: {}. Say in your answer what you \
+             would have written with them.",
+            NOT_YET.join(", ")
+        )
+    }
+
+    /// Refuse a tool call that has to do with attempts: one an attempt is not given, and one by which an agent would give a
+    /// task to several agents, which only a person does. Its agent is not told that there are other attempts.
+    pub(super) fn call_for_attempts(&self, task_id: i64, tool: &str, args: &Value) -> R<()> {
+        if !args["attempts"].is_null() {
+            return Err(only_a_person());
+        }
+        if NOT_YET.contains(&tool) && self.is_unkept_attempt(task_id) {
+            return Err(no(404, format!("there is no tool {tool:?} here")));
+        }
+        Ok(())
+    }
+
+    /// The commit a task's work copy is made from, with the note on how the project was brought up to date for it: what
+    /// `newest` gives. All attempts at the same work start from one commit: the first that starts notes it, and every later
+    /// one starts from there, also when the project has moved on. Where that commit is gone, none starts from another.
+    pub(super) fn starts_from(
+        &self,
+        task_id: i64,
+        repo: &Path,
+        newest: impl FnOnce() -> R<(Option<Value>, String)>,
+    ) -> R<(Option<Value>, String)> {
+        let Some(of) = self.attempt_of(task_id)? else {
+            return newest();
+        };
+        let _one = lock(&NOTING);
+        let noted = self.row("tries", of.try_id)?["base_sha"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        if noted.is_empty() {
+            let (first, commit) = newest()?;
+            self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE tries SET base_sha = ?1 WHERE id = ?2",
+                    params![commit, of.try_id],
+                )
+            })?;
+            return Ok((first, commit));
+        }
+        if worktree::rev_parse(repo, &noted).is_err() {
+            let why = format!(
+                "Not started: all attempts at this work start from the same version of the project ({}), and the project \
+                 does not have it any more. Discard this attempt, or make a new task.",
+                &noted[..noted.len().min(10)]
+            );
+            self.emit(task_id, 0, "note", json!({"text": why, "error": true}));
+            self.set_task(task_id, TaskState::New, &why);
+            return Err(no(409, why));
+        }
+        Ok((Some(Value::Null), noted))
+    }
+}
+
+/// What anyone else than a person is told who asks for attempts.
+pub(super) fn only_a_person() -> Refusal {
+    no(
+        409,
+        "only a person gives one task to several agents, each time: it costs several times as much. Leave attempts out",
+    )
+}

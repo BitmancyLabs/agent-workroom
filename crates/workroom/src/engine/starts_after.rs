@@ -253,6 +253,7 @@ impl Engine {
                     format!("task {n} was discarded: nothing can start after it"),
                 ));
             }
+            self.not_an_attempt(n, &format!("made to start after task {n}"))?;
             self.link_room(n)?;
             out.push(n);
         }

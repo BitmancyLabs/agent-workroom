@@ -30,6 +30,9 @@ impl Engine {
                     let accepted_now =
                         std::mem::replace(&mut unaccepted, engine.require_consent().is_err())
                             && !unaccepted;
+                    // What a choice between attempts left to do: before a cut turn of one that was not kept goes on.
+                    engine.settle_tries();
+                    seen.stamp(now());
                     // A turn that its account's usage limit cut starts again once the limit has reset.
                     engine.resume_tick(clock());
                     seen.stamp(now());

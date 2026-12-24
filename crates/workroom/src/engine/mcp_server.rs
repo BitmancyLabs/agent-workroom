@@ -296,7 +296,7 @@ impl Engine {
             services: self.has_services(sid),
             wait_most: self.wait_most(task_id),
         };
-        json!({"tools": given.tools()})
+        json!({"tools": self.tools_for_attempt(task_id, given.tools())})
     }
 
     /// Dispatch a single `tools/call` to the owning feature module.
@@ -313,6 +313,9 @@ impl Engine {
             return (said(why.to_string(), true), proxy::Sent::default());
         }
         let task_id = self.task_of_session(sid);
+        if let Err(e) = self.call_for_attempts(task_id, name, args) {
+            return (said(e.text, true), proxy::Sent::default());
+        }
         match name {
             "ask_user" => {
                 let asked = self
@@ -505,6 +508,7 @@ impl Engine {
             said.push(' ');
             said.push_str(&web.note());
         }
+        said.push_str(&self.not_given_words(task_id));
         said
     }
 }

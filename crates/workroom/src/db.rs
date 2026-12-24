@@ -9,6 +9,7 @@ use rusqlite::{Connection, Params};
 use serde_json::{json, Map, Value};
 
 pub mod folders;
+pub mod tries;
 
 /// The meter (`meter`: one row a turn, with what its program reported; a number it did not report is NULL, not 0)
 /// and what budgets keep beside it (`budget_marks`: a warning already given in a period; `budget_allowed`: turns a
@@ -243,6 +244,21 @@ const STEPS: &[Step] = &[
     folders::apart,
 ];
 
+/// Of several attempts at one piece of work (`db/tries.rs`) only one ever goes into the project. The engine sees to that and
+/// says it in plain words (`Engine::not_an_attempt`); this is the last stop behind it, and it is here for an earlier
+/// Workroom, which a person can go back to: that one knows no attempts and takes them for ordinary tasks, but every
+/// Finish of it writes a row here first, and what the database refuses it cannot do. It can finish one attempt of each
+/// piece of work, since it has no other way to choose, and shows these words for a second one. A choice made before holds
+/// there too. What a person merges by hand, outside any Workroom, nothing here sees.
+const ONE_FINISH: &str = "
+CREATE TRIGGER IF NOT EXISTS attempts_one_finish BEFORE INSERT ON finish_line
+WHEN EXISTS (SELECT 1 FROM attempts a JOIN tries t ON t.id = a.try_id WHERE a.task_id = NEW.task_id AND (
+  t.state = 'none' OR (t.state = 'kept' AND t.kept_task != a.task_id)
+  OR EXISTS (SELECT 1 FROM attempts b JOIN tasks k ON k.id = b.task_id LEFT JOIN finish_line f ON f.task_id = b.task_id
+    WHERE b.try_id = a.try_id AND b.task_id != a.task_id
+      AND (k.state = 'merged' OR k.merge_sha != '' OR f.state != 'left'))))
+BEGIN SELECT RAISE(ABORT, 'another attempt at this work was chosen or finished already, and only one can be'); END;";
+
 /// The database version this program knows.
 pub const VERSION: i64 = STEPS.len() as i64;
 
@@ -293,6 +309,7 @@ fn bring_up(conn: &Connection, steps: &[Step]) -> Result<bool, String> {
     for step in steps.iter().skip(before.2 as usize) {
         step(conn)?;
     }
+    tries::bring_up(conn)?;
     crate::uid::bring_up(conn)?;
     folders::whole_rows(conn)?;
     if before.2 < steps.len() as i64 {

@@ -244,6 +244,10 @@ impl Engine {
     /// the list says where work goes on at a usage limit, which such a server has none of, so nothing in it says that
     /// the work may leave the person's own servers, or cost anything.
     pub(super) fn fallback_from(&self, from: &str, task_id: i64) -> Option<String> {
+        // An attempt waits for its own account: the person compares what each of them made.
+        if self.is_unkept_attempt(task_id) {
+            return None;
+        }
         let task = self.task(task_id).ok()?;
         let project = self.project(task.project_id).ok()?;
         let offered = |a: &str| {

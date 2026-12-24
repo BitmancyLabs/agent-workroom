@@ -250,6 +250,7 @@ impl Engine {
                 ),
             ));
         }
+        self.not_given_up(task_id)?;
         if self.running_session(task_id)?.is_some() {
             return Err(no(
                 409,

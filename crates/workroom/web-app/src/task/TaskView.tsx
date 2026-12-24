@@ -41,7 +41,8 @@ import { MessagesPane, useMessages } from "./Messages";
 import { carry, progress, settle, toast } from "../lib/toast";
 import type { Place, Tab, Want } from "../lib/openTask";
 import { SHOWN_MS, showPlace } from "./showPlace";
-import { useBeside, useNav } from "../lib/route";
+import { ownWordsOf, ownWordsUsed } from "../lib/ownWords";
+import { useNav } from "../lib/route";
 import { AsideButton } from "../shell/AsideButton";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
 import { CHAT_WORDS } from "../lib/chats";
@@ -170,10 +171,14 @@ function forThisTask(frame: HTMLElement): boolean {
   return at === frame;
 }
 
+// What a button does, said where it stands in the details and where it stands in the head.
+const KEEP_TITLE = "Puts the agent's work into your folder. Files you changed meanwhile stay as you left them; you are asked first.";
+const RETRY_TITLE = "Send the failed turn's prompt again: the agent resumes its conversation";
+const CARRY_TITLE = "Start a task on one of your projects with what was said in this chat";
+
 export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; want?: Want }) {
   const st = useAppState();
-  const { go, beside: inBeside } = useNav();
-  const pageBeside = useBeside();
+  const { go } = useNav();
   const here = useHere();
   const { v, events, error, textBack, preparing, setPreparing } = useTask(id);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -194,6 +199,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const [info, setInfo] = useState(false);
   const narrow = useNarrow(useMemo(() => frame.closest<HTMLElement>("[data-place]") ?? frame, [frame]));
   const detailsShown = narrow ? info : docked;
+  const phone = useNarrow(null);
   // The panel holds the task's other views as tabs, as Claude Code's panes do, beside the conversation or over it on a
   // narrow page or a phone: the conversation stays where it is while the changes, the record or the messages are read
   // in the panel. Every size has the same parts in the same places; only where the panel sits changes.
@@ -375,9 +381,29 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
   const ended = { ...task, chat, line, finish_line: place };
   const toFinish = finishLeft(ended) && !failed && !place;
-  // Another page beside the conversation leaves no room for the details, where Finish is: the head has it meanwhile, unless
-  // the bar of its workflow does.
-  const finishInHead = show.merge && !toFinish && narrow && !inBeside && !!pageBeside && !pageBeside.aside;
+  // The button that takes the task further is in the details, and Finish and Make it a task under Changes too. Out of
+  // sight (a narrow page, a page beside, hidden by the person, another tab), it stands in the head, or on a phone on the
+  // line under it, with its words. Not while the task goes on by itself, nor where the page says already what comes next.
+  const step = (["start", "retry", "merge", "carry"] as const).find((k) => show[k]);
+  const inPanel = detailsShown && (tab === "session" || (tab === "changes" && (step === "merge" || step === "carry")));
+  const goesOn = running || !!line || !!place || isResting(task) || !!v.account_stop;
+  // Two versions of a file: the conversation asks which one to keep.
+  const toChoose = choiceWaits(task);
+  // The bar of a workflow of the person's own says it, but for a turn that failed after the workflow's end.
+  const inBar = own && !(step === "retry" && v.workflow.step?.final);
+  // The card of an agent that is off says how it takes a turn again; the one of the quick check it made has its Finish.
+  const inProject = st?.projects?.find((p: any) => p.id === task.project_id), ownWords = ownWordsOf(inProject);
+  const inCard = step === "merge" ? ownWords?.task === id && !ownWordsUsed(inProject, ownWords, true) : step !== "carry" && !!v.agent_off;
+  // Whether there is anything to finish is known once the change is read.
+  const next = inPanel || goesOn || toChoose || inBar || inCard || (step === "merge" && !diff.data) ? undefined : step;
+  const NEXT = {
+    start: ["Start the agent", "Start the agent on this task's text"],
+    retry: ["Retry the turn", RETRY_TITLE],
+    merge: [words.merge, cut ? CUT_FINISH : kept ? KEEP_TITLE : finishTitle(project.base_branch)],
+    carry: [words.carry, CARRY_TITLE],
+  };
+  const nextStep = next ? <Button id="t-next" data-next={next} size="sm" variant={next === "carry" || (next === "merge" && (cut || show.combine)) ? "outline" : "default"}
+    className="wb-press ml-auto h-8 max-w-64 flex-none rounded-full" title={NEXT[next][1]} onClick={() => void actions[next]()}><span className="truncate">{NEXT[next][0]}</span></Button> : null;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? restWhy(task)
     : choiceWaits(task) ? choiceWords(task) : turnFailed(task) ? failWords(task.last_turn) : cut ? cutWords(task) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
@@ -475,7 +501,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
           {/* One group, at the right end of whichever line it is on. */}
           <div className="head-end ml-auto flex flex-none items-center gap-2">
-            {finishInHead ? <Button id="t-finish" size="sm" variant={cut || show.combine ? "outline" : "default"} className="wb-press h-8 rounded-full max-[640px]:hidden" title={cut ? CUT_FINISH : finishTitle(project.base_branch)} onClick={() => void actions.merge()}>{words.merge}</Button> : null}
+            {phone ? null : nextStep}
             <Button id="t-panel" variant="ghost" size="icon" className="text-muted-foreground" aria-controls="details" aria-expanded={detailsShown}
               aria-label={withKeys(`${detailsShown ? "Hide" : "Show"} the details`, detailsKeys)} title={withKeys(`${detailsShown ? "Hide" : "Show"} the details`, detailsKeys)}
               onClick={(e) => { e.stopPropagation(); toggleDetails(); }}>
@@ -483,7 +509,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
             </Button>
           </div>
         </div>
-        <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
+        <div id="t-under" className="flex items-center justify-between gap-2">
+          <div id="t-meta" className="dim small min-w-0">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
+          {phone ? nextStep : null}
+        </div>
         {line ? <RoomLine id={id} line={line} onDone={() => void queryClient.invalidateQueries({ queryKey: ["task", id] })} /> : null}
         {/* While what goes in waits for a command, the line below says for what: that is the one to read. */}
         {place && !(heavy && place.state === "going") ? <FinishLine id={id} place={place} combines={combines} onFinish={ready ? () => void merge() : undefined} onDone={readAgain} /> : null}
@@ -504,10 +533,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {button("start", "primary", "Start the agent")}
           {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
           {button("combine", "primary", `Let ${combiner(combines?.name)} combine them`, `Brings the newer work into the task, and ${combines?.name ?? "its agent"} brings the two together. Finish it again after that.`)}
-          {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept ? "Puts the agent's work into your folder. Files you changed meanwhile stay as you left them; you are asked first." : finishTitle(project.base_branch))}
-          {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
+          {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept ? KEEP_TITLE : finishTitle(project.base_branch))}
+          {button("retry", "primary", "Retry the turn", RETRY_TITLE)}
           {button("stop", "", "Stop")}
-          {button("carry", "", words.carry, "Start a task on one of your projects with what was said in this chat")}
+          {button("carry", "", words.carry, CARRY_TITLE)}
         </>}
         more={<>
           {button("check", "", "Run the check", v.no_sandbox ? "Run the project's check command on this task's work now, as you: the sandbox is off" : "Run the project's check command on this task's work now, in a sandbox of its own")}

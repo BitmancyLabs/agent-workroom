@@ -196,6 +196,9 @@ prints it as it is. Another document that names an action names one of these.
 | `task.push` | pushed {branch} to {remote} | Workroom |
 | `task.draft_pr` | opened a draft pull request of {branch} into {into} | Workroom |
 | `task.discard` | discarded | Workroom |
+| `try.make` | gave one task to {count} agents | Workroom |
+| `try.keep` | kept task {kept}, one of {count} attempts at the same work | Workroom |
+| `try.none` | kept none of {count} attempts at the same work | Workroom |
 | `task.archive` | archived (it left the sidebar's list) | Workroom |
 | `task.unarchive` | brought back from the archive | Workroom |
 | `task.update` | updated from the base | Workroom |

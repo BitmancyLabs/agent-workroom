@@ -34,16 +34,32 @@ pub fn worktree_add(
     branch: &str,
     base: &str,
 ) -> Result<String, String> {
-    let base_sha = one_line(
+    let base_sha = base_tip(repo, base)?;
+    worktree_add_at(repo, worktree, branch, &base_sha)?;
+    Ok(base_sha)
+}
+
+/// The commit the base branch is at.
+pub fn base_tip(repo: &Path, base: &str) -> Result<String, String> {
+    one_line(
         repo,
         &["rev-parse", "--verify", &format!("refs/heads/{base}")],
     )
-    .map_err(|_| format!("the base branch {base} is not in the repository"))?;
+    .map_err(|_| format!("the base branch {base} is not in the repository"))
+}
+
+/// A new worktree on a new branch, from `commit`, given as its full name.
+pub fn worktree_add_at(
+    repo: &Path,
+    worktree: &Path,
+    branch: &str,
+    commit: &str,
+) -> Result<(), String> {
     let wt = worktree.to_string_lossy();
     alone(repo, || {
-        git(repo, &["worktree", "add", "-b", branch, &wt, &base_sha])
-    })?;
-    Ok(base_sha)
+        git(repo, &["worktree", "add", "-b", branch, &wt, commit])
+    })
+    .map(|_| ())
 }
 
 pub fn branch_exists(repo: &Path, branch: &str) -> bool {

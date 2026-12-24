@@ -65,6 +65,7 @@ impl Engine {
         if TaskState::parse(&asker.state).is_some_and(TaskState::closed) {
             return Err(no(409, format!("task {from} has ended")));
         }
+        self.not_an_attempt(from, "asked")?;
         let goal = body["goal"].as_str().unwrap_or("").trim();
         if goal.is_empty() {
             return Err(no(400, "goal is the id of the goal asked"));

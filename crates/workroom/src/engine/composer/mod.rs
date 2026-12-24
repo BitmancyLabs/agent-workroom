@@ -298,6 +298,7 @@ impl Engine {
         body: &Value,
         ask: super::writer::Ask,
     ) -> R<Value> {
+        self.not_an_attempt(task_id, "sent")?;
         self.finish_not_owed(task_id)?;
         let sent = self.take_message(task_id, body, ask)?;
         self.finish_written_to(task_id);
