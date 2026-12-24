@@ -574,6 +574,8 @@ impl Engine {
     /// team chat is about, every share of the project, and the task's own. The first is kept nowhere but in the team
     /// chat's row, so it is shown exactly while the team chat is about that project.
     fn task_shares_rows(&self, project_id: i64, task_id: i64) -> R<Vec<Value>> {
+        // A change of the settings file that takes some back is taken up first ([`Engine::projects_moved`]).
+        self.agents();
         let kept = self.db(|c| {
             db::rows(
                 c,

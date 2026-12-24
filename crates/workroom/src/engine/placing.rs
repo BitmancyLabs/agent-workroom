@@ -309,6 +309,84 @@ impl Engine {
             .any(|project| asked.starts_with(&project) || project.starts_with(&asked))
     }
 
+    /// The projects in these folders are in another organization now, as the settings file says, whoever changed it
+    /// (this page, `workroom config`, a text editor). What a person allowed for good was allowed in the one they left:
+    /// their "always allow" answers are taken out, those of their tasks too, and a folder shared between one of them
+    /// and what is now in another organization is no longer shared. It takes the database's and the record's lock, no
+    /// other ([`Engine::agents`]).
+    pub(crate) fn projects_moved(&self, folders: &[String]) {
+        for folder in folders {
+            if let Err(e) = self.leave_behind(folder) {
+                eprintln!(
+                    "workroom: the project {folder} is in another organization now, but what was always allowed in it \
+                     could not be taken back: {}",
+                    e.text
+                );
+            }
+        }
+    }
+
+    fn leave_behind(&self, folder: &str) -> R<()> {
+        let Some(project) = self.db(|c| project_folder::at(c, folder))? else {
+            return Ok(());
+        };
+        let id = project["id"].as_i64().unwrap_or(0);
+        // The project's coordinator talks in a quick chat, which goes where the project goes.
+        let grants = self.db(|c| {
+            let tasks = "DELETE FROM rules WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?1 OR lead_of = ?1)";
+            let all = c.unchecked_transaction().map_err(|e| e.to_string())?;
+            let of_tasks = db::exec(c, tasks, params![id])?;
+            let own = db::exec(c, "DELETE FROM project_rules WHERE project_id = ?1", params![id])?;
+            all.commit().map_err(|e| e.to_string())?;
+            Ok(of_tasks + own)
+        })?;
+        let shares = self.shares_across(id, folder)?;
+        for share in &shares {
+            self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE shares SET state = 'removed', decided_ts = ?1 WHERE id = ?2 AND state = 'allowed'",
+                    params![now(), share],
+                )
+            })?;
+        }
+        if grants > 0 || !shares.is_empty() {
+            self.happened(
+                "workroom",
+                "project.left_behind",
+                &format!("project/{id}"),
+                json!({"project": id, "org": self.org_of_project(&project), "grants_dropped": grants, "shares": shares,
+                    "why": "the project is in another organization now"}),
+            );
+        }
+        Ok(())
+    }
+
+    /// The folders shared now between the project `id`, whose folder is `folder`, and another organization than its
+    /// own: another's shared with it or a task of it, and its own shared with another's. By their numbers.
+    fn shares_across(&self, id: i64, folder: &str) -> R<Vec<i64>> {
+        let at = self.placed()?;
+        let rows = self.db(|c| db::rows(c, "SELECT * FROM shares WHERE state = 'allowed'", []))?;
+        let real = |folder: &str| {
+            crate::paths::real_folder(folder).map_or_else(|_| folder.into(), PathBuf::from)
+        };
+        let here = real(folder);
+        let number = |row: &Value, key: &str| row[key].as_i64().unwrap_or(0);
+        let crosses = |share: &Value| {
+            let shown = share["folder"].as_str().unwrap_or("");
+            let to = match number(share, "task_id") {
+                task if share["scope"] == "task" => at.of_task(task),
+                _ => at.of_project(number(share, "project_id")),
+            };
+            let its_own = to.is_some() && to == at.of_project(id);
+            let read = real(shown);
+            let about_it = read.starts_with(&here) || here.starts_with(&read);
+            (its_own || about_it) && to.is_none_or(|org| self.holds_anothers(shown, org))
+        };
+        let across = rows.iter().filter(|s| crosses(s));
+        Ok(across.map(|s| number(s, "id")).collect())
+    }
+
     /// Where one thing is, by the rules of [`Placing`], read for it alone. `None`: it is not there, or cannot be placed.
     fn at(&self, thing: &Thing) -> Option<At> {
         let org = |org: &str| Some(At::Org(listed(org)));

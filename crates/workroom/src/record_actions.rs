@@ -228,6 +228,10 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("project.org", "put a project in the organization {org}"),
     a(
+        "project.left_behind",
+        "took back {grants_dropped} \"always allow\" answers and the shared folders of a project that is now in the organization {org}",
+    ),
+    a(
         "project.workflow",
         "set the workflow of a project's new tasks to {workflow}",
     ),

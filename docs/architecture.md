@@ -1310,6 +1310,10 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   A tool that becomes every agent's, or stops being so, takes out the ACP agents' answers by kind of every task and
   project, since "other" would now cover it. One taken from a named agent on the page takes its answers out too
   (`change_named_agent`): given again, it asks first.
+- **An "always allow" holds in one organization.** A project that the settings file puts in another one (seen when it is
+  next read, whoever changed it) loses its answers and its tasks', and the folder shares that now cross organizations
+  (`Engine::projects_moved`); the entry is `project.left_behind`. Workroom compares the file with what it read before, so
+  a move made while it is stopped is not seen.
 - **An "always allow" answers what already waits.** An agent often asks for several things at once. When the person
   allows one always, the other requests that wait, in the task or in every task of the project as they chose, are
   decided again by the whole gate, on their whole input (`Engine::allow_covered`). Only one that comes out as allowed

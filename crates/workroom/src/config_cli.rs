@@ -247,7 +247,7 @@ fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> 
                 settings.project_org(dir),
                 path.display()
             );
-            println!("A running Workroom uses it for the next task made on the project. Tasks made before keep the organization they were made in.");
+            println!("A running Workroom uses it for the next task made on the project. Tasks made before keep the organization they were made in. What you always allowed in the project is asked again, and folders are no longer shared between it and projects of another organization.");
             ExitCode::SUCCESS
         }
         Err(why) => {
