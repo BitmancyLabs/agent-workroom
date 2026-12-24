@@ -192,13 +192,37 @@ pub fn check(file: &Path) -> Result<i64, String> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(words)?;
-    let said: String = conn
-        .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
-        .map_err(words)?;
-    if said != "ok" {
-        return Err(format!("it is damaged: {said}"));
+    let said = quick_check(&conn, "(1)");
+    let whole = matches!(&said, Ok(said) if said == "ok");
+    // SQLite does not say of which table a broken page is, or one that nothing uses any more.
+    if !whole && !whole_but_for_the_index(&conn).unwrap_or(false) {
+        return Err(match said {
+            Ok(said) => format!("it is damaged: {said}"),
+            Err(e) => words(e),
+        });
     }
     db::version(&conn)
+}
+
+/// What SQLite finds wrong first in the database `(1)`, or in one table of it `('name')`.
+pub(super) fn quick_check(conn: &Connection, of: &str) -> rusqlite::Result<String> {
+    conn.query_row(&format!("PRAGMA quick_check{of}"), [], |r| r.get(0))
+}
+
+/// Is there an index of what was said (`crate::said_index`), and every table beside it whole? The index is no loss, it is
+/// made anew from the rest.
+fn whole_but_for_the_index(conn: &Connection) -> rusqlite::Result<bool> {
+    let names: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let (index, others): (Vec<_>, Vec<_>) = names.iter().partition(|n| n.starts_with("said_"));
+    for name in &others {
+        if quick_check(conn, &format!("('{name}')"))? != "ok" {
+            return Ok(false);
+        }
+    }
+    Ok(!index.is_empty())
 }
 
 fn tables(conn: &Connection) -> Result<i64, String> {
@@ -217,7 +241,19 @@ pub fn make(conn: &Connection, home: &Path, version: i64, now: i64) -> Result<Co
     let (ts, name) = free_name(home, now, version, false);
     let at = partial(&dir, &name)?;
     let made = (|| {
-        conn.execute("VACUUM INTO ?1", [at.to_string_lossy()])
+        let copy = || conn.execute("VACUUM INTO ?1", [at.to_string_lossy()]);
+        copy()
+            .or_else(|e| match e.sqlite_error_code() {
+                // Where only the index of what was said is damaged, the rest can be copied without it.
+                Some(rusqlite::ErrorCode::DatabaseCorrupt)
+                    if crate::said_index::leave_out(conn).is_ok() =>
+                {
+                    let _ = fs::remove_file(&at);
+                    partial(&dir, &name).map_err(|_| e)?;
+                    copy()
+                }
+                _ => Err(e),
+            })
             .map_err(|e| match e.sqlite_error_code() {
                 Some(rusqlite::ErrorCode::DiskFull) => {
                     Trouble::NoRoom("the disk filled up while the copy was made".into())

@@ -170,12 +170,13 @@ pub fn is_strange(conn: &Connection, named: &str) -> Result<bool, String> {
 }
 
 /// Every column of the database that holds a person's id, by its name ([`FIELD`], or one that ends like it, and who made
-/// a task), so that one added later counts too.
+/// a task), so that one added later counts too. Not of a virtual table: SQLite would have to open it to say its columns,
+/// and a damaged index of what was said (`crate::said_index`) must stop no start.
 fn kept_with(conn: &Connection) -> Result<Vec<(String, String)>, String> {
     let mut ask = conn
         .prepare(
             "SELECT m.name, c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c \
-             WHERE m.type = 'table' AND (c.name GLOB '*person_id' OR c.name = 'made_by_id')",
+             WHERE m.type = 'table' AND m.sql NOT LIKE 'CREATE VIRTUAL%' AND (c.name GLOB '*person_id' OR c.name = 'made_by_id')",
         )
         .map_err(err)?;
     let found = ask

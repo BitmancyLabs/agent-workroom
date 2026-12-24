@@ -1070,7 +1070,7 @@ a project's folder a table of its own.) When that would change anything, the
 transaction is taken back and the whole database is copied first (`database/`): `VACUUM INTO` a private file in
 `database-copies/` of the data folder, read through (`quick_check`, the same version, the same tables), written to the
 disk, renamed. Then the change is made, whole or not at all, with a row in `database_log` from which the start writes
-`database.change` once the record is open. With no room for the copy, or a copy or a change that fails, nothing is
+`database.change` once the record is open. (The index of what was said is no such change: it is made later, from what is there, see "Finding what was said" below.) With no room for the copy, or a copy or a change that fails, nothing is
 changed; a database of a higher version than the program knows is not opened, and nothing is written to it by a command
 either. The copy of 480 MB took about a second on a fast disk, and an ordinary start makes none. Two copies are kept, one of
 them of an older version where there is one. They hold conversations as the database does: only the account that runs
@@ -1125,11 +1125,49 @@ signs or a line break between them are not found together. It gives at most 20 p
 Each search reads on a connection of its own that cannot write, opened for it and closed after it, so neither an open
 page's reads nor another search wait for it; it does use the disk and a processor while it runs. A newer search from the
 same page ends the older one: the page sends a name it makes up as it loads and a number that rises, so one browser ends
-no other's. Which texts there are comes from an index, newest first, so the output of tools is never read and common
-words end the search early. With 200,000 events, 60,000 of them texts of 700 bytes, common words took 20 ms, and words
-that are rare or nowhere 160 ms. With nothing of that database (635 MB) in memory, as in the first search after the
-computer starts, they took 0.11 and 2.6 seconds (the release build on a small 12-core ARM computer, reading from its
-SSD; `cargo test --release -p workroom how_long_a_search -- --ignored --nocapture` measures it again).
+no other's. Which texts there are comes from an index of the events, newest first, so the output of tools is never read,
+and common words end the search early.
+
+For words that are rare or nowhere, every text would have to be read. So an index of words (`said_index.rs`) first names
+the texts that may hold them, and only those are read. It is SQLite's own full-text index (FTS5) and holds, for each
+text, which three characters stand together somewhere in it, after sign-in tokens were blanked and in lower case; not the
+texts, nor where in them something stands. It is a sieve only: what is found, in what order and who may see it is decided
+by the search, from the events, as without it. Both sides are put in lower case by the same function of this program and SQLite
+takes the letters as they are, so no letter's lower case can differ between the two. Where the index cannot answer for
+certain, every text is read as before: for fewer than three characters, while it is built, and when it is damaged.
+
+- *Kept up to date.* An event's words go in with the event, in one transaction. Triggers in the database list each such
+  event that is written, changed or deleted, whichever program does it, and putting the words in takes it off the list:
+  so what an older Workroom writes, which knows no index, stays on the list. A search reads what is on it, and the
+  upkeep (`engine/said_upkeep.rs`) works it off. The words of a deleted event are cleared out of the index then.
+- *Built in the background.* The upkeep begins once the page has been open for a minute, works in steps of some milliseconds
+  and rests as long as it worked. A stop at any moment loses nothing; the next start goes on from there. Unlike other new
+  tables, these are therefore not made as the database is opened, and no copy of the database is made for them: nothing in
+  them is not in the events too.
+- *When something is wrong with it.* The upkeep reads it through once after each start, and a search or a write that meets an
+  error says so. Workroom then prints it in its log, reads every text, and builds the index again. An event that the index
+  does not take is written without it. Damage in it alone keeps no copy of the database from being made or put back, nor the
+  database that was put aside from going back in turn: where SQLite finds something wrong and there is an index, each table
+  beside it is looked at by itself. A copy put back goes back without the index, and without pages that broke with it; the
+  index is built from the events that are there then. A daily backup only reads, so a broken page of the index fails it; the
+  upkeep then reads the index through and builds it again, and the next try, an hour later, goes through. It is built
+  again, too, when a new version changes what counts as a token or as an event's words.
+
+It is a part of the database's file, and of each copy and backup. Measured with 30,000 texts of 100 to 5,000 bytes made of
+the sentences of these documents, between 70,000 results of tools (759 MB; the release build on a small 12-core ARM computer,
+reading from its SSD; `cargo test --release -p workroom what_the_index -- --ignored --nocapture` measures it again):
+
+| Words | Texts read, without and with the index | Time | With nothing of the database in memory |
+|---|---|---|---|
+| common | 892, 256 | 26 ms, 26 ms | 0.14 s, 0.09 s |
+| two common ones, nowhere side by side | 30,000, 2,766 | 164 ms, 41 ms | 3.3 s, 0.48 s |
+| in one text | 30,000, 1 | 152 ms, 15 ms | 3.3 s, 0.03 s |
+| nowhere | 30,000, 0 | 161 ms, 15 ms | 3.1 s, 0.04 s |
+| two letters, nowhere (the index is not asked) | 30,000, all | 157 ms, 160 ms | 3.3 s, 3.4 s |
+
+The index took 23 MB and was built in 75 seconds, its rests among them, while events were written: they took 4 ms in
+the middle and 0.13 s at most. After that, writing an event of 300 bytes took 0.95 ms in place of 0.69, and one of 2,400
+bytes 1.4 ms in place of 0.7. Each task's own text is not in the index: those are read each time, one for each task.
 
 The page asks once typing has paused for 200 ms, and shows an answer only while its words are the ones typed
 (`lib/findSaid.ts`). A conversation's view holds its last 3,000 events; a place before those is read with what was said

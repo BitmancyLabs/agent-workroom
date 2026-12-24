@@ -88,6 +88,7 @@ mod cut_runs;
 pub mod cuts;
 mod disk_room;
 mod ended_early;
+mod event_words;
 mod examples;
 mod find_said;
 mod finish_combine;
@@ -166,6 +167,7 @@ mod room_project;
 mod rooms;
 mod runs_as;
 mod said;
+mod said_upkeep;
 mod same_files;
 mod saved;
 mod scratch;
@@ -1027,6 +1029,8 @@ pub struct Engine {
     reads: Reads,
     /// The searches of what was said that pages have under way (`find_said.rs`).
     finding: find_said::Finding,
+    /// The index that search asks first (`said_index.rs`, tended by `said_upkeep.rs`).
+    said_index: crate::said_index::Care,
     /// The record, and the steps that wait to go into it.
     recorder: Arc<Recorder>,
     hub: Mutex<Vec<SyncSender<(i64, String)>>>,
@@ -1354,6 +1358,9 @@ impl Engine {
     pub fn emit(&self, task_id: i64, session_id: i64, kind: &str, data: Value) -> i64 {
         let ts = now();
         let text = data.to_string();
+        let words = crate::said_index::KINDS
+            .contains(&kind)
+            .then(|| event_words::to_index(kind, &data));
         // The event is numbered and sent to the pages under one lock, so they get events in the order of their
         // numbers. A page's stream drops an event numbered at or below the last it sent (it was sent from the store
         // already), so an event that one thread numbered first and another overtook on the way would be lost to every
@@ -1361,11 +1368,13 @@ impl Engine {
         let mut hub = lock(&self.hub);
         let id = self
             .db(|c| {
-                db::insert(
-                    c,
-                    "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![ts, task_id, session_id, kind, text],
-                )
+                crate::said_index::write(&self.said_index, c, words.as_deref(), |c| {
+                    c.execute(
+                        "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![ts, task_id, session_id, kind, text],
+                    )?;
+                    Ok(c.last_insert_rowid())
+                })
             })
             .unwrap_or_else(|e| {
                 let what = format!("a line of the conversation of task {task_id}");

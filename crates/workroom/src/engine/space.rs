@@ -24,7 +24,7 @@ use super::repeats::{self, Stage};
 use super::*;
 
 /// How long the page is open before any of this begins.
-const SETTLE_SECS: u64 = 60;
+pub(super) const SETTLE_SECS: u64 = 60;
 /// How long nothing was said in any conversation when the moment is a quiet one.
 const QUIET_SECS: u64 = 60;
 /// After a try that another program's reading or a write ended, or an error, how long before the next.
@@ -40,7 +40,7 @@ const WORK: Duration = Duration::from_millis(20);
 #[derive(Default)]
 pub(super) struct Space {
     /// When the page opened; 0 before.
-    page_open: AtomicI64,
+    pub(super) page_open: AtomicI64,
     /// The clearing or `VACUUM` runs now.
     busy: AtomicBool,
     /// `VACUUM` runs now: no backup starts.

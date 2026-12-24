@@ -5,8 +5,9 @@
 //! **How it looks.** The places come from an index alone (each event's number and task, by kind), so the texts of tool
 //! calls, most of a big database, are never read. The texts are then read newest first, and only until there are
 //! enough hits; a task that has given its few is passed over without reading more of it. So words that are common are
-//! found at once, and only words that are nowhere, or rare, have every text looked at (docs/architecture.md says how
-//! long that takes).
+//! found at once. For words that are rare or nowhere, an index names the few texts that may hold them, and only those are
+//! read (`said_index.rs`). It is a sieve: what is found, and who may see it, is decided here as without it. Where it
+//! cannot answer (two letters, while it is built), every text is looked at (docs/architecture.md says how long both take).
 //!
 //! **What it holds up**: no other read, and no write. Each search opens a connection of its own that cannot write
 //! (`page_reads::searching`) and closes it when it is done, so neither an open page nor another search waits for it. It
@@ -25,6 +26,8 @@ use std::ops::Range;
 
 use rusqlite::OptionalExtension;
 
+use super::event_words::persons_note;
+pub(super) use super::event_words::words_of;
 use super::*;
 
 /// The kinds of events that hold what a person or an agent said.
@@ -163,37 +166,6 @@ pub(super) struct Said {
     pub at: Range<usize>,
 }
 
-/// The words of an event, as whoever reads the conversation sees them: a question's own, the answers picked, else its
-/// text.
-pub(super) fn words_of(kind: &str, data: &Value) -> String {
-    match kind {
-        // A request to use a tool is no question: its words are the tool's.
-        "ask" if matches!(data["question"], Value::Null | Value::Bool(false)) => String::new(),
-        "ask" => data["input"]["questions"][0]["question"]
-            .as_str()
-            .unwrap_or("")
-            .to_string(),
-        "answer" if data["decision"] == "deny" => String::new(),
-        "answer" => data["answers"].as_object().map_or(String::new(), |all| {
-            let picked: Vec<&str> = all.values().filter_map(Value::as_str).collect();
-            picked.join(", ")
-        }),
-        _ => data["text"].as_str().unwrap_or("").to_string(),
-    }
-}
-
-/// The person's own words in a note: what they wrote to a step of a workflow (`flow_comment`), or with a move or a chosen
-/// outcome (`move_task`, `pick_outcome`). Every other note is Workroom's.
-fn persons_note(data: &Value) -> Option<String> {
-    let said = if data["comment"] == true && data["by"] == "person" {
-        let text = data["text"].as_str()?;
-        text.strip_prefix("You wrote: ").unwrap_or(text)
-    } else {
-        data["moved"]["message"].as_str()?
-    };
-    Some(said.to_string())
-}
-
 /// The words of an event that the person's search looks through; none for what Workroom said.
 fn words_for_person(kind: &str, data: &Value) -> Option<String> {
     match kind {
@@ -263,7 +235,12 @@ impl Engine {
             let all = st
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
                 .and_then(Iterator::collect);
-            all.map_err(|e| e.to_string())
+            let mut all: Vec<(i64, i64)> = all.map_err(|e| e.to_string())?;
+            // Which of them may hold the words, where the index can say it: a sieve before what is asked of each below.
+            if let Some(named) = self.said_index.named(c, look.kinds, &look.words.lower) {
+                all.retain(|(id, _)| named.contains(id));
+            }
+            Ok(all)
         })?;
         places.retain(|(_, task)| look.tasks.contains(task));
         places.sort_unstable_by(|a, b| b.cmp(a));
@@ -526,6 +503,8 @@ fn that_may_hold(
         .prepare_cached("SELECT ts, task_id, session_id, kind, data FROM events WHERE id = ?1")
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
+    #[cfg(test)]
+    crate::said_index::READ.with(|n| n.set(n.get() + ids.len()));
     for id in ids {
         let row = st
             .query_row(params![id], |r| {

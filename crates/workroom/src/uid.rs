@@ -261,6 +261,13 @@ mod tests {
         ("project_files", "of a project, by name"),
         ("database_log", "what was done to this database"),
         ("upkeep", "how far the care of this database is"),
+        ("said_words", "an index of words, made from the events"),
+        ("said_words_data", "of that index"),
+        ("said_words_idx", "of that index"),
+        ("said_words_docsize", "of that index"),
+        ("said_words_config", "of that index"),
+        ("said_due", "events that are to go into that index"),
+        ("said_fill", "how far that index is"),
         ("ledger_index", "the record's own check"),
         ("ledger_intent", "the record's own check"),
     ];
@@ -305,6 +312,8 @@ mod tests {
         let dir = testdir::TestDir::new("wr", "uid-tables");
         let conn = fresh(&dir, "a.db");
         drop(store::Store::open(&dir.join("a.db")).unwrap());
+        // Made in the background, not as the database is opened.
+        crate::said_index::make(&conn).unwrap();
         let there = text(
             &conn,
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",

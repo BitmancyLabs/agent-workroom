@@ -74,6 +74,9 @@ impl Engine {
                     // Once for an installation: lines agents had sent again go, and their space with them.
                     engine.space_tick(now());
                     seen.stamp(now());
+                    // The index of what was said: built, or brought up to date, on a thread of its own.
+                    engine.said_index_tick(now());
+                    seen.stamp(now());
                     // Items that stayed in a step with a time limit longer than it allows.
                     engine.stall_tick(clock());
                     seen.stamp(now());
