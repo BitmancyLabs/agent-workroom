@@ -160,6 +160,15 @@ impl Engine {
         })
     }
 
+    /// Whether a turn of the step's agent is under way with the project's check beside it (`actions/beside.rs`).
+    pub(super) fn check_is_beside(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id).is_ok_and(|t| {
+            let flow = t["flow"].as_str().unwrap_or("");
+            let flow: Value = serde_json::from_str(flow).unwrap_or_default();
+            flow["running"]["beside"].is_object() && !TaskState::is_closed(&t)
+        })
+    }
+
     /// Whether something of the task waits for the person's answer: a permission or a question, a folder it asked for,
     /// or a step of its workflow. Also where that cannot be read.
     pub(super) fn asks_the_person(&self, task_id: i64) -> bool {

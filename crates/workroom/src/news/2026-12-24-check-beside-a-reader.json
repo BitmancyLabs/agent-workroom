@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "02:50",
+  "kind": "new",
+  "title": "A review and the project's check at the same time",
+  "body": "In a workflow step whose agent only reads, switch on “Run the project's check at the same time”. The item goes on once both have ended, and you can stop each of them alone.",
+  "open": "workflows",
+  "moved": []
+}

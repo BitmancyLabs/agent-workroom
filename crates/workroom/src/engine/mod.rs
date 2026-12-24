@@ -984,6 +984,8 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
+    /// The checks a person can end now, by their task: set, the check ends (`Engine::stop_check`).
+    check_stops: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// The trials that are made of quick checks from a person's sentences: the task, and whether how it goes on hangs on
     /// it (`own_words.rs`).
     own_words_trials: Mutex<Vec<(i64, bool)>>,

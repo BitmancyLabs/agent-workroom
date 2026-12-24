@@ -21,6 +21,8 @@ use std::time::Instant;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Why a check that a stop of Workroom ended has no result: it runs again (`checks_after_restart`).
 pub(super) const CUT_BY_A_STOP: &str = "Workroom ended while it ran";
+/// Why a check that a person ended has no result ([`Engine::stop_check`]).
+pub(super) const STOPPED: &str = "a person stopped it";
 /// The longest for a check the person let start sandboxes or browsers of its own (`check_fix::CHECK_NEEDS`): a
 /// project's whole verification, page tests in a browser included.
 pub(super) const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
@@ -238,6 +240,16 @@ impl<'a> Limits<'a> {
         Limits {
             most: HEAVY_CHECK_TIMEOUT,
             silent: Some(silent_timeout()),
+            stop: Some(stop),
+            ceiling: None,
+        }
+    }
+
+    /// The project's check: its own limit, and a person's stop.
+    fn of_the_check(stop: &'a AtomicBool) -> Limits<'a> {
+        Limits {
+            most: HEAVY_CHECK_TIMEOUT,
+            silent: None,
             stop: Some(stop),
             ceiling: None,
         }
@@ -579,7 +591,7 @@ impl Engine {
                     let mut checking = lock(&me.checking);
                     match checking.insert(task_id, None) {
                         // The person's own ask always runs. Another one asked for while this one ran has its answer when
-                        // this one was of the same commit.
+                        // this one was of the same commit, and so it has when a person stopped this one.
                         Some(Some(next)) => {
                             drop(checking);
                             if next.actor != "person" && me.head_is_checked(task_id) {
@@ -610,11 +622,13 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether the last check was of the task's work as it is now, and came to an end that says something of it.
+    /// Whether the last check was of the task's work as it is now, and came to an end that says something of it or
+    /// was stopped by a person.
     fn head_is_checked(&self, task_id: i64) -> bool {
         let last = self.last_check(task_id);
         last["current"] == json!(true)
-            && matches!(last["state"].as_str(), Some("passed" | "failed" | "unsure"))
+            && (matches!(last["state"].as_str(), Some("passed" | "failed" | "unsure"))
+                || last["why"] == STOPPED)
     }
 
     /// Whether an item's workflow waits for the check of it that has just ended. The check of a turn's work runs beside
@@ -634,7 +648,7 @@ impl Engine {
             let turn_ended = lock(&self.following).contains_key(&task_id)
                 && matches!(self.running_session(task_id), Ok(None));
             let acts = turn_ended || lock(&self.flowing).contains(&task_id);
-            if self.waits_for_check(task_id) {
+            if self.waits_for_check(task_id) || self.check_is_beside(task_id) {
                 return true;
             }
             if !acts || std::time::Instant::now() >= until {
@@ -674,8 +688,12 @@ impl Engine {
         let was_closed = TaskState::is_closed(&task);
         let here = !check_ci::in_ci(&project);
         let why_gone = std::cell::Cell::new("");
+        let stop = Arc::new(AtomicBool::new(false));
+        lock(&self.check_stops).insert(task_id, stop.clone());
         let gone = || {
-            if !was_closed {
+            if stop.load(Ordering::SeqCst) {
+                why_gone.set(STOPPED);
+            } else if !was_closed {
                 why_gone.set(why_no_check(&self.row("tasks", task_id)));
             }
             !why_gone.get().is_empty()
@@ -703,8 +721,20 @@ impl Engine {
         // The check itself runs with the project's tool folders and folders shown, which are the task's agent's too.
         let end = match self.agent_of_task(task_id) {
             _ if given_up => not_run(why_gone.get().into()),
-            Ok(_) => self.check_commit(cid, &project, &worktree, &head, &format!("t{task_id}")),
+            Ok(_) => self.check_commit(
+                (cid, &format!("t{task_id}"), &stop),
+                &project,
+                &worktree,
+                &head,
+            ),
             Err(refused) => not_run(refused.text),
+        };
+        lock(&self.check_stops).remove(&task_id);
+        // One that ended by itself as it was stopped keeps its end.
+        let stopped = end.state == "error" && stop.load(Ordering::SeqCst);
+        let end = CheckEnd {
+            why: if stopped { STOPPED.into() } else { end.why },
+            ..end
         };
         let ms = clock.elapsed().as_millis() as i64;
         drop(place);
@@ -736,7 +766,7 @@ impl Engine {
                    "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by, "workflow": followed,
                    "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
         );
-        if !followed {
+        if !followed && !stopped {
             self.after_failed_check(
                 task_id,
                 (by, &head),
@@ -752,11 +782,10 @@ impl Engine {
     /// sandbox. The project's own tool folders are there: the check runs what the agent ran with.
     fn check_commit(
         &self,
-        cid: i64,
+        (cid, key, stop): (i64, &str, &AtomicBool),
         project: &Value,
         repo: &Path,
         head: &str,
-        key: &str,
     ) -> CheckEnd {
         let agent = self.project_agent(project);
         let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
@@ -781,7 +810,7 @@ impl Engine {
                     (
                         &format!("c{cid}"),
                         Keeps::CheckCopy(key),
-                        HEAVY_CHECK_TIMEOUT,
+                        Limits::of_the_check(stop),
                     ),
                     &agent,
                     &copy,

@@ -262,6 +262,7 @@ A step's keys:
 | `stall_after` | | the longest an item may stay in this step with nothing running: a whole number of minutes, hours or days, `45m`, `2h`, `3d`, from 1m to 30d. Goes with `on_stall`. See [A step's time limit](#a-steps-time-limit) |
 | `on_stall` | | the step an item goes to when it has stayed here longer than `stall_after`. Not the step itself, and not on a final step |
 | `show` | | a list of `diff`, `last_message`, `command_output`, `check` and `notes`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
+| `beside` | | `[run_check]`: the project's check runs at the same time as the step's agent, which only reads. Nothing when not said. See [The check beside a reader](#the-check-beside-a-reader) |
 | `independent_of` | | a list of steps of this workflow whose agent may not take a turn here, not the step itself. See [A step someone else must do](#a-step-someone-else-must-do) |
 | `max_items` | | how many items the workflow itself puts into this step at once: 1 to 100. No limit when not said. Not on a final step. See [How much is under way](#how-much-is-under-way) |
 | `max_visits` | | how often one item may come into this step, counted from your last decision about it: 1 to 50, 3 when not said. See [Limits](#limits) |
@@ -421,6 +422,46 @@ machine or in the project's CI), so the command stands in one place:
   says it too, for each project that uses the workflow and has none.
 
 `run_check` ends its list, as `start_agent` does.
+
+<a id="the-check-beside-a-reader"></a>**The check beside a reader.** A check of ten minutes and a review of ten minutes take
+twenty when each has a step of its own. A step whose agent only reads can have the project's check run at the same time:
+
+```yaml
+  - id: review
+    name: In review
+    category: active
+    agent: reviewer
+    prompt: prompts/review.md
+    access: read                   # needed: what is being checked must not change meanwhile
+    beside: [run_check]
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      approve: ready               # the check passed, and the agent said approve
+      changes: build               # the check passed, and the agent said changes
+      failed: build                # the check failed, whatever the agent said
+      not-run: needs-me            # it could not run, was stopped, or is not known to have passed; may be left out
+```
+
+- **The item goes on once, when both have ended.** A check that failed goes before the agent's word, and so does one that
+  could not run: neither is hidden by an agent that approved. Where the check passed, the agent's word leads, so `ok` is no
+  outcome of such a step. `failed` and `not-run` are the check's words: the agent is not offered them.
+- **The next step's agent is told both**: what the check said, and which word the agent reported. What the agent found goes
+  along as always, with `show: [last_message]`.
+- **When one side fails, the other goes on to its end.** An agent that reads may still find what no check shows. An agent
+  whose turn fails, or that reports no outcome, leaves the item waiting for you, with the check's result on it.
+- **The two cannot get in each other's way.** The agent changes nothing, and the check runs on a copy of the commit. Only the
+  agent can ask you something; the check goes on while it waits for your answer.
+- **Each is seen and stopped alone.** The item's page says that both run. Stop ends the agent's turn, and the check goes on
+  to its end; Stop the check ends the check, and the agent works on. A check in the project's CI is stopped there.
+- **A message you write while the agent's word waits for the check** starts a turn as always. The word stands unless that turn
+  reports another one.
+- **The agent's word is its own.** `run_command` under `turn_end` is refused here: its end would take the place of that word.
+- **Everything else is as above**: a check of this very commit that ended before is used, the whole counts as one visit, the
+  check takes its usual place among the machine's heavy commands, and a restart or a pause is waited out.
+
+Leave `beside` out and nothing runs side by side.
 
 <a id="who-gets-your-message"></a>**Who gets your message.** An agent belongs to a step, not to the item it
 worked on last. A message you write to an item goes to **the agent of the step the item is in**: the step's
@@ -841,7 +882,7 @@ goes for a workflow whose agent's file was removed, or whose prompt is gone.
 Six things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
 step that nothing leads to and nobody may move an item into, an action written after `start_agent`,
 `wait_for_person`, `run_check` or `move_to` in the same list, which is never carried out, a step with `run_check` whose
-`outcomes` leave out `ok` or `failed`, a project that uses a workflow with `run_check` and has no check, and a step that is not final, names an
+`outcomes` leave out `ok` or `failed` (beside an agent, `failed`), a project that uses a workflow with `run_check` and has no check, and a step that is not final, names an
 `agent` or a `prompt` and has no `start_agent` in any list, so that an item that comes in waits there until you write
 to it. The page's Save asks before it writes a workflow with such a step.
 

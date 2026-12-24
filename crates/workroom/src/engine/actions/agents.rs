@@ -408,6 +408,9 @@ impl Engine {
                     .into(),
             );
         }
+        if beside::has_check(&at.step) {
+            self.needs_a_check(task_id)?;
+        }
         let org = self.org_of_task(task_id);
         let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let put = self.put_step_agent(&task, &at.step)?;
@@ -458,6 +461,9 @@ impl Engine {
                 "This step only reads the work: your working folder is read-only in this turn, nothing you write is kept, and nothing is committed. Say what you found in your last message."
                     .to_string(),
             );
+        }
+        if beside::has_check(&at.step) {
+            parts.push(beside::TOLD.to_string());
         }
         let sid = self
             .worktree_and_session(task_id, &at.actor)
@@ -510,8 +516,10 @@ impl Engine {
                 }
                 "check" => {
                     let (told, kept) = self.check_shown(&now_task);
-                    // The check that led here in this same run of actions was told above already.
-                    if !told_check {
+                    // The check that led here in this same run of actions was told above already. One that begins beside
+                    // this agent has nothing to say yet, and that it does is told too.
+                    let begins = beside::has_check(&at.step) && kept["current"] != json!(true);
+                    if !told_check && !begins {
                         parts.push(told);
                     }
                     shown.push(kept);
@@ -585,7 +593,7 @@ impl Engine {
         if parts.is_empty() {
             parts.push(format!("Go on with the item: {}", text("title")));
         }
-        let words = words_of(&at.step);
+        let words = beside::agents_words(&at.step);
         let asks = at.step["on"]["turn_end"]
             .as_array()
             .is_some_and(|a| a.iter().any(|x| x == "use_outcome"));
@@ -601,11 +609,11 @@ impl Engine {
         // Written before the turn starts: a Workroom that starts and finds it knows a turn of the workflow's was
         // under way, and runs nothing again.
         let step_id = at.step_id().to_string();
+        let beside = self.beside_begins(at, chain);
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("");
             f["why"] = json!("");
-            f["running"] =
-                json!({"action": "start_agent", "step": step_id, "since": now(), "head": head});
+            f["running"] = json!({"action": "start_agent", "step": step_id, "since": now(), "head": head, "beside": beside});
         });
         match self.begin_turn_with(sid, &told, &at.actor, extra) {
             Ok(turn) => {
@@ -634,6 +642,10 @@ impl Engine {
                         "prompt": prompt, "told_sha256": ledger::hex::sha256_hex(&told), "head": head, "shown": shown,
                         "access": if reads { "read" } else { "write" }}),
                 );
+                // Workroom is about to restart, which would cut it: it runs once the agent has said its word.
+                if turn != restart::HELD {
+                    self.beside_starts(task_id);
+                }
                 Ok(())
             }
             Err(refused) => {
@@ -674,9 +686,10 @@ impl Engine {
         };
         // Whether the workflow started this turn (`start_agent`, or asking again for an outcome), not a person's
         // message: only such a turn is asked again for an outcome it did not report.
-        let started_by_flow = self
+        let ran = self
             .row("tasks", task_id)
-            .is_ok_and(|t| Flow::of(&t).0["running"]["action"] == "start_agent");
+            .map_or(Value::Null, |t| Flow::of(&t).0["running"].clone());
+        let started_by_flow = ran["action"] == "start_agent";
         self.flow_put(task_id, |f| {
             // One of the step's that waits to start again is under way still, whatever ran in between.
             if steps_own && f["running"]["action"] == "start_agent" {
@@ -704,7 +717,13 @@ impl Engine {
             self.flow_keep_note(task_id, turn, said);
             self.flow_keep_ran(task_id);
         }
-        if listens && state != "done" {
+        let reported = outcome_of_turn(said, silence);
+        // The step's agent has said its word and the item waits for the check beside it (`beside.rs`): a turn that a
+        // message of the person's set off meanwhile takes that word back only by another one.
+        let waits = ran["action"] == "run_check" && ran["said"].is_object();
+        if listens && waits && (state != "done" || reported.is_err()) {
+            // The end of the hold on the item looks at the check.
+        } else if listens && state != "done" {
             self.flow_stuck(
                 task_id,
                 &format!(
@@ -714,8 +733,9 @@ impl Engine {
             );
         } else if listens {
             let mut chain = Chain::new(Cause::event(format!("turn:{turn_id}"), "turn_end"));
-            chain.reported = Some(outcome_of_turn(said, silence));
+            chain.reported = Some(reported);
             chain.may_ask_again = started_by_flow;
+            chain.beside = if waits { ran } else { ran["beside"].clone() };
             // The commit the outcome is about: where the turn left the task's branch. It is followed only
             // while the branch is still there when the outcome is read.
             let (head_start, head_end, commit_sha) = match &turn {

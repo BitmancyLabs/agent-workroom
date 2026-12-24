@@ -47,13 +47,14 @@ function startOf(lines: string[]): string {
 export function setStepKey(lines: string[], o: OpOf<"key">) {
   const step = stepLines(lines, o.step);
   const entry = step.keys.get(o.key);
+  const written = Array.isArray(o.value) ? `[${o.value.map(scalar).join(", ")}]` : scalar(o.value ?? "");
   if (o.value === undefined || o.value === "") {
     if (entry) removeEntry(lines, entry);
   } else if (entry) {
-    replaceValue(lines, entry, scalar(o.value));
+    replaceValue(lines, entry, written);
   } else {
     const above = step.keys.get("category") ?? step.keys.get("name") ?? step.keys.get("id");
-    insertLines(lines, above ? above.end : step.start + 1, `${spaces(step.keyIndent)}${o.key}: ${scalar(o.value)}`);
+    insertLines(lines, above ? above.end : step.start + 1, `${spaces(step.keyIndent)}${o.key}: ${written}`);
   }
 }
 

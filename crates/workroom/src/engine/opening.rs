@@ -87,6 +87,7 @@ impl Engine {
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
+            check_stops: Mutex::default(),
             own_words_trials: Mutex::new(Vec::new()),
             check_line: check_line::Lines::default(),
             memory_watch: Arc::default(),

@@ -58,6 +58,78 @@ fn a_step_that_waits_for_the_check_says_which_result_it_has_no_way_for() {
 }
 
 #[test]
+fn the_check_runs_beside_an_agent_that_only_reads_and_whose_word_is_followed() {
+    let with = |lines: &str, enter: &str, outcomes: &str| {
+        let text = PLAIN.replace(
+            "    category: active\n",
+            &format!("    category: active\n{lines}    beside: [run_check]\n    on:\n      enter: [{enter}]\n      turn_end: [use_outcome]\n    outcomes:\n{outcomes}"),
+        );
+        parse("plain", &text).map_err(|said| super::super::first(&said))
+    };
+    let reads = "    access: read\n";
+    let fine = with(
+        reads,
+        "start_agent",
+        "      approve: done\n      failed: todo\n",
+    )
+    .unwrap();
+    assert!(fine.warnings.is_empty(), "{:?}", fine.warnings);
+    assert!(fine.workflow.step("doing").unwrap().runs_check());
+    assert_eq!(
+        fine.workflow.json()["steps"][1]["beside"],
+        json!(["run_check"])
+    );
+    assert!(fine.workflow.json()["steps"][0]["beside"].is_null());
+    let silent = with(reads, "start_agent", "      approve: done\n").unwrap();
+    assert!(
+        silent
+            .warnings
+            .iter()
+            .any(|w| w.step == "doing" && w.text.contains("where failed leads")),
+        "{:?}",
+        silent.warnings
+    );
+    for (lines, enter, outcomes, said) in [
+        ("", "start_agent", "      approve: done\n", "only reads"),
+        (
+            reads,
+            "wait_for_person",
+            "      approve: done\n",
+            "starts its agent",
+        ),
+        (
+            reads,
+            "start_agent, run_check",
+            "      approve: done\n",
+            "keep one of the two",
+        ),
+        (
+            reads,
+            "start_agent",
+            "      approve: done\n      ok: done\n",
+            "leave out the outcome ok",
+        ),
+        (
+            reads,
+            "start_agent",
+            "      failed: todo\n",
+            "no outcome the agent can report",
+        ),
+    ] {
+        let why = with(lines, enter, outcomes).unwrap_err();
+        assert!(why.contains(said), "{why}");
+    }
+    // A command after the turn would put its own word in the place of the agent's.
+    let after = "start_agent]\n      turn_end: [{run_command: {run: [make]}}, use_outcome]\n      comment: [start_agent";
+    let text = PLAIN.replace(
+        "    category: active\n",
+        &format!("    category: active\n{reads}    beside: [run_check]\n    on:\n      enter: [{after}]\n    outcomes:\n      approve: done\n"),
+    );
+    let why = super::super::first(&parse("plain", &text).unwrap_err());
+    assert!(why.contains("speak in the agent's place"), "{why}");
+}
+
+#[test]
 fn a_schedule_may_name_the_step_its_items_are_made_in() {
     let head = "schema: 1\nid: daily\nname: Daily\nstart: todo\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n  \
                 - id: work\n    name: Working\n    category: active\n  - id: check\n    name: Checking\n    category: active\n    \
@@ -830,6 +902,11 @@ fn a_refusal_is_said_word_for_word_on_its_line_and_for_its_step() {
             with("name: To do", "name: \"\"").replace("name: Doing", "name: 7"),
             "line 6, step todo: a step's name is empty | line 10, step doing: name must be text, not a number: put it in quotes",
         ),
+        // What goes on beside the step's agent.
+        (
+            doing("    beside: [start_agent, run_check, run_check]\n"),
+            "line 9, step doing: beside needs a step whose agent only reads the work (access: read): one that changes it would change what is being checked | line 9, step doing: beside needs a step that starts its agent (start_agent) and follows the word it reports (turn_end: [use_outcome]) | line 9, step doing: the project's check runs beside the agent here, and the step has no outcome the agent can report (failed and not-run are the check's own) | line 12, step doing: beside \"start_agent\" is not one of run_check | line 12, step doing: beside has \"run_check\" twice",
+        ),
         // The steps whose agent may not take a turn here.
         (
             doing("    independent_of: todo\n"),
@@ -961,7 +1038,7 @@ fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
             ("", "name must be text, not a number: put it in quotes"),
             ("", "about must be text, not a number: put it in quotes"),
             // Each step: its keys in the file's order, then the keys it lacks.
-            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, independent_of, max_items, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
+            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, beside, independent_of, max_items, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
             ("a", "the outcome word \"No\" must be a lower-case letter, then lower-case letters, digits and dashes"),
             ("a", "\"push\" is not a trigger (enter, turn_end, comment, children_done, unblocked)"),
             ("a", "\"merge\" is not an action (start_agent, use_outcome, wait_for_person, run_check, move_to, run_command, create_items)"),
@@ -1201,6 +1278,10 @@ fn the_published_schema_names_the_same_words_as_the_reader() {
     assert_eq!(step["properties"]["access"]["default"], ACCESS[0]);
     assert_eq!(words(&step["properties"]["show"]["items"]["enum"]), SHOWS);
     assert_eq!(step["properties"]["show"]["uniqueItems"], true);
+    assert_eq!(
+        words(&step["properties"]["beside"]["items"]["enum"]),
+        BESIDE
+    );
     assert_eq!(
         keys(&step["properties"]["on"]["properties"]),
         sorted(&TRIGGERS)
