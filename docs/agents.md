@@ -989,7 +989,8 @@ A request of your own gives one organization's part when it says `?org=ID` (or t
 projects and tasks (`GET /api/state`, `GET /api/tasks`), team chats, goals, schedules, webhooks, accounts, tools,
 notifications (and their `read` and `clear`, whose `all` is then that organization's alone), the record, budgets, usage
 and `GET /api/events`. `elsewhere` beside a list is the number left out, and on a row it says that the thing is another
-organization's and that its words are left out. `GET /api/find`, the search of what was said, looks only at that
+organization's and that its words are left out. In the [track record](#track-record) work stays with the organization it
+was done in; a task that has moved away since has its number alone there. `GET /api/find`, the search of what was said, looks only at that
 organization's conversations then. `?org=*`, or no `org` at all, gives every organization's. One that is not there any
 more gives the built-in one's part.
 

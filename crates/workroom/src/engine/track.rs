@@ -202,6 +202,7 @@ impl Engine {
                     one["changes"] = count::changes(&c, &work, org, id, *life).map_err(failed)?;
                 }
                 one["who"] = self.track_name(&c, org, &who).map_err(failed)?;
+                self.track_tasks(org, &mut one)?;
                 one
             }
         };
@@ -209,6 +210,21 @@ impl Engine {
         answer["days"] = json!(days);
         answer["counting"] = json!(counting);
         Ok(answer)
+    }
+
+    /// Work stays with the organization it was done in. What a task and its project are called goes where the project
+    /// went: one that is in another organization by now has its number alone, as on the Usage page.
+    fn track_tasks(&self, org: &str, one: &mut Value) -> R<()> {
+        let placing = page_reads::reading(|| self.placed())?;
+        for task in one["tasks"].as_array_mut().into_iter().flatten() {
+            if task["id"].as_i64().and_then(|t| placing.of_task(t)) != Some(org) {
+                task["title"] = json!("");
+                task["project"] = json!("");
+                task["project_id"] = Value::Null;
+                task["elsewhere"] = json!(true);
+            }
+        }
+        Ok(())
     }
 
     /// The one that is asked for; none when all are.
@@ -290,6 +306,11 @@ impl Engine {
             }
             Subject::Login(id) => {
                 let agents = self.agents();
+                // What a login is called is not told where it may not be used, as on the Accounts page.
+                let only = agents.account_orgs.get(id);
+                if only.is_some_and(|orgs| !orgs.is_empty() && !orgs.iter().any(|o| o == org)) {
+                    return Ok(json!({"login": id, "name": id}));
+                }
                 let name = agents
                     .account(id)
                     .map(|a| a.name())
