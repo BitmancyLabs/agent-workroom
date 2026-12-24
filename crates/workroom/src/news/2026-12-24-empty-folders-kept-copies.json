@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "04:58",
+  "kind": "fixed",
+  "title": "Finished tasks give their disk space back",
+  "body": "A finished task's copy of your project stayed on the disk when all that was left in it were empty folders. Such a copy is now removed when the task is finished, and the ones still there go after the next start. Any file you never saved with the work still keeps its copy.",
+  "open": "",
+  "moved": []
+}
