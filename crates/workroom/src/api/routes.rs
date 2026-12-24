@@ -70,6 +70,13 @@ fn answer(
     org: Option<&str>,
     gone: &dyn Fn() -> bool,
 ) -> R<Value> {
+    // One task for several agents: refused as a whole until the page has its part.
+    if parts.get(1) == Some(&"projects")
+        && parts.get(3) == Some(&"tries")
+        && !crate::engine::tries::in_use()
+    {
+        return Err(crate::engine::tries::not_yet());
+    }
     match (req.method.as_str(), parts) {
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
         ("GET", ["api", "state"]) => reading(|| {
@@ -134,6 +141,17 @@ fn answer(
         }
         ("POST", ["api", "projects", id, "rules", rule, "remove"]) => {
             engine.remove_project_rule(id_of(id)?, id_of(rule)?)
+        }
+        ("POST", ["api", "projects", id, "tries"]) => engine.create_try(id_of(id)?, &body),
+        ("GET", ["api", "projects", id, "tries", t]) => engine.try_view(id_of(id)?, id_of(t)?),
+        ("POST", ["api", "projects", id, "tries", t, "start"]) => {
+            engine.start_try(id_of(id)?, id_of(t)?)
+        }
+        ("POST", ["api", "projects", id, "tries", t, "keep"]) => {
+            engine.keep_attempt(id_of(id)?, id_of(t)?, &body)
+        }
+        ("POST", ["api", "projects", id, "tries", t, "none"]) => {
+            engine.keep_no_attempt(id_of(id)?, id_of(t)?)
         }
         ("POST", ["api", "tasks"]) => engine.create_task(&body),
         ("POST", ["api", "tasks", id, "rules", rule, "remove"]) => {

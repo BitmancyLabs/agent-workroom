@@ -659,8 +659,18 @@ the view `project_rows`, a project with its main folder's columns, so an answer 
 `project_folder::set` is the one writer. `finish_half`, which a half-done Finish leaves, stays with the project, and a
 folder shared for reading (`shares`) is not a row of `folders` yet.
 
+A task given to several agents (not to be used yet, [agents.md](agents.md#one-task-for-several-agents)) is a row of `tries`,
+and `attempts` names the tasks that are its attempts (`db/tries.rs`, `engine/tries.rs`). What an attempt may not do
+before it is kept is asked in one place, `engine/attempts.rs`, as is which attempts have a row of their own in a list
+(`UNDER_A_TRY`). The person's choice is one write that only one request can make; its entry in the record and the discards
+follow from it, also after a restart. That only one attempt ever goes into the project is held twice: the engine refuses
+the others in words, and a trigger on `finish_line` refuses them also to an earlier Workroom, which knows no attempts.
+The rows go with their tasks and their project, by triggers. Attempts are kept from each other by Workroom's tools and by
+what they are told, not by a wall: as between any two tasks of a project, an agent's git reads the others' branches.
+
 Every row that is a thing of its own (a project, a folder, a task, a conversation, a turn, a message between agents, a
-request and its answer, a proposal, a shared folder, a team chat and its lines, a check) has two ids. Its number (`id`) counts
+request and its answer, a proposal, a shared folder, a team chat and its lines, a check, one task for several agents) has
+two ids. Its number (`id`) counts
 from 1 on every computer: it is the key, and what addresses, commands and people use. Its `uid` (`uid.rs`) is a UUID of version
 7 that no other Workroom ever gives, for the day when the rows of two computers meet. A trigger of the table gives it, so a row
 has one whoever writes it, and it never changes, also when a copy of the database is put back. (One exception: a copy from

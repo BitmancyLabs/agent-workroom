@@ -422,7 +422,7 @@ impl Engine {
                         .and_then(|n| usize::try_from(n).ok())
                         .ok_or_else(|| no(400, "from: the byte to read on from"))?,
                 };
-                self.lead_task(project_id, id)?;
+                self.lead_reads(project_id, id)?;
                 let s = self.task_summary(id)?;
                 lead_choices::part(&s.text, from, MAX_SUMMARY)
             }
@@ -590,7 +590,9 @@ impl Engine {
         let (mut open, mut ended) = (Vec::new(), Vec::new());
         let in_line = self.waits_view();
         let changes = self.who_changes_what(project_id);
-        for t in rows.iter().take(MAX_STATUS) {
+        let attempts = self.open_attempts().unwrap_or_default();
+        let shown = |t: &&Value| !attempts.contains(&t["id"].as_i64().unwrap_or(0));
+        for t in rows.iter().filter(shown).take(MAX_STATUS) {
             let id = t["id"].as_i64().unwrap_or(0);
             let done = self.has_ended(t);
             let mut line = format!(
@@ -766,7 +768,7 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
-        if task["lead_of"].as_i64().unwrap_or(0) != 0 {
+        if task["lead_of"].as_i64().unwrap_or(0) != 0 || self.is_unkept_attempt(task_id) {
             return;
         }
         let project_id = task["project_id"].as_i64().unwrap_or(0);

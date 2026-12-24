@@ -76,6 +76,7 @@ impl Engine {
         if task.state == TaskState::Discarded.as_str() {
             return Err(no(409, format!("task {task_id} was discarded")));
         }
+        self.not_an_attempt(task_id, "linked")?;
         Ok(task)
     }
 

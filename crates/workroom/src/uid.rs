@@ -32,6 +32,7 @@ pub const TABLES: &[&str] = &[
     "rooms",
     "room_lines",
     "checks",
+    "tries",
 ];
 
 /// The table that holds this Workroom's own.
@@ -206,6 +207,10 @@ mod tests {
         ("project_folders", "says which project uses which folder"),
         ("room_members", "says which task is in which team chat"),
         ("links", "says how two tasks go together"),
+        (
+            "attempts",
+            "says which piece of work a task is an attempt of",
+        ),
         ("same_files", "says which files two tasks both changed"),
         ("rules", "said of a task, asked again where the task goes"),
         (

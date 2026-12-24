@@ -111,8 +111,11 @@ impl Engine {
             })
             .unwrap_or_default();
         let mut versions = HashMap::new();
+        // Attempts at one piece of work change the same files on purpose, and only one of them goes in.
+        let attempts = self.open_attempts().unwrap_or_default();
         let open: Vec<Value> = rows
             .into_iter()
+            .filter(|t| !attempts.contains(&t["id"].as_i64().unwrap_or(0)))
             .filter(|t| {
                 let ended = self.ended_in_flow(t, &mut versions);
                 ended.is_null() || ended["category"] == json!("done")

@@ -116,6 +116,33 @@ and go on" also gives the new agent what the first one left undone (`"go_on": tr
 last turn that ended well. Files attached to those later messages are not sent again; those attached to the task itself
 are. A failed check is not sent to an agent whose account can do no more.
 
+### One task for several agents
+
+**This can't be used yet.** The page shows nothing of it, and every request for it answers that it can't be used yet. What
+follows is what is in place for it.
+
+One task can be given to two or three agents (`POST /api/projects/N/tries`, with `attempts`: for each its `agent` or
+`kind`, `model` and `effort`). Each attempt is a task of its own: its own copy of the project, conversation, account and
+cost, and its own place in the line and before the budgets. So one may run while another waits or was refused, and that one
+can be started later. It works for a folder of documents as it does for code, and only where new tasks follow the built-in
+workflow.
+
+- **Only a person asks for it**, each time, since it costs several times as much. An agent, a coordinator, a schedule, a
+  hook and a workflow cannot.
+- **All start from the same version of the project**: the commit the first one started from, also when the project has
+  moved on before a later one starts. Where that commit is gone, the attempt says so and does not start.
+- **Before the choice** an attempt is not finished, updated, pushed, linked, written to or given to another agent or
+  model, and it waits when its account rests instead of going on with another. Its questions are asked and answered as
+  any task's. It is told of no other attempt; Workroom's tools show it none, nor it to other agents; and it cannot write
+  to the project's memory or files, message other agents or propose tasks. The attempts work apart, but the wall between
+  them is the one between any two tasks: **their git can still read other tasks' branches**.
+- **The choice** is made once: one attempt is kept (`.../keep`, `{"task": N}`), also while others still work, or none is
+  (`.../none`). The others are stopped and discarded, and cannot be reopened. The kept one is a task like any other from
+  then on, and the only one that can ever be finished into the project.
+
+An earlier Workroom, if you go back to one, shows the attempts as ordinary tasks. It can finish one of them, and the
+database refuses a second.
+
 ## Accounts
 
 An account is a login you already have: this machine, an agent program, and the folder that program keeps one login

@@ -228,6 +228,10 @@ impl Engine {
     /// A start that is pressed again after one that failed: the task's copy, which holds no work yet, is brought up to
     /// the project as it is now. What the person did about the failure (moved big files out, say) then counts.
     fn newest_for_start(&self, task_id: i64) -> R<()> {
+        // An attempt keeps the commit that all attempts at its work start from (`starts_from`).
+        if self.attempt_of(task_id)?.is_some() {
+            return Ok(());
+        }
         let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
@@ -327,12 +331,17 @@ impl Engine {
             .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
         let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
         let base = project.base_branch();
-        // With base.check_remote = "update", the base is brought up to date with its remote branch first.
-        let first = self.base_up_first(task_id, &project, base_remote::Look::Start);
-        // A plain folder: the task starts from the person's newest files.
-        self.save_kept(&project, &format!("task {task_id} started"))?;
-        let base_sha =
-            worktree::worktree_add(repo, &worktree, &branch, base).map_err(|e| no(409, e))?;
+        let (first, base_sha) = self.starts_from(task_id, repo, || {
+            // With base.check_remote = "update", the base is brought up to date with its remote branch first.
+            let first = self.base_up_first(task_id, &project, base_remote::Look::Start);
+            // A plain folder: the task starts from the person's newest files.
+            self.save_kept(&project, &format!("task {task_id} started"))?;
+            Ok((
+                first,
+                worktree::base_tip(repo, base).map_err(|e| no(409, e))?,
+            ))
+        })?;
+        worktree::worktree_add_at(repo, &worktree, &branch, &base_sha).map_err(|e| no(409, e))?;
         let shown = worktree.to_string_lossy().into_owned();
         let agent_id = self.agent_id(task_id);
         let sid = self.db(|c| {
@@ -509,6 +518,7 @@ impl Engine {
     /// The task at rest, with the commit the person looked at as its work: what a finish needs. Its row, and its
     /// project's.
     pub(super) fn ready_to_finish(&self, task_id: i64, seen: &str) -> R<(Value, Value)> {
+        self.not_an_attempt(task_id, "finished")?;
         let task = self.row("tasks", task_id)?;
         let state = task["state"].as_str().unwrap_or("");
         if state != TaskState::Idle {
@@ -795,6 +805,7 @@ impl Engine {
         ran: &std::cell::Cell<bool>,
     ) -> R<Value> {
         self.not_for_a_chat(task_id, "update from")?;
+        self.not_an_attempt(task_id, "updated")?;
         // Before the merge: an update with conflicts starts the author, and a refusal after the merge would leave
         // the worktree in a merge nobody concludes.
         self.require_consent()?;

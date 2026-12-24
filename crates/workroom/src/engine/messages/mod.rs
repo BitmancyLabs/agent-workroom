@@ -352,6 +352,7 @@ impl Engine {
         self.messages_reach_of(task_id) != "off"
             && (!self.is_chat(task_id) || self.is_lead(task_id))
             && self.may(task_id) != (false, false)
+            && !self.is_unkept_attempt(task_id)
     }
 
     /// The word of a task's named agent for messages (`messages`), as the task keeps it; empty is `both`.
@@ -623,9 +624,11 @@ impl Engine {
             .collect())
     }
 
-    /// Is a task's agent messaged at all? Not once the task has ended, nor one whose named agent says `send` or `off`.
+    /// Is a task's agent messaged at all? Not once the task has ended, nor one whose named agent says `send` or `off`, nor
+    /// an attempt that was not kept, or not yet.
     fn messaged(&self, task: &Value) -> bool {
-        !self.ended(task) && self.may(task["id"].as_i64().unwrap_or(0)).1
+        let id = task["id"].as_i64().unwrap_or(0);
+        !self.ended(task) && self.may(id).1 && !self.is_unkept_attempt(id)
     }
 
     /// A task as `list_peers` and the page show it to another that may message its agent, `relation` says why.
