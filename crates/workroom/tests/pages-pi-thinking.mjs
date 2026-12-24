@@ -17,12 +17,13 @@ const server = http.createServer((req, res) => {
   req.on("data", (d) => (body += d));
   req.on("end", () => {
     const kwargs = (body ? JSON.parse(body) : {}).chat_template_kwargs ?? {};
-    const answers = {
-      "/v1/models": () => ({ data: [{ id: "qwen-4", max_model_len: 65536 }] }),
-      "/tokenize": () => ({ count: 2, tokens: [...Buffer.from(template(kwargs))] }),
-      "/v1/chat/completions": () => { chats.push(kwargs); return { choices: [{ message: { role: "assistant", content: "pong" }, finish_reason: "stop" }] }; },
-    };
-    const said = answers[req.url]?.();
+    let said;
+    if (req.url === "/v1/models") said = { data: [{ id: "qwen-4", max_model_len: 65536 }] };
+    if (req.url === "/tokenize") said = { count: 2, tokens: [...Buffer.from(template(kwargs))] };
+    if (req.url === "/v1/chat/completions") {
+      chats.push(kwargs);
+      said = { choices: [{ message: { role: "assistant", content: "pong" }, finish_reason: "stop" }] };
+    }
     res.writeHead(said ? 200 : 404, { "content-type": "application/json" }); res.end(JSON.stringify(said ?? {}));
   });
 });
