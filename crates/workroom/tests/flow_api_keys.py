@@ -172,6 +172,9 @@ def api_keys(base, others):
         vk = h.wait(tk, idle, secs=90)
         said = says(vk)
         check("model said: pong from the place with a key" in said, "a task on the key account reaches its place and gets its answer", str(said)[:500])
+        row = vk["turns"][-1]
+        check(row["cost_usd"] is None and "runs on an API key" in row["no_cost"] and "server of your own" not in row["no_cost"],
+              "its cost is not known, and the reason speaks of the key, not of a server of the person's own", str(row["no_cost"]))
         posts = [a for a in server.asked if a["method"] == "POST"]
         check(len(posts) == 2 and all(a["headers"].get("x-api-key") == key and "authorization" not in a["headers"]
                                       and a["headers"].get("host") == f"127.0.0.1:{server.port}" and placeholder not in json.dumps(a) for a in posts),

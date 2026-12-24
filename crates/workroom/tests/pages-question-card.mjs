@@ -32,7 +32,7 @@ try {
   ok(/Warm/.test(JSON.stringify(given)) && /Email, Leaflet/.test(JSON.stringify(given)) && /27 euro/.test(JSON.stringify(given)), "all three answers go together", JSON.stringify(given));
 
   await b.until("/\\$0\\.17/.test(document.querySelector('#d-cost')?.textContent ?? '')", "the cost", 20000);
-  ok(/an estimate by the agent's program, not a bill\. With a plan, you pay the plan's price/.test(await b.text("#d-cost-why")), "under the cost stands what it is", await b.text("#d-facts"));
+  ok(/What the agent's program reported, not a bill\. With a plan, you pay the plan's price/.test(await b.text("#d-cost-why")), "under the cost stands what it is", await b.text("#d-facts"));
   await b.viewport(390, 844); await b.reload(); await b.wait(`#t-key[data-id="${id}"]`, 20000); await b.settle();
   ok(await b.evaluate("document.documentElement.scrollWidth <= innerWidth"), "nothing is wider than a phone");
 } catch (e) { await w.done(e); }

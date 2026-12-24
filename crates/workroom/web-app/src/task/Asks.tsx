@@ -6,7 +6,6 @@ import { Markdown } from "../lib/Markdown";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { agentName, capital, finishWaits, local, ordinal } from "../lib/words";
-import { toast } from "../lib/toast";
 import { ago, useNow } from "../lib/time";
 import { saidPlain, sentWords, ServiceAsk } from "./ServiceAsk";
 import { Exactly, Fold } from "./WaitCard";
@@ -282,45 +281,49 @@ export function PlanCard({ p, place, reads = false }: { p: any; place: Place; re
 export function QuestionCard({ p }: { p: any }) {
   const questions: any[] = p.input?.questions ?? [];
   const oneClick = questions.length === 1 && !questions[0].multiSelect;
-  const [chosen, setChosen] = useState<Record<string, string[]>>(() => Object.fromEntries(questions.map((q) => [q.question, []])));
-  const [own, setOwn] = useState<Record<string, string>>({});
+  const [chosen, setChosen] = useState<Record<number, string[]>>({});
+  const [own, setOwn] = useState<Record<number, string>>({});
   const [busy, ans] = useAnswer(p.id);
   // Sent with a question still open: each such question says so where it stands, until it has an answer.
   const [tried, setTried] = useState(false);
   const card = useRef<HTMLDivElement>(null);
-  const answerOf = (q: any) => [...(chosen[q.question] ?? []), (own[q.question] ?? "").trim()].filter(Boolean).join(", ");
-  const pick = (q: any, label: string) => {
-    const list = chosen[q.question] ?? [];
+  const answerOf = (i: number) => [...(chosen[i] ?? []), (own[i] ?? "").trim()].filter(Boolean).join(", ");
+  const pick = (q: any, i: number, label: string) => {
+    const list = chosen[i] ?? [];
     const next = q.multiSelect ? (list.includes(label) ? list.filter((x) => x !== label) : [...list, label]) : [label];
-    setChosen({ ...chosen, [q.question]: next });
-    if (oneClick && !(own[q.question] ?? "").trim()) ans({ decision: "allow", answers: { [q.question]: label } });
+    setChosen({ ...chosen, [i]: next });
+    if (oneClick && !(own[i] ?? "").trim()) ans({ decision: "allow", answers: { [q.question]: label } });
   };
   const send = () => {
-    const open = questions.findIndex((q) => !answerOf(q));
+    const open = questions.findIndex((_, i) => !answerOf(i));
     if (open >= 0) {
       setTried(true);
       card.current?.querySelectorAll<HTMLInputElement>(".q-own")[open]?.focus();
       return;
     }
-    ans({ decision: "allow", answers: Object.fromEntries(questions.map((q) => [q.question, answerOf(q)])) });
+    // The agent has its answers by the question's words: two asked in the same words are answered in one.
+    const answers: Record<string, string> = {};
+    questions.forEach((q, i) => { answers[q.question] = answers[q.question] ? `${answers[q.question]}, ${answerOf(i)}` : answerOf(i); });
+    ans({ decision: "allow", answers });
   };
   return (
     <div ref={card} className="ask-card perm question" data-perm={p.id}>
-      <div className="dim small q-how">{oneClick ? "The agent asks you. Pick an answer and it is sent, or write your own and send it."
+      <div className="dim small q-how">{!questions.some((q) => q.options?.length) && questions.length === 1 ? "The agent asks you. Write your answer and send it."
+        : oneClick ? "The agent asks you. Pick an answer and it is sent, or write your own and send it."
         : questions.length > 1 ? `The agent asks you ${questions.length} things. Answer each, then send them together.` : "The agent asks you. Pick all that fit, then send."}</div>
       {questions.map((q, i) => (
-        <div key={q.question} className={i ? "mt-3" : undefined}>
+        <div key={i} className={i ? "mt-3" : undefined}>
           {questions.length > 1 ? <div className="dim small q-count">{`${i + 1} of ${questions.length}${q.multiSelect ? ": pick all that fit" : ""}`}</div> : null}
-          <div className="q-text" role="heading" aria-level={4}><Markdown answered text={String(q.question ?? "")} /></div>
+          <div className="q-text" id={`q-${p.id}-${i}`} role="heading" aria-level={4}><Markdown answered text={String(q.question ?? "")} /></div>
           <div className="row">
             {(q.options ?? []).map((o: any) => {
-              const on = (chosen[q.question] ?? []).includes(o.label);
-              return <button key={o.label} className={`q-option${on ? " on" : ""}`} type="button" title={o.description ?? ""} data-label={o.label} aria-pressed={on} disabled={busy} onClick={() => pick(q, o.label)}>
+              const on = (chosen[i] ?? []).includes(o.label);
+              return <button key={o.label} className={`q-option${on ? " on" : ""}`} type="button" title={o.description ?? ""} data-label={o.label} aria-pressed={on} disabled={busy} onClick={() => pick(q, i, o.label)}>
                 {o.label}{o.description && o.description !== o.label ? <span className="q-help">{o.description}</span> : null}</button>;
             })}
-            <input type="text" className="q-own" aria-label="Your own answer" aria-invalid={tried && !answerOf(q) ? true : undefined} placeholder="Or answer in your own words" value={own[q.question] ?? ""} onChange={(e) => setOwn({ ...own, [q.question]: e.target.value })} />
+            <input type="text" className="q-own" aria-label="Your own answer" aria-describedby={`q-${p.id}-${i}${tried && !answerOf(i) ? ` q-${p.id}-${i}-open` : ""}`} aria-invalid={tried && !answerOf(i) ? true : undefined} placeholder="Or answer in your own words" value={own[i] ?? ""} onChange={(e) => setOwn({ ...own, [i]: e.target.value })} />
           </div>
-          {tried && !answerOf(q) ? <p role="alert" className="q-open text-xs font-medium text-destructive">Pick an answer or write one.</p> : null}
+          {tried && !answerOf(i) ? <p id={`q-${p.id}-${i}-open`} role="alert" className="q-open text-xs font-medium text-destructive">Pick an answer or write one.</p> : null}
         </div>
       ))}
       <div className="row spaced">

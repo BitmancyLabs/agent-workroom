@@ -32,9 +32,17 @@ use super::*;
 use crate::budgets::{self, Budget, BudgetText, Measure, Reported, Turn, BUDGET_KEYS};
 use crate::settings::{self, Settings};
 
-/// Why a turn of Claude Code on a model server of the person's own has no cost.
-pub(super) const SERVER_NO_COST: &str =
-    "a model server of your own names no price, so none is kept";
+/// Why a turn of Claude Code has no cost where it runs on another server than its own sign-in's: what the program
+/// reports is its own estimate from Anthropic's price list. Empty where its cost is kept.
+pub(super) fn no_price(agent: &AgentEntry) -> &'static str {
+    match agent.server.as_ref() {
+        None => "",
+        Some(s) if s.key.is_some() => {
+            "this account runs on an API key: whoever gave you the key bills you for its use, and Workroom keeps no cost"
+        }
+        Some(_) => "a model server of your own names no price, so none is kept",
+    }
+}
 
 /// Why a turn of an agent has no value of a measure before it has run, when that is known: none when its program
 /// is expected to report one.
@@ -49,20 +57,18 @@ fn expected_missing(agent: &AgentEntry, measure: Measure) -> Option<String> {
         (Measure::Tokens, Protocol::Acp) => {
             (!budgets::says_tokens(agent.kind)).then(|| no_acp_tokens(agent.kind))
         }
-        (Measure::Usd, _) => agent.server.as_ref().map(|_| SERVER_NO_COST.to_string()),
+        (Measure::Usd, _) => Some(no_price(agent).to_string()).filter(|w| !w.is_empty()),
         (Measure::Tokens, _) => None,
     }
 }
 
 /// Why a budget in `measure` for this agent's account could never count a turn, when that is certain before any
-/// turn: Claude Code on a model server of the person's own never keeps a cost. (An ACP program's cost is optional:
+/// turn: Claude Code on a model server of the person's own, or with an API key, never keeps a cost. (An ACP program's cost is optional:
 /// it may report one, so such a budget is saved and says when it cannot count.)
 fn refused_measure(agent: &AgentEntry, measure: Measure) -> Option<String> {
     match (measure, agent.kind.protocol()) {
         (Measure::Usd, Protocol::Acp) => None,
-        (Measure::Usd, _) => agent.server.as_ref().map(|_| {
-            "it runs on a model server of your own, which has no price: no cost is kept for its turns".to_string()
-        }),
+        (Measure::Usd, _) => Some(no_price(agent).to_string()).filter(|w| !w.is_empty()),
         _ => None,
     }
 }
@@ -174,12 +180,12 @@ fn currency(text: &str) -> String {
 
 /// What a turn's program reported until now: at the turn's end, however it ended, and while it runs.
 pub(super) fn reported_of(ctx: &TurnCtx, end: &TurnEnd) -> Reported {
-    reported(ctx.kind, ctx.own_server, &ctx.model, end)
+    reported(ctx.kind, ctx.no_price, &ctx.model, end)
 }
 
-/// The same, from what it needs of the turn: the program, whether it ran on a model server of the person's own,
+/// The same, from what it needs of the turn: the program, why its cost is not kept (`no_price`, empty where it is),
 /// and the model chosen for the task (kept when the program named none itself).
-fn reported(kind: AgentKind, own_server: bool, chosen: &str, end: &TurnEnd) -> Reported {
+fn reported(kind: AgentKind, no_price: &str, chosen: &str, end: &TurnEnd) -> Reported {
     let (cost, tokens) = end.count.used();
     let name = kind.name();
     let acp = kind.protocol() == Protocol::Acp;
@@ -188,7 +194,7 @@ fn reported(kind: AgentKind, own_server: bool, chosen: &str, end: &TurnEnd) -> R
         said => said.to_string(),
     };
     let (cost_usd, no_cost) = match (cost, acp) {
-        (_, false) if own_server => (None, SERVER_NO_COST.to_string()),
+        (_, false) if !no_price.is_empty() => (None, no_price.to_string()),
         (Some(c), _) => (Some(c), String::new()),
         (None, false) if end.result.is_none() => (
             None,
@@ -218,7 +224,7 @@ fn reported(kind: AgentKind, own_server: bool, chosen: &str, end: &TurnEnd) -> R
             format!("{name} ended before it had said how many tokens the turn used")
         }
         (None, true) => no_acp_tokens(kind),
-        (None, false) if own_server => {
+        (None, false) if !no_price.is_empty() => {
             format!("{name}: its model server did not say how many tokens the turn used")
         }
         (None, false) => format!("{name} did not say how many tokens the turn used"),
@@ -965,7 +971,7 @@ mod tests {
             end
         };
         // Claude Code, signed in: its cost and tokens as reported, and the model that answered.
-        let r = reported(AgentKind::Claude, false, "chosen", &with_result(Some(0.25)));
+        let r = reported(AgentKind::Claude, "", "chosen", &with_result(Some(0.25)));
         assert_eq!(
             (
                 r.cost_usd,
@@ -978,23 +984,28 @@ mod tests {
         );
         // A cost of 0 that was reported is 0; no cost reported is unknown.
         assert_eq!(
-            reported(AgentKind::Claude, false, "", &with_result(Some(0.0))).cost_usd,
+            reported(AgentKind::Claude, "", "", &with_result(Some(0.0))).cost_usd,
             Some(0.0)
         );
-        let r = reported(AgentKind::Claude, false, "", &with_result(None));
+        let r = reported(AgentKind::Claude, "", "", &with_result(None));
         assert!(
             r.cost_usd.is_none() && r.no_cost.contains("did not say what the turn cost"),
             "{r:?}"
         );
         // On a model server of the person's own, Claude Code's estimate is not kept; its tokens are.
-        let r = reported(AgentKind::Claude, true, "", &with_result(Some(0.25)));
+        let r = reported(
+            AgentKind::Claude,
+            "a model server of your own names no price",
+            "",
+            &with_result(Some(0.25)),
+        );
         assert!(
             r.cost_usd.is_none()
                 && r.no_cost.contains("model server of your own")
                 && r.tokens == Some(tokens)
         );
         // No result at all: nothing is known, and the model is the one chosen for the task.
-        let r = reported(AgentKind::Claude, false, "chosen", &TurnEnd::default());
+        let r = reported(AgentKind::Claude, "", "chosen", &TurnEnd::default());
         assert!(r.cost_usd.is_none() && r.tokens.is_none() && r.model == "chosen");
         assert!(
             r.no_cost.contains("before it had said what the turn cost")
@@ -1006,13 +1017,13 @@ mod tests {
             cost: Some(0.5),
             tokens: Some(tokens),
         });
-        let r = reported(AgentKind::Claude, false, "", &cut);
+        let r = reported(AgentKind::Claude, "", "", &cut);
         assert_eq!(
             (r.cost_usd, r.tokens, r.no_cost.as_str()),
             (Some(0.5), Some(tokens), "")
         );
         // An ACP agent: no cost, a cost in another unit, a cost in dollars; tokens where it said some.
-        let r = reported(AgentKind::Copilot, false, "", &TurnEnd::default());
+        let r = reported(AgentKind::Copilot, "", "", &TurnEnd::default());
         assert!(
             r.cost_usd.is_none()
                 && r.no_cost.contains("Copilot CLI reported no cost")
@@ -1028,18 +1039,18 @@ mod tests {
             (AgentKind::Model, "its model server did not say"),
             (AgentKind::Acp, "not every program does"),
         ] {
-            let r = reported(kind, false, "", &answered());
+            let r = reported(kind, "", "", &answered());
             assert!(r.no_tokens.contains(said), "{r:?}");
         }
         let mut told = answered();
         told.count.turn_stands_at(tokens);
-        let r = reported(AgentKind::Antigravity, false, "", &told);
+        let r = reported(AgentKind::Antigravity, "", "", &told);
         assert_eq!((r.tokens, r.no_tokens.as_str()), (Some(tokens), ""));
         let credits = TurnEnd {
             acp_cost: Some((3.0, "credits".into())),
             ..TurnEnd::default()
         };
-        let r = reported(AgentKind::Antigravity, false, "", &credits);
+        let r = reported(AgentKind::Antigravity, "", "", &credits);
         assert!(
             r.cost_usd.is_none() && r.no_cost.contains("a cost in credits, not in US dollars"),
             "{r:?}"
@@ -1048,12 +1059,12 @@ mod tests {
             acp_cost: Some((3.0, "<b>very long unit name</b>".into())),
             ..TurnEnd::default()
         };
-        assert!(reported(AgentKind::Acp, false, "", &odd)
+        assert!(reported(AgentKind::Acp, "", "", &odd)
             .no_cost
             .contains("a cost in another unit"));
         let mut dollars = TurnEnd::default();
         dollars.count.answered(&json!({"total_cost_usd": 0.02}));
-        let r = reported(AgentKind::Acp, false, "", &dollars);
+        let r = reported(AgentKind::Acp, "", "", &dollars);
         assert_eq!((r.cost_usd, r.no_cost.as_str()), (Some(0.02), ""));
     }
 }

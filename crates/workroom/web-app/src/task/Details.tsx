@@ -4,7 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
 import { CHECK_WAIT, CHECK_WORDS, combinesOf, finishBack, finishPlace, local, restWords, short, stageOf, finishCombined } from "../lib/words";
-import { NOT_KNOWN, taskCost } from "../lib/figures";
+import { costWords, taskCost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName } from "../lib/runsAs";
 import { taskAgentName } from "./chatView";
@@ -74,12 +74,11 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   // The same clock and the same count as the working line under the conversation.
   const spent = timeSpent(v, now).total;
   // A cost no program reported (a model server of your own, an agent that names none, a turn cut before it said any) is
-  // not known, and not $0: the reason is the server's words.
+  // not known, and not $0.
   const spend = taskCost(v);
   const replyTo = v.workflow?.reply_to;
   const combines = combinesOf(v);
   const clashes = useClashes(v);
-  const noCost: string = sessions.map((s: any) => s.no_cost).filter(Boolean).pop() ?? "";
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const pending = v.permissions.length;
   const ended = { ...task, pending, chat: !!v.chat };
@@ -161,7 +160,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           ["Runtime", <span id="d-runtime">{spentWords(spent)}</span>],
           spend ? ["Cost", <span id="d-cost" className="wb-num">{spend}</span>] : null]} />
         {/* In sight, not behind a pointer: a phone has none, and what a cost means is asked at once. */}
-        {spend ? <p id="d-cost-why" className="dim small">{spend.includes(NOT_KNOWN) && noCost ? `Cost: ${noCost}.` : "The cost is an estimate by the agent's program, not a bill. With a plan, you pay the plan's price."}</p> : null}
+        {spend ? <p id="d-cost-why" className="dim small">{costWords(spend, [...v.turns, ...sessions].map((x: any) => x.no_cost))}</p> : null}
       </section>
 
       {task.lead_of ? <section className="d-card"><h4 className="d-card-h">Its project's tasks</h4><LeadOverview st={st} projectId={Number(task.lead_of)} /></section> : null}
