@@ -640,30 +640,28 @@ pub struct Last {
     pub facts: Value,
 }
 
-/// Read the record for the last acceptance or withdrawal. Lines that cannot be about consent are not parsed.
+/// Read the record for the last acceptance or withdrawal, a line at a time. Lines that cannot be about consent are
+/// not parsed. A record with bytes that are not text is an error, so no agent starts on it: the damaged line could
+/// be the withdrawal.
 pub fn last_word(record_file: &Path) -> Result<Option<Last>, String> {
     let _lock = ledger::record::read_lock(record_file);
-    let text = match std::fs::read_to_string(record_file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("the record cannot be read: {e}")),
-    };
-    Ok(text
-        .lines()
-        .rev()
-        .filter(|l| l.contains("\"consent."))
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find(|e| {
-            e["subject"] == SUBJECT
-                && (e["action"] == "consent.accept" || e["action"] == "consent.withdraw")
-        })
-        .map(|e| Last {
-            action: e["action"].as_str().unwrap_or("").to_string(),
-            ts: e["ts"].as_i64().unwrap_or(0),
-            hash: e["detail"]["hash"].as_str().unwrap_or("").to_string(),
-            version: e["detail"]["version"].as_u64().unwrap_or(0),
-            facts: e["detail"]["facts"].clone(),
-        }))
+    let last = ledger::record::last_matching(record_file, 1, &mut |line| {
+        Some(line)
+            .filter(|l| l.contains("\"consent."))
+            .and_then(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|e| {
+                e["subject"] == SUBJECT
+                    && (e["action"] == "consent.accept" || e["action"] == "consent.withdraw")
+            })
+    })
+    .map_err(|e| format!("the record cannot be read: {e}"))?;
+    Ok(last.1.into_iter().next().map(|e| Last {
+        action: e["action"].as_str().unwrap_or("").to_string(),
+        ts: e["ts"].as_i64().unwrap_or(0),
+        hash: e["detail"]["hash"].as_str().unwrap_or("").to_string(),
+        version: e["detail"]["version"].as_u64().unwrap_or(0),
+        facts: e["detail"]["facts"].clone(),
+    }))
 }
 
 /// Where this person stands: accepted the text as it is now, or not, and if they had accepted an earlier one, what

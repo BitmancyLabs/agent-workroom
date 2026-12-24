@@ -27,7 +27,7 @@ ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "
 
 # From the bottom up. `NAME/` is a folder with every file in it.
 AREAS = [
-    ("Base", """acting glance mod named_files office org_files per_turn push_refused repeats said shell starting task_facts
+    ("Base", """acting glance mod named_files office org_files per_turn push_refused record_look repeats said shell starting task_facts
         work_file parts/"""),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page before_start budgets
@@ -185,7 +185,6 @@ starts_after Engine::line_view
 task_agent Engine::org_limits
 task_agent Engine::org_of_task
 task_agent Engine::packages_bind
-task_agent Engine::record_lines
 task_agent Engine::shared_binds
 task_agent Engine::tools_changed_by_hand
 task_agent Engine::versions_bind
