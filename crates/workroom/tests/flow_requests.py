@@ -116,3 +116,18 @@ def requests(base, others):
     check(codes == [200] + [409] * 7 and len(made) == 1 and len([e for e in h.entries("proposal.accept") if e["detail"].get("proposal") == twice["id"]]) == 1,
           "eight Starts of one proposal at once make one task and one record entry; the rest are told it was decided",
           json.dumps([codes, [t["id"] for t in made]]))
+
+    # The project of the task that answers goes to another organization meanwhile: nothing of its work comes back.
+    made = h.ok("POST", f"/api/tasks/{asker}/requests", {"goal": "design-system", "project_id": pb, "title": "Fonts", "prompt": "writenow fonts.txt x\nsay the fonts are secret", "start": False})
+    h.ok("POST", f"/api/tasks/{made['task']}/start")
+    h.wait(made["task"], lambda v: idle(v) and "the fonts are secret" in says(v))
+    h.ok("POST", "/api/orgs", {"id": "press", "name": "Press"})
+    h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "press"})
+    before = turns(h.task(asker))
+    status, said = h.finish(made["task"])
+    v = h.wait(asker, lambda v: idle(v) and turns(v) > before)
+    last = h.ok("GET", f"/api/tasks/{asker}/requests")["requests"][-1]
+    box = [m["text"] for m in h.ok("GET", f"/api/tasks/{asker}/messages")["messages"] if m["from_task"] == made["task"]]
+    check(status == 200 and last["outcome"] == "declined" and len(box) == 1 and "in two organizations now" in box[0]
+          and "secret" not in json.dumps([last["answer"], box, v["events"][-12:]]),
+          "a request whose task is in another organization when it ends gives no answer, and says why", json.dumps([status, said, last, box])[:700])

@@ -21,7 +21,7 @@ import { dateTime, rel } from "../lib/time";
 import { agentName, plural, stageOf } from "../lib/words";
 import { StatePill } from "../task/pills";
 import { openProjectDialog } from "../views/AddProject";
-import { openSetup } from "../views/Setup";
+import { openSetup } from "../lib/openSetup";
 import { pages, type Icon } from "./places";
 import { STAGE_DOT } from "./stageDot";
 import { openNews } from "./WhatsNew";

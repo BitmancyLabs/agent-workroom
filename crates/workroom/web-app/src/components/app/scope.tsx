@@ -5,6 +5,8 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { logAction } from "@/components/workbench/log";
 import { usableIn } from "@/lib/accounts";
+import { EVERY } from "@/lib/api";
+import { useStateOfAll } from "@/lib/appState";
 import { useHere } from "@/lib/here";
 
 export type Scope = {
@@ -14,8 +16,11 @@ export type Scope = {
   shows: (org: string | null | undefined) => boolean;
   // The same for a thing only some organizations may use: none named is every one.
   offers: (orgs: string[] | undefined) => boolean;
-  // The part asked of the server: "&org=ID", or nothing for all.
-  query: string; name: string; many: boolean; flip: () => void;
+  // The part asked of the server, "&org=ID"; and whether every one's has to be asked for by name ("Show all").
+  query: string; every: boolean;
+  // The state's things that are shown: the open organization's, or every one's (undefined until that is read).
+  st: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  name: string; many: boolean; flip: () => void;
 };
 
 export function useScope(): Scope {
@@ -24,9 +29,11 @@ export function useScope(): Scope {
   const [allFor, setAllFor] = useState<string | null>(null);
   const id = here?.id ?? "default";
   const many = !!here?.many;
-  const all = !many || allFor === id;
+  const every = many && allFor === id;
+  const all = !many || every;
+  const ofAll = useStateOfAll(every);
   return {
-    all, many, name: here?.name ?? id, query: all ? "" : `&org=${encodeURIComponent(id)}`,
+    all, many, every, name: here?.name ?? id, query: `&org=${every ? EVERY : encodeURIComponent(id)}`, st: every ? ofAll : here?.st,
     shows: (org) => all || !org || !!here?.holdsOrg(org), offers: (orgs) => all || usableIn({ orgs }, id),
     flip: () => { logAction("scope.flip", { all: !all }); setAllFor(all ? null : id); },
   };

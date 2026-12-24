@@ -62,6 +62,7 @@ mod agents_page;
 mod allowed;
 mod archive;
 mod asking;
+mod attached;
 mod backups;
 mod base_remote;
 mod before_start;
@@ -126,7 +127,7 @@ mod packages;
 mod parts;
 mod per_turn;
 mod placing;
-pub(crate) use placing::{of_scope, Thing};
+pub(crate) use placing::{of_scope, Placing, Thing};
 mod plan_usage;
 mod probe;
 mod program_runs;
@@ -140,6 +141,7 @@ mod quick_check;
 mod reach;
 mod reading;
 mod ready;
+mod record_look;
 mod recover;
 mod referred;
 mod repeats;
@@ -152,6 +154,7 @@ mod runs_as;
 mod said;
 mod same_files;
 mod scratch;
+mod services;
 mod serving;
 mod session;
 mod session_reading;
@@ -731,13 +734,11 @@ pub struct Live {
     /// The person's folders the sandbox shows (`shares.rs`), as they were when it was made: what the agent is told of
     /// them is said from these, so it is never told of one that came or went while the work was copied in.
     shares: Vec<Value>,
-    /// The places of the task's remote tools that the sandbox was made to hold back (`AgentEntry::held_places`),
-    /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
-    /// settings may name others by then; those are never opened in this sandbox.
-    held: Vec<(String, u16)>,
-    /// The tools (MCP servers) the sandbox was made with, by their ids: what the turns in it have, whoever they are
-    /// given to in the settings by then ([`Engine::agent_in_turn`]).
-    given: Vec<String>,
+    /// The tools (MCP servers) the sandbox was made with, as they were then: what the turns in it have, whoever they
+    /// are given to in the settings by then ([`Engine::agent_in_turn`]).
+    given: Vec<agent::mcp::McpServer>,
+    /// What this session has open at the services among them (`services.rs`).
+    services: services::OfSession,
     /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
     /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
@@ -1014,6 +1015,8 @@ pub struct Engine {
     /// How often a task was put into `flowing` or taken out of it, counted while `flowing` is held: a read that
     /// finds it unchanged afterwards knows that `flowing` stood still meanwhile ([`Engine::with_acted_on`]).
     flow_changes: AtomicUsize,
+    /// Held while it is decided whether a workflow has room for an item, until the item is there (`actions/room.rs`).
+    step_room: Mutex<()>,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// Tasks whose made files are written again now, at an update or a finish (`made.rs`): each is in `flowing` and in

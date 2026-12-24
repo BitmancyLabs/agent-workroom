@@ -75,6 +75,35 @@ def account_fallback(base, others):
         # A quick chat of another organization passes over an account that this one alone may use.
         h.ok("POST", "/api/orgs", {"name": "Lab"})
         h.ok("POST", "/api/accounts/b", {"orgs": ["default"]})
+        # One made with the accounts it may use has those and no other: what it was not given stays with the others.
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        orgs_of = lambda: {a["id"]: a["orgs"] for a in h.ok("GET", "/api/accounts")["accounts"] if a["id"] in ("b", "c")}
+        for accounts, why in ((["b", "gone"], 'there is no account "gone"'), ("b", "accounts is a list")):
+            status, said = h.call("POST", "/api/orgs", {"name": "Desk", "accounts": accounts})
+            check(status == 400 and why in said["error"] and orgs_of() == {"b": ["default"], "c": []} and len(h.ok("GET", "/api/orgs")["orgs"]) == 2,
+                  "an organization that is to use an account that is not there is not made, and no account changes", str(said))
+        h.ok("POST", "/api/orgs", {"name": "Desk", "accounts": ["b"]})
+        check(orgs_of() == {"b": ["default", "desk"], "c": ["default", "lab"]} and h.entries("org.accounts")[-1]["detail"]["accounts"] == ["b"]
+              and h.ok("GET", "/api/state")["consent_needed"] is False,
+              "an organization made with the accounts it may use has those and no other, and the others keep theirs", str(orgs_of()))
+        status, said = h.call("POST", "/api/chats", {"title": "At the desk", "prompt": "say hello", "org": "desk", "kind": "c"})
+        check(status == 409 and "only other organizations may use" in said["error"], "nothing in it runs as one it was not given", str(said))
+        h.ok("POST", "/api/orgs/desk/remove")
+        h.ok("POST", "/api/orgs", {"name": "Desk", "accounts": ["c"]})
+        check(orgs_of() == {"b": ["default"], "c": ["default", "lab", "desk"]}, "made again under an old name, it does not have what the one before was given", str(orgs_of()))
+        # One that was for the removed one alone: a list with none in it would be everyone's, so the person says.
+        h.ok("POST", "/api/orgs/desk/remove")
+        h.ok("POST", "/api/accounts/b", {"orgs": ["desk"]})
+        before = orgs_of()
+        status, said = h.call("POST", "/api/orgs", {"name": "Desk", "accounts": []})
+        check(status == 409 and "Second plan" in said["error"] and orgs_of() == before and "desk" not in [o["id"] for o in h.ok("GET", "/api/orgs")["orgs"]],
+              "an account that was for the removed one alone is not passed on unasked: it is named, and nothing is made", str(said))
+        h.ok("POST", "/api/orgs", {"name": "Desk", "accounts": ["b"]})
+        check(orgs_of()["b"] == ["desk"], "picked, it is the new one's", str(orgs_of()))
+        h.ok("POST", "/api/accounts/b", {"orgs": ["default", "desk"]})
+        h.ok("POST", "/api/accounts/c", {"orgs": []})
+        h.ok("POST", "/api/orgs", {"name": "Porch"})
+        check(orgs_of() == {"b": ["default", "desk"], "c": []}, "one made without saying changes no account", str(orgs_of()))
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         asked = h.ok("POST", "/api/chats", {"title": "In the lab", "prompt": "say hello", "org": "lab"})["id"]
         v = h.wait(asked, lambda v: idle(v) and v["turns"])

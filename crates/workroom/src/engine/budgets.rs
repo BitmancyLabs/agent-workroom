@@ -43,12 +43,11 @@ fn expected_missing(agent: &AgentEntry, measure: Measure) -> Option<String> {
     match (measure, agent.kind.protocol()) {
         (Measure::Turns, _) => None,
         (Measure::Usd, Protocol::Acp) => Some(format!(
-            "{name} has reported no cost in US dollars: over the Agent Client Protocol a cost is optional, and \
+            "{name} has reported no cost in US dollars: not every program says what a turn costs, and \
              Workroom works out no price of its own"
         )),
-        // Of a program Workroom does not know: the others say theirs (`acp_used.rs`).
         (Measure::Tokens, Protocol::Acp) => {
-            (agent.kind == AgentKind::Acp).then(|| no_acp_tokens(agent.kind))
+            (!budgets::says_tokens(agent.kind)).then(|| no_acp_tokens(agent.kind))
         }
         (Measure::Usd, _) => agent.server.as_ref().map(|_| SERVER_NO_COST.to_string()),
         (Measure::Tokens, _) => None,
@@ -197,7 +196,7 @@ fn reported(kind: AgentKind, own_server: bool, chosen: &str, end: &TurnEnd) -> R
         ),
         (None, false) => (
             None,
-            format!("{name}'s result message named no cost (total_cost_usd)"),
+            format!("{name} did not say what the turn cost"),
         ),
         (None, true) => (
             None,
@@ -207,7 +206,7 @@ fn reported(kind: AgentKind, own_server: bool, chosen: &str, end: &TurnEnd) -> R
                     currency(unit)
                 ),
                 None => format!(
-                    "{name} reported no cost: over the Agent Client Protocol a cost is optional, and Workroom \
+                    "{name} reported no cost: not every program says what a turn costs, and Workroom \
                      works out no price of its own"
                 ),
             },
@@ -222,7 +221,7 @@ fn reported(kind: AgentKind, own_server: bool, chosen: &str, end: &TurnEnd) -> R
         (None, false) if own_server => {
             format!("{name}: its model server did not say how many tokens the turn used")
         }
-        (None, false) => format!("{name}'s result message had no usage"),
+        (None, false) => format!("{name} did not say how many tokens the turn used"),
     };
     Reported {
         model,
@@ -994,7 +993,7 @@ mod tests {
         );
         let r = reported(AgentKind::Claude, false, "", &with_result(None));
         assert!(
-            r.cost_usd.is_none() && r.no_cost.contains("named no cost"),
+            r.cost_usd.is_none() && r.no_cost.contains("did not say what the turn cost"),
             "{r:?}"
         );
         // On a model server of the person's own, Claude Code's estimate is not kept; its tokens are.

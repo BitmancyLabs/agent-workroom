@@ -126,6 +126,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.rule_removed` | took back an "always allow" of {tool} in a task | Workroom |
 | `project.rule_lapsed` | an "always allow" of {tool} in a project lapsed after {days} days | Workroom |
 | `project.org` | put a project in the organization {org} | Workroom |
+| `project.left_behind` | took back {grants_dropped} "always allow" answers and the shared folders of a project that is now in the organization {org} | Workroom |
 | `project.workflow` | set the workflow of a project's new tasks to {workflow} | Workroom |
 | `project.intake` | set the intake word a project carries to {intake} | Workroom |
 | `chats.make` | made the project of quick chats | Workroom |
@@ -145,10 +146,15 @@ prints it as it is. Another document that names an action names one of these.
 | `settings.mcp.users` | gave the tool {id} to every agent, or took it back (every agent: {every}) | Workroom |
 | `settings.mcp.remove` | removed the tool {id} | Workroom |
 | `settings.mcp.grants_dropped` | took out the "always allow" answers of the tool {id}, changed in the settings file | Workroom |
+| `service.tool_changed` | found that the service {id} says something else of its tool {tool} | Workroom |
+| `service.tool_choice` | chose {choice} for the tool {tool} of the service {id} | Workroom |
+| `service.called` | called the tool {tool} of the service {service} at {place} | Workroom |
 | `account.key.set` | kept a key for the account {account} | Workroom |
 | `account.program_run` | ran {command} for the account {account} from the page | Workroom |
 | `account.program_run_end` | the {what} run of the account {account} ended (exit code {exit_code}) | Workroom |
 | `account.key.remove` | removed the key of the account {account} | Workroom |
+| `tool.key.set` | kept a key for the tool {tool} | Workroom |
+| `tool.key.remove` | removed the key of the tool {tool} | Workroom |
 | `account.rest` | the account {account} reached its usage limit and rests | Workroom |
 | `named_agent.add` | added the agent {name} | Workroom |
 | `named_agent.change` | changed the agent {name} | Workroom |
@@ -218,7 +224,7 @@ prints it as it is. Another document that names an action names one of these.
 | `session.settings_removed` | removed a settings file the agent wrote: {file} | Workroom |
 | `session.started_afresh` | forgot the conversation had with {from}: {account} runs {to} now | Workroom |
 | `session.settings_replaced` | put back a settings file of Workroom's the agent changed: {file} | Workroom |
-| `session.network_opened` | opened {places} for the agent's remote tools | Workroom |
+| `session.network_opened` | opened {places} for the agent's remote tools | earlier versions |
 | `wall.unsure` | the wall may be weaker: the account's own settings outrank it | Workroom |
 | `agent.acp` | started {agent} over the Agent Client Protocol | Workroom |
 | `agent.mode_refused` | stopped the turn: the agent changed its own mode to {mode} | Workroom |
@@ -231,7 +237,7 @@ prints it as it is. Another document that names an action names one of these.
 | `agent.sign_in_out` | took the agent's sign-in out of the sandbox before the prompt | Workroom |
 | `agent.sign_in_left` | could not take the agent's sign-in out of the sandbox | Workroom |
 | `agent.sign_in_renewed` | showed the agent a sign-in renewed during its turn | Workroom |
-| `agent.tools_not_offered` | did not offer the agent tools it cannot take: {tools} | Workroom |
+| `agent.tools_not_offered` | did not offer the agent tools it cannot take: {tools} | earlier versions |
 | `permission.ask` | asks to use {tool} | Workroom |
 | `permission.answer` | answered a request to use {tool} | Workroom |
 | `permission.rule` | answered by a rule: {what} | Workroom |
@@ -287,6 +293,7 @@ prints it as it is. Another document that names an action names one of these.
 | `room.stop` | stopped the team chat | Workroom |
 | `room.turn` | an agent answered in the team chat | Workroom |
 | `org.add` | added the organization {org} | Workroom |
+| `org.accounts` | picked the accounts the new organization {org} may use: {accounts} | Workroom |
 | `org.change` | changed the organization {org} | Workroom |
 | `org.remove` | removed the organization {org} | Workroom |
 | `workflow.add` | added the workflow {id} | Workroom |
@@ -298,6 +305,7 @@ prints it as it is. Another document that names an action names one of these.
 | `workflow.interrupted` | a restart cut short what the workflow ran in step {step} | Workroom |
 | `workflow.note` | the agent left a note in step {step} | Workroom |
 | `workflow.stalled` | nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to} | Workroom |
+| `workflow.room` | by a limit of its workflow, the item {what} | Workroom |
 | `workflow.prompt` | told the agent the prompt {path} | Workroom |
 | `workflow.stop` | stopped what the workflow ran or waited for | Workroom |
 | `prompt.write` | wrote the prompt {path} | Workroom |

@@ -861,3 +861,206 @@ fn rows_are_read_with_the_tasks_a_workflow_acts_on_as_one_moment() {
     assert_eq!(reads, 1);
     assert!(acted.has(&task(3)));
 }
+
+/// A reading of the record goes a line at a time and keeps only what was asked for. It gives what the reading it
+/// replaces gave, which held every entry of the record at once: that one is written out here to compare with.
+#[test]
+fn a_reading_of_the_record_line_by_line_gives_what_reading_it_whole_gave() {
+    let dir = testdir::TestDir::new("wr", "record-readings");
+    let eng = engine_in(&dir, "");
+    for n in 0..60 {
+        let (action, about) = match n % 5 {
+            0 => ("task.merge", subject(1)),
+            1 => ("settings.set", "settings".to_string()),
+            2 => ("task.update", subject(2)),
+            3 => ("decision", "area/record".to_string()),
+            _ => ("org.change", "org/other".to_string()),
+        };
+        let org = if n % 3 == 0 { "other" } else { "default" };
+        eng.rec(
+            "person",
+            action,
+            &about,
+            json!({"n": n, "task": n % 3, "org": org}),
+        )
+        .unwrap();
+    }
+    // A line that is no entry, as one cut short is, and one that ends without a line end.
+    let file = crate::paths::record_file(&eng.home);
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str("{\"action\":\"task.merge\",\"subject\":\"task/1\"\n{\"action\":\"task.merge\",\"subject\":\"task/1\",\"detail\":{\"n\":99}}");
+    std::fs::write(&file, &text).unwrap();
+    let whole: Vec<Value> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    assert!(whole.len() >= 61, "{}", whole.len());
+
+    let was = |task: Option<i64>, actions: Option<&str>, limit: usize| {
+        let want = task.map(subject);
+        let mut entries: Vec<Value> = whole
+            .iter()
+            .filter(|e| {
+                want.as_deref().is_none_or(|s| {
+                    e["subject"] == s
+                        || (e["action"] == "decision" && e["detail"]["task"].as_i64() == task)
+                })
+            })
+            .filter(|e| {
+                actions.is_none_or(|a| e["action"].as_str().is_some_and(|n| n.starts_with(a)))
+            })
+            .cloned()
+            .collect();
+        let total = entries.len();
+        if entries.len() > limit {
+            entries.drain(..entries.len() - limit);
+        }
+        json!({"total": total, "entries": entries})
+    };
+    let placing = eng.placing("default").unwrap();
+    let was_in = |actions: Option<&str>, limit: usize| {
+        let mut answer = was(None, actions, usize::MAX);
+        let all = answer["total"].as_u64().unwrap() as usize;
+        let entries = answer["entries"].as_array_mut().unwrap();
+        entries.retain(|e| placing.of_entry(e, "default") != placing::Place::Elsewhere);
+        let kept = entries.len();
+        entries.drain(..kept.saturating_sub(limit));
+        answer["total"] = json!(kept);
+        answer["elsewhere"] = json!(all - kept);
+        answer
+    };
+    let mut some_elsewhere = false;
+    for actions in [
+        None,
+        Some("task."),
+        Some("settings."),
+        Some("decision"),
+        Some("no such"),
+    ] {
+        for limit in [0, 1, 6, 1000, usize::MAX] {
+            for task in [None, Some(1), Some(2), Some(9)] {
+                assert_eq!(
+                    eng.record_entries(task, actions, limit).unwrap(),
+                    was(task, actions, limit),
+                    "{task:?} {actions:?} {limit}"
+                );
+            }
+            let now = eng.record_entries_in("default", actions, limit).unwrap();
+            assert_eq!(now, was_in(actions, limit), "{actions:?} {limit}");
+            some_elsewhere |=
+                now["elsewhere"].as_u64() > Some(0) && now["total"].as_u64() > Some(0);
+        }
+    }
+    assert!(
+        some_elsewhere,
+        "the test tells an organization's entries from another's"
+    );
+    assert_eq!(was(Some(1), None, 6)["entries"][5]["detail"]["n"], 99);
+}
+
+/// A record with bytes in it that are not text was not read at all, and still is not: no reading goes by the lines
+/// around the damaged one.
+#[test]
+fn a_record_with_bytes_that_are_not_text_gives_no_entries_but_an_error() {
+    let dir = testdir::TestDir::new("wr", "record-not-text");
+    let eng = engine_in(&dir, "");
+    let kinds = |v: &str| json!({"key": "agent.kinds", "value": v, "via": "page"});
+    eng.rec("person", "settings.set", "settings", kinds("claude,pi"))
+        .unwrap();
+    eng.rec("person", "settings.set", "settings", kinds("claude"))
+        .unwrap();
+    eng.rec("person", "task.merge", &subject(1), json!({}))
+        .unwrap();
+    assert_eq!(eng.record_entries(Some(1), None, 6).unwrap()["total"], 1);
+    assert!(eng.record_entries_in("default", None, 6).is_ok());
+    let off = eng.agent_turned_off("pi");
+    assert_eq!(
+        (&off["action"], &off["via"]),
+        (&json!("settings.set"), &json!("page"))
+    );
+
+    let file = crate::paths::record_file(&eng.home);
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes.extend_from_slice(
+        b"{\"action\":\"task.merge\",\"subject\":\"task/1\",\"detail\":{\"by\":\"\xff\"}}\n",
+    );
+    std::fs::write(&file, &bytes).unwrap();
+    assert!(std::fs::read_to_string(&file).is_err());
+    for limit in [0, 6, usize::MAX] {
+        let asked = eng.record_entries(Some(1), None, limit).unwrap_err();
+        assert_eq!(asked.status, 500, "{limit}");
+        assert!(
+            asked.text.contains("the record cannot be read"),
+            "{}",
+            asked.text
+        );
+        assert!(
+            eng.record_entries_in("default", None, limit).is_err(),
+            "{limit}"
+        );
+    }
+    // What it read before the damaged line is not gone by either.
+    let off = eng.agent_turned_off("pi");
+    assert_eq!(
+        (&off["at"], &off["action"]),
+        (&Value::Null, &Value::Null),
+        "{off}"
+    );
+}
+
+/// When an agent kind left the settings is read from the record a line at a time: the change that took the word
+/// out, not one after it that did not name it either, and nothing once a later change names it again.
+#[test]
+fn when_an_agent_was_turned_off_is_the_change_that_took_its_word_out() {
+    let dir = testdir::TestDir::new("wr", "record-turned-off");
+    let eng = engine_in(&dir, "");
+    let kinds = |v: &str, via: &str| json!({"key": "agent.kinds", "value": v, "via": via});
+    let set = |v: &str, via: &str| {
+        eng.rec("person", "settings.set", "settings", kinds(v, via))
+            .unwrap()
+    };
+    assert_eq!(
+        eng.agent_turned_off("pi")["at"],
+        Value::Null,
+        "nothing in the record"
+    );
+    set("claude, pi", "page");
+    assert_eq!(eng.agent_turned_off("pi")["at"], Value::Null, "it is named");
+    set("claude", "page");
+    eng.rec("person", "task.merge", &subject(1), json!({}))
+        .unwrap();
+    set("claude,codex", "terminal");
+    let off = eng.agent_turned_off("pi");
+    assert_eq!(
+        off["via"], "page",
+        "the change that took it out, not the one after: {off}"
+    );
+    assert_eq!(off["action"], "settings.set");
+    assert!(off["at"].as_i64().is_some(), "{off}");
+    set("claude,pi", "terminal");
+    assert_eq!(eng.agent_turned_off("pi")["at"], Value::Null, "named again");
+    eng.rec(
+        "person",
+        "settings.unset",
+        "settings",
+        json!({"key": "agent.kinds", "via": "terminal"}),
+    )
+    .unwrap();
+    let off = eng.agent_turned_off("pi");
+    assert_eq!(
+        (&off["action"], &off["via"]),
+        (&json!("settings.unset"), &json!("terminal"))
+    );
+    eng.rec(
+        "person",
+        "settings.account.remove",
+        "settings",
+        json!({"id": "pi", "via": "page"}),
+    )
+    .unwrap();
+    assert_eq!(
+        eng.agent_turned_off("pi")["action"],
+        "settings.account.remove"
+    );
+    assert_eq!(eng.agent_turned_off("claude")["action"], "settings.unset");
+}

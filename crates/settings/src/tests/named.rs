@@ -222,7 +222,7 @@ fn tools_are_tables_of_the_file_each_checked() {
         ),
         (
             "[mcp.docs]\ncommand = \"/opt/x\"\nheaders = { Authorization = \"x\" }\n",
-            "no place for a key or a header",
+            "no place for a key itself",
         ),
         (
             "[mcp.docs]\ncommand = \"/opt/x\"\ntoken = \"x\"\n",
@@ -359,6 +359,44 @@ fn a_tool_has_a_name_and_is_every_agents_only_by_its_one_word() {
         let err = mcp_of(&s, None, &home, &[]).unwrap_err();
         assert!(err.contains(why), "{err}");
     }
+}
+
+#[test]
+fn a_service_says_how_it_takes_its_key_and_never_the_key() {
+    let text = "[mcp.docs]\nurl = \"https://mcp.example.com/mcp\"\nkey_header = \"X-API-Key\"\norgs = \"shop, default,shop\"\n";
+    let mut s = from(text).unwrap();
+    let home = std::env::temp_dir();
+    let read = mcp_of(&s, None, &home, &[]).unwrap();
+    let key = read[0].key().unwrap();
+    assert_eq!(
+        (key.header.header.as_str(), &key.orgs[..]),
+        (
+            "x-api-key",
+            &["default".to_string(), "shop".to_string()][..]
+        )
+    );
+    let docs = s.mcp_text("docs").unwrap();
+    s.put_mcp("docs", Some(&docs));
+    assert_eq!(s.mcp_text("docs"), Some(docs));
+    for (bad, why) in [
+        (
+            "url = \"https://a.example\"\nkey_header = \"Cookie\"",
+            "part of the request",
+        ),
+        (
+            "url = \"https://a.example\"\norgs = \"shop\"",
+            "also needs key_header",
+        ),
+        (
+            "command = \"docs\"\nkey_header = \"x-key\"",
+            "for a service on the internet",
+        ),
+    ] {
+        let s = from(&format!("[mcp.docs]\n{bad}\n")).unwrap();
+        let err = mcp_of(&s, None, &home, &[]).unwrap_err();
+        assert!(err.contains(why), "{err}");
+    }
+    assert!(from("[mcp.docs]\nurl = \"https://a.example\"\nkey = \"x\"\n").is_err());
 }
 
 #[test]

@@ -10,11 +10,17 @@ import { PlaceInLine } from "./PlaceInLine";
 export function RoomLine({ id, line, onDone }: { id: number; line: TaskLine; onDone?: () => void }) {
   const say = (what: "first" | "now" | "out", done: string) =>
     void act(() => api("POST", `/api/tasks/${id}/line/${what}`, {}), done).then(() => onDone?.());
-  if (line.for === "after") {
+  const startNow = (
+    <Button size="sm" variant="outline" data-line="now"
+      onClick={() => void act(() => api("POST", `/api/tasks/${id}/start`, {}), "Starting it now, without waiting.").then(() => onDone?.())}>Start it now</Button>
+  );
+  if (line.for === "after") return <PlaceInLine words={line.words} why={line.why}>{startNow}</PlaceInLine>;
+  // Its workflow has no room for it (`max_items`, `stop_new_when_waiting`): it goes on by itself, and is moved elsewhere,
+  // started or let go first by hand.
+  if (line.for === "step" || line.for === "start") {
     return (
-      <PlaceInLine words={line.words} why={line.why}>
-        <Button size="sm" variant="outline" data-line="now"
-          onClick={() => void act(() => api("POST", `/api/tasks/${id}/start`, {}), "Starting it now, without waiting.").then(() => onDone?.())}>Start it now</Button>
+      <PlaceInLine words={line.words} why={line.why} onFirst={line.ahead > 0 ? () => say("first", "It goes first.") : undefined}>
+        {line.begins ? startNow : null}
       </PlaceInLine>
     );
   }

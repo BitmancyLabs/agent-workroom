@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Copy, FolderGit2, MoreHorizontal, Plus, Save, Settings2, Trash2, Undo2, Workflow as WorkflowIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/
 import { useAppState } from "../lib/appState";
 import { projectsIn } from "../lib/here";
 import { useOrgPlace, type Org } from "../lib/org";
-import { OtherOrgs, useOtherWorkflows } from "./OtherOrgs";
+import { OtherOrgs } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
 import { preferredLogin, readiness, signedIn, type Account } from "../lib/accounts";
@@ -32,16 +32,17 @@ import {
   type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
+import { Fetched } from "@/components/app/fetched";
+import { later } from "@/lib/later";
 import { ErrorBoundary } from "@/components/workbench/error-boundary";
 import { GAP_X, GAP_Y, placeMissing, type Positions } from "./workflows/layout";
 import { StepPanel, WorkflowPanel } from "./workflows/StepPanel";
 
-// The graph (React Flow, most of its weight) is a file of its own, ui-graph.js, fetched the first time a Graph tab is
-// shown, so the page a phone fetches on its first visit is lighter. A page loaded before Workroom was updated cannot
-// use the new file: the boundary below says so and offers a reload.
-const Graph = lazy(() => import("./workflows/Graph").then((m) => ({ default: m.Graph })));
+// The graph (React Flow, most of its weight) is a file of its own, ui-graph.js, fetched the first time a Graph tab is shown.
+const graph = later(() => import("./workflows/Graph"));
 
 const enc = encodeURIComponent;
+const modelOf = ({ name, about, start, stop_new_when_waiting, steps }: Model): Model => ({ name, about, start, stop_new_when_waiting, steps });
 type Project = { id: number; name: string };
 
 function useOrgProjects(org: string): Project[] {
@@ -74,7 +75,6 @@ export default function WorkflowsPage() {
 
 function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: string; orgs: Org[]; onOpen: (id: string) => void; onNew: (from: string) => void }) {
   const q = useWorkflows(org);
-  const elsewhere = useOtherWorkflows(org, orgs);
   const projects = useOrgProjects(org);
   const uses = useProjectWorkflows(org, projects);
   const [dialog, confirm] = useConfirm();
@@ -96,7 +96,7 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
       actions={<Button id="wf-new" className="wb-press wb-glow h-10 rounded-full px-4 md:ml-auto" onClick={() => onNew("")}><Plus />New workflow</Button>}
     >
       {dialog}
-      <OtherOrgs id="wf-elsewhere" org={org} orgs={orgs} count={elsewhere} />
+      <OtherOrgs id="wf-elsewhere" org={org} orgs={orgs} count={q.data?.elsewhere ?? 0} />
       <section className="overflow-hidden rounded-2xl border bg-card wb-lift" aria-label={`Workflows of ${orgName}`}>
         {q.isLoading ? <LoadingRows rows={3} label="Reading the workflows" />
           : q.isError ? <ErrorState name="workflows" title="The workflows didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
@@ -352,7 +352,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   // The steps as last read: the program's reading of the file, each change made here applied at once, and the
   // program's reading of the changed text when it comes back.
   const [own, setOwn] = useState<Model | null>(null);
-  const base = useMemo<Model | null>(() => (v?.workflow ? { name: v.workflow.name, about: v.workflow.about, start: v.workflow.start, steps: v.workflow.steps } : null), [v]);
+  const base = useMemo<Model | null>(() => (v?.workflow ? modelOf(v.workflow) : null), [v]);
   const model = (dirty ? own : null) ?? base;
   const readOnly = !!v?.builtin;
   // The same lists until the steps change: the graph works out its arrows again for new ones.
@@ -375,7 +375,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       api<Checked>("POST", `/api/orgs/${enc(org)}/workflows`, { text, check: true }).then((c) => {
         if (!current) return;
         setChecked(c);
-        if (c.ok && c.workflow) setOwn({ name: c.workflow.name, about: c.workflow.about, start: c.workflow.start, steps: c.workflow.steps });
+        if (c.ok && c.workflow) setOwn(modelOf(c.workflow));
       }, (e: Error) => { if (current) setChecked({ ok: false, problems: [{ line: 0, step: "", text: e.message }] }); });
     }, 350);
     return () => { current = false; clearTimeout(t); };
@@ -490,7 +490,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   // An agent or a prompt given to a step that has no actions yet: the agent starts when an item comes in and its
   // outcome is followed, which is what a box with an agent and arrows out of it is drawn to do. The switches in the
   // panel show it, and turn either off.
-  const keyed = (s: Step, k: string, val: string | boolean | undefined) => {
+  const keyed = (s: Step, k: string, val: string | number | boolean | undefined) => {
     const set: Op = { op: "key", step: s.id, key: k, value: val };
     const first = (k === "agent" || k === "prompt") && !!val && !Object.keys(s.on ?? {}).length;
     change(first ? [set, { op: "action", step: s.id, ...STARTS, on: true }, { op: "action", step: s.id, ...FOLLOWS, on: true }] : set);
@@ -508,7 +508,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       problems={problems.filter((p) => p.step === step.id)}
       warnings={runsCheck(step) ? warnings.filter((p) => p.step === step.id) : []}
       onName={(n) => n && named(step, n)}
-      onKey={(k, val) => keyed(step, k, val as string | boolean | undefined)}
+      onKey={(k, val) => keyed(step, k, val as string | number | boolean | undefined)}
       onAction={(a, on) => change({ op: "action", step: step.id, ...a, on })}
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
@@ -527,7 +527,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       onClose={closePanel}
     />
   ) : (
-    <WorkflowPanel name={model?.name ?? v.name ?? id} about={model?.about ?? ""} start={start} steps={steps}
+    <WorkflowPanel name={model?.name ?? v.name ?? id} about={model?.about ?? ""} start={start} stopNew={model?.stop_new_when_waiting} steps={steps}
       readOnly={readOnly || !model} problems={problems} warnings={warnings} onTop={(k, val) => change({ op: "top", key: k as "name", value: val })} />
   );
 
@@ -587,10 +587,10 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
           <div className={cn("relative min-w-0 flex-1 overflow-hidden rounded-2xl border bg-card wb-lift", mobile && "h-[62dvh] min-h-[380px]")} id="wf-graph">
             {model ? (
               <ErrorBoundary name="graph" resetKeys={[id]}>
-                <Suspense fallback={<LoadingRows rows={3} label="Loading the graph" />}>
+                <Fetched part={graph}>{({ Graph }) => (
                   <Graph org={org} id={id} steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly}
                     onSelect={(s) => { setSel(s); if (!s) setDetails(false); }} onMoved={moved} onConnect={connect} onEdgeClick={(from) => setSel(from)} />
-                </Suspense>
+                )}</Fetched>
               </ErrorBoundary>
             ) : (
               <ErrorState name="workflow-text" title="The text cannot be drawn" body={problems.length ? `${saidLine(problems[0])}. Mend it in the Text tab.` : "Mend it in the Text tab."} action={<Button variant="outline" onClick={() => setTab("text")}>Open the text</Button>} />

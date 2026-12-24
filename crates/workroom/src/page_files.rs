@@ -8,7 +8,13 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 /// The files the page's build writes and the server serves.
-pub const BUILT: [&str; 4] = ["ui.js", "ui-graph.js", "ui.css", "ui-licences.txt"];
+pub const BUILT: [&str; 5] = [
+    "ui.js",
+    "ui-pages.js",
+    "ui-graph.js",
+    "ui.css",
+    "ui-licences.txt",
+];
 /// What they were built from and what they were then: the SHA-256 and the path of every source file and of each built
 /// one, written last by the build itself (`web-app/vite.config.ts`, `source`), in the way of `sha256sum`.
 pub const SOURCE: &str = "ui-source.txt";

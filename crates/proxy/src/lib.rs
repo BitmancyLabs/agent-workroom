@@ -72,7 +72,7 @@ use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 // The parts of the crate, whose items are named as the crate's own.
@@ -144,9 +144,6 @@ pub struct Proxy {
     /// at the path is then that proxy's, and this one leaves it.
     made: Option<(u64, u64)>,
     counts: Counts,
-    /// The places a tunnel may go to. It only grows ([`Proxy::allow_also`]); each connection reads it once, when
-    /// it is taken.
-    allow: Arc<RwLock<Vec<(String, u16)>>>,
     /// Who may have a tunnel. None: any program that reaches the socket (tests of the fence).
     checked: Arc<Option<Checked>>,
 }
@@ -558,8 +555,7 @@ impl Proxy {
         let stop = Arc::new(AtomicBool::new(false));
         let counts: Counts = Arc::new(Mutex::new(BTreeMap::new()));
         let (stop2, counts2) = (stop.clone(), counts.clone());
-        let allow = Arc::new(RwLock::new(allow));
-        let allowed = allow.clone();
+        let allow = Arc::new(allow);
         let server = Arc::new(server);
         let local = Arc::new(local);
         let open = Arc::new(AtomicUsize::new(0));
@@ -577,7 +573,7 @@ impl Proxy {
                             );
                             continue;
                         }
-                        let allow = allow.read().unwrap_or_else(|e| e.into_inner()).clone();
+                        let allow = allow.clone();
                         let (counts, open) = (counts2.clone(), open.clone());
                         let (server, local) = (server.clone(), local.clone());
                         let checked = checked2.clone();
@@ -605,7 +601,6 @@ impl Proxy {
             path: sock.to_path_buf(),
             made,
             counts,
-            allow: allowed,
             checked,
         })
     }
@@ -628,18 +623,6 @@ impl Proxy {
     /// ([`launched_by`]).
     pub fn launched(&self) -> Option<Stranger> {
         (*self.checked).as_ref().and_then(Checked::launched)
-    }
-
-    /// More places a tunnel may go to, from the next connection on: a place that is known only once the program
-    /// in the sandbox has said what it takes (a remote tool of an agent that speaks ACP). Nothing is ever taken
-    /// off the list here; a narrower list is a new proxy.
-    pub fn allow_also(&self, places: &[(String, u16)]) {
-        let mut allow = self.allow.write().unwrap_or_else(|e| e.into_inner());
-        for place in places {
-            if !allow.contains(place) {
-                allow.push(place.clone());
-            }
-        }
     }
 
     /// The counts so far: for each place, how many requests passed and how many were refused.

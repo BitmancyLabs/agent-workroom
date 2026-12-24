@@ -364,8 +364,7 @@ pub fn mcp_of(
     for id in settings.mcp_ids() {
         let at = |why: String| format!("[{MCP}.{id}]: {why}");
         let text = settings.mcp_text(&id).unwrap_or_default();
-        let server =
-            McpServer::parse(&id, &text.command, &text.args, &text.env, &text.url).map_err(at)?;
+        let server = text.server(&id).map_err(at)?;
         mcp_name_ok(&text.name).map_err(at)?;
         if text.command.starts_with('/') {
             let login_file = settings

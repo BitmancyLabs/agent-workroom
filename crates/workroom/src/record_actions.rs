@@ -228,6 +228,10 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("project.org", "put a project in the organization {org}"),
     a(
+        "project.left_behind",
+        "took back {grants_dropped} \"always allow\" answers and the shared folders of a project that is now in the organization {org}",
+    ),
+    a(
         "project.workflow",
         "set the workflow of a project's new tasks to {workflow}",
     ),
@@ -262,6 +266,18 @@ pub const ACTIONS: &[Action] = &[
         "settings.mcp.grants_dropped",
         "took out the \"always allow\" answers of the tool {id}, changed in the settings file",
     ),
+    a(
+        "service.tool_changed",
+        "found that the service {id} says something else of its tool {tool}",
+    ),
+    a(
+        "service.tool_choice",
+        "chose {choice} for the tool {tool} of the service {id}",
+    ),
+    a(
+        "service.called",
+        "called the tool {tool} of the service {service} at {place}",
+    ),
     a("account.key.set", "kept a key for the account {account}"),
     a(
         "account.program_run",
@@ -275,6 +291,8 @@ pub const ACTIONS: &[Action] = &[
         "account.key.remove",
         "removed the key of the account {account}",
     ),
+    a("tool.key.set", "kept a key for the tool {tool}"),
+    a("tool.key.remove", "removed the key of the tool {tool}"),
     a(
         "account.rest",
         "the account {account} reached its usage limit and rests",
@@ -418,7 +436,7 @@ pub const ACTIONS: &[Action] = &[
         "session.settings_replaced",
         "put back a settings file of Workroom's the agent changed: {file}",
     ),
-    a(
+    old(
         "session.network_opened",
         "opened {places} for the agent's remote tools",
     ),
@@ -467,7 +485,7 @@ pub const ACTIONS: &[Action] = &[
         "agent.sign_in_renewed",
         "showed the agent a sign-in renewed during its turn",
     ),
-    a(
+    old(
         "agent.tools_not_offered",
         "did not offer the agent tools it cannot take: {tools}",
     ),
@@ -569,6 +587,10 @@ pub const ACTIONS: &[Action] = &[
     a("room.turn", "an agent answered in the team chat"),
     // Organizations, workflows and their prompts (docs/workflows.md).
     a("org.add", "added the organization {org}"),
+    a(
+        "org.accounts",
+        "picked the accounts the new organization {org} may use: {accounts}",
+    ),
     a("org.change", "changed the organization {org}"),
     a("org.remove", "removed the organization {org}"),
     a("workflow.add", "added the workflow {id}"),
@@ -591,6 +613,10 @@ pub const ACTIONS: &[Action] = &[
     a(
         "workflow.stalled",
         "nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to}",
+    ),
+    a(
+        "workflow.room",
+        "by a limit of its workflow, the item {what}",
     ),
     a("workflow.prompt", "told the agent the prompt {path}"),
     a("workflow.stop", "stopped what the workflow ran or waited for"),

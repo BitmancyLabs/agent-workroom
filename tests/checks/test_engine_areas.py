@@ -29,20 +29,20 @@ ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "
 
 # From the bottom up. `NAME/` is a folder with every file in it. A new file is not added: it says its area itself.
 AREAS = [
-    ("Base", """acting glance mod named_files office org_files per_turn push_refused repeats said shell starting task_facts
+    ("Base", """acting glance mod named_files office org_files per_turn push_refused record_look repeats said shell starting task_facts
         work_file parts/"""),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page before_start budgets
         copilot_login launchers model_server offers placing probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding allowed examples goals guidance instructions kept lead_choices levels links memory
-        office_files org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
+        office_files org_examples orgs packages project_controls project_files prompts services/table settings_page shares web"""),
     ("Checks", "cargos check check_ci check_fix check_line command_memory memory_watch own_words quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
         made moved publish tasks tidy unkeep update_waits versions"""),
     ("Team", """chats leads mcp mcp_server new_task own_words/ask own_words/first proposals reach
-        referred requests same_files find_said session_reading wait_for messages/"""),
-    ("Workflow", "chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
+        referred requests same_files find_said services/ session_reading wait_for messages/"""),
+    ("Workflow", "attached chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
     ("Turns", """acp acp_used asking cuts gate lapses own_lists own_words/mend recover restart session standing stopping
         turn_line warm waits turn/ composer/"""),
     ("Upkeep", "archive backups clock opening space"),
@@ -58,10 +58,8 @@ accounts Engine::change_setting_from
 accounts Engine::save_settings
 accounts Engine::settings_view
 actions/agents Engine::begin_turn_with
-actions/agents composer::Extra::add
 actions/mod Engine::begin_turn_with
 actions/mod Engine::send_queued
-actions/outcomes composer::Extra::shown
 actions/project_check Engine::bringing_back
 actions/status Engine::bringing_back
 actions/status Engine::send_queued
@@ -81,13 +79,11 @@ check_fix Engine::lead_news
 check_fix Engine::prompt_for
 check_fix Engine::queued
 check_line turn_line::memory
-check_line turn_line::place_words
 disk_room Engine::bringing_back
 examples Engine::add_workflow
 finish_line Engine::after_making
 finish_line Engine::bringing_back
 finish_line Engine::not_while_flowing
-finish_line turn_line::place_words
 guidance Engine::reading_for
 health Engine::bringing_back_count
 lead_choices Engine::after_of_new_task
@@ -173,12 +169,7 @@ rest composer::Extra::whole_in
 rest restart::told_cut_on_purpose
 rooms Engine::begin_turn_with
 rooms Engine::cut_why
-rooms composer::Extra::add
 rooms composer::Extra::attached
-rooms composer::Extra::from_stored
-rooms composer::Extra::keep_newest
-rooms composer::Extra::shown
-rooms composer::Extra::stored
 rooms composer::attachments::attachments_of
 runs_as Engine::begin_turn_with
 runs_as Engine::flow_keep
@@ -196,7 +187,6 @@ starts_after Engine::line_view
 task_agent Engine::org_limits
 task_agent Engine::org_of_task
 task_agent Engine::packages_bind
-task_agent Engine::record_lines
 task_agent Engine::shared_binds
 task_agent Engine::tools_changed_by_hand
 task_agent Engine::versions_bind
@@ -226,8 +216,6 @@ web Engine::running_turn
 who_runs Engine::forget_writers_conversation
 who_runs Engine::line_moved
 writer Engine::begin_turn_with
-writer composer::Extra::from_stored
-writer composer::Extra::stored_in
 """
 
 # How a file says its area: a line of the comment at its top. In a folder's `mod.rs` it holds for the whole folder.

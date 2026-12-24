@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ConsentNote } from "@/components/app/consent";
+import { WaitingDialog } from "@/components/app/fetched";
 import { api } from "../../lib/api";
 import { useAppState } from "../../lib/appState";
 import { byId, hide } from "../../lib/overlay";
@@ -46,7 +47,7 @@ export function ProjectSettingsDialog() {
     projectFns.add(fn);
     return () => { projectFns.delete(fn); };
   }, []);
-  if (!v) return null;
+  if (!v) return <WaitingDialog id="project-settings" />;
   const project = st?.projects?.find((p: any) => p.id === v.project);
   const name = project?.name ?? v.path;
   // While words are typed in the search, only the parts and the rows they find show. A part is hidden, not taken away,

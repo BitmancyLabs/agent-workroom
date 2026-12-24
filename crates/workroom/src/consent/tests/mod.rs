@@ -41,6 +41,44 @@ fn scratch(name: &str) -> testdir::TestDir {
     testdir::TestDir::new("workroom-consent", name)
 }
 
+/// The last word is the last of them in the record, whichever kinds came before, and a record with bytes in it that
+/// are not text is no ground to start an agent on: the damaged line could be the withdrawal.
+#[test]
+fn the_last_of_several_words_counts_and_a_record_that_is_not_text_accepts_nothing() {
+    let home = scratch("last-word");
+    let f = facts();
+    let file = crate::paths::record_file(&home);
+    let version = VERSION.to_string();
+    accept_here(&home, &f, &version, "terminal").unwrap();
+    append(&home, "consent.withdraw", json!({"version": VERSION})).unwrap();
+    assert_eq!(
+        last_word(&file).unwrap().unwrap().action,
+        "consent.withdraw"
+    );
+    accept_here(&home, &f, &version, "page").unwrap();
+    let last = last_word(&file).unwrap().unwrap();
+    assert_eq!(
+        (last.action.as_str(), last.version),
+        ("consent.accept", VERSION)
+    );
+    assert!(
+        is_accepted(&file, &f).unwrap(),
+        "accepted again after the withdrawal"
+    );
+
+    // A withdrawal whose line was damaged: one byte of it is no text any more.
+    append(&home, "consent.withdraw", json!({"version": VERSION})).unwrap();
+    assert!(!is_accepted(&file, &f).unwrap());
+    let mut bytes = std::fs::read(&file).unwrap();
+    let at = bytes.len() - 3;
+    bytes[at] = 0xff;
+    std::fs::write(&file, &bytes).unwrap();
+    assert!(std::fs::read_to_string(&file).is_err());
+    let said = is_accepted(&file, &f).unwrap_err();
+    assert!(said.contains("the record cannot be read"), "{said}");
+    assert!(status(&file, &f).is_err());
+}
+
 #[test]
 fn accepting_withdrawing_and_a_change_are_read_back_from_the_record() {
     let home = scratch("record");

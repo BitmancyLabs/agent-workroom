@@ -205,9 +205,30 @@ impl Engine {
                 cut(&summary, MAX_ANSWER)
             )
         };
+        // Not known where the two are: it stays open, rather than say something untrue or give what it should not.
+        let at = match self.placed() {
+            Ok(at) => at,
+            Err(e) => {
+                eprintln!(
+                    "workroom: the request that task {task_id} answers stays open: {}",
+                    e.text
+                );
+                return;
+            }
+        };
         for r in open {
             let id = r["id"].as_i64().unwrap_or(0);
             let from = r["from_task"].as_i64().unwrap_or(0);
+            // Either project may have gone to another organization since it was asked: nothing of the work goes there.
+            let apart = at.of_task(from) != at.of_task(task_id);
+            let (declined, answer) = if apart {
+                let said = format!(
+                    "Your request (task {task_id}) gets no answer: it and this task are in two organizations now."
+                );
+                (true, said)
+            } else {
+                (declined, answer.clone())
+            };
             let taken = self
                 .db(|c| {
                     db::exec(
@@ -238,7 +259,7 @@ impl Engine {
                 from,
                 0,
                 "note",
-                json!({"text": if declined { format!("The goal “{goal}” declined the request “{title}”: its task was discarded.") }
+                json!({"text": if apart { answer.clone() } else if declined { format!("The goal “{goal}” declined the request “{title}”: its task was discarded.") }
                     else { format!("The goal “{goal}” answered the request “{title}” (task {task_id}). Its agent is given the answer.") },
                     "request": id}),
             );

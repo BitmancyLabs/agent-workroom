@@ -384,6 +384,11 @@ impl Engine {
         // Decided as an ACP agent's request is, by the one gate (`gate.rs`).
         let asked = gate::asked_of_claude(&request_id, req);
         let input = asked.input.clone();
+        // A service's tool is decided where its call arrives, for every kind of agent alike (`services/`).
+        if self.asked_here(live, &asked.tool) {
+            let _ = self.send(live, ctx, &allow_response(&request_id, input));
+            return;
+        }
         self.gate_permission(live, &ctx.gate(), asked, &|allowed, why| {
             let response = if allowed {
                 allow_response(&request_id, input.clone())

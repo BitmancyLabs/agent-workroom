@@ -46,13 +46,23 @@ impl Engine {
                 params![project, goal, closed],
             )
         })?;
+        // Where each project is now: one that went to another organization took its items along, whichever they were
+        // made in. Only the goal reaches past the project.
+        let at = match goal {
+            "" => None,
+            _ => Some(self.placed()?),
+        };
         let mut out = Vec::new();
         for t in rows {
             let id = number(&t, "id");
             let elsewhere = number(&t, "project_id") != project;
             // An item of another project is reached only through the goal (the look above), and only in the same
             // organization: two organizations' goals of one name are two goals.
-            if self.is_chat(id) || (elsewhere && self.org_of_task(id) != org) {
+            let apart = || {
+                let moved = |at: &placing::Placing| at.of_task(id) != at.of_task(me);
+                self.org_of_task(id) != org || at.as_ref().is_none_or(moved)
+            };
+            if self.is_chat(id) || (elsewhere && apart()) {
                 continue;
             }
             let how = match kin(me, number(task, "parent_id"), id, number(&t, "parent_id")) {

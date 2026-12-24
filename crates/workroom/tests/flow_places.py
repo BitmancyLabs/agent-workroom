@@ -3,6 +3,9 @@ What the parts share is in flowlib.py."""
 # fits: crates/workroom/src/api/place.rs crates/workroom/src/engine/placing.rs crates/workroom/web-app/src/lib/call.ts
 import json
 import re
+import subprocess
+import threading
+import urllib.request
 from flowlib import check, idle, new_repo, Workroom
 
 
@@ -135,5 +138,212 @@ def places(base, others):
     check(not odd and all(len(v) >= 3 for v in lists.values()) and not lists["default"] & lists["press"],
           "each task, project and team chat is where the record's part for an organization has it", f"{odd} of {lists}")
 
+    lists_apart(h, pa, pb)
+    left_behind(h, base)
+    answers_apart(h, pb)
+
     names = json.dumps(h.ok("GET", "/api/places"))
     check("Asks" not in names and "press-hook" not in names and str(base) not in names, "what is counted names no thing", names[:300])
+
+
+def answers_apart(h, pb):
+    """What a change of something the organizations share answers, refused or made, names nothing of another one."""
+    ours = {"workroom-org": "default"}
+    def said(path, body, status):
+        got, answer = h.call("POST", path, body, headers=ours)
+        text = json.dumps(answer)
+        check(got == status and "walrus" not in text.lower() and "press" not in text.lower(), f"POST {path} {json.dumps(body)[:60]} names nothing of the other", f"{got} {text[:600]}")
+        return answer
+    login = lambda n: {"id": n, "kind": "claude", "login_dir": f"~/logins/{n}"}
+    h.ok("POST", "/api/accounts", {**login("lent"), "offer": True})
+    accept(h)
+    for org, name in (("default", "Heron"), ("press", "Walrus")):
+        h.ok("POST", f"/api/orgs/{org}/agents", {"name": f"{name} clerk", "kind": "claude", "account": "lent"})
+    busy = h.new_task(pb, "sleep 60", start=True, title="Walrus works as it", kind="lent")
+    h.wait(busy, lambda v: v["task"]["state"] == "working" and v["sessions"])
+    users = h.ok("GET", "/api/accounts/lent/users?org=default")["users"]
+    check(sorted(map(json.dumps, users), key=len)[:2] == ['{"elsewhere": true, "working": true}', '{"elsewhere": true, "working": false}'] and len(users) == 3,
+          "who uses an account is counted where it is another organization's, with whether it works", str(users))
+    named = "\"the named agent heron-clerk\", \"2 items and agents of other organizations\""
+    refused = said("/api/accounts/lent", {"kind": "copilot"}, 409)
+    check(named in json.dumps(refused["api"]), "a switch that is asked about first says who uses it", str(refused))
+    refused = said("/api/accounts/lent", {"kind": "copilot", "fresh": True}, 409)
+    check("an item or agent of another organization is working now" in refused["error"], "and one that works stops it", str(refused))
+    everyone = json.dumps(h.call("POST", "/api/accounts/lent", {"kind": "copilot"})[1])
+    check("Walrus works as it" in everyone and "press/walrus-clerk" in everyone, "one that names no organization hears all of them", everyone)
+    # Every answer that has the settings in it.
+    h.ok("POST", "/api/accounts", {**login("walrus-login"), "label": "Walrus login", "offer": True, "orgs": ["press"]})
+    accept(h)
+    for path, body in (("/api/accounts/lent/offer", {"offer": False}), ("/api/settings", {"key": "agent.kinds", "value": "lent"})):
+        got = h.call("POST", path, body, headers=ours)[1]
+        rows = [c for c in got["agent_choices"] if c["word"] == "walrus-login"]
+        check(rows and "name" not in rows[0] and rows[0]["elsewhere"] and "Walrus login" not in json.dumps(got), f"POST {path} answers with the other's account as one elsewhere", str(rows))
+    accept(h)
+    gone = said("/api/accounts/lent/remove", {"anyway": True}, 200)
+    check("an item or agent of another organization was stopped" in gone["said"], "an account taken away says that it stopped something elsewhere", gone["said"])
+    refused = said("/api/accounts", login("lent"), 409)
+    check("the named agent heron-clerk and 2 items and agents of other organizations" in refused["error"], "its id is not given again while it is used", refused["error"])
+    # A tool the other's agent names already: its file is left as it is, and the answer says so.
+    late = lambda: next(a for a in h.ok("GET", "/api/orgs/press/agents")["agents"] if a["id"] == "ben")
+    h.ok("POST", "/api/mcp", {"id": "latertool", "command": "/bin/cat"})
+    h.ok("POST", "/api/mcp/latertool/users", {"agents": [{"org": "press", "id": "ben"}]})
+    config = h.ok("GET", "/api/settings")["file"]
+    kept = open(config, encoding="utf-8").read()
+    with open(config, "w", encoding="utf-8") as f:
+        f.write(re.sub(r"(?ms)^\[mcp\.latertool\]\n.*?(?=^\[|\Z)", "", kept))
+    made = said("/api/mcp", {"id": "latertool", "command": "/bin/cat", "users": {"agents": [{"org": "default", "id": "ben"}]}}, 200)
+    check("latertool" in json.dumps(late()) and "An agent of another organization has it too" in made["said"], "a tool added under an id the other's agent names leaves its file, and says so", f"{made} {late()}")
+
+
+def accept(h):
+    """Read "Before you start" again, which names every tool."""
+    h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+
+
+def lists_apart(h, pa, pb):
+    """A list and the live stream hold the things of the organization they are asked for, and of another one only that
+    there is something: no word of it. Asked for all, or for none, they hold everything."""
+    letter = {"default": "Heron", "press": "Walrus"}
+    h.ok("POST", f"/api/projects/{pa}/settings", {"key": "org", "unset": True})
+    for budget in ("p", "ours", "each"):
+        h.ok("POST", f"/api/budgets/{budget}/remove")
+    # A tool and an agent of each, and a task that stands in every list of its organization by its word.
+    tasks = {}
+    for org, project in (("default", pa), ("press", pb)):
+        word = letter[org]
+        for kind, body in (("agents", {"name": f"{word} writer", "kind": "claude"}), ("goals", {"name": f"{word} goal"})):
+            h.ok("POST", f"/api/orgs/{org}/{kind}", body)
+        h.ok("POST", "/api/mcp", {"id": f"{word.lower()}-tool", "command": "/bin/cat"})
+        h.ok("POST", f"/api/mcp/{word.lower()}-tool/users", {"agents": [{"org": org, "id": f"{word.lower()}-writer"}]})
+        accept(h)
+        h.ok("POST", "/api/rooms", {"org": org, "name": f"{word} table", "agents": ["ann", "ben"]})
+        tasks[org] = h.new_task(project, "say x", title=f"{word} letter")
+    asked = lambda path, org: h.ok("GET", path + (f"?org={org}" if org else ""))
+    for path in ("/api/state", "/api/tasks", "/api/rooms", "/api/goals", "/api/mcp", "/api/hooks", "/api/requests", "/api/orgs"):
+        for org, other in (("default", "press"), ("press", "default")):
+            said = json.dumps(asked(path, org)).lower()
+            own = letter[org].lower() in said or path in ("/api/hooks", "/api/requests")
+            check(own and letter[other].lower() not in said and f"{other}-hook" not in said, f"{path} for {org} holds its own and no word of {other}'s",
+                  said[max(0, said.find(letter[other].lower()) - 200):][:400])
+        every, plain = asked(path, "*"), asked(path, None)
+        check(every == plain or path == "/api/state", f"{path} asked for all is what one that names none gets")
+        if path not in ("/api/hooks", "/api/requests"):
+            check(all(w.lower() in json.dumps(v).lower() for w in letter.values() for v in (every, plain)), f"and both organizations' things are in {path}")
+    here, there = asked("/api/state", "default"), asked("/api/state", "press")
+    row = next(t for t in here["tasks"] if t["id"] == tasks["press"])
+    check(row["elsewhere"] is True and "title" not in row and row["project_id"] == pb and next(t for t in there["tasks"] if t["id"] == tasks["press"])["title"] == "Walrus letter",
+          "a task of the other stays as a row that says only where it is", str(row))
+    count = lambda v: [len(v[k]) for k in ("tasks", "projects", "shares", "proposals", "held_messages", "waiting")]
+    check(count(here) == count(there) == count(asked("/api/state", None)), "and none is dropped from the count", f"{count(here)} {count(there)}")
+    mine = asked("/api/goals", "default")
+    check(mine["elsewhere"] == 1 and len(mine["goals"]) == 1, "a list says how many the others have", str(mine)[:300])
+
+    # Who may use a tool: a change made from one organization leaves the other's agents as they are.
+    h.ok("POST", "/api/mcp", {"id": "shared", "command": "/bin/cat"})
+    h.ok("POST", "/api/mcp/shared/users", {"agents": [{"org": "press", "id": "ann"}, {"org": "default", "id": "ann"}]})
+    has = lambda: sorted((a["org"], a["id"]) for a in next(t for t in asked("/api/mcp", None)["tools"] if t["id"] == "shared")["agents"])
+    h.ok("POST", "/api/mcp/shared/users?org=default", {"agents": [{"org": "default", "id": "ben"}]})
+    check(has() == [("default", "ben"), ("press", "ann")], "a change to who has a tool, made from one organization, keeps the other's agents", str(has()))
+    status, said = h.call("POST", "/api/mcp/shared/remove", {}, headers={"workroom-org": "default"})
+    check(status == 409 and "press" not in json.dumps(said).lower() and "an agent of another organization" in json.dumps(said), "the refusal to remove it counts them and names none", str(said))
+
+    # The live stream.
+    accept(h)
+    heard, done = {"default": [], "press": [], None: []}, threading.Event()
+
+    def listen(org):
+        with urllib.request.urlopen(h.url + f"/api/events?after={here['last_event']}" + (f"&org={org}" if org else ""), timeout=60) as r:
+            for raw in r:
+                line = raw.decode().strip()
+                if line.startswith("data: "):
+                    heard[org].append(json.loads(line[6:]))
+                if done.is_set():
+                    return
+
+    readers = [threading.Thread(target=listen, args=(org,), daemon=True) for org in heard]
+    for r in readers: r.start()
+    for org, project in (("default", pa), ("press", pb)):
+        t = h.new_task(project, f"say {letter[org]} said", start=True, title=f"{letter[org]} speaks")
+        h.wait(t, lambda v: idle(v) and v["turns"])
+    # Events after all of theirs, so each reader has read everything before it stops.
+    end = h.ok("GET", "/api/state")["last_event"]
+    done.set()
+    h.wait(h.new_task(pa, "say x", start=True, title="The end"), lambda v: idle(v) and v["turns"])
+    for r in readers: r.join(20)
+    numbers = {org: [e["id"] for e in events if 0 < (e.get("id") or 0) <= end] for org, events in heard.items()}
+    check(numbers["default"] == numbers["press"] == numbers[None] and len(numbers[None]) > 6, "every organization's page gets every number, so it can tell that it missed none",
+          str({k: len(v) for k, v in numbers.items()}))
+    for org, other in (("default", "press"), ("press", "default")):
+        said = json.dumps(heard[org])
+        away = [e for e in heard[org] if e.get("elsewhere")]
+        check(letter[org] in said and letter[other] not in said and away and all(set(e) <= {"id", "ts", "task_id", "kind", "elsewhere"} for e in away),
+              f"the live stream for {org} has its own words, and of {other} which task moved", said[max(0, said.find(letter[other]) - 200):][:400])
+    check(all(w in json.dumps(heard[None]) for w in letter.values()), "one that names no organization has all")
+
+
+def left_behind(h, base):
+    """A project that goes to another organization leaves behind what was allowed for good in the one it was in: the
+    "always allow" answers of it and its tasks, and the folders shared across the line. Whoever moves it."""
+    folders = {name: new_repo(base / f"repo-moves-{name}") for name in ("goes", "stays", "beside")}
+    ids = {name: h.ok("POST", "/api/projects", {"path": str(f)})["id"] for name, f in folders.items()}
+    free = base / "moves-of-no-project"
+    free.mkdir()
+    goes, stays = ids["goes"], ids["stays"]
+    t = h.new_task(goes, "say ready", start=True, title="Goes along")
+    h.wait(t, idle)
+    asks = lambda name: (h.ok("POST", f"/api/tasks/{t}/prompt", {"text": f"bash touch {name}"}),
+                         h.wait(t, lambda v: v["permissions"] or (idle(v) and v["turns"][-1]["prompt"].endswith(name))))[1]["permissions"]
+
+    def allow():
+        """An answer for the project, one for the task, and folders shared in every direction."""
+        for scope, name in (("project", "one"), ("task", "two")):
+            asked = asks(name)
+            if asked:
+                h.ok("POST", f"/api/permissions/{asked[0]['id']}/answer", {"decision": "allow_always", "scope": scope, "prefix": f"touch {name}"})
+                h.wait(t, idle)
+        share = lambda to, folder: h.ok("POST", "/api/shares", {**to, "folder": str(folder)})["share"]
+        return {"across": [share({"project_id": goes}, folders["stays"]), share({"task_id": t, "for": "task"}, folders["beside"]),
+                           share({"project_id": stays}, folders["goes"])],
+                "kept": [share({"project_id": goes}, free), share({"project_id": stays}, folders["beside"])]}
+
+    def shared():
+        return {s["id"] for p in (goes, stays) for s in h.ok("GET", f"/api/projects/{p}/shares")["shares"]} \
+            | {s["id"] for s in h.ok("GET", f"/api/tasks/{t}/shares")["shares"]}
+
+    def command(*args):
+        subprocess.run([h.program, "config", "project", str(folders["goes"]), *args], env=h.env, check=True, capture_output=True)
+
+    moves = (("on the page", "press", lambda: h.ok("POST", f"/api/projects/{goes}/settings", {"key": "org", "value": "press"})),
+             ("with the command line", "desk", lambda: command("set", "org", "desk")))
+    h.ok("POST", "/api/orgs", {"id": "desk", "name": "Desk"})
+    for how, org, move in moves:
+        made = allow()
+        before = shared()
+        again = asks("one"), asks("two")
+        move()
+        after = shared()
+        entry = h.entries("project.left_behind")[-1:]
+        check(again == ([], []) and set(made["across"] + made["kept"]) <= before and after == before - set(made["across"]),
+              f"a project moved {how}: folders shared between two organizations are not any more, the others stay", f"{again} {made} {before} {after}")
+        check(entry and entry[0]["subject"] == f"project/{goes}" and entry[0]["detail"]["grants_dropped"] == 2 and entry[0]["detail"]["org"] == org
+              and sorted(entry[0]["detail"]["shares"]) == sorted(made["across"]), "and the record says once what was taken back", str(entry))
+        for name in ("one", "two"):
+            asked = asks(name)
+            check(len(asked) == 1, f"what was always allowed in it is asked again ({name})", str(asked))
+            if asked:
+                h.ok("POST", f"/api/permissions/{asked[0]['id']}/answer", {"decision": "deny"})
+                h.wait(t, idle)
+        for s in made["kept"]:
+            h.ok("POST", f"/api/shares/{s}/remove")
+    # Back beside the project whose folder it is shown: nothing crosses, and only what was allowed is asked again.
+    allow()
+    before = shared()
+    command("unset", "org")
+    check(shared() == before and h.entries("project.left_behind")[-1]["detail"]["shares"] == [] and len(asks("one")) == 1,
+          "moved to the organization the shared folders are of, it keeps them and asks again", str(h.entries("project.left_behind")[-1]))
+    # A folder its own settings show its agents is the person's setting: it stays, and is named.
+    h.ok("POST", f"/api/projects/{goes}/settings", {"key": "agent.extra_ro", "value": f"{folders['stays']}=/stays,{free}=/free"})
+    moved = h.ok("POST", f"/api/projects/{goes}/settings", {"key": "org", "value": "press"})
+    named = [str(folders["stays"])]
+    check(moved["still_shown"] == named and h.entries("project.left_behind")[-1]["detail"]["still_shown"] == named,
+          "a folder of another organization that its own settings show it is named, on the page and in the record", str(moved.get("still_shown")))

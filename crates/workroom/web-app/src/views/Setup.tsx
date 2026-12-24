@@ -2,8 +2,8 @@
 // may reach, "Before you start", a first project and a first task. Each step uses what the rest of the page uses (the
 // same endpoints, the same settings file, the same record), so skipping it loses nothing.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
-import { act, api } from "../lib/api";
+import { Fragment, useEffect, useState } from "react";
+import { act, api, at as inOrg } from "../lib/api";
 import { loadState, useAppState } from "../lib/appState";
 import { acceptConsent } from "../lib/acceptConsent";
 import { getConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
@@ -11,7 +11,7 @@ import { Icon } from "../lib/icons";
 import { newest } from "../lib/newest";
 import { useHere } from "../lib/here";
 import { useOrg } from "../lib/org";
-import { hide, show } from "../lib/overlay";
+import { closeSetup, stepTo, useStep } from "../lib/openSetup";
 import { FolderGit2, ShieldCheck } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
@@ -34,18 +34,6 @@ const IDEAS: [string, string, string][] = [
   ["Find what needs attention", "Only reads, then lists what looks wrong, missing or out of date.", "Look through this project for mistakes, gaps or things that are out of date, and list the few that matter most, each with where it is. Do not change anything."],
   ["Write a short summary", "Adds one small file: an easy first look at a change.", "Write a one-page summary of this project for someone new to it, in plain words, as a new file named SUMMARY.md. Change nothing else."],
 ];
-
-export const setupDone = () => { try { return localStorage.getItem("workroom.setup") === "done"; } catch { return false; } };
-// Which step shows, and a count of the times a step was gone to, so going to the same one again reads it afresh.
-let at = { i: 0, n: 0 };
-const fns = new Set<() => void>();
-function stepTo(i: number) { at = { i, n: at.n + 1 }; for (const fn of fns) fn(); }
-const useStep = () => useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => at);
-export function openSetup(i = 0) { hide("settings"); hide("consent"); show("setup"); stepTo(i); }
-function closeSetup() {
-  hide("setup");
-  try { localStorage.setItem("workroom.setup", "done"); } catch { /* private mode */ }
-}
 
 type Settings = any;
 type StepProps = { v: Settings; setV: (v: Settings) => void };
@@ -121,7 +109,7 @@ const INITIATIVE_WORDS: Option[] = [
 function Initiative() {
   const [said, setSaid] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  useEffect(() => { void api("GET", "/api/orgs").then((o: any) => setSaid(o?.orgs?.find((x: any) => x.builtin)?.initiative ?? "")).catch(() => setSaid("")); }, []);
+  useEffect(() => { void api("GET", inOrg("default", "/api/orgs")).then((o: any) => setSaid(o?.orgs?.find((x: any) => x.builtin)?.initiative ?? "")).catch(() => setSaid("")); }, []);
   if (said === null) return null;
   const options = said === "own" ? [...INITIATIVE_WORDS, ["own", "My own words", "As written in your organization's notes"] as Option] : INITIATIVE_WORDS;
   const save = async (choice: string) => {

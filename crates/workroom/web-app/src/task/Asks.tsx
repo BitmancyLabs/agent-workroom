@@ -8,6 +8,7 @@ import { act, api } from "../lib/api";
 import { agentName, capital, local, ordinal } from "../lib/words";
 import { toast } from "../lib/toast";
 import { ago, useNow } from "../lib/time";
+import { sentWords, ServiceAsk } from "./ServiceAsk";
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const COMMAND_TOOLS = ["Bash", "acp:execute"];
@@ -34,7 +35,9 @@ export function askTitle(p: any): [string, string] {
   if (CHANGE_TOOLS.includes(p.tool)) return ["wants to change a file", "change files"];
   if (["WebFetch", "acp:fetch"].includes(p.tool)) return ["wants to read a web page", "read web pages"];
   if (p.tool === "WebSearch") return ["wants to search the web", "search the web"];
-  const name = String(p.tool).replace(/^acp:/, "");
+  // A tool the person added, by its own name and the one they gave where it comes from (`mcp__ID__TOOL`).
+  const added = /^mcp__([a-z0-9-]+?)__(.+)$/.exec(String(p.tool));
+  const name = added ? `${added[2]} of ${p.service?.to ?? added[1]}` : String(p.tool).replace(/^acp:/, "");
   return [`wants to use ${name}`, `use ${name}`];
 }
 // A search or a page to read, in plain words: what exactly is asked for (and whatever else the request holds, so that
@@ -119,7 +122,7 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
     if (typeof i.content === "string") lines.push("", i.content);
     // Every line of the old text and of the new one is marked, as a diff marks them, not only each one's first.
     if (typeof i.old_string === "string") lines.push("", ...diffLines("-", i.old_string), ...diffLines("+", String(i.new_string ?? "")));
-  } else lines.push(web ? web.text : JSON.stringify(i, null, 2));
+  } else lines.push(web ? web.text : sentWords(p) ?? JSON.stringify(i, null, 2));
   const [title] = askTitle(p);
   const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";
   const where = command ? `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.`
@@ -130,6 +133,7 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
       <AskNew p={p} />
       {why ? <div className="ask-why">{why}</div> : null}
       <pre>{lines.join("\n")}</pre>
+      <ServiceAsk s={p.service} />
       <AskWrites p={p} busy={busy} ans={ans} />
       {where ? <div className="note">{where}</div> : null}
       <div className="row ask-buttons">

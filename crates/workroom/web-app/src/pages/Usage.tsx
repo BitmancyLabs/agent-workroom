@@ -389,7 +389,7 @@ function BudgetDialog({ budget, scope, onClose }: { budget: Budget | null; scope
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const set = <K extends keyof BForm>(k: K, v: BForm[K]) => setF((s) => ({ ...s, [k]: v }));
-  const accounts = useAccounts();
+  const accounts = useAccounts({}, scope.every);
   // What the chosen account's program can be counted in: a measure it never reports is not offered first.
   const budgets = useBudgets().data;
   const cannot = budgets?.cannot?.[f.scopeKind === "account" ? f.account : ""] ?? null;

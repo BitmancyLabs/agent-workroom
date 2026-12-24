@@ -45,7 +45,7 @@ import { checkRecord, recordSoon, useVerified } from "../lib/record";
 import { Toast } from "./toast";
 import { toast } from "../lib/toast";
 import { dropWant, want } from "../lib/openTask";
-import { byId } from "../lib/overlay";
+import { byId, useOpen } from "../lib/overlay";
 import { api } from "../lib/api";
 import { isArchived, setArchived } from "../lib/archive";
 import { Overview, NeedsView, TasksView } from "../views/Overview";
@@ -57,10 +57,10 @@ import { NewTask } from "../views/NewTask";
 import { noProjectYet } from "../views/Projects";
 import { placeName } from "../lib/chats";
 import { openSettings } from "../lib/openSettings";
-import { ProjectSettingsDialog } from "../views/settings/ProjectSettingsDialog";
-import { SettingsDialog } from "../views/settings/SettingsDialog";
-import { openSetup, Setup } from "../views/Setup";
-import { KIT_PAGES } from "../pages/registry";
+import { openSetup } from "../lib/openSetup";
+import ProjectPage from "../pages/Project";
+import { Fetched, WaitingDialog } from "@/components/app/fetched";
+import { LATER, laterPages, type Pages } from "../lib/later";
 import { forgetDrafts } from "../chat/drafts";
 import { useRooms } from "../lib/rooms";
 
@@ -83,6 +83,16 @@ function usePlace(): [HTMLElement | null, (el: HTMLElement | null) => void] {
   return [el, setEl];
 }
 
+// A dialog of the file that comes later, drawn from the first time it is opened. In place of one that did not load, a panel that says so.
+function LaterDialog({ el, children }: { el: HTMLElement | null; children: (pages: Pages) => ReactNode }) {
+  const open = useOpen(el);
+  const now = useSyncExternalStore(laterPages.listen, laterPages.now);
+  const [seen, setSeen] = useState(false);
+  if (open && !seen) setSeen(true);
+  if (!el || !seen) return null;
+  return createPortal(typeof now === "object" ? children(now) : <WaitingDialog id={el.id}><Fetched part={laterPages}>{() => null}</Fetched></WaitingDialog>, el);
+}
+
 export function Shell() {
   const st = useAppState();
   const route = useRoute();
@@ -96,7 +106,7 @@ export function Shell() {
   const here = useHere();
   const projectName = here?.nameOf ?? ((id: number) => placeName(st, id));
   useNewOrgs();
-  useOrgOfPlace();
+  const placed = useOrgOfPlace();
   const openId = route.view === "task" ? route.task : null;
   useNoticeWaiting(st, here, openId);
 
@@ -136,6 +146,7 @@ export function Shell() {
   // own, with its reply box docked under it and above the tab bar.
   const phone = useIsMobile();
   // One view at a time: the address says which. Until the state is read the first time, the Overview's place shows.
+  const isOpen = isReady && placed;
   const shows = (v: View) => (isReady ? route.view === v : v === "overview");
   const taskWant = want && route.view === "task" && route.task === want.id ? want : undefined;
   // An open team chat fills the frame, so its box stays docked under what was said (pages/Team.tsx): on a phone as a task
@@ -169,11 +180,12 @@ export function Shell() {
           <section id="view-record" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("record")}>{isReady && route.view === "record" && <RecordView key={route.n} />}</section>
           <section id="view-sandbox" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
           {/* The pages built from the kit: styled by its classes, not page.css. */}
-          {Object.entries(KIT_PAGES).map(([v, P]) => (
-            <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v as View)}>{isReady && route.view === v && <P key={route.n} />}</section>
+          <section id="view-project" className="view kit wb-enter fill-mode-backwards" hidden={!shows("project")}>{isOpen && route.view === "project" && <ProjectPage key={route.n} />}</section>
+          {LATER.map((v) => (
+            <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v)}>{isOpen && route.view === v && <Fetched part={laterPages}>{({ KIT_PAGES }) => { const P = KIT_PAGES[v]; return <P key={route.n} />; }}</Fetched>}</section>
           ))}
           <div id="task" ref={taskRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("task")}>
-            {task && isReady && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
+            {task && isOpen && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
           </div>
         </main>
         <div id="toast" ref={toastRef} className="legacy" hidden>{toast && <Toast el={toast} />}</div>
@@ -183,10 +195,10 @@ export function Shell() {
       {els.taskDialog && createPortal(<NewTask el={els.taskDialog} />, els.taskDialog)}
       {els.projectDialog && createPortal(<AddProjectDialog />, els.projectDialog)}
       {els.projectCheck && createPortal(<ProjectCheckDialog />, els.projectCheck)}
-      {els.settings && createPortal(<SettingsDialog openSetup={() => openSetup()} />, els.settings)}
-      {els.projectSettings && createPortal(<ProjectSettingsDialog />, els.projectSettings)}
+      <LaterDialog el={els.settings}>{({ SettingsDialog }) => <SettingsDialog openSetup={() => openSetup()} />}</LaterDialog>
+      <LaterDialog el={els.projectSettings}>{({ ProjectSettingsDialog }) => <ProjectSettingsDialog />}</LaterDialog>
       {els.consent && createPortal(<ConsentDialog />, els.consent)}
-      {els.setup && createPortal(<Setup />, els.setup)}
+      <LaterDialog el={els.setup}>{({ Setup }) => <Setup />}</LaterDialog>
       <WhatsNew />
     </SidebarProvider>
   );

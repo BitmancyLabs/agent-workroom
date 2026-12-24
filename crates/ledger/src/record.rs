@@ -6,8 +6,9 @@
 //! is the `workroom.start` entry when Workroom starts again, finishes it or cuts it (`recover`). Nothing else is
 //! ever repaired: damage that is not the cut-short line Workroom was writing itself is left for `verify` to name.
 
+use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -50,6 +51,75 @@ pub fn read_lock(record: &Path) -> Option<File> {
     let f = File::open(record.with_file_name(name)).ok()?;
     flock(&f, FlockOperation::LockShared).ok()?;
     Some(f)
+}
+
+/// The record's lines as bytes, oldest first, one at a time without their line end. `each` ends the reading by
+/// giving an error. A record that is not there is an empty one.
+fn each_raw(
+    record: &Path,
+    each: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let file = match File::open(record) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let mut from = BufReader::with_capacity(64 * 1024, file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if from.read_until(b'\n', &mut line)? == 0 {
+            return Ok(());
+        }
+        if line.last() == Some(&b'\n') {
+            line.pop();
+        }
+        each(&line)?;
+    }
+}
+
+/// The record's lines, oldest first, handed over one at a time without their line end. What a reading holds is one
+/// line and a block of the file, however long the record has grown: whatever looks through the record while Workroom
+/// runs goes through here, never through a copy of the whole file. A record that is not there is an empty one.
+///
+/// A record with bytes in it that are not text (UTF-8) is not read: the reading ends in an error at that line, as
+/// reading the file whole did, and whoever asked goes by the error and not by the lines before it. Take
+/// [`read_lock`] first and keep it for the reading, so no line is seen half written.
+pub fn each_line(record: &Path, each: &mut dyn FnMut(&str)) -> std::io::Result<()> {
+    each_raw(record, &mut |line| {
+        let line = std::str::from_utf8(line).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "it holds bytes that are not text (UTF-8)",
+            )
+        })?;
+        each(line);
+        Ok(())
+    })
+}
+
+/// The lines `read` makes something of, oldest first: at most the last `limit` of them, and how many there were in
+/// all. `read` gives `None` for a line that is not wanted. Held at once: what the last `limit` came to, and one line.
+/// An error means nothing can be said, as for [`each_line`], whose lock this needs too.
+pub fn last_matching<T>(
+    record: &Path,
+    limit: usize,
+    read: &mut dyn FnMut(&str) -> Option<T>,
+) -> std::io::Result<(usize, Vec<T>)> {
+    let mut kept = VecDeque::new();
+    let mut all = 0;
+    each_line(record, &mut |line| {
+        let Some(found) = read(line) else { return };
+        all += 1;
+        if limit == 0 {
+            return;
+        }
+        if kept.len() == limit {
+            kept.pop_front();
+        }
+        kept.push_back(found);
+    })?;
+    Ok((all, kept.into()))
 }
 
 /// What an entry says, before the record numbers, times and chains it.
@@ -236,13 +306,18 @@ impl Record {
     ) -> Result<Vec<bool>, String> {
         let _lock = self.lock_until(until)?;
         self.repair(ts, anchors).map_err(|f| f.why)?;
-        let text = match fs::read(&self.path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(format!("cannot read {}: {e}", self.path.display())),
-        };
-        let text = String::from_utf8_lossy(&text);
-        Ok(marks.iter().map(|m| text.contains(m.as_str())).collect())
+        // A line at a time: a mark the program makes has no line end in it, so it is in the record when it is in
+        // one of its lines.
+        let mut there = vec![false; marks.len()];
+        each_raw(&self.path, &mut |line| {
+            let line = String::from_utf8_lossy(line);
+            for (found, mark) in there.iter_mut().zip(marks) {
+                *found = *found || line.contains(mark.as_str());
+            }
+            Ok(())
+        })
+        .map_err(|e| format!("cannot read {}: {e}", self.path.display()))?;
+        Ok(there)
     }
 
     /// Take the record's lock, which is let go when the file given back is closed.
@@ -603,6 +678,98 @@ mod tests {
     }
 
     #[test]
+    fn lines_read_one_at_a_time_are_the_ones_the_whole_file_gives() {
+        let dir = std::env::temp_dir().join(format!("ledger-each-line-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("r.ndjson");
+        // Longer than the block the file is read in, so a line lies across two of them.
+        let long = "x".repeat(200_000);
+        let cases: Vec<Vec<u8>> = vec![
+            b"".to_vec(),
+            b"\n".to_vec(),
+            b"a".to_vec(),
+            b"a\n".to_vec(),
+            b"a\n\nb\n".to_vec(),
+            b"a\r\nb".to_vec(),
+            format!("{long}\nlast\n{long}").into_bytes(),
+            "a\n\u{e9}\u{e9}\n".as_bytes().to_vec(),
+        ];
+        for bytes in cases {
+            fs::write(&path, &bytes).unwrap();
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            let mut whole: Vec<&str> = text.split('\n').collect();
+            if whole.last() == Some(&"") {
+                whole.pop();
+            }
+            let mut read = Vec::new();
+            each_line(&path, &mut |l| read.push(l.to_string())).unwrap();
+            assert_eq!(read, whole, "{} bytes", bytes.len());
+        }
+        let _ = fs::remove_file(&path);
+        let mut none = 0;
+        each_line(&path, &mut |_| none += 1).unwrap();
+        assert_eq!(none, 0, "a record that is not there is an empty one");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_last_of_the_wanted_lines_are_kept_and_all_of_them_counted() {
+        let dir = std::env::temp_dir().join(format!("ledger-last-of-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("r.ndjson");
+        let text: String = (1..=20).map(|n| format!("{n}\n")).collect();
+        fs::write(&path, text).unwrap();
+        let even = |line: &str| {
+            let n: u32 = line.parse().ok()?;
+            n.is_multiple_of(2).then_some(n)
+        };
+        let last = |limit| last_matching(&path, limit, &mut { even }).unwrap();
+        assert_eq!(last(3), (10, vec![16, 18, 20]));
+        assert_eq!(last(1), (10, vec![20]));
+        assert_eq!(last(0), (10, vec![]));
+        assert_eq!(last(10).1.len(), 10);
+        assert_eq!(
+            last(usize::MAX).1,
+            (1..=10).map(|n| n * 2).collect::<Vec<_>>()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_with_bytes_that_are_not_text_is_not_read_wherever_they_are() {
+        let dir = std::env::temp_dir().join(format!("ledger-not-text-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("r.ndjson");
+        // Reading the file whole refused such a record. A reading by lines that passed the line over would go by
+        // the lines around it: an acceptance would stand whose withdrawal is the damaged line.
+        let cases: [&[u8]; 4] = [
+            b"\xff\xfe\nb\n",
+            b"a\nb\xff\nc\n",
+            b"a\nb\n\xc3",
+            b"a\n\xc3\n\xa9\n",
+        ];
+        for bytes in cases {
+            fs::write(&path, bytes).unwrap();
+            assert!(
+                fs::read_to_string(&path).is_err(),
+                "the case is one: {bytes:?}"
+            );
+            let lines = each_line(&path, &mut |_| {});
+            assert_eq!(
+                lines.map_err(|e| e.kind()),
+                Err(std::io::ErrorKind::InvalidData),
+                "{bytes:?}"
+            );
+            let last = last_matching(&path, 1, &mut |l| Some(l.to_string()));
+            assert!(
+                last.is_err(),
+                "nothing is given of such a record: {bytes:?}"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_last_line_read_from_the_end_is_the_one_the_whole_file_gives() {
         let dir = std::env::temp_dir().join(format!("ledger-last-line-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -731,6 +898,42 @@ mod tests {
     fn check(p: &Place, a: &Mem) -> crate::report::Report {
         let rows = a.rows.iter().map(|(s, h)| (*s as i64, h.clone())).collect();
         crate::report::verify(&p.file(), Some(&rows)).unwrap()
+    }
+
+    #[test]
+    fn the_marks_a_record_holds_are_found_line_by_line_as_in_the_whole_file() {
+        let p = Place::new("holds-by-line");
+        let mut a = Mem::default();
+        let marks: Vec<String> = [
+            "\"action\":\"two\"",
+            "\"action\":\"four\"",
+            "\"seq\":3,",
+            "\"action\":\"one\"",
+            "no such piece",
+        ]
+        .map(String::from)
+        .to_vec();
+        let none = p.record().holds(&marks, 1, None, &mut a).unwrap();
+        assert_eq!(
+            none,
+            vec![false; 5],
+            "a record that is not there holds nothing"
+        );
+        for name in ["one", "two", "three"] {
+            p.record().append(entry(name), &mut a).unwrap();
+        }
+        let whole = fs::read_to_string(p.file()).unwrap();
+        let by_whole: Vec<bool> = marks.iter().map(|m| whole.contains(m.as_str())).collect();
+        assert_eq!(by_whole, [true, false, true, true, false], "{whole}");
+        assert_eq!(p.record().holds(&marks, 1, None, &mut a).unwrap(), by_whole);
+        // Bytes that are no text in one line do not hide a mark in another: this look never refused them.
+        let mut bytes = fs::read(p.file()).unwrap();
+        bytes.extend_from_slice(b"\xff\xfe \"action\":\"four\"\n");
+        fs::write(p.file(), &bytes).unwrap();
+        assert_eq!(
+            p.record().holds(&marks, 1, None, &mut a).unwrap(),
+            [true, true, true, true, false]
+        );
     }
 
     #[test]

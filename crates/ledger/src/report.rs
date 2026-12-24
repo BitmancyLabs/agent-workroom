@@ -2,6 +2,7 @@
 //! named, each kind of damage in its own words.
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use crate::chain::{self, entry_hash, GENESIS};
@@ -56,11 +57,27 @@ fn show_seq(s: Option<i64>) -> String {
     s.map_or("null".into(), |n| n.to_string())
 }
 
+/// The anchor copy, as a check reads it: every anchored entry, in the order of the entries' numbers, each handed to
+/// `each` as its number and its hash. A check that goes on from an earlier one keeps only the entries after that one,
+/// so a reader that hands them over one by one (a database's rows) need never hold them all.
+pub trait AnchorRows {
+    fn each(&self, each: &mut dyn FnMut(i64, &str)) -> Result<(), String>;
+}
+
+impl AnchorRows for BTreeMap<i64, String> {
+    fn each(&self, each: &mut dyn FnMut(i64, &str)) -> Result<(), String> {
+        for (seq, hash) in self {
+            each(*seq, hash);
+        }
+        Ok(())
+    }
+}
+
 /// Check the record file against itself (the chain) and against the anchor copy, when there is one. A missing file
 /// is an empty record; a file that cannot be read is an error, never an empty record. Bytes that are not UTF-8 are
 /// read as U+FFFD, so the line that holds them fails its hash and is named.
 pub fn verify(file: &Path, anchors: Option<&BTreeMap<i64, String>>) -> Result<Report, String> {
-    verify_since(file, anchors, None).map(|s| s.report)
+    verify_since(file, anchors.map(|a| a as &dyn AnchorRows), None).map(|s| s.report)
 }
 
 /// What a check that found the record intact keeps, so that the next check need not work every entry out again: how
@@ -68,7 +85,7 @@ pub fn verify(file: &Path, anchors: Option<&BTreeMap<i64, String>>) -> Result<Re
 /// stood.
 #[derive(Clone)]
 pub struct Checked {
-    len: usize,
+    len: u64,
     bytes: [u8; 32],
     entries: usize,
     head: String,
@@ -95,90 +112,191 @@ fn finish(h: &Sha256) -> [u8; 32] {
     h.clone().finalize().into()
 }
 
-/// The anchor copy's entries from `from` to `to`, fed to a hasher in order, each as its number and its hash.
+/// One entry of the anchor copy, fed to a hasher as its number, the length of its hash and its hash: no two lists of
+/// entries give the same bytes, whatever text an altered row holds.
+fn feed_anchor(h: &mut Sha256, seq: i64, hash: &str) {
+    h.update(seq.to_le_bytes());
+    h.update((hash.len() as u64).to_le_bytes());
+    h.update(hash.as_bytes());
+}
+
+/// The anchor copy's entries from `from` to `to`, fed to a hasher in order.
 fn feed_anchors(h: &mut Sha256, anchors: &BTreeMap<i64, String>, from: i64, to: i64) {
     if from > to {
         return;
     }
     for (seq, hash) in anchors.range(from..=to) {
-        h.update(seq.to_string().as_bytes());
-        h.update(b":");
-        h.update(hash.as_bytes());
-        h.update(b"\n");
+        feed_anchor(h, *seq, hash);
     }
+}
+
+/// How much of the file is read at a time. The file is never held whole: a record grows for as long as Workroom is
+/// used, and it is checked often.
+const PIECE: usize = 64 * 1024;
+
+/// The record file, to be read piece by piece; a missing file reads as an empty one.
+fn open(file: &Path) -> Result<Box<dyn BufRead>, String> {
+    match std::fs::File::open(file) {
+        Ok(f) => Ok(Box::new(BufReader::with_capacity(PIECE, f))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Box::new(std::io::empty())),
+        Err(e) => Err(cannot_read(file, &e)),
+    }
+}
+
+fn cannot_read(file: &Path, e: &std::io::Error) -> String {
+    format!("cannot read the record file {}: {e}", file.display())
+}
+
+/// The anchor copy as a check holds it: the entries it may have to look up, how many there are in all, and the
+/// highest number among them.
+#[derive(Default)]
+struct Anchors {
+    held: BTreeMap<i64, String>,
+    count: usize,
+    max: i64,
 }
 
 /// [`verify`], going on from an earlier check that found the record intact. That check's work stands for the
 /// bytes it read only if they are all still there, byte for byte (a SHA-256 of them, read again), and the anchor
 /// copy still holds the same entries up to there: then only the lines after them are worked out, from where the
-/// chain stood. Anything else (a byte changed, the file shorter, an anchor changed or added below) and every entry
-/// is worked out again, so the report is the one `verify` gives, in every case.
+/// chain stood. Anything else (a byte changed, the file shorter, an anchor changed or added below, a new line that
+/// claims an earlier entry's number) and every entry is worked out again, so the report is the one `verify` gives,
+/// in every case the anchor table Workroom makes allows (one row for a number). Either way the file is read piece by
+/// piece and line by line, and a check that goes on holds only the anchors after the earlier one: the memory it
+/// needs does not grow with the record. Its time still does (every earlier byte and anchor is read again), and a
+/// check of every entry holds every anchor.
 pub fn verify_since(
     file: &Path,
-    anchors: Option<&BTreeMap<i64, String>>,
+    anchors: Option<&dyn AnchorRows>,
     since: Option<&Checked>,
 ) -> Result<Since, String> {
-    let bytes = match std::fs::read(file) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => {
-            return Err(format!(
-                "cannot read the record file {}: {e}",
-                file.display()
-            ))
+    if let Some(c) = since {
+        if let Some(went_on) = go_on(file, anchors, c)? {
+            return Ok(went_on);
         }
-    };
-    let went_on = since.and_then(|c| {
-        if bytes.len() < c.len || c.anchors.is_some() != anchors.is_some() {
-            return None;
-        }
-        let mut h = Sha256::new();
-        h.update(&bytes[..c.len]);
-        if finish(&h) != c.bytes {
-            return None;
-        }
-        let a = match (anchors, &c.anchors) {
-            (Some(anchors), Some(digest)) => {
-                let mut a = Sha256::new();
-                feed_anchors(&mut a, anchors, 1, c.entries as i64);
-                if finish(&a) != *digest {
-                    return None;
-                }
-                Some(a)
-            }
-            _ => None,
-        };
-        Some((c, h, a))
-    });
-    let whole = went_on.is_none();
-    let (from, prev, seq, mut bytes_hash, anchors_hash) = match went_on {
-        Some((c, h, a)) => (c.len, c.head.clone(), c.entries as i64 + 1, h, a),
-        None => (
-            0,
-            GENESIS.to_string(),
-            1,
-            Sha256::new(),
-            anchors.map(|_| Sha256::new()),
-        ),
-    };
-    let before = from.min(bytes.len());
-    let earlier = if whole {
-        0
-    } else {
-        since.map_or(0, |c| c.entries)
-    };
-    let text = String::from_utf8_lossy(&bytes[before..]);
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    if lines.last() == Some(&"") {
-        lines.pop();
     }
-    let mut problems = Vec::new();
-    let head = check_lines(&lines, earlier, prev, seq, anchors, &mut problems);
-    let entries = earlier + lines.len();
+    let held = match anchors {
+        Some(rows) => {
+            let mut a = Anchors::default();
+            rows.each(&mut |seq, hash| {
+                a.count += 1;
+                a.max = a.max.max(seq);
+                a.held.insert(seq, hash.to_string());
+            })?;
+            Some(a)
+        }
+        None => None,
+    };
+    let mut r = open(file)?;
+    let mut chain = Chain::new(0, GENESIS.to_string(), held.as_ref().map(|a| &a.held));
+    let read = chain
+        .lines(&mut r, Sha256::new(), None)
+        .map_err(|e| cannot_read(file, &e))?;
+    let anchors_hash = held.as_ref().map(|_| Sha256::new());
+    Ok(ends(
+        file,
+        chain,
+        read,
+        held.as_ref(),
+        anchors_hash,
+        0,
+        true,
+    ))
+}
+
+/// The check that goes on from `c`, or None when that check's work does not stand and every entry is to be worked out.
+fn go_on(
+    file: &Path,
+    anchors: Option<&dyn AnchorRows>,
+    c: &Checked,
+) -> Result<Option<Since>, String> {
+    if c.anchors.is_some() != anchors.is_some() {
+        return Ok(None);
+    }
+    let mut r = open(file)?;
+    // The bytes the earlier check read, read again.
+    let mut bytes_hash = Sha256::new();
+    let mut left = c.len;
+    while left > 0 {
+        let piece = r.fill_buf().map_err(|e| cannot_read(file, &e))?;
+        if piece.is_empty() {
+            return Ok(None);
+        }
+        let n = piece.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        bytes_hash.update(&piece[..n]);
+        r.consume(n);
+        left -= n as u64;
+    }
+    if finish(&bytes_hash) != c.bytes {
+        return Ok(None);
+    }
+    // The anchors up to there, read again; the ones after them are kept, for the new lines.
+    let earlier = c.entries as i64;
+    let mut held = None;
+    let mut anchors_hash = None;
+    if let Some(rows) = anchors {
+        let mut a = Anchors::default();
+        let mut h = Sha256::new();
+        rows.each(&mut |seq, hash| {
+            a.count += 1;
+            a.max = a.max.max(seq);
+            if seq > earlier {
+                a.held.insert(seq, hash.to_string());
+            } else if seq >= 1 {
+                feed_anchor(&mut h, seq, hash);
+            }
+        })?;
+        if Some(finish(&h)) != c.anchors {
+            return Ok(None);
+        }
+        held = Some(a);
+        anchors_hash = Some(h);
+    }
+    let mut chain = Chain::new(c.entries, c.head.clone(), held.as_ref().map(|a| &a.held));
+    // A new line that claims an earlier number is compared with an anchor that is not held here.
+    let mut read = chain
+        .lines(&mut r, bytes_hash, held.as_ref().map(|_| earlier))
+        .map_err(|e| cannot_read(file, &e))?;
+    if read.refused {
+        return Ok(None);
+    }
+    read.len += c.len;
+    Ok(Some(ends(
+        file,
+        chain,
+        read,
+        held.as_ref(),
+        anchors_hash,
+        c.entries,
+        false,
+    )))
+}
+
+/// What reading the lines gave, beside the chain: how many bytes they were, a SHA-256 of all the file's bytes read
+/// so far, whether the last of them ended its line, and whether the reading stopped at a line it was not to work out.
+struct Read {
+    len: u64,
+    bytes_hash: Sha256,
+    whole_lines: bool,
+    refused: bool,
+}
+
+/// The report, and what the next check can go on from. `earlier` entries were not worked out here.
+fn ends(
+    file: &Path,
+    chain: Chain,
+    read: Read,
+    anchors: Option<&Anchors>,
+    anchors_hash: Option<Sha256>,
+    earlier: usize,
+    whole: bool,
+) -> Since {
+    let entries = chain.line_no;
+    let mut problems = chain.problems;
     let mut anchored = 0;
-    if let Some(anchors) = anchors {
-        anchored = anchors.len();
-        let max_anchor = anchors.keys().next_back().copied().unwrap_or(0).max(0);
+    if let Some(a) = anchors {
+        anchored = a.count;
+        let max_anchor = a.max.max(0);
         if max_anchor > entries as i64 {
             let n = entries;
             problems.push(Problem {
@@ -197,43 +315,94 @@ pub fn verify_since(
         entries,
         anchored,
         anchor_copy: anchors.is_some(),
-        head,
+        head: chain.head,
         problems,
     };
-    let checked = (report.ok && bytes.last().is_none_or(|b| *b == b'\n')).then(|| {
-        bytes_hash.update(&bytes[before..]);
-        let anchors = anchors.zip(anchors_hash).map(|(anchors, mut a)| {
-            feed_anchors(&mut a, anchors, earlier as i64 + 1, entries as i64);
-            finish(&a)
+    let checked = (report.ok && read.whole_lines).then(|| {
+        let anchors = anchors.zip(anchors_hash).map(|(a, mut h)| {
+            feed_anchors(&mut h, &a.held, earlier as i64 + 1, entries as i64);
+            finish(&h)
         });
         Checked {
-            len: bytes.len(),
-            bytes: finish(&bytes_hash),
+            len: read.len,
+            bytes: finish(&read.bytes_hash),
             entries,
             head: report.head.clone(),
             anchors,
         }
     });
-    Ok(Since {
+    Since {
         report,
         checked,
         whole,
-    })
+    }
 }
 
-/// Work out the lines in order, from the chain's state before the first of them (`earlier` lines come before it in
-/// the file). Every problem is added to `problems`; the hash the chain ends at is returned.
-fn check_lines(
-    lines: &[&str],
-    earlier: usize,
-    mut prev: String,
-    mut expect_seq: i64,
-    anchors: Option<&BTreeMap<i64, String>>,
-    problems: &mut Vec<Problem>,
-) -> String {
-    let mut head = prev.clone();
-    for (i, line) in lines.iter().enumerate() {
-        let line_no = earlier + i + 1;
+/// The chain as the lines are worked out in order: where it stands, and every problem found.
+struct Chain<'a> {
+    /// How many lines of the file are behind it.
+    line_no: usize,
+    prev: String,
+    head: String,
+    expect_seq: i64,
+    anchors: Option<&'a BTreeMap<i64, String>>,
+    problems: Vec<Problem>,
+}
+
+impl<'a> Chain<'a> {
+    /// The chain after `earlier` lines, which ended at the hash `prev`.
+    fn new(earlier: usize, prev: String, anchors: Option<&'a BTreeMap<i64, String>>) -> Self {
+        Chain {
+            line_no: earlier,
+            head: prev.clone(),
+            prev,
+            expect_seq: earlier as i64 + 1,
+            anchors,
+            problems: Vec::new(),
+        }
+    }
+
+    /// Work out every line that is left in `r`, one at a time, feeding the bytes read to `bytes_hash`. With
+    /// `not_below`, a line that claims that entry number or a lower one ends the reading (`refused`): its anchor is
+    /// not held.
+    fn lines(
+        &mut self,
+        r: &mut dyn BufRead,
+        mut bytes_hash: Sha256,
+        not_below: Option<i64>,
+    ) -> std::io::Result<Read> {
+        let mut len = 0u64;
+        let mut whole_lines = true;
+        let mut refused = false;
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if r.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            len += line.len() as u64;
+            bytes_hash.update(&line);
+            whole_lines = line.last() == Some(&b'\n');
+            let text = String::from_utf8_lossy(&line[..line.len() - usize::from(whole_lines)]);
+            let seq = self.line(&text);
+            if seq.zip(not_below).is_some_and(|(seq, below)| seq <= below) {
+                refused = true;
+                break;
+            }
+        }
+        Ok(Read {
+            len,
+            bytes_hash,
+            whole_lines,
+            refused,
+        })
+    }
+
+    /// Work out the next line. Every problem is added to `problems`; the entry number the line claims is returned.
+    fn line(&mut self, line: &str) -> Option<i64> {
+        self.line_no += 1;
+        let line_no = self.line_no;
+        let problems = &mut self.problems;
         let e = match json::parse(line) {
             Ok(Value::Object(m)) => m,
             _ => {
@@ -242,17 +411,18 @@ fn check_lines(
                     seq: None,
                     problem: "this line is not valid JSON".into(),
                 });
-                expect_seq = expect_seq.saturating_add(1);
-                continue;
+                self.expect_seq = self.expect_seq.saturating_add(1);
+                return None;
             }
         };
         let seq = seq_of(e.get("seq"));
-        if seq != Some(expect_seq) {
+        if seq != Some(self.expect_seq) {
             problems.push(Problem {
                 line: line_no,
                 seq,
                 problem: format!(
-                    "expected entry number {expect_seq} here but found {}: an entry was removed, added or reordered",
+                    "expected entry number {} here but found {}: an entry was removed, added or reordered",
+                    self.expect_seq,
                     show_seq(seq)
                 ),
             });
@@ -274,25 +444,25 @@ fn check_lines(
         // Every line is written in the canonical form, so a line that agrees with its hash but is not in that form
         // was written by someone else: a second copy of a key placed before the real one, say, which a reader sees
         // and the hash does not.
-        if self_ok && chain::line(&e).ok().as_deref() != Some(*line) {
+        if self_ok && chain::line(&e).ok().as_deref() != Some(line) {
             problems.push(Problem {
                 line: line_no,
                 seq,
                 problem: "this line is not in the form Workroom writes (the same entry written again gives other text): the line was changed by hand".into(),
             });
         }
-        if e.get("prev_hash").and_then(Value::as_str) != Some(prev.as_str()) {
+        if e.get("prev_hash").and_then(Value::as_str) != Some(self.prev.as_str()) {
             problems.push(Problem {
                 line: line_no,
                 seq,
                 problem: format!(
                     "this entry does not follow from the entry before it (it names {}, the entry before has {}): the chain is broken here",
                     short(e.get("prev_hash")),
-                    short_str(&prev)
+                    short_str(&self.prev)
                 ),
             });
         }
-        if let (Some(anchors), Some(s)) = (anchors, seq) {
+        if let (Some(anchors), Some(s)) = (self.anchors, seq) {
             match anchors.get(&s) {
                 None => problems.push(Problem {
                     line: line_no,
@@ -314,12 +484,12 @@ fn check_lines(
             }
         }
         if let Some(h) = stored.and_then(Value::as_str) {
-            prev = h.to_string();
+            self.prev = h.to_string();
         }
-        head = prev.clone();
-        expect_seq = seq.unwrap_or(expect_seq).saturating_add(1);
+        self.head = self.prev.clone();
+        self.expect_seq = seq.unwrap_or(self.expect_seq).saturating_add(1);
+        seq
     }
-    head
 }
 
 /// The report as text, with what waits to go into the record (`waiting::not_in`).

@@ -18,6 +18,7 @@ import { plainWhy } from "../lib/plain";
 import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
 import { AskNew, askTitle, AskWrites, commandOf, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
+import { sentWords, ServiceAsk } from "../task/ServiceAsk";
 import { CardButton, CardGrid, Exactly, Fold, MD_IN_CARD, WaitCard, widest } from "../task/WaitCard";
 import { Markdown } from "../lib/Markdown";
 import { Page } from "../pages/Page";
@@ -39,7 +40,7 @@ import { ShareAskCards, shareAsksOf } from "../task/Shares";
 import { CHAT, newTask } from "../lib/newTask";
 import { OtherOrgs, OtherTasks } from "../pages/OtherOrgs";
 import { addedHere, noProjectYet, ProjectTable } from "./Projects";
-import { openSetup } from "./Setup";
+import { openSetup } from "../lib/openSetup";
 import { GettingStarted } from "./GettingStarted";
 
 type Task = any;
@@ -97,6 +98,8 @@ function askWhat(p: any): [Icon, string, ReactNode] {
   if (i.file_path) return [p.tool === "Read" ? FileText : FilePen, kind, <Exactly text={local(i.file_path)} />];
   const web = webAsk(p);
   if (web) return [Globe, kind, <><Exactly text={web.text} />{web.note ? <What>{web.note}</What> : null}</>];
+  const sent = sentWords(p);
+  if (sent) return [Globe, kind, <><Exactly text={sent} /><ServiceAsk s={p.service} /></>];
   return [Wrench, kind, <Exactly text={local(JSON.stringify(i, null, 2))} />];
 }
 // A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
