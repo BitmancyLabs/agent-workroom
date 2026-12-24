@@ -8,14 +8,14 @@ use super::*;
 /// The largest file that is handed over whole.
 pub(super) const WHOLE: usize = 25 << 20;
 
-/// One file at `commit` as the page shows it, named as the `side` it was asked for: text up to 1 MB, a picture (PNG,
-/// JPEG, GIF or WebP, by its name) up to 5 MB as base64, what a Word document or an Excel workbook says. `kind` is
-/// `missing` where the commit has no such file.
-pub(super) fn shown(dir: &Path, commit: &str, path: &str, side: &str) -> Value {
-    const TEXT: usize = 1 << 20;
-    const PICTURE: usize = 5 << 20;
+/// The most of a text, and of a picture or an office file, that the page is given to show.
+const TEXT: usize = 1 << 20;
+const PICTURE: usize = 5 << 20;
+
+/// The kind of picture a path is, by its name.
+fn picture(path: &str) -> Option<&'static str> {
     let lower = path.to_ascii_lowercase();
-    let picture = [
+    [
         ("png", "image/png"),
         ("jpg", "image/jpeg"),
         ("jpeg", "image/jpeg"),
@@ -24,38 +24,52 @@ pub(super) fn shown(dir: &Path, commit: &str, path: &str, side: &str) -> Value {
     ]
     .iter()
     .find(|(end, _)| lower.ends_with(&format!(".{end}")))
-    .map(|(_, t)| *t);
-    // A Word document or an Excel workbook is read for its text (`office`), from up to a picture's size.
-    let office = office::kind_of(path);
-    let max = if picture.is_some() || office.is_some() {
+    .map(|(_, t)| *t)
+}
+
+/// How much of a file is read to show it. A Word document or an Excel workbook is read for its text (`office`), from up
+/// to a picture's size.
+fn most(path: &str) -> usize {
+    if picture(path).is_some() || office::kind_of(path).is_some() {
         PICTURE
     } else {
         TEXT
+    }
+}
+
+/// One file at `commit` as the page shows it, named as the `side` it was asked for: text up to 1 MB, a picture (PNG,
+/// JPEG, GIF or WebP, by its name) up to 5 MB as base64, what a Word document or an Excel workbook says. `kind` is
+/// `missing` where the commit has no such file.
+pub(super) fn shown(dir: &Path, commit: &str, path: &str, side: &str) -> Value {
+    let mut v = match worktree::blob_at(dir, commit, path, most(path)) {
+        Some((bytes, cut)) => looks(path, &bytes, cut),
+        None => json!({"kind": "missing"}),
     };
-    let Some((bytes, cut)) = worktree::blob_at(dir, commit, path, max) else {
-        return json!({"path": path, "side": side, "kind": "missing"});
-    };
+    v["path"] = json!(path);
+    v["side"] = json!(side);
+    v
+}
+
+/// A file the person opens from a list, by its bytes, as the page shows it ([`shown`]).
+pub(super) fn opened(path: &str, bytes: &[u8]) -> Value {
+    let part = &bytes[..bytes.len().min(most(path))];
+    let mut v = looks(path, part, part.len() < bytes.len());
+    v["path"] = json!(path);
+    v
+}
+
+/// The file's kind and what is shown of it; `cut` when `bytes` are not all of it.
+fn looks(path: &str, bytes: &[u8], cut: bool) -> Value {
+    let picture = picture(path);
+    let office = office::kind_of(path).is_some();
     match picture {
-        Some(t) if !cut => {
-            json!({"path": path, "side": side, "kind": "image", "type": t, "size": bytes.len(),
-                "data": Base64::encode_string(&bytes)})
+        _ if cut && (picture.is_some() || office) => json!({"kind": "too_large", "max": PICTURE}),
+        Some(t) => {
+            json!({"kind": "image", "type": t, "size": bytes.len(), "data": Base64::encode_string(bytes)})
         }
-        Some(_) => json!({"path": path, "side": side, "kind": "too_large", "max": max}),
-        None if office.is_some() && cut => {
-            json!({"path": path, "side": side, "kind": "too_large", "max": max})
-        }
-        None if office.is_some() => {
-            let mut v = office::read(path, &bytes);
-            v["path"] = json!(path);
-            v["side"] = json!(side);
-            v
-        }
-        None if bytes.contains(&0) => {
-            json!({"path": path, "side": side, "kind": "binary", "size": bytes.len()})
-        }
-        None => {
-            json!({"path": path, "side": side, "kind": "text", "text": String::from_utf8_lossy(&bytes), "cut": cut})
-        }
+        None if office => office::read(path, bytes),
+        None if bytes.contains(&0) => json!({"kind": "binary", "size": bytes.len()}),
+        None => json!({"kind": "text", "text": String::from_utf8_lossy(bytes), "cut": cut}),
     }
 }
 

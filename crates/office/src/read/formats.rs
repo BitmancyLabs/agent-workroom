@@ -1,6 +1,7 @@
 //! How a workbook says that a number is a day, a time or a percentage: a cell holds the number alone (46392), and its
 //! number format what it stands for. Shown is what the number stands for, never less than it holds: a figure is not
-//! rounded as its format would, since two figures that differ must not look the same.
+//! rounded as its format would, since two figures that differ must not look the same. The day of the week and the
+//! currency's sign are shown where the format has them.
 
 use super::xml::{attr, Piece, Pieces};
 use crate::excel::{date, number};
@@ -19,6 +20,29 @@ pub enum Stands {
     Hours,
 }
 
+/// How a cell shows its number: what the number stands for, and what its format puts with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub stands: Stands,
+    /// The format names the day of the week (`ddd`).
+    weekday: bool,
+    /// The currency, and whether it stands after the sum.
+    money: Option<(String, bool)>,
+    /// How many decimals the format always shows.
+    decimals: usize,
+}
+
+impl Look {
+    /// The format has this text beside the digits: kept where it is a currency's sign.
+    fn pays_in(&mut self, text: &str, after: bool) {
+        const SIGNS: &str = "$€£¥₹₩₽₺₫₪฿₴₦";
+        let mut chars = text.chars();
+        if chars.next().is_some_and(|c| SIGNS.contains(c)) && chars.next().is_none() {
+            self.money.get_or_insert((text.to_string(), after));
+        }
+    }
+}
+
 /// The most looks a workbook's cells are read as having (Excel's own limit).
 const LOOKS: usize = 65_490;
 /// The last day Excel has: 9999-12-31.
@@ -26,8 +50,8 @@ const LAST: f64 = 2_958_466.0;
 /// How many days later a workbook begins to count that counts from 1904.
 const FROM_1904: f64 = 1462.0;
 
-/// What the numbers of each look (`s="3"` on a cell) stand for, in the workbook's order.
-pub fn looks(styles: &str) -> Vec<Stands> {
+/// The looks of a workbook's cells (`s="3"` on a cell is the fourth), in its order.
+pub fn looks(styles: &str) -> Vec<Look> {
     let mut own = std::collections::HashMap::new();
     let mut out = Vec::new();
     let mut cells = false;
@@ -35,14 +59,18 @@ pub fn looks(styles: &str) -> Vec<Stands> {
         match t {
             Piece::Open("numFmt", a, _) if own.len() < LOOKS => {
                 if let (Some(id), Some(code)) = (attr(a, "numFmtId"), attr(a, "formatCode")) {
-                    own.insert(id, stands(&code));
+                    own.insert(id, look(&code));
                 }
             }
             Piece::Open("cellXfs", _, empty) => cells = !empty,
             Piece::Close("cellXfs") => cells = false,
             Piece::Open("xf", a, _) if cells && out.len() < LOOKS => {
                 let id = attr(a, "numFmtId").unwrap_or_default();
-                out.push(own.get(&id).copied().unwrap_or_else(|| built_in(&id)));
+                let built_in = || Look {
+                    stands: built_in(&id),
+                    ..Look::default()
+                };
+                out.push(own.get(&id).cloned().unwrap_or_else(built_in));
             }
             _ => {}
         }
@@ -62,43 +90,120 @@ fn built_in(id: &str) -> Stands {
     }
 }
 
-/// What a format of the workbook's own stands for, by its letters: those in quotes, after a `\` or `_`, and in brackets
-/// (a colour, a currency) say nothing of it, but `[h]` does.
-fn stands(code: &str) -> Stands {
-    let mut chars = code.chars();
-    let (mut day, mut time, mut percent) = (false, false, false);
+/// What a format of the workbook's own says, by its letters: those in quotes, after a `\` or `_`, and in brackets (a
+/// colour, a language) say nothing of what the number stands for, but `[h]` does. A currency may stand in any of them.
+fn look(code: &str) -> Look {
+    let mut chars = code.chars().peekable();
+    let (mut day, mut time, mut percent, mut hours) = (false, false, false, false);
+    let (mut digits, mut point) = (false, false);
+    let mut out = Look::default();
     while let Some(c) = chars.next() {
         match c {
             // Only the first part counts: the next ones are for numbers below zero, zero and words.
             ';' => break,
-            '"' => while chars.next().is_some_and(|c| c != '"') {},
-            '\\' | '_' | '*' => {
+            '"' => {
+                let inside: String = chars.by_ref().take_while(|c| *c != '"').collect();
+                out.pays_in(inside.trim(), digits);
+            }
+            '\\' => {
+                if let Some(c) = chars.next() {
+                    out.pays_in(c.encode_utf8(&mut [0; 4]), digits);
+                }
+            }
+            '_' | '*' => {
                 chars.next();
             }
             '[' => {
                 let inside: String = chars.by_ref().take_while(|c| *c != ']').collect();
-                let inside = inside.to_ascii_lowercase();
-                if !inside.is_empty()
-                    && ["h", "m", "s"]
-                        .iter()
-                        .any(|u| inside.trim_matches(|c| u.starts_with(c)).is_empty())
-                {
-                    return Stands::Hours;
+                // `[$€-407]`: a currency, and the language it is written for. `[$-409]` is a language alone.
+                if let Some(money) = inside.strip_prefix('$') {
+                    let name = money.split('-').next().unwrap_or("").trim();
+                    if !name.is_empty() && name.chars().count() <= 5 {
+                        out.money.get_or_insert((name.to_string(), digits));
+                    }
                 }
+                let inside = inside.to_ascii_lowercase();
+                hours = hours
+                    || !inside.is_empty()
+                        && ["h", "m", "s"]
+                            .iter()
+                            .any(|u| inside.trim_matches(|c| u.starts_with(c)).is_empty());
             }
             '%' => percent = true,
-            'y' | 'Y' | 'd' | 'D' => day = true,
+            '0' | '#' | '?' => {
+                digits = true;
+                out.decimals += usize::from(point && c == '0' && out.decimals < 10);
+            }
+            '.' => point = true,
+            'd' | 'D' => {
+                day = true;
+                let mut run = 1;
+                while chars.next_if(|c| matches!(c, 'd' | 'D')).is_some() {
+                    run += 1;
+                }
+                out.weekday = out.weekday || run > 2;
+            }
+            'y' | 'Y' => day = true,
             'h' | 'H' | 's' | 'S' => time = true,
             'm' | 'M' if !time => day = day || !code.contains([':', 'h', 'H', 's', 'S']),
-            _ => {}
+            _ => out.pays_in(c.encode_utf8(&mut [0; 4]), digits),
         }
     }
-    match (day, time) {
+    out.stands = match (day, time) {
+        _ if hours => Stands::Hours,
         (true, true) => Stands::Moment,
         (true, false) => Stands::Day,
         (false, true) => Stands::Time,
         _ if percent => Stands::Percent,
         _ => Stands::Number,
+    };
+    out
+}
+
+/// A cell's number as its look shows it: what it stands for ([`shown`]), with the day of the week and the currency where
+/// the format has them. A sum gets the decimals of its format (`$24.00`), and keeps those it has more of.
+pub fn dressed(value: &str, look: &Look, from_1904: bool) -> String {
+    let plain = shown(value, look.stands, from_1904);
+    let Some(n) = value.trim().parse::<f64>().ok().filter(|n| n.is_finite()) else {
+        return plain;
+    };
+    match look.stands {
+        Stands::Day | Stands::Moment if look.weekday && plain.get(4..5) == Some("-") => {
+            let serial = n + if from_1904 { FROM_1904 } else { 0.0 };
+            // Before March 1900 Excel's days are not the calendar's.
+            if serial < 61.0 {
+                return plain;
+            }
+            let name = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"][serial as usize % 7];
+            format!("{name} {plain}")
+        }
+        Stands::Number => {
+            let Some((money, after)) = &look.money else {
+                return plain;
+            };
+            let (minus, sum) = match plain.strip_prefix('-') {
+                Some(sum) => ("-", sum),
+                None => ("", plain.as_str()),
+            };
+            if !sum.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+                return plain;
+            }
+            let has = sum.split_once('.').map_or(0, |(_, d)| d.len());
+            let point = if has == 0 && look.decimals > 0 {
+                "."
+            } else {
+                ""
+            };
+            let zeros = "0".repeat(look.decimals.saturating_sub(has));
+            // A name in letters (USD) stands apart from the sum, a sign before it does not.
+            let word = money.chars().all(char::is_alphabetic);
+            match (after, word) {
+                (true, _) => format!("{minus}{sum}{point}{zeros} {money}"),
+                (false, true) => format!("{money} {minus}{sum}{point}{zeros}"),
+                (false, false) => format!("{minus}{money}{sum}{point}{zeros}"),
+            }
+        }
+        _ => plain,
     }
 }
 
@@ -175,8 +280,34 @@ mod tests {
             ("0.00E+00", Stands::Number),
             ("", Stands::Number),
         ] {
-            assert_eq!(stands(code), what, "{code}");
+            assert_eq!(look(code).stands, what, "{code}");
         }
+    }
+
+    #[test]
+    fn the_weekday_and_the_currency_are_shown_where_the_format_has_them() {
+        for (value, code, said) in [
+            ("46392", "ddd d mmm", "Tue 2027-01-05"),
+            ("46392.75", "dddd dd/mm/yyyy hh:mm", "Tue 2027-01-05 18:00"),
+            ("46392", "dd/mm/yyyy", "2027-01-05"),
+            ("46392", "d \"ddd\"", "2027-01-05"),
+            ("30", "ddd", "1900-01-30"),
+            ("99999999", "ddd", "99999999"),
+            ("24", "\"$\"#,##0.00_);[Red]\\(\"$\"#,##0.00\\)", "$24.00"),
+            ("24.125", "$#,##0.00", "$24.125"),
+            ("-1200.5", "\\$#,##0.00", "-$1200.50"),
+            ("24", "#,##0\\ [$€-407]", "24 €"),
+            ("24", "[$USD]\\ #,##0.00", "USD 24.00"),
+            ("24", "_-* #,##0.00\\ \"€\"_-", "24.00 €"),
+            ("24", "0.00 \"days\"", "24"),
+            ("24", "[$-409]0.00", "24"),
+            ("0.5", "0%", "50%"),
+            ("1E-7", "$0.00", "1E-7"),
+            ("n/a", "$0.00", "n/a"),
+        ] {
+            assert_eq!(dressed(value, &look(code), false), said, "{value} {code}");
+        }
+        assert_eq!(dressed("44930", &look("ddd"), true), "Tue 2027-01-05");
     }
 
     #[test]

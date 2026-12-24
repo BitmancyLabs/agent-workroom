@@ -289,6 +289,13 @@ impl Engine {
         Ok(json!({"name": name, "bytes": bytes.len(), "data": Base64::encode_string(&bytes)}))
     }
 
+    /// `GET /api/projects/N/files/NAME/shown`: the file as the page shows it when the person opens it.
+    pub fn project_file_shown(&self, project_id: i64, name: &str) -> R<Value> {
+        self.files_owner(project_id)?;
+        let (name, bytes) = self.file_bytes(project_id, name)?;
+        Ok(work_file::opened(&name, &bytes))
+    }
+
     /// `POST /api/projects/N/files` `{"name", "data"}` (base64): the person adds a file, or replaces one.
     pub fn add_file_by_person(&self, project_id: i64, body: &Value) -> R<Value> {
         self.files_owner(project_id)?;

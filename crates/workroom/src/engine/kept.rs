@@ -122,6 +122,19 @@ impl Engine {
     /// One file of a plain folder, its bytes as base64 (`data`), so that the person can open on any of their devices
     /// what a task brought there. Only a plain file inside the folder that a task's copy would have too.
     pub fn folder_file(&self, project_id: i64, name: &str) -> R<Value> {
+        let bytes = self.folder_bytes(project_id, name)?;
+        Ok(json!({"name": name, "bytes": bytes.len(), "data": Base64::encode_string(&bytes)}))
+    }
+
+    /// The same file as the page shows it when the person opens it (`work_file::opened`).
+    pub fn folder_file_shown(&self, project_id: i64, name: &str) -> R<Value> {
+        Ok(work_file::opened(
+            name,
+            &self.folder_bytes(project_id, name)?,
+        ))
+    }
+
+    fn folder_bytes(&self, project_id: i64, name: &str) -> R<Vec<u8>> {
         let project = self.project(project_id)?;
         let gone = || no(404, format!("the project's folder has no file {name:?}"));
         if !project.is_kept() {
@@ -134,7 +147,7 @@ impl Engine {
             return Err(gone());
         }
         let root = std::fs::canonicalize(dir).map_err(|_| gone())?;
-        let bytes = read_inside(&root, &root.join(name)).map_err(|e| match e {
+        read_inside(&root, &root.join(name)).map_err(|e| match e {
             Inside::TooLarge => no(
                 413,
                 format!(
@@ -143,8 +156,7 @@ impl Engine {
                 ),
             ),
             _ => gone(),
-        })?;
-        Ok(json!({"name": name, "bytes": bytes.len(), "data": Base64::encode_string(&bytes)}))
+        })
     }
 
     /// Save a kept project's folder as it is now, before `why` ("task 4 started"). Nothing for a git project of the
