@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "04:49",
+  "kind": "fixed",
+  "title": "Setup's \"Check again\" sees a sign-in at once",
+  "body": "When you sign in from a terminal, or start your model server, during setup, Check again in the account step now asks afresh instead of showing what was said a moment ago.",
+  "open": "",
+  "moved": []
+}
