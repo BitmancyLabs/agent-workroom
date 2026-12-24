@@ -12,6 +12,8 @@
 //!   work; discarded, all is as it was. Then the project has the newest version too (`worktree::merge`), and its command
 //!   after Finish runs for it.
 //! - A project that follows nothing online has none of this, and nothing is fetched where `base.check_remote` is off.
+//!
+//! Area: Finish.
 
 use super::*;
 

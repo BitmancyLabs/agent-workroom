@@ -40,7 +40,7 @@ AREAS = [
     ("Checks", "cargos check check_ci check_fix check_line command_memory memory_watch own_words quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
-        finish_online made moved publish tasks tidy unkeep update_waits versions"""),
+        made moved publish tasks tidy unkeep update_waits versions"""),
     ("Team", """chats leads mcp mcp_server new_task own_words/ask own_words/first proposals reach
         referred requests same_files find_said services/ session_reading wait_for messages/"""),
     ("Workflow", "attached chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
