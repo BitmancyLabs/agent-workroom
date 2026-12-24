@@ -22,6 +22,9 @@
 //! - `wait_for`: `wait_for` (what a slow call started: a run's result, another agent's answer), and which tools say
 //!   that they change nothing
 //!
+//! The tools of a service the person added are answered on a path of their own, `/.workroom/mcp/ID` (`services/`): a
+//! server of their own to the agent, so that nothing a service names can pass for one of these.
+//!
 //! Each request has a thread of its own, here and in the proxy, so no call waits for another in Workroom. What makes
 //! one wait is the agent program, which may keep a call back while another is open (`wait_for.rs`): so a tool that may
 //! take long comes back early.
@@ -42,7 +45,7 @@ const PROPOSE_INSTRUCTIONS: &str =
 dismisses it; nothing starts by itself.";
 
 /// An answer for the agent, as a tool's result.
-fn said(text: String, error: bool) -> Value {
+pub(super) fn said(text: String, error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": error})
 }
 
@@ -113,6 +116,8 @@ pub(super) struct Given {
     /// Its project, when that has a check, a quick check or both.
     pub check: Option<Value>,
     pub web: Option<web::WebTools>,
+    /// It has tools of a service, whose calls may take long.
+    pub services: bool,
     /// The longest it may wait in one call, in seconds.
     pub wait_most: i64,
 }
@@ -157,8 +162,13 @@ impl Given {
         }
         let sends = self.messages == Some(true);
         let runs = self.check.is_some();
-        if runs || sends {
-            l.push(wait_for::wait_tool(runs, sends, self.wait_most));
+        if runs || sends || self.services {
+            l.push(wait_for::wait_tool(
+                runs,
+                sends,
+                self.services,
+                self.wait_most,
+            ));
         }
         l.iter_mut().for_each(wait_for::mark);
         l
@@ -191,7 +201,9 @@ impl Engine {
 
     /// One request of the MCP client in the sandbox (streamable HTTP, JSON answers only).
     fn mcp_answer(self: &Arc<Self>, sid: i64, req: LocalRequest) -> LocalAnswer {
-        if req.path.split('?').next() != Some("/.workroom/mcp") {
+        let path = req.path.split('?').next().unwrap_or("");
+        let service = path.strip_prefix("/.workroom/mcp/");
+        if path != "/.workroom/mcp" && service.is_none() {
             return answer_json(404, &json!({"error": "not here"}));
         }
         if req.method != "POST" {
@@ -218,14 +230,27 @@ impl Engine {
                 sent: proxy::Sent::default(),
             };
         }
+        let asked = msg["params"]["protocolVersion"].as_str().unwrap_or("");
+        let version = PROTOCOLS
+            .iter()
+            .find(|v| **v == asked)
+            .unwrap_or(&PROTOCOLS[0]);
+        if let Some(service) = service {
+            let answer = self.service_answer(sid, service, method, &msg["params"], &req.caller);
+            return match answer {
+                None => answer_json(404, &json!({"error": "not here"})),
+                Some(Err((code, why))) => answer_json(200, &rpc_error(&id, code, why)),
+                Some(Ok(mut result)) => {
+                    if method == "initialize" {
+                        result["protocolVersion"] = json!(version);
+                    }
+                    answer_json(200, &rpc_result(&id, result))
+                }
+            };
+        }
         let mut then = proxy::Sent::default();
         let result = match method {
             "initialize" => {
-                let asked = msg["params"]["protocolVersion"].as_str().unwrap_or("");
-                let version = PROTOCOLS
-                    .iter()
-                    .find(|v| **v == asked)
-                    .unwrap_or(&PROTOCOLS[0]);
                 json!({
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}},
@@ -234,7 +259,7 @@ impl Engine {
                 })
             }
             "ping" => json!({}),
-            "tools/list" => self.mcp_tools(self.task_of_session(sid)),
+            "tools/list" => self.mcp_tools(sid),
             "tools/call" => {
                 let name = msg["params"]["name"].as_str().unwrap_or("");
                 let args = &msg["params"]["arguments"];
@@ -249,8 +274,9 @@ impl Engine {
         answer
     }
 
-    /// The tools exposed to `task_id` on `tools/list`.
-    fn mcp_tools(&self, task_id: i64) -> Value {
+    /// The tools exposed to a session's agent on `tools/list`.
+    fn mcp_tools(&self, sid: i64) -> Value {
+        let task_id = self.task_of_session(sid);
         let server = self.workroom_server_for(task_id);
         let given = Given {
             messages: self.messaging_for(task_id).then(|| self.may(task_id).0),
@@ -263,6 +289,7 @@ impl Engine {
             files: self.files_for(task_id),
             check: self.checked_project(task_id),
             web: self.web_for(task_id),
+            services: self.has_services(sid),
             wait_most: self.wait_most(task_id),
         };
         json!({"tools": given.tools()})
@@ -374,10 +401,10 @@ impl Engine {
             "wait_for" => {
                 let waited = self
                     .running_turn(sid)
-                    .and_then(|turn_id| self.wait_for(task_id, turn_id, args, caller));
+                    .and_then(|turn_id| self.wait_for((sid, task_id), turn_id, args, caller));
                 match waited {
                     Ok(w) => {
-                        let mut v = said(w.text, false);
+                        let mut v = w.result.unwrap_or_else(|| said(w.text, false));
                         if let Some((run, state)) = w.run {
                             v["_meta"] = json!({ "workroom/state": state, "workroom/run": run });
                         }
@@ -442,7 +469,7 @@ impl Engine {
     }
 
     /// The task a session is of (0 when it cannot be read).
-    fn task_of_session(&self, sid: i64) -> i64 {
+    pub(super) fn task_of_session(&self, sid: i64) -> i64 {
         self.row("sessions", sid)
             .map(|s| s["task_id"].as_i64().unwrap_or(0))
             .unwrap_or(0)

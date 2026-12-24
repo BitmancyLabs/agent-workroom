@@ -390,7 +390,7 @@ lost too:\n\n\
 \x20 missing, back where these settings say before you start Workroom: when it is to serve https, it does not start\n\
 \x20 without them. Or take both settings out (`workroom config unset https.cert`, and the same for https.key), and\n\
 \x20 Workroom makes its own.\n\
-- The accounts' keys and the webhooks' keys: set them again.\n\
+- The accounts' keys, the tools' keys and the webhooks' keys: set them again.\n\
 - An agent program's sign-in kept in the settings folder: sign in with that program again.\n\
 - Any other file in the settings folder that is a private key or a sign-in by its name (such as .pem, .key or .env)\n\
 \x20 or by what it holds: put it back from where you keep it.\n\n\

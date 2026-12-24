@@ -6,7 +6,7 @@ import { api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { actionWords, detailWords, happenedAt, lateWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { showConsent, useConsent } from "../lib/consent";
-import { useHere } from "../lib/here";
+import { openOrgOf, useHere } from "../lib/here";
 import { ScopeLine, useScope } from "@/components/app/scope";
 import { CHOICE_WORDS, RULE_WORDS, useSettingWords } from "../lib/settingWords";
 import { ConsentBody } from "./Consent";
@@ -110,8 +110,7 @@ export function SandboxView() {
   const c = useConsent();
   const here = useHere();
   const scope = useScope();
-  const all: any[] = st?.projects ?? [];
-  const projects = scope.all ? all : here?.projects ?? [];
+  const projects: any[] = scope.st?.projects ?? [];
   return (
     <>
       <div className="view-head"><div><h1 className="text-balance">Sandbox</h1><p className="dim">What agents can and can't do on this machine, as your settings are now. This is the text of "Before you start".</p></div></div>
@@ -129,13 +128,13 @@ export function SandboxView() {
         </div>
         {c?.text ? <div className="consent-body"><ConsentBody t={c.text} /></div> : <div className="panel"><SandboxFacts /></div>}
         <div className="cs-card" id="sandbox-projects"><div className="cs-head">By project</div>
-          <div className="kit"><ScopeLine id="sandbox-scope" scope={scope} more={all.length - (here?.projects.length ?? 0)} /></div>
+          <div className="kit"><ScopeLine id="sandbox-scope" scope={scope} more={(st?.projects?.length ?? 0) - (here?.projects.length ?? 0)} /></div>
           {projects.length ? <ul className="plain">{projects.map((p) => {
             const diff = differences(p, st?.agent ?? {});
             return (
               <li key={p.id} data-project={p.id} className="sandbox-project">
                 <div className="row"><b className="grow">{p.name || p.path}</b>
-                  <button type="button" className="link" onClick={() => void openProjectSettings(p.id)}>Settings of this project</button></div>
+                  <button type="button" className="link" onClick={() => void openOrgOf(p.id).then((open) => { if (open) void openProjectSettings(p.id); })}>Settings of this project</button></div>
                 {diff.length ? <ul className="plain small">{diff.map((d) => <li key={d}>{d}</li>)}</ul> : <div className="dim small">As every project.</div>}
               </li>
             );

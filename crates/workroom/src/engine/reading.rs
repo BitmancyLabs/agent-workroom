@@ -122,7 +122,7 @@ impl StateRows {
         )?;
         let held = db::rows(
             c,
-            "SELECT m.id, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
+            "SELECT m.id, m.uid, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
              t.title AS to_title, f.title AS from_title FROM messages m JOIN tasks t ON t.id = m.to_task \
              LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
             [],
@@ -340,6 +340,9 @@ impl Engine {
             .unwrap_or_default();
         project["own_settings"] = json!(own);
         project["org"] = json!(agents.org_of(&dir));
+        if let Some(workspace) = agents.workspaces.get(&dir) {
+            project["workspace"] = json!(workspace);
+        }
         project["allowed"] = allowed_rows(
             granted
                 .iter()
@@ -382,6 +385,7 @@ impl Engine {
             task["line"] = self.say_line(tid, line, &all);
             task["waits"] = self.waits_for(task, facts.to_start.get(&tid), &all);
             task["command_waits"] = heavy.remove(&tid).unwrap_or(Value::Null);
+            task["own_words_tries"] = json!(self.own_words_tries(tid));
             task["finish_line"] = finished.remove(&tid).unwrap_or(Value::Null);
             actions::show_own_agent(task);
             task["chat"] = json!(chats_id == Some(&task["project_id"]));
@@ -561,6 +565,7 @@ impl Engine {
         let line = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
         task["line"] = self.say_line(task_id, line, &all);
         task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
+        task["own_words_tries"] = json!(self.own_words_tries(task_id));
         task["finish_line"] = self.finish_view().remove(&task_id).unwrap_or(Value::Null);
         task["changes"] = json!(named_files::expected_of(&task));
         task["same_files"] = self.same_files_view(task_id);
@@ -590,6 +595,7 @@ impl Engine {
             let tool = p["tool"].as_str().unwrap_or("").to_string();
             say_offer(p, &tool, &input, &allowed);
             p["input"] = input;
+            p["service"] = self.service_asked(p["tool"].as_str().unwrap_or(""));
             // How many days "always allow" for the project holds (`rules.project_allow_days`), 0 for until taken back.
             p["allow_days"] = json!(days);
         }
@@ -834,9 +840,8 @@ impl Engine {
                 return Ok(answer.clone());
             }
         }
-        let anchors = Store::open_read_only(&db)
-            .and_then(|s| s.anchors())
-            .map_err(|e| no(500, e))?;
+        // Handed over row by row: a check that goes on from the last one holds only what was added since.
+        let anchors = Store::open_read_only(&db).map_err(|e| no(500, e))?;
         let since = if fresh {
             None
         } else {

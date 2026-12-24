@@ -119,6 +119,15 @@ impl Engine {
         .is_ok_and(|r| r.is_some())
     }
 
+    /// Whether an item waits in a step of its workflow for the project's check (`run_check`, `actions/project_check.rs`).
+    pub(super) fn waits_for_check(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id).is_ok_and(|t| {
+            let flow = t["flow"].as_str().unwrap_or("");
+            let flow: Value = serde_json::from_str(flow).unwrap_or_default();
+            flow["running"]["action"] == "run_check" && !TaskState::is_closed(&t)
+        })
+    }
+
     /// Whether something of the task waits for the person's answer: a permission or a question, a folder it asked for,
     /// or a step of its workflow. Also where that cannot be read.
     pub(super) fn asks_the_person(&self, task_id: i64) -> bool {

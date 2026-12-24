@@ -123,12 +123,6 @@ impl Engine {
         .unwrap_or(0)
     }
 
-    /// Whether an item waits in its step for the project's check.
-    pub(in crate::engine) fn waits_for_check(&self, task_id: i64) -> bool {
-        self.row("tasks", task_id)
-            .is_ok_and(|t| Flow::of(&t).waits_for_check() && !TaskState::is_closed(&t))
-    }
-
     /// What is to be done for a waiting item now.
     fn check_look(&self, task_id: i64) -> Look {
         let Ok(task) = self.row("tasks", task_id) else {

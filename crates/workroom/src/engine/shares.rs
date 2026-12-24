@@ -22,6 +22,7 @@
 //! is, so the agent goes on without anyone typing a command: at once when it is idle, after its turn when it works.
 
 use super::*;
+use crate::paths::real_folder;
 use std::path::Path;
 
 /// Where a shared folder is in the sandbox: `SHARE_ROOT/NAME`, read-only.
@@ -129,31 +130,6 @@ fn unique(name: &str, taken: &[String]) -> String {
         .unwrap_or_default()
 }
 
-/// A folder as the person typed or picked it, as a real absolute path: `~` is their home folder, and links are
-/// followed to where they lead, so a link changed later does not change what was allowed.
-fn real_folder(text: &str) -> Result<String, String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Err("choose the folder to share".into());
-    }
-    let path = match text.strip_prefix("~/").or((text == "~").then_some("")) {
-        Some(rest) => crate::paths::user_home()
-            .ok_or("your home folder is not known here, so ~ cannot be used: give the whole path")?
-            .join(rest),
-        None => PathBuf::from(text),
-    };
-    if !path.is_absolute() {
-        return Err(format!("{text} is not a whole path: start it with / or ~/"));
-    }
-    let real = std::fs::canonicalize(&path).map_err(|e| format!("{text} cannot be opened: {e}"))?;
-    if !real.is_dir() {
-        return Err(format!("{text} is not a folder"));
-    }
-    real.to_str()
-        .map(str::to_string)
-        .ok_or_else(|| format!("{text}: a folder's path must be text"))
-}
-
 impl Engine {
     /// `ask_for_folder`: kept for the person, nothing shown to the agent here.
     pub(super) fn ask_for_folder(&self, task_id: i64, turn_id: i64, args: &Value) -> R<String> {
@@ -223,7 +199,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT s.id, s.task_id, s.project_id, s.scope, s.what, s.why, s.guess, s.ts, t.title AS from_title, t.room, \
+                    "SELECT s.id, s.uid, s.task_id, s.project_id, s.scope, s.what, s.why, s.guess, s.ts, t.title AS from_title, t.room, \
                      p.name AS project_name FROM shares s LEFT JOIN tasks t ON t.id = s.task_id \
                      LEFT JOIN projects p ON p.id = s.project_id WHERE s.state = 'asked' \
                      AND COALESCE(t.state, '') != 'discarded' ORDER BY s.id",
@@ -239,7 +215,7 @@ impl Engine {
             .unwrap_or_default();
         // A folder is offered from the projects of the asking agent's own organization, never another's, also where the
         // agent guessed its path.
-        let placing = self.placing(crate::orgs::DEFAULT).ok();
+        let placing = self.placed().ok();
         for r in rows.iter_mut() {
             let id = |v: &Value| v.as_i64().unwrap_or(0);
             let asking = placing.as_ref().and_then(|p| p.of_task(id(&r["task_id"])));
@@ -598,10 +574,12 @@ impl Engine {
     /// team chat is about, every share of the project, and the task's own. The first is kept nowhere but in the team
     /// chat's row, so it is shown exactly while the team chat is about that project.
     fn task_shares_rows(&self, project_id: i64, task_id: i64) -> R<Vec<Value>> {
+        // A change of the settings file that takes some back is taken up first ([`Engine::projects_moved`]).
+        self.agents();
         let kept = self.db(|c| {
             db::rows(
                 c,
-                "SELECT id, project_id, task_id, scope, folder, name, what, by, ts, decided_ts FROM shares \
+                "SELECT id, uid, project_id, task_id, scope, folder, name, what, by, ts, decided_ts FROM shares \
                  WHERE state = 'allowed' AND project_id = ?1 AND (scope = 'project' OR (?2 != 0 AND task_id = ?2)) \
                  ORDER BY id",
                 params![project_id, task_id],

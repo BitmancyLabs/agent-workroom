@@ -128,6 +128,13 @@ def goals(base, others):
           "with messages.reach goal an agent reaches its project's items and its goal's items in other projects, and no other", str(seen))
     seen = peers(b_out)
     check(a not in seen and seen.get(b_in) == "in your project", "an item in no goal reaches no other project", str(seen))
+    # The items a project takes to another organization were made in this one, with this one's goal.
+    h.ok("POST", "/api/orgs", {"id": "press", "name": "Press"})
+    h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "press"})
+    seen, back = peers(a), peers(b_in)
+    check(b_in not in seen and a not in back and back.get(b_out) == "in your project",
+          "a project that went to another organization is reached through the goal no more, from either side", f"{seen} {back}")
+    h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "unset": True})
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "project"})
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
 

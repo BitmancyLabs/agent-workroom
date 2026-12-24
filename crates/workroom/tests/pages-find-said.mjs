@@ -223,7 +223,7 @@ con.commit()`, `${home}/workroom.db`, String(site)]));
   const [first, second, both] = [await given("badger sett", "default"), await given("badger sett", "night-shift"), await given("badger sett")];
   ok(String(first) === String(never) && new Set(second).size === 1 && second[0] === twin && both.includes(never) && both.includes(twin) && !(await given("nightjar", "default")).length && (await given("nightjar", "night-shift")).length > 0,
     "asked for one organization, the server gives nothing of the other, of a task's own text and of what was said", JSON.stringify([first, second, both]));
-  ok(await get("/api/find?q=badger&org=nowhere").then(() => false, (e) => /404/.test(e.message)), "an organization that is not there is not found");
+  ok(String(await given("badger sett", "nowhere")) === String(first), "asked for one that is not there any more, it gives the built-in one's, as a page left open on it needs");
   await open("default");
 
   // In a small window, beside the side column, the menu ends inside the window.

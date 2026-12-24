@@ -1,6 +1,7 @@
 use super::*;
 
 mod covers;
+mod no_sandbox;
 mod text;
 
 /// The hash of `facts()`'s text. A change to it is a change of what people accepted, so it changes only with VERSION.
@@ -31,6 +32,7 @@ fn facts() -> Facts {
         each_project: BTreeMap::new(),
         intake: vec![],
         searches: None,
+        no_sandbox: None,
         names: BTreeMap::new(),
     }
 }

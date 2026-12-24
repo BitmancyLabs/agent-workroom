@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Copy, FolderGit2, MoreHorizontal, Plus, Save, Settings2, Trash2, Undo2, Workflow as WorkflowIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/
 import { useAppState } from "../lib/appState";
 import { projectsIn } from "../lib/here";
 import { useOrgPlace, type Org } from "../lib/org";
-import { OtherOrgs, useOtherWorkflows } from "./OtherOrgs";
+import { OtherOrgs } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
 import { preferredLogin, readiness, signedIn, type Account } from "../lib/accounts";
@@ -32,14 +32,14 @@ import {
   type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
+import { Fetched } from "@/components/app/fetched";
+import { later } from "@/lib/later";
 import { ErrorBoundary } from "@/components/workbench/error-boundary";
 import { GAP_X, GAP_Y, placeMissing, type Positions } from "./workflows/layout";
 import { StepPanel, WorkflowPanel } from "./workflows/StepPanel";
 
-// The graph (React Flow, most of its weight) is a file of its own, ui-graph.js, fetched the first time a Graph tab is
-// shown, so the page a phone fetches on its first visit is lighter. A page loaded before Workroom was updated cannot
-// use the new file: the boundary below says so and offers a reload.
-const Graph = lazy(() => import("./workflows/Graph").then((m) => ({ default: m.Graph })));
+// The graph (React Flow, most of its weight) is a file of its own, ui-graph.js, fetched the first time a Graph tab is shown.
+const graph = later(() => import("./workflows/Graph"));
 
 const enc = encodeURIComponent;
 type Project = { id: number; name: string };
@@ -74,7 +74,6 @@ export default function WorkflowsPage() {
 
 function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: string; orgs: Org[]; onOpen: (id: string) => void; onNew: (from: string) => void }) {
   const q = useWorkflows(org);
-  const elsewhere = useOtherWorkflows(org, orgs);
   const projects = useOrgProjects(org);
   const uses = useProjectWorkflows(org, projects);
   const [dialog, confirm] = useConfirm();
@@ -96,7 +95,7 @@ function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: str
       actions={<Button id="wf-new" className="wb-press wb-glow h-10 rounded-full px-4 md:ml-auto" onClick={() => onNew("")}><Plus />New workflow</Button>}
     >
       {dialog}
-      <OtherOrgs id="wf-elsewhere" org={org} orgs={orgs} count={elsewhere} />
+      <OtherOrgs id="wf-elsewhere" org={org} orgs={orgs} count={q.data?.elsewhere ?? 0} />
       <section className="overflow-hidden rounded-2xl border bg-card wb-lift" aria-label={`Workflows of ${orgName}`}>
         {q.isLoading ? <LoadingRows rows={3} label="Reading the workflows" />
           : q.isError ? <ErrorState name="workflows" title="The workflows didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
@@ -587,10 +586,10 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
           <div className={cn("relative min-w-0 flex-1 overflow-hidden rounded-2xl border bg-card wb-lift", mobile && "h-[62dvh] min-h-[380px]")} id="wf-graph">
             {model ? (
               <ErrorBoundary name="graph" resetKeys={[id]}>
-                <Suspense fallback={<LoadingRows rows={3} label="Loading the graph" />}>
+                <Fetched part={graph}>{({ Graph }) => (
                   <Graph org={org} id={id} steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly}
                     onSelect={(s) => { setSel(s); if (!s) setDetails(false); }} onMoved={moved} onConnect={connect} onEdgeClick={(from) => setSel(from)} />
-                </Suspense>
+                )}</Fetched>
               </ErrorBoundary>
             ) : (
               <ErrorState name="workflow-text" title="The text cannot be drawn" body={problems.length ? `${saidLine(problems[0])}. Mend it in the Text tab.` : "Mend it in the Text tab."} action={<Button variant="outline" onClick={() => setTab("text")}>Open the text</Button>} />

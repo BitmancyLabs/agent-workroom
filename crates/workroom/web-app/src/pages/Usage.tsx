@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { BarChart3, CircleAlert, CircleCheck, Gauge, Pencil, Plus, Trash2, Unlock, OctagonX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTable, EmptyState, ErrorState, LoadingRows, Picker, StatGrid, useConfirm, type Column, type PickOption } from "@/components/workbench";
-import { api, send } from "@/lib/api";
+import { api, at, send } from "@/lib/api";
+import { orgOfItem } from "@/lib/here";
 import { useOrg } from "@/lib/org";
 import { ScopeLine, useScope, type Scope } from "@/components/app/scope";
 import { useAccounts, useBudgets, type Budget, type BudgetStatus as Status } from "@/lib/queries";
@@ -38,6 +39,12 @@ const BY: PickOption[] = [
 ];
 const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", model: "Last model", item: "Work item", day: "Day" };
 const KEYS = [["budgets"], ["usage"]];
+// Where a budget is changed: in the organization it counts; one of an account, or of each item, is this computer's.
+const orgOfScope = (scope = "") => /^(?:org|workflow):([^/]+)/.exec(scope)?.[1];
+const placeOf = (b: { id: string; scope: string }, what = "", counts = "") => {
+  const org = orgOfScope(b.scope) ?? orgOfScope(counts), path = `/api/budgets/${encodeURIComponent(b.id)}${what}`;
+  return org ? at(org, path) : path;
+};
 
 // The browser's time zone: the server counts the days in it too, so "today" and each day's bar are the person's own
 // calendar, not the machine's.
@@ -229,7 +236,7 @@ function BudgetList({ scope }: { scope: Scope }) {
   const remove = async (b: Budget) => {
     const yes = await confirm({ name: "budget-remove", danger: true, yes: "Remove budget", title: `Remove the budget ${b.id}?`,
       body: "Nothing is checked against it from the next turn on. What the meter counted stays." });
-    if (yes) await send(`/api/budgets/${encodeURIComponent(b.id)}/remove`, {}, KEYS);
+    if (yes) await send(placeOf(b, "/remove"), {}, KEYS);
   };
   return (
     <>
@@ -382,7 +389,7 @@ function BudgetDialog({ budget, scope, onClose }: { budget: Budget | null; scope
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const set = <K extends keyof BForm>(k: K, v: BForm[K]) => setF((s) => ({ ...s, [k]: v }));
-  const accounts = useAccounts();
+  const accounts = useAccounts({}, scope.every);
   // What the chosen account's program can be counted in: a measure it never reports is not offered first.
   const budgets = useBudgets().data;
   const cannot = budgets?.cannot?.[f.scopeKind === "account" ? f.account : ""] ?? null;
@@ -393,7 +400,9 @@ function BudgetDialog({ budget, scope, onClose }: { budget: Budget | null; scope
     const measure = !editing && s.measure === "usd" && c?.usd_refused ? "turns" : s.measure;
     return { ...s, account: id, measure };
   });
-  const orgs = every.filter((o) => scope.shows(o.id) || o.id === f.org);
+  // One that counts an organization stays with it: another organization's is a budget of its own.
+  const its = orgOfScope(budget?.scope);
+  const orgs = every.filter((o) => (its ? o.id === its : scope.shows(o.id) || o.id === f.org));
   const workflows = useQuery<{ workflows: { id: string; name: string }[] }>({
     queryKey: ["budget-workflows", f.org], enabled: f.scopeKind === "workflow" && !!f.org,
     queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(f.org)}/workflows`),
@@ -416,9 +425,9 @@ function BudgetDialog({ budget, scope, onClose }: { budget: Budget | null; scope
       const before = bodyOf(start) as Record<string, string>;
       const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
       if (!Object.keys(changed).length) { setBusy(false); onClose(); return; }
-      res = await send(`/api/budgets/${encodeURIComponent(budget.id)}`, changed, KEYS);
+      res = await send(placeOf(budget, "", body.scope), changed, KEYS);
     } else {
-      res = await send("/api/budgets", { id: f2.id.trim(), ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== "")) }, KEYS);
+      res = await send(at(f2.org || org, "/api/budgets"), { id: f2.id.trim(), ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== "")) }, KEYS);
     }
     setBusy(false);
     if (res.r) onClose(); else setRefused(res.error);
@@ -518,7 +527,9 @@ function AllowDialog({ budget, onClose }: { budget: Budget; onClose: () => void 
     setRefused(null); setTried(true);
     if (bad || noItem) return;
     setBusy(true);
-    const { r, error } = await send(`/api/budgets/${encodeURIComponent(budget.id)}/allow`, budget.items ? { turns: n, item: Number(item) } : { turns: n }, KEYS);
+    // A budget that counts each item is this computer's; what is let past it is one item, in that item's organization.
+    const org = budget.items && orgOfItem(Number(item)), path = placeOf(budget, "/allow");
+    const { r, error } = await send(org ? at(org, path) : path, budget.items ? { turns: n, item: Number(item) } : { turns: n }, KEYS);
     setBusy(false);
     if (r) onClose(); else setRefused(error);
   };

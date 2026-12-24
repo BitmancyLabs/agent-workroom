@@ -9,6 +9,8 @@ impl Engine {
     pub fn unkeep(self: &Arc<Self>, task_id: i64) -> R<Value> {
         self.not_for_a_chat(task_id, "undo the keep of")?;
         let _one_at_a_time = self.starting.of(task_id);
+        // What follows its finish would be done for work that is not there any more.
+        self.finish_not_owed(task_id)?;
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let keep = task["merge_sha"].as_str().unwrap_or("").to_string();

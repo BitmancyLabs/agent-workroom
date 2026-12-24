@@ -16,12 +16,15 @@
 //!   against the budgets, and a webhook taken in since is not taken in again.
 //! - **People.** Who is kept as a person now stays one, under the same id: the record names them by it. Also when another
 //!   part of that database is damaged; where they cannot be read, the copy's own stay.
+//!   So do the ids of the work (`uid.rs`): a task that is there now and in the copy is the same task. Where they cannot be
+//!   read, a task, a project and the Workroom itself have the one the record names.
 //! - **Numbers.** A task made since the copy leaves its working copy, its branch and its entries in the record under
 //!   its number, so no number is given twice.
 //!
 //! And nothing goes on by itself from a state that is over: what ran or waited then is stopped, and every project is
 //! paused until the person resumes it.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,7 +33,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 
 use super::copies::{self, Copy};
-use crate::db;
+use crate::{db, uid};
 
 const RUNNING: &str = "Workroom is still running on this data folder, or another program has its database open. Stop it first (`workroom service stop`, or Ctrl-C where it was started), then run this again. Nothing was changed.";
 
@@ -196,6 +199,40 @@ fn in_record(home: &Path, what: &str) -> i64 {
         .filter_map(|(_, rest)| rest.split('"').next()?.parse::<i64>().ok())
         .max()
         .unwrap_or(0)
+}
+
+/// Give the tasks and projects of the file made ready that have no id everywhere (`uid.rs`), and the Workroom itself, the
+/// one the record names last: for where the present database cannot say it. One that another row has already is not given again.
+fn uids_in_record(home: &Path, at: &Path) -> Result<(), String> {
+    let text = fs::read(crate::paths::record_file(home)).unwrap_or_default();
+    let mut named = BTreeMap::new();
+    let mut own = None;
+    for line in String::from_utf8_lossy(&text).lines() {
+        let entry: Value = serde_json::from_str(line).unwrap_or_default();
+        if let (Some(uid::WORKROOM), Some(id)) = (
+            entry["subject"].as_str(),
+            entry["detail"][uid::FIELD].as_str(),
+        ) {
+            own = Some(id.to_string());
+        }
+        let subject = entry["subject"].as_str().and_then(|s| s.split_once('/'));
+        let (Some((kind, number)), Some(id)) = (subject, entry["detail"][uid::FIELD].as_str())
+        else {
+            continue;
+        };
+        if let (true, Ok(number)) = (["task", "project"].contains(&kind), number.parse::<i64>()) {
+            named.insert((format!("{kind}s"), number), id.to_string());
+        }
+    }
+    let conn = Connection::open(at).map_err(err)?;
+    let tx = db::write_tx(&conn)?;
+    if let Some(id) = own {
+        uid::set_own(&tx, &id)?;
+    }
+    for ((table, number), id) in named {
+        uid::set(&tx, &table, number, &id)?;
+    }
+    tx.commit().map_err(err)
 }
 
 /// Keep the numbers given until now from being given again. `then_` is the database being made ready, `main` the
@@ -486,6 +523,12 @@ fn permissions_as_now(conn: &Connection, then: &str, present: bool) -> Result<()
             ))?;
         }
     }
+    // A service's tool goes ahead only by what the person chooses now, which is put in after this (`COUNTS`).
+    if !columns(conn, then, "service_tools")?.is_empty() {
+        run(format!(
+            "UPDATE {then}.service_tools SET choice = 'ask' WHERE choice = 'allow'"
+        ))?;
+    }
     if !columns(conn, then, "budget_allowed")?.is_empty() {
         run(format!("DELETE FROM {then}.budget_allowed"))?;
     }
@@ -494,8 +537,15 @@ fn permissions_as_now(conn: &Connection, then: &str, present: bool) -> Result<()
 
 /// What Workroom counts or remembers so that a limit holds, which going back does not undo: what agents used
 /// (`meter`, for budgets), which budgets were told of, the webhooks taken in (one is not taken twice), and when a tool
-/// server was changed (an answer given for the tool before it does not hold for the one after).
-const COUNTS: &[&str] = &["meter", "budget_marks", "hook_seen", "mcp_changes"];
+/// server was changed (an answer given for the tool before it does not hold for the one after); and what each service
+/// says of its tools now, with what the person chooses for them now.
+const COUNTS: &[&str] = &[
+    "meter",
+    "budget_marks",
+    "hook_seen",
+    "mcp_changes",
+    "service_tools",
+];
 
 /// What is not about the work but about the projects' own folders, which going back does not touch: there it says what
 /// is so now. (What a finish that was cut half way left in one.)
@@ -519,6 +569,9 @@ fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
         }
     }
     people_as_now(conn, then)?;
+    for of in uid::TABLES.iter().chain([&uid::WORKROOM]) {
+        uid::as_now(conn, then, of)?;
+    }
     cut_finishes(conn, then)
 }
 
@@ -669,7 +722,7 @@ fn anchors_read(conn: &Connection) -> bool {
 fn alone_into(
     conn: &Connection,
     at: &Path,
-    take: fn(&Connection, &str) -> Result<(), String>,
+    take: impl Fn(&Connection, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     conn.execute("ATTACH ?1 AS then_", [at.to_string_lossy()])
         .map_err(err)?;
@@ -828,13 +881,18 @@ pub fn put_back(home: &Path, copy: &Copy, now: i64) -> Result<Done, String> {
             if let Some(conn) = whole {
                 alone_into(conn, &at, take_anchors)?;
             }
-            // Nor is a person made anew who can still be read: the record goes on naming them.
+            // Nor is a person made anew who can still be read, nor given work another id: the record goes on naming them.
             if let Some(conn) = &present {
-                match alone_into(conn, &at, people_as_now) {
-                    Err(why) if !damaged(&why) => return Err(why),
-                    _ => {}
+                let where_read = |taken: Result<(), String>| match taken {
+                    Err(why) if !damaged(&why) => Err(why),
+                    _ => Ok(()),
+                };
+                where_read(alone_into(conn, &at, people_as_now))?;
+                for of in uid::TABLES.iter().chain([&uid::WORKROOM]) {
+                    where_read(alone_into(conn, &at, |c, then| uid::as_now(c, then, of)))?;
                 }
             }
+            uids_in_record(home, &at)?;
         }
         if copies::check(&at)? != version {
             return Err("the file made of the copy has another version".into());

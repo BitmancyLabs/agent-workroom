@@ -84,6 +84,7 @@ impl Engine {
         now.0 = seen;
         let read_anew = read.is_ok();
         let mut changed_tools = Vec::new();
+        let mut moved = Vec::new();
         match read {
             Ok((agents, words)) => {
                 // A tool changed or gone: what was answered "always allow" for it goes (`tools_changed_by_hand`).
@@ -101,6 +102,11 @@ impl Engine {
                     changed_tools.retain(|(changed, _)| changed != id);
                     changed_tools.push((id.clone(), true));
                 }
+                moved = projects
+                    .iter()
+                    .map(|dir| dir.to_string_lossy().into_owned())
+                    .filter(|dir| now.1.org_of(dir) != agents.org_of(dir))
+                    .collect();
                 now.1 = Arc::new(agents);
                 // A word that is none of its setting's is used as its narrowest, and said.
                 now.2 = words;
@@ -115,7 +121,10 @@ impl Engine {
         // After the agents' lock: the database has a lock of its own.
         drop(now);
         // Done before anyone runs with the changed tool; it takes the database's and the record's lock, no other.
-        page_reads::writing(|| self.tools_changed_by_hand(&changed_tools));
+        page_reads::writing(|| {
+            self.tools_changed_by_hand(&changed_tools);
+            self.projects_moved(&moved);
+        });
         if read_anew {
             self.settle_soon();
         }
@@ -307,7 +316,8 @@ impl Engine {
     /// The agent of a turn that runs: with the tools its sandbox was made with (`given`), whatever the settings give
     /// to whom by now. One of them that is gone from the settings refuses it.
     pub(super) fn agent_in_turn(&self, task_id: i64, live: &Live) -> R<AgentEntry> {
-        self.task_agent_with(task_id, &live.given)
+        let given: Vec<String> = live.given.iter().map(|m| m.id.clone()).collect();
+        self.task_agent_with(task_id, &given)
     }
 
     /// The tools (MCP servers) a task is given when a turn of it starts now, by their ids: its named agent's, as the
@@ -315,7 +325,7 @@ impl Engine {
     ///
     /// One the person took back from the named agent since (its file is there and no longer names the tool) is not
     /// among them. A turn that only reads the work is not given a tool for every agent: nobody chose it for that
-    /// step, and what the tool changes is not in Workroom's hands.
+    /// step, and what the tool changes is not in Workroom's hands. Nor is one whose key is for other organizations.
     fn tools_of_task(&self, task_id: i64, read_only: bool) -> R<Vec<String>> {
         let task = self.task(task_id)?;
         let mut tools: Vec<String> = task
@@ -333,7 +343,9 @@ impl Engine {
             }
         }
         if !read_only {
-            for id in &self.agents().mcp_every {
+            let every = &self.agents().mcp_every;
+            let away = self.tools_of_others(task_id, every)?;
+            for id in every.iter().filter(|id| !away.contains(id)) {
                 if !tools.contains(id) {
                     tools.push(id.clone());
                 }
@@ -345,6 +357,8 @@ impl Engine {
     fn task_agent_with(&self, task_id: i64, tools: &[String]) -> R<AgentEntry> {
         let agent = self.agent_of_task(task_id)?;
         let task = self.task(task_id)?;
+        // At a start and before each call: a task may have moved to another organization, or a key been taken from it.
+        self.may_have_tools(task_id, tools)?;
         let mut agent = self.with_tools(agent, tools)?;
         // The folders the person shared with the task or its project, read-only, as `agent.extra_ro` binds are.
         let shared = self.shared_binds(task_id, &agent);
@@ -357,8 +371,7 @@ impl Engine {
     }
 
     /// An agent as a task with these tools (MCP servers, by their ids) runs it: each tool as the settings file
-    /// has it now, its program where the sandbox shows it, a remote one's place added to the network list of
-    /// this agent alone (`AgentEntry::with_mcp`). A tool that is gone from the settings, or whose program is not
+    /// has it now, its program where the sandbox shows it (`AgentEntry::with_mcp`). A tool that is gone from the settings, or whose program is not
     /// there, refuses the agent: a task is not run with fewer tools than its agent names, as it is not run with
     /// another login. With no tools the agent is as the settings give it, with no MCP server at all.
     pub(crate) fn with_tools(&self, agent: AgentEntry, tools: &[String]) -> R<AgentEntry> {
@@ -420,6 +433,12 @@ impl Engine {
                 "INSERT INTO mcp_changes (id, ts, who) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET \
                  ts = excluded.ts, who = CASE WHEN who = 'every' THEN who ELSE excluded.who END",
                 params![id, now(), if every { "every" } else { "" }],
+            )?;
+            // What the person let go ahead under Tools was for what the tool was, too.
+            db::exec(
+                c,
+                "UPDATE service_tools SET choice = 'ask' WHERE server = ?1 AND choice = 'allow'",
+                params![id],
             )?;
             let tasks = db::exec(
                 c,
@@ -535,6 +554,8 @@ impl Engine {
 
     /// The "always allow" answers that hold in a task: those given in it, and those given for its project.
     pub(crate) fn grants(&self, task_id: i64) -> Vec<rules::Grant> {
+        // A change of the settings file that takes some back is taken up first ([`Engine::projects_moved`]).
+        self.agents();
         self.db(|c| {
             db::rows(
                 c,

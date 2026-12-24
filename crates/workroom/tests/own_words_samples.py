@@ -1,6 +1,6 @@
 """Two small folders of work that is not code, and the rules an agent writes for a person's sentences about each: what the
 tests of a quick check made from a person's own sentences share (tests/checks/test_own_words.py, flow_own_words.py)."""
-import io, pathlib, zipfile
+import base64, io, json, pathlib, zipfile
 from xml.sax.saxutils import escape
 
 LOOK = pathlib.Path(__file__).resolve().parents[1] / "src/engine/own_words/look.py"
@@ -192,6 +192,27 @@ SENTENCES = [
     {"sentence": "The amounts look plausible", "cannot": "judge", "why": "What is plausible takes somebody who knows the business."},
 ]
 '''
+
+
+def put(rules):
+    """What a stand-in agent is told to do to write these rules."""
+    return f"putnow quick-check/rules.py {base64.b64encode(rules.encode()).decode()}"
+
+
+# Put before rules: the trial that reads them waits at a gate, as a command does at GATE (flowlib.py), until `open_gate`.
+GATED = '''import os, time
+open("at-gate", "w").close()
+while not os.path.exists("go"):
+    time.sleep(0.05)
+for name in ("at-gate", "go"):
+    os.remove(name)
+'''
+
+
+def turns(*each):
+    """The file that says what the stand-in agents do in each of their turns, when they are asked by Workroom's own prompt
+    for a quick check, or to mend one: a list of their commands for each. The check looks at no file of such a name."""
+    return {".stand-in-turns.json": json.dumps(each)}
 
 
 def lay_out(folder, files):

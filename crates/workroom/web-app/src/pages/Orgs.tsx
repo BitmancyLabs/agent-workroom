@@ -13,10 +13,11 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
-import { act, api } from "../lib/api";
-import { reloadSoon, useAppState } from "../lib/appState";
+import { act, api, at } from "../lib/api";
+import { LoginsField, useLogins } from "./org-logins";
+import { reloadSoon, useStateOfAll } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
-import { setOrg, useOrg, useOrgs, type Org } from "../lib/org";
+import { setOrg, useEveryOrg, useOrg, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place } from "../lib/route";
 import { againWorkflows, useWorkflowExamples, type Listed } from "../lib/workflows";
@@ -67,7 +68,7 @@ function OrgCard({ o, current, onEdit, onRemove, delay }: { o: OrgRow; current: 
   const wf = useWorkflowCount(o);
   const name = o.name ?? o.id;
   const agents = o.agents.filter((a) => a.ok).length;
-  const open = () => { logAction("org.open", { id: o.id }); setOrg(o.id); go(place("agents", [o.id])); };
+  const open = () => { logAction("org.open", { id: o.id }); void setOrg(o.id).then((open) => open && go(place("agents", [o.id]))); };
   return (
     <article data-org={o.id} style={{ animationDelay: `${delay}ms` }}
       className={cn("wb-enter wb-lift flex min-w-0 flex-col gap-3 rounded-2xl border bg-card p-5", current && "border-primary/40")}>
@@ -134,6 +135,8 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
   // A new one may start from an example organization: its words fill the form, and its example workflows come along.
   const [example, setExample] = useState("");
   const starts = useWorkflowExamples().data?.orgs ?? [];
+  // The logins a new one may use, picked here rather than all of them.
+  const logins = useLogins(draft !== null && !draft.id);
   if (draft !== seen) { setSeen(draft); setD(draft ?? { name: "", about: "", notes: "" }); setMissing(false); setExample(""); }
   const startFrom = (id: string) => {
     const x = starts.find((e) => e.id === id);
@@ -146,14 +149,14 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
     setBusy(true);
     // Every limit goes, an empty word taking one out, so the file says what the form shows.
     const limits = Object.fromEntries(LIMIT_KEYS.map((k) => [k, d.limits?.[k] ?? ""]));
-    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, limits, ...(example && !d.id ? { example } : {}) };
+    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, limits, ...(example && !d.id ? { example } : {}), ...logins.body };
     const r = await act(() => api("POST", d.id ? `/api/orgs/${d.id}` : "/api/orgs", body),
       d.id ? `Saved ${body.name}.` : example ? `Made ${body.name}, with example workflows to start from.` : `Made ${body.name}.`);
     setBusy(false);
     if (r) { again(); onClose(); }
   };
   return (
-    <FormDialog id="org-form" submitId="org-save" open={draft !== null} onOpenChange={(open) => { if (!open) onClose(); }} busy={busy} onSubmit={() => void save()}
+    <FormDialog id="org-form" submitId="org-save" open={draft !== null} onOpenChange={(open) => { if (!open) onClose(); }} busy={busy || logins.loading} busyText={logins.loading ? "Reading your accounts…" : undefined} onSubmit={() => void save()}
       title={d.id ? `Edit ${draft?.name || d.id}` : "New organization"} submit={d.id ? "Save" : "Make it"}
       description={<>A folder for a set of agents and the notes they all work by: a studio, a newsroom, a research desk. You decide
         how its work goes{example ? ": it starts with the example's workflows, yours to change." : "; it starts with no workflow of its own."}</>}>
@@ -178,6 +181,7 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
         {(p) => <MarkdownArea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
           placeholder="Told to every agent at work in it, before its own instructions. Your rules still decide what any agent may do." />}
       </Field>
+      <LoginsField logins={logins} />
       <fieldset id="org-limits" className="flex flex-col gap-2">
         <legend className="text-sm font-medium">Limits for every project in it</legend>
         <p className="text-xs text-muted-foreground">The most its agents may do, whatever a project or this computer allows. A limit only makes things stricter: a project set to ask stays at ask.</p>
@@ -198,7 +202,13 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
 // a move to one that has no such workflow, as no task of it could be made there. The move asks which of that
 // organization's workflows its new tasks get, or none (that organization's default), and names it around the move: the
 // workflow is unset, the project moved, then the one picked named (the one it had is named again if the move is refused).
-type Moving = { id: number; name: string; to: string; toName: string; workflow: string };
+// A folder of another organization that the project's own settings show its agents stays shown: a setting is the person's
+// to change, so it is said.
+type Moved = { still_shown?: string[] };
+const stays = (r: Moved | null | undefined) => {
+  if (r?.still_shown?.length) toast(`Its own settings (agent.extra_ro) still show its agents ${r.still_shown.join(", ")}, which holds another organization's project. Take it out in the project's settings if they should not read it.`, true);
+};
+type Moving = { id: number; name: string; from: string; to: string; toName: string; workflow: string };
 function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () => void }) {
   const q = useQuery<{ default: string; workflows: Listed[] }>({ queryKey: ["workflows", moving?.to ?? ""], enabled: !!moving,
     queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(moving?.to ?? "")}/workflows`) });
@@ -212,18 +222,20 @@ function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () =>
     { value: "", label: "None", description: q.data ? `${moving?.toName}'s default: ${named(q.data.default)}` : `${moving?.toName}'s default` },
     ...list.filter((w) => !w.default).map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.about || `${w.steps ?? 0} steps` })),
   ];
-  const settings = (body: unknown) => api("POST", `/api/projects/${moving?.id}/settings`, body);
+  const settings = (org: string, body: unknown) => api("POST", at(org, `/api/projects/${moving?.id}/settings`), body);
   const move = async () => {
     if (!moving || busy) return;
     setBusy(true);
     try {
-      await settings({ key: "workflow", unset: true });
-      try { await settings({ key: "org", value: moving.to }); } catch (e) {
-        await settings({ key: "workflow", value: moving.workflow }).catch(() => {});
+      await settings(moving.from, { key: "workflow", unset: true });
+      let moved: Moved;
+      try { moved = await settings(moving.from, { key: "org", value: moving.to }) as Moved; } catch (e) {
+        await settings(moving.from, { key: "workflow", value: moving.workflow }).catch(() => {});
         throw e;
       }
-      if (pick) await settings({ key: "workflow", value: pick });
+      if (pick) await settings(moving.to, { key: "workflow", value: pick });
       toast(`Its next tasks are made in ${moving.toName}, with ${pick ? named(pick) : `its default workflow`}.`);
+      stays(moved);
       onClose();
     } catch (e) { toast((e as Error).message, true); } finally {
       setBusy(false);
@@ -245,7 +257,7 @@ function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () =>
 
 // Which organization each project is in: one menu per project.
 function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
-  const st = useAppState();
+  const st = useStateOfAll(true);
   const projects: { id: number; name: string; path: string; kind: string; org?: string }[] = (st?.projects ?? []).filter((p: { id: number }) => !isChatProject(st, p.id));
   const options = orgs.filter((o) => o.ok).map((o) => ({ value: o.id, label: o.name ?? o.id, description: o.about || undefined, icon: Building2 }));
   const orgOf = (id: number) => orgs.find((o) => o.projects.includes(id))?.id ?? "default";
@@ -254,9 +266,10 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
     if (org === orgOf(id)) return;
     const name = orgs.find((o) => o.id === org)?.name ?? org;
     // A workflow the project names goes with it only where that organization has it: the move asks which instead.
-    const own = await api("GET", `/api/projects/${id}/settings`).then((s) => (s.workflow as string | null) ?? "").catch(() => "");
-    if (own) return setMoving({ id, name: projects.find((p) => p.id === id)?.name ?? "", to: org, toName: name, workflow: own });
-    if (await act(() => api("POST", `/api/projects/${id}/settings`, { key: "org", value: org }), `Its next tasks are made in ${name}.`)) again();
+    const own = await api("GET", at(orgOf(id), `/api/projects/${id}/settings`)).then((s) => (s.workflow as string | null) ?? "").catch(() => "");
+    if (own) return setMoving({ id, name: projects.find((p) => p.id === id)?.name ?? "", from: orgOf(id), to: org, toName: name, workflow: own });
+    const r = await act(() => api<Moved>("POST", at(orgOf(id), `/api/projects/${id}/settings`), { key: "org", value: org }), `Its next tasks are made in ${name}.`);
+    if (r) { again(); stays(r); }
   };
   return (
     <section id="org-projects" className="flex flex-col gap-3">
@@ -265,7 +278,8 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
         <h2 className="text-balance font-display text-xl font-bold tracking-tight">Projects</h2>
         <p className="max-w-prose text-sm text-muted-foreground">
           Each project is in one organization. Its new tasks are made there and can be started as that organization's agents;
-          tasks made before keep the one they were made in.
+          tasks made before keep the one they were made in. When a project moves, what you always allowed in it is asked
+          again, and folders are no longer shared between it and projects of another organization.
         </p>
       </div>
       <div className="wb-lift rounded-2xl border bg-card">
@@ -296,7 +310,7 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
 
 export default function OrgsPage() {
   useSettingWords();
-  const q = useOrgs();
+  const q = useEveryOrg();
   const { id: currentId } = useOrg();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirmDialog, confirm] = useConfirm();
@@ -314,7 +328,7 @@ export default function OrgsPage() {
     if (!yes) return;
     const r = await act(() => api<{ said?: string }>("POST", `/api/orgs/${o.id}/remove`), `Removed ${name}.`);
     if (r) {
-      if (o.id === currentId) setOrg("default");
+      if (o.id === currentId) void setOrg("default");
       again();
     }
   };

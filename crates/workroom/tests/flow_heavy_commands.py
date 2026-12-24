@@ -140,8 +140,15 @@ def heavy_commands(base, others):
     # One at once from here on.
     cfg.write_text('[machine]\ncommands = "1"\n')
 
-    # A setup waits, and a stop ends the wait: it was not run, and the next turn runs it.
+    # A setup known to be small takes no place of the big ones.
     h.ok("POST", f"/api/projects/{p}/setup", {"command": "echo set up"})
+    t = begin("Small beside one")
+    until(lambda: is_set_up(t), "the small setup to run beside the one big command")
+    check(h.task(long)["workflow"]["busy"], "a setup that took little the last time does not count among the commands that go at once")
+    h.wait(t, idle)
+
+    # Another one waits, and a stop ends the wait: it was not run, and the next turn runs it.
+    h.ok("POST", f"/api/projects/{p}/setup", {"command": "echo set up anew"})
     t = h.new_task(p, "say begun", title="Set up", start=True)
     until(lambda: waits(t), "the setup to wait")
     w = waits(t)

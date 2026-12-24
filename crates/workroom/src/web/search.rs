@@ -9,7 +9,7 @@
 //! - SearXNG is the person's own server, at the address they typed (`web.searxng`), asked for its JSON, once.
 
 use crate::settings::web_search::Service;
-use proxy::{Web, WebAddress, WebAnswer, WebAsk, WEB_TIME};
+use proxy::{Reach, Web, WebAddress, WebAnswer, WebAsk, WEB_TIME};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -118,10 +118,11 @@ fn once(
                 address: &address,
                 post: None,
                 headers: &[("Accept", "application/json")],
-                own: true,
+                reach: Reach::Own,
                 redirects: 0,
                 time: WEB_TIME,
                 enough: &|_| false,
+                wanted: &|| true,
             })?;
             if answer.status == 403 {
                 return Err(format!(
@@ -228,7 +229,7 @@ fn call(
             address: &address,
             post: Some(body.to_string().as_bytes()),
             headers: &headers,
-            own: false,
+            reach: Reach::Public,
             redirects: 0,
             time,
             // A message with no id is answered by the status alone. A stream may stay open after the answer it was
@@ -238,6 +239,7 @@ fn call(
                     || (read.ends_with(b"\n\n") || read.ends_with(b"\r\n\r\n"))
                         && event(read, &id).is_some()
             },
+            wanted: &|| true,
         })
         .map(|answer| (answer, id))
         .map_err(|why| {
@@ -285,7 +287,7 @@ fn call(
 }
 
 /// The JSON-RPC answer to request `id` among the events of a stream (`text/event-stream`).
-fn event(body: &[u8], id: &Value) -> Option<Value> {
+pub(super) fn event(body: &[u8], id: &Value) -> Option<Value> {
     let text = String::from_utf8_lossy(body).replace("\r\n", "\n");
     text.split("\n\n").find_map(|event| {
         let data: Vec<&str> = event

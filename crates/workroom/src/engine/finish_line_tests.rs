@@ -655,6 +655,258 @@ fn a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_o
     }
 }
 
+/// The project's command after Finish writes a line into the file this gives.
+fn after_finish_writes(p: &Place) -> PathBuf {
+    let ran = p.dir.join("ran");
+    let set = project_folder::set("after_finish = ?1", 2);
+    let command = format!("echo x >> '{}'", ran.display());
+    p.e.db(|c| db::exec(c, &set, params![command, p.project]))
+        .unwrap();
+    ran
+}
+
+/// The project's folder is on a disk that is not there when Workroom starts again, or its history was written anew.
+#[test]
+fn a_stop_with_the_projects_folder_away_at_the_next_start_leaves_out_nothing_that_follows() {
+    for (n, at) in ["committed", "tidied", "recorded", "merged", "told"]
+        .into_iter()
+        .enumerate()
+    {
+        in_both(&format!("fl-away-{n}"), |mut p| {
+            let ran = after_finish_writes(&p);
+            let times = || {
+                let all = std::fs::read_to_string(&ran).unwrap_or_default();
+                all.lines().count()
+            };
+            let (t, next) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+            stop_at(&mut p, t, at);
+            p.e.finish_put(
+                next,
+                &p.e.row("projects", p.project).unwrap(),
+                &worktree::head(&p.dir.join(format!("home/worktrees/t{next}"))).unwrap(),
+                None,
+            )
+            .unwrap();
+            let began = usize::from(at == "told");
+            p.wait("the command that began", || times() == began);
+            let away = p.dir.join("away");
+            std::fs::rename(p.folder(), &away).unwrap();
+            p.e = open(&p.dir);
+            for _ in 0..3 {
+                p.walk();
+            }
+            // Nobody goes in, nothing runs, and the task is not told to be over.
+            assert_eq!((times(), p.state(next).as_str()), (began, "idle"), "{at}");
+            let (word, why) = (p.e.standing_word(t), p.view(t)["why"].to_string());
+            if at == "told" {
+                // Its command ran, so nothing of it waits for the folder.
+                assert_eq!(p.view(t), Value::Null, "{at}");
+                assert_eq!(p.notices("finish-owed-"), 0, "{at}");
+            } else if at == "merged" {
+                assert_eq!(word, "finishing", "{at}");
+                assert!(why.contains("cannot be read now"), "{at} {why}");
+                assert_eq!(p.notices("finish-owed-"), 1, "{at}: said once");
+            } else {
+                // Nothing says for certain yet that it is in.
+                assert_eq!(word, "line_to_finish", "{at}");
+                assert!(why.contains("Workroom looks again by itself"), "{at} {why}");
+                // Finished once more, it is not put in a second time, and nothing else is promised.
+                assert_eq!(p.finish(t).unwrap()["in_line"], true, "{at}");
+                assert!(!p.now().contains("when its turn comes"), "{}", p.now());
+            }
+            // The one that waits did not change, though its own copy may not be readable either.
+            let view = p.view(next);
+            assert_eq!(view["state"], "waits", "{at}");
+            if at == "told" {
+                let why = text(&view, "why");
+                assert!(why.contains("the project's folder"), "{at} {why}");
+                assert!(why.contains("cannot be read now"), "{at} {why}");
+            }
+            std::fs::rename(&away, p.folder()).unwrap();
+            p.wait("both are in", || {
+                p.state(next) == "merged" && p.state(t) == "merged"
+            });
+            assert_eq!((p.went_in(t), p.went_in(next)), (1, 1), "{at}");
+            p.wait("the command after Finish of both", || times() == 2);
+            p.wait("the run is over", || p.e.finish_rows(p.project).is_empty());
+            assert_eq!(times(), 2, "{at}");
+            assert_eq!(p.e.standing_word(t), "finished", "{at}");
+            let merges = p.e.record_entries(Some(t), Some("task.merge"), 9).unwrap();
+            assert_eq!(merges["total"], 1, "{at}");
+        });
+    }
+}
+
+const ANEW: &str =
+    "UPDATE finish_line SET tip = '1234567890123456789012345678901234567890' WHERE task_id = ?1";
+
+#[test]
+fn work_known_to_be_in_needs_no_look_from_where_the_project_was() {
+    in_both("fl-anew", |mut p| {
+        let ran = after_finish_writes(&p);
+        let t = p.task("a.txt", "2\n");
+        stop_at(&mut p, t, "merged");
+        p.set(ANEW, t);
+        p.e = open(&p.dir);
+        p.wait("the command after Finish", || ran.is_file());
+        p.wait("the run is over", || p.e.finish_rows(p.project).is_empty());
+    });
+}
+
+#[test]
+fn work_marked_as_in_whose_commit_was_written_anew_has_its_command_run() {
+    in_both("fl-reworded", |mut p| {
+        let ran = after_finish_writes(&p);
+        let t = p.task("a.txt", "2\n");
+        stop_at(&mut p, t, "merged");
+        git(&p, &["commit", "--amend", "-q", "-m", "in my own words"]);
+        assert_eq!(p.went_in(t), 0);
+        p.e = open(&p.dir);
+        p.wait("the command after Finish", || ran.is_file());
+        p.wait("the run is over", || p.e.finish_rows(p.project).is_empty());
+        assert_eq!(
+            (p.state(t), p.read("a.txt")),
+            ("merged".into(), "2\n".into())
+        );
+    });
+}
+
+#[test]
+fn no_command_runs_by_itself_for_work_the_person_took_back_out_of_the_project() {
+    for how in ["reset", "more", "anew"] {
+        let mut p = place(&format!("fl-reset-{how}"), false);
+        let (ran, all) = (after_finish_writes(&p), p.dir.join("all"));
+        let set = project_folder::set("after_group = ?1", 2);
+        let command = format!("echo x >> '{}'", all.display());
+        p.e.db(|c| db::exec(c, &set, params![command, p.project]))
+            .unwrap();
+        let t = p.task("a.txt", "2\n");
+        stop_at(&mut p, t, "merged");
+        git(&p, &["reset", "-q", "--hard", "HEAD~1"]);
+        match how {
+            "more" => drop(git(&p, &["commit", "-q", "--allow-empty", "-m", "another"])),
+            "anew" => p.set(ANEW, t),
+            _ => {}
+        }
+        p.e = open(&p.dir);
+        p.wait("the run is over", || p.e.finish_rows(p.project).is_empty());
+        let said = p.now().replace('\\', "");
+        assert!(said.contains(r#""after_finish":"failed""#), "{said}");
+        assert!(
+            p.now().contains("is not there as it went in"),
+            "{}",
+            p.now()
+        );
+        assert_eq!((ran.exists(), p.read("a.txt")), (false, "one\n".into()));
+        // That for all that was finished together ran, as it is for more than this one.
+        p.wait("the command for all of them", || all.is_file());
+        // The person's to say.
+        p.wait("it runs again", || {
+            p.e.after_finish_again(t, &json!({})).is_ok()
+        });
+        p.wait("the command after Finish", || ran.is_file());
+    }
+}
+
+/// A plain folder gets no commit for a task without a change of its own.
+#[test]
+fn a_stop_after_a_task_that_changed_nothing_has_its_command_run_too() {
+    in_both("fl-nothing-new", |mut p| {
+        let ran = after_finish_writes(&p);
+        let t = p.task("a.txt", "one\n");
+        stop_at(&mut p, t, "merged");
+        p.e = open(&p.dir);
+        p.wait("the command after Finish", || ran.is_file());
+        p.wait("the run is over", || p.e.finish_rows(p.project).is_empty());
+        assert!(!p.now().contains("as it went in"), "{}", p.now());
+    });
+}
+
+#[test]
+fn work_that_is_in_cannot_be_taken_back_out_while_its_command_waits_for_the_folder() {
+    let mut p = place("fl-undo", true);
+    let ran = after_finish_writes(&p);
+    let t = p.task("a.txt", "2\n");
+    stop_at(&mut p, t, "merged");
+    let away = p.dir.join("away");
+    std::fs::rename(p.folder(), &away).unwrap();
+    p.e = open(&p.dir);
+    p.walk();
+    let alone = p.e.finish_alone(p.project).unwrap();
+    std::fs::rename(&away, p.folder()).unwrap();
+    for refused in [
+        p.e.unkeep(t).unwrap_err(),
+        p.e.after_finish_again(t, &json!({})).unwrap_err(),
+    ] {
+        assert_eq!(refused.status, 409);
+        assert!(
+            refused.text.contains("still bringing its finish"),
+            "{}",
+            refused.text
+        );
+    }
+    drop(alone);
+    p.wait("the command after Finish", || ran.is_file());
+    p.wait("the run is over", || p.e.finish_rows(p.project).is_empty());
+    assert_eq!(
+        (p.state(t), p.read("a.txt")),
+        ("merged".into(), "2\n".into())
+    );
+    p.e.unkeep(t).unwrap();
+    assert_eq!(
+        (p.state(t), p.read("a.txt")),
+        ("idle".into(), "one\n".into())
+    );
+}
+
+/// Combined work that went in by itself, where the project no longer lets such work in.
+#[test]
+fn combined_work_is_looked_for_before_it_is_said_not_to_have_gone_in() {
+    in_both("fl-combined-away", |mut p| {
+        let t = p.task("a.txt", "2\n");
+        stop_at(&mut p, t, "committed");
+        p.set(
+            "UPDATE finish_line SET kind = 'combined' WHERE task_id = ?1",
+            t,
+        );
+        let away = p.dir.join("away");
+        std::fs::rename(p.folder(), &away).unwrap();
+        p.e = open(&p.dir);
+        p.walk();
+        assert_eq!(p.view(t)["state"], "waits", "{}", p.now());
+        std::fs::rename(&away, p.folder()).unwrap();
+        p.wait("it is in", || p.state(t) == "merged");
+        assert_eq!(p.went_in(t), 1);
+    });
+}
+
+/// One finished before and reopened holds the commit of then, which says nothing of what is finished now.
+#[test]
+fn the_commit_of_an_earlier_finish_never_stands_for_a_later_one() {
+    in_both("fl-earlier", |mut p| {
+        let t = p.task("a.txt", "2\n");
+        stop_at(&mut p, t, "committed");
+        p.set(ANEW, t);
+        p.set(
+            "UPDATE tasks SET merge_sha = 'before', \
+             head_sha = (SELECT seen FROM finish_line WHERE task_id = tasks.id) WHERE id = ?1",
+            t,
+        );
+        p.e = open(&p.dir);
+        p.walk();
+        let view = p.view(t);
+        assert_eq!(
+            (&view["state"], &view["still"]),
+            (&json!("waits"), &json!(true))
+        );
+        assert_eq!(p.state(t), "idle");
+        // Whether it is in is the person's to say; what they are told to do does it.
+        assert!(text(&view, "why").contains("finish it again"), "{view}");
+        p.e.finish_out(t).unwrap();
+        p.finish_at_once(t);
+    });
+}
+
 /// What git leaves when the program that finishes is ended between staging the change and committing it.
 fn staged(p: &Place, t: i64) {
     let seen = text(&p.e.finish_row(t).unwrap(), "seen").to_string();

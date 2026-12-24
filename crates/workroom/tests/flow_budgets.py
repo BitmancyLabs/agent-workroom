@@ -243,7 +243,7 @@ def budgets(base, others):
         told = [n for n in notes(v) if n["budget"].get("unmeasured") == "other-usd"]
         e = [x for x in h.entries("budget.unmeasured", task=o) if x["detail"]["budget"] == "other-usd"]
         check(v["turns"][-1]["state"] == "done" and len(told) == 1 and len(notes(v)) == 2 and "cannot count this turn, so it does not stop it" in told[0]["text"] and "no cost in US dollars" in told[0]["text"]
-              and len(e) == 1 and e[0]["detail"]["budget"] == "other-usd" and "Agent Client Protocol" in e[0]["detail"]["why"],
+              and len(e) == 1 and e[0]["detail"]["budget"] == "other-usd" and "not every program says what a turn costs" in e[0]["detail"]["why"],
               "its turn starts, and the item and the record are told that the budget cannot count it, with why", str(told) + str(e)[:300])
         v = say(o, "say again")
         r = meter(f"task_id = {o}")

@@ -364,8 +364,7 @@ pub fn mcp_of(
     for id in settings.mcp_ids() {
         let at = |why: String| format!("[{MCP}.{id}]: {why}");
         let text = settings.mcp_text(&id).unwrap_or_default();
-        let server =
-            McpServer::parse(&id, &text.command, &text.args, &text.env, &text.url).map_err(at)?;
+        let server = text.server(&id).map_err(at)?;
         mcp_name_ok(&text.name).map_err(at)?;
         if text.command.starts_with('/') {
             let login_file = settings
@@ -477,6 +476,8 @@ pub struct Agents {
     pub left_out: Vec<String>,
     /// The organization of each project that is not in the built-in one, by the project's folder.
     pub orgs: BTreeMap<String, String>,
+    /// The workspace of its organization each project names, by the project's folder.
+    pub workspaces: BTreeMap<String, String>,
     /// The workflow each project names for its new tasks, by the project's folder.
     pub workflows: BTreeMap<String, String>,
     /// The budgets of the settings file (`budgets/`).
@@ -488,6 +489,8 @@ pub struct Agents {
     /// `intake.schedules` is on; `intake.hooks_start` is run.
     pub schedules_on: bool,
     pub hooks_run: bool,
+    /// What the settings let run with no sandbox, before the organizations of this computer are asked.
+    pub sandbox_off: sandbox_off::SandboxOff,
     /// `messages.reach`: `project`, `family` or `off`.
     pub messages_reach: &'static str,
     /// `sessions.reach`: `goal`, `project`, `family` or `off`.
@@ -584,11 +587,13 @@ impl Agents {
             mcp_every: settings.mcp_every(),
             mcp_names: settings.mcp_names(),
             mcp,
+            workspaces: settings.project_workspaces(),
             workflows: settings.project_workflows(),
             intakes: settings.project_intakes(),
             hooks: settings.hooks(),
             schedules_on: settings.schedules_on(),
             hooks_run: settings.hooks_run(),
+            sandbox_off: settings.sandbox_off(),
             messages_reach: settings.messages_reach(),
             sessions_reach: settings.sessions_reach(),
             searches: settings.searches(),

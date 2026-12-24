@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The first line of a command that ran again without the build output kept from the item's earlier commands.
+const TOO_BIG_NOTE: &str =
+    "[Workroom] The build output kept from this item's earlier commands had grown past what a \
+sandbox is handed, so it was removed and this command ran on the commit alone.";
+
 impl Engine {
     /// Run the action's program behind a fence of its own and say how it ended: `Ok(true)` for 0, `Ok(false)` for
     /// anything else it ended with, for a part of a `bash -c` command that failed, and for a run that took too long. A command that could not run at all, or that
@@ -212,12 +217,41 @@ impl Engine {
         }
     }
 
+    /// A workflow's command in its sandbox (`command_once`). The build output kept from the item's earlier commands grows
+    /// with each of them, until the copy is more than a sandbox is handed and the item would stop for it: it goes, and the
+    /// command runs once more on the commit alone, as the project's check does (`check.rs`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn command_in_sandbox(
+        &self,
+        task_id: i64,
+        agent: &AgentEntry,
+        worktree: &Path,
+        head: &str,
+        command: (&[OsString], &parts::Followed),
+        timeout: i64,
+        stop: &AtomicBool,
+        env: BTreeMap<String, String>,
+    ) -> Fenced {
+        let run = || {
+            let env = env.clone();
+            self.command_once(task_id, agent, worktree, head, command, timeout, stop, env)
+        };
+        let ran = run();
+        if !matches!(&ran.end, FencedEnd::NotStarted(why) if crate::copy_size::too_big(why)) {
+            return ran;
+        }
+        self.drop_check_copy(&command_copy(task_id));
+        let mut ran = run();
+        ran.output = format!("{TOO_BIG_NOTE}\n{}", ran.output);
+        ran
+    }
+
     /// The sandbox a workflow's command runs in, made for this one run: the files of the task's commit as its
     /// working folder, the project's tool folders and downloaded packages read-only, no login folder, no sign-in and
     /// no way to the network (no relay socket is made, so the fence has none at all). The environment is the fence's
     /// own short list and what is named here; nothing of Workroom's own environment is passed.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn command_in_sandbox(
+    fn command_once(
         &self,
         task_id: i64,
         agent: &AgentEntry,
@@ -259,7 +293,7 @@ impl Engine {
         };
         // In memory all the same when the step gives the command something that can be a key (`Spec::gets_a_secret`).
         start.home_on_disk = true;
-        start.limits.link_roots = agent::entry::LINK_ROOTS;
+        start.limits = crate::copy_size::limits();
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
                 entry::SYSTEM_LINKS.to_string(),

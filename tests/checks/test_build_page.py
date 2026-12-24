@@ -18,9 +18,9 @@ NPM = """#!/bin/sh
 echo "npm $*" >> "$CALLS"
 case "$1" in
   ci) rm -rf node_modules; mkdir node_modules ;;
-  run) cd .. && for f in ui.js ui-graph.js ui.css ui-licences.txt; do echo built > "web/$f"; done
+  run) cd .. && for f in ui.js ui-pages.js ui-graph.js ui.css ui-licences.txt; do echo built > "web/$f"; done
        if [ -n "${FAILS:-}" ]; then echo bu > web/ui.js; exit 1; fi
-       find web-app web/design web/ui.js web/ui-graph.js web/ui.css web/ui-licences.txt -name node_modules -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > web/ui-source.txt ;;
+       find web-app web/design web/ui.js web/ui-pages.js web/ui-graph.js web/ui.css web/ui-licences.txt -name node_modules -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > web/ui-source.txt ;;
 esac
 """
 NODE = '#!/bin/sh\necho "node $0" >> "$CALLS"\necho "%s"\n'
@@ -158,7 +158,7 @@ class TestBuildPage(unittest.TestCase):
         self.assertTrue((self.repo / ".cache/workroom").is_dir())
 
     def test_git_does_not_keep_the_built_files(self):
-        built = [f"crates/workroom/web/{f}" for f in ("ui.js", "ui-graph.js", "ui.css", "ui-licences.txt", "ui-source.txt")]
+        built = [f"crates/workroom/web/{f}" for f in ("ui.js", "ui-pages.js", "ui-graph.js", "ui.css", "ui-licences.txt", "ui-source.txt")]
         r = subprocess.run(["git", "ls-files", "--", *built], cwd=ROOT, capture_output=True, text=True)
         if r.returncode:
             self.skipTest("this is no clone")

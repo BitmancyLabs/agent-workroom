@@ -39,6 +39,7 @@ use crate::record_entry::to_ledger;
 use crate::recorder::{Entry, Recorder, Waits};
 use crate::rows;
 use crate::task_state::TaskState;
+use crate::uid;
 pub use crate::words::{clip, clip_ends};
 use agent::entry::{self, AgentEntry, ToldNetwork};
 use agent::guards::{has_token, names_sign_in, redact, say_where, tokens_in_file};
@@ -125,6 +126,7 @@ mod packages;
 mod parts;
 mod per_turn;
 mod placing;
+pub(crate) use placing::{of_scope, Placing, Thing};
 mod plan_usage;
 mod probe;
 mod program_runs;
@@ -150,6 +152,7 @@ mod runs_as;
 mod said;
 mod same_files;
 mod scratch;
+mod services;
 mod serving;
 mod session;
 mod session_reading;
@@ -729,13 +732,11 @@ pub struct Live {
     /// The person's folders the sandbox shows (`shares.rs`), as they were when it was made: what the agent is told of
     /// them is said from these, so it is never told of one that came or went while the work was copied in.
     shares: Vec<Value>,
-    /// The places of the task's remote tools that the sandbox was made to hold back (`AgentEntry::held_places`),
-    /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
-    /// settings may name others by then; those are never opened in this sandbox.
-    held: Vec<(String, u16)>,
-    /// The tools (MCP servers) the sandbox was made with, by their ids: what the turns in it have, whoever they are
-    /// given to in the settings by then ([`Engine::agent_in_turn`]).
-    given: Vec<String>,
+    /// The tools (MCP servers) the sandbox was made with, as they were then: what the turns in it have, whoever they
+    /// are given to in the settings by then ([`Engine::agent_in_turn`]).
+    given: Vec<agent::mcp::McpServer>,
+    /// What this session has open at the services among them (`services.rs`).
+    services: services::OfSession,
     /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
     /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
@@ -926,7 +927,7 @@ struct TurnEnd {
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock, and so is the lock in `reads`, taken instead of it.
 /// - `offers` may acquire `offered`, a leaf like those below, which is let go before anything is written.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
-/// - `seeding`, `ready`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
+/// - `seeding`, `ready`, `firing`, `flowing`, `checking`, `own_words_trials`, and `following` are independent operation gates.
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
@@ -979,6 +980,9 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
+    /// The trials that are made of quick checks from a person's sentences: the task, and whether how it goes on hangs on
+    /// it (`own_words.rs`).
+    own_words_trials: Mutex<Vec<(i64, bool)>>,
     /// The agents' own runs of a check (`run_check`), a line for each task.
     check_line: check_line::Lines,
     /// The sandboxes whose commands may be paused while memory is short (`memory_watch.rs`).
@@ -1337,6 +1341,10 @@ impl Engine {
             if let Some(org) = page_reads::reading(|| self.org_of_subject(subject, &detail)) {
                 detail.insert("org".into(), LValue::Str(org));
             }
+        }
+        // Its number means this task here alone; this id, everywhere.
+        if let Some(id) = page_reads::reading(|| self.uid_of_subject(subject)) {
+            detail.insert(uid::FIELD.into(), LValue::Str(id));
         }
         // And which person did it, or whose task it is about. Never a caller's word: it is said here alone.
         debug_assert!(

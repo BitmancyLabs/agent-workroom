@@ -85,7 +85,10 @@ impl Engine {
                 "it allows file edits, and the person's rules let no agent change files".into(),
             );
         }
-        self.with_tools(entry, &a.tools).err().map(|r| r.text)
+        self.may_have_tools_in(self.agents().org_of(dir), &a.tools)
+            .and_then(|()| self.with_tools(entry, &a.tools))
+            .err()
+            .map(|r| r.text)
     }
 
     /// Until when a named agent's account rests after its usage limit, when no account of `agent.fallback` takes over.

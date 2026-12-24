@@ -113,7 +113,7 @@ impl Client {
             .map_err(|e| none(e.to_string()))?;
         let body = body.unwrap_or_default();
         let head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {at}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+            "{method} {path} HTTP/1.1\r\nHost: {at}\r\nUser-Agent: workroom\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
              Connection: close\r\n\r\n",
             body.len()
         );

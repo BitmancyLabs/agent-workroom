@@ -1,8 +1,10 @@
-//! `workroom config account ID key`: give a key account its key from a terminal, take it away, or ask about it.
+//! `workroom config account ID key`: give a key account its key from a terminal, take it away, or ask about it; and
+//! `workroom config mcp ID key`, the same for a service whose tools want a key.
 //!
 //!   workroom config account ID key            read the key from standard input and keep it
 //!   workroom config account ID key remove     take it away
 //!   workroom config account ID key status     say whether one is set, when, and its last four characters
+//!   workroom config mcp ID key [remove|status]
 //!
 //! The key is read from standard input (typed without being shown, or piped in), never from the command line: a
 //! command line is in the shell's history and in the list of processes. It goes to the key file (`keys.rs`) and
@@ -13,7 +15,7 @@ use std::process::ExitCode;
 
 use serde_json::{json, Value};
 
-use crate::keys::{self, Bound};
+use crate::keys::{self, Bound, Owner};
 use crate::settings::{self, Settings};
 
 /// What the record's entries about a key are about.
@@ -24,51 +26,89 @@ fn append(home: &Path, action: &str, detail: Value) -> Result<(), String> {
     crate::record_entry::append_as_person(home, action, SUBJECT, detail)
 }
 
-/// The data folder, and the place and header the account's key is for. An account that is not a key account has
-/// no key to set.
-fn place_of(
-    settings: &Settings,
-    home: Option<String>,
-    id: &str,
-) -> Result<(PathBuf, Bound), String> {
+/// A key's place on this machine and out of it: the data folder, the place and header it is for, and, for a tool's, the
+/// organizations it works in.
+struct Place {
+    data: PathBuf,
+    bound: Bound,
+    orgs: Option<Vec<String>>,
+}
+
+impl Place {
+    /// The entry of the record, as `detail` has it, by whom the key is for too.
+    fn append(&self, action: &str, mut detail: Value) -> Result<(), String> {
+        if let Some(orgs) = &self.orgs {
+            detail["orgs"] = json!(orgs);
+        }
+        append(&self.data, action, detail)
+    }
+}
+
+/// Where the key of this one is kept and goes. One that takes no key has none to set.
+fn place_of(settings: &Settings, home: Option<String>, whose: Owner) -> Result<Place, String> {
     let data = settings::home_folder(home, settings).ok_or(crate::paths::NO_DATA_FOLDER)?;
-    let user_home = crate::paths::user_home();
-    let accounts = settings::accounts_of(settings, user_home.as_deref(), &data, &[])?;
-    let account = accounts
-        .iter()
-        .find(|a| a.id == id)
-        .ok_or_else(|| format!("there is no account {id:?} in the settings file"))?;
-    let bound = account.server.as_ref().and_then(Bound::of).ok_or_else(|| {
-        format!(
-            "the account {id} is not a key account: it has no `api`, and no `base_url` with `key_header`, so there \
-             is no place a key would be sent to"
-        )
-    })?;
-    Ok((data, bound))
+    let mut orgs = None;
+    let bound = match whose {
+        Owner::Login(id) => {
+            let user_home = crate::paths::user_home();
+            let accounts = settings::accounts_of(settings, user_home.as_deref(), &data, &[])?;
+            let account = accounts
+                .iter()
+                .find(|a| a.id == id)
+                .ok_or_else(|| format!("there is no account {id:?} in the settings file"))?;
+            account.server.as_ref().and_then(Bound::of).ok_or_else(|| {
+                format!(
+                    "the account {id} is not a key account: it has no `api`, and no `base_url` with `key_header`, so \
+                     there is no place a key would be sent to"
+                )
+            })?
+        }
+        Owner::Tool(id) => {
+            let text = settings
+                .mcp_text(id)
+                .ok_or_else(|| format!("there is no tool {id:?} in the settings file"))?;
+            orgs = Some(text.org_ids());
+            Bound::of_tool(&text.server(id)?).ok_or_else(|| tool_takes_none(id))?
+        }
+    };
+    Ok(Place { data, bound, orgs })
 }
 
-/// The detail of a record entry about a key: the account, the place, and what is told of the key. Never the key.
-pub fn detail(id: &str, bound: &Bound, last4: &str, via: &str) -> Value {
-    json!({
-        "account": id, "host": bound.host, "port": bound.port, "header": bound.header, "last4": last4,
+/// Why a tool has no key to set, and what to do.
+pub fn tool_takes_none(id: &str) -> String {
+    format!(
+        "the tool {id} takes no key yet: give it one on the Tools page, or say in [mcp.{id}] of the settings file which \
+         header takes it (key_header = \"authorization\") and for which organizations it is used (orgs = \"default\"). \
+         Only a service on the internet (url) can have one"
+    )
+}
+
+/// The detail of a record entry about a key: whose it is, the place, and what is told of the key. Never the key.
+pub fn detail(whose: Owner, bound: &Bound, last4: &str, via: &str) -> Value {
+    let mut detail = json!({
+        whose.word(): whose.id(), "host": bound.host, "port": bound.port, "header": bound.header, "last4": last4,
         "via": via,
-    })
+    });
+    if !bound.url.is_empty() {
+        detail["url"] = json!(bound.url);
+    }
+    detail
 }
 
-/// Keep `key` as the account's key and write that to the record with `record` (given the entry's detail). A key the
+/// Keep `key` and write that to the record with `record` (given the entry's detail). A key the
 /// record could not take is not kept: the one from before is put back.
 pub fn set_recorded(
     data: &Path,
-    id: &str,
+    whose: Owner,
     key: &str,
     bound: &Bound,
     via: &str,
     record: impl FnOnce(Value) -> Result<(), String>,
 ) -> Result<keys::Held, String> {
-    let was = keys::kept_bytes(data, id);
-    let held = keys::set(data, id, key, bound, crate::clock::now())?;
-    if let Err(e) = record(detail(id, bound, &held.last4, via)) {
-        let back = keys::put_back(data, id, was.as_deref()).is_ok();
+    let was = keys::kept_bytes(data, whose);
+    let held = keys::set(data, whose, key, bound, crate::clock::now())?;
+    if let Err(e) = record(detail(whose, bound, &held.last4, via)) {
+        let back = keys::put_back(data, whose, was.as_deref()).is_ok();
         return Err(format!(
             "the change could not be written to the record ({e}), so the key {}",
             if back {
@@ -81,20 +121,20 @@ pub fn set_recorded(
     Ok(held)
 }
 
-/// Remove the account's key and write that to the record with `record`, given the detail `detail` makes of the
+/// Remove the key and write that to the record with `record`, given the detail `detail` makes of the
 /// key's last four characters. False: it had none, and nothing is written.
 pub fn remove_recorded(
     data: &Path,
-    id: &str,
+    whose: Owner,
     detail: impl FnOnce(&str) -> Value,
     record: impl FnOnce(Value) -> Result<(), String>,
 ) -> Result<bool, String> {
-    let last4 = keys::status(data, id)
+    let last4 = keys::status(data, whose)
         .ok()
         .flatten()
         .map(|h| h.last4)
         .unwrap_or_default();
-    if !keys::remove(data, id)? {
+    if !keys::remove(data, whose)? {
         return Ok(false);
     }
     record(detail(&last4)).map_err(|e| {
@@ -103,50 +143,67 @@ pub fn remove_recorded(
     Ok(true)
 }
 
-fn set(data: &Path, id: &str, bound: &Bound) -> Result<String, String> {
+fn set(place: &Place, whose: Owner) -> Result<String, String> {
+    let Place { data, bound, .. } = place;
     let key = crate::password::read_secret(&format!(
-        "Key for the account {id} ({}), not shown: ",
+        "Key for the {whose} ({}), not shown: ",
         bound.words()
     ))?;
     let key = key.trim();
     keys::acceptable(key)?;
-    let held = set_recorded(data, id, key, bound, "terminal", |detail| {
-        append(data, "account.key.set", detail)
+    let held = set_recorded(data, whose, key, bound, "terminal", |detail| match whose {
+        Owner::Login(_) => place.append("account.key.set", detail),
+        Owner::Tool(_) => place.append("tool.key.set", detail),
     })?;
     Ok(format!(
-        "key kept for the account {id}{}, in {} (readable by you alone). It is sent only to {}, by Workroom's \
-         proxy; no agent's sandbox holds it. A running Workroom uses it from the next connection.",
+        "key kept for the {whose}{}, in {} (readable by you alone). It is sent only to {}, by Workroom itself; no \
+         agent's sandbox holds it. A running Workroom uses it from the next {}.",
         if held.last4.is_empty() {
             String::new()
         } else {
             format!(" (ends in {})", held.last4)
         },
         keys::dir(data).display(),
-        bound.words()
+        bound.words(),
+        next(whose)
     ))
 }
 
-fn remove(data: &Path, id: &str, bound: &Bound) -> Result<String, String> {
+/// From when on a change of a key counts in a Workroom that runs.
+fn next(whose: Owner) -> &'static str {
+    match whose {
+        Owner::Login(_) => "connection",
+        Owner::Tool(_) => "request",
+    }
+}
+
+fn remove(place: &Place, whose: Owner) -> Result<String, String> {
+    let Place { data, bound, .. } = place;
     let removed = remove_recorded(
         data,
-        id,
-        |last4| detail(id, bound, last4, "terminal"),
-        |detail| append(data, "account.key.remove", detail),
+        whose,
+        |last4| detail(whose, bound, last4, "terminal"),
+        |detail| match whose {
+            Owner::Login(_) => place.append("account.key.remove", detail),
+            Owner::Tool(_) => place.append("tool.key.remove", detail),
+        },
     )?;
     if !removed {
-        return Ok(format!("the account {id} had no key"));
+        return Ok(format!("the {whose} had no key"));
     }
     Ok(format!(
-        "key of the account {id} removed. A running Workroom sends it nowhere from the next connection on. To \
-         end the key itself, revoke it where it was made."
+        "key of the {whose} removed. A running Workroom sends it nowhere from the next {} on. To end the key itself, \
+         revoke it where it was made.",
+        next(whose)
     ))
 }
 
-fn status(data: &Path, id: &str, bound: &Bound) -> Result<String, String> {
-    Ok(match keys::status(data, id)? {
-        None => format!("the account {id} has no key ({})", bound.words()),
+fn status(place: &Place, whose: Owner) -> Result<String, String> {
+    let Place { data, bound, .. } = place;
+    Ok(match keys::status(data, whose)? {
+        None => format!("the {whose} has no key ({})", bound.words()),
         Some(held) => format!(
-            "the account {id} has a key{}, set at {} (seconds since 1970) for {}{}",
+            "the {whose} has a key{}, set at {} (seconds since 1970) for {}{}",
             if held.last4.is_empty() {
                 String::new()
             } else {
@@ -158,7 +215,8 @@ fn status(data: &Path, id: &str, bound: &Bound) -> Result<String, String> {
                 String::new()
             } else {
                 format!(
-                    "; the account now names {}, so the key is not used until it is set again",
+                    "; the {} now names {}, so the key is not used until it is set again",
+                    whose.word(),
                     bound.words()
                 )
             }
@@ -166,19 +224,19 @@ fn status(data: &Path, id: &str, bound: &Bound) -> Result<String, String> {
     })
 }
 
-/// `workroom config account ID WORDS`. None: the words are not a command.
-pub fn main(settings: &Settings, id: &str, words: &[&str]) -> Option<ExitCode> {
+/// `workroom config account ID WORDS` and `workroom config mcp ID WORDS`. None: the words are not a command.
+pub fn main(settings: &Settings, whose: Owner, words: &[&str]) -> Option<ExitCode> {
     let (words, home) = match words {
         [rest @ .., "--home", dir] => (rest, Some(dir.to_string())),
         rest => (rest, None),
     };
-    let run: fn(&Path, &str, &Bound) -> Result<String, String> = match words {
+    let run: fn(&Place, Owner) -> Result<String, String> = match words {
         ["key"] => set,
         ["key", "remove"] => remove,
         ["key", "status"] => status,
         _ => return None,
     };
-    let done = place_of(settings, home, id).and_then(|(data, bound)| run(&data, id, &bound));
+    let done = place_of(settings, home, whose).and_then(|place| run(&place, whose));
     Some(match done {
         Ok(said) => {
             println!("{said}");

@@ -22,9 +22,9 @@ export const goalsPath = (org: string) => `/api/orgs/${enc(org)}/goals`;
 type Eager = { enabled?: boolean; staleTime?: number };
 export const useOrgGoals = (org: string, eager: Eager = {}) =>
   useQuery<OrgGoals>({ queryKey: ["goals", org], queryFn: () => api("GET", goalsPath(org)), ...eager });
-// Every goal of every organization that can be used.
+// Every goal of the open organization that can be used, and how many the others have.
 export const useAllGoals = (eager: Eager = {}) =>
-  useQuery<{ goals: AnyGoal[] }>({ queryKey: ["goals", "*all"], queryFn: () => api("GET", "/api/goals"), staleTime: 10_000, ...eager });
+  useQuery<{ goals: AnyGoal[]; elsewhere?: number }>({ queryKey: ["goals", "*all"], queryFn: () => api("GET", "/api/goals"), staleTime: 10_000, ...eager });
 export function againGoals() {
   void queryClient.invalidateQueries({ queryKey: ["goals"] });
 }

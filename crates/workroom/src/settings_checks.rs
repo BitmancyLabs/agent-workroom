@@ -99,7 +99,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             no_sign_in_needed,
         ));
     }
-    out.extend(key_accounts(settings, user_home, &data));
+    out.extend(kept_keys(settings, user_home, &data));
     let (more_agents, others_to_choose) = more_agents_check(settings, user_home, &data);
     out.extend(more_agents);
     if let (Some(agent), Some(home)) = (&agent, user_home) {
@@ -360,10 +360,12 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
             let cannot = match (b.measure, kind.protocol()) {
                 (Measure::Turns, _) => None,
                 (Measure::Usd, Protocol::Acp) => Some(format!(
-                    "{} reports a cost only if it chooses to (over the Agent Client Protocol it is optional)",
+                    "{} may not say what a turn costs, as not every program does",
                     kind.name()
                 )),
-                (Measure::Tokens, Protocol::Acp) => Some(format!("{} reports no tokens for a turn", kind.name())),
+                (Measure::Tokens, _) if !crate::budgets::says_tokens(kind) => Some(
+                    "not every program says how many tokens a turn used".to_string(),
+                ),
                 (Measure::Usd, _) if own_server => Some(
                     "its model runs on a server of your own, for which no program reports a cost".to_string(),
                 ),
@@ -384,17 +386,25 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
         .collect()
 }
 
-/// Key accounts: whether each has its key, and which certificate authorities a key's place is checked against.
-/// Nothing is said on a machine with no key account and no more authorities named. No key is read into this.
-fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<Check> {
-    use crate::keys::{extra_roots, EXTRA_ROOTS};
+/// Key accounts, and tools that want a key: whether each has it, and which certificate authorities a key's place is
+/// checked against. Nothing is said on a machine with none of either and no more authorities named. No key is read into
+/// this.
+fn kept_keys(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<Check> {
+    use crate::keys::{extra_roots, Bound, Owner, EXTRA_ROOTS};
     let mut out = Vec::new();
-    let keyed: Vec<(String, crate::keys::Bound)> =
-        settings::accounts_of(settings, user_home, data, &[])
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|a| Some((a.id.clone(), crate::keys::Bound::of(a.server.as_ref()?)?)))
-            .collect();
+    let accounts = settings::accounts_of(settings, user_home, data, &[]).unwrap_or_default();
+    let tools: Vec<_> = settings
+        .mcp_ids()
+        .iter()
+        .filter_map(|id| settings.mcp_text(id)?.server(id).ok())
+        .collect();
+    let of_accounts = accounts
+        .iter()
+        .filter_map(|a| Some((Owner::Login(&a.id), Bound::of(a.server.as_ref()?)?)));
+    let of_tools = tools
+        .iter()
+        .filter_map(|t| Some((Owner::Tool(&t.id), Bound::of_tool(t)?)));
+    let keyed: Vec<(Owner, Bound)> = of_accounts.chain(of_tools).collect();
     let more = extra_roots();
     let moved: Vec<(&str, String)> = STORE_VARS
         .iter()
@@ -406,44 +416,36 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
     if keyed.is_empty() && more.is_none() && moved.is_empty() {
         return out;
     }
-    for (id, bound) in &keyed {
-        let set = format!("Set it: workroom config account {id} key");
-        out.push(match crate::keys::status(data, id) {
-            Ok(Some(held)) if held.bound == *bound => check(
-                "account key",
+    for (whose, bound) in &keyed {
+        let (id, set) = (whose.id(), format!("Set it: {}", whose.command()));
+        let (what, without) = match whose {
+            Owner::Login(_) => ("account key", "a task of it does not start"),
+            Owner::Tool(_) => ("tool key", "nothing is sent to it"),
+        };
+        let (status, said, then) = match crate::keys::status(data, *whose) {
+            Ok(Some(held)) if held.bound == *bound => (
                 Status::Pass,
-                format!(
-                    "{id}: a key is kept for {}, outside every sandbox",
-                    bound.words()
-                ),
+                format!("a key is kept for {}, outside every sandbox", bound.words()),
                 vec![],
             ),
-            Ok(Some(held)) => check(
-                "account key",
+            Ok(Some(held)) => (
                 Status::Warn,
                 format!(
-                    "{id}: its key was set for {}, and the account now names {}; it is not used",
+                    "its key was set for {}, and the {} now names {}; it is not used",
                     held.bound.words(),
+                    whose.word(),
                     bound.words()
                 ),
                 vec![set],
             ),
-            Ok(None) => check(
-                "account key",
+            Ok(None) => (
                 Status::Warn,
-                format!(
-                    "{id}: no key is set for {}; a task of it does not start",
-                    bound.words()
-                ),
+                format!("no key is set for {}; {without}", bound.words()),
                 vec![set],
             ),
-            Err(why) => check(
-                "account key",
-                Status::Warn,
-                format!("{id}: {why}"),
-                vec![set],
-            ),
-        });
+            Err(why) => (Status::Warn, why, vec![set]),
+        };
+        out.push(check(what, status, format!("{id}: {said}"), then));
     }
     out.push(match (proxy::tls_config(more.as_deref()), &more) {
         (Ok((_, roots)), None) => check(
@@ -472,7 +474,7 @@ fn key_accounts(settings: &Settings, user_home: Option<&Path>, data: &Path) -> V
         ),
         (Err(why), _) => check(
             "certificate authorities",
-            // A warning, not a failure: it stops a key account's tasks and nothing else.
+            // A warning, not a failure: it stops a key account's tasks and a tool's calls, and nothing else.
             Status::Warn,
             format!("a key's place cannot be checked, so no key is sent: {why}"),
             vec![],
@@ -526,6 +528,46 @@ fn new_work_needs_no_sign_in(agents: &settings::Agents, dirs: &[String]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A budget in tokens is only doubted for a program Workroom does not know: the others say what they used.
+    #[test]
+    fn a_budget_in_tokens_is_doubted_only_for_a_program_that_may_not_say_them() {
+        let dir =
+            std::env::temp_dir().join(format!("workroom-doctor-tokens-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.toml");
+        let mut text = "[agent]\nprogram = \"/bin/sh\"\nlogin_file = \"none\"\n\n\
+                        [accounts.other]\nkind = \"acp\"\nprogram = \"/bin/sh\"\n"
+            .to_string();
+        let accounts = ["antigravity", "copilot", "other"];
+        for id in accounts {
+            for measure in ["tokens", "usd"] {
+                text += &format!(
+                    "\n[budgets.{id}-{measure}]\nscope = \"account:{id}\"\nmeasure = \"{measure}\"\nlimit = 5\nperiod = \"day\"\n"
+                );
+            }
+        }
+        std::fs::write(&file, text).unwrap();
+        let settings = Settings::load_from(Some(file)).unwrap();
+        let said = budget_checks(&settings, None, &dir.join("data"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(said.len(), 6);
+        for c in &said {
+            let sure = c.words.contains("-tokens:") && !c.words.starts_with("other-");
+            assert_eq!(c.status == Status::Pass, sure, "{}", c.words);
+        }
+        let other = said.iter().find(|c| c.words.starts_with("other-tokens:"));
+        assert!(other.is_some_and(|c| c.words.contains("not every program says")));
+        for kind in agent::kinds::AgentKind::ALL {
+            let unknown = kind == agent::kinds::AgentKind::Acp;
+            assert_eq!(
+                crate::budgets::says_tokens(kind),
+                !unknown,
+                "{}",
+                kind.word()
+            );
+        }
+    }
 
     #[test]
     fn no_sign_in_is_needed_only_where_all_new_work_runs_as_a_server_account() {

@@ -5,18 +5,24 @@
 //! - a program that speaks MCP on its standard input and output (`command`, `args`, `env`). It is started by the
 //!   agent program inside the agent's sandbox, so it sees what the agent program sees and reaches the network only
 //!   through the agent's own list;
-//! - a remote server (`url`, HTTPS only). Its host and port are added to the network list of a task whose agent
-//!   uses it, and of no other task.
+//! - a service on the internet (`url`, HTTPS only). Workroom reaches it itself, outside every sandbox
+//!   (`workroom/src/engine/services.rs`): the agent program is given an address of Workroom's own for it
+//!   ([`service_url`]), so every kind of agent has its tools, each call meets the person's rules, and the service's
+//!   place joins no network list.
 //!
-//! What a table may not hold: a key, a token or a password. There is no place for a header; a value that looks
-//! like a credential, in `args`, `env` or `url`, is refused, and so is an `env` name that looks like one
-//! (`fence::env::looks_like_credential`). A server that needs a token is not supported yet. This goes by shape and
-//! catches the plain cases: a secret under a plain name, in a short or unusual form, passes.
+//! What a table may not hold: a key, a token or a password. A value that looks like a credential, in `args`, `env` or
+//! `url`, is refused, and so is an `env` name that looks like one (`fence::env::looks_like_credential`). This goes by
+//! shape and catches the plain cases: a secret under a plain name, in a short or unusual form, passes.
+//!
+//! A service that wants a key says only which header takes it (`key_header`) and in which organizations it works
+//! (`orgs`, [`ServiceKey`]). The key itself is in a file of its own (`workroom/src/keys.rs`), and Workroom adds it to
+//! each request. A program has no such place: it runs in the sandbox, where the agent could read its key.
 //!
 //! A named agent's file names servers by their ids (`tools: [ID, ...]`); the file holds nothing else of them. An
 //! agent with no `tools` is given no server at all: the agent program is started so that it loads none of its own
 //! either ([`claude_config`], `--strict-mcp-config`).
 
+use crate::server::KeyHeader;
 use serde_json::{json, Map, Value};
 
 /// The longest id: it is part of every tool's name (`mcp__ID__tool`).
@@ -37,8 +43,14 @@ pub const WORKROOM: &str = "workroom";
 /// Where Workroom's own server is reached from inside the sandbox: the bridge's second port, on the proxy's own path.
 pub const WORKROOM_URL: &str = "http://127.0.0.1:8081/.workroom/mcp";
 /// The same server as a program, for an agent that takes no remote tools: where the sandbox shows it
-/// (`workroom/src/tools_bridge.rs`).
+/// (`workroom/src/tools_bridge.rs`). With a service's id as its one word it is that service ([`service_url`]).
 pub const WORKROOM_BRIDGE: &str = "/opt/workroom/bin/workroom-tools";
+
+/// Where the tools of the service `id` are reached from inside the sandbox: Workroom answers there, and asks the
+/// person's rules about each call before it calls the service.
+pub fn service_url(id: &str) -> String {
+    format!("{WORKROOM_URL}/{id}")
+}
 
 /// How a server is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,13 +62,48 @@ pub enum Transport {
         args: Vec<String>,
         env: Vec<(String, String)>,
     },
-    /// A remote server over HTTPS. `url` is as it is given to the agent program; `host` and `port` are the one
-    /// place it adds to the network list.
+    /// A service over HTTPS, which Workroom reaches itself. `url` is the one address it is ever asked at.
     Http {
         url: String,
         host: String,
         port: u16,
+        /// For a service that wants a key.
+        key: Option<ServiceKey>,
     },
+}
+
+/// How a service takes its key, and for whom Workroom sends it. Never the key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceKey {
+    pub header: KeyHeader,
+    /// The organizations whose agents may use the service, by their ids, in order: the key acts as one person's
+    /// sign-in there. None: nobody may.
+    pub orgs: Vec<String>,
+}
+
+/// The header most services take a key in, as `Bearer KEY`.
+pub const KEY_HEADER: &str = "authorization";
+
+/// Headers of the request itself, or of the tools' protocol, beside those no key goes in at all
+/// ([`crate::server::key_header_ok`]).
+fn of_the_request(header: &str) -> bool {
+    [
+        "accept-encoding",
+        "accept-language",
+        "content-encoding",
+        "cookie",
+        "forwarded",
+        "last-event-id",
+        "origin",
+        "range",
+        "referer",
+        "set-cookie",
+        "via",
+    ]
+    .contains(&header)
+        || ["mcp-", "proxy-", "sec-", "x-forwarded-", "access-control-"]
+            .iter()
+            .any(|start| header.starts_with(start))
 }
 
 /// One server of the settings file, checked.
@@ -197,7 +244,7 @@ pub fn parse_url(text: &str) -> Result<(String, String, u16), String> {
     }
     if looks_like_secret(path) {
         return bad(
-            "the path looks like it holds a key or a token; a server that needs one is not supported yet",
+            "the path looks like it holds a key or a token: a key is given apart from the address",
         );
     }
     let (_, host, port) = crate::server::parse_base_url(&format!("https://{place}"))
@@ -229,7 +276,7 @@ fn env_name(name: &str) -> Result<(), String> {
             "env: {name:?} is not a plain variable name (letters, digits and _)"
         )),
         Some(fence::env::Refusal::Credential) => Err(format!(
-            "env: {name} looks like a credential by its name; a tool gets no key, token or password from the settings file, and a server that needs one is not supported yet"
+            "env: {name} looks like a credential by its name; a tool gets no key, token or password from the settings file, and a program that needs one is not supported yet"
         )),
         Some(_) => Err(format!(
             "env: {name} is a variable Workroom sets or removes itself"
@@ -279,7 +326,12 @@ impl McpServer {
                     );
                 }
                 let (url, host, port) = parse_url(url)?;
-                Transport::Http { url, host, port }
+                Transport::Http {
+                    url,
+                    host,
+                    port,
+                    key: None,
+                }
             }
             (false, true) => {
                 plain("command", command)?;
@@ -304,7 +356,7 @@ impl McpServer {
                     plain("each word of args", arg)?;
                     if flag_names_credential(arg) || looks_like_secret(arg) {
                         return Err(
-                            "args looks like it holds a key, a token or a password; none is written in the settings file, and a server that needs one is not supported yet"
+                            "args looks like it holds a key, a token or a password; none is written in the settings file, and a program that needs one is not supported yet"
                                 .into(),
                         );
                     }
@@ -320,7 +372,7 @@ impl McpServer {
                     plain(&format!("env: the value of {name}"), value)?;
                     if looks_like_secret(value) {
                         return Err(format!(
-                            "env: the value of {name} looks like a key, a token or a password; none is written in the settings file, and a server that needs one is not supported yet"
+                            "env: the value of {name} looks like a key, a token or a password; none is written in the settings file, and a program that needs one is not supported yet"
                         ));
                     }
                 }
@@ -337,7 +389,59 @@ impl McpServer {
         })
     }
 
-    /// The one place a remote server adds to its agent's network list.
+    /// The same service with a key, which goes in `header` and works for the agents of `orgs`; both empty for one with
+    /// none.
+    pub fn with_key(mut self, header: &str, orgs: &[String]) -> Result<McpServer, String> {
+        if header.is_empty() && orgs.is_empty() {
+            return Ok(self);
+        }
+        let Transport::Http { key, .. } = &mut self.transport else {
+            return Err(
+                "key_header and orgs are for a service on the internet (url): a program would hold its key in the \
+                 sandbox, where the agent can read it"
+                    .into(),
+            );
+        };
+        if header.is_empty() {
+            return Err(
+                "orgs says for which organizations the service's key is used, which also needs key_header (the \
+                 header that takes the key)"
+                    .into(),
+            );
+        }
+        let header = crate::server::key_header_ok(header)?;
+        if of_the_request(&header) {
+            return Err(format!(
+                "key_header {header:?}: that header is a part of the request itself, and cannot take a key"
+            ));
+        }
+        let mut orgs = orgs.to_vec();
+        orgs.sort();
+        orgs.dedup();
+        if let Some(bad) = orgs.iter().find(|o| !org_word(o)) {
+            return Err(format!("orgs: {bad:?} is no organization's id"));
+        }
+        *key = Some(ServiceKey {
+            header: KeyHeader { api: None, header },
+            orgs,
+        });
+        Ok(self)
+    }
+
+    /// How a service takes its key, when it wants one.
+    pub fn key(&self) -> Option<&ServiceKey> {
+        match &self.transport {
+            Transport::Http { key, .. } => key.as_ref(),
+            Transport::Stdio { .. } => None,
+        }
+    }
+
+    /// May the agents of the organization `org` use it? One with a key only where the person said so.
+    pub fn works_in(&self, org: &str) -> bool {
+        self.key().is_none_or(|k| k.orgs.iter().any(|o| o == org))
+    }
+
+    /// The one place a service is reached at.
     pub fn place(&self) -> Option<(String, u16)> {
         match &self.transport {
             Transport::Http { host, port, .. } => Some((host.clone(), *port)),
@@ -376,9 +480,14 @@ impl McpServer {
                 }
                 line
             }
-            Transport::Http { url, host, port } => format!(
-                "{}: the remote server {url}; adds {host}:{port} to the network of a task whose agent uses it",
-                self.id
+            Transport::Http { url, key, .. } => format!(
+                "{}{SERVICE}{url}{}; Workroom reaches it for a task whose agent uses it, call by call",
+                self.id,
+                key.as_ref().map_or(String::new(), |k| format!(
+                    "{WITH_KEY}{}{IN_ORGS}{}",
+                    k.header.header,
+                    k.orgs.join(" ")
+                ))
             ),
         }
     }
@@ -389,11 +498,71 @@ impl McpServer {
                 "id": self.id, "kind": "stdio", "command": command, "args": args,
                 "env": env.iter().map(|(n, v)| (n.clone(), json!(v))).collect::<Map<String, Value>>(),
             }),
-            Transport::Http { url, host, port } => json!({
-                "id": self.id, "kind": "http", "url": url, "place": format!("{host}:{port}"),
-            }),
+            Transport::Http {
+                url,
+                host,
+                port,
+                key,
+            } => {
+                let mut v = json!({
+                    "id": self.id, "kind": "http", "url": url, "place": format!("{host}:{port}"),
+                });
+                if let Some(key) = key {
+                    v["key_header"] = json!(key.header.header);
+                    v["orgs"] = json!(key.orgs);
+                }
+                v
+            }
         }
     }
+}
+
+/// The parts of a service's [`McpServer::line`].
+const SERVICE: &str = ": the remote server ";
+const WITH_KEY: &str = " with your key in the header ";
+const IN_ORGS: &str = " for the organizations ";
+
+/// An organization's id, as far as a line and a list can tell it from what stands beside it.
+fn org_word(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+}
+
+/// Does a line that was accepted ([`McpServer::line`]) cover the line of a tool as it is now? The same line does; so
+/// does that of the same service at the same address when its agents can do no more now: with no key, or with one in the
+/// same header for none but the organizations that were accepted. What stands after the `;` said, until Workroom
+/// reached a service itself, that its place joins the task's network, and is no part of it.
+pub fn line_covers(then: &str, now: &str) -> bool {
+    type Said<'a> = (&'a str, Option<(&'a str, Vec<&'a str>)>);
+    fn service(line: &str) -> Option<Said<'_>> {
+        let (who, _) = line.split_once("; ")?;
+        // Of the line itself, not of a word a program is given.
+        let (id, _) = who.split_once(SERVICE)?;
+        id_ok(id).ok()?;
+        Some(match who.split_once(WITH_KEY) {
+            None => (who, None),
+            Some((service, key)) => {
+                let (header, orgs) = key.split_once(IN_ORGS)?;
+                (service, Some((header, orgs.split(' ').collect())))
+            }
+        })
+    }
+    if then == now {
+        return true;
+    }
+    let (Some((then, then_key)), Some((now, now_key))) = (service(then), service(now)) else {
+        return false;
+    };
+    then == now
+        && match (then_key, now_key) {
+            (_, None) => true,
+            (None, Some(_)) => false,
+            (Some((header, orgs)), Some((now_header, now_orgs))) => {
+                header == now_header && now_orgs.iter().all(|o| orgs.contains(o))
+            }
+        }
 }
 
 /// A word of [`McpServer::line`]: as it is when it is plain, else in quotes with its quotes and backslashes escaped.
@@ -417,14 +586,15 @@ fn quoted(word: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpUse {
     pub server: McpServer,
-    /// A program's path inside the fence. Empty for a remote server.
+    /// A program's path inside the fence. Empty for a service.
     pub command: String,
     /// The program's file on this machine and where the fence shows it, read-only, when it is not shown already
     /// (in `/usr`, or in a tool folder).
     pub bind: Option<(String, String)>,
 }
 
-/// How long Claude Code waits for one answer of Workroom's own server, in milliseconds: longer than the longest
+/// How long Claude Code waits for one answer of Workroom's own server, or of a service through it, in milliseconds:
+/// longer than the longest
 /// wait for a reply that `send_message` takes, so the program does not give up on a call that is still waiting.
 /// Without it, Claude Code ends a request to a server over HTTP after 60 seconds.
 pub const WORKROOM_TIMEOUT_MS: u64 = 330_000;
@@ -456,39 +626,42 @@ pub fn claude_config(servers: &[McpUse], messages: bool) -> Value {
                     "env": env.iter().map(|(n, v)| (n.clone(), json!(v))).collect::<Map<String, Value>>(),
                 })
             }
-            Transport::Http { url, .. } => json!({"type": "http", "url": url}),
+            Transport::Http { .. } => json!({
+                "type": "http", "url": service_url(&one.server.id), "timeout": WORKROOM_TIMEOUT_MS,
+            }),
         };
         out.insert(one.server.id.clone(), entry);
     }
     json!({ "mcpServers": out })
 }
 
-/// The `mcpServers` of an ACP `session/new` or `session/load` (protocol version 1), and the ids left out. Every
-/// agent takes a program (stdio); a remote server is given only to an agent that said it takes them
-/// (`agentCapabilities.mcpCapabilities.http`). Workroom's own server (`messages`) is given to every agent: over HTTP
-/// to one that takes that, else as a program ([`WORKROOM_BRIDGE`]).
-pub fn acp_servers(servers: &[McpUse], http: bool, messages: bool) -> (Vec<Value>, Vec<String>) {
-    let (mut out, mut left_out) = (Vec::new(), Vec::new());
-    if messages {
-        out.push(if http {
-            json!({"type": "http", "name": WORKROOM, "url": WORKROOM_URL, "headers": []})
+/// The `mcpServers` of an ACP `session/new` or `session/load` (protocol version 1). Every agent takes a program
+/// (stdio); a server over HTTP is given only to an agent that said it takes them
+/// (`agentCapabilities.mcpCapabilities.http`). Workroom's own server (`messages`) and the services it reaches are given
+/// to every agent: over HTTP to one that takes that, else as a program ([`WORKROOM_BRIDGE`]).
+pub fn acp_servers(servers: &[McpUse], http: bool, messages: bool) -> Vec<Value> {
+    let at_workroom = |name: &str, url: String, words: &[&str]| {
+        if http {
+            json!({"type": "http", "name": name, "url": url, "headers": []})
         } else {
-            json!({"name": WORKROOM, "command": WORKROOM_BRIDGE, "args": [], "env": []})
-        });
+            json!({"name": name, "command": WORKROOM_BRIDGE, "args": words, "env": []})
+        }
+    };
+    let mut out = Vec::new();
+    if messages {
+        out.push(at_workroom(WORKROOM, WORKROOM_URL.into(), &[]));
     }
     for one in servers {
-        match &one.server.transport {
-            Transport::Stdio { args, env, .. } => out.push(json!({
-                "name": one.server.id, "command": one.command, "args": args,
+        let id = one.server.id.as_str();
+        out.push(match &one.server.transport {
+            Transport::Stdio { args, env, .. } => json!({
+                "name": id, "command": one.command, "args": args,
                 "env": env.iter().map(|(n, v)| json!({"name": n, "value": v})).collect::<Vec<_>>(),
-            })),
-            Transport::Http { url, .. } if http => out.push(json!({
-                "type": "http", "name": one.server.id, "url": url, "headers": [],
-            })),
-            Transport::Http { .. } => left_out.push(one.server.id.clone()),
-        }
+            }),
+            Transport::Http { .. } => at_workroom(id, service_url(id), &[id]),
+        });
     }
-    (out, left_out)
+    out
 }
 
 #[cfg(test)]
@@ -526,7 +699,8 @@ mod tests {
             Transport::Http {
                 url: "https://mcp.example.com/mcp".into(),
                 host: "mcp.example.com".into(),
-                port: 443
+                port: 443,
+                key: None
             }
         );
         assert_eq!(
@@ -642,6 +816,76 @@ mod tests {
         assert!(remote(&keyed).unwrap_err().contains("key or a token"));
     }
 
+    fn keyed(header: &str, orgs: &[&str]) -> Result<McpServer, String> {
+        let orgs: Vec<String> = orgs.iter().map(|o| o.to_string()).collect();
+        remote("https://mcp.example.com/mcp")
+            .unwrap()
+            .with_key(header, &orgs)
+    }
+
+    #[test]
+    fn a_service_with_a_key_names_its_header_and_works_only_where_it_was_said_to() {
+        let plain = keyed("", &[]).unwrap();
+        assert!(plain.key().is_none() && plain.works_in("default"));
+        let one = keyed("X-API-Key", &["research", "default", "research"]).unwrap();
+        let key = one.key().unwrap();
+        assert_eq!(key.header.header, "x-api-key");
+        assert_eq!(key.orgs, ["default", "research"]);
+        assert!(one.works_in("research") && !one.works_in("marketing") && !one.works_in(""));
+        assert_eq!(one.json()["key_header"], "x-api-key");
+        // With no organization said it works for nobody, not for everybody.
+        assert!(!keyed(KEY_HEADER, &[]).unwrap().works_in("default"));
+
+        assert!(keyed("", &["default"])
+            .unwrap_err()
+            .contains("also needs key_header"));
+        assert!(keyed("x-api-key", &["a b"])
+            .unwrap_err()
+            .contains("organization"));
+        let program = stdio("/opt/mcp/docs", &[], &[]).unwrap();
+        let why = program.with_key("authorization", &[]).unwrap_err();
+        assert!(why.contains("for a service on the internet"), "{why}");
+        for header in [
+            "Host",
+            "Content-Length",
+            "Transfer-Encoding",
+            "Connection",
+            "Cookie",
+            "MCP-Session-Id",
+            "mcp-protocol-version",
+            "Proxy-Authorization",
+            "Origin",
+            "x-key\r\nhost",
+            "x key",
+            "x-key:",
+        ] {
+            let why = keyed(header, &["default"]).unwrap_err();
+            assert!(why.starts_with("key_header"), "{header:?}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_line_covers_the_same_service_only_when_its_agents_can_do_no_more() {
+        let line = |header: &str, orgs: &[&str]| keyed(header, orgs).unwrap().line();
+        let (none, one) = (line("", &[]), line("authorization", &["a"]));
+        let two = line("authorization", &["a", "b"]);
+        assert!(
+            one.contains("your key in the header authorization"),
+            "{one}"
+        );
+        for (then, now, covers) in [
+            (&none, &none, true),
+            (&none, &one, false),
+            (&one, &none, true),
+            (&two, &one, true),
+            (&one, &two, false),
+            (&one, &line("x-api-key", &["a"]), false),
+            (&one, &line("authorization", &["b"]), false),
+        ] {
+            assert_eq!(line_covers(then, now), covers, "{then} / {now}");
+        }
+    }
+
     #[test]
     fn a_value_that_looks_like_a_credential_is_refused_wherever_it_stands() {
         let made_up = format!("sk-{}", "Zz9x".repeat(6));
@@ -715,7 +959,7 @@ mod tests {
                 "docs": {"type": "stdio", "command": "/opt/workroom/wall/workroom",
                     "args": ["tool-start", "--", "/opt/workroom/mcp-programs/docs/docs", "--root", "/srv/docs"],
                     "env": {"DOCS_LANG": "en"}},
-                "search": {"type": "http", "url": "https://mcp.example.com:8443/mcp"},
+                "search": {"type": "http", "url": "http://127.0.0.1:8081/.workroom/mcp/search", "timeout": 330_000},
             }})
         );
         assert_eq!(claude_config(&[], false), json!({"mcpServers": {}}));
@@ -724,28 +968,29 @@ mod tests {
             claude_config(&[], true),
             json!({"mcpServers": {"workroom": {"type": "http", "url": "http://127.0.0.1:8081/.workroom/mcp", "timeout": 330_000}}})
         );
-        let (with_messages, _) = acp_servers(&used, true, true);
+        let with_messages = acp_servers(&used, true, true);
         assert_eq!(with_messages[0]["name"], "workroom");
         assert_eq!(with_messages.len(), 3);
         // An agent that takes no remote tools is given Workroom's all the same, as a program.
-        let (given, left_without_http) = acp_servers(&[], false, true);
+        let given = acp_servers(&[], false, true);
         assert_eq!(
             given,
             vec![json!({"name": "workroom", "command": WORKROOM_BRIDGE, "args": [], "env": []})]
         );
-        assert!(left_without_http.is_empty());
-        let (all, none_left) = acp_servers(&used, true, false);
+        // A service is reached through Workroom, by whichever way the agent takes: never at its own address.
+        let all = acp_servers(&used, true, false);
         assert_eq!(
             all,
             vec![
                 json!({"name": "docs", "command": "/opt/workroom/mcp-programs/docs/docs", "args": ["--root", "/srv/docs"],
                     "env": [{"name": "DOCS_LANG", "value": "en"}]}),
-                json!({"type": "http", "name": "search", "url": "https://mcp.example.com:8443/mcp", "headers": []}),
+                json!({"type": "http", "name": "search", "url": "http://127.0.0.1:8081/.workroom/mcp/search", "headers": []}),
             ]
         );
-        assert!(none_left.is_empty());
-        let (programs, left) = acp_servers(&used, false, false);
-        assert_eq!(programs.len(), 1);
-        assert_eq!(left, vec!["search".to_string()]);
+        let programs = acp_servers(&used, false, false);
+        assert_eq!(
+            programs[1],
+            json!({"name": "search", "command": WORKROOM_BRIDGE, "args": ["search"], "env": []})
+        );
     }
 }

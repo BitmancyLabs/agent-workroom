@@ -48,8 +48,10 @@ fn append(p: &Place, actions: &[&str]) {
 }
 
 fn check(p: &Place, since: Option<&Checked>) -> Since {
-    let anchors = Store::open_read_only(&p.db).unwrap().anchors().unwrap();
-    let s = verify_since(&p.file, Some(&anchors), since).unwrap();
+    // As Workroom asks: the database's rows, handed over one by one.
+    let store = Store::open_read_only(&p.db).unwrap();
+    let anchors = store.anchors().unwrap();
+    let s = verify_since(&p.file, Some(&store), since).unwrap();
     assert_eq!(
         s.report,
         verify(&p.file, Some(&anchors)).unwrap(),
@@ -149,4 +151,88 @@ fn a_line_added_by_hand_after_the_last_check_is_found() {
     fs::write(&p.file, text).unwrap();
     let s = check(&p, Some(&c));
     assert!(s.report.ok && !s.whole);
+}
+
+#[test]
+fn a_new_line_that_claims_an_earlier_number_is_checked_against_every_anchor() {
+    // A check that goes on holds the anchors of the new entries alone. A new line that names an earlier entry, the
+    // last of them too, has to be compared with that entry's anchor, so every entry is worked out, and the report is
+    // the same (`check` compares them).
+    for earlier in 0..3 {
+        let (p, c) = checked(&format!("earlier-number-{earlier}"));
+        let text = fs::read_to_string(&p.file).unwrap();
+        let line = text.lines().nth(earlier).unwrap();
+        fs::write(&p.file, format!("{text}{line}\n")).unwrap();
+        let s = check(&p, Some(&c));
+        assert!(
+            s.whole && !s.report.ok && s.checked.is_none(),
+            "{:?}",
+            s.report.problems
+        );
+        assert_eq!(s.report.problems[0].line, 4);
+        assert!(
+            s.report
+                .problems
+                .iter()
+                .all(|p| !p.problem.contains("not known to the anchor copy")),
+            "{:?}",
+            s.report.problems
+        );
+    }
+}
+
+#[test]
+fn two_anchors_made_into_one_row_that_reads_the_same_are_found() {
+    // The sum over the earlier anchors tells the rows apart, whatever text one of them holds.
+    let (p, c) = checked("merged-anchors");
+    append(&p, &["four"]);
+    let db = rusqlite::Connection::open(&p.db).unwrap();
+    db.execute_batch(
+        "UPDATE ledger_index SET hash = hash || char(10) || '2:' || (SELECT hash FROM ledger_index WHERE seq = 2)
+         WHERE seq = 1;
+         DELETE FROM ledger_index WHERE seq = 2;",
+    )
+    .unwrap();
+    drop(db);
+    let s = check(&p, Some(&c));
+    assert!(s.whole && !s.report.ok, "{:?}", s.report.problems);
+}
+
+#[test]
+fn a_last_line_that_is_not_ended_is_not_gone_on_from() {
+    let (p, c) = checked("unended");
+    append(&p, &["four"]);
+    let text = fs::read_to_string(&p.file).unwrap();
+    fs::write(&p.file, text.trim_end_matches('\n')).unwrap();
+    let s = check(&p, Some(&c));
+    assert!(
+        s.report.ok && !s.whole && s.report.entries == 4,
+        "{:?}",
+        s.report.problems
+    );
+    assert!(
+        s.checked.is_none(),
+        "a line still being written is read again by the next check"
+    );
+}
+
+#[test]
+fn a_record_that_is_not_there_is_an_empty_one_and_bytes_that_are_no_text_fail_their_line() {
+    let p = place("missing");
+    drop(Store::open(&p.db).unwrap());
+    let s = check(&p, None);
+    assert!(s.report.ok && s.report.entries == 0 && s.whole);
+    let c = s.checked.expect("an empty record is intact");
+    append(&p, &["one", "two"]);
+    let s = check(&p, Some(&c));
+    assert!(s.report.ok && !s.whole && s.report.entries == 2);
+    let c = s.checked.unwrap();
+    append(&p, &["three"]);
+    let mut bytes = fs::read(&p.file).unwrap();
+    let at = bytes.len() - 20;
+    bytes[at] = 0xff;
+    fs::write(&p.file, bytes).unwrap();
+    let s = check(&p, Some(&c));
+    assert!(!s.whole && !s.report.ok, "{:?}", s.report.problems);
+    assert_eq!(s.report.problems[0].line, 3);
 }

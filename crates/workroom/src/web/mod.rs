@@ -1,19 +1,22 @@
 //! What Workroom asks the web for an agent, once the call was allowed (`engine/web.rs`): a search, sent to the one
-//! service the person chose, and a page, read and turned into text. Every request is made by [`proxy::Web`], which
+//! service the person chose, a page, read and turned into text, and a tool of a service the person added. Every request is made by [`proxy::Web`], which
 //! holds what may be reached.
 //!
 //! - `search`: the services ([`Service`]) and how each is asked.
 //! - `page`: a page's text out of its HTML.
+//! - `service`: a service whose tools the person added, and one call of one of them (`engine/services.rs`).
 //!
 //! What comes back was written by somebody on the web, not by the person: [`marked`] says so to the agent, between
 //! two marks the text cannot know, and takes out characters a reader would not see.
 
 mod page;
 mod search;
+mod service;
 
 pub use crate::settings::web_search::Service;
 pub use page::read_page;
 pub use search::{search, Failed, Times, TIMES};
+pub use service::{handed, name_ok, Keyed, Offered, Service as ToolService, Trouble, Way};
 
 /// The most characters of the web given to an agent by one call. Under what the agent on a bare model takes of a
 /// tool's result (`chat_agent`), so the words around it are never what is cut.

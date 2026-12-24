@@ -962,17 +962,58 @@ fn what_a_command_reaches_counts_the_program_a_project_sets_for_itself() {
 }
 
 #[test]
-fn a_remote_tools_address_is_the_agent_programs_alone() {
+fn a_service_is_sent_what_was_allowed_and_no_sandbox_reaches_it() {
     let mut f = facts();
     f.mcp = vec!["docs: the remote server https://docs.example/mcp".into()];
     let good = text(&f)["good_to_know"].to_string();
     assert!(
         good.contains(
-            "only the agent program itself can reach that address, not its commands or the tools that are programs, \
-             unless you list it for them. Workroom adds no key or header for it."
+            "Workroom sends it, outside the sandbox, when your rules or you allow the call; the sandbox itself does \
+             not reach the tool's address."
         ),
         "{good}"
     );
+}
+
+#[test]
+fn a_tool_with_a_key_is_said_with_the_organizations_it_works_in() {
+    let mut f = facts();
+    f.mcp = vec!["docs: the remote server https://docs.example/mcp with your key in the header authorization for the organizations default shop; Workroom reaches it".into()];
+    let mut may = MayUse {
+        name: "Papers".into(),
+        every: true,
+        key_for: Some(vec!["Default".into(), "The shop".into()]),
+        ..MayUse::default()
+    };
+    let said = |may: &MayUse| {
+        let mut f = f.clone();
+        f.mcp_users.insert("docs".into(), may.clone());
+        text(&f)
+    };
+    let t = said(&may);
+    let can = t["can"].to_string().replace('\\', "");
+    assert!(
+        can.contains("only in the organizations \"Default\" and \"The shop\"")
+            && can.contains("done in your name")
+            && can.contains("never shown the key"),
+        "{can}"
+    );
+    let good = t["good_to_know"].to_string();
+    assert!(
+        good.contains("sends that key to that tool's address alone")
+            && !good.contains("adds no key"),
+        "{good}"
+    );
+    let details = t["details"].to_string();
+    assert!(
+        details.contains("for every agent, only in the organizations"),
+        "{details}"
+    );
+    // For no organization: nobody uses it, so nothing says that anybody can.
+    may.key_for = Some(Vec::new());
+    let t = said(&may);
+    assert!(!t["can"].to_string().contains("Papers"));
+    assert!(t["details"].to_string().contains("in no organization"));
 }
 
 /// A program the person added has no name Workroom knows: no sentence puts "an ACP agent" where a name belongs.

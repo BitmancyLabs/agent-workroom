@@ -589,7 +589,7 @@ with less in it.
 - Its working folder holds the files of the item's last commit, as a project's check has them, and nothing else
   of your machine but `/usr` and the tool folders your settings show to agents, read-only. What an agent left
   uncommitted is not there, and what the command writes does not come back to the item's branch (build output is
-  kept for the item's next command).
+  kept for the item's next command, until it is more than a sandbox takes: then it goes, and that command builds anew).
 - It has **no network at all**: not even the places your agent may reach.
 - It is shown no sign-in.
 - Its environment is the fence's short list (`PATH`, `HOME`, `TMPDIR`, `LANG`) and three names that say what it

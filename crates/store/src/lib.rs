@@ -73,6 +73,24 @@ impl Store {
     }
 }
 
+/// The anchor copy as a record check reads it: row by row, so that a check need not hold every entry there is.
+impl ledger::report::AnchorRows for Store {
+    fn each(&self, each: &mut dyn FnMut(i64, &str)) -> Result<(), String> {
+        let mut st = self
+            .conn
+            .prepare("SELECT seq, hash FROM ledger_index ORDER BY seq")
+            .map_err(err)?;
+        let mut rows = st.query([]).map_err(err)?;
+        while let Some(r) = rows.next().map_err(err)? {
+            let seq = r.get::<_, i64>(0).map_err(err)?;
+            let hash = r.get_ref(1).map_err(err)?;
+            let hash = hash.as_str().map_err(|e| format!("database: {e}"))?;
+            each(seq, hash);
+        }
+        Ok(())
+    }
+}
+
 fn seq_in(seq: u64) -> Result<i64, String> {
     i64::try_from(seq).map_err(|_| "entry number out of range".to_string())
 }

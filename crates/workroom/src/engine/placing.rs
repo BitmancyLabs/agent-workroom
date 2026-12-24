@@ -8,7 +8,7 @@
 use super::*;
 use crate::orgs::{self, DEFAULT};
 
-pub(super) struct Placing {
+pub(crate) struct Placing {
     known: HashSet<String>,
     projects: HashMap<i64, String>,
     /// The same by each project's folder.
@@ -16,7 +16,8 @@ pub(super) struct Placing {
     tasks: HashMap<i64, String>,
     rooms: HashMap<i64, String>,
     /// The organizations that this computer's accounts, tools and hooks are for, by `account/ID`, `tool/ID` and
-    /// `hook/ID`: those an account is limited to, those with an agent that has the tool, the one a hook makes tasks
+    /// `hook/ID`: those an account is limited to, those a tool's key is
+    /// for or else those with an agent that has the tool, the one a hook makes tasks
     /// in. One that every organization has is not here.
     only: HashMap<String, Vec<String>>,
 }
@@ -30,13 +31,49 @@ fn thing_of(entry: &Value) -> Option<String> {
         named("account", "id")
     } else if action.starts_with("account.") {
         named("account", "account")
-    } else if action.starts_with("settings.mcp.") {
+    } else if action.starts_with("settings.mcp.") || action.starts_with("service.tool_") {
         named("tool", "id")
+    } else if action.starts_with("tool.key.") {
+        named("tool", "tool")
     } else if action.starts_with("hook.") {
         named("hook", "id")
     } else {
         None
     }
+}
+
+/// The organization a budget counts; none for an account's and for the one of each item.
+pub(crate) fn of_scope(scope: &str) -> Option<&str> {
+    let named = scope
+        .strip_prefix("org:")
+        .or_else(|| scope.strip_prefix("workflow:"))?;
+    named.split('/').next()
+}
+
+/// A thing that is in one organization, as a request names it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Thing {
+    Task(i64),
+    Project(i64),
+    Room(i64),
+    Org(String),
+    Proposal(i64),
+    Share(i64),
+    Message(i64),
+    Permission(i64),
+    Link(i64),
+    Notice(i64),
+    Hook(String),
+    Budget(String),
+    /// A folder of this computer, by its whole path.
+    Folder(String),
+}
+
+/// Where one thing is: in an organization, or in none, as what is this computer's.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum At {
+    Org(String),
+    Computer,
 }
 
 /// Where a thing is, seen from one organization.
@@ -57,20 +94,16 @@ impl Placing {
         }
     }
 
-    pub(super) fn of_task(&self, id: i64) -> Option<&str> {
+    pub(crate) fn of_task(&self, id: i64) -> Option<&str> {
         self.tasks.get(&id).map(String::as_str)
     }
 
-    pub(super) fn of_project(&self, id: i64) -> Option<&str> {
+    pub(crate) fn of_project(&self, id: i64) -> Option<&str> {
         self.projects.get(&id).map(String::as_str)
     }
 
-    /// The organization a budget counts; none for an account's and for the one of each item.
-    pub(super) fn of_scope<'a>(&self, scope: &'a str) -> Option<&'a str> {
-        let named = scope
-            .strip_prefix("org:")
-            .or_else(|| scope.strip_prefix("workflow:"))?;
-        named.split('/').next()
+    pub(crate) fn of_room(&self, id: i64) -> Option<&str> {
+        self.rooms.get(&id).map(String::as_str)
     }
 
     /// Where a notice is: at its task or its team chat. One about neither (a new version) is this computer's.
@@ -106,7 +139,7 @@ impl Placing {
                     .find_map(|kind| subject.strip_prefix(kind))
                     .and_then(|rest| rest.split('/').next())
             })
-            .or_else(|| detail["scope"].as_str().and_then(|s| self.of_scope(s)))
+            .or_else(|| detail["scope"].as_str().and_then(of_scope))
             // A folder made, copied or tracked before it was a project.
             .or_else(|| {
                 self.folders
@@ -147,6 +180,17 @@ fn seen_from(org: &str, at: Option<&str>) -> Place {
     }
 }
 
+/// Whether an organization's folder is there. The built-in one always is.
+fn is_there(org: &str) -> bool {
+    let plain = !org.is_empty() && !org.starts_with('.') && !org.contains(['/', '\\']);
+    org == DEFAULT || plain && orgs::root().is_some_and(|root| orgs::folder_of(&root, org).is_dir())
+}
+
+/// An organization as the lists have it, as [`Placing::listed`] says it.
+fn listed(org: &str) -> String {
+    if is_there(org) { org } else { DEFAULT }.to_string()
+}
+
 impl Engine {
     /// The organization a project belongs to. The quick chats' own project is in the built-in one.
     pub(super) fn org_of_project(&self, project: &Value) -> String {
@@ -163,13 +207,21 @@ impl Engine {
 
     /// Where everything is now, for an answer about one organization. One that is not there is not found.
     pub(super) fn placing(&self, org: &str) -> R<Placing> {
-        let mut known: HashSet<String> = orgs::root()
-            .map(|root| orgs::list(&root).into_iter().map(|l| l.id).collect())
-            .unwrap_or_default();
-        known.insert(DEFAULT.to_string());
-        if !known.contains(org) {
+        let mut placing = self.placed()?;
+        if !placing.known.contains(org) {
             return Err(not_found("organization", org));
         }
+        placing.only = self.things_of_some(&placing);
+        Ok(placing)
+    }
+
+    /// Where every project, task and team chat is now. It does not say whose the computer's things are
+    /// ([`Placing::only`]), which are read from more files.
+    pub(crate) fn placed(&self) -> R<Placing> {
+        let mut known: HashSet<String> = orgs::root()
+            .map(|root| orgs::folders(&root).into_iter().collect())
+            .unwrap_or_default();
+        known.insert(DEFAULT.to_string());
         let (projects, tasks, rooms) = self.db(|c| {
             Ok((
                 project_folder::all(c)?,
@@ -207,8 +259,218 @@ impl Engine {
             let at = placing.listed(r["org"].as_str().unwrap_or(""));
             placing.rooms.insert(id(r, "id"), at);
         }
-        placing.only = self.things_of_some(&placing);
         Ok(placing)
+    }
+
+    /// The organizations each account is limited to; one that every organization may use is not here.
+    pub(crate) fn orgs_of_accounts(&self) -> HashMap<String, Vec<String>> {
+        let limited = self.agents().account_orgs.clone();
+        limited.into_iter().filter(|(_, o)| !o.is_empty()).collect()
+    }
+
+    /// Whether a thing belongs to the open organization, or to none. What is not there, or cannot be placed, does not.
+    pub(crate) fn is_open_in(&self, thing: &Thing, open: &str) -> bool {
+        let here = |at: Option<At>| match at {
+            Some(At::Org(org)) => org == open,
+            Some(At::Computer) => true,
+            None => false,
+        };
+        match thing {
+            // One between two organizations, from before that was refused, is shown at both ends and goes from either.
+            Thing::Link(id) => self.row("links", *id).is_ok_and(|link| {
+                ["from_task", "to_task"].iter().any(|end| {
+                    let task = link[*end].as_i64().unwrap_or(0);
+                    here(self.at(&Thing::Task(task)))
+                })
+            }),
+            Thing::Folder(folder) => !self.holds_anothers(folder, open),
+            _ => here(self.at(thing)),
+        }
+    }
+
+    /// Whether an organization is there.
+    pub(crate) fn is_org(&self, org: &str) -> bool {
+        is_there(org)
+    }
+
+    /// Whether a folder is in, or has in it, a project of another organization than the open one.
+    fn holds_anothers(&self, folder: &str, open: &str) -> bool {
+        // Read as a share reads it. One that cannot be opened is refused there, in the words for what is wrong with it.
+        let Ok(asked) = crate::paths::real_folder(folder).map(PathBuf::from) else {
+            return false;
+        };
+        let Ok(projects) = self.db(project_folder::all) else {
+            return true;
+        };
+        projects
+            .iter()
+            .filter(|p| p["kind"] != chats::CHATS && listed(&self.org_of_project(p)) != open)
+            .map(|p| {
+                crate::paths::real_folder(p.folder())
+                    .map_or_else(|_| p.folder().into(), PathBuf::from)
+            })
+            .any(|project| asked.starts_with(&project) || project.starts_with(&asked))
+    }
+
+    /// The projects in these folders are in another organization now, as the settings file says, whoever changed it
+    /// (this page, `workroom config`, a text editor). What a person allowed for good was allowed in the one they left:
+    /// their "always allow" answers are taken out, those of their tasks too, and a folder shared between one of them
+    /// and what is now in another organization is no longer shared. It takes the database's and the record's lock, no
+    /// other ([`Engine::agents`]).
+    pub(crate) fn projects_moved(&self, folders: &[String]) {
+        for folder in folders {
+            if let Err(e) = self.leave_behind(folder) {
+                eprintln!(
+                    "workroom: the project {folder} is in another organization now, but what was always allowed in it \
+                     could not be taken back: {}",
+                    e.text
+                );
+            }
+        }
+    }
+
+    fn leave_behind(&self, folder: &str) -> R<()> {
+        let Some(project) = self.db(|c| project_folder::at(c, folder))? else {
+            return Ok(());
+        };
+        let id = project["id"].as_i64().unwrap_or(0);
+        // The project's coordinator talks in a quick chat, which goes where the project goes.
+        let grants = self.db(|c| {
+            let tasks = "DELETE FROM rules WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?1 OR lead_of = ?1)";
+            let all = c.unchecked_transaction().map_err(|e| e.to_string())?;
+            let of_tasks = db::exec(c, tasks, params![id])?;
+            let own = db::exec(c, "DELETE FROM project_rules WHERE project_id = ?1", params![id])?;
+            all.commit().map_err(|e| e.to_string())?;
+            Ok(of_tasks + own)
+        })?;
+        let shares = self.shares_across(id, folder)?;
+        for share in &shares {
+            self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE shares SET state = 'removed', decided_ts = ?1 WHERE id = ?2 AND state = 'allowed'",
+                    params![now(), share],
+                )
+            })?;
+        }
+        let still_shown = self.still_shown(folder);
+        if grants > 0 || !shares.is_empty() || !still_shown.is_empty() {
+            self.happened(
+                "workroom",
+                "project.left_behind",
+                &format!("project/{id}"),
+                json!({"project": id, "org": self.org_of_project(&project), "grants_dropped": grants, "shares": shares,
+                    "still_shown": still_shown,
+                    "why": "the project is in another organization now"}),
+            );
+        }
+        Ok(())
+    }
+
+    /// The folders that the project in `folder` shows its agents by its own settings (`agent.extra_ro`) and that hold a
+    /// project of another organization. A setting is not taken back: it is said, for the person to change.
+    pub(super) fn still_shown(&self, folder: &str) -> Vec<String> {
+        let agents = self.agents();
+        let own = |(key, value): &(&str, String)| *key == "agent.extra_ro" && !value.is_empty();
+        if !agents.own.get(folder).is_some_and(|v| v.iter().any(own)) {
+            return Vec::new();
+        }
+        let org = listed(agents.org_of(folder));
+        let shown = agents.for_dir(folder).extra_ro.iter();
+        shown
+            .map(|(from, _)| from.to_string())
+            .filter(|from| self.holds_anothers(from, &org))
+            .collect()
+    }
+
+    /// The folders shared now between the project `id`, whose folder is `folder`, and another organization than its
+    /// own: another's shared with it or a task of it, and its own shared with another's. By their numbers.
+    fn shares_across(&self, id: i64, folder: &str) -> R<Vec<i64>> {
+        let at = self.placed()?;
+        let rows = self.db(|c| db::rows(c, "SELECT * FROM shares WHERE state = 'allowed'", []))?;
+        let real = |folder: &str| {
+            crate::paths::real_folder(folder).map_or_else(|_| folder.into(), PathBuf::from)
+        };
+        let here = real(folder);
+        let number = |row: &Value, key: &str| row[key].as_i64().unwrap_or(0);
+        let crosses = |share: &Value| {
+            let shown = share["folder"].as_str().unwrap_or("");
+            let to = match number(share, "task_id") {
+                task if share["scope"] == "task" => at.of_task(task),
+                _ => at.of_project(number(share, "project_id")),
+            };
+            let its_own = to.is_some() && to == at.of_project(id);
+            let read = real(shown);
+            let about_it = read.starts_with(&here) || here.starts_with(&read);
+            (its_own || about_it) && to.is_none_or(|org| self.holds_anothers(shown, org))
+        };
+        let across = rows.iter().filter(|s| crosses(s));
+        Ok(across.map(|s| number(s, "id")).collect())
+    }
+
+    /// Where one thing is, by the rules of [`Placing`], read for it alone. `None`: it is not there, or cannot be placed.
+    fn at(&self, thing: &Thing) -> Option<At> {
+        let org = |org: &str| Some(At::Org(listed(org)));
+        let of = |table: &str, id: i64, key: &str| {
+            let row = self.row(table, id).ok()?;
+            row[key].as_i64().filter(|n| *n != 0)
+        };
+        let task = |id: i64| self.at(&Thing::Task(id));
+        match thing {
+            Thing::Org(id) => is_there(id).then(|| At::Org(id.clone())),
+            Thing::Project(id) => {
+                let project = self.row("projects", *id).ok()?;
+                // The quick chats' own project holds every organization's.
+                if project["kind"] == chats::CHATS {
+                    return Some(At::Computer);
+                }
+                org(&self.org_of_project(&project))
+            }
+            Thing::Task(id) => {
+                let row = self.row("tasks", *id).ok()?;
+                // A project's coordinator talks in a quick chat, which is that project's.
+                let project = match row["lead_of"].as_i64().unwrap_or(0) {
+                    0 => row["project_id"].as_i64()?,
+                    led => led,
+                };
+                match self.at(&Thing::Project(project)) {
+                    Some(At::Org(org)) => Some(At::Org(org)),
+                    _ => org(row["org"].as_str().unwrap_or("")),
+                }
+            }
+            Thing::Room(id) => org(self.row("rooms", *id).ok()?["org"].as_str().unwrap_or("")),
+            Thing::Proposal(id) => task(of("proposals", *id, "from_task")?),
+            Thing::Message(id) => task(of("messages", *id, "to_task")?),
+            Thing::Permission(id) => task(of("permissions", *id, "task_id")?),
+            Thing::Share(id) => match of("shares", *id, "task_id") {
+                Some(id) => task(id),
+                None => self.at(&Thing::Project(of("shares", *id, "project_id")?)),
+            },
+            Thing::Notice(id) => {
+                let row = self.row("notices", *id).ok()?;
+                let about = |key: &str| row[key].as_i64().filter(|n| *n != 0);
+                match (about("room_id"), about("task_id")) {
+                    (Some(room), _) => self.at(&Thing::Room(room)),
+                    (None, Some(id)) => task(id),
+                    (None, None) => Some(At::Computer),
+                }
+            }
+            Thing::Hook(id) => {
+                let hook = self.agents().hooks.get(id)?.clone();
+                if !hook.org.is_empty() {
+                    return org(&hook.org);
+                }
+                let project = self.db(|c| project_folder::at(c, &hook.project)).ok()??;
+                self.at(&Thing::Project(project["id"].as_i64()?))
+            }
+            Thing::Budget(id) => {
+                let agents = self.agents();
+                let budget = agents.budgets.iter().find(|b| b.id == *id)?;
+                Some(of_scope(&budget.scope.text()).map_or(At::Computer, |o| At::Org(listed(o))))
+            }
+            // Asked for by [`Engine::is_open_in`]: a link has two ends, a folder may hold several projects.
+            Thing::Link(_) | Thing::Folder(_) => None,
+        }
     }
 
     /// What [`Placing::only`] says, by the settings and the agents' files as they are now.
@@ -224,6 +486,12 @@ impl Engine {
                 only.entry(format!("tool/{id}"))
                     .or_default()
                     .push(user.org.clone());
+            }
+        }
+        // One with a key is for the organizations of its key, whoever names it. For none, it is no organization's.
+        for tool in &here.mcp {
+            if let Some(key) = tool.key().filter(|k| !k.orgs.is_empty()) {
+                only.insert(format!("tool/{}", tool.id), key.orgs.clone());
             }
         }
         for (id, hook) in &here.hooks {
@@ -245,7 +513,7 @@ impl Engine {
 
     /// Whether two tasks are in one organization, as the lists have it.
     pub(super) fn same_org(&self, a: i64, b: i64) -> R<bool> {
-        let placing = self.placing(DEFAULT)?;
+        let placing = self.placed()?;
         Ok(placing.of_task(a) == placing.of_task(b))
     }
 }
@@ -356,6 +624,13 @@ mod tests {
             ("settings.account.add", json!({"id": "press-login"})),
             ("account.rest", json!({"account": "press-login"})),
             ("settings.mcp.add", json!({"id": "printer"})),
+            (
+                "service.tool_choice",
+                json!({"id": "printer", "tool": "find", "choice": "off"}),
+            ),
+            ("tool.key.set", json!({"tool": "printer"})),
+            // Its tool is gone.
+            ("tool.key.remove", json!({"tool": "old", "orgs": ["press"]})),
             ("hook.add", json!({"id": "letters"})),
             // One that is gone, by what the entry says of it.
             (

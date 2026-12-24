@@ -220,6 +220,32 @@ def orgs(base, others):
         (folder / "org.md").write_text(good)
         check(h.call("POST", "/api/tasks", {"project_id": pb, "title": "x", "prompt": "x"})[0] == 200, "mended, it is used again with no restart")
 
+        # Workspaces, written by hand: read, and nothing of what an agent runs with changes.
+        shop, labs = folder / "workspaces" / "shop", folder / "workspaces" / "labs"
+        shop.mkdir(parents=True); labs.mkdir()
+        (shop / "workspace.md").write_text("---\nschema_version: 1\nname: The shop\nabout: What we sell\n---\n")
+        (labs / "workspace.md").write_text("---\nschema_version: 1\nname: Labs\nrules.commands: ask\n---\n")
+        yes, before = h.ok("GET", "/api/consent")["hash"], cfg.read_text()
+        own = lambda: next(p for p in h.ok("GET", "/api/state")["projects"] if p["id"] == pb)
+        check("workspace" not in own(), "a project that names no workspace is in none", str(own())[:300])
+        cfg.write_text(before.replace('org = "newsroom"', 'org = "newsroom"\nworkspace = "shop"'))
+        until(lambda: own().get("workspace") == "shop", "the project to be in its workspace", 10, 0.1)
+        news = next(o for o in h.ok("GET", "/api/orgs")["orgs"] if o["id"] == "newsroom")
+        check(news["ok"] and news["workspaces"][1] == {"id": "shop", "ok": True, "name": "The shop", "about": "What we sell", "projects": [pb]}
+              and news["workspaces"][0]["ok"] is False and "rules.commands" in {p["file"]: p["problem"] for p in news["problems"]}["orgs/newsroom/workspaces/labs/workspace.md"],
+              "an organization's workspaces are listed with their projects, and one whose file says more than a workspace can is said and not used", json.dumps(news)[:900])
+        check(h.ok("GET", "/api/consent")["hash"] == yes and own()["own_settings"] == [], "being in one is no setting of the project's agents, and asks nothing again", str(own())[:300])
+        r = subprocess.run([WORKROOM, "config", "orgs"], env=h.env, capture_output=True, text=True)
+        check("workspace shop   The shop" in r.stdout and "workspace labs   NOT USED" in r.stdout and "no workspace" not in r.stdout, "workroom config orgs lists them", r.stdout)
+        # Another organization may have one of the same name: a project that moves is in none there.
+        h.ok("POST", f"/api/projects/{pb}/settings", {"key": "org", "value": "default"})
+        check("workspace" not in own() and "workspace =" not in cfg.read_text(), "a project that moves to another organization leaves its workspace", cfg.read_text())
+        cfg.write_text(cfg.read_text() + f'\n[projects."{own()["path"]}"]\nworkspace = "shop"\n')
+        r = subprocess.run([WORKROOM, "config", "orgs"], env=h.env, capture_output=True, text=True)
+        check(r.returncode == 1 and 'its organization has no workspace "shop"' in r.stdout, "a project that names one its organization does not have is said", r.stdout + r.stderr)
+        cfg.write_text(before)
+        until(lambda: own()["org"] == "newsroom", "the project back in its organization", 10, 0.1)
+
         # The command line reads the same files.
         r = subprocess.run([WORKROOM, "config", "orgs"], env=h.env, capture_output=True, text=True)
         check(r.returncode == 1 and "newsroom   Newsroom" in r.stdout and "research   NOT USED" in r.stdout and "agent by-hand   NOT USED" in r.stdout and "agent editor   Editor (claude)" in r.stdout,

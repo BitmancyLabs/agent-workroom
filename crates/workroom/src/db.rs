@@ -133,6 +133,12 @@ CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEX
 CREATE TABLE IF NOT EXISTS workflow_files (org TEXT NOT NULL, id TEXT NOT NULL, sha TEXT NOT NULL, seen_ts INTEGER NOT NULL,
   PRIMARY KEY (org, id));
 CREATE TABLE IF NOT EXISTS mcp_changes (id TEXT PRIMARY KEY, ts INTEGER NOT NULL);
+-- what each service whose tools the person added says of them, and their choice for each (`engine/services/`)
+CREATE TABLE IF NOT EXISTS service_tools (server TEXT NOT NULL, tool TEXT NOT NULL, url TEXT NOT NULL, print TEXT NOT NULL,
+  said TEXT NOT NULL, was TEXT NOT NULL DEFAULT '', choice TEXT NOT NULL DEFAULT 'ask', gone INTEGER NOT NULL DEFAULT 0,
+  ts INTEGER NOT NULL, PRIMARY KEY (server, tool));
+CREATE TABLE IF NOT EXISTS service_looks (server TEXT PRIMARY KEY, url TEXT NOT NULL, ts INTEGER NOT NULL,
+  problem TEXT NOT NULL, details TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hook_seen (hook TEXT NOT NULL, msg_id TEXT NOT NULL, expires INTEGER NOT NULL,
   task_id INTEGER NOT NULL, PRIMARY KEY (hook, msg_id));
 CREATE TABLE IF NOT EXISTS workflow_prompts (sha TEXT PRIMARY KEY, org TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,
@@ -285,6 +291,7 @@ fn bring_up(conn: &Connection, steps: &[Step]) -> Result<bool, String> {
     for step in steps.iter().skip(before.2 as usize) {
         step(conn)?;
     }
+    crate::uid::bring_up(conn)?;
     folders::whole_rows(conn)?;
     if before.2 < steps.len() as i64 {
         conn.pragma_update(None, "user_version", steps.len() as i64)
@@ -404,6 +411,7 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
     let tx = write_tx(conn)?;
     missing_columns(&tx)?;
     folders::apart(&tx)?;
+    crate::uid::bring_up(&tx)?;
     folders::whole_rows(&tx)?;
     tx.commit().map_err(err)
 }
@@ -873,6 +881,7 @@ mod tests {
                 let c = open(&path).unwrap();
                 let mut n = 0i64;
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let began = std::time::Instant::now();
                     exec(
                         &c,
                         "INSERT OR REPLACE INTO news_told (id, ts) VALUES ('race', ?1)",
@@ -881,8 +890,9 @@ mod tests {
                     .unwrap();
                     n += 1;
                     // As a server writes: often, with a moment between (a loop with none would never let another
-                    // connection in, whatever the lock).
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    // connection in, whatever the lock). On a slow disk the write holds the lock for longer: a rest as
+                    // long as the write leaves the lock free half of the time there too.
+                    std::thread::sleep(began.elapsed().max(std::time::Duration::from_millis(1)));
                 }
                 n
             })
