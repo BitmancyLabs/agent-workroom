@@ -84,6 +84,7 @@ impl Engine {
         now.0 = seen;
         let read_anew = read.is_ok();
         let mut changed_tools = Vec::new();
+        let mut moved = Vec::new();
         match read {
             Ok((agents, words)) => {
                 // A tool changed or gone: what was answered "always allow" for it goes (`tools_changed_by_hand`).
@@ -101,6 +102,11 @@ impl Engine {
                     changed_tools.retain(|(changed, _)| changed != id);
                     changed_tools.push((id.clone(), true));
                 }
+                moved = projects
+                    .iter()
+                    .map(|dir| dir.to_string_lossy().into_owned())
+                    .filter(|dir| now.1.org_of(dir) != agents.org_of(dir))
+                    .collect();
                 now.1 = Arc::new(agents);
                 // A word that is none of its setting's is used as its narrowest, and said.
                 now.2 = words;
@@ -115,7 +121,10 @@ impl Engine {
         // After the agents' lock: the database has a lock of its own.
         drop(now);
         // Done before anyone runs with the changed tool; it takes the database's and the record's lock, no other.
-        page_reads::writing(|| self.tools_changed_by_hand(&changed_tools));
+        page_reads::writing(|| {
+            self.tools_changed_by_hand(&changed_tools);
+            self.projects_moved(&moved);
+        });
         if read_anew {
             self.settle_soon();
         }
@@ -541,6 +550,8 @@ impl Engine {
 
     /// The "always allow" answers that hold in a task: those given in it, and those given for its project.
     pub(crate) fn grants(&self, task_id: i64) -> Vec<rules::Grant> {
+        // A change of the settings file that takes some back is taken up first ([`Engine::projects_moved`]).
+        self.agents();
         self.db(|c| {
             db::rows(
                 c,

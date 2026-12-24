@@ -867,6 +867,13 @@ another's. A quick chat has no project of yours, so it is in the built-in organi
 starts it names one (`"org": "newsroom"`). A task keeps the organization it was made in: putting its project in
 another one later changes the next task, not this one.
 
+A project that goes to another organization leaves behind what you allowed for good in the one it was in. Its "always
+allow" answers and those of its tasks are taken out, so each is asked again; a folder shared between it and a project of
+another organization is shared no more, from a task's next turn; and its tasks no longer reach the others of their goal,
+nor these them. The record says what was taken back. It happens whoever moves it, on the page, with `workroom config` or
+in a text editor, when Workroom next reads the settings file. A move made while Workroom is not running is not noticed:
+take the answers back on the project's page then.
+
 **A workspace is a part of an organization**, such as its marketing or its research, and holds some of its projects. It is a
 folder in the organization's `workspaces/` (for the built-in one, `workspaces/` beside the settings file) with one file,
 `workspace.md`: a header with `schema_version: 1`, `name` and, if you like, `about`. Its projects name it beside their organization:

@@ -3,6 +3,7 @@ What the parts share is in flowlib.py."""
 # fits: crates/workroom/src/api/place.rs crates/workroom/src/engine/placing.rs crates/workroom/web-app/src/lib/call.ts
 import json
 import re
+import subprocess
 import threading
 import urllib.request
 from flowlib import check, idle, new_repo, Workroom
@@ -138,6 +139,7 @@ def places(base, others):
           "each task, project and team chat is where the record's part for an organization has it", f"{odd} of {lists}")
 
     lists_apart(h, pa, pb)
+    left_behind(h, base)
     answers_apart(h, pb)
 
     names = json.dumps(h.ok("GET", "/api/places"))
@@ -277,3 +279,65 @@ def lists_apart(h, pa, pb):
         check(letter[org] in said and letter[other] not in said and away and all(set(e) <= {"id", "ts", "task_id", "kind", "elsewhere"} for e in away),
               f"the live stream for {org} has its own words, and of {other} which task moved", said[max(0, said.find(letter[other]) - 200):][:400])
     check(all(w in json.dumps(heard[None]) for w in letter.values()), "one that names no organization has all")
+
+
+def left_behind(h, base):
+    """A project that goes to another organization leaves behind what was allowed for good in the one it was in: the
+    "always allow" answers of it and its tasks, and the folders shared across the line. Whoever moves it."""
+    folders = {name: new_repo(base / f"repo-moves-{name}") for name in ("goes", "stays", "beside")}
+    ids = {name: h.ok("POST", "/api/projects", {"path": str(f)})["id"] for name, f in folders.items()}
+    free = base / "moves-of-no-project"
+    free.mkdir()
+    goes, stays = ids["goes"], ids["stays"]
+    t = h.new_task(goes, "say ready", start=True, title="Goes along")
+    h.wait(t, idle)
+    asks = lambda name: (h.ok("POST", f"/api/tasks/{t}/prompt", {"text": f"bash touch {name}"}),
+                         h.wait(t, lambda v: v["permissions"] or (idle(v) and v["turns"][-1]["prompt"].endswith(name))))[1]["permissions"]
+
+    def allow():
+        """An answer for the project, one for the task, and folders shared in every direction."""
+        for scope, name in (("project", "one"), ("task", "two")):
+            asked = asks(name)
+            if asked:
+                h.ok("POST", f"/api/permissions/{asked[0]['id']}/answer", {"decision": "allow_always", "scope": scope, "prefix": f"touch {name}"})
+                h.wait(t, idle)
+        share = lambda to, folder: h.ok("POST", "/api/shares", {**to, "folder": str(folder)})["share"]
+        return {"across": [share({"project_id": goes}, folders["stays"]), share({"task_id": t, "for": "task"}, folders["beside"]),
+                           share({"project_id": stays}, folders["goes"])],
+                "kept": [share({"project_id": goes}, free), share({"project_id": stays}, folders["beside"])]}
+
+    def shared():
+        return {s["id"] for p in (goes, stays) for s in h.ok("GET", f"/api/projects/{p}/shares")["shares"]} \
+            | {s["id"] for s in h.ok("GET", f"/api/tasks/{t}/shares")["shares"]}
+
+    def command(*args):
+        subprocess.run([h.program, "config", "project", str(folders["goes"]), *args], env=h.env, check=True, capture_output=True)
+
+    moves = (("on the page", "press", lambda: h.ok("POST", f"/api/projects/{goes}/settings", {"key": "org", "value": "press"})),
+             ("with the command line", "desk", lambda: command("set", "org", "desk")))
+    h.ok("POST", "/api/orgs", {"id": "desk", "name": "Desk"})
+    for how, org, move in moves:
+        made = allow()
+        before = shared()
+        again = asks("one"), asks("two")
+        move()
+        after = shared()
+        entry = h.entries("project.left_behind")[-1:]
+        check(again == ([], []) and set(made["across"] + made["kept"]) <= before and after == before - set(made["across"]),
+              f"a project moved {how}: folders shared between two organizations are not any more, the others stay", f"{again} {made} {before} {after}")
+        check(entry and entry[0]["subject"] == f"project/{goes}" and entry[0]["detail"]["grants_dropped"] == 2 and entry[0]["detail"]["org"] == org
+              and sorted(entry[0]["detail"]["shares"]) == sorted(made["across"]), "and the record says once what was taken back", str(entry))
+        for name in ("one", "two"):
+            asked = asks(name)
+            check(len(asked) == 1, f"what was always allowed in it is asked again ({name})", str(asked))
+            if asked:
+                h.ok("POST", f"/api/permissions/{asked[0]['id']}/answer", {"decision": "deny"})
+                h.wait(t, idle)
+        for s in made["kept"]:
+            h.ok("POST", f"/api/shares/{s}/remove")
+    # Back beside the project whose folder it is shown: nothing crosses, and only what was allowed is asked again.
+    allow()
+    before = shared()
+    command("unset", "org")
+    check(shared() == before and h.entries("project.left_behind")[-1]["detail"]["shares"] == [] and len(asks("one")) == 1,
+          "moved to the organization the shared folders are of, it keeps them and asks again", str(h.entries("project.left_behind")[-1]))
