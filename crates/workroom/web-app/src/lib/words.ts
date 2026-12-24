@@ -15,7 +15,8 @@ export function titleFrom(prompt: string): string {
   const cut = line.slice(0, 79);
   // One long word (an address) has no earlier end near: it is cut where the room ends.
   const whole = /\s/.test(line[79]) ? cut : cut.replace(/\s+\S*$/, "");
-  return `${(whole.length > 40 ? whole : cut).replace(/[\uD800-\uDBFF]$/, "").replace(/[\s,;:.–—-]+$/, "")}…`;
+  const kept = (whole.length > 40 ? whole : cut).replace(/[\uD800-\uDBFF]$/, "");
+  return `${kept.replace(/[\s,;:.–—-]+$/, "") || kept}…`;
 }
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const short = (sha?: string | null) => (sha ?? "").slice(0, 10);
