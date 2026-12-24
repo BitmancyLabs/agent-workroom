@@ -339,9 +339,12 @@ impl Engine {
     /// One the person took back from the named agent since (its file is there and no longer names the tool) is not
     /// among them. A turn of which nothing is kept (its step reads the work, or tries things) is not given a tool for
     /// every agent: nobody chose it for that step, and what the tool changes is not in Workroom's hands. Nor is one
-    /// whose key is for other organizations.
+    /// whose key is for other organizations. A side question has none at all (`aside.rs`).
     fn tools_of_task(&self, task_id: i64, keeps_nothing: bool) -> R<Vec<String>> {
         let task = self.task(task_id)?;
+        if task.side_of != 0 {
+            return Ok(Vec::new());
+        }
         let mut tools: Vec<String> = task
             .agent_tools
             .split(',')

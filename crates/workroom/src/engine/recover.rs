@@ -437,8 +437,11 @@ impl Engine {
         // conversation too often in a row, or it is a team chat's (its room says what follows, `rooms.rs`).
         let on_purpose = !self.cut_why(turn).is_empty();
         let cuts = self.cuts_with(sid, turn);
-        let given_up = !on_purpose && cuts.unasked >= MOST_CUTS_IN_A_ROW;
+        // A side question is never asked again by itself: the page says that it was cut, and offers it.
+        let side = self.is_side(task_id);
+        let given_up = !side && !on_purpose && cuts.unasked >= MOST_CUTS_IN_A_ROW;
         let again = author
+            && !side
             && !stopped
             && !given_up
             && self.again_after_restart(cut, task_id, on_purpose, !commit.is_empty());
@@ -472,7 +475,9 @@ impl Engine {
                 params![outcome, turn],
             )
         });
-        let text = if asks_again {
+        let text = if side {
+            "Workroom was restarted before this was answered. Nothing goes on by itself: ask again if you still want to know."
+        } else if asks_again {
             "Workroom was restarted while this turn ran. Its team chat asks the agent again by itself."
         } else if author && access.tries() {
             said_of_tried(again, !asked.is_empty(), stopped, given_up)
@@ -514,7 +519,7 @@ impl Engine {
         // The bell tells of a turn that waits for a follow-up: nobody stopped it, and the item does not wait as
         // one whose turn ended. One that goes on by itself, or that the person stopped, needs nobody told. A team
         // chat's agent tells nothing of its own (its room does).
-        if author && !again && !stopped {
+        if author && !again && !stopped && !side {
             self.notice_interrupted(task_id, turn, given_up, access);
         }
     }

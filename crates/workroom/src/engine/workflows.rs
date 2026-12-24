@@ -700,7 +700,7 @@ impl Engine {
         let on_it = self.db(|c| {
             db::one(
                 c,
-                "SELECT COUNT(*) AS n FROM tasks WHERE workflow = ?1 AND (org = ?2 OR (?2 = 'default' AND org = '')) \
+                "SELECT COUNT(*) AS n FROM seen_tasks WHERE workflow = ?1 AND (org = ?2 OR (?2 = 'default' AND org = '')) \
                  AND state NOT IN ('merged', 'done', 'discarded')",
                 params![id, org],
             )
@@ -1182,7 +1182,7 @@ impl Engine {
                 db::rows(
                     c,
                     "SELECT id, title, state, note, org, workflow, workflow_sha, step, visits, named_agent, agent_name, created_ts, \
-                     step_ts, flow, parent_id, own_agent FROM tasks WHERE project_id = ?1 ORDER BY id",
+                     step_ts, flow, parent_id, own_agent FROM seen_tasks WHERE project_id = ?1 ORDER BY id",
                     params![project_id],
                 )
             })

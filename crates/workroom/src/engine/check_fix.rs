@@ -759,9 +759,12 @@ impl Engine {
         self.checked_project(task_id).is_some()
     }
 
-    /// The project of this task, when `run_check` is offered in it.
+    /// The project of this task, when `run_check` is offered in it. Never in a side question.
     pub(super) fn checked_project(&self, task_id: i64) -> Option<Value> {
         let task = self.row("tasks", task_id).ok()?;
+        if self.is_side(task_id) {
+            return None;
+        }
         self.row("projects", task["project_id"].as_i64().unwrap_or(0))
             .ok()
             .filter(|p| {

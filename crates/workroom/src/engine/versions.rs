@@ -572,7 +572,7 @@ impl Engine {
             .db(|db| {
                 db::one(
                     db,
-                    "SELECT id, title FROM tasks WHERE project_id = ?1 AND id != ?2 AND (merge_sha = ?3 OR id = ?4) \
+                    "SELECT id, title FROM seen_tasks WHERE project_id = ?1 AND id != ?2 AND (merge_sha = ?3 OR id = ?4) \
                      ORDER BY merge_sha = ?3 DESC LIMIT 1",
                     params![project, m.task_id, c.commit, finished_task(&c.message).unwrap_or(0)],
                 )

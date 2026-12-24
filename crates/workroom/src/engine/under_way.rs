@@ -31,7 +31,7 @@ impl Engine {
                 db::rows(
                     c,
                     // A task from before organizations has none written, and is in the built-in one.
-                    "SELECT id, project_id, title, state, step, step_ts, created_ts, flow, workflow, workflow_sha FROM tasks \
+                    "SELECT id, project_id, title, state, step, step_ts, created_ts, flow, workflow, workflow_sha FROM seen_tasks \
                      WHERE workflow = ?1 AND COALESCE(NULLIF(org, ''), ?2) = ?3 AND (state NOT IN ('merged', 'done', 'discarded') \
                        OR (state = 'done' AND step_ts > ?5)) \
                      ORDER BY step_ts DESC, id DESC LIMIT ?4",

@@ -319,7 +319,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, title, project_id, source = '' AND parent_id = 0 AS persons FROM tasks WHERE state != 'discarded'",
+                    "SELECT id, title, project_id, source = '' AND parent_id = 0 AS persons FROM seen_tasks WHERE state != 'discarded'",
                     [],
                 )
             })?
@@ -388,7 +388,7 @@ impl Engine {
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT id, prompt, created_ts FROM tasks \
+                "SELECT id, prompt, created_ts FROM seen_tasks \
                  WHERE state != 'discarded' AND lead_of = 0 AND room = '' ORDER BY id DESC",
                 [],
             )

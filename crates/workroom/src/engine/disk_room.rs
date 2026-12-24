@@ -590,7 +590,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, worktree FROM tasks WHERE state IN ('merged', 'done') AND worktree != '' ORDER BY id",
+                    "SELECT id, worktree FROM seen_tasks WHERE state IN ('merged', 'done') AND worktree != '' ORDER BY id",
                     [],
                 )
             })
@@ -706,7 +706,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, title, project_id, worktree FROM tasks WHERE state IN ('new', 'idle', 'merged', 'done') ORDER BY id",
+                    "SELECT id, title, project_id, worktree FROM seen_tasks WHERE state IN ('new', 'idle', 'merged', 'done') ORDER BY id",
                     [],
                 )
             })

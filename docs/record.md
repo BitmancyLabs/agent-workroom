@@ -214,6 +214,8 @@ prints it as it is. Another document that names an action names one of these.
 | `task.done` | ended it: nothing had changed, so there was nothing to bring in | Workroom |
 | `task.hand_over` | gave the next move to the person: {why} | Workroom |
 | `task.discard` | discarded | Workroom |
+| `side.ask` | asked on the side: {text} | Workroom |
+| `side.discard` | discarded a side question | Workroom |
 | `try.make` | gave one task to {count} agents | Workroom |
 | `try.keep` | kept task {kept}, one of {count} attempts at the same work | Workroom |
 | `try.none` | kept none of {count} attempts at the same work | Workroom |

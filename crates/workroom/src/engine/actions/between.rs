@@ -16,7 +16,7 @@ const ENDED: &str = "ended";
 /// ([`Claim`]), and it is gone when the item is let go.
 const ACTS: &str = "acts";
 /// The items whose row says one of the two.
-const ITEMS: &str = "SELECT id, state, step, workflow, workflow_sha, flow FROM tasks \
+const ITEMS: &str = "SELECT id, state, step, workflow, workflow_sha, flow FROM seen_tasks \
      WHERE flow LIKE '%\"acts\":{%' OR flow LIKE '%\"ended\":%'";
 
 /// Is there anything in the step's list for `trigger`?

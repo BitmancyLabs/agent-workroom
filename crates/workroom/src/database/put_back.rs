@@ -375,6 +375,14 @@ const MAY: &[May] = &[
         only_same: Some("named_agent"),
         unknown: None,
     },
+    // A side question only reads, and has no tools: one that is one in either stays one.
+    May {
+        table: "tasks",
+        column: "side_of",
+        now: "max(n.side_of, {c})",
+        only_same: None,
+        unknown: None,
+    },
     May {
         table: "projects",
         column: "lead_may",

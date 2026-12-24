@@ -160,7 +160,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, title FROM tasks WHERE project_id = ?1 AND id <> ?2 AND state = ?3 \
+                    "SELECT id, title FROM seen_tasks WHERE project_id = ?1 AND id <> ?2 AND state = ?3 \
                      ORDER BY id DESC LIMIT ?4",
                     params![
                         task.project_id,
@@ -216,7 +216,7 @@ impl Engine {
         self.db(|c| {
             db::one(
                 c,
-                "SELECT COUNT(*) AS n FROM events e JOIN tasks t ON t.id = e.task_id \
+                "SELECT COUNT(*) AS n FROM events e JOIN seen_tasks t ON t.id = e.task_id \
                  WHERE t.project_id = ?1 AND e.kind = 'note' AND e.data LIKE ?2",
                 params![project_id, format!("%{mark}%")],
             )
@@ -272,7 +272,7 @@ impl Engine {
             .db(|c| {
                 db::one(
                     c,
-                    "SELECT COUNT(*) AS n FROM events e JOIN tasks t ON t.id = e.task_id \
+                    "SELECT COUNT(*) AS n FROM events e JOIN seen_tasks t ON t.id = e.task_id \
                      WHERE COALESCE(t.org, '') = (SELECT COALESCE(org, '') FROM tasks WHERE id = ?1) \
                      AND e.kind = 'note' AND e.data LIKE '%\"initiative_unset\":true%'",
                     params![ctx.task_id],

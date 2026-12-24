@@ -12,6 +12,7 @@
 //! - **Every start asks here** (`Engine::place`), from `begin_turn_with`, under the start lock and before the task's
 //!   files are copied. The place is taken there and kept until the turn is written or its start fails, so two starts
 //!   never get the same one. A start that has to wait is no error: it gives [`IN_LINE`] for the turn's id.
+//! - **A side question never stands in line** (`aside.rs`): with no room it is refused, and says so.
 //! - **Quick chats and a project's coordinator never wait**; an answer to an agent's question goes into the turn that
 //!   asked and starts none. They count on their account and not on the machine, as a turn that only reads does.
 //! - **The next one starts** when a turn ends, when the person changes the line, and with the schedules' look every
@@ -329,9 +330,40 @@ impl Engine {
         }
     }
 
-    /// Quick chats, a team chat's among them, and a project's coordinator: talking never waits.
+    /// Quick chats, a team chat's among them, a project's coordinator, and a side question: talking never waits.
     fn never_waits(&self, task_id: i64) -> bool {
-        self.is_chat(task_id) || self.is_lead(task_id)
+        self.is_chat(task_id) || self.is_lead(task_id) || self.is_side(task_id)
+    }
+
+    /// Why a side question (`aside.rs`) has no room now, by the limits the person set: it does not stand in line, and is
+    /// not started then. None when there is room.
+    pub(super) fn no_room_beside(&self, account: &str) -> R<Option<String>> {
+        let room = lock(&self.room);
+        let limits = self.room_limits(&room);
+        if limits.none() {
+            return Ok(None);
+        }
+        let using = self.using(&room)?;
+        let its = Self::room_of_account(&self.agents(), account);
+        let on = using.values().filter(|u| u.account == its).count() as u64;
+        if let Some(n) = limits.accounts.get(&its).filter(|n| **n > 0 && on >= **n) {
+            return Ok(Some(format!(
+                "{} is busy: you let {} run on it at once",
+                self.account_name(account),
+                turns_words(*n)
+            )));
+        }
+        let builds = using.values().any(|u| u.builds);
+        Ok(limits
+            .free
+            .filter(|free| builds && *free < limits.memory * GB)
+            .map(|free| {
+                format!(
+                    "this computer is short of memory: {:.1} GB is free, and you want {} GB to stay free",
+                    free as f64 / GB as f64,
+                    limits.memory
+                )
+            }))
     }
 
     /// The turns that take room now, by task: those that run, those a restart cut and that go on by themselves (they

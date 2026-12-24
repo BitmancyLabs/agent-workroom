@@ -34,6 +34,7 @@ import { keysAsked, useKeyWords, withKeys } from "../lib/keys";
 import { SIDE_KEY, useKeptOpen } from "../lib/panels";
 import { usePageKeys } from "./pageKeys";
 import { live, type LiveStatus } from "../live";
+import { SideView } from "../task/Sides";
 import { TaskView } from "../task/TaskView";
 import { BellPhone, BellRow } from "./Bell";
 import { Beside } from "./Beside";
@@ -190,6 +191,7 @@ export function Shell() {
           <section id="view-sandbox" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
           {/* The pages built from the kit: styled by its classes, not page.css. */}
           <section id="view-project" className="view kit wb-enter fill-mode-backwards" hidden={!shows("project")}>{isOpen && route.view === "project" && <ProjectPage key={route.n} />}</section>
+          <section id="view-side" className="view kit wb-enter fill-mode-backwards" hidden={!shows("side")}>{isOpen && route.view === "side" && <SideView />}</section>
           {LATER.map((v) => (
             <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v)}>{isOpen && route.view === v && <Fetched part={laterPages}>{({ KIT_PAGES }) => { const P = KIT_PAGES[v]; return <P key={route.n} />; }}</Fetched>}</section>
           ))}

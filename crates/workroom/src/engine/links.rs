@@ -67,9 +67,12 @@ impl Engine {
         })
     }
 
-    /// A task that can be linked: one that is there, is not a quick chat, and was not discarded.
+    /// A task that can be linked: one that is there (a side question is no task), is not a quick chat, and was not discarded.
     fn linkable(&self, task_id: i64) -> R<rows::Task> {
         let task = self.task(task_id)?;
+        if task.side_of != 0 {
+            return Err(not_found("task", task_id));
+        }
         if self.is_chat(task_id) {
             return Err(no(400, "a quick chat has no links: make it a task first"));
         }

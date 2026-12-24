@@ -36,7 +36,7 @@ impl Engine {
             .db(|c| {
                 db::one(
                     c,
-                    "SELECT COUNT(*) AS n FROM tasks WHERE parent_id = ?1",
+                    "SELECT COUNT(*) AS n FROM seen_tasks WHERE parent_id = ?1",
                     params![task_id],
                 )
             })
@@ -183,7 +183,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, title, state, step, workflow, workflow_sha FROM tasks WHERE parent_id = ?1 ORDER BY id",
+                    "SELECT id, title, state, step, workflow, workflow_sha FROM seen_tasks WHERE parent_id = ?1 ORDER BY id",
                     params![task_id],
                 )
             })

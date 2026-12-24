@@ -170,6 +170,37 @@ impl Engine {
             return Err(no(400, "only a quick chat is carried into a task"));
         }
         let task = self.task(task_id)?;
+        let (kept, whole) = self.newest_said(task_id)?;
+        let mut prompt = format!(
+            "This task carries on from a quick chat, \"{}\". What was said there:\n\n",
+            task.title
+        );
+        if !whole {
+            prompt.push_str("(the start of the chat is left out)\n\n");
+        }
+        for m in kept {
+            prompt.push_str(&m);
+            prompt.push_str("\n\n");
+        }
+        prompt.push_str("What to do now, in this project:\n");
+        // The agent the chat ran as: the task carries on with it where its project offers it. So does the named agent the
+        // chat was held with, unless the chat was moved to another account since.
+        let kind = self.agent_id(task_id);
+        let org = if task.org.is_empty() {
+            crate::orgs::DEFAULT
+        } else {
+            &task.org
+        };
+        let named = agents_page::named_agent(org, &task.named_agent)
+            .ok()
+            .filter(|a| a.runs_as() == kind)
+            .map(|a| a.id);
+        Ok(json!({"title": task.title, "prompt": prompt, "kind": kind, "agent": named}))
+    }
+
+    /// What was said in a task's conversation, as text for an agent that has not read it: the newest messages, as many
+    /// as [`MAX_CARRY`] holds, in their order; and whether that is all of them.
+    pub(super) fn newest_said(&self, task_id: i64) -> R<(Vec<String>, bool)> {
         let events = self.db(|c| {
             db::rows(
                 c,
@@ -224,9 +255,10 @@ impl Engine {
             }
         }
         let said: Vec<String> = said.iter().map(Said::words).collect();
-        let mut kept: Vec<&String> = Vec::new();
+        let all = said.len();
+        let mut kept: Vec<String> = Vec::new();
         let mut size = 0;
-        for m in said.iter().rev() {
+        for m in said.into_iter().rev() {
             if size + m.len() > MAX_CARRY && !kept.is_empty() {
                 break;
             }
@@ -234,31 +266,8 @@ impl Engine {
             kept.push(m);
         }
         kept.reverse();
-        let mut prompt = format!(
-            "This task carries on from a quick chat, \"{}\". What was said there:\n\n",
-            task.title
-        );
-        if kept.len() < said.len() {
-            prompt.push_str("(the start of the chat is left out)\n\n");
-        }
-        for m in kept {
-            prompt.push_str(m);
-            prompt.push_str("\n\n");
-        }
-        prompt.push_str("What to do now, in this project:\n");
-        // The agent the chat ran as: the task carries on with it where its project offers it. So does the named agent the
-        // chat was held with, unless the chat was moved to another account since.
-        let kind = self.agent_id(task_id);
-        let org = if task.org.is_empty() {
-            crate::orgs::DEFAULT
-        } else {
-            &task.org
-        };
-        let named = agents_page::named_agent(org, &task.named_agent)
-            .ok()
-            .filter(|a| a.runs_as() == kind)
-            .map(|a| a.id);
-        Ok(json!({"title": task.title, "prompt": prompt, "kind": kind, "agent": named}))
+        let whole = kept.len() == all;
+        Ok((kept, whole))
     }
 
     /// A task was made from a chat: the chat says where it went, and so does the record.

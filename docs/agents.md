@@ -2158,6 +2158,37 @@ A turn that tries things in a copy (`access: try`) does start in plan mode: ther
 approve the plan the agent tries it. That approval is for this turn alone, and nothing of what it tries is kept: the task
 stays in plan mode, so the next step that changes the work shows you a plan first.
 
+## Side questions
+
+"Ask on the side", in a task's head, asks something about the task while its agent goes on. The answer comes from a side
+agent: a copy of the task's agent, with the same account, model and thinking level, which knows the conversation so far
+and may read the task's files. It changes nothing, and the task never sees the question or the answer. It opens beside
+the conversation, or over it as a sheet on a narrow window or a phone. A task's side questions are listed there and in
+its details; each can be asked further, stopped and discarded.
+
+- **Add to the task** puts an answer in the task's reply box as a quote, below what is typed there. Nothing is sent until
+  you send it.
+- **What it costs.** The side agent reads the whole conversation first, so a first question costs more than the next ones.
+  With a Claude subscription, what was read is kept for an hour: within it, most of the conversation is cheap to read
+  again. The page says before the first question which of the two holds, by when the task last worked, and says nothing
+  of time where what is read is not kept for an hour. What an answer cost stands under it. It counts on the task's
+  budgets, once.
+- **The files are those of the last commit.** What the task's agent has changed in its running turn is not in them, and the
+  side agent is told so.
+- **It asks for nothing.** It has no tool servers and none of Workroom's tools, and what would need your permission is
+  refused. So it reads no web pages through Workroom.
+- **It never waits.** One side question of a task runs at a time. Where the account or the machine has no room for one more
+  agent, the page says so and nothing is started. An answer that a restart of Workroom cut is not begun again: the page
+  says that it was cut, and Ask again asks it again.
+- **After Finish** the answers stay to be read until you discard them, and no more can be asked. Discarding the task takes
+  its side questions with it.
+- Only Claude Code can continue a copy of a conversation. The side agent of any other program gets the newest part of
+  the conversation as text, up to 16,000 characters, and may not know what came before. The page says so. The same holds
+  for Claude Code where the conversation's file is gone: it deletes old ones by itself (after 30 days unless set
+  otherwise).
+- There are none in quick chats and team chats, and none in a project whose agents work without a sandbox: nothing would
+  hold the side agent to reading there.
+
 ## What is different from Claude Code
 
 - **A different wall.** Claude Code's managed settings keep its tools away from its sign-in file while it is there. The
