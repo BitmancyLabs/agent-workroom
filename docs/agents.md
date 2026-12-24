@@ -381,7 +381,8 @@ reading their conversations again, and none ran beside another.
   server, run beside it or take turns with it. What it does with that is its own judgment and your notes; Workroom
   forbids nothing.
 - When a task's turn starts while other tasks' turns already use all the server answers at once, the task says so
-  once, naming them: its agent takes turns with them, so it will be slower than usual.
+  once, naming them: its agent takes turns with them, so it will be slower than usual. Tasks of another organization
+  are counted, not named.
 
 To let the agents of one server run side by side, start it with more slots. With llama.cpp, `--parallel N` with
 `--kv-unified` keeps one pool of room that every slot draws on, so one agent can still use most of it; without
