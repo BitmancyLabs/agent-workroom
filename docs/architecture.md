@@ -1244,29 +1244,39 @@ it was before. What is promised of them:
   stop Workroom is told of (SIGTERM, SIGINT, SIGHUP: its service stopped, a reboot, Ctrl+C), which it writes on the
   turns that run in the moment before it ends (`engine/stopping.rs`, two seconds at most). A check a restart cuts runs
   again, for whoever asked for it.
-- **A restart waits for running work, up to a limit.** This reverses an earlier choice, that an update never waits
-  because a cut turn goes on by itself: it does, but each cut costs a fresh start and a half-done test run, and
-  updates close together cut a slow turn again and again. A restart asked for (`POST /api/restart`: the page, or
-  `workroom service restart`) starts no new turn from then on, and happens when no turn, check or workflow command
-  runs any more, or after `restart.wait_minutes` (15 unless changed; `{"now": true}` does not wait). What would have
-  started is kept: a message in its line, any other turn in the store (`resume_after_limit`, `held`), and starts after
-  the restart, or at once when the person calls it off (`POST /api/restart/cancel`). `GET /api/restart` says what is
-  waited for. A turn whose files are still being copied into its sandbox counts as running and is waited for even past
-  the limit, since nothing in the store says yet that it is there; a Stop finds it too. A turn cut in the end stays marked as running, so the start treats it as any cut turn; that it was cut on
-  purpose is in a field of its own (`turns.cut_why`), which its agent, the task's conversation and the page say. For a
-  service, systemd restarts it once the wait is over, so a new unit file is used. A plain `systemctl restart` or
-  `stop`, a signal and the machine going down end Workroom at once, as before: systemd's own stop has 30 seconds, and
-  a longer one would hold up a shutdown.
-- **A turn that was cut on purpose is waited for longer, and holds nobody up.** While such a turn runs, a restart takes
-  up to `restart.wait_longer_minutes` in all (60 unless changed; 0: no longer than for any other). It then has two
-  parts: an open one, in which new turns start as usual, and the closing one described above, in which none does. The
-  closing part begins when no such turn runs any more, or when `restart.wait_minutes` are left of the whole; so a
-  restart always has an end, and new work is never held longer than before. `wait_minutes` in the request (`--wait`) is
-  the closing part of this one restart, `at_most_minutes` (`--at-most`) the most for all of it. A turn that has waited
-  two minutes for the person's answer is not waited for longer.
+- **A restart waits for running commands, not for turns.** A restart asked for (`POST /api/restart`: the page, or
+  `workroom service restart`) happens when no command that takes long runs any more (a check, a build or test command
+  an agent's turn runs in the heavy line, a workflow's command; `engine/check_line.rs`), or after
+  `restart.wait_minutes` (10 unless changed; 0 and `{"now": true}` do not wait). The time is one, counted from the
+  ask: `wait_minutes` in the request (`--wait`) sets it for this one restart, `at_most_minutes` (`--at-most`) is a cap
+  on it, and an ask that comes while it waits can only make it sooner. From the ask on no new turn starts and no new
+  command that takes long (none that goes through that line, also one known to be small): a turn that asks for one
+  stands in line and is told why; what an agent runs itself in its sandbox, such as git or reading files, goes on. A
+  check that runs in the project's CI is not waited for: its runs go on there while Workroom restarts, and the check
+  that begins again afterwards reads them, so a cut costs it nothing. The one
+  exception is a workflow's own command: nothing of a workflow is run again after a restart, so one that comes due
+  during the wait still starts, and is waited for from when it is asked for, also while it waits for room on the
+  machine. Once the wait is over and the restart is being made, none starts at all: it would only be cut. A workflow's
+  command that is cut in the end is not run again, and its task says so (`GET /api/restart` marks it `again: false`).
+  What would have started is kept: a message in its line, any other turn in the store (`resume_after_limit`, `held`), and
+  starts after the restart, or at once when the person calls it off (`POST /api/restart/cancel`). `GET /api/restart`
+  says what is at work and, for each, whether the restart waits for it (`waited`). A turn whose files are still being
+  copied into its sandbox is waited for even past the limit, since nothing in the store says yet that it is there; a
+  Stop finds it too. A turn cut in the end stays marked as running, so the start treats it as any cut turn; that it
+  was cut on purpose is in a field of its own (`turns.cut_why`), which its agent, the task's conversation and the page
+  say. For a service, systemd restarts it once the wait is over, so a new unit file is used. A plain
+  `systemctl restart` or `stop`, a signal and the machine going down end Workroom at once, as before: systemd's own
+  stop has 30 seconds, and a longer one would hold up a shutdown.
+- **Why not for turns.** This reverses two earlier choices: that a restart waits for running turns to end, and that a
+  turn cut before is waited for longer (`restart.wait_longer_minutes`, which is retired: a settings file that still
+  has it is read, and it does nothing). Measured on a busy install, turns ran for one to three hours, so a wait of 40
+  minutes spared almost none of them, held every update back by that long, and still cut the commands inside them. A
+  cut turn costs little: its conversation is kept, and it goes on within a minute or two. A cut command costs its
+  whole run so far, often many minutes. So the wait is spent where the loss is. How often a turn was cut before is
+  still said where a restart waits, and three stops in a row that nobody asked for still leave a turn to the person.
 - **A Workroom that runs keeps the two programs it started with** (`programs.rs`). An update puts its files in place
-  before it asks for the restart, and the open part lets turns start after that; they would run the old Workroom with
-  the next version's `workroom-fence`. So each start copies `workroom` and `workroom-fence` into `programs/PID/` of the
+  before it asks for the restart, and until the ask turns and commands start as usual, and a check that runs when it is
+  asked starts its next step after that; they would run the old Workroom with the next version's `workroom-fence`. So each start copies `workroom` and `workroom-fence` into `programs/PID/` of the
   data folder, checks that both run there, and starts every sandbox from that copy; the start's own sandbox trial uses
   it too. Where a sandbox is shown `workroom` itself (read-only, as before), it is shown the copy. This loosens nothing:
   the copies are the files that were installed, byte for byte; the folder is the person's alone (0700, the files 0500),
@@ -1277,7 +1287,7 @@ it was before. What is promised of them:
   A debug build that is asked to (`WORKROOM_TEST_PROGRAMS_LINKED`, for the tests, which start a Workroom several hundred
   times a run) gives the two files a second name there instead of a copy, with the installed files' own rights; no
   release build reads that. Where they cannot be made, the
-  installed programs are used as before, the start says so, and there is no open part. The test is `flow_restart_cuts.py`:
+  installed programs are used as before, and the start says so. The test is `flow_restart_cuts.py`:
   a task starts while the installed sandbox program is one that cannot run.
 - **Work that a restart cut comes back beside the page.**
   The page does not wait for that work either: it opens first, and each task's work comes back beside it, four tasks

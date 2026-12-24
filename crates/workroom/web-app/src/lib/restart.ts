@@ -1,30 +1,39 @@
-// A restart of Workroom asked for on the page (`/api/restart`). It waits for running work to end, so most of the time
-// the answer is only that it is planned, and the line under the top bar (shell/Restarting.tsx) says for what. Where it
-// happens right after the answer, the page waits here for the new start and loads again.
+// A restart of Workroom asked for on the page (`/api/restart`). It waits for running checks and other long commands to
+// end, not for turns. While it waits the answer is only that it is planned, and the line under the top bar
+// (shell/Restarting.tsx) says for what. Where it happens right after the answer, the page waits here for the new start
+// and loads again.
 import { api } from "./api";
 import { openNow } from "./call";
 
-// `cuts`: how often in a row a restart cut its turn before. `longer`: the restart waits longer for it, for that reason.
-export type AtWork = { task: number; title: string; what: "turn" | "check" | "workflow"; since: number; asks: boolean; cuts: number; longer: boolean };
-// `closing`: no new turn starts any more. Before that part new turns start as usual, until `closes` at the latest.
-export type Waiting = { since: number; until: number; closing: boolean; closes: number; update: boolean; port: number; at_work: AtWork[] };
+// `cuts`: how often in a row a restart cut its turn before. `runs`: the command of its that takes long and runs now, in
+// words ("The project's check"), or "". `waited`: the restart waits for it. It does for such a command and for
+// Workroom's own work between two things, not for a turn. `again`: false for a command that nothing runs again after a
+// restart that cut it (a workflow's command).
+export type AtWork = { task: number; title: string; what: "turn" | "check" | "workflow"; since: number; asks: boolean; cuts: number; runs: string; waited: boolean; again?: boolean };
+export type Waiting = { since: number; until: number; update: boolean; port: number; at_work: AtWork[] };
 export type Restart = { run: string; waiting: Waiting | null; failed: string };
 
 export const timesWords = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 
-/** What holds the restart up in one task, beside its title. */
-export const workWords = (w: AtWork) => (w.what === "check" ? "its check runs" : w.what === "workflow" ? "its workflow runs"
-  : w.asks ? "waits for your answer" : "its agent works") + (w.cuts ? `; cut ${timesWords(w.cuts)} before` : "");
+/** What goes on in one task that a restart would cut, beside its title. */
+export const workWords = (w: AtWork) => (w.runs ? `${w.runs.charAt(0).toLowerCase()}${w.runs.slice(1)} runs`
+  : w.what === "check" ? (w.waited ? "its check runs" : "its check stands in line") : w.what === "workflow" ? "its workflow runs"
+  : w.asks ? "waits for your answer" : w.waited ? "Workroom is at work on it" : "its agent works") + (w.cuts ? `; cut ${timesWords(w.cuts)} before` : "");
 
-/** The tasks the line under the top bar names: before the closing part, those that make the restart wait longer. */
-export const waitedFor = (w: Waiting) => (w.closing ? w.at_work : w.at_work.filter((x) => x.longer));
+/** What becomes of a workflow's command that the restart cuts: unlike a turn or a check, nothing runs it again. */
+export const NOT_AGAIN = "A workflow's command that still runs then is cut and is not run again by itself: its task says so, and waits for you.";
+
+/** The tasks the restart waits for, which the line under the top bar names. */
+export const waitedFor = (w: Waiting) => w.at_work.filter((x) => x.waited);
 
 /** What a restart that waits means for one task that it would cut; "" for any other. `at` writes a time. */
 export function mayBeCut(w: Waiting | null | undefined, task: number, at: (ts: number) => string): string {
   const own = w?.at_work.find((x) => x.task === task);
   if (!w || !own) return "";
-  const cut = own.cuts ? ` It was cut ${timesWords(own.cuts)} before${own.longer ? ", so Workroom waits longer for it" : ""}.` : "";
-  return `Workroom is about to restart. If this still runs at ${at(w.until)} it is cut, and goes on by itself after the restart.${cut}`;
+  const cut = own.cuts ? ` It was cut ${timesWords(own.cuts)} before.` : "";
+  if (own.waited && own.again === false) return `Workroom is about to restart, and waits until ${at(w.until)} at the latest for the workflow's command here. ${NOT_AGAIN}${cut}`;
+  if (own.waited) return `Workroom is about to restart, and waits until ${at(w.until)} at the latest for what runs here now. What still runs then is cut, and the task goes on by itself after the restart.${cut}`;
+  return `Workroom is about to restart, at ${at(w.until)} at the latest. It waits for commands that run, not for turns: what still runs here then is cut, and goes on by itself after the restart.${cut}`;
 }
 
 /** The page's address after the restart, when it is not this one. */
@@ -35,7 +44,7 @@ export function movedTo(port: number | undefined, here: { href: string; port: st
   return next.href;
 }
 
-/** Asks for a restart: `now` does not wait for running work. "planned": it waits. Otherwise this ends with the page
+/** Asks for a restart: `now` does not wait for anything that runs. "planned": it waits. Otherwise this ends with the page
  *  loading again, or "gone" when the new start did not answer. */
 export async function restartWorkroom(now = false): Promise<"planned" | "gone" | "loading"> {
   const r = await api<{ restarting: boolean; port: number; restart: Restart }>("POST", "/api/restart", now ? { now: true } : {});

@@ -1,7 +1,7 @@
 """The flow check's `restart_words` part, in a Workroom of its own: `flow.py WORKROOM --only restart_words` runs it alone.
 What the parts share is in flowlib.py."""
 import http.client, pathlib, signal, sqlite3, subprocess, time
-from flowlib import check, idle, new_repo, says, until, Workroom, WORKROOM
+from flowlib import at_gate, check, GATE, idle, new_repo, says, until, Workroom, WORKROOM
 
 # fits: crates/workroom/src/engine/waits.rs crates/workroom/src/engine/waits/* crates/workroom/src/task_cli/said.rs
 
@@ -34,6 +34,13 @@ def restart_words(base, others):
         kept = h.new_task(p, "say the first turn", title="Kept")
         h.wait(talks, lambda v: idle(v) and v["turns"])
         h.wait(slow, lambda v: v["turns"] and v["turns"][-1]["state"] == "running" and says(v))
+        # A check that runs, which the restart waits for: with turns alone it would happen at once.
+        h.ok("POST", f"/api/projects/{p}/check-command", {"command": f"{GATE}; echo checked"})
+        checked = h.new_task(p, "writenow c.txt c\nsay wrote", title="Checked", mode="accept-edits", start=True)
+        h.wait(checked, lambda v: idle(v) and v["turns"])
+        until(lambda: (h.task(checked)["check"] or {}).get("state") == "running", "the check to run after the turn", 60, 0.05)
+        at_gate(h, f"c{h.task(checked)['check']['id']}")
+        h.ok("POST", f"/api/projects/{p}/check-command", {"command": ""})
         run_before = h.ok("POST", "/api/restart")["restart"]["run"]
         h.ok("POST", f"/api/tasks/{kept}/start")
         h.prompt(talks, "say sent meanwhile")

@@ -102,9 +102,15 @@ fn is_restart(said: (String, String, String), why: &str) {
 fn a_turn_a_restart_cut_or_held_back_says_so_and_no_usage_limit() {
     let (_dir, e) = engine("waits-restart");
     accept(&e);
-    let update = restart::cut_words(true, 15);
+    let update = restart::cut_words(true, false);
     task(&e, 1, "idle", "interrupted", &update);
-    task(&e, 2, "idle", "interrupted", &restart::cut_words(false, 0));
+    task(
+        &e,
+        2,
+        "idle",
+        "interrupted",
+        &restart::cut_words(false, true),
+    );
     task(&e, 3, "new", "", "");
     for id in [1, 2] {
         kept(&e, id, "restart", 0, now());

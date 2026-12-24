@@ -193,7 +193,7 @@ def check_fix(base, others):
     last = checks(again)[-1]
     notes = [e["data"].get("text", "") for e in again["events"] if e["kind"] == "note"]
     check(last["state"] == "passed" and last["by"] == "person" and "slow-check-ended" in last.get("output", "")
-          and "Workroom was restarted while the check ran: it runs again." in notes,
+          and "Workroom was restarted before the check had ended: it runs again." in notes,
           "a check a restart cut runs again by itself, as the check of whoever asked for it", json.dumps([last, notes[-3:]])[:700])
 
     # What the check may use: the machine's Playwright browsers and its own sandboxes, only when the person says so.

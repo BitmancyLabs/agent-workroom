@@ -1,5 +1,5 @@
-//! `/api/restart`: Workroom starts again once running work has ended (`engine/restart.rs` says what waits and for how
-//! long). Here is what surrounds the wait: whether the next start would work at all, asked when the restart is asked
+//! `/api/restart`: Workroom starts again once the commands that run have ended (`engine/restart.rs` says what it waits
+//! for and for how long). Here is what surrounds the wait: whether the next start would work at all, asked when the restart is asked
 //! for and again right before it, and the start itself, in this process or by systemd.
 
 use super::*;
@@ -63,10 +63,11 @@ fn ready() -> R<Ready> {
     Ok(Ready { exe, words, port })
 }
 
-/// `POST /api/restart`: `{"now": true}` does not wait for running work; `{"wait_minutes": N}` is how long no new turn
-/// starts before it, in place of `restart.wait_minutes`; `{"at_most_minutes": N}` is the most it takes in all, also
-/// where a turn that was cut before is waited for longer; `{"service": NAME}` has systemd restart the user service of that name, which
-/// must be what runs this program. Answers first: `restarting` says that it happens right after the answer.
+/// `POST /api/restart`: `{"now": true}` does not wait for anything that runs; `{"wait_minutes": N}` is how long it
+/// waits for running commands, in place of `restart.wait_minutes`; `{"at_most_minutes": N}` is the most it waits
+/// whatever either says; `{"service": NAME}` has systemd restart the user service of that name, which must be what runs
+/// this program. Answers first: `restarting` says that it happens right after the answer, as it does where nothing
+/// runs that it waits for.
 pub(super) fn ask(engine: &Arc<Engine>, body: &Value) -> R<Value> {
     let minutes = |key: &str| match &body[key] {
         Value::Null => Ok(None),
@@ -105,7 +106,7 @@ pub(super) fn ask(engine: &Arc<Engine>, body: &Value) -> R<Value> {
     let view = engine.restart_view();
     let work = view["waiting"]["at_work"]
         .as_array()
-        .is_some_and(|w| !w.is_empty());
+        .is_some_and(|w| w.iter().any(|w| w["waited"] == true));
     let time_left = view["waiting"]["until"].as_i64().unwrap_or(0) > now();
     Ok(json!({"restarting": !(work && time_left), "port": port, "restart": view}))
 }

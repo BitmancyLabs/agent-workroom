@@ -90,6 +90,22 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
     const last = await waitFor(async () => { const t = (await get(`/api/tasks/${id}`)).turns.at(-1); return t?.state === "running" && t; }, `item ${id}'s turn to run`);
     await waitFor(async () => { fs.writeFileSync(`${base}/data/sessions/s${last.session_id}/work/${file}`, ""); return true; }, `the work copy of item ${id}'s agent`);
   };
+  // A check that runs until it is let go, in place of a sleep: GATE as a project's check command. `atGate` waits until
+  // the check of a task stands there, and `openGate` lets it end. `checkAtGate` makes it the project's check, starts a
+  // task whose turn changes a file, waits until that task's check stands at the gate, and gives the task.
+  const GATE = "touch at-gate; until test -e go; do sleep 0.05; done; rm at-gate go; echo checked";
+  const atGate = (id) => waitFor(async () => {
+    const c = (await get(`/api/tasks/${id}`)).check, work = `${base}/data/checks/c${c?.id}/work`;
+    return c?.state === "running" && fs.existsSync(`${work}/at-gate`) ? work : null;
+  }, `the check of item ${id} to run`, 60000);
+  const openGate = async (id) => fs.writeFileSync(`${await atGate(id)}/go`, "");
+  const checkAtGate = async (title) => {
+    await post(`/api/projects/${project.id}/check-command`, { command: GATE });
+    const id = (await post("/api/tasks", { project_id: project.id, title, prompt: "writenow checked.txt yes\nsay wrote it" })).id;
+    await post(`/api/tasks/${id}/start`);
+    await atGate(id);
+    return id;
+  };
   let project;
   if (accept) {
     try {
@@ -98,7 +114,7 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
     } catch (e) { leave(); throw e; }
   }
   return {
-    bin, url, base, repo, env, project, ok, get, post, restartNow, turn, go, out: () => out,
+    bin, url, base, repo, env, project, ok, get, post, restartNow, turn, go, GATE, atGate, openGate, checkAtGate, out: () => out,
     get server() { return server; },
     // Stops the program, runs `between` (on the stopped home: `${base}/data`), and starts it again at the same address;
     // `program`: another one in its place from now on, as an update puts it there.

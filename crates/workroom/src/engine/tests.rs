@@ -516,6 +516,80 @@ fn a_tasks_runs_go_on_counting_after_a_restart() {
     assert_eq!(join(9, false), Ok(1));
 }
 
+/// A run that ended just before a restart still gives its result afterwards, from what the conversation kept of it;
+/// one that the restart cut, or that never was, gives none.
+#[test]
+fn a_run_that_ended_before_a_restart_still_gives_its_result() {
+    let dir = testdir::TestDir::new("wr", "run-kept");
+    let (eng, _, _) = engine_with_two_projects(&dir);
+    let note = |task: i64, data: Value| eng.emit(task, 0, "note", data);
+    note(
+        7,
+        json!({"check_try": "running", "run": 2, "text": "The agent runs a check"}),
+    );
+    note(
+        7,
+        json!({"check_try": "failed", "run": 2, "text": "The agent's check `make test` failed: it ended with 1 · 61.0 s",
+        "failing": ["a::b", "c::d"], "output": "first line\ntest a::b ... FAILED"}),
+    );
+    note(
+        7,
+        json!({"check_try": "running", "run": 3, "text": "The agent runs a check"}),
+    );
+    note(
+        8,
+        json!({"check_try": "passed", "run": 3, "text": "another task's"}),
+    );
+    let (text, state) = eng.run_kept(7, 2).unwrap();
+    assert_eq!(state, "failed");
+    assert!(
+        text.starts_with("Run 2 ended a while ago, or before Workroom was started again, so only this was kept of it. The agent's check `make test` failed: it ended with 1")
+            && text.contains("Tests it named as failed: a::b, c::d.")
+            && text.contains("test a::b ... FAILED"),
+        "{text}"
+    );
+    assert!(
+        eng.run_kept(7, 3).is_none(),
+        "a run that was cut has no result"
+    );
+    assert!(eng.run_kept(7, 4).is_none() && eng.run_kept(9, 2).is_none());
+
+    // A quick check ends in words of its own, and is kept the same way.
+    note(
+        7,
+        json!({"check_quick": "running", "run": 5, "text": "The quick check runs"}),
+    );
+    assert!(eng.run_kept(7, 5).is_none());
+    note(
+        7,
+        json!({"text": "The quick check found something", "check_quick": "found", "run": 5,
+            "why": "src/a.rs is not formatted", "output": "Diff in src/a.rs", "command": "make quick"}),
+    );
+    let (text, state) = eng.run_kept(7, 5).unwrap();
+    assert_eq!(state, "found");
+    assert!(
+        text.contains("The quick check found something.")
+            && text.contains("What it found: src/a.rs is not formatted")
+            && text.contains("Diff in src/a.rs"),
+        "{text}"
+    );
+    note(
+        7,
+        json!({"text": "The quick check found nothing in what it looked at", "check_quick": "nothing", "run": 6, "why": "", "output": ""}),
+    );
+    let (text, state) = eng.run_kept(7, 6).unwrap();
+    assert!(
+        state == "nothing" && !text.contains("What it found"),
+        "{text}"
+    );
+    note(
+        7,
+        json!({"text": "The quick check is not known to have looked at everything: a part was skipped", "check_quick": "unsure",
+            "run": 8, "why": "a part was skipped", "output": ""}),
+    );
+    assert_eq!(eng.run_kept(7, 8).unwrap().1, "unsure");
+}
+
 /// A stop ends the quick check that goes, and what waits behind it does not begin in its place.
 #[test]
 fn what_waits_behind_a_quick_check_does_not_begin_when_a_stop_ends_it() {
@@ -584,6 +658,227 @@ fn a_quick_check_that_waits_to_begin_again_ends_with_the_turn() {
         };
         eng.check_line.end(7, n, end);
     }
+}
+
+/// A restart waits for the command that takes long and runs when it is asked, not for one that only stands in line,
+/// and lets no new one start but a workflow's. Called off, the one in line goes.
+#[test]
+fn a_restart_waits_for_the_command_that_runs_and_starts_no_new_one() {
+    use restart::{Ask, Due, How};
+    let dir = testdir::TestDir::new("wr", "restart-waits-for-commands");
+    // Three at once, whatever memory the machine that tests has.
+    let eng = engine_in(
+        &dir,
+        "[machine]\ncommands = \"3\"\ncommand_memory = \"0\"\n",
+    );
+    let never = || false;
+    // A project's ready-made build runs the whole time. It is no task's and gives up by itself: never waited for.
+    let build = eng.last_heavy_place("The project's ready-made build", &never);
+    assert!(build.is_some());
+    let waited = |e: &Engine| -> Vec<(i64, String, bool)> {
+        e.still_at_work()
+            .iter()
+            .map(|w| {
+                let runs = w["runs"].as_str().unwrap_or("").to_string();
+                (w["task"].as_i64().unwrap(), runs, w["waited"] == true)
+            })
+            .collect()
+    };
+    let until = |what: &str, there: &dyn Fn() -> bool| {
+        let clock = std::time::Instant::now();
+        while !there() {
+            assert!(clock.elapsed() < Duration::from_secs(30), "never: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // One that asks for a place on a thread of its own: whether it had to wait, and whether it has gone.
+    let asks = |task: i64, what: &'static str, through: bool| {
+        let (waits, went) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (eng, w, g) = (eng.clone(), waits.clone(), went.clone());
+        let thread = std::thread::spawn(move || {
+            let told = || w.store(true, Ordering::SeqCst);
+            let place = match through {
+                true => eng.heavy_place_through_restart(task, what, &|| false, &told),
+                false => eng.heavy_place(task, what, &|| false, &told),
+            };
+            g.store(true, Ordering::SeqCst);
+            drop(place);
+        });
+        (thread, waits, went)
+    };
+    let runs = eng.heavy_place(1, "The project's check", &never, &|| {});
+    assert!(runs.is_some());
+    let ask = Ask {
+        wait: Some(10),
+        ..Ask::default()
+    };
+    assert!(eng.restart_ask(ask, How::InPlace, 0).unwrap());
+    assert!(eng.restart_closes() && eng.starts_no_turns());
+    assert_eq!(waited(&eng), [(1, "The project's check".to_string(), true)]);
+    assert!(
+        matches!(eng.restart_due(), Due::Wait),
+        "it waits for the check"
+    );
+
+    // There is room for a second command, yet it does not start: it stands in line, and is not waited for.
+    let (in_line, held, went) = asks(2, "The agent's check", false);
+    // As a task at work is known, before its command has its place.
+    lock(&eng.commands).insert(2, Arc::new(AtomicBool::new(false)));
+    until("the second is in line", &|| {
+        held.load(Ordering::SeqCst) && eng.check_line.tasks().1.contains(&2)
+    });
+    assert_eq!(waited(&eng)[1], (2, String::new(), false));
+    assert!(!went.load(Ordering::SeqCst));
+    let words = eng.heavy_view();
+    assert!(
+        words[&2]["words"]
+            .as_str()
+            .unwrap()
+            .contains("does not start now: Workroom is about to restart"),
+        "{words:?}"
+    );
+
+    // A workflow's command, which nothing asks for again after a restart, starts all the same, past the one that is
+    // held back, and is waited for. It is said as one that is not run again.
+    let through = eng.heavy_place_through_restart(4, "The workflow's command", &never, &|| {});
+    assert!(through.is_some() && !went.load(Ordering::SeqCst));
+    assert!(waited(&eng).contains(&(4, "The workflow's command".to_string(), true)));
+    let own = |task: i64| {
+        let all = eng.still_at_work();
+        all.into_iter().find(|w| w["task"] == task).unwrap()
+    };
+    assert!(own(4)["again"] == false && own(1)["again"] == true);
+
+    // A second one finds the machine full (the build, the check, the first): it waits for room, with nobody before
+    // it, and is waited for from now on, as one that does not run yet.
+    let (second, full, second_went) = asks(5, "The workflow's command", true);
+    until("the second workflow's command waits for room", &|| {
+        full.load(Ordering::SeqCst)
+    });
+    assert!(!second_went.load(Ordering::SeqCst));
+    assert_eq!(waited(&eng).last(), Some(&(5, String::new(), true)));
+    assert_eq!(own(5)["again"], false);
+    let view = eng.heavy_view();
+    assert!(
+        view[&5]["ahead"] == 0
+            && view[&5]["words"]
+                .as_str()
+                .unwrap()
+                .contains("waits for room"),
+        "the one a restart holds back does not stand before it: {view:?}"
+    );
+    // The check ends: there is room, and it goes, past the one that is held back.
+    drop(runs);
+    second.join().unwrap();
+    assert!(second_went.load(Ordering::SeqCst) && !went.load(Ordering::SeqCst));
+    assert!(matches!(eng.restart_due(), Due::Wait));
+    drop(through);
+
+    // Workroom's own work between two things (here: a workflow that acts) is waited for, while its time lasts.
+    lock(&eng.flowing).insert(3);
+    assert_eq!(waited(&eng).last(), Some(&(3, String::new(), true)));
+    assert!(matches!(eng.restart_due(), Due::Wait));
+    lock(&eng.flowing).remove(&3);
+
+    // Nothing is waited for any more, whatever stands in line: the restart is due. From here on not even a
+    // workflow's command starts, though there is room: it would only be cut.
+    let going = match eng.restart_due() {
+        Due::Go(How::InPlace, guard) => guard,
+        _ => panic!("with only a command in line left, the restart is not due"),
+    };
+    let (late, late_held, late_went) = asks(6, "The workflow's command", true);
+    until(
+        "a workflow's command is held while the restart is made",
+        &|| late_held.load(Ordering::SeqCst),
+    );
+    assert!(!late_went.load(Ordering::SeqCst) && !went.load(Ordering::SeqCst));
+    // Asked for once more meanwhile, it is the same restart, and lets nothing through again.
+    assert!(!eng.restart_ask(ask, How::InPlace, 0).unwrap());
+    assert!(eng.check_line.holds_all());
+    let words = eng.heavy_view();
+    assert!(
+        words[&6]["words"]
+            .as_str()
+            .unwrap()
+            .contains("does not start now: Workroom is about to restart"),
+        "{words:?}"
+    );
+    drop(going);
+
+    // Called off, those in line go by themselves.
+    eng.restart_call_off().unwrap();
+    in_line.join().unwrap();
+    late.join().unwrap();
+    lock(&eng.commands).remove(&2);
+    assert!(went.load(Ordering::SeqCst) && !eng.restart_closes());
+    assert!(matches!(eng.restart_due(), Due::CalledOff));
+
+    // One that cannot be made opens the line again too, and says why: also one that was already due.
+    assert!(eng.restart_ask(ask, How::InPlace, 0).unwrap());
+    assert!(eng.check_line.is_shut());
+    assert!(matches!(eng.restart_due(), Due::Go(..)));
+    eng.restart_failed("the settings cannot be read");
+    assert!(!eng.check_line.is_shut() && !eng.restart_closes());
+    assert_eq!(eng.restart_view()["failed"], "the settings cannot be read");
+    let after = eng.heavy_place_through_restart(4, "The workflow's command", &never, &|| {});
+    assert!(after.is_some());
+    drop(build);
+}
+
+/// A restart waits for a check on this machine also when a turn of the same task runs beside it. A turn alone is not
+/// waited for, and neither is a check that the project's CI runs: a cut costs that one nothing.
+#[test]
+fn a_restart_waits_for_a_check_beside_a_turn_of_the_same_task() {
+    use restart::{Ask, Due, How};
+    let dir = testdir::TestDir::new("wr", "restart-check-beside-turn");
+    let (eng, _, _) = engine_with_two_projects(&dir);
+    eng.db(|c| {
+        c.execute_batch(
+            "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES (7, 1, 't', 'p', 'working', 1), (8, 1, 'u', 'p', 'working', 1);
+             INSERT INTO sessions (id, task_id, role, agent, state, created_ts) VALUES (7, 7, 'author', 'claude', 'idle', 1), (8, 8, 'author', 'claude', 'idle', 1);
+             INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (7, 7, 'p', 'running', 1), (8, 8, 'p', 'running', 1);",
+        )
+        .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    let ask = Ask {
+        wait: Some(10),
+        ..Ask::default()
+    };
+    assert!(eng.restart_ask(ask, How::InPlace, 0).unwrap());
+    let waited = |task: i64| {
+        let all = eng.still_at_work();
+        let own = all.into_iter().find(|w| w["task"] == task).unwrap();
+        (
+            own["what"].as_str().unwrap().to_string(),
+            own["waited"] == true,
+        )
+    };
+    assert_eq!(waited(7), ("turn".to_string(), false));
+    assert!(
+        !matches!(eng.restart_due(), Due::Wait),
+        "two turns alone are not waited for"
+    );
+    eng.restart_call_off().unwrap();
+    assert!(eng.restart_ask(ask, How::InPlace, 0).unwrap());
+    // A check on this machine that has no place yet (its work is being copied) is waited for, beside the turn too.
+    lock(&eng.checking).insert(7, None);
+    assert_eq!(waited(7), ("turn".to_string(), true));
+    assert_eq!(waited(8), ("turn".to_string(), false));
+    assert!(matches!(eng.restart_due(), Due::Wait));
+    // One that runs in the project's CI is not: its runs go on there, and are read after the restart.
+    eng.db(|c| {
+        c.execute_batch("UPDATE folders SET check_ci = 'github' WHERE id = (SELECT main_folder FROM projects WHERE id = 1)")
+            .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    assert_eq!(waited(7), ("turn".to_string(), false));
+    assert!(!matches!(eng.restart_due(), Due::Wait));
+    lock(&eng.checking).remove(&7);
+    eng.restart_call_off().unwrap();
 }
 
 /// An engine of its own in `dir`, with two projects, by their ids.

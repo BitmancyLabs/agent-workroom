@@ -584,16 +584,19 @@ try {
     assert.equal(restart.movedTo(7481, here("http://127.0.0.1:7480/#task-3")), "http://127.0.0.1:7481/#task-3");
     assert.equal(restart.workWords({ what: "turn", asks: true }), "waits for your answer");
   });
-  check("a restart that waits longer names the turns cut before, and tells each task it may cut until when it waits", () => {
-    const at_work = [{ task: 7, what: "turn", cuts: 1, longer: true }, { task: 8, what: "turn", cuts: 0, longer: false }];
-    const open = { until: 60, closes: 45, closing: false, at_work };
-    assert.deepEqual(restart.waitedFor(open).map((x) => x.task), [7]);
-    assert.deepEqual(restart.waitedFor({ ...open, closing: true }).map((x) => x.task), [7, 8]);
-    assert.equal(restart.workWords(at_work[0]), "its agent works; cut once before");
+  check("a restart that waits names the commands it waits for, and tells each task at work what becomes of it", () => {
+    const at_work = [{ task: 7, what: "turn", cuts: 1, runs: "", waited: false }, { task: 8, what: "check", cuts: 0, runs: "The project's check", waited: true },
+      { task: 9, what: "workflow", cuts: 0, runs: "", waited: true, again: false }];
+    const open = { until: 60, at_work };
+    assert.deepEqual(restart.waitedFor(open).map((x) => x.task), [8, 9]);
+    assert.deepEqual(at_work.map(restart.workWords), ["its agent works; cut once before", "the project's check runs", "its workflow runs"]);
     const may = (task) => restart.mayBeCut(open, task, (ts) => `T${ts}`);
-    assert.match(may(7), /still runs at T60 it is cut, and goes on by itself after the restart\. It was cut once before, so Workroom waits longer for it\.$/);
-    assert.match(may(8), /goes on by itself after the restart\.$/);
-    assert.equal(may(9) + restart.mayBeCut(null, 7, String), "");
+    assert.match(may(7), /^Workroom is about to restart, at T60 at the latest\. It waits for commands that run, not for turns: .+ goes on by itself after the restart\. It was cut once before\.$/);
+    assert.match(may(8), /waits until T60 at the latest for what runs here now\. What still runs then is cut, and the task goes on by itself after the restart\.$/);
+    // A workflow's command is not run again after a restart that cut it, and is not said to go on.
+    assert.match(may(9), /waits until T60 at the latest for the workflow's command here\. A workflow's command that still runs then is cut and is not run again by itself: its task says so, and waits for you\.$/);
+    assert.doesNotMatch(may(9), /goes on by itself/);
+    assert.equal(may(10) + restart.mayBeCut(null, 7, String), "");
   });
   // What comes late, after another organization was opened or the person stayed. Each read waits in `asked` until the
   // test answers it.

@@ -453,12 +453,16 @@ def heavy_commands_made(base, others):
 
     long, t = occupy(), written("Over a restart")
     until(lambda: waits(t), "the check to wait")
-    before = run_of()
+    before, first = run_of(), h.task(t)["check"]["id"]
     at_work = h.ok("POST", "/api/restart")["restart"]["waiting"]["at_work"]
+    held = waits(t)
     stop(long)
     again(before)
-    check({x["task"] for x in at_work} == {long, t} and state(t) == "passed" and len(record_of(h, t, "check.run")) == 1,
-          "a restart that waits lets a command that waits have its turn first", json.dumps(at_work))
+    # The check that stood in line never began: the one that passes is another, begun after the restart.
+    until(lambda: state(t) == "passed", "the check to run after the restart")
+    check({x["task"]: x["waited"] for x in at_work} == {long: True, t: False} and held["words"].startswith("The project's check does not start now: Workroom is about to restart")
+          and h.task(t)["check"]["id"] != first and len(record_of(h, t, "check.run")) == 1,
+          "a restart that waits starts no command that stands in line, and says so: it runs once, after the restart", json.dumps([at_work, held, h.task(t)["check"]]))
     long, t = occupy(), written("Cut")
     until(lambda: waits(t), "the check to wait")
     before = run_of()
