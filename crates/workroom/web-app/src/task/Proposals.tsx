@@ -8,7 +8,7 @@ import { isChatProject, placeName } from "../lib/chats";
 import { useHere } from "../lib/here";
 import { Markdown } from "../lib/Markdown";
 import { toast } from "../lib/toast";
-import { openTask } from "../lib/openTask";
+import { useOpenTask } from "../lib/openTask";
 import { CardButton, Fold, FromTask, MD_IN_CARD, WaitCard } from "./WaitCard";
 
 export const proposalsOf = (st: any): any[] => st?.proposals ?? [];
@@ -31,6 +31,7 @@ function chosenWords(c: any): string {
 
 export function ProposalCard({ p, st }: { p: any; st: any }) {
   const here = useHere();
+  const openTask = useOpenTask();
   const projects: any[] = here?.projects ?? [];
   const nameOf = here?.nameOf ?? ((id: number) => placeName(st, id));
   const [project, setProject] = useState<string>(p.project_id ? String(p.project_id) : "");

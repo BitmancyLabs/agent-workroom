@@ -18,7 +18,7 @@ import { loadConsent } from "@/lib/consent";
 import { openSettings } from "@/lib/openSettings";
 import { useOrgs } from "@/lib/org";
 import { useAgentsOf, type LedTo, type Tool, type Tools } from "@/lib/queries";
-import { go } from "@/lib/route";
+import { useNav } from "@/lib/route";
 import { ListCard, RowMenu } from "./accounts-shared";
 import { giveKey, KeyFields, KeyLine, orgsMissing, removeKey, ToolKeyDialog, useKeyForm, useOrgNames, type KeyForm } from "./tool-key";
 import type { KnownService } from "./known-services";
@@ -220,6 +220,7 @@ const SHOWN = 5;
 
 // The agents of the shown organizations to pick from. Those picked in another one stay picked, and are said by number.
 function WhoPicker({ who, scope, elsewhere = 0, within, onChange }: { who: Who; scope: Scope; elsewhere?: number; within?: string[]; onChange: (w: Who) => void }) {
+  const { go } = useNav();
   const names = useOrgNames();
   const orgs = (useOrgs().data?.orgs ?? []).filter((o) => scope.shows(o.id) && (!within || within.includes(o.id)));
   const agents = useAgentsOf(orgs.map((o) => o.id), { staleTime: 10_000 }).filter((a) => a.name);

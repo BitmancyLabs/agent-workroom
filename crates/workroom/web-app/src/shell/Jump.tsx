@@ -15,7 +15,8 @@ import type { Here } from "../lib/here";
 import { CHAT, newTask } from "../lib/newTask";
 import { openSettings } from "../lib/openSettings";
 import { openPlace } from "../lib/openTask";
-import { go, place } from "../lib/route";
+import { goOrBeside } from "../lib/beside";
+import { go, place, useRoute } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
 import { dateTime, rel } from "../lib/time";
 import { agentName, plural, stageOf } from "../lib/words";
@@ -56,14 +57,15 @@ function FoundWords({ found, here }: { found: Found; here: Here | null }) {
   return <div role="status" data-found={found.state} className={cn("px-2.5 text-xs text-muted-foreground", words && "pb-2 pt-1")}>{words}</div>;
 }
 
-type Cmd = [icon: Icon, words: string, help: string, run: () => void, when?: () => boolean];
+// `run` is what it does, or the address it goes to: that one may open beside the open task too.
+type Cmd = [icon: Icon, words: string, help: string, run: string | (() => void), when?: () => boolean];
 // To do, then every page of the side column (places.tsx), then what its foot has beside pages.
 function commands(st: any, dark: boolean): Cmd[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   return [
     [Plus, "New task", "A prompt and a project", () => newTask(), () => !!st?.projects?.length],
     [MessageSquare, "New quick chat", "Ask an agent anything, with no project", () => newTask(CHAT)],
     [FolderPlus, "Add a project", "A folder agents work in", () => openProjectDialog()],
-    ...pages().map(([view, p]): Cmd => [p.icon, p.words, p.help, () => go(view)]),
+    ...pages().map(([view, p]): Cmd => [p.icon, p.words, p.help, view]),
     [SettingsIcon, "Settings", "Rules, network, agent, this browser", () => void openSettings()],
     [dark ? Sun : Moon, dark ? "Switch to light" : "Switch to dark", "How the page looks, its theme: light or dark", () => setTheme(otherTheme())],
     [Wand2, "Run setup again", "The first-run steps", () => openSetup()],
@@ -87,7 +89,7 @@ function jumpResults(st: any, here: Here | null, raw: string, projectName: (id: 
   const tasks = matchTasks(here, raw, projectName, true).slice(0, q ? 8 : 6);
   // Typed words find a project too, by its name: its own page opens.
   const projects: Cmd[] = !q ? [] : (here?.projects ?? []).filter((p: any) => p.name.toLowerCase().includes(q)) // eslint-disable-line @typescript-eslint/no-explicit-any
-    .slice(0, 4).map((p: any): Cmd => [FolderGit2, p.name, "The project's page: its tasks, its instructions, its coordinator", () => go(place("project", [String(p.id)]))]); // eslint-disable-line @typescript-eslint/no-explicit-any
+    .slice(0, 4).map((p: any): Cmd => [FolderGit2, p.name, "The project's page: its tasks, its instructions, its coordinator", place("project", [String(p.id)])]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const cmds = [...projects, ...commands(st, dark).filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)))
     // Its own name before one whose explanation has the words: "tools" is Tools first.
     .sort((a, b) => (q ? Number(b[1].toLowerCase().includes(q)) - Number(a[1].toLowerCase().includes(q)) : 0))];
@@ -97,6 +99,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
+  const onTask = useRoute().view === "task";
   const input = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const dark = useDark();
@@ -106,12 +109,17 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
   const items = useMemo((): Item[] => [...now, ...found.hits.map((hit) => ({ hit }))], [now, found.hits]);
   const on = Math.max(0, Math.min(at, items.length - 1));
   useEffect(() => { if (open) menu.current?.querySelector(`#jump-${on}`)?.scrollIntoView({ block: "nearest" }); }, [open, on]);
-  const run = (i: number) => {
+  // With Ctrl or Cmd held, a task or a page opens beside the open task.
+  const run = (i: number, e: React.KeyboardEvent | React.MouseEvent) => {
     const it = items[i];
     if (!it) return;
+    const to = (where: string) => goOrBeside(e, where);
     setOpen(false); setText(""); setAt(0); input.current?.blur();
     logAction("jump.run", it.task ? { task: it.task.id } : it.hit ? { task: it.hit.task, entry: it.hit.entry } : { command: it.cmd![1] });
-    if (it.task) go(`task-${it.task.id}`); else if (it.hit) openPlace(it.hit.task, { entry: it.hit.entry, words: it.hit.match }); else it.cmd![3]();
+    if (it.task) return to(`task-${it.task.id}`);
+    if (it.hit) return openPlace(it.hit.task, { entry: it.hit.entry, words: it.hit.match }, to);
+    const does = it.cmd![3];
+    if (typeof does === "string") to(does); else does();
   };
   const keys = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -119,13 +127,13 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
       if (!open) return setOpen(true);
       const n = items.length; if (!n) return;
       setAt((on + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
-    } else if (e.key === "Enter") { e.preventDefault(); run(on); }
+    } else if (e.key === "Enter") { e.preventDefault(); run(on, e); }
     else if (e.key === "Escape") { e.stopPropagation(); if (text) { setText(""); setAt(0); } else { setOpen(false); input.current?.blur(); } }
   };
   const row = (it: Item, i: number) => {
     const attrs = { id: `jump-${i}`, key: `jump-${i}`, role: "option", "aria-selected": i === on,
       className: cn("jump-item grid cursor-pointer grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 rounded-lg px-2.5 py-2", i === on && "on bg-muted"),
-      onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onMouseMove: () => { if (at !== i) setAt(i); }, onClick: () => run(i) };
+      onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onMouseMove: () => { if (at !== i) setAt(i); }, onClick: (e: React.MouseEvent) => run(i, e) };
     const body = (Ic: Icon, words: string, help: string) => <>
       <span className="grid size-7 place-items-center rounded-md bg-muted text-muted-foreground"><Ic className="size-4" /></span>
       <span className="flex min-w-0 flex-col"><b className="truncate font-semibold">{words}</b><span className="truncate text-xs text-muted-foreground">{help}</span></span>
@@ -159,6 +167,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
           {said.map((it) => row(it, items.indexOf(it)))}
           </div>
           <FoundWords found={found} here={here} />
+          {onTask ? <div data-jump-beside className="border-t px-2.5 pb-1 pt-2 text-xs text-muted-foreground"><kbd className="font-mono">Ctrl Enter</kbd> opens a task or a page beside this one</div> : null}
         </>}
       </div>
     </div>

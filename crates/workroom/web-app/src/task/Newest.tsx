@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Said } from "@/components/app/said";
 import { logAction } from "@/components/workbench/log";
 import { act, api, type ApiError } from "../lib/api";
-import { openTask } from "../lib/openTask";
+import { openTask, useOpenTask } from "../lib/openTask";
 import { toast } from "../lib/toast";
 import { NOTE_MAX, type Block } from "./conversation";
 
@@ -23,6 +23,7 @@ type Answer = "combine" | "newest" | "open" | "";
 export function Behind({ b }: { b: Block & { t: "behind" } }) {
   const [busy, setBusy] = useState(false);
   const [dialog, ask] = useClashAsk();
+  const openHere = useOpenTask();
   const go = async () => {
     setBusy(true);
     let clash = undefined as Clash | undefined;
@@ -34,7 +35,7 @@ export function Behind({ b }: { b: Block & { t: "behind" } }) {
     }));
     if (clash) {
       const { head, combine } = clash, answer = await ask(clash);
-      if (answer === "open" && combine) openTask(combine.task);
+      if (answer === "open" && combine) openHere(combine.task);
       if (answer === "newest") r = await act(() => update({ set_aside: head }));
       if (answer === "combine" && combine) r = await act(() => update({ combine: combine.task }));
     }

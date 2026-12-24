@@ -16,7 +16,7 @@ import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { logAction } from "@/components/workbench/log";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useNarrowPlace } from "@/hooks/use-narrow";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 import { act, api } from "../lib/api";
@@ -30,7 +30,7 @@ import { useOrg } from "../lib/org";
 import { useOrgAgents } from "../lib/queries";
 import { queryClient } from "../lib/query";
 import { listenReread } from "../lib/soon";
-import { go, place, replace, useRoute } from "../lib/route";
+import { place, useNav, useRoute } from "../lib/route";
 import { ago, hm } from "../lib/time";
 import { AskCard } from "../task/Asks";
 import { ChatFiles, type ChatFile } from "../task/ChatFiles";
@@ -65,9 +65,10 @@ function listenOnce() {
 const roomTasks = new Set<number>();
 
 export default function TeamPage() {
+  const { go, replace } = useNav();
   listenOnce();
   const route = useRoute();
-  const phone = useIsMobile();
+  const phone = useNarrowPlace();
   const open = route.path[0] ? Number(route.path[0]) : null;
   const [making, setMaking] = useState(false);
   // The project a new team chat is asked for from, on that project's page: chosen as the window opens.
@@ -84,16 +85,10 @@ export default function TeamPage() {
   const row = open === null ? undefined : rooms.data?.rooms.find((r) => r.id === open);
   const known = !!here && (rooms.isError || (!!rooms.data && (!row || here.holdsOrg(row.org))));
   const showList = !phone || open === null;
-  // On a phone an open room is the whole view, as a task is: it fills the frame above the tab bar (the Shell makes #main
-  // full), its own head says where it is and leads back, and only what was said scrolls, so the box stays in view.
-  if (phone && open !== null) {
-    return (
-      <>
-        {known ? <RoomView key={open} id={open} /> : <RoomLoading />}
-        <NewRoomDialog open={making} about={about} onClose={closeNew} />
-      </>
-    );
-  }
+  // On a phone, and in a place as narrow as one, an open room is the whole view, as a task is: it fills the frame (`full`,
+  // shell/PlaceView.tsx), its own head says where it is and leads back, and only what was said scrolls, so the box stays
+  // in view.
+  const whole = phone && open !== null;
   // The page's head offers it, and so does the empty page: two buttons, so two ids.
   const newButton = (id: string) => (
     <Button id={id} className="wb-glow wb-press h-9 rounded-full" onClick={() => { logAction("team.new", {}); setAbout(""); setMaking(true); }}>
@@ -101,11 +96,11 @@ export default function TeamPage() {
     </Button>
   );
   return (
-    <Page title="Team chats" actions={newButton("team-new")} fill={open !== null}
+    <Page title="Team chats" actions={newButton("team-new")} fill={open !== null} bare={whole}
       purpose="Talk with several agents at once. @mention one to ask it, or write to all of them; they answer one at a time, and an agent can ask a teammate by @mentioning it.">
-      {/* With a room open on a wider screen the page fills the frame (the Shell's #main.room): the list and the room take
-          the height left, each scrolling on its own, so the room's box stays docked at the bottom. */}
-      <div className={cn("grid min-h-0 gap-4", !phone && "grid-cols-[15rem_minmax(0,1fr)]", !phone && open !== null && "flex-1 grid-rows-[minmax(0,1fr)]")}>
+      {/* With a room open in a wider place the page fills the frame (`room`, shell/PlaceView.tsx): the list and the room
+          take the height left, each scrolling on its own, so the room's box stays docked at the bottom. */}
+      <div className={whole ? "contents" : cn("grid min-h-0 gap-4",!phone && "grid-cols-[15rem_minmax(0,1fr)]", !phone && open !== null && "flex-1 grid-rows-[minmax(0,1fr)]")}>
         {showList && (
           <nav aria-label="Team chats" className="flex min-h-0 flex-col gap-1 overflow-y-auto">
             {rooms.isError ? (
@@ -152,11 +147,11 @@ export default function TeamPage() {
 }
 
 function RoomLoading() {
-  return <div className={cn("bg-card p-5", useIsMobile() ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
+  return <div className={cn("bg-card p-5", useNarrowPlace() ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
 }
 
 function RoomView({ id }: { id: number }) {
-  const phone = useIsMobile();
+  const phone = useNarrowPlace();
   const q = useQuery<Room>({ queryKey: ["room", id], queryFn: () => api("GET", `/api/rooms/${id}`) });
   const v = q.data;
   useEffect(() => {
@@ -450,6 +445,7 @@ function ProjectDialog({ room, onClose }: { room: Room["room"]; onClose: () => v
 }
 
 function NewRoomDialog({ open, about, onClose }: { open: boolean; about: string; onClose: (made?: boolean) => void }) {
+  const { go } = useNav();
   const { id: org, org: orgRow } = useOrg();
   const agents = useOrgAgents(org, { enabled: open });
   const usable = useMemo(() => (agents.data?.agents ?? []).filter((a) => a.ok), [agents.data]);

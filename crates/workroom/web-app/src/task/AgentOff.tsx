@@ -3,7 +3,7 @@
 // another agent the project offers for this task (POST /api/tasks/N/runs-as), or turn this one back on in Settings.
 // Nothing moves the task by itself: only the person's choice here.
 import { openSettings } from "@/lib/openSettings";
-import { go } from "@/lib/route";
+import { useNav } from "@/lib/route";
 import { whoWords } from "../lib/recordWords";
 import { useHere } from "../lib/here";
 import { othersFor, RunAsPick } from "./RunsAs";
@@ -30,6 +30,7 @@ export function offWords(off: AgentOffFacts): string {
 }
 
 export function AgentOff({ off, st, task }: { off: AgentOffFacts; st: any; task: any }) {
+  const { go } = useNav();
   const gone = off.action === "settings.account.remove";
   // What the project offers now: the agent that is off is not among them.
   const here = useHere();

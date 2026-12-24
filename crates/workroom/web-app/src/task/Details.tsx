@@ -17,7 +17,7 @@ import { SharedFolders } from "./Shares";
 import { WhyThis } from "./WhyThis";
 import { grantWords } from "./Asks";
 import { act, api } from "../lib/api";
-import { openTask } from "../lib/openTask";
+import { useOpenTask } from "../lib/openTask";
 import { dateTime, rel } from "../lib/time";
 import { Button } from "@/components/ui/button";
 import { LeadOverview } from "../pages/Project";
@@ -67,6 +67,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   tabs?: ReactNode; pane?: ReactNode;
 }) {
   const { task, project, sessions } = v;
+  const openTask = useOpenTask();
   // The rules of its project as its organization holds them (each project's own settings), not every project's.
   const rules = st?.projects?.find((p: any) => p.id === task.project_id)?.agent?.rules ?? st?.agent?.rules ?? {};
   // The same clock and the same count as the working line under the conversation.

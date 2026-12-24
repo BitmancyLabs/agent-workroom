@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  Archive, ArchiveRestore, Bot, Building2, Check, ChevronsUpDown, FolderGit2, Inbox, LayoutDashboard,
+  Archive, ArchiveRestore, Bot, Building2, Check, ChevronsUpDown, Columns2, FolderGit2, Inbox, LayoutDashboard,
   ListChecks, Menu, MessageSquare, LogOut, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Megaphone,
   Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Users, Wand2,
 } from "lucide-react";
@@ -18,13 +18,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { logAction } from "@/components/workbench/log";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
-import { needsCount, orgName, useHere, useNewOrgs, useOrgOfPlace, type Here } from "../lib/here";
+import { asksBeside, goOrBeside, openBeside } from "../lib/beside";
+import { NarrowPlace, PHONE_PX, useNarrow } from "@/hooks/use-narrow";
+import { needsCount, orgName, useBesideFits, useHere, useNewOrgs, useOrgOfPlace, type Here } from "../lib/here";
 import { useOrg } from "../lib/org";
 import { queryClient } from "../lib/query";
-import { go, place, useRoute, type View } from "../lib/route";
+import { go, place, setCovered, useBeside, useRoute, type View } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
 import { plural, stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
@@ -32,10 +33,12 @@ import { SIDE_KEY, SIDE_KEYS_WORDS, useKeptOpen } from "../lib/panels";
 import { live, type LiveStatus } from "../live";
 import { TaskView } from "../task/TaskView";
 import { BellPhone, BellRow } from "./Bell";
+import { Beside } from "./Beside";
 import { Jump, PhoneFind } from "./Jump";
 import { OrgMenu, WAITS } from "./OrgMenu";
 import { NotWritten } from "./NotWritten";
 import { pages, type Icon } from "./places";
+import { frameClass, pageOf, wantOf } from "./PlaceView";
 import { STAGE_DOT } from "./stageDot";
 import { Restarting } from "./Restarting";
 import { Updated } from "./Updated";
@@ -45,7 +48,7 @@ import { checkRecord, recordSoon, useVerified } from "../lib/record";
 import { Toast } from "./toast";
 import { toast } from "../lib/toast";
 import { dropWant, want } from "../lib/openTask";
-import { byId, useOpen } from "../lib/overlay";
+import { byId, popupTakes, takeEscape, useOpen } from "../lib/overlay";
 import { api } from "../lib/api";
 import { isArchived, setArchived } from "../lib/archive";
 import { Overview, NeedsView, TasksView } from "../views/Overview";
@@ -71,11 +74,6 @@ let ready = false;
 const readyFns = new Set<() => void>();
 export function markReady() { ready = true; for (const fn of readyFns) fn(); }
 const useReady = () => useSyncExternalStore((fn) => { readyFns.add(fn); return () => readyFns.delete(fn); }, () => ready);
-
-// The menus and confirms that close on their own Escape. Only these: the sidebar's and a tooltip's parts are named
-// "-content" too (as are tabs), and focus there must not keep Escape from closing a dialog.
-const POPUP_SLOTS = ["popover", "dropdown-menu", "dropdown-menu-sub", "select", "alert-dialog", "dialog", "sheet"].map((s) => `[data-slot="${s}-content"]`);
-const POPUPS = POPUP_SLOTS.join(","), OPEN_POPUPS = POPUP_SLOTS.map((s) => `${s}[data-open]`).join(",");
 
 // An element the shell draws, kept once it is there, for the parts that are handed their own frame.
 function usePlace(): [HTMLElement | null, (el: HTMLElement | null) => void] {
@@ -117,7 +115,17 @@ export function Shell() {
     else if (["state", "ask", "answer", "check"].includes(e.kind)) recordSoon();
   } }), []);
   useEffect(() => { if (isReady && route.view === "task") reloadSoon(); }, [isReady, route]);
-  useEffect(() => { if (want && !(route.view === "task" && route.task === want.id)) dropWant(); }, [route]);
+  const asked = useBeside();
+  useEffect(() => { if (want && !wantOf(route) && !(asked && wantOf(asked.route))) dropWant(); }, [route, asked]);
+  // The page beside the open task (Beside.tsx), and whether it lies over the conversation: where both have no room.
+  const [places, placesRef] = usePlace();
+  const isOpen = isReady && placed;
+  const beside = useBesideFits(asked) && isOpen ? asked : null;
+  const tight = useNarrow(places);
+  const [mainPlace, mainPlaceRef] = usePlace();
+  const narrow = useNarrow(mainPlace, PHONE_PX);
+  const covers = !!beside && !beside.aside && tight;
+  useLayoutEffect(() => { setCovered(covers); }, [covers]);
 
   // Escape closes the open dialogs, but not "Before you start" or the setup steps, which are closed by their buttons.
   // A menu or a confirm open over a dialog takes its own Escape: it closes, and the dialog under it stays.
@@ -125,10 +133,13 @@ export function Shell() {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       const from = e.target instanceof Element ? e.target : null;
-      if (from?.closest(POPUPS) || document.querySelector(OPEN_POPUPS)) return;
+      const open = document.querySelectorAll<HTMLElement>(".overlay:not([hidden]), .setup-screen:not([hidden])");
+      // What is open over the page takes it, a task's details over its conversation too: the page beside a task stays.
+      if (popupTakes(e)) return takeEscape(e);
+      if (open.length || document.querySelector(":popover-open") || [...document.querySelectorAll(".info-open")].some((el) => !el.closest("[inert]"))) takeEscape(e);
       // Words typed in a dialog's search go first (the box takes them out); the next Escape closes the dialog.
       if (from instanceof HTMLInputElement && from.type === "search" && from.value && from.closest(".overlay")) return;
-      for (const o of document.querySelectorAll<HTMLElement>(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
+      for (const o of open) if (o.classList.contains("overlay") && o.id !== "consent" && o.id !== "setup") o.hidden = true;
     };
     // Heard before the menus hear it (they close on it), so an open one is still seen as open.
     window.addEventListener("keydown", esc, true);
@@ -142,22 +153,15 @@ export function Shell() {
     return () => document.removeEventListener("keydown", keys);
   }, []);
 
-  // A task, and on a phone an open team chat, fill the frame (#main.full in page.css): a conversation that scrolls on its
-  // own, with its reply box docked under it and above the tab bar.
-  const phone = useIsMobile();
   // One view at a time: the address says which. Until the state is read the first time, the Overview's place shows.
-  const isOpen = isReady && placed;
   const shows = (v: View) => (isReady ? route.view === v : v === "overview");
-  const taskWant = want && route.view === "task" && route.task === want.id ? want : undefined;
-  // An open team chat fills the frame, so its box stays docked under what was said (pages/Team.tsx): on a phone as a task
-  // does, on a wider screen under the page's head.
-  const teamRoom = route.view === "team" && !!route.path[0];
+  // Three pages are kept drawn while another shows; one that stands beside the task is drawn there, and only there.
+  const kept = (v: View) => beside?.route.view !== v;
+  const taskWant = wantOf(route);
   // Every page scrolls in the one frame, so another page (or another project's) starts at its top, not as far down as
   // the page before it was left. A place inside a page (a tab, an open agent) leaves the scroll alone.
-  const pageOf = `${route.view}/${route.view === "project" || route.view === "team" ? route.path[0] ?? "" : ""}`;
-  useLayoutEffect(() => { byId("main")?.scrollTo({ top: 0 }); }, [pageOf]);
-  // An open workflow takes the frame's height too, for its graph (pages/Workflows.tsx); on a phone it scrolls as a page.
-  const workflow = route.view === "workflows" && !!route.path[1];
+  const page = pageOf(route);
+  useLayoutEffect(() => { byId("main")?.scrollTo({ top: 0 }); }, [page]);
   // The side column stays as it was left in this browser: hidden by its button in the top bar or Ctrl B, it stays
   // hidden after a reload too.
   const [sideOpen, setSideOpen] = useKeptOpen(SIDE_KEY);
@@ -172,10 +176,15 @@ export function Shell() {
         <Restarting now={st?.restart} />
         <NotWritten />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
-        <main id="main" className={cn(isReady && (route.view === "task" || (phone && teamRoom)) && "full", isReady && !phone && (teamRoom || workflow) && "room")}>
-          <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && <Overview el={overview} />}</section>
-          <section id="view-needs" className="view kit wb-enter fill-mode-backwards" hidden={!shows("needs")}><NeedsView /></section>
-          <section id="view-tasks" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("tasks")}><TasksView /></section>
+        {/* The page, and with a task open one more beside it: each is a container "main" of its own, so a page lays itself
+            out by the width it has where it stands. */}
+        <div id="places" ref={placesRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div data-place="main" ref={mainPlaceRef} className="@container/main flex min-h-0 min-w-0 flex-1 flex-col" inert={covers}>
+        <NarrowPlace value={narrow}>
+        <main id="main" className={cn(isReady && frameClass(route, narrow))}>
+          <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && kept("overview") && <Overview el={overview} />}</section>
+          <section id="view-needs" className="view kit wb-enter fill-mode-backwards" hidden={!shows("needs")}>{kept("needs") && <NeedsView />}</section>
+          <section id="view-tasks" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("tasks")}>{kept("tasks") && <TasksView />}</section>
           {/* These read afresh each time they are opened, so each opening draws them anew. */}
           <section id="view-record" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("record")}>{isReady && route.view === "record" && <RecordView key={route.n} />}</section>
           <section id="view-sandbox" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
@@ -184,10 +193,14 @@ export function Shell() {
           {LATER.map((v) => (
             <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v)}>{isOpen && route.view === v && <Fetched part={laterPages}>{({ KIT_PAGES }) => { const P = KIT_PAGES[v]; return <P key={route.n} />; }}</Fetched>}</section>
           ))}
-          <div id="task" ref={taskRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("task")}>
+          <div id="task" ref={taskRef} className="task-frame view legacy wb-enter fill-mode-backwards" hidden={!shows("task")}>
             {task && isOpen && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
           </div>
         </main>
+        </NarrowPlace>
+        </div>
+        {beside && <Beside beside={beside} over={tight} />}
+        </div>
         <div id="toast" ref={toastRef} className="legacy" hidden>{toast && <Toast el={toast} />}</div>
         <TabBar here={here} view={route.view} />
       </div>
@@ -340,6 +353,25 @@ function LiveChip() {
 
 // ------------------------------------------------------------------ the side column and a phone's tab bar
 
+// What a row of the side column does: a click goes there; with Ctrl or Cmd held, as with Ctrl Enter from the keyboard, it
+// opens beside the open task. `first`: what else it does, closing a phone's column among it.
+function row(where: string, first: () => void) {
+  const to = (e: React.MouseEvent | React.KeyboardEvent) => { first(); goOrBeside(e, where); };
+  return { onClick: to, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" && asksBeside(e)) { e.preventDefault(); to(e); } } };
+}
+// With a task open, each other row has a small button too that opens it beside: shown on hover and focus, and always
+// where there is no mouse. The row then leaves it (and Archive) room, so no title runs under them.
+const ROOM = "group-hover/menu-item:pr-15! group-focus-within/menu-item:pr-15! [@media(hover:none)]:pr-15! max-[640px]:pr-19!";
+function OpenBeside({ where, words, className }: { where: string; words: string; className?: string }) {
+  const { setOpenMobile } = useSidebar();
+  const route = useRoute();
+  if (route.view !== "task" || where === `task-${route.task}`) return null;
+  return (
+    <SidebarMenuAction showOnHover className={cn("open-beside [@media(hover:none)]:opacity-100", className)} data-beside={where} title={`Open ${words} beside the conversation (Ctrl click)`} aria-label={`Open ${words} beside`}
+      onClick={() => { logAction("beside.open", { where }); setOpenMobile(false); openBeside(where); }}><Columns2 /></SidebarMenuAction>
+  );
+}
+
 // A place in the side column. On a phone, going there also closes the column.
 type Count = { count?: number | string; countId?: string; warn?: boolean };
 function NavItem({ view, now, icon: Ic, words, count, countId, warn }: { view: View; now: View; icon: Icon; words: string } & Count) {
@@ -348,9 +380,10 @@ function NavItem({ view, now, icon: Ic, words, count, countId, warn }: { view: V
     // Its count sits on the button's row, over the button's own background when it is the open view: meant so.
     <SidebarMenuItem data-may-overlap>
       <SidebarMenuButton isActive={view === now} data-view={view} className={cn("nav-item h-9", view === now && "on")}
-        onClick={() => { logAction("nav.open", { id: view }); setOpenMobile(false); go(view); }}>
+        {...row(view, () => { logAction("nav.open", { id: view }); setOpenMobile(false); })}>
         <Ic className={cn(view === now && "text-primary")} /><span>{words}</span>
       </SidebarMenuButton>
+      <OpenBeside where={view} words={words} className={cn("top-2!", count !== undefined && "right-10")} />
       {count !== undefined && <SidebarMenuBadge id={countId} hidden={warn && !count}
         className={cn("font-mono text-[11px] wb-num", warn && "rounded-full bg-wb-s-amber-bg px-1.5 text-wb-s-amber")}>{String(count)}</SidebarMenuBadge>}
     </SidebarMenuItem>
@@ -365,11 +398,12 @@ function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
   const archived = isArchived(t);
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton size="sm" isActive={t.id === openId} className={cn("tnav pl-3", !t.chat && "pr-7", t.id === openId && "open", archived && "archived text-muted-foreground")} data-task={t.id}
-        onClick={() => { logAction("nav.task", { id: t.id }); setOpenMobile(false); go(`task-${t.id}`); }}>
+      <SidebarMenuButton size="sm" isActive={t.id === openId} className={cn("tnav pl-3", !t.chat && "pr-7", openId !== null && t.id !== openId && !t.chat && ROOM, t.id === openId && "open", archived && "archived text-muted-foreground")} data-task={t.id}
+        {...row(`task-${t.id}`, () => { logAction("nav.task", { id: t.id }); setOpenMobile(false); })}>
         <span className={cn("dot size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span><span className="t truncate">{t.title}</span>
         {t.messages_held ? <span className="held-mark ml-auto flex-none rounded-full bg-wb-s-amber-bg px-1.5 font-mono text-[10px] text-wb-s-amber wb-num" title="Messages between agents held for you">{`${t.messages_held} held`}</span> : null}
       </SidebarMenuButton>
+      <OpenBeside where={`task-${t.id}`} words={t.title} className={t.chat ? undefined : "right-8 max-[640px]:right-11"} />
       {/* Archive, as in Claude Code: shown on hover or focus, it only takes the task out of this list. A quick chat is
           in no project's list, and the server refuses to archive one. */}
       {!t.chat && <SidebarMenuAction showOnHover className="tarchive" data-task={t.id} title={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`}
@@ -410,10 +444,11 @@ function LeadLink({ t, openId }: { t: Task; openId: number | null }) {
   return (
     <SidebarMenuItem>
       <SidebarMenuButton size="sm" isActive={t.id === openId} className={cn("tnav lead-link pl-3", t.id === openId && "open")} data-task={t.id} data-lead={t.lead_of}
-        onClick={() => { logAction("nav.task", { id: t.id }); setOpenMobile(false); go(`task-${t.id}`); }}>
+        {...row(`task-${t.id}`, () => { logAction("nav.task", { id: t.id }); setOpenMobile(false); })}>
         <Bot className="size-3.5 flex-none text-muted-foreground" /><span className="t truncate">Coordinator</span>
         {t.state === "working" ? <span className="dot ml-auto size-1.5 flex-none rounded-full bg-wb-bright wb-live" title="It is working"></span> : null}
       </SidebarMenuButton>
+      <OpenBeside where={`task-${t.id}`} words="Coordinator" />
     </SidebarMenuItem>
   );
 }
@@ -511,7 +546,7 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
                     {/* The project's name opens its own page: its tasks by where they stand, its box, what every task starts with. */}
                     <button type="button" className="project-open wb-press flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       title={`${p.name}: its page (${p.path})`} aria-current={projectOpen === p.id ? "page" : undefined} data-project={p.id}
-                      onClick={() => { logAction("nav.project", { id: p.id }); close(); go(place("project", [String(p.id)])); }}>
+                      {...row(place("project", [String(p.id)]), () => { logAction("nav.project", { id: p.id }); close(); })}>
                       <FolderGit2 className="size-4 flex-none text-muted-foreground" /><span className="min-w-0 flex-1 truncate">{p.name}</span>
                       {p.paused_ts > 0 ? <span className="project-paused flex-none font-mono text-[10px] font-normal text-muted-foreground">paused</span> : null}
                     </button>
@@ -550,10 +585,11 @@ function TeamChats({ view, close }: { view: View; close: () => void }) {
       <SidebarMenu>
         {rooms.length ? rooms.slice(0, 6).map((r) => (
           <SidebarMenuItem key={r.id}>
-            <SidebarMenuButton isActive={r.id === open} data-room={r.id} onClick={() => { close(); go(place("team", [String(r.id)])); }}>
+            <SidebarMenuButton isActive={r.id === open} data-room={r.id} {...row(place("team", [String(r.id)]), close)}>
               <Users className="size-4" /><span className="truncate">{r.name}</span>
               {r.busy ? <span className="wb-live ml-auto size-2 flex-none rounded-full bg-primary" aria-label="An agent is answering" /> : null}
             </SidebarMenuButton>
+            <OpenBeside where={place("team", [String(r.id)])} words={r.name} />
           </SidebarMenuItem>
         )) : (
           <SidebarMenuItem>
@@ -584,7 +620,7 @@ async function signOut() {
 function Corner({ view }: { view: View }) {
   const { setOpenMobile } = useSidebar();
   const dark = useDark();
-  const to = (v: View) => () => { logAction("nav.open", { id: v }); setOpenMobile(false); go(v); };
+  const to = (v: View) => (e: React.MouseEvent) => { logAction("nav.open", { id: v }); setOpenMobile(false); goOrBeside(e, v); };
   return (
     <div className="flex items-center gap-1">
       <button id="settings-open" type="button" title="The settings file: see and change it"

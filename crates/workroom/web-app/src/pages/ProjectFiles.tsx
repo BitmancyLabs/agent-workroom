@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { saveFile, size } from "../lib/download";
 import { queryClient } from "../lib/query";
-import { go } from "../lib/route";
+import { useNav } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
 import { ago } from "../lib/time";
 import { filesIn } from "../chat/attach";
@@ -97,6 +97,7 @@ function FolderFiles({ projectId, path, q }: { projectId: number; path: string; 
 }
 
 export function ProjectFiles({ projectId, folder }: { projectId: number; folder: string | null }) {
+  const { go } = useNav();
   const inFolder = useQuery<InFolder>({ queryKey: ["folder-files", projectId], queryFn: () => api("GET", `/api/projects/${projectId}/folder-files`), enabled: !!folder, refetchOnMount: "always", refetchOnWindowFocus: "always" });
   // What a task brought into the folder is there once its work is kept.
   useLiveReread([["folder-files", projectId]], (e) => !!folder && e.kind === "state" && (!!e.data?.state || e.data?.files === projectId), { ms: 1000, mode: "throttle" });

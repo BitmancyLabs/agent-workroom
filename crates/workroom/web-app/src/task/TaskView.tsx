@@ -41,7 +41,8 @@ import { MessagesPane, useMessages } from "./Messages";
 import { carry, progress, settle, toast } from "../lib/toast";
 import type { Place, Tab, Want } from "../lib/openTask";
 import { SHOWN_MS, showPlace } from "./showPlace";
-import { go } from "../lib/route";
+import { useBeside, useNav } from "../lib/route";
+import { AsideButton } from "../shell/AsideButton";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
 import { CHAT_WORDS } from "../lib/chats";
 import { carryChat } from "./carryChat";
@@ -49,6 +50,8 @@ import { checkAwaited } from "../lib/workflows";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { Button } from "@/components/ui/button";
+import { useNarrow } from "@/hooks/use-narrow";
+import { cn } from "@/lib/utils";
 import { PanelRightClose, PanelRightOpen, ShieldOff } from "lucide-react";
 import { DETAILS_KEY, DETAILS_KEYS_WORDS, isDetailsKeys, useKeptOpen } from "../lib/panels";
 
@@ -158,29 +161,17 @@ function useDiff(id: number, head: string | undefined, on: boolean) {
   return useQuery({ queryKey: ["diff", id, head ?? ""], queryFn: () => api("GET", `/api/tasks/${id}/diff`), enabled: on });
 }
 
-// Whether the page beside the side column is too narrow for the details to sit beside the conversation: 760 px, as
-// page.css's container rule says, or a phone's 640 px window.
-const NARROW_PX = 760;
-function useNarrow(frame: HTMLElement) {
-  const [narrow, setNarrow] = useState(() => isNarrow(frame));
-  useLayoutEffect(() => {
-    const look = () => setNarrow(isNarrow(frame));
-    const ro = new ResizeObserver(look);
-    const main = frame.closest("[data-slot=sidebar-inset]") ?? frame;
-    ro.observe(main);
-    window.addEventListener("resize", look);
-    look();
-    return () => { ro.disconnect(); window.removeEventListener("resize", look); };
-  }, [frame]);
-  return narrow;
-}
-function isNarrow(frame: HTMLElement) {
-  const main = frame.closest("[data-slot=sidebar-inset]") ?? frame;
-  return window.innerWidth <= 640 || main.clientWidth <= NARROW_PX;
+// Two tasks may show, the second beside the first (shell/Beside.tsx): the details' keys are for the one the person is in,
+// or else for the open one; none lies under the other then.
+function forThisTask(frame: HTMLElement): boolean {
+  const at = document.activeElement?.closest(".task-frame") ?? [...document.querySelectorAll(".task-frame")].find((f) => !f.closest("[inert]"));
+  return at === frame;
 }
 
 export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; want?: Want }) {
   const st = useAppState();
+  const { go, beside: inBeside } = useNav();
+  const pageBeside = useBeside();
   const here = useHere();
   const { v, events, error, textBack, preparing, setPreparing } = useTask(id);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -199,7 +190,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // button and close again, and never push the conversation up or go under it.
   const [docked, setDocked] = useKeptOpen(DETAILS_KEY);
   const [info, setInfo] = useState(false);
-  const narrow = useNarrow(frame);
+  const narrow = useNarrow(useMemo(() => frame.closest<HTMLElement>("[data-place]") ?? frame, [frame]));
   const detailsShown = narrow ? info : docked;
   // The panel holds the task's other views as tabs, as Claude Code's panes do, beside the conversation or over it on a
   // narrow page or a phone: the conversation stays where it is while the changes, the record or the messages are read
@@ -249,18 +240,18 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // a menu or a dialog is open and takes its own Escape.
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (isDetailsKeys(e)) { e.preventDefault(); toggleDetails(); return; }
-      if (e.key === "Escape" && info && narrow && !document.querySelector(".overlay:not([hidden]), [data-slot$=-content][data-open]")) setInfo(false);
+      if (isDetailsKeys(e)) { e.preventDefault(); if (forThisTask(frame)) toggleDetails(); return; }
+      if (e.key === "Escape" && info && narrow && !frame.closest("[inert]") && !document.querySelector(".overlay:not([hidden]), [data-slot$=-content][data-open]")) setInfo(false);
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [toggleDetails, info, narrow]);
+  }, [toggleDetails, info, narrow, frame]);
 
   // The reply box keeps one bridge for its life; each call goes to what this render knows.
   const latest = useRef<Bridge | null>(null);
   const bridge = useMemo<Bridge>(() => ({
     send: (t, a) => latest.current!.send(t, a), stop: () => latest.current!.stop(), queue: (q, a, b) => latest.current!.queue(q, a, b),
-    config: (b, w) => latest.current!.config(b, w), agent: (w, n) => latest.current!.agent(w, n), accounts: () => go("accounts"), files: (q) => latest.current!.files(q), ours: (n) => latest.current!.ours(n),
+    config: (b, w) => latest.current!.config(b, w), agent: (w, n) => latest.current!.agent(w, n), accounts: () => latest.current!.accounts(), files: (q) => latest.current!.files(q), ours: (n) => latest.current!.ours(n),
     tasks: (q) => latest.current!.tasks(q), summary: (n) => latest.current!.summary(n),
     usable: (n) => latest.current!.usable(n), toast: (t, b) => latest.current!.toast(t, b),
   }), []);
@@ -381,6 +372,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
   const ended = { ...task, chat, line, finish_line: place };
   const toFinish = finishLeft(ended) && !failed && !place;
+  // Another page beside the conversation leaves no room for the details, where Finish is: the head has it meanwhile, unless
+  // the bar of its workflow does.
+  const finishInHead = show.merge && !toFinish && narrow && !inBeside && !!pageBeside && !pageBeside.aside;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? restWhy(task)
     : choiceWaits(task) ? choiceWords(task) : turnFailed(task) ? failWords(task.last_turn) : cut ? cutWords(task) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
@@ -476,11 +470,15 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <TaskStatePill id="t-state" task={{ ...ended, pending: permissions.length }} base={project.base_branch} />
           {v.no_sandbox ? <button id="t-open" className="pill warn flex-none before:hidden" type="button" aria-label="No sandbox" title="The sandbox is off for this project: this agent runs as you, and can reach whatever you can on this computer" onClick={() => void (v.chat ? openSettings("rules") : openProjectSettings(project.id, undefined, "agent.sandbox"))}><ShieldOff className="size-3.5" aria-hidden /><span className="max-sm:hidden">no sandbox</span></button> : null}
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
-          <Button id="t-panel" variant="ghost" size="icon" className="ml-auto flex-none text-muted-foreground" aria-controls="details" aria-expanded={detailsShown}
-            aria-label={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`} title={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`}
-            onClick={(e) => { e.stopPropagation(); toggleDetails(); }}>
-            {detailsShown ? <PanelRightClose /> : <PanelRightOpen />}
-          </Button>
+          {/* One group, at the right end of whichever line it is on. */}
+          <div className="head-end ml-auto flex flex-none items-center gap-2">
+            {finishInHead ? <Button id="t-finish" size="sm" variant={cut || show.combine ? "outline" : "default"} className="wb-press h-8 rounded-full max-[640px]:hidden" title={cut ? CUT_FINISH : finishTitle(project.base_branch)} onClick={() => void actions.merge()}>{words.merge}</Button> : null}
+            <Button id="t-panel" variant="ghost" size="icon" className="text-muted-foreground" aria-controls="details" aria-expanded={detailsShown}
+              aria-label={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`} title={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`}
+              onClick={(e) => { e.stopPropagation(); toggleDetails(); }}>
+              {detailsShown ? <PanelRightClose /> : <PanelRightOpen />}
+            </Button>
+          </div>
         </div>
         <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
         {line ? <RoomLine id={id} line={line} onDone={() => void queryClient.invalidateQueries({ queryKey: ["task", id] })} /> : null}
@@ -566,6 +564,7 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
   hidden: boolean; v: any; st: any; events: Ev[]; blocks: Block[]; early?: { blocks: Block[]; more: boolean }; place?: Place & { n: number }; doing: ReturnType<typeof nowDoing>; projectName: string;
   view: View; bridge: Bridge; onStop: () => void; onFinish?: () => void; now: number; pending: Pending[]; preparing: string;
 }) {
+  const { beside: inBeside } = useNav();
   const box = useRef<HTMLDivElement>(null);
   const asks = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -682,6 +681,7 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
         <OwnWordsCard project={st?.projects?.find((p: any) => p.id === task.project_id)} task={task} asks={perms.length} onFinish={onFinish} /></div>
       {v.agent_off ? <AgentOff off={v.agent_off} st={st} task={task} />
         : v.account_stop ? <AccountStop stop={v.account_stop} st={st} task={task} fixed={!!v.step_agent} /> : null}
+      {inBeside ? null : <AsideButton />}
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
       <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files and tasks</span>
         <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>

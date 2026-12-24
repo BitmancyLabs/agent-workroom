@@ -8,10 +8,13 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { later, reread } from "../lib/soon";
-import { go, place } from "../lib/route";
+import { place, useNav } from "../lib/route";
 import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
-const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
+const useOpens = () => {
+  const { go } = useNav();
+  return (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
+};
 import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, local, notStarted, restWords, stageOf, turnCut, waitsOnYou, finishCombined } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
@@ -27,7 +30,7 @@ import { stepWords } from "../task/conversation";
 import { CheckPill } from "../task/pills";
 import { TaskStatePill, useFinish } from "../task/finish";
 import { toast } from "../lib/toast";
-import { openTask } from "../lib/openTask";
+import { useOpenTask } from "../lib/openTask";
 import { openProjectDialog } from "./AddProject";
 import { useConfirm } from "@/components/workbench/confirm";
 import { NothingYet } from "@/components/app/nothing-yet";
@@ -116,6 +119,7 @@ async function retryTurn(id: number) {
 function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
   const stage = stageOf(t);
   const here = useHere();
+  const openTask = useOpenTask();
   // What every card of this task says: the task, its project and since when.
   const at = { "data-task": t.id, project: here?.nameOf(t.project_id) ?? projectNameOf(st, t.project_id), ts: t.state_ts, title: t.title };
   const open = (label: string, main = false, tab?: "changes") => <CardButton main={main} className="need-open" onClick={() => openTask(t.id, tab)}>{label}</CardButton>;
@@ -207,6 +211,7 @@ const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}
 // Messages between agents held for the person (docs/messages.md), oldest first, each waiting for Release or Drop, and
 // the tasks agents proposed, each waiting for Start or Dismiss, and the folders agents asked to read.
 function HeldMessages({ st, confirm }: { st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
+  const openTask = useOpenTask();
   return <>{(st?.held_messages ?? []).map((m: any) => <HeldCard key={`m${m.id}`} m={m} st={st} confirm={confirm} onOpen={() => openTask(m.to_task, "messages")} />)}</>;
 }
 const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
@@ -246,6 +251,7 @@ function Happened({ st, here }: { st: any; here: Here | null }) {
 // Each active goal of the open organization, with where its work stands across projects: what waits on the person, what
 // runs, what is open and finished, in how many projects. A row opens the Goals page. None is shown until a goal is made.
 function GoalRows({ st, here }: { st: any; here: Here | null }) {
+  const { go } = useNav();
   const all = useAllGoals().data?.goals;
   useGoalsLive();
   const active = (all ?? []).filter((g) => g.ok && g.status === "active" && g.org === here?.id);
@@ -281,6 +287,7 @@ export function waitsOn(st: any): Map<number, number[]> {
   return out;
 }
 function Waiting({ st, here }: { st: any; here: Here | null }) {
+  const { go } = useNav();
   const waits = new Map([...waitsOn(st)].filter(([id]) => !here || here.holdsTask(id)));
   if (!waits.size) return null;
   const title = (id: number) => taskTitle(here, st, id) || `task ${id}`;
@@ -306,6 +313,7 @@ function Waiting({ st, here }: { st: any; here: Here | null }) {
 const REQ_DOT: Record<string, string> = { open: "", working: "info", needs_input: "warn", done: "ok", declined: "bad" };
 const REQ_WORD: Record<string, string> = { open: "not started", working: "working", needs_input: "waits on you", done: "answered", declined: "declined" };
 function Requests({ st, here }: { st: any; here: Here | null }) {
+  const { go } = useNav();
   const list: any[] = here?.st.requests ?? [];
   if (!list.length) return null;
   return (
@@ -325,6 +333,7 @@ function Requests({ st, here }: { st: any; here: Here | null }) {
 const BOARD: [string, string, string][] = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["finished", "Finished today", "dim"]];
 export function Overview({ el }: { el: HTMLElement }) {
   const st = useAppState();
+  const opens = useOpens();
   const [mode, setMode] = useState<"summary" | "board">("summary");
   useEffect(() => { el.classList.toggle("board-only", mode === "board"); }, [el, mode]);
   // The open organization's own work, and what waits on the person in it.
@@ -441,6 +450,7 @@ function NeedGroup({ name, title, hint, n, children }: { name: string; title: st
 }
 
 export function NeedsView() {
+  const { go } = useNav();
   const st = useAppState();
   const here = useHere();
   // The open organization's alone; of what waits in the others the page says how many, and no more.
@@ -488,6 +498,7 @@ export function NeedsView() {
 }
 
 export function TasksView() {
+  const opens = useOpens();
   const st = useAppState();
   const here = useHere();
   const tasks: Task[] = here?.tasks ?? [];
@@ -495,7 +506,8 @@ export function TasksView() {
     <>
       <div className="view-head"><div><h1 className="text-balance">Tasks</h1><p className="dim">{here?.many ? `Every task of ${here.name} that is not discarded, and your quick chats.` : "Every task that is not discarded."}</p></div></div>
       <OtherTasks id="tasks-elsewhere" here={here} />
-      <div id="task-table">{!here ? null : !tasks.length ? (here.projects.length ? <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
+      {/* Each table scrolls sideways in a box of its own where the page is narrower than it. */}
+      <div id="task-table" className="overflow-x-auto">{!here ? null : !tasks.length ? (here.projects.length ? <NothingYet icon={ListTodo} title="No tasks yet" body="A task is a prompt plus a project: the agent works on a copy, you decide." label="New task" run={() => newTask()} />
         : <NothingYet icon={FolderGit2} title="No tasks yet" body={`A task needs a project first: the folder its agent works in.${addedHere(here)}`} label="Add a project" run={() => openProjectDialog()} />)
         : <table className="tasks">
           <thead><tr>{["task", "project", "state", "model", "check", "since"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
@@ -508,7 +520,7 @@ export function TasksView() {
         </table>}</div>
       <h3 className="sec text-balance">Projects</h3>
       <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, in a sandbox with no network: any command that ends with 0 when the work is fine, such as tests, a linter or a build. Set or change it in the project's settings.</p>
-      <div id="project-table"><ProjectTable here={here} /></div>
+      <div id="project-table" className="overflow-x-auto"><ProjectTable here={here} /></div>
     </>
   );
 }
