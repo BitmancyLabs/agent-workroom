@@ -294,6 +294,20 @@ fn rules_words(rules: &rules::Rules) -> Value {
     })
 }
 
+/// Whether an entry is one a reading of the record asked for: a task's, or one whose action starts with `actions`, or
+/// any.
+fn asked<'a>(task_id: Option<i64>, actions: Option<&'a str>) -> impl FnMut(&Value) -> bool + 'a {
+    let want = task_id.map(subject);
+    move |e| {
+        // A task's entries: those about it, and the decisions an earlier version kept for it, which are about their
+        // area and name the task.
+        want.as_deref().is_none_or(|s| {
+            e["subject"] == s
+                || (e["action"] == "decision" && e["detail"]["task"].as_i64() == task_id)
+        }) && actions.is_none_or(|a| e["action"].as_str().is_some_and(|n| n.starts_with(a)))
+    }
+}
+
 impl Engine {
     // ------------------------------------------------------------------ reading
 
@@ -757,21 +771,6 @@ impl Engine {
         Ok(work_file::shown(&dir, &commit, path, side))
     }
 
-    /// Every entry of the record, oldest first, as its lines read now.
-    pub(crate) fn record_lines(&self) -> R<Vec<Value>> {
-        let path = crate::paths::record_file(&self.home);
-        let _lock = ledger::record::read_lock(&path);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(no(500, format!("the record cannot be read: {e}"))),
-        };
-        Ok(text
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .collect())
-    }
-
     /// The record's last `limit` entries: a task's (`task_id`), or those whose action starts with `actions` (such as
     /// `settings.`, the changes of the settings), or all.
     pub fn record_entries(
@@ -780,26 +779,7 @@ impl Engine {
         actions: Option<&str>,
         limit: usize,
     ) -> R<Value> {
-        let want = task_id.map(subject);
-        let mut entries: Vec<Value> = self
-            .record_lines()?
-            .into_iter()
-            // A task's entries: those about it, and the decisions an earlier version kept for it, which are about
-            // their area and name the task.
-            .filter(|e| {
-                want.as_deref().is_none_or(|s| {
-                    e["subject"] == s
-                        || (e["action"] == "decision" && e["detail"]["task"].as_i64() == task_id)
-                })
-            })
-            .filter(|e| {
-                actions.is_none_or(|a| e["action"].as_str().is_some_and(|n| n.starts_with(a)))
-            })
-            .collect();
-        let total = entries.len();
-        if entries.len() > limit {
-            entries.drain(..entries.len() - limit);
-        }
+        let (total, entries) = self.record_last(limit, &mut asked(task_id, actions))?;
         Ok(json!({"total": total, "entries": entries}))
     }
 
@@ -807,17 +787,16 @@ impl Engine {
     /// [`Engine::record_entries`] gives them; `elsewhere` is how many of those asked for are other organizations'.
     pub fn record_entries_in(&self, org: &str, actions: Option<&str>, limit: usize) -> R<Value> {
         let placing = self.placing(org)?;
-        let mut answer = self.record_entries(None, actions, usize::MAX)?;
-        let mut kept = 0;
-        if let Some(entries) = answer["entries"].as_array_mut() {
-            entries.retain(|e| placing.of_entry(e, org) != placing::Place::Elsewhere);
-            kept = entries.len();
-            entries.drain(..kept.saturating_sub(limit));
-        }
-        let all = answer["total"].as_u64().unwrap_or(0) as usize;
-        answer["total"] = json!(kept);
-        answer["elsewhere"] = json!(all.saturating_sub(kept));
-        Ok(answer)
+        let mut asked = asked(None, actions);
+        let mut all = 0;
+        let (kept, entries) = self.record_last(limit, &mut |e| {
+            if !asked(e) {
+                return false;
+            }
+            all += 1;
+            placing.of_entry(e, org) != placing::Place::Elsewhere
+        })?;
+        Ok(json!({"total": kept, "entries": entries, "elsewhere": all - kept}))
     }
 
     /// The same check as `workroom record verify`: the chain against itself and against the anchor copy. The page

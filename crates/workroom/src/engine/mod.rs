@@ -140,6 +140,7 @@ mod quick_check;
 mod reach;
 mod reading;
 mod ready;
+mod record_look;
 mod recover;
 mod referred;
 mod repeats;

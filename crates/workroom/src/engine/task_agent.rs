@@ -239,7 +239,9 @@ impl Engine {
     pub(crate) fn agent_turned_off(&self, kind: &str) -> Value {
         let mut off: Option<Value> = None;
         let mut had: Option<bool> = None;
-        for e in self.record_lines().unwrap_or_default() {
+        // Read a line at a time. A record that cannot be read says no more than one without such a change, also
+        // when the reading ended part of the way through.
+        let read = self.record_each(&mut |e| {
             let d = &e["detail"];
             let names = match e["action"].as_str().unwrap_or("") {
                 "settings.set" if d["key"] == "agent.kinds" => d["value"]
@@ -249,7 +251,7 @@ impl Engine {
                 "settings.account.remove" if d["id"] == kind => {
                     off = Some(e.clone());
                     had = Some(false);
-                    continue;
+                    return;
                 }
                 _ => None,
             };
@@ -263,6 +265,9 @@ impl Engine {
             if names.is_some() {
                 had = names;
             }
+        });
+        if read.is_err() {
+            off = None;
         }
         let mut said = json!({
             "kind": kind,

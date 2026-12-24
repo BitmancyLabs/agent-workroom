@@ -877,6 +877,16 @@ to name. This is what databases and other logs do with a record cut short at the
 logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against someone who can
 change both the file and the database: the anchor copy never did.
 
+A look through the record does not hold the record whole. A check of it reads the file piece by piece
+(`ledger::report`), and whatever looks through it, a task's entries on its page, "what happened" on the Overview,
+"Before you start", goes a line at a time and keeps only what was asked for (`ledger::record::each_line`,
+`last_matching`; `Engine::record_last`), so an ask for every entry still holds every entry. The record grows for as
+long as Workroom is used, so what one look takes must not grow with it; the tests `crates/store/tests/since_memory.rs`
+and `crates/ledger/tests/lines_memory.rs` count it, and `tests/checks/test_record_reading.py` refuses a whole-file
+read beside the record's file. A record with bytes in it that are not text is not read by lines either: the look ends
+in an error, and no agent starts until the record is seen to. Each look still passes over
+every line: an index of where a task's lines are is the step after.
+
 What a step does when the record cannot be written depends on whether it has happened (`crates/workroom/src/recorder.rs`):
 
 - `Engine::rec` is for what comes **before** the act: a person's request, a turn's start, a permission. It waits 5
