@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "11:07",
+  "kind": "new",
+  "title": "Limit how much work a workflow has under way",
+  "body": "Set the most items a step may hold at once, or start nothing new while a number of items wait for you. Items over a limit say what they wait for and go on by themselves. Both are fields in the workflow editor, and off until you set them.",
+  "open": "workflows",
+  "moved": []
+}

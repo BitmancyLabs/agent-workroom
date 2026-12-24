@@ -50,6 +50,7 @@ RULES = [
     (ENGINE + "runs_as.rs", "flow:agent_switch page:switch-agent"),
     (ENGINE + "new_task.rs", "flow:walk flow:project_controls flow:attachments"),
     (ENGINE + "composer/*", "flow:attachments flow:past_task page:send page:attach"),
+    (ENGINE + "attached.rs", "flow:attachments flow:team_files flow:step_room_message page:attach"),
     (ENGINE + "referred.rs", "flow:past_task page:past-task"),
     (ENGINE + "glance.rs", "page:needs"),
     (ENGINE + "office.rs", "none"),

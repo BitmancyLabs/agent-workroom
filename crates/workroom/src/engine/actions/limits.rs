@@ -16,9 +16,11 @@ use super::*;
 const MAX_QUOTED: usize = 400;
 
 impl Flow {
-    /// The same, with a new round begun: `before` is the item's visits as they are before the person's act counts.
+    /// The same, with a new round begun: `before` is the item's visits as they are before the person's act counts. A move
+    /// that waited for room is not made any more: the person has decided otherwise.
     pub(in crate::engine) fn fresh_round(mut self, before: &Value) -> Flow {
         self.0["round"] = before.clone();
+        no_room_wait(&mut self.0);
         self
     }
 

@@ -42,6 +42,7 @@ import { StepPanel, WorkflowPanel } from "./workflows/StepPanel";
 const graph = later(() => import("./workflows/Graph"));
 
 const enc = encodeURIComponent;
+const modelOf = ({ name, about, start, stop_new_when_waiting, steps }: Model): Model => ({ name, about, start, stop_new_when_waiting, steps });
 type Project = { id: number; name: string };
 
 function useOrgProjects(org: string): Project[] {
@@ -351,7 +352,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   // The steps as last read: the program's reading of the file, each change made here applied at once, and the
   // program's reading of the changed text when it comes back.
   const [own, setOwn] = useState<Model | null>(null);
-  const base = useMemo<Model | null>(() => (v?.workflow ? { name: v.workflow.name, about: v.workflow.about, start: v.workflow.start, steps: v.workflow.steps } : null), [v]);
+  const base = useMemo<Model | null>(() => (v?.workflow ? modelOf(v.workflow) : null), [v]);
   const model = (dirty ? own : null) ?? base;
   const readOnly = !!v?.builtin;
   // The same lists until the steps change: the graph works out its arrows again for new ones.
@@ -374,7 +375,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       api<Checked>("POST", `/api/orgs/${enc(org)}/workflows`, { text, check: true }).then((c) => {
         if (!current) return;
         setChecked(c);
-        if (c.ok && c.workflow) setOwn({ name: c.workflow.name, about: c.workflow.about, start: c.workflow.start, steps: c.workflow.steps });
+        if (c.ok && c.workflow) setOwn(modelOf(c.workflow));
       }, (e: Error) => { if (current) setChecked({ ok: false, problems: [{ line: 0, step: "", text: e.message }] }); });
     }, 350);
     return () => { current = false; clearTimeout(t); };
@@ -489,7 +490,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
   // An agent or a prompt given to a step that has no actions yet: the agent starts when an item comes in and its
   // outcome is followed, which is what a box with an agent and arrows out of it is drawn to do. The switches in the
   // panel show it, and turn either off.
-  const keyed = (s: Step, k: string, val: string | boolean | undefined) => {
+  const keyed = (s: Step, k: string, val: string | number | boolean | undefined) => {
     const set: Op = { op: "key", step: s.id, key: k, value: val };
     const first = (k === "agent" || k === "prompt") && !!val && !Object.keys(s.on ?? {}).length;
     change(first ? [set, { op: "action", step: s.id, ...STARTS, on: true }, { op: "action", step: s.id, ...FOLLOWS, on: true }] : set);
@@ -507,7 +508,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       problems={problems.filter((p) => p.step === step.id)}
       warnings={runsCheck(step) ? warnings.filter((p) => p.step === step.id) : []}
       onName={(n) => n && named(step, n)}
-      onKey={(k, val) => keyed(step, k, val as string | boolean | undefined)}
+      onKey={(k, val) => keyed(step, k, val as string | number | boolean | undefined)}
       onAction={(a, on) => change({ op: "action", step: step.id, ...a, on })}
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
@@ -526,7 +527,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       onClose={closePanel}
     />
   ) : (
-    <WorkflowPanel name={model?.name ?? v.name ?? id} about={model?.about ?? ""} start={start} steps={steps}
+    <WorkflowPanel name={model?.name ?? v.name ?? id} about={model?.about ?? ""} start={start} stopNew={model?.stop_new_when_waiting} steps={steps}
       readOnly={readOnly || !model} problems={problems} warnings={warnings} onTop={(k, val) => change({ op: "top", key: k as "name", value: val })} />
   );
 

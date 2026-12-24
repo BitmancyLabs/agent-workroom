@@ -426,6 +426,11 @@ impl Reader {
             }
             "show" => step.show = self.show(v),
             "independent_of" => step.independent_of = self.independent_of(v),
+            "max_items" => {
+                step.max_items = self
+                    .whole(v, "max_items", 1, MAX_ITEMS_LIMIT)
+                    .unwrap_or_default()
+            }
             "max_visits" => {
                 step.max_visits = self
                     .whole(v, "max_visits", 1, MAX_VISITS)
@@ -625,6 +630,9 @@ impl Reader {
             .and_then(|e| self.line(&e.value, "about", MAX_ABOUT))
             .unwrap_or_default();
         let start = self.start(entry(entries, "start"));
+        let stop_new_when_waiting = entry(entries, "stop_new_when_waiting")
+            .and_then(|e| self.whole(&e.value, "stop_new_when_waiting", 1, MAX_ITEMS_LIMIT))
+            .unwrap_or_default();
         let steps = self.steps(entry(entries, "steps"));
         let schedules = self.schedules(entry(entries, "schedules"));
         Workflow {
@@ -632,6 +640,7 @@ impl Reader {
             name,
             about,
             start,
+            stop_new_when_waiting,
             steps,
             schedules,
         }
@@ -849,6 +858,7 @@ fn check_named_steps(w: &Workflow, start_line: usize, wrong: &mut Vec<Said>) {
     check_schedule_steps(w, wrong);
     check_steps_lead_somewhere(w, wrong);
     check_time_limits(w, wrong);
+    check_item_limits(w, wrong);
     check_independent_of_others(w, wrong);
 }
 
@@ -925,6 +935,16 @@ fn check_time_limits(w: &Workflow, wrong: &mut Vec<Said>) {
         } else if s.on_stall == s.id {
             wrong.push(of_step(s, "on_stall names the step itself: name the step an item goes to when it has stayed here too long"));
         }
+    }
+}
+
+/// A step that ends the work holds everything that ended in it, so a limit there would only ever fill up.
+fn check_item_limits(w: &Workflow, wrong: &mut Vec<Said>) {
+    for s in w.steps.iter().filter(|s| s.max_items > 0 && s.is_final()) {
+        wrong.push(of_step(
+            s,
+            "a final step has no limit on its items: what has ended stays there, and would fill it for good (leave max_items out)",
+        ));
     }
 }
 

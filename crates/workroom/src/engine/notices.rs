@@ -195,27 +195,30 @@ impl Engine {
     }
 
     /// Its next turn runs, waits in line for room, or is kept until Workroom has restarted, its workflow waits for
-    /// the project's check, or Workroom tries the quick check it made: it does not wait for the person.
+    /// the project's check or for room, or Workroom tries the quick check it made: it does not wait for the person.
     fn goes_on_by_itself(&self, task_id: i64) -> bool {
         matches!(self.running_session(task_id), Ok(Some(_)))
             || self.in_line(task_id)
             || self.turn_held(task_id)
             || self.waits_for_check(task_id)
             || self.own_words_trying(task_id)
+            || self
+                .row("tasks", task_id)
+                .is_ok_and(|t| task_facts::waits_for_room(&t))
             // The line of finished work looks at what its agent combined, and says how that went.
             || self.finish_combining(task_id)
     }
 
-    /// The project's check, which the item's workflow waited for, was followed: when that brought the item to the person,
-    /// they are told now, as the end of its last turn told them nothing.
-    pub(super) fn notice_after_check(&self, task_id: i64, key: String) {
+    /// What the item's workflow waited for (the project's check, or room) is over and was followed: when that brought the
+    /// item to the person, they are told now (`said`), as the end of its last turn told them nothing.
+    pub(super) fn notice_after_wait(&self, task_id: i64, key: String, said: &str) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
         if TaskState::is_closed(&task) || self.goes_on_by_itself(task_id) {
             return;
         }
-        self.notice_ready(&task, key, "Its check has ended.");
+        self.notice_ready(&task, key, said);
     }
 
     /// A turn was running when Workroom last ended, was cut there, and does not go on by itself: the item needs the

@@ -49,7 +49,8 @@ try {
   await post("/api/orgs/default/workflows", { text: [
     "schema: 1", "id: letters", "name: Letters to the neighbours", "start: todo", "", "steps:",
     "  - id: todo", "    name: To do", "    category: backlog",
-    "  - id: drafting", "    name: Drafting", "    category: active",
+    "    on: {enter: [start_agent], turn_end: [use_outcome]}", "    outcomes:", "      done: drafting",
+    "  - id: drafting", "    name: Drafting", "    category: active", "    max_items: 1",
     "  - id: sent", "    name: Sent", "    category: done", "",
   ].join("\n") });
   await post("/api/orgs/default/goals", { name: "Front-end design for the spring release", about: "One design system across every page" });
@@ -62,10 +63,19 @@ try {
   const busy = await post("/api/tasks", { project_id: w.project.id, title: "Keep the agent busy for a while", prompt: "sleep 600" });
   await post(`/api/tasks/${busy.id}/start`);
   for (let i = 0; i < 200; i++) { const v = await get(`/api/tasks/${done.id}`); if (v.turns?.length && v.turns[0].state !== "running") break; await sleep(100); }
+  // A full step of a workflow, and an item that waits for room in it behind another.
+  const letter = async (title, more) => (await post("/api/tasks", { project_id: w.project.id, title, prompt: "outcome done", workflow: "letters", ...more })).id;
+  await letter("The letter that is being written", { step: "drafting" });
+  const held = [];
+  for (const title of ["The letter about the fence", "The long letter to everybody in the street about the summer party"]) {
+    held.push(await letter(title));
+    for (let i = 0; i < 200 && !(await get(`/api/tasks/${held.at(-1)}`)).task.line; i++) await sleep(100);
+  }
+  if (!(await get(`/api/tasks/${held[1]}`)).task.line) throw new Error("no item waits for room");
 
   // ------------------------------------------------------------------------------------------- every place
   const [onlyViews, onlyWidths] = (process.env.LAYOUT_ONLY ?? "").split(" ").map((x) => (x ? x.split(",") : null));
-  const places = [...VIEWS, `task-${done.id}`].filter((v) => !onlyViews || onlyViews.includes(v.replace(/-\d+$/, "")));
+  const places = [...VIEWS, `task-${done.id}`, "board?workflow=letters", `task-${held[1]}`].filter((v) => !onlyViews || onlyViews.includes(v.replace(/-\d+$|\?.*$/, "")));
   const sizes = SIZES.filter(([width]) => !onlyWidths || onlyWidths.includes(String(width)))
     .filter(([width]) => PART === "" || partOf(width) === PART);
   const found = new Map();

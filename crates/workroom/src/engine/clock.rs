@@ -42,6 +42,8 @@ impl Engine {
                     engine.line_soon();
                     // Tasks that start after others: what held one back may be over, or Workroom has just started.
                     engine.after_soon();
+                    // Items that wait for room in their workflow: a person may have answered one, or changed a limit.
+                    engine.room_soon();
                     seen.stamp(now());
                     // Merged tasks' worktrees and branches, once a day.
                     engine.tidy_tick(now());

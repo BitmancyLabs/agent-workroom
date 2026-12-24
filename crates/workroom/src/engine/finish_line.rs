@@ -1683,7 +1683,7 @@ impl Engine {
                         let words = match (held, &out) {
                             (Some(for_it), _) => for_it.to_string(),
                             (None, Some(out)) if ahead == 0 => self.finish_command_place(out),
-                            (None, _) => turn_line::place_words(ahead),
+                            (None, _) => task_facts::place_words(ahead),
                         };
                         let its = ahead;
                         ahead += usize::from(held.is_none());
