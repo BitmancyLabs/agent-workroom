@@ -1864,6 +1864,12 @@ machine and outside any sandbox, with the placeholder for a token: which servers
 `127.0.0.1` (`engine/model_server/find.rs`), and one short question to the model the form names
 (`engine/model_server/try_it.rs`). Neither saves anything or changes what a task reaches.
 
+Before each start of a turn on such an account, Workroom asks its server whether it is there (`model_server::stands`),
+in the part of the start that runs apart from the page. Which servers are off is kept in memory (`engine/own_servers.rs`),
+and `engine/server_off.rs` asks those again; the turns themselves wait in the line that is there for room (`engine/turn_line.rs`), held by their
+server and taking no place, so a restart of Workroom keeps them and the next start asks again
+(`flow_server_off.py`; [agents.md](agents.md#when-your-model-server-is-off)).
+
 What each turn used is kept (`budgets/`, the table `meter`): the tokens and the cost in US dollars that the agent
 program itself reports, with the item, organization, workflow, step and account. It is written as the turn's calls go by
 (`engine/turn/count.rs`), so a turn that is cut has it too. Workroom has no

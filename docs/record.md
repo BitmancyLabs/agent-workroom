@@ -222,6 +222,7 @@ prints it as it is. Another document that names an action names one of these.
 | `turn.line.now` | started the waiting task without waiting for room | Workroom |
 | `turn.line.out` | took the waiting task out of the line | Workroom |
 | `turn.end` | turn ended | Workroom |
+| `turn.server_off` | the model server of the account {account} was off when the turn failed | Workroom |
 | `session.sandbox` | sandbox up | Workroom |
 | `session.stop` | stopped | Workroom |
 | `session.git_view` | could not lay out the repository's read-only view: {why} | Workroom |

@@ -22,6 +22,9 @@ impl Extra {
         let mut v = self.stored();
         v["preface"] = json!(self.preface);
         v["by_lead"] = json!(self.by_lead);
+        if self.server_cuts > 0 {
+            v["server_cuts"] = json!(self.server_cuts);
+        }
         self.ask_stored(&mut v);
         v
     }
@@ -123,6 +126,7 @@ impl Extra {
             queued: None,
             after_limit: None,
             after_restart: None,
+            server_cuts: v["server_cuts"].as_u64().unwrap_or(0) as u32,
             request: String::new(),
             after_turn: v["after_turn"] == json!(true),
             message: false,

@@ -420,6 +420,10 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("turn.line.out", "took the waiting task out of the line"),
     a("turn.end", "turn ended"),
+    a(
+        "turn.server_off",
+        "the model server of the account {account} was off when the turn failed",
+    ),
     a("session.sandbox", "sandbox up"),
     a("session.stop", "stopped"),
     a(

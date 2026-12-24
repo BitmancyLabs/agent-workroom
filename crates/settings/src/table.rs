@@ -609,12 +609,12 @@ pub const SETTINGS: [Setting; 43] = [
         FALLBACK,
         "WORKROOM_AGENT_FALLBACK",
         Shape::Accounts,
-        "accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas. With none, or one alone, an item waits for the reset (default none)",
+        "accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas. With none, or one alone, an item waits for the reset. While a model server of your own is off, an item on it goes on only with an account of the list on another server of your own (default none)",
     )
     .page(
         "agent",
         "Accounts to go on with at a usage limit",
-        "In order. An item whose account reached its usage limit goes on with the next one that is free, in a new conversation in the same work. None, or one alone: it waits for the reset.",
+        "In order. An item whose account reached its usage limit goes on with the next one that is free, in a new conversation in the same work. None, or one alone: it waits for the reset. While a model server of your own is off, its items go on only with a listed account on another server of your own.",
     ),
     // The three limits turns wait in line for (`engine::turn_line`). Off by default: nothing waits.
     Setting::new(

@@ -170,7 +170,7 @@ def local_models(base, others):
         check(any(x.startswith("sign-in read: unreadable") for x in said) and not any("default sign-in" in x for x in said)
               and not any(p.is_file() for p in (home / "sign-in" / f"s{vl['sessions'][0]['id']}").rglob("*")),
               "no sign-in is shown to it, the default login's neither", str(said)[:600])
-        check(said.count("proxy said: HTTP/1.1 403 Forbidden") == 5 and other.asked == [] and len(server.asked) == 1,
+        check(said.count("proxy said: HTTP/1.1 403 Forbidden") == 5 and other.asked == [] and len(posts) == 1,
               "it reaches no other place, by a tunnel or by a request that names one, and its own server only as the proxy joins it",
               str(said)[-500:] + str(other.asked)[:200])
         net = turn_end(h, tl)["network"]
@@ -249,7 +249,7 @@ def local_models(base, others):
         # An account with a sign-in is given no base address, token or key: the program would prefer them to its sign-in.
         said = says(vd)
         check(all(f"{n} is not set" in said for n in envs) and "no model server: ANTHROPIC_BASE_URL is not set" in said
-              and "sign-in read: default sign-in" in said and len(server.asked) == 1 and other.asked == [],
+              and "sign-in read: default sign-in" in said and len([a for a in server.asked if a["method"] == "POST"]) == 1 and other.asked == [],
               "a task on the default login is given its sign-in and none of the local model's variables, and reaches no model server", str(said)[:700])
 
         # How many tokens the model takes: the program is told only once the account says so, and then that number.
@@ -390,9 +390,11 @@ def local_models(base, others):
               "the task that started first, alone on the server, is told nothing of sharing; the server is never asked to load a model",
               json.dumps(shared.props_asked)[:400])
 
-        # A server that is gone: the turn says so, and the request is counted as one that did not pass.
+        # A server that goes while a turn runs: the turn says so, and the request is counted as one that did not pass. (One
+        # that is gone before a turn starts holds the turn back: `flow_server_off.py`.)
+        h.ok("POST", f"/api/tasks/{tl}/prompt", {"text": "sleep 3\nmodel again"})
+        h.wait(tl, lambda v: len(v["turns"]) == 2 and v["turns"][1]["state"] == "running")
         server.close()
-        h.ok("POST", f"/api/tasks/{tl}/prompt", {"text": "model again"})
         vl = h.wait(tl, lambda v: idle(v) and len(v["turns"]) == 2)
         net = turn_end(h, tl)["network"]
         check(any(x.startswith("model server not reached") for x in says(vl)) and net.get(f"127.0.0.1:{server.port}", {}).get("refused_or_failed", 0) >= 1,

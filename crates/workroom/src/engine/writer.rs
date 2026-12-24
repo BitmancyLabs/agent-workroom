@@ -198,14 +198,18 @@ impl Engine {
         task_id: i64,
         extra: &composer::Extra,
     ) -> Option<(String, i64)> {
-        let task = self.row("tasks", task_id).ok()?;
-        let account = self
-            .next_account(&task, extra)
-            .unwrap_or_else(|| self.agent_id(task_id));
+        let account = self.account_for(task_id, extra)?;
         let (until, _) = self.resting(&account)?;
         self.fallback_from(&account, task_id)
             .is_none()
             .then_some((account, until))
+    }
+
+    /// The account a turn of the item would run on now, before any other takes over for it.
+    pub(super) fn account_for(&self, task_id: i64, extra: &composer::Extra) -> Option<String> {
+        let task = self.row("tasks", task_id).ok()?;
+        let next = self.next_account(&task, extra);
+        Some(next.unwrap_or_else(|| self.agent_id(task_id)))
     }
 
     /// The account of the agent that takes the item's next turn, where that is another agent than it has on it now.
@@ -292,7 +296,8 @@ impl Engine {
             });
         }
         self.account_stop(task["id"].as_i64().unwrap_or(0))
-            .filter(|stop| stop["account"] == account.id.as_str())
+            // While its model server is off it can still be asked: that waits for the server.
+            .filter(|stop| stop["account"] == account.id.as_str() && stop["why"] != "server")
             .map(|stop| {
                 format!(
                     "its account {} {}",

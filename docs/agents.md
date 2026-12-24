@@ -216,7 +216,8 @@ Playwright's browsers, a browser that is a snap and cannot start in the sandbox)
 with the exact `workroom config set` line that shows them read-only; adding a project names the ones for its kind. An account whose sign-in file is not there runs
 with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
 from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
-usage limit (below). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
+usage limit (below), or, only from one model server of your own to another, one whose
+[server is off](#when-your-model-server-is-off). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
 `agent.kinds`, does not start, and its check does not run. An account takes its kind's network list, and the
 project's tool folders, other folders and rules.
 
@@ -243,7 +244,7 @@ resets; paid overage does not count). The turn ends, and Workroom:
 
 **Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
 An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that
-does not rest and that `agent.kinds` offers for its project, going round from its own. Its cut turn starts again at
+does not rest, whose server is not known to be off, and that `agent.kinds` offers for its project, going round from its own. Its cut turn starts again at
 once, not at the reset. The move is in the record (`task.account_fallback`, from and to) and on the item once the
 turn on the new account has begun, and the item stays on the new account afterwards; when that turn is refused (the
 new account's budget is used up, say), the item is not moved, and its cut turn starts again at its own account's
@@ -422,6 +423,29 @@ To let the agents of one server run side by side, start it with more slots. With
 agents together fill it, a llama.cpp build of December 2026 ends every request that was being answered with a context
 error, not only the largest.
 
+### When your model server is off
+
+A server of your own is restarted for another model, its computer sleeps, its tunnel falls. Work that needs it waits and
+goes on by itself:
+
+- **Before a turn starts**, Workroom asks the server whether it is there (`GET /v1/models`, no more). While it is not,
+  the turn waits in [the line](#how-many-turns-run-at-once), and the task says "Waiting for its model server". That is
+  so for a new task, your message, a step of a workflow and a quick chat; a team chat goes on without that agent.
+- **A turn that the server cut** starts again once the server answers, with what you asked, in the same conversation.
+  Your messages come after it, and you are not told that it failed. After three runs of one request that each ended
+  with the server off, it is left to you: the request itself may bring the server down.
+- **Workroom asks again** after 15 seconds, 30 seconds and then every minute, only while something waits.
+
+Off means that nothing listens at the address, that the connection is ended with no answer (a tunnel whose other end is
+gone), or that the server says it can't serve yet (502, 503 while it loads its model, 504). A server that refuses the password or
+doesn't know the model is there: waiting would not help, and the turn fails with its reason. Of an `https://` server
+only the connection is tried. A server that just says nothing for three seconds may be busy, so it holds no start back;
+after a failed turn it is asked three times.
+
+You can take the task out of the line, or give it another account: it goes on there at once. With `agent.fallback` it
+goes on by itself with a listed account on another model server of your own. It never goes to a provider's account by
+itself for this: the list is for usage limits, and your work stays on your own servers until you move it. An account with a provider's key is not asked.
+
 ### How many turns run at once
 
 By default as many as you start. Two limits, each off until you set it (Settings, the agent's part), make the rest
@@ -454,7 +478,7 @@ after its usage limit, keeps its tasks' places and holds up nobody behind them; 
 its account rests. A turn that waits for your answer still runs, and keeps its room until you answer or stop it. A budget is asked when the task's turn
 comes, and refuses it then as it would any start.
 
-Quick chats, team chats and a project's coordinator never wait, and do not count on the machine. An answer to an
+Quick chats, team chats and a project's coordinator never wait for room, and do not count on the machine. An answer to an
 agent's question goes into the turn that asked, which has its place already. A task's helpers (subagents) and the
 project's check are not turns, and are not counted.
 
