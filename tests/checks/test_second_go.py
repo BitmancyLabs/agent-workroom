@@ -52,7 +52,7 @@ class Runners(unittest.TestCase):
         self.top = pathlib.Path(folder.name).resolve()
         self.repo, self.runs = self.top / "repo", self.top / "runs"
         self.runs.mkdir()
-        for f in ("second_go.py", "quick_check.py", "quick_check_rules.py", "side_by_side.py", "flowparts.py"):
+        for f in ("second_go.py", "quick_check.py", "quick_check_rules.py", "quick_check_units.py", "side_by_side.py", "flowparts.py"):
             self.write(f"scripts/{f}", (ROOT / "scripts" / f).read_text())
         self.git("init", "-q", "-b", "main")
         self.event = self.top / "event.json"
