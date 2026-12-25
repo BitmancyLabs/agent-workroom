@@ -22,10 +22,15 @@ const widest = (g: Grid) => Math.max(1, ...g.rows.map((r) => r.length));
 function blockOf({ from, to }: Pick): Block {
   return { rows: [Math.min(from[0], to[0]), Math.max(from[0], to[0])], columns: [Math.min(from[1], to[1]), Math.max(from[1], to[1])] };
 }
+/** A cell on one line. One that holds a | itself has it behind a \, and its own \ doubled, so that the two are told apart. */
+function wordsOfCell(text = ""): string {
+  const words = text.replace(/\s+/g, " ").trim();
+  return (words.includes("|") ? words.replace(/[\\|]/g, "\\$&") : words) || "(empty)";
+}
 /** The cells as a small table of text: a line for each row, and | between two cells. */
 function wordsOfCells(g: Grid, { rows, columns }: Block): string {
   return g.rows.slice(rows[0] - 1, rows[1]).map((r) =>
-    Array.from({ length: columns[1] - columns[0] + 1 }, (_, i) => (r[columns[0] - 1 + i] ?? "").replace(/\s+/g, " ").trim().replace(/\|/g, "\\|") || "(empty)").join(" | ")).join("\n");
+    Array.from({ length: columns[1] - columns[0] + 1 }, (_, i) => wordsOfCell(r[columns[0] - 1 + i])).join(" | ")).join("\n");
 }
 const markOfCells = (g: Grid, block: Block, file: InFile): Mark =>
   newMark({ kind: "cells", ...file, ...(g.sheet === undefined ? {} : { sheet: g.sheet }), ...block }, wordsOfCells(g, block));

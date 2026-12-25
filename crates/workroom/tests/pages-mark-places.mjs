@@ -54,7 +54,7 @@ try {
   fs.writeFileSync(`${copy}/plan.md`, "---\nowner: Sam\n---\n# Plan\n\nWe paint the **fence** in May.\n\n## Costs\n\nPaint costs ten a tin,\nand we need two.\n\n- Brushes are there.\n- Rollers are not.\n\n| Item | Cost |\n| --- | --- |\n| Tins | 20 |\n\n```sh\nbake --hot\nwait 30\n```\n\n<p>Stands alone</p>\n\n## " + "a".repeat(199) + "😀 end\n\nUnder a long one.\n");
   fs.writeFileSync(`${copy}/letter.docx`, docx([LETTER[0], LETTER[1], "The fence is yours.", ...LETTER.slice(3)]));
   fs.writeFileSync(`${copy}/prices.csv`, `item,price,due\n"bread, white",2,May\ncake,,June\n${Array.from({ length: 30 }, (_, i) => `line ${i},1,-`).join("\n")}\n`);
-  fs.writeFileSync(`${copy}/costs.xlsx`, xlsx([["Item", "Cost"], ["Rent", 1200]], { May: [["Item", "Cost", "Paid"], ["Food", 300, "yes"], ["Power", 90, "no"]] }));
+  fs.writeFileSync(`${copy}/costs.xlsx`, xlsx([["Item", "Cost"], ["Rent", 1200]], { May: [["Item", "Cost", "Paid"], ["Food", 300, "yes"], ["Power", 90, "no"], ["C:\\a", "x\\|y", ""]] }));
   await post(`/api/tasks/${id}/prompt`, { text: "say written" });
   const head = (await idle(id, 2)).task.head_sha;
   await b.viewport(1500, 900, false);
@@ -127,6 +127,10 @@ try {
   await key("Enter");
   ok(await place() === "costs.xlsx, sheet May, B2 to C3", "the second sheet is named", await place());
   await b.send("Input.insertText", { text: "Pay it" }); await key("Enter"); await b.gone(BOX, 5000);
+
+  const at4 = await cellAt("A4", "May"); await drag(at4, await cellAt("B4", "May")); await b.wait(BUTTON, 5000); await b.tap(BUTTON); await b.wait(BOX, 5000);
+  ok(await b.text(`${BOX} blockquote`) === "C:\\a | x\\\\\\|y", "a cell that holds the sign between two cells is told apart from two", await b.text(`${BOX} blockquote`));
+  await b.key("Escape"); await b.gone(BOX, 5000); await b.key("Escape"); await b.settle();
 
   // ----------------------------------------------------------------------------------------------- what the agent is told
   fs.appendFileSync(`${copy}/plan.md`, "\nOne more line.\n");
