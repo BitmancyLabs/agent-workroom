@@ -516,6 +516,7 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("turn.line.out", "took the waiting task out of the line"),
     a("turn.end", "turn ended"),
+    a("turn.ended_by_workroom", "ended the turn: {why}"),
     a(
         "turn.server_off",
         "the model server of the account {account} was off when the turn failed",
@@ -553,6 +554,10 @@ pub const ACTIONS: &[Action] = &[
     a(
         "agent.mode_refused",
         "stopped the turn: the agent changed its own mode to {mode}",
+    ),
+    a(
+        "agent.goes_round",
+        "told the agent that the same thing was asked for {times} times in a row, with the same answer: {what}",
     ),
     a(
         "agent.reply_error",

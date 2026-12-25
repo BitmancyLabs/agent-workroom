@@ -30,7 +30,7 @@ impl Engine {
             let live = lock(&self.live)
                 .get(&s["id"].as_i64().unwrap_or(0))
                 .cloned();
-            if live.is_none_or(|live| self.steer(&live, Some(id)) == 0) {
+            if live.is_none_or(|live| live.went_in(self.steer(&live, Some(id))) == 0) {
                 self.stop(task_id)?;
             }
         } else if self.in_line(task_id) {

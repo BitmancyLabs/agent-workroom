@@ -2267,6 +2267,16 @@ setting for such work. The time is counted on a clock that only goes forward, so
 does not end a turn early or keep a hung one; time the machine sleeps does not count. A turn is ended as a stop ends
 it: the program, what it started, and its whole systemd scope where it has one.
 
+An agent that goes round, asking for the very same thing again and again, is stopped, whatever program it is. What
+counts is the same tool with the same input giving the same answer, one after another in one turn, each answered within
+3 seconds. Another call, another answer, a slower call (it waits for something) or a message that goes into the turn
+begins the count anew, and a helper agent's calls are counted for that helper alone. After 20, Workroom tells the agent
+in the turn what it keeps asking for, and to go another way or say what it is missing; only Claude Code takes words
+during a turn, so the others are told nothing. After 100, Workroom ends the turn: it failed, and the conversation says
+why and names the call. What it wrote is kept, and nothing starts it again by itself, not a restart and not a failed
+check of what it left: a message of yours does. Both are in the record (`agent.goes_round`, `turn.ended_by_workroom`).
+Calls that go in a circle (A, B, A, B) are not noticed, nor is an answer with a time or a new name in it each time.
+
 ### Keeping agents ready between turns
 
 Every turn starts the agent program afresh by default: the sandbox's program is started, Claude Code resumes its

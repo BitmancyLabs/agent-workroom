@@ -13,6 +13,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
   bash COMMAND             ask to use Bash, and run it if allowed
   helper COMMAND           run COMMAND without asking and outside the commands' sandbox, as the real program starts
                            helpers of its own (git) and the tool programs it is given
+  again N COMMAND          use Bash for COMMAND N times, one after another, without asking, as an agent that goes round
+                           does: each time with another `description`, as the real program's model writes one
+  againboth N COMMAND      the same, each time by a helper agent of its own first (a line with `parent_tool_use_id`),
+                           then by itself
   bashd WHAT|COMMAND      the same, with WHAT as the request's description (as the real program writes one; each \\n a line break)
   askuse TOOL JSON         ask to use the program's tool TOOL with the input JSON (`file_path` from the working folder), and
                            do nothing with the answer
@@ -701,6 +705,23 @@ while True:
         elif verb == "helper":
             r = subprocess.run(["/bin/sh", "-c", rest], capture_output=True, text=True)
             last = f"a helper said: {(r.stdout + r.stderr).strip()}"; say(last)
+        elif verb in ("again", "againboth"):
+            times, _, command = rest.partition(" ")
+            for n in range(int(times)):
+                for who in ("toolu_a_helper", None) if verb == "againboth" else (None,):
+                    tid = "toolu_" + uuid.uuid4().hex[:16]
+                    call = {"type": "tool_use", "id": tid, "name": "Bash", "input": {"command": command, "description": f"Look, try {n + 1}"}}
+                    out({"type": "assistant", "message": {"role": "assistant", "content": [call]}, "parent_tool_use_id": who, "session_id": sid})
+                    r = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True)
+                    answer = {"type": "tool_result", "tool_use_id": tid, "content": r.stdout + r.stderr, "is_error": r.returncode != 0}
+                    out({"type": "user", "message": {"role": "user", "content": [answer]}, "parent_tool_use_id": who, "session_id": sid})
+                    # What the host sent meanwhile is read in between two calls, as the real program does.
+                    while (msg := read(0)) != "wait":
+                        if msg is None:
+                            sys.exit(0)
+                        if msg.get("type") == "user":
+                            keep(msg)
+            last = f"asked {times} times"; say(last)
         elif verb == "askuse":
             name, _, given = rest.partition(" ")
             given = {k: os.path.join(os.getcwd(), v) if k == "file_path" else v for k, v in json.loads(given).items()}

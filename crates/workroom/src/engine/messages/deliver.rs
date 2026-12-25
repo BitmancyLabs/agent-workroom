@@ -37,7 +37,7 @@ impl Engine {
                 .get(&s["id"].as_i64().unwrap_or(0))
                 .cloned();
             // The others that wait go into the turn as ever; an answer a call waits for is left to that call.
-            let steered = live.map_or(0, |live| self.steer_messages(&live));
+            let steered = live.map_or(0, |live| live.went_in(self.steer_messages(&live)));
             let given = self
                 .row("messages", id)
                 .is_ok_and(|m| m["state"] == "delivered");

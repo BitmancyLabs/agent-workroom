@@ -1,6 +1,7 @@
 //! What a turn's program says while it runs: each line of its stream, and the control requests it asks.
 
 use super::*;
+use std::time::Instant;
 
 /// The model name Claude Code gives a message it wrote itself, with no model behind it.
 const SYNTHETIC: &str = "<synthetic>";
@@ -186,6 +187,11 @@ impl Engine {
                     end.parts.saw(part);
                 }
             }
+            // What a program kept ready says before it read the prompt is none of this turn's.
+            if block["type"] == "tool_use" && !end.asking.early {
+                let who = v["parent_tool_use_id"].as_str().unwrap_or("");
+                end.rounds.claude_calls(who, block, Instant::now());
+            }
             self.on_block(ctx, block, synthetic, end);
         }
     }
@@ -240,7 +246,10 @@ impl Engine {
 
     /// What tool calls gave back.
     fn on_tool_results(&self, live: &Arc<Live>, ctx: &TurnCtx, v: &Value, end: &mut TurnEnd) {
+        let mut steps = Vec::new();
         for block in blocks_of(v).filter(|b| b["type"] == "tool_result") {
+            let went_in = live.messages_in.load(Ordering::SeqCst);
+            steps.push(end.rounds.claude_answer(block, went_in, Instant::now()));
             let asked = end
                 .own_web
                 .remove(block["tool_use_id"].as_str().unwrap_or(""));
@@ -258,8 +267,14 @@ impl Engine {
         // A tool call has ended: what the person wrote meanwhile goes in now, as Claude Code passes a
         // message typed while it works to the model once its tool calls end, within the same turn.
         if v["parent_tool_use_id"].is_null() {
-            self.steer(live, None);
-            self.steer_messages(live);
+            let went_in = self.steer(live, None) + self.steer_messages(live);
+            // Told something just now, it may do otherwise: the count begins anew.
+            if live.went_in(went_in) > 0 {
+                return;
+            }
+        }
+        for step in steps {
+            self.after_round(live, ctx, step, end);
         }
     }
 

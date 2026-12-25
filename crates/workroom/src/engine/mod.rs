@@ -115,6 +115,7 @@ mod gate;
 mod git_view;
 mod glance;
 mod goals;
+mod going_round;
 mod guidance;
 mod health;
 mod holds;
@@ -926,6 +927,17 @@ pub struct Live {
     /// refused. ACP carries no words with a refusal, so an agent that stops on one is told them after the turn
     /// (`acp.rs`, `refusal_follow_up`).
     refused: Mutex<Vec<(String, String)>>,
+    /// How many messages, a person's or an agent's, went into turns while they ran ([`Live::went_in`]).
+    messages_in: AtomicUsize,
+}
+
+impl Live {
+    /// So many messages just went into the turn that runs, as `steer` and `steer_messages` say it: an agent that was
+    /// told something is not going round any more (`going_round.rs`). Gives the number back.
+    fn went_in(&self, messages: usize) -> usize {
+        self.messages_in.fetch_add(messages, Ordering::SeqCst);
+        messages
+    }
 }
 
 #[derive(Clone)]
@@ -1061,6 +1073,8 @@ struct TurnEnd {
     /// The calls of the program's own web tools, by their id, each with what it asks for: their answers are text from
     /// outside (`note_origins.rs`).
     own_web: HashMap<String, String>,
+    /// The equal calls in a row, the agent's and each helper's.
+    rounds: going_round::Rounds,
     init_seen: bool,
     /// The turn went to a program kept ready from the last one: nothing started, so no start is said.
     kept: bool,

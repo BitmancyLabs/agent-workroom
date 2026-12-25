@@ -241,6 +241,8 @@ row_struct! {
         request: String,
         /// Why a restart cut it on purpose, in words; empty for any other turn.
         cut_why: String,
+        /// Why Workroom ended it itself, in words, or that a person stopped it just then; empty for any other turn.
+        ended_why: String,
         /// Who started it, or for whom it runs (`crate::people`); empty when nobody knows.
         person_id: String,
     }

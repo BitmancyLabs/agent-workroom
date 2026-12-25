@@ -1405,6 +1405,7 @@ impl Engine {
             open,
             ended_for: Mutex::new(None),
             ended_early: Mutex::new(None),
+            messages_in: AtomicUsize::new(0),
             egress,
             started: super::launchers::Started::of(&agent),
             pi_thinks: Mutex::new(pi_thinks),
