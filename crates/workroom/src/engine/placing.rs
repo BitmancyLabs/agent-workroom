@@ -7,6 +7,10 @@
 
 use super::*;
 use crate::orgs::{self, DEFAULT};
+use crate::{budgets, workspaces};
+
+/// In place of a workspace's id: what is in none of the organization's. No id starts so.
+const IN_NONE: &str = "-";
 
 pub(crate) struct Placing {
     known: HashSet<String>,
@@ -273,6 +277,55 @@ impl Engine {
             placing.rooms.insert(id(r, "id"), at);
         }
         Ok(placing)
+    }
+
+    /// Which turns of an organization are one workspace's: those of the tasks whose project is in it now, a project's
+    /// coordinator with them. With [`IN_NONE`] all the others, quick chats among them, so that the parts add up to the
+    /// whole. One that cannot be used, or that is another organization's, is not there.
+    pub(super) fn turns_of_workspace(
+        &self,
+        placing: &Placing,
+        org: &str,
+        id: &str,
+    ) -> R<budgets::Only> {
+        let usable: Vec<String> = orgs::root()
+            .map(|root| workspaces::list(&root, org))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|l| l.workspace.is_ok())
+            .map(|l| l.id)
+            .collect();
+        if id != IN_NONE && !usable.iter().any(|w| w == id) {
+            return Err(not_found("workspace", id));
+        }
+        let agents = self.agents();
+        let (projects, tasks) = self.db(|c| {
+            Ok((
+                project_folder::all(c)?,
+                db::rows(c, "SELECT id, project_id, lead_of FROM seen_tasks", [])?,
+            ))
+        })?;
+        let number = |row: &Value, key: &str| row[key].as_i64().unwrap_or(0);
+        let sorted: HashSet<i64> = projects
+            .iter()
+            .filter(|p| placing.of_project(number(p, "id")) == Some(org))
+            .filter(|p| {
+                let word = agents.workspaces.get(p.folder());
+                word.is_some_and(|w| w == id || id == IN_NONE && usable.contains(w))
+            })
+            .map(|p| number(p, "id"))
+            .collect();
+        let its = tasks
+            .iter()
+            .filter(|t| {
+                sorted.contains(&number(t, "project_id")) || sorted.contains(&number(t, "lead_of"))
+            })
+            .map(|t| number(t, "id"))
+            .collect();
+        Ok(match id {
+            IN_NONE => budgets::Only::AllBut(its),
+            _ => budgets::Only::These(its),
+        })
     }
 
     /// The organizations each account is limited to; one that every organization may use is not here.

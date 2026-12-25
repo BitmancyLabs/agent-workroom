@@ -296,6 +296,7 @@ RULES = [
     (APP + "components/app/settings-search.tsx", "page:settings-search"),
     (APP + "components/app/list-control.tsx", "page:network"),
     (APP + "components/app/consent.tsx", "page:setup"),
+    (APP + "components/app/workspace-choice.tsx", "page:one-workspace"),
     (APP + "hooks/*", "page:panels page:frame"),
     # What every place of the page uses, and no test of its own looks at.
     *[(APP + "lib/" + name, "page:frame page:words") for name in (

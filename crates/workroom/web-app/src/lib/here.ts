@@ -8,7 +8,7 @@
 // The server gives the page only this in the first place: of a thing elsewhere the state has a row that names nothing
 // (`elsewhere`), so that it can be counted, and its address opens the organization it is in.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { getAppState, useAppState } from "./appState";
 import { usableIn } from "./accounts";
 import { isArchived } from "./archive";
@@ -17,7 +17,7 @@ import { isChatProject, placeName } from "./chats";
 import { chooseOrg, setOrg, useOrg, useOrgs, type Org, type Orgs, type Workspace } from "./org";
 import { queryClient } from "./query";
 import { yoursOf } from "./move";
-import { dropBeside, getRoute, go, useRoute, type Beside, type Route, type View } from "./route";
+import { BY_WORKSPACE, dropBeside, getRoute, go, place, replace, useNav, useRoute, type Beside, type Route, type View } from "./route";
 import { roomsNow, useRooms, type RoomRow } from "./rooms";
 import { isClosed, isHeld } from "./words";
 
@@ -96,6 +96,16 @@ const waitsIn = (st: any): any[] => [...yoursOf(st), ...(st.held_messages ?? [])
 /** How many cards Needs you has. */
 export const needsCount = (here: Here | null): number => (here ? waitsIn(here.st).length : 0);
 
+// Where each thing of the state is, by the task or the project it is about: for its organization, and for its workspace.
+type Of = (id: number) => string | null;
+const PLACED: Record<string, (x: any, task: Of, project: Of) => string | null> = {
+  projects: (p, _, project) => project(p.id), tasks: (t, task) => task(t.id), attempts: (t, task) => task(t.id), waiting: (w, task) => task(w.task_id),
+  held_messages: (m, task) => task(m.to_task), proposals: (p, task, project) => task(p.from_task) ?? project(p.project_id),
+  shares: (s, task, project) => task(s.task_id) ?? project(s.project_id), requests: (r, _, project) => project(r.to_project ?? r.from_project),
+};
+const partBy = (keep: (key: string, place: (typeof PLACED)[string]) => any[]): Record<string, any[]> =>
+  Object.fromEntries(Object.entries(PLACED).map(([key, place]) => [key, keep(key, place)]));
+
 function hereOf(st: any, orgs: Org[], id: string): Here {
   const all: any[] = st.tasks ?? [];
   const ofProject = (p: number | null | undefined) => orgOfProject(st, orgs, p);
@@ -103,14 +113,12 @@ function hereOf(st: any, orgs: Org[], id: string): Here {
   const ofTask = (t: number) => placed.get(t) ?? null;
   const known = orgs.length > 0;
   // The state's part in one organization. A thing whose task and project are both gone is the built-in one's.
-  const part = (org: string) => {
+  const part = (org: string): Record<string, any[]> => {
     const at = (o: string | null) => !known || (o ?? "default") === org;
     // The server's word goes before the page's own reading: what it says is elsewhere has nothing to show here.
     const of = (key: string, place: (x: any) => string | null) => (st[key] ?? []).filter((x: any) => at(place(x)) && !(x.elsewhere && org === id));
     return {
-      projects: of("projects", (p) => ofProject(p.id)), tasks: of("tasks", (t) => ofTask(t.id)), attempts: of("attempts", (t) => ofTask(t.id)), waiting: of("waiting", (w) => ofTask(w.task_id)),
-      held_messages: of("held_messages", (m) => ofTask(m.to_task)), proposals: of("proposals", (p) => ofTask(p.from_task) ?? ofProject(p.project_id)),
-      shares: of("shares", (s) => ofTask(s.task_id) ?? ofProject(s.project_id)), requests: of("requests", (r) => ofProject(r.to_project ?? r.from_project)),
+      ...partBy((key, place) => of(key, (x) => place(x, ofTask, ofProject))),
       // What an agent suggests is where the agent is that it is about.
       suggestions: of("suggestions", (s) => listed(orgs, s.org)),
       // A link is seen from both its ends.
@@ -150,6 +158,85 @@ export function useHere(): Here | null {
   if (!kept || kept.st !== st || kept.orgs !== orgs || kept.id !== id) kept = { st, orgs, id, here: hereOf(st, orgs, id) };
   return kept.here;
 }
+
+// ------------------------------------------------------------------ one workspace of it at a time
+
+/** In place of a workspace's id in an address, and in what the server is asked: the projects in none, and the quick
+ *  chats. No id starts so. */
+export const NO_WORKSPACE = "-";
+const nameOfWorkspace = (w: Workspace) => w.name ?? w.id;
+/** Whether a project is in what `word` names: a workspace, NO_WORKSPACE, or "" for all. */
+export const isInWorkspace = (here: Here, project: any, word: string) => !word || (here.workspaceOf(project)?.id ?? NO_WORKSPACE) === word;
+
+/** Projects under their workspaces' names, those in none last; empty while none of them is in one. */
+export function byWorkspace(here: Here, projects: any[]): { id: string; name: string; its: any[] }[] {
+  const parts = here.workspaces.map((w) => ({ id: w.id, name: nameOfWorkspace(w), its: projects.filter((p) => here.workspaceOf(p) === w) })).filter((x) => x.its.length);
+  const rest = projects.filter((p) => !here.workspaceOf(p));
+  return parts.length && rest.length ? [...parts, { id: "", name: "Other projects", its: rest }] : parts;
+}
+
+// The open organization with only what is in one workspace of it. A task is where its own project is, a coordinator's chat
+// with its project; what is no project's (a quick chat, what an agent suggests for its own notes) is in none. Whether a
+// thing is in the organization at all (`holds`, `nameOf`) stays as it is: a workspace sorts, and hides nothing.
+function narrowed(here: Here, word: string): Here {
+  const { st } = here;
+  const at = new Map<number, string>(here.projects.map((p) => [p.id, here.workspaceOf(p)?.id ?? NO_WORKSPACE]));
+  const project: Of = (id) => at.get(id) ?? null;
+  const tasks = new Map<number, string>([...st.tasks, ...st.attempts].map((t) => [t.id, project(t.lead_of || t.project_id) ?? NO_WORKSPACE]));
+  const mine = {
+    ...partBy((key, place) => st[key].filter((x: any) => (place(x, (id) => tasks.get(id) ?? null, project) ?? NO_WORKSPACE) === word)),
+    suggestions: word === NO_WORKSPACE ? st.suggestions : [],
+  } as Record<string, any[]>;
+  return { ...here, st: { ...st, ...mine }, projects: mine.projects, tasks: mine.tasks };
+}
+
+/** What a page of work looks at: all of the open organization, or one workspace of it. */
+export type LookedAt = {
+  // The workspace's id, NO_WORKSPACE, or "" for all.
+  word: string;
+  // The whole organization, and what is in the workspace: the same where all is looked at. Null as `useHere` has it.
+  whole: Here | null; here: Here | null;
+  // Where that is, after a word such as "No tasks" ("in Marketing"), and where the rest is. Empty where all is looked at.
+  at: string; rest: string;
+  // How much waits on the person in the rest: Needs you counts it, this page's lists do not have it.
+  waitsInRest: number;
+  choose: (word: string) => void;
+};
+/** The one place that reads which workspace a page looks at: `workspace` in the page's address. A word that names none of
+ *  the open organization's counts as all. */
+export function useLookedAt(): LookedAt {
+  const whole = useHere();
+  const route = useRoute();
+  const { getRoute: now, replace } = useNav();
+  const asked = BY_WORKSPACE.includes(route.view) ? route.query.workspace ?? "" : "";
+  return useMemo(() => {
+    const named = whole?.workspaces.find((w) => w.id === asked);
+    const word = named || (asked === NO_WORKSPACE && whole && offersNone(whole)) ? asked : "";
+    const here = whole && word ? narrowed(whole, word) : whole;
+    return {
+      word, whole, here,
+      at: named ? `in ${nameOfWorkspace(named)}` : word ? "outside the workspaces" : "",
+      rest: named ? `outside ${nameOfWorkspace(named)}` : word ? "in the workspaces" : "",
+      waitsInRest: needsCount(whole) - needsCount(here),
+      choose: (to) => { const r = now(); replace(place(r.view, r.path, { ...r.query, workspace: to })); },
+    };
+  }, [whole, asked, now, replace]);
+}
+/** A workspace is one organization's. Each step of the browser's history remembers the organization it was shown in, and
+ *  shown in another one, by a switch or by Back, its address loses the word: that one's workspace of the same id is not
+ *  what was chosen. `open`: the page shows, in the organization its address leads into. */
+export function useWorkspaceOfStep(open: boolean) {
+  const route = useRoute();
+  const { id } = useOrg();
+  useLayoutEffect(() => {
+    const was = history.state?.org;
+    if (!open || was === id) return;
+    history.replaceState({ ...history.state, org: id }, "");
+    if (was && route.query.workspace) replace(place(route.view, route.path, { ...route.query, workspace: null }));
+  }, [open, route, id]);
+}
+/** Whether "No workspace" is a choice: some project is in none. */
+export const offersNone = (here: Here) => here.workspaces.length > 0 && here.projects.some((p) => !here.workspaceOf(p));
 
 // The pages of one organization's things, whose address names it (`useOrgPlace`).
 const OF_ONE: View[] = ["agents", "goals", "workflows"];

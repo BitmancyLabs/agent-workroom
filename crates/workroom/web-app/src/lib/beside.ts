@@ -1,6 +1,6 @@
 // Opening another page beside the open task, from any part of the page: `openBeside("board")`, or any other address the
 // page has (`place(…)` in route.ts makes one). shell/Beside.tsx draws it; docs/architecture.md says how a page uses it.
-import { dropBeside, getBeside, getRoute, go, setBeside } from "./route";
+import { along, dropBeside, getBeside, getRoute, go, setBeside } from "./route";
 
 // The keyboard goes along: into the page as it opens or comes back, and back to where the person was when it goes.
 let from: Element | null = null;
@@ -16,7 +16,8 @@ export function openBeside(where: string) {
   focusNext = true;
   const now = getBeside();
   if (now?.aside && (now.where === where || now.route.view === where)) return bringBack();
-  if (!setBeside(where)) { focusNext = false; go(where); }
+  const to = along(where, now?.route);
+  if (!setBeside(to)) { focusNext = false; go(to); }
 }
 /** Puts it aside: it stays as it is, out of sight, and a button above the reply box brings it back. */
 export function putAside() {
@@ -44,5 +45,5 @@ export function closeBeside() {
 export const asksBeside = (e: { ctrlKey: boolean; metaKey: boolean }) => e.ctrlKey || e.metaKey;
 /** Where a click on a row leads: there, or beside the open task when the click asks for that. */
 export function goOrBeside(e: { ctrlKey: boolean; metaKey: boolean }, where: string) {
-  if (asksBeside(e) && getRoute().view === "task") openBeside(where); else go(where);
+  if (asksBeside(e) && getRoute().view === "task") openBeside(where); else go(along(where));
 }

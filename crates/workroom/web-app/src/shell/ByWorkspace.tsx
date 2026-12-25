@@ -2,7 +2,7 @@
 // list is as it is without workspaces: one with nothing in it is on the Organizations page only.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useId, type ReactNode } from "react";
-import type { Here } from "../lib/here";
+import { byWorkspace, type Here } from "../lib/here";
 
 function Part({ id, name, children }: { id: string; name: string; children: ReactNode }) {
   const at = useId();
@@ -15,13 +15,7 @@ function Part({ id, name, children }: { id: string; name: string; children: Reac
 }
 
 export function ByWorkspace({ here, projects, children }: { here: Here; projects: any[]; children: (p: any) => ReactNode }) {
-  const parts = here.workspaces.map((w) => ({ w, its: projects.filter((p) => here.workspaceOf(p) === w) })).filter((x) => x.its.length);
+  const parts = byWorkspace(here, projects);
   if (!parts.length) return <>{projects.map(children)}</>;
-  const rest = projects.filter((p) => !here.workspaceOf(p));
-  return (
-    <>
-      {parts.map(({ w, its }) => <Part key={w.id} id={w.id} name={w.name ?? w.id}>{its.map(children)}</Part>)}
-      {rest.length ? <Part id="" name="Other projects">{rest.map(children)}</Part> : null}
-    </>
-  );
+  return <>{parts.map(({ id, name, its }) => <Part key={id} id={id} name={name}>{its.map(children)}</Part>)}</>;
 }

@@ -1091,6 +1091,15 @@ The side column lists projects under their workspace's name, and those in none l
 organization has a workspace, nothing on the page speaks of them but "Add a workspace" on the Organizations page and in the
 search in Settings.
 
+Tasks, Overview, Board and Usage can show one workspace at a time. "Workspace" at the top of each offers "All workspaces",
+each workspace, and "No workspace" while some project is in none; quick chats are under "No workspace" too. A task is in the
+workspace of its own project, also where it changes others. The choice is in the page's address (`#tasks?workspace=weekly`,
+`workspace=-` for no workspace), so a reload, a kept link and Back come to the same view; it goes along from one of these
+pages to another and is gone when you switch organization, also on the pages Back leads to. A word that names no workspace
+of the open organization counts as all of them. Needs you, the bell and their counts always hold the whole organization,
+and the Overview says how much waits for you outside the workspace on show. A link to a project's board opens that
+project, whatever is chosen. On Usage the figures are the workspace's and the budgets are not split.
+
 A workspace sorts projects and does nothing else. It changes nothing its agents are told or may do, so a file with any
 other key, or with text after the header, is said and not used, and "Before you start" is not asked again. It keeps nothing
 apart either: that is what an organization is for. A project that you move to another organization on the page or with

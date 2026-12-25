@@ -8,10 +8,11 @@ import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState } from "@/components/workbench/load-state";
 import { Picker } from "@/components/workbench/picker";
 import { StateBadge } from "@/components/workbench/state-badge";
+import { NothingThere, WorkspaceChoice } from "@/components/app/workspace-choice";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
-import { useHere } from "../lib/here";
+import { byWorkspace, isInWorkspace, useLookedAt } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { place, useNav, useRoute } from "../lib/route";
 import { useOrgAgents } from "../lib/queries";
@@ -55,20 +56,32 @@ const elapsed = (s: number) => {
 
 export default function BoardPage() {
   const st = useAppState();
-  const here = useHere();
-  const projects: { id: number; name: string; org?: string }[] = here?.projects ?? [];
+  const look = useLookedAt();
+  const { whole: here } = look;
+  type Project = { id: number; name: string; org?: string };
+  // The projects of the workspace looked at, or all of them.
+  const projects: Project[] = look.here?.projects ?? [];
   // Where the board is, in the address: #board?project=2&workflow=letters&card=7 opens that project's board on that
   // workflow with that card beside it, so a reload or a kept link comes back to it. Without them: the project of the open
-  // organization this browser chose last, else its first, on its own workflow.
+  // organization this browser chose last, else its first, on its own workflow. A project the address names is opened also
+  // when it is not in the workspace looked at.
   const route = useRoute();
   const { go, replace } = useNav();
   const pid = Number(route.query.project) || stored();
-  const project = projects.find((p) => p.id === pid) ?? projects[0];
+  const named: Project | undefined = here?.projects.find((p) => p.id === Number(route.query.project));
+  const project = named ?? projects.find((p) => p.id === pid) ?? projects[0];
+  const offered = !project || projects.includes(project) ? projects : [...projects, project];
+  // With no workspace chosen, the menu has the projects under the names of theirs.
+  const groups = here && !look.word ? byWorkspace(here, offered) : [];
+  const option = (p: Project, group?: string) => ({ value: String(p.id), label: p.name, group });
   const wf = route.query.workflow ?? "";
   const opened = Number(route.query.card) || null;
-  const at = (q: { project?: string | null; workflow?: string | null; card?: number | null }) =>
-    replace(place("board", [], { project: q.project ?? route.query.project, workflow: q.workflow === undefined ? route.query.workflow : q.workflow,
-      card: q.card === undefined ? route.query.card : q.card ? String(q.card) : null }));
+  const at = (q: { project?: string | null; workflow?: string | null; card?: number | null; workspace?: string }) =>
+    replace(place("board", [], { project: q.project === undefined ? route.query.project : q.project, workflow: q.workflow === undefined ? route.query.workflow : q.workflow,
+      card: q.card === undefined ? route.query.card : q.card ? String(q.card) : null, workspace: q.workspace ?? route.query.workspace }));
+  // The project on show stays while it is in the workspace chosen.
+  const chooseWorkspace = (word: string) =>
+    at(project && here && isInWorkspace(here, project, word) ? { workspace: word, project: String(project.id) } : { workspace: word, project: null, workflow: null, card: null });
   const setWf = (w: string) => at({ workflow: w || null, card: null });
   const openCard = (id: number | null) => at({ card: id });
   useWorkflowsLive(["board"]);
@@ -88,14 +101,16 @@ export default function BoardPage() {
       actions={project ? <Button className="wb-press wb-glow h-10 rounded-full px-4" onClick={() => newTask(project.id)}><Plus />New task</Button> : undefined}
     >
       {!here ? <BoardSkeleton />
+        : !project && look.word ? <><WorkspaceChoice look={look} onChoose={chooseWorkspace} /><NothingThere icon={Columns3} look={look} what="project" /></>
         : !project ? (
           <div className="rounded-2xl border bg-card"><EmptyState icon={<Columns3 className="size-5" />} title={noProjectYet(here)} body={`A board shows the work items of a project. Add the folder agents work in first.${addedHere(here)}`}
             action={<Button className="rounded-full" onClick={() => openProjectDialog()}><FolderPlus />Add a project</Button>} /></div>
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2" id="board-bar">
+              <WorkspaceChoice look={look} onChoose={chooseWorkspace} />
               <Picker name="board-project" label="Project" variant="chip" value={String(project.id)} onChange={pick}
-                options={projects.map((p) => ({ value: String(p.id), label: p.name }))} />
+                options={groups.length ? groups.flatMap((g) => g.its.map((p) => option(p, g.name))) : offered.map((p) => option(p))} />
               <Picker name="board-workflow" label="Workflow" variant="chip" value={b?.workflow.id ?? wf}
                 onChange={(v) => setWf(v === b?.default ? "" : v)}
                 options={(wfs.data?.workflows ?? []).filter((w) => w.ok).map((w) => ({
