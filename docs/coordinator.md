@@ -67,8 +67,10 @@ It reaches the agent of each of the project's tasks with `list_peers` and `send_
 another agent's words: it approves nothing, and the limits on messages hold. To read the project's files it asks for
 the folder with `ask_for_folder`, and you allow it on a card ([shares.md](shares.md)).
 
-It cannot answer a permission request or a question of a task, merge, finish or discard a task, change a workflow, a
-rule or a setting, or reach another project: none of that is a tool, and nothing it says counts as yours. Closing its
+It cannot answer a permission request or a question of a task, merge, finish or discard a task, or change a workflow, a
+rule or a setting: none of that is a tool, and nothing it says counts as yours. It reaches another project only with
+what you allowed, message by message: it asks to send one, you read it on a card and say where it goes, and nobody is
+given it before ([messages.md](messages.md#what-crosses-projects-only-what-you-allowed-message-by-message)). Closing its
 own task with `end_task` is the one ending it has, and it can lose no work: a task with any changed file is refused.
 
 A task it started, and that has news it has not looked at yet, waits for the coordinator and not for you: Needs you

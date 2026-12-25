@@ -124,7 +124,8 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT DISTINCT to_task FROM messages WHERE state IN ('waiting', 'held')",
+                    "SELECT to_task FROM messages WHERE state IN ('waiting', 'held') \
+                     UNION SELECT from_task AS to_task FROM crossings WHERE state = 'open'",
                     [],
                 )
             })

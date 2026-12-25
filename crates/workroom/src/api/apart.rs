@@ -160,6 +160,7 @@ impl Seen<'_> {
         for (list, task, project) in [
             ("waiting", "task_id", ""),
             ("held_messages", "to_task", ""),
+            ("crossings", "from_task", ""),
             ("proposals", "from_task", "project_id"),
             ("shares", "task_id", "project_id"),
         ] {

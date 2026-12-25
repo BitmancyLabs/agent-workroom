@@ -159,6 +159,7 @@ For one task also:
 | `command_waits` | The command of the task that waits for room on the machine: `words`, `why`. `null` when none does |
 | `errors` | What went wrong since the last message: `ts`, `text` |
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
+| `crossings` | The messages to another project its agent asks to send, each with its whole text, that wait for your yes on the page |
 | `branch`, `head`, `page` | Its branch, the branch's last commit, its address on the page |
 | `after_finish` | How the project's command after Finish went: `state`, `text`. `null` when there is none |
 | `finish_line` | Its place in the line of finished work: `state` (`waits`, `going`, `combines`: its agent puts it together with newer work, `left`, `online`: in a pull request, whose `url` and `number` it then has, and `newer` where the task has work that is not in it yet), `ahead`, `order` (the lower goes in first), `words`, `why`, `still`, `waits_for` (a command after Finish that the line waits for: `runs`, or `ended` and not well), `kind` (why it left; `combined`: it is combined and waits for you to look at it). `null` when it is not in it |

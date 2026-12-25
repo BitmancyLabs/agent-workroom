@@ -400,7 +400,16 @@ impl Engine {
                 params![id],
             )
         })?;
+        // Messages to another project it asked to send, still to be allowed or not.
+        let crossings = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT id, project_named, reply_to, text FROM crossings WHERE from_task = ?1 AND state = 'open' ORDER BY id",
+                params![id],
+            )
+        })?;
         let mut out = json!({
+            "crossings": crossings,
             "waiting": self.waits_for_answer(id, &task)?,
             "last_reply": self.last_reply(id)?,
             "last_turn": self.last_author_turn(id)?,

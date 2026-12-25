@@ -269,8 +269,11 @@ impl Engine {
     /// Everything the page shows of all there is (`GET /api/state`), with whose move each task waits for.
     pub fn state(&self) -> R<Value> {
         let (mut state, rows) = self.state_read()?;
+        // Messages agents asked to send to another project, waiting for the person's yes (`messages/crossing.rs`).
+        state["crossings"] = json!(self.open_crossings());
         let many = |k: &str| state[k].as_array().map_or(0, Vec::len);
-        let besides = many("held_messages") + many("proposals") + many("suggestions");
+        let besides =
+            many("held_messages") + many("crossings") + many("proposals") + many("suggestions");
         let shares = state["shares"].as_array().cloned().unwrap_or_default();
         if let Value::Array(mut tasks) = state["tasks"].take() {
             let (needs, pieces) = self.add_moves(&mut tasks, besides, &shares, &rows);
@@ -301,9 +304,10 @@ impl Engine {
 
     /// Put on each task whose move it is (`move`), and give what the page counts and lists: `count`, all that waits for
     /// the person; `tasks`, those of it that are tasks; `others`, the tasks that wait for somebody else. `besides` is
-    /// what waits for the person and is no task: messages held, tasks proposed, notes suggested. A folder an agent asked
-    /// for is counted as its request, and its task not once more; one that is put aside with its task is not. `rows`: those read with the tasks. With it the pieces of
-    /// work whose attempts are still to be chosen from: each attempt that asks counts, and an open choice counts once.
+    /// what waits for the person and is no task: messages held, messages to another project, tasks proposed, notes
+    /// suggested. A folder an agent asked for is counted as its request, and its task not once more; one that is put
+    /// aside with its task is not. `rows`: those read with the tasks. With it the pieces of work whose attempts are still
+    /// to be chosen from: each attempt that asks counts, and an open choice counts once.
     pub(super) fn add_moves(
         &self,
         tasks: &mut [Value],

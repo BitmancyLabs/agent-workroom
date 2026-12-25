@@ -89,6 +89,11 @@ pub mod tries;
 /// record, on `task_id`; empty for not known), the SHA-256 of what it said then, when the person said it is still true, and
 /// what had come in from `outside` before an agent wrote it (kinds with their addresses, as JSON). `outside_text` holds
 /// what each task was given of the web and of remote tools (`engine::note_origins`).
+/// `crossings` holds the messages agents asked to pass to another project (`engine::messages`): the words exactly as the
+/// person is shown them, the project as the agent named it (empty for an answer, which `reply_to` names the message of),
+/// what became of it (`state`: `open`, `allowed`, `refused`, or `closed` when its task was discarded), the `message` a
+/// yes made of it and the project its sender was of then (`from_project`), the turn that was told of a no (`told_turn`),
+/// and who decided (`person_id`).
 /// `people` holds the people of this Workroom (`crate::people`, which makes the table).
 ///
 /// `projects` stands here as the first version of the database had it. The second takes what is about its folder out of it,
@@ -295,6 +300,15 @@ CREATE TABLE IF NOT EXISTS note_changes (id INTEGER PRIMARY KEY, org TEXT NOT NU
   ts INTEGER NOT NULL, detail TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0, mark TEXT NOT NULL DEFAULT '',
   person_id TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS note_changes_agent ON note_changes (org, agent, life, id);
+CREATE TABLE IF NOT EXISTS crossings (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, from_turn INTEGER NOT NULL,
+  from_actor TEXT NOT NULL, from_name TEXT NOT NULL, project_named TEXT NOT NULL, text TEXT NOT NULL,
+  needs_reply INTEGER NOT NULL, reply_to INTEGER NOT NULL, chain INTEGER NOT NULL, hop INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open', message INTEGER NOT NULL DEFAULT 0, told_turn INTEGER NOT NULL DEFAULT 0,
+  ts INTEGER NOT NULL, decided_ts INTEGER NOT NULL DEFAULT 0, person_id TEXT NOT NULL DEFAULT '',
+  from_project INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS crossings_state ON crossings (state, id);
+CREATE INDEX IF NOT EXISTS crossings_from ON crossings (from_task, state);
+CREATE INDEX IF NOT EXISTS crossings_turn ON crossings (from_turn);
 ";
 
 /// Rows of `turns` or `sessions` as a reader gets them: a cost that was never reported is `null`, not 0. The
@@ -913,6 +927,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("room_lines", "person_id", "TEXT NOT NULL DEFAULT ''"),
         // for whom an agent wrote it: whose task it is
         ("messages", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        // the ask the person allowed that made it, for a message that crossed projects by their yes (`crossings`); 0 for
+        // every other
+        ("messages", "crossing", "INTEGER NOT NULL DEFAULT 0"),
         // who started the turn, or for whom it runs where no person did; kept with one that waits, too
         ("turns", "person_id", "TEXT NOT NULL DEFAULT ''"),
         ("turn_line", "person_id", "TEXT NOT NULL DEFAULT ''"),

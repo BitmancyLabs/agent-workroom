@@ -359,7 +359,7 @@ impl Engine {
                 )?,
                 db::rows(
                     c,
-                    "SELECT DISTINCT from_task FROM messages WHERE to_task = ?1 AND state = 'delivered'",
+                    "SELECT DISTINCT from_task, crossing != 0 AS crossed FROM messages WHERE to_task = ?1 AND state = 'delivered'",
                     params![task_id],
                 )?,
             ))
@@ -380,11 +380,13 @@ impl Engine {
         {
             came.insert(Outside::Hook, vec![format!("the webhook {hook}")]);
         }
+        // One the person let cross came from another project, also when its sender coordinates none any more.
         let elsewhere = senders.iter().any(|m| {
-            m["from_task"]
-                .as_i64()
-                .and_then(|from| self.memory_project(from))
-                .is_some_and(|p| p != project_id)
+            m["crossed"] == json!(1)
+                || m["from_task"]
+                    .as_i64()
+                    .and_then(|from| self.memory_project(from))
+                    .is_some_and(|p| p != project_id)
         });
         if elsewhere {
             // Which one is not said: this project's agents know nothing of the person's others.

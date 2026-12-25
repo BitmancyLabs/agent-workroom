@@ -15,6 +15,7 @@ import { Said } from "@/components/app/said";
 import { isArchived, setArchived } from "../lib/archive";
 import { useAppState } from "../lib/appState";
 import { useHere } from "../lib/here";
+import { CrossingCards } from "./Crossings";
 import { ShareAskCards } from "./Shares";
 import { OwnWordsCard } from "./OwnWords";
 import { live, type LiveEvent } from "../live";
@@ -773,7 +774,7 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
         <span className="w-time mono" title={stepS !== null ? "time worked this turn" : undefined}>{spentWords(s)}</span>
         <button id="working-stop" type="button" onClick={onStop}>Stop</button>
       </div>
-      <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}<ShareAskCards st={st} taskId={task.id} />
+      <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}<ShareAskCards st={st} taskId={task.id} /><CrossingCards st={st} taskId={task.id} />
         <OwnWordsCard project={st?.projects?.find((p: any) => p.id === task.project_id)} task={task} asks={perms.length} onFinish={onFinish} /></div>
       {v.agent_off ? <AgentOff off={v.agent_off} st={st} task={task} />
         : v.account_stop ? <AccountStop stop={v.account_stop} st={st} task={task} fixed={!!v.step_agent} /> : null}

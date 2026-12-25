@@ -456,6 +456,11 @@ impl Engine {
             if let Some(d) = detail.as_object_mut() {
                 d.remove(people::FIELD);
                 d.remove(crate::uid::FIELD);
+                // Nor from which task to which a message crossed projects: agents know nothing of the others.
+                if d.contains_key("ask") {
+                    d.remove("from");
+                    d.remove("to");
+                }
             }
             let line = format!(
                 "#{n} {} {} {}: {}",

@@ -656,6 +656,16 @@ pub const ACTIONS: &[Action] = &[
     a("message.deliver", "gave message #{message} to the agent"),
     a("message.release", "released held message #{message}"),
     a("message.drop", "dropped message #{message}"),
+    a("message.ask", "asked to send a message to another project"),
+    a("message.allow", "allowed a message to another project"),
+    a(
+        "message.refuse",
+        "did not allow a message to another project",
+    ),
+    a(
+        "message.ask_close",
+        "closed a message to another project: {why}",
+    ),
     // Reading other sessions (docs/messages.md, Reading other sessions).
     a("session.read", "read item {item}'s {part}"),
     // Follow-up tasks an agent proposes (docs/messages.md).

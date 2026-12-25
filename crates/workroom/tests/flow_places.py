@@ -36,6 +36,9 @@ def places(base, others):
         room = h.ok("POST", "/api/rooms", {"org": org, "name": "Table", "agents": ["ann", "ben"]})["room"]["id"]
         h.ok("POST", "/api/hooks", {"id": f"{org}-hook", "project_id": project})
         st = h.ok("GET", "/api/state")
+        crosses = h.new_task(project, 'wr send_message {"project": "elsewhere", "text": "x"}', start=True, title="Crosses")
+        h.wait(crosses, idle)
+        crossing = next(c["id"] for c in h.ok("GET", "/api/state")["crossings"] if c["from_task"] == crosses)
         share = next(s["id"] for s in st["shares"] if s["task_id"] == t)
         proposal = next(p["id"] for p in st["proposals"] if p["from_task"] == other)
         link = next(x["id"] for x in st["links"] if t in (x["from"], x["to"]))
@@ -45,7 +48,7 @@ def places(base, others):
                 ("GET", f"/api/rooms/{room}", None), ("GET", f"/api/orgs/{org}/agents", None), ("GET", f"/api/board?project={project}", None),
                 ("GET", f"/api/tasks?project={project}", None), ("GET", f"/api/record?task={t}", None),
                 ("POST", "/api/tasks", {"project_id": project}), ("POST", f"/api/hooks/{org}-hook", {"project_id": 0}),
-                ("POST", f"/api/shares/{share}/none", {}), ("POST", f"/api/proposals/{proposal}/none", {}), ("POST", f"/api/links/{link}/none", {})]
+                ("POST", f"/api/crossings/{crossing}/none", {}), ("POST", f"/api/shares/{share}/none", {}), ("POST", f"/api/proposals/{proposal}/none", {}), ("POST", f"/api/links/{link}/none", {})]
 
     asks = {"default": fill("default", pa), "press": fill("press", pb)}
     named = {}
@@ -164,6 +167,7 @@ def places(base, others):
     answers_apart(h, pb)
     suggestions_apart(h, pa, pb)
     learned_stays(h, pa)
+    messages_stay(h, base)
 
     names = json.dumps(h.ok("GET", "/api/places"))
     check("Asks" not in names and "press-hook" not in names and str(base) not in names, "what is counted names no thing", names[:300])
@@ -353,6 +357,47 @@ def learned_stays(h, project):
     check(works(said), "moved back, it has them again", said[-2500:])
 
 
+def messages_stay(h, base):
+    """A message to another project never goes to another organization, also when a project moved while its card waits, or
+    moved after the person's yes and before the message was given."""
+    goes, stays = (h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"repo-crosses-{name}")), "name": f"{name} side"})["id"] for name in ("Goes", "Stays"))
+    asker, other = (h.new_task(p, "say ready", start=True, title=title) for p, title in ((stays, "Asks across"), (goes, "Is asked")))
+    for t in (asker, other):
+        h.wait(t, idle)
+    move = lambda org: h.ok("POST", f"/api/projects/{goes}/settings", {"key": "org", "value": org} if org else {"key": "org", "unset": True})
+    came = lambda: [(m["text"], m["state"]) for m in h.ok("GET", f"/api/tasks/{other}/messages")["messages"] if m["dir"] == "in"]
+    card = lambda: next(c for c in h.ok("GET", "/api/state")["crossings"] if c["from_task"] == asker)
+    allow = lambda headers=None: h.call("POST", f"/api/crossings/{card()['id']}/allow", {"project_id": goes, "task": other}, headers)
+    def turn(t, words):
+        before = len(h.task(t)["turns"])
+        h.prompt(t, words)
+        return says(h.wait(t, lambda v: idle(v) and len(v["turns"]) > before))[-1]
+
+    asks = lambda text: turn(asker, "wr send_message " + json.dumps({"project": "Goes side", "text": text}))
+    asks("Stay here")
+    check(card()["to_task"] == other, "while both projects are in one organization the other one is the guess", json.dumps(card()))
+    move("press")
+    status, said = allow()
+    check(status == 409 and "another organization" in said["error"] and came() == [] and goes not in [g["project"] for g in card()["to"]] and card()["to_task"] == 0,
+          "a project that moved while the card waited is no destination any more", json.dumps([status, said, card()]))
+    check(allow({"workroom-org": "default"})[0] in (400, 404) and came() == [], "also not for a page that has the first organization open")
+    # Made in this organization, it still knows this one's things: a task made in the other is no destination here either.
+    made = h.new_task(goes, "say ready", start=True, title="Made there")
+    h.wait(made, idle)
+    move(None)
+    offered = [t["id"] for g in card()["to"] if g["project"] == goes for t in g["tasks"]]
+    status, said = h.call("POST", f"/api/crossings/{card()['id']}/allow", {"project_id": goes, "task": made})
+    check(other in offered and made not in offered and status == 409 and "was made in one" in said["error"], "nor is a task that was made in another organization, wherever it is now", json.dumps([offered, said]))
+    # Allowed, and moved before the other agent's next turn: it waits, and is given once both are together again.
+    check(allow()[0] == 200 and came() == [("Stay here", "waiting")], "allowed, it waits for the other agent's next turn")
+    move("press")
+    told = turn(other, "told")
+    read = turn(other, "wr read_messages {}")
+    check("Stay here" not in told + read and came() == [("Stay here", "waiting")], "a project that moved after the yes is not given it there", told[-300:] + read)
+    move(None)
+    check("Stay here" in turn(other, "told"), "and is given it once it is back")
+
+
 def accept(h):
     """Read "Before you start" again, which names every tool."""
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
@@ -391,7 +436,9 @@ def lists_apart(h, pa, pb):
     row = next(t for t in here["tasks"] if t["id"] == tasks["press"])
     check(row["elsewhere"] is True and "title" not in row and row["project_id"] == pb and next(t for t in there["tasks"] if t["id"] == tasks["press"])["title"] == "Walrus letter",
           "a task of the other stays as a row that says only where it is", str(row))
-    count = lambda v: [len(v[k]) for k in ("tasks", "projects", "shares", "proposals", "held_messages", "waiting")]
+    count = lambda v: [len(v[k]) for k in ("tasks", "projects", "shares", "proposals", "held_messages", "crossings", "waiting")]
+    away = [c for c in here["crossings"] if c.get("elsewhere")]
+    check(len(away) == 1 and not {"text", "from_title", "from_project_name", "to", "project_named"} & set(away[0]), "a message of the other's that waits to cross shows none of its words or places", str(away))
     check(count(here) == count(there) == count(asked("/api/state", None)), "and none is dropped from the count", f"{count(here)} {count(there)}")
     mine = asked("/api/goals", "default")
     check(mine["elsewhere"] == 1 and len(mine["goals"]) == 1, "a list says how many the others have", str(mine)[:300])

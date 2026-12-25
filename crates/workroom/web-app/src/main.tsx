@@ -1,5 +1,6 @@
 // The page's React program: the whole page. It owns the live connection to Workroom, draws the frame (#app) and draws
 // the dialogs and the setup steps into the places index.html keeps for them.
+import { CSPProvider } from "@base-ui/react/csp-provider";
 import { setNonce } from "get-nonce";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -26,7 +27,8 @@ import "./ui.css";
 // Components that add a <style> element (a menu's scroll lock) mark it with this response's nonce, so the page's
 // rules apply it; style="…" attributes stay refused.
 const nonce = document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content;
-if (nonce && nonce !== "__CSP_NONCE__") setNonce(nonce);
+const given = nonce && nonce !== "__CSP_NONCE__" ? nonce : undefined;
+if (given) setNonce(given);
 
 setTheme(themeChoice());
 startViewport();
@@ -34,7 +36,7 @@ startViewport();
 pagesFrom(() => import("./pages/registry"));
 
 // A render error anywhere in the page shows a panel with Try again and Reload instead of an empty page.
-createRoot(document.getElementById("app")!).render(<ErrorBoundary name="page"><QueryClientProvider client={queryClient}><Shell /><KeyNotice /><SignInAgain /></QueryClientProvider></ErrorBoundary>);
+createRoot(document.getElementById("app")!).render(<ErrorBoundary name="page"><CSPProvider nonce={given}><QueryClientProvider client={queryClient}><Shell /><KeyNotice /><SignInAgain /></QueryClientProvider></CSPProvider></ErrorBoundary>);
 
 // What the live connection says that changes the page's state. The open task follows the connection itself.
 function onEvent(e: LiveEvent) {

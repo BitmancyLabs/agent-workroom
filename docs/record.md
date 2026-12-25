@@ -318,6 +318,10 @@ prints it as it is. Another document that names an action names one of these.
 | `message.deliver` | gave message #{message} to the agent | Workroom |
 | `message.release` | released held message #{message} | Workroom |
 | `message.drop` | dropped message #{message} | Workroom |
+| `message.ask` | asked to send a message to another project | Workroom |
+| `message.allow` | allowed a message to another project | Workroom |
+| `message.refuse` | did not allow a message to another project | Workroom |
+| `message.ask_close` | closed a message to another project: {why} | Workroom |
 | `session.read` | read item {item}'s {part} | Workroom |
 | `proposal.make` | proposed a task: {title} | Workroom |
 | `proposal.accept` | started proposal #{proposal} as a task | Workroom |
