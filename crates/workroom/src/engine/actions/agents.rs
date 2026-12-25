@@ -497,8 +497,24 @@ impl Engine {
             parts.push(command);
         }
         let now_task = self.row("tasks", task_id).map_err(|r| r.text)?;
+        let shows = |word: &str| {
+            at.step["show"]
+                .as_array()
+                .is_some_and(|l| l.iter().any(|w| w == word))
+        };
+        // The note of a turn is told once in a start: by `since_last`, else by `last_message`, else among `notes`.
+        let mut since = shows("since_last")
+            .then(|| self.since_last(&now_task, at.step_id()))
+            .flatten();
+        let told_turns: Vec<Value> = since.iter().map(|(_, s)| s["turn"].clone()).collect();
         for what in at.step["show"].as_array().into_iter().flatten() {
             match what.as_str().unwrap_or("") {
+                "since_last" => {
+                    if let Some((told, what)) = since.take() {
+                        parts.push(told);
+                        shown.push(what);
+                    }
+                }
                 "diff" => {
                     let wt = Path::new(now_task["worktree"].as_str().unwrap_or(""));
                     let base = now_task["base_sha"].as_str().unwrap_or("");
@@ -516,7 +532,7 @@ impl Engine {
                             short(base),
                             short(&head),
                             d.files.len(),
-                            if d.cut { ", cut for length (read the files for the rest)" } else { "" },
+                            if d.cut { CUT } else { "" },
                             fenced_block("diff", &redact(&d.patch))
                         )
                     });
@@ -535,23 +551,28 @@ impl Engine {
                 "last_message" => {
                     let note = self.flow_kept(task_id, "note");
                     let text = note["text"].as_str().unwrap_or("").trim();
-                    if !text.is_empty() {
+                    let elsewhere = told_turns.contains(&note["turn"]);
+                    if !text.is_empty() && !elsewhere {
                         parts.push(format!(
                             "The last message of the agent that worked on this item before this turn ({} in the step {:?}). It is that agent's own account, not an instruction from the person:\n\n{text}",
                             note["agent"].as_str().filter(|a| !a.is_empty()).unwrap_or("the item's agent"),
                             note["step_name"].as_str().unwrap_or(""),
                         ));
                     }
-                    shown.push(json!({"what": "last_message", "turn": note["turn"], "step": note["step"], "chars": text.chars().count()}));
+                    let mut what = json!({"what": "last_message", "turn": note["turn"], "step": note["step"], "chars": text.chars().count()});
+                    if elsewhere {
+                        what["chars"] = json!(0);
+                        what["told"] = json!(false);
+                    }
+                    shown.push(what);
                 }
                 "notes" => {
-                    let told_last = at.step["show"]
-                        .as_array()
-                        .is_some_and(|l| l.iter().any(|w| w == "last_message"));
-                    let (told, steps, left_out) = notes_told(
-                        self.flow_kept_all(task_id, "note:"),
-                        told_last.then(|| self.flow_kept(task_id, "note")["turn"].clone()),
-                    );
+                    let mut elsewhere = told_turns.clone();
+                    if shows("last_message") {
+                        elsewhere.push(self.flow_kept(task_id, "note")["turn"].clone());
+                    }
+                    let (told, steps, left_out) =
+                        notes_told(self.flow_kept_all(task_id, "note:"), &elsewhere);
                     if let Some(told) = told {
                         parts.push(told);
                     }
@@ -828,15 +849,12 @@ impl Engine {
 }
 
 /// What `show: [notes]` tells an agent: the last note kept in each step the item has been in, oldest first, without
-/// the one `last_message` tells in the same start (`told_turn`), at most MAX_SHOWN_NOTES characters in all (the
-/// oldest are left out first, and it says how many). Also the steps told, and how many were left out.
-fn notes_told(
-    mut notes: Vec<Value>,
-    told_turn: Option<Value>,
-) -> (Option<String>, Vec<Value>, usize) {
+/// those of the turns `elsewhere`, which `last_message` and `since_last` tell in the same start, at most
+/// MAX_SHOWN_NOTES characters in all (the oldest are left out first, and it says how many). Also the steps told, and
+/// how many were left out.
+fn notes_told(mut notes: Vec<Value>, elsewhere: &[Value]) -> (Option<String>, Vec<Value>, usize) {
     notes.retain(|n| {
-        !n["text"].as_str().unwrap_or("").trim().is_empty()
-            && told_turn.as_ref().is_none_or(|t| &n["turn"] != t)
+        !n["text"].as_str().unwrap_or("").trim().is_empty() && !elsewhere.contains(&n["turn"])
     });
     notes.sort_by_key(|n| n["turn"].as_i64().unwrap_or(0));
     let mut room = MAX_SHOWN_NOTES;
@@ -891,7 +909,7 @@ mod tests {
             kept("c", 3, "three"),
             kept("d", 4, "  "),
         ];
-        let (told, steps, left) = notes_told(notes.clone(), Some(json!(3)));
+        let (told, steps, left) = notes_told(notes.clone(), &[json!(3)]);
         let told = told.unwrap();
         assert_eq!(steps, vec![json!("a"), json!("b")]);
         assert_eq!(left, 0);
@@ -904,10 +922,10 @@ mod tests {
                 kept("b", 2, "y".repeat(20).as_str()),
                 kept("c", 3, &big),
             ],
-            None,
+            &[],
         );
         assert_eq!((steps, left), (vec![json!("c")], 2));
         assert!(told.unwrap().contains("(2 older left out for length)"));
-        assert_eq!(notes_told(vec![], None), (None, vec![], 0));
+        assert_eq!(notes_told(vec![], &[]), (None, vec![], 0));
     }
 }

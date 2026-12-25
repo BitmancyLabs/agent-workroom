@@ -64,6 +64,7 @@ mod limits;
 mod outcomes;
 mod project_check;
 mod room;
+mod since_last;
 mod stall;
 pub(super) mod starts;
 pub(super) mod status;
@@ -71,8 +72,11 @@ pub(super) mod status;
 /// How much of the end of a command's output is kept, shown and given to an agent that is started after it.
 const MAX_COMMAND_OUTPUT: usize = 32 * 1024;
 const MAX_COMMAND_OUTPUT_TOLD: usize = 4 * 1024;
-/// How much of the change on the item's branch an agent is given when its step says `show: [diff]`.
+/// How much of the change on the item's branch an agent is given when its step says `show: [diff]`, or of what changed
+/// in it since the step's last turn (`since_last`).
 const MAX_SHOWN_PATCH: usize = 60_000;
+/// What is said of a patch that was longer.
+const CUT: &str = ", cut for length (read the files for the rest)";
 /// How much of an agent's last message is kept as the item's note, and given to the agent of a step that says
 /// `show: [last_message]`.
 const MAX_NOTE: usize = 16 * 1024;
