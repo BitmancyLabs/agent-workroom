@@ -69,7 +69,8 @@ def quick_after_ways(base, others):
     h.kill(); h.start()
     h.wait(t, lambda v: quick(t).count("running") == 3)
     open_gate(h, "a*")
-    h.wait(t, lambda v: (v["quick_check"] or {}).get("state") == "nothing")
+    # The note that says how it ended comes a moment after its state.
+    h.wait(t, lambda v: (v["quick_check"] or {}).get("state") == "nothing" and quick(t)[-1:] == ["nothing"])
     check(quick(t) == ["running", "dropped", "running", "dropped", "running", "nothing"] and ran(t) == [], "one that a restart cut runs again, once", json.dumps(quick(t)))
     h.prompt(t, "writenow page.txt the best page")
     h.wait(t, lambda v: idle(v) and quick(t).count("running") == 4)
