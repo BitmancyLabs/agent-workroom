@@ -17,7 +17,11 @@ export function ReplyTo({ task, found, root, open, held }: {
 }) {
   const [asked, setAsked] = useState<Found | null>(null);
   const keys = useKeyWords("mark");
-  const begin = () => { if (found && !asked) setAsked(found); };
+  // One box at a time: where another one is open, with words written in it, those come first.
+  const begin = () => {
+    const other = document.getElementById("remark-words");
+    if (other) other.focus(); else if (found && !asked) setAsked(found);
+  };
   useKey("mark", begin);
   if (open) open.current = begin;
   const on = !!found || !!asked;

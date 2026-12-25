@@ -66,12 +66,13 @@ try {
   const { id } = await post("/api/tasks", { project_id: w.project.id, title: "Bread", prompt: `md ${LONG}` });
   await post(`/api/tasks/${id}/start`);
   await waitFor(async () => (await get(`/api/tasks/${id}`)).task.state === "idle", "the first turn");
+  const other = (await post("/api/tasks", { project_id: w.project.id, title: "Other", prompt: "say Nothing." })).id;
   await b.goto(`${w.url}#task-${id}`);
   await b.wait(ANSWER, 20000); await b.until(RESTS, "the first turn on the page", 20000);
 
   // ------------------------------------------------------------------------------------------------- one mark, sent now
   ok(!(await shows(BUTTON)), "with nothing marked there is no button");
-  await mark("two cups");
+  await mark("two cups"); await b.wait(BUTTON, 5000).catch(() => {});
   ok(await shows(BUTTON) && (await texts(BUTTON)).join() === "Reply to this", "words marked in an answer bring “Reply to this”", (await texts(BUTTON)).join());
   const near = await b.evaluate(`document.querySelector(${literal(BUTTON)}).getBoundingClientRect().toJSON()`);
   ok(Math.abs(near.top - at.y) < 60 && Math.abs(near.left - at.x) < 200, "beside the words", JSON.stringify({ near, at }));
@@ -143,6 +144,18 @@ try {
   for (let i = 0; i < 2; i++) { await b.tap("#cm-chips .cm-chip.mark > button:last-of-type"); }
   await b.write(ED, "");
 
+  // -------------------------------------------------------------------- on a slow line, with another task looked at meanwhile
+  await b.until(RESTS, "the task to rest", 20000);
+  await add("Enjoy", "warm", "How warm?");
+  await b.write(ED, "say Slow.");
+  await b.evaluate("(() => { const real = window.fetch; window.fetch = async (to, how) => { if (String(to?.url ?? to).endsWith('/prompt')) { window.fetch = real; await new Promise((go) => { window.letGo = go; }); } return real(to, how); }; })()");
+  await send(); await b.until("!!window.letGo", "the message to be on its way", 5000);
+  await b.evaluate(`location.hash = ${literal(`#task-${other}`)}`); await b.until("document.querySelector('#t-title')?.innerText.includes('Other')", "the other task", 10000);
+  await b.evaluate(`location.hash = ${literal(`#task-${id}`)}`); await b.wait(ANSWER, 10000); await b.wait(ED, 10000); await b.settle();
+  const back = [(await chips()).length, await inBox()];
+  await b.evaluate("window.letGo()"); await rest(id, 4);
+  ok(back.join() === "0," && (await chips()).length === 0 && (await kept(id)) === null && (await lastPrompt(id)).marks.length === 1, "a mark on its way is not in the box again when the person comes back to the task", `${back.join()} ${(await chips()).join()}`);
+
   // ------------------------------------------------------------------------------------------ while the agent writes on
   await post(`/api/tasks/${id}/prompt`, { text: "say Alpha one.\nwaitfor go\nsay Beta two.\nsay Gamma three.\nwaitfor go" });
   await b.until(`[...document.querySelectorAll(${literal(ANSWER)})].some((e) => e.innerText.includes("Alpha one"))`, "the first words", 20000);
@@ -158,7 +171,7 @@ try {
   await b.wait("#queue .qi[data-queued]:not(.sending)", 10000);
   ok(/1 marked place/.test((await texts("#queue .qi")).join()), "a message with a mark waits like any other, and says that it has one", (await texts("#queue .qi")).join());
   await b.tap("#queue .q-edit"); await b.wait("#queue .q-text", 5000); await b.type("#queue .q-text", "say Waited."); await b.tap("#queue .q-save"); await b.gone("#queue .q-text", 5000);
-  await w.go(id); await rest(id, 5);
+  await w.go(id); await rest(id, 6);
   const waited = await lastPrompt(id);
   ok(waited.text === "say Waited." && waited.marks?.[0].words === "Alpha one" && waited.marks[0].remark === "Why one?", "changed while it waited, it goes with its mark", JSON.stringify(waited));
 
@@ -172,7 +185,7 @@ try {
   await b.click("#key-notice[open] button[value=out]"); await b.gone("#key-notice[open]", 5000);
   await b.until("document.querySelectorAll('#cm-chips .cm-chip.mark').length === 1", "the chip", 5000).catch(() => {});
   ok((await chips()).join() === "Gamma three | Use there" || /Gamma three \| Use\s+there/.test((await chips()).join()), "taken out, the chip has the rest", (await chips()).join().replace(NPM, "KEY"));
-  await send(); await rest(id, 6);
+  await send(); await rest(id, 7);
   ok(!JSON.stringify(await get(`/api/tasks/${id}`)).includes(NPM), "and the key went nowhere");
 
   // ------------------------------------------------------------------------------------------------------ the keyboard

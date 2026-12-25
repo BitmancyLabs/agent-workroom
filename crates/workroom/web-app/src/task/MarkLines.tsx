@@ -58,6 +58,12 @@ export function MarkLines({ task, files, file, commitOf, replies, toLines, onWen
     return at.length ? { from: at[0], to: at[at.length - 1] } : null;
   });
   useEffect(() => { if (selected) setPick(null); }, [selected]);
+  // One thing is marked at a time: words marked elsewhere on the page take the place of lines picked here.
+  useEffect(() => {
+    const other = () => { if (!getSelection()?.isCollapsed) setPick(null); };
+    document.addEventListener("selectionchange", other);
+    return () => document.removeEventListener("selectionchange", other);
+  }, []);
   const line = (i: number) => box.current?.querySelector<HTMLElement>(`[data-line="${i}"]`);
   const shade = (at: number[]) => {
     for (const i of at) { const el = line(i); el?.classList.add("picked"); el?.setAttribute("aria-selected", "true"); }
@@ -106,6 +112,7 @@ export function MarkLines({ task, files, file, commitOf, replies, toLines, onWen
     const at = (e.target as Element).closest(".ln")?.parentElement?.dataset.line;
     if (at === undefined) { if (getSelection()?.isCollapsed) setPick(null); return; }
     const i = Number(at);
+    getSelection()?.removeAllRanges();
     setPick(e.shiftKey && pick && rows[pick.from].file === rows[i].file ? { from: pick.from, to: i } : { from: i, to: i });
   };
 

@@ -4,7 +4,7 @@
 //
 // A key is written as a person reads it: "Ctrl Alt B", "Shift F2". On a Mac, Ctrl is Cmd and Alt is Option.
 // docs/keyboard.md says why each default is what it is. None may do what cannot be undone.
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 export type KeyId = "next" | "reply" | "new" | "jump" | "side" | "details" | "mark" | "last";
 type Key = { words: string; help: string; keys: string };
@@ -151,7 +151,8 @@ const does = new Map<KeyId, Set<() => void>>();
 /** Does `fn` when the keys of `id` are pressed, while the part of the page that says so is drawn. */
 export function useKey(id: KeyId, fn: () => void) {
   const now = useRef(fn);
-  useEffect(() => { now.current = fn; });
+  // With what is drawn, not after it: a press right then does what the page shows.
+  useLayoutEffect(() => { now.current = fn; });
   useEffect(() => {
     const run = () => now.current(), all = does.get(id) ?? new Set();
     does.set(id, all.add(run));

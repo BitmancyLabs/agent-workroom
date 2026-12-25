@@ -42,10 +42,12 @@ try {
   git(other, "init", "-q", "-b", "main"); git(other, "add", "-A"); git(other, "commit", "-q", "-m", "first");
   const login = (await post("/api/projects", { path: other, name: "Login" })).id;
   fs.writeFileSync(`${w.repo}/prices.csv`, `item,price\nbread,2\ncake,5\n${Array.from({ length: 30 }, (_, i) => `line ${i},1`).join("\n")}\ntea,3\n`);
+  // Named and written as git's own headings can be mistaken for: a name it quotes, and lines that begin with two dashes or pluses.
+  fs.writeFileSync(`${w.repo}/café.sql`, "select 1;\n-- old remark\nselect 2;\nselect 4;\n");
   git(w.repo, "add", "-A"); git(w.repo, "commit", "-q", "-m", "prices");
   await post(`/api/projects/${w.project.id}/together`, { projects: [login] });
   const { id } = await post("/api/tasks", { project_id: w.project.id, title: "Prices", mode: "accept-edits", also: [login],
-    prompt: "helper sed -i 's/cake,5/cake,6/;s/tea,3/tea,4/' prices.csv\nwritenow notes.txt first line\nwritenow ../more/login/session.txt a week\nsay done" });
+    prompt: "helper sed -i 's/cake,5/cake,6/;s/tea,3/tea,4/' prices.csv; sed -i '2s/.*/++ new remark/;s/select 2/select 3/' café.sql\nwritenow notes.txt first line\nwritenow ../more/login/session.txt a week\nsay done" });
   await post(`/api/tasks/${id}/start`);
   const head = (await idle(id)).task.head_sha;
   await b.viewport(1500, 900, false);
@@ -83,6 +85,11 @@ try {
   ok((await chips()).at(-1) === "-tea,3 +tea,4 | And tea", "Enter opens the box and Enter adds it, with no mouse", (await chips()).join(" / "));
   ok(await b.evaluate("document.activeElement?.id") === "diff", "the keyboard is back at the lines then", await b.evaluate("document.activeElement?.outerHTML.slice(0, 80)"));
 
+  // ------------------------------------------------------------------------------------ a name with é, and lines like "-- x"
+  await file("café.sql");
+  const drawn = await b.evaluate("[...document.querySelectorAll('#diff [data-line]')].map((r) => [...r.children].map((e) => e.textContent).join('|')).join('\\n')");
+  ok(drawn === "1|1| select 1;\n2||--- old remark\n3||-select 2;\n|2|+++ new remark\n|3|+select 3;\n4|4| select 4;", "a file whose name git quotes stands on its own, and a line that begins like git's heading is a line with its number", drawn);
+
   // -------------------------------------------------------------------------------------- another file, another project
   await file("notes.txt"); await number("+first line"); await add("");
   const its = `${login}:session.txt`;
@@ -104,6 +111,16 @@ try {
   await b.evaluate(quote(4));
   await b.until("document.querySelector('#rv-file').textContent === 'Login: session.txt'", "the other project's file", 5000).catch(() => {});
   ok(await b.text("#rv-file") === "Login: session.txt", "also in another project", await b.text("#rv-file"));
+
+  // ------------------------------------------------------------------------------------------- one thing marked at a time
+  await b.evaluate("getSelection().removeAllRanges()"); await number("+a week");
+  await b.evaluate("(() => { const e = document.querySelector('#stream [data-kind=say][data-entry]'), t = document.createTreeWalker(e, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(t, 0, t, 4); })()");
+  await b.until("!document.querySelector('#diff .picked') && document.querySelectorAll('#reply-to').length === 1", "one button", 5000).catch(() => {});
+  ok((await picked()).length === 0 && (await texts(BUTTON)).length === 1, "words marked in the conversation take the place of the lines", `${(await picked()).join()} ${(await texts(BUTTON)).length}`);
+  await number("+a week");
+  await b.until("document.querySelectorAll('#diff .picked').length === 1 && document.querySelectorAll('#reply-to').length === 1", "one button", 5000).catch(() => {});
+  ok((await picked()).join() === "+a week" && (await texts(BUTTON)).length === 1 && await b.evaluate("getSelection().isCollapsed"), "and lines the place of the words", `${(await picked()).join()} ${(await texts(BUTTON)).length}`);
+  await b.evaluate("document.querySelector('#diff').focus()"); await b.key("Escape"); await b.settle();
 
   // Lines that are gone, and a file that is.
   await w.turn(id, "helper sed -i 's/tea,4/tea,3/' prices.csv; rm notes.txt");

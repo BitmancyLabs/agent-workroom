@@ -44,7 +44,8 @@ function store(task: number) {
 }
 
 export function keepFiles(task: number, list: File[]) {
-  if (list.length) files.set(task, list); else files.delete(task);
+  // Also an empty list: what is kept then may be the places of a message on its way, and those are not the box's.
+  files.set(task, list);
   store(task);
 }
 

@@ -2261,7 +2261,7 @@ contents.
 ### Reply to the exact words
 
 Mark words in an agent's answer, or lines of a task's change under Changes, and press **Reply to this**: say what you
-think of them, and **Add to reply**. They stand above the reply box, in the order of the conversation or the file, until you send
+think of them, and press **Add**. They stand above the reply box, in the order of the conversation or the file, until you send
 the message; with nothing else in the box they go alone. **Send** in the small box sends at once. At most 20 places go with one
 message, each with up to 4,000 characters.
 

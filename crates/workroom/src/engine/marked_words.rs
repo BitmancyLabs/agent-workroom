@@ -187,6 +187,8 @@ impl Mark {
 /// A name in quotation marks on one line, whatever is in it.
 fn one_line(name: &str) -> String {
     let name: String = plain(name).split('\n').collect::<Vec<_>>().join(" ");
+    // A sign that ends the quotation is not left in it.
+    let name = name.replace(['“', '”'], "\"");
     format!("“{}”", clip(&name, 300))
 }
 

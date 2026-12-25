@@ -22,17 +22,37 @@ export const filesOfWork = (diff: Work): DiffFile[] =>
 /** How many files it changes in all, also where a patch is cut for length. */
 export const countOfWork = (diff: Work): number => [diff, ...partsOf(diff)].reduce((n, d) => n + (d?.files?.length ?? 0), 0);
 
+// A name with letters that git does not print as they are stands in quotation marks: `"b/caf\303\251.txt"`.
+const SIGNS: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+function unquoted(name: string): string {
+  const bytes: number[] = [];
+  for (const [part] of name.matchAll(/\\[0-7]{3}|\\.|[^\\]+/gu)) {
+    if (part[0] !== "\\") bytes.push(...new TextEncoder().encode(part));
+    else bytes.push(part.length === 4 ? parseInt(part.slice(1), 8) : SIGNS[part[1]] ?? part.charCodeAt(1));
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+/** The file a patch's heading names, or none where the line is no heading. Both names in it are the same one: Workroom asks
+ *  for no renames. */
+function named(line: string): string | null {
+  if (!line.startsWith("diff --git ")) return null;
+  const both = line.slice(11), half = both.slice((both.length + 1) / 2);
+  return half.startsWith('"') ? unquoted(half.slice(3, -1)) : half.slice(2);
+}
+
 export function parsePatch(patch?: string, of?: Other): DiffFile[] {
   const files: DiffFile[] = [];
-  let f: DiffFile | null = null;
+  let f: DiffFile | null = null, inside = false;
   for (const line of (patch ?? "").split("\n")) {
-    const m = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
-    if (m) { f = { id: of ? `${of.id}:${m[2]}` : m[2], path: m[2], of, add: 0, del: 0, lines: [] }; files.push(f); continue; }
+    const path = named(line);
+    if (path !== null) { f = { id: of ? `${of.id}:${path}` : path, path, of, add: 0, del: 0, lines: [] }; files.push(f); inside = false; continue; }
     if (!f) continue;
     f.lines.push(line);
-    if (line.startsWith("Binary files ")) f.binary = true;
-    else if (line.startsWith("+") && !line.startsWith("+++")) f.add++;
-    else if (line.startsWith("-") && !line.startsWith("---")) f.del++;
+    // Before the first lines of the file stands what git says of it: `--- a/x` is a line of the file only after that.
+    if (line.startsWith("@@ ")) inside = true;
+    else if (!inside) f.binary ||= line.startsWith("Binary files ") || undefined;
+    else if (line.startsWith("+")) f.add++;
+    else if (line.startsWith("-")) f.del++;
   }
   // The end of the patch's last line is no line of its own.
   if (f?.lines.at(-1) === "") f.lines.pop();
@@ -52,7 +72,7 @@ export function rowsOf(files: DiffFile[], file: string | null): Row[] {
     for (const line of f.lines) {
       const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
       if (hunk) { o = Number(hunk[1]); n = Number(hunk[2]); row("hunk", null, null, line); continue; }
-      if (/^(index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary)/.test(line)) continue;
+      if (!o && !n && /^(index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary)/.test(line)) continue;
       if (line.startsWith("+")) row("add", null, n++, line);
       else if (line.startsWith("-")) row("del", o++, null, line);
       else if (line.startsWith("\\")) row("dim", null, null, line);
