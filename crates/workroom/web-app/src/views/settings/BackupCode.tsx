@@ -1,7 +1,7 @@
 // The backup code, in Settings, Signing in: whether there is one, and making or deleting it, each with the password of now.
 // The code itself comes in the answer that made it alone, and is handed to `onCode`, which shows it once.
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Field, Refusal, TextInput } from "@/components/app/form";
+import { Field, Refusal, sayWrong, TextInput } from "@/components/app/form";
 import { Button } from "@/components/ui/button";
 import { logAction } from "@/components/workbench/log";
 import { api, type ApiError } from "../../lib/api";
@@ -20,10 +20,7 @@ export function BackupCode({ made, used, onCode, again }: { made: number | null;
   const form = useRef<HTMLFormElement>(null);
   // Closed, Settings keeps nothing of what was typed.
   useEffect(() => onShown(byId("settings"), () => { if (byId("settings")?.hidden) { setTyped(""); setSaid(""); setWrong({}); } }), []);
-  const refuse = (w: typeof wrong) => {
-    setWrong(w);
-    requestAnimationFrame(() => form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
-  };
+  const refuse = (w: typeof wrong) => sayWrong(form, () => setWrong(w));
   const ask = async (what: "make" | "delete") => {
     if (busy) return;
     setSaid("");
@@ -37,6 +34,7 @@ export function BackupCode({ made, used, onCode, again }: { made: number | null;
       else setSaid("Backup code deleted.");
     } catch (e) {
       const err = e as ApiError;
+      setBusy(null);
       refuse(err.status === 401 || err.status === 429 ? { now: err.message } : { all: err.message });
     }
     setBusy(null);

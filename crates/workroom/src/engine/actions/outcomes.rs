@@ -6,17 +6,40 @@ use super::*;
 /// none.
 pub(super) fn choice_told(choice: &Value) -> Option<String> {
     let said = choice["message"].as_str().filter(|m| !m.is_empty())?;
-    Some(match choice["moved"].as_str() {
+    let told = match choice["moved"].as_str() {
         // A move by hand says where the person put the item, not an outcome word.
         Some(how) => format!("The person {how}: {said}"),
         None => format!(
             "The person chose {}: {said}",
             choice["word"].as_str().unwrap_or("an outcome")
         ),
+    };
+    Some(match choice["earlier"].as_str() {
+        Some(earlier) => format!("{earlier}\n\n{told}"),
+        None => told,
     })
 }
 
 impl Engine {
+    /// Keep what the person said with an outcome or a move (null for nothing) until an agent is told it. It replaces what
+    /// they said with an earlier one, unless a command's wait kept that from an agent: one that waits now in `task`, or one
+    /// they stopped. Those words then stay, or go before the new ones, as `earlier`.
+    pub(in crate::engine) fn choice_made(&self, task: &Value, mut new: Value) {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let mut old = self.flow_kept(task_id, "choice");
+        let stays = Flow::of(task).waits_for_command() || old["with_message"] == json!(true);
+        if let Some(earlier) = choice_told(&old).filter(|_| stays) {
+            if new.is_null() {
+                new = old.take();
+            } else {
+                new["earlier"] = json!(earlier);
+            }
+            new["with_message"] = json!(true);
+        }
+        let new = if new.is_null() { json!({}) } else { new };
+        self.flow_keep(task_id, "choice", &new);
+    }
+
     /// Whether the step a task is in says what a person's message sets off (`on: comment`).
     pub(in crate::engine) fn takes_comment(&self, task: &Value) -> R<bool> {
         if !Self::on_own_workflow(task) {
@@ -70,6 +93,16 @@ impl Engine {
             "note",
             json!({"text": format!("You wrote: {}", clip(text, 2000)), "comment": true, "by": "person"}),
         );
+        // The message is newer than the words of an outcome or a move that no agent was told: a stop of a command's wait
+        // keeps both in that order (`command_wait.rs`). A new choice comes without the mark.
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE workflow_kept SET data = json_set(data, '$.message_since', json('true')) \
+                 WHERE task_id = ?1 AND kind = 'choice' AND json_extract(data, '$.message') IS NOT NULL",
+                params![task_id],
+            )
+        })?;
         let mut chain = Chain::new(Cause::person("comment"));
         chain.comment = Some((text.to_string(), extra.clone()));
         self.flow_go_with(claim, "comment", chain);
@@ -184,11 +217,10 @@ impl Engine {
             let name = |s: &Value| s["name"].as_str().unwrap_or("").to_string();
             // Kept with the item, as its note is, until an agent is started on it: that agent is told the word
             // and the person's words, whichever step starts it. A choice with no message replaces an older one.
-            self.flow_keep(
-                task_id,
-                "choice",
-                &if message.is_empty() {
-                    json!({})
+            self.choice_made(
+                &task,
+                if message.is_empty() {
+                    Value::Null
                 } else {
                     json!({"word": word, "message": message, "from": from, "to": to, "ts": now()})
                 },

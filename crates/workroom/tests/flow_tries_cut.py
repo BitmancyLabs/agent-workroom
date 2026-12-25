@@ -35,7 +35,10 @@ def tries_cut(base, others):
         except Exception: pass  # Workroom is killed under it
     asking = threading.Thread(target=keep); asking.start()
     until(lambda: choice.read_text() == "waits", "the choice to be written")
-    check(h.task(b)["task"]["state"] == "working" and h.entries("try.keep") == [], "the choice is written before the other is stopped")
+    time.sleep(1.5)  # its clock looks too meanwhile, and waits like the request
+    view, other, kept = h.ok("GET", f"{at}/{n}"), h.task(b)["task"]["state"], h.entries("try.keep")
+    check(view["state"] == "kept" and view["kept_task"] == a and other == "working" and kept == [],
+          "the choice is written before the other is stopped", json.dumps([view["state"], view["kept_task"], other, kept])[:600])
     h.kill(); asking.join(); choice.unlink(); h.start()
     until(lambda: h.task(b)["task"]["state"] == "discarded", "the other to be discarded after the restart")
     until(lambda: h.entries("try.keep"), "the choice in the record")

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
 import { Switch } from "@/components/ui/switch";
+import { goesOnline } from "../../lib/words";
 import { CardFoot, CardRow, CommandRow, useCardSave } from "./cards";
 
 // A card for one shell command of a project's: what it is for, its box and its Save (Enter in the box saves too).
@@ -82,12 +83,12 @@ export function ProjectAfterCombine({ p }: { p: any }) {
   const saved = p.after_combine === "goes_in" ? "goes_in" : "";
   const [goes, setGoes] = useState<string>(saved);
   const { why, edited, save } = useCardSave(`/api/projects/${p.id}/after-combine`);
-  const runs = !!(p.after_finish || p.after_group);
+  const online = goesOnline(p), runs = online || !!(p.after_finish || p.after_group);
   return (
     <section className="settings-sec" data-section="after-combine" id="ps-combine"><h3 className="text-balance">After a clash is combined</h3>
       <p className="dim small">When two finished tasks changed the same thing, the agent of the later one puts the two together, and the others in line go in meanwhile.</p>
       <CardRow name="after_combine" label="When that is done" htmlFor="ps-combine-goes"
-        help={runs ? "This project runs a command after Finish, and that runs only on work you have seen. So you see combined work first." : "Show me first: you look at the result and finish it. Let it go in: it goes in by itself once the project's check has passed, or at once where the project has none. A choice between two versions always comes to you."}>
+        help={online ? "Finished work of this project goes online, and only work you have seen is sent there. So you see combined work first." : runs ? "This project runs a command after Finish, and that runs only on work you have seen. So you see combined work first." : "Show me first: you look at the result and finish it. Let it go in: it goes in by itself once the project's check has passed, or at once where the project has none. A choice between two versions always comes to you."}>
         <select id="ps-combine-goes" value={runs ? "" : goes} disabled={runs} onChange={(e) => { setGoes(e.target.value); edited(); }}>
           <option value="">Show me first</option>
           <option value="goes_in">Let it go in</option>

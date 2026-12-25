@@ -271,9 +271,10 @@ impl Engine {
             .unwrap_or(Value::Null)
     }
 
-    /// The person finished the item, and its work waits to go into the project or goes in now.
+    /// The person finished the item, and its work waits to go into the project or goes in now, or waits online for
+    /// somebody to merge it.
     fn is_finishing(&self, task_id: i64) -> bool {
-        self.in_finish_line(task_id) || self.finish_combining(task_id)
+        self.in_finish_line(task_id) || self.finish_combining(task_id) || self.pull_waits(task_id)
     }
 
     /// Does anything of the item go on now, or by itself soon: a turn, a wait for one, its workflow, its check, its

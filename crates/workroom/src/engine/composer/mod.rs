@@ -8,8 +8,9 @@ mod choices;
 pub(super) mod item_files;
 mod queue;
 
+use super::attached_folder::{saved_dir, SAVED_DIR};
+pub(super) use attachments::attachments_of;
 use attachments::doc_size;
-pub(super) use attachments::{attachments_of, kept_out_of_commits};
 pub(super) use queue::{queue_message, queued_back, queued_in, take_queued};
 
 /// At most this many files and images go with one message.
@@ -21,9 +22,6 @@ pub(super) const MAX_TEXT_FILE: usize = 200 * 1024;
 /// Any other file attached to a message (a PDF, a spreadsheet, an archive), as its bytes: it is saved in the work copy
 /// for the agent to open with its own tools, and the message says where.
 pub(super) const MAX_DOC: usize = 1024 * 1024;
-/// Where in the work copy such files are saved. The folder holds an ignore file of its own, so nothing in it is in a
-/// task's commit.
-pub(super) const SAVED_DIR: [&str; 2] = [".workroom", "attachments"];
 /// How many files of the work copy one search gives, and how many are looked through.
 const FILES_SHOWN: usize = 50;
 const FILES_LOOKED: usize = 200_000;

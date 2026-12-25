@@ -134,20 +134,22 @@ impl Engine {
         None
     }
 
-    /// The same, for a task by its id.
+    /// The same, for a task by its id. The other projects it changes hold it as its own does.
     pub(super) fn task_held(&self, task_id: i64) -> Option<String> {
         let task = self.task(task_id).ok()?;
         self.project_held(task.project_id, task.lead_of)
+            .or_else(|| self.parts_held(&task))
     }
 
-    /// Stop what runs in the project now (its tasks' turns and workflow commands, and its coordinator's turn), and
-    /// give the tasks that were stopped. The project is held first, so nothing it stops starts again.
+    /// Stop what runs in the project now (its tasks' turns and workflow commands, those of other projects' tasks that
+    /// change it too, and its coordinator's turn), and give the tasks that were stopped. The project is held first, so nothing it stops starts again.
     fn stop_project(&self, project_id: i64) -> Vec<i64> {
         let ids = self
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT t.id FROM tasks t WHERE (t.project_id = ?1 OR t.lead_of = ?1) AND (t.state = 'working' \
+                    "SELECT t.id FROM tasks t WHERE (t.project_id = ?1 OR t.lead_of = ?1 \
+                     OR t.id IN (SELECT part_of FROM tasks WHERE project_id = ?1 AND part_of != 0 AND state != 'discarded')) AND (t.state = 'working' \
                      OR EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = t.id AND s.state = 'running')) ORDER BY t.id",
                     params![project_id],
                 )

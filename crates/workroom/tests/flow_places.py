@@ -1,6 +1,7 @@
 """The flow check's `places` part, in a Workroom of its own: `flow.py WORKROOM --only places` runs it alone.
 What the parts share is in flowlib.py."""
 # fits: crates/workroom/src/api/place.rs crates/workroom/src/engine/placing.rs crates/workroom/web-app/src/lib/call.ts
+import concurrent.futures
 import json
 import pathlib
 import re
@@ -15,7 +16,7 @@ from flowlib import check, idle, new_repo, Workroom
 def places(base, others):
     """A request about a thing of another organization than the one it names is refused as one about a thing that is not
     there, whatever kind of thing it is; one that names no organization, as a person's own command does, has them all."""
-    h = Workroom(base / "h-places", {"WORKROOM_TEST_TOGETHER": "1"}).start(); others.append(h)
+    h = Workroom(base / "h-places").start(); others.append(h)
     h.ok("POST", "/api/orgs", {"id": "press", "name": "Press"})
     for org in ("default", "press"):
         for name in ("Ann", "Ben"):
@@ -471,10 +472,14 @@ def left_behind(h, base):
         before = shared()
         again = asks("one"), asks("two")
         move()
+        # Several look at once: the first of them reads the changed settings file and takes back what the move leaves
+        # behind, and none may see the project in its new organization with what it was allowed in the old one.
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            seen = list(pool.map(lambda _: shared(), range(24)))
         after = shared()
         entry = h.entries("project.left_behind")[-1:]
-        check(again == ([], []) and set(made["across"] + made["kept"]) <= before and after == before - set(made["across"]),
-              f"a project moved {how}: folders shared between two organizations are not any more, the others stay", f"{again} {made} {before} {after}")
+        check(again == ([], []) and set(made["across"] + made["kept"]) <= before and all(s == before - set(made["across"]) for s in [*seen, after]),
+              f"a project moved {how}: folders shared between two organizations are not any more, the others stay", f"{again} {made} {before} {seen} {after}")
         check(entry and entry[0]["subject"] == f"project/{goes}" and entry[0]["detail"]["grants_dropped"] == 2 and entry[0]["detail"]["org"] == org
               and sorted(entry[0]["detail"]["shares"]) == sorted(made["across"]), "and the record says once what was taken back", str(entry))
         if org == "press":

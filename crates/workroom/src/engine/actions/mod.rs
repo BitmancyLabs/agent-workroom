@@ -60,6 +60,7 @@ mod children;
 mod closing;
 mod command;
 mod command_wait;
+pub(super) use command_wait::take_said_before;
 mod limits;
 mod outcomes;
 mod project_check;

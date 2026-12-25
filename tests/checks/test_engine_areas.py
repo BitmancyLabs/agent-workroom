@@ -68,7 +68,6 @@ actions/status Engine::send_queued
 agents_page orgs::usable
 allowed Engine::gate_permission
 allowed Engine::wait_for_person
-big_copy Engine::commit_rest
 budgets Engine::notice
 budgets Engine::save_settings
 check Engine::check_has_ended
@@ -195,7 +194,6 @@ task_agent Engine::versions_bind
 tasks Engine::after_making
 tasks Engine::ask_writer
 tasks Engine::begin_turn_with
-tasks Engine::commit_rest
 tasks Engine::flow_keep
 tasks Engine::not_while_flowing
 tasks Engine::out_of_line
@@ -212,7 +210,6 @@ tasks composer::Extra::stored_in
 tasks warm::end_kept
 track orgs::usable
 update_waits Engine::row_at_rest
-versions Engine::commit_rest
 versions Engine::not_while_flowing
 web Engine::running_turn
 who_runs Engine::forget_writers_conversation

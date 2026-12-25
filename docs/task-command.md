@@ -68,6 +68,10 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   A check that fails while the task stands in line is not looked past, by a second `finish` or by `--anyway`: the task
   leaves the line first, with the reason. `finish` ends with 1 where the check it needs could not be started.
   `--head COMMIT` finishes it only if its branch is still at the commit you looked at.
+- **`finish` in a project whose finished work goes online** (its setting *How finished work goes in*) sends nothing at
+  first: it says which pull request it would open and where, and ends with 3. The command it prints, with `--head COMMIT`
+  and `--online REPOSITORY`, sends it. The task is finished once somebody has merged it there: `wait` ends with 0 then,
+  and with 3 when it does not go on without you, such as after a check failed there.
 - **`finish` and `update` may wait** until the machine has room to run the project's command that writes files again
   ([agents.md](agents.md#heavy-commands-wait-for-each-other)). They say so on standard error, and go on by themselves.
   With `--json` they say nothing meanwhile; `command_waits` of the task's status does.
@@ -153,16 +157,16 @@ For one task also:
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
 | `branch`, `head`, `page` | Its branch, the branch's last commit, its address on the page |
 | `after_finish` | How the project's command after Finish went: `state`, `text`. `null` when there is none |
-| `finish_line` | Its place in the line of finished work: `state` (`waits`, `going`, `combines`: its agent puts it together with newer work, `left`), `ahead`, `order` (the lower goes in first), `words`, `why`, `still`, `waits_for` (a command after Finish that the line waits for: `runs`, or `ended` and not well), `kind` (why it left; `combined`: it is combined and waits for you to look at it). `null` when it is not in it |
+| `finish_line` | Its place in the line of finished work: `state` (`waits`, `going`, `combines`: its agent puts it together with newer work, `left`, `online`: in a pull request, whose `url` and `number` it then has, and `newer` where the task has work that is not in it yet), `ahead`, `order` (the lower goes in first), `words`, `why`, `still`, `waits_for` (a command after Finish that the line waits for: `runs`, or `ended` and not well), `kind` (why it left; `combined`: it is combined and waits for you to look at it). `null` when it is not in it |
 | `merge_commit` | After `finish` only: the commit it made, `null` when it waits in line |
 
 The words of `standing`:
 
 | `wait` | Words |
 |---|---|
-| goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_tasks` (it starts once other tasks are finished), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
+| goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_tasks` (it starts once other tasks are finished), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs), `online` (its work is in a pull request that somebody merges) |
 | ends with 0 | `ready`, `answer` (it changed no file: read `last_reply`), `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished`, `done` (closed, with nothing to bring in) |
-| ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in, or its agent combined it with newer work and you have not seen that yet), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
+| ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in, or its agent combined it with newer work and you have not seen that yet), `online_back` (its pull request does not go on without you: something is in its way, it was closed, or it was merged into another branch), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
 | ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `quick_check_found` (the quick check after its last turn found something, and the agent is sent it no more), `discarded` |
 
 ## Who may use it

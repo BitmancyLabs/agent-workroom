@@ -16,7 +16,7 @@ const useOpens = () => {
   return (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
 };
 import { attemptOf, atWork, canChoose, couldNotStart, isOpenAttempt, rowsFor, titleIn, tryWords } from "../lib/attempts";
-import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
+import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, goesOnline, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
 import { moveOf, othersOf, yoursOf } from "../lib/move";
 import { MoveLine } from "../task/MoveLine";
 import { AnswerCard, OtherMoves } from "./OtherMoves";
@@ -159,8 +159,8 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
   const place = finishPlace(t);
   if (place && (finishWaits(t) || finishBack(t))) {
     return (
-      <WaitCard {...at} data-finish-line={place.state} tone="amber" icon={Hand} kind={finishCombined(t) ? "Combined, ready for you" : place.state === "left" ? "Did not go in" : "Finished work waits"} actions={open("Open", true)}>
-        <What>{`${place.state === "left" ? place.words : place.why}.`}</What>
+      <WaitCard {...at} data-finish-line={place.state} tone="amber" icon={Hand} kind={finishCombined(t) ? "Combined, ready for you" : place.state === "left" || finishBack(t) ? "Did not go in" : place.state === "online" ? "Waits for you online" : "Finished work waits"} actions={open("Open", true)}>
+        <What>{`${place.state === "left" ? place.words : place.state === "online" ? `${place.words}. ${place.why}` : place.why}.`}</What>
         <MoveLine task={t} />
       </WaitCard>
     );
@@ -191,10 +191,10 @@ type Open = (label: string, main?: boolean, tab?: "changes") => ReactNode;
 // first as everywhere.
 function FinishCard({ t, st, at, open }: { t: Task; st: any; at: At; open: Open }) {
   const [dialog, finish] = useFinish();
-  const base = baseOf(st, t.project_id);
+  const base = baseOf(st, t.project_id), online = goesOnline(st?.projects?.find((p: any) => p.id === t.project_id), t);
   return (
     <WaitCard {...at} data-finish-left="" tone="green" icon={CircleCheck} kind="Ready to finish"
-      actions={<><CardButton main className="need-finish" onClick={() => void finish(t.id, base)}>{finishLabel(base)}</CardButton>{open("Review", false, "changes")}</>}>
+      actions={<><CardButton main className="need-finish" onClick={() => void finish(t.id, base)}>{finishLabel(base, online, t.several)}</CardButton>{open("Review", false, "changes")}</>}>
       {dialog}
       <What>{finishWords(t, base)}</What>
       <MoveLine task={t} />
@@ -379,7 +379,7 @@ export function Overview({ el }: { el: HTMLElement }) {
     // One card for all attempts at the same work, also where two of them ask.
     needs: rowsFor(own, needs),
     // Finished, with its work on its way into the project by itself: it is under way too, and its card says so.
-    running: tasks.filter((t) => ["running", "finishing"].includes(stageOf(t))),
+    running: tasks.filter((t) => ["running", "finishing", "online"].includes(stageOf(t))),
     finished: tasks.filter((t) => isClosed(t) && (t.state_ts ?? 0) >= today),
   };
   const name = (id: number) => projectNameOf(st, id);

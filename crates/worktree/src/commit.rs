@@ -320,3 +320,36 @@ pub fn head_of(repo: &Path, branch: &str) -> Result<String, String> {
     )
     .map_err(|_| format!("the branch {branch} is not in the repository"))
 }
+
+/// Put a commit that changes no file on the worktree's branch, whatever is staged or changed there. Returns it.
+pub fn commit_nothing(worktree: &Path, message: &str) -> Result<String, String> {
+    let at = head(worktree)?;
+    let tree = one_line(worktree, &["rev-parse", &format!("{at}^{{tree}}")])?;
+    let commit = git_with_input(
+        worktree,
+        &[
+            "-c",
+            &format!("user.name={NAME}"),
+            "-c",
+            &format!("user.email={EMAIL}"),
+            "commit-tree",
+            &tree,
+            "-p",
+            &at,
+            "-F",
+            "-",
+        ],
+        message,
+    )?;
+    let commit = commit.trim().to_string();
+    git(
+        worktree,
+        &["update-ref", "-m", "commit", "HEAD", &commit, &at],
+    )?;
+    Ok(commit)
+}
+
+/// The whole message of a commit.
+pub fn message_of(dir: &Path, commit: &str) -> Result<String, String> {
+    git(dir, &["show", "-s", "--format=%B", commit, "--"])
+}

@@ -72,6 +72,7 @@ mod aside_tests;
 mod asking;
 mod at_once;
 mod attached;
+mod attached_folder;
 mod attempts;
 mod attempts_row;
 mod backups;
@@ -104,6 +105,8 @@ mod finish_combine;
 mod finish_command;
 mod finish_line;
 mod finish_online;
+mod finish_parts;
+mod finish_pull;
 mod gate;
 mod git_view;
 mod glance;
@@ -136,6 +139,7 @@ mod named_files;
 mod new_task;
 mod news;
 mod no_sandbox;
+mod not_kept;
 mod notices;
 mod offers;
 mod office;
@@ -149,7 +153,12 @@ mod own_lists;
 mod own_servers;
 mod own_words;
 mod packages;
+mod part_copies;
+mod part_lines;
 mod parts;
+mod parts_heads;
+mod parts_update;
+mod parts_worktrees;
 mod per_turn;
 mod pi_thinking;
 mod placing;
@@ -162,6 +171,10 @@ mod project_files;
 mod prompts;
 mod proposals;
 mod publish;
+mod pull_follow;
+mod pull_host;
+mod pull_rules;
+mod pull_stands;
 mod push_refused;
 mod quick_after;
 mod quick_check;
@@ -198,11 +211,13 @@ mod starting;
 mod starts_after;
 mod stopping;
 mod suggestions;
+mod taking_back;
 mod task_agent;
 mod task_facts;
 use access::Access;
 use no_sandbox::{may_do, reads_only, where_it_runs};
 use task_agent::*;
+mod task_parts;
 mod tasks;
 mod tidy;
 pub mod together;
@@ -221,6 +236,7 @@ mod waits;
 mod warm;
 mod web;
 mod who_runs;
+mod whole_check;
 pub mod whose_move;
 mod work_file;
 mod workflows;
@@ -463,6 +479,13 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
             "DELETE FROM turn_line WHERE task_id = ?1",
             params![task_id],
         )?;
+        // What a command's wait kept from an agent (`actions/command_wait.rs`) was about the round that ends here.
+        db::exec(
+            c,
+            "DELETE FROM workflow_kept WHERE task_id = ?1 AND (kind = 'said_before' \
+             OR (kind = 'choice' AND json_extract(data, '$.with_message')))",
+            params![task_id],
+        )?;
         // The files attached to its messages were kept for its turns (`composer/item_files.rs`).
         db::exec(
             c,
@@ -471,6 +494,13 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
         )?;
     }
     // Nor does a discarded one wait to go into the project; and one taken up again is not in it with what comes now.
+    if state == TaskState::Discarded {
+        db::exec(
+            c,
+            "DELETE FROM pull_requests WHERE task_id = ?1",
+            params![task_id],
+        )?;
+    }
     let gone = match state {
         TaskState::Merged => "",
         TaskState::Discarded => "DELETE FROM finish_line WHERE task_id = ?1",
@@ -571,12 +601,7 @@ fn summarize(tool: &str, input: &Value) -> String {
 /// first process of a sandbox does not act on, and then waits a minute and a half before it ends them; a stop that
 /// meets a sandbox while it is still being set up would hang that long. This is always called first.
 fn kill_unit(unit: &str) {
-    let _ = Command::new(fence::session::SYSTEMCTL)
-        .args(["--user", "kill", "--signal=SIGKILL", unit])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    systemctl(&["kill", "--signal=SIGKILL", unit]);
 }
 
 /// End the agent's program and everything started under it. The program leads a process group of its own (see
@@ -645,8 +670,28 @@ fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>, max: usize) -> Line {
 /// Take a scope that has ended out of systemd's list. A scope whose program was ended while the scope was still
 /// being made is kept there as "failed" until someone clears it; Workroom clears its own.
 fn forget_unit(unit: &str) {
-    let _ = Command::new(fence::session::SYSTEMCTL)
-        .args(["--user", "reset-failed", unit])
+    systemctl(&["reset-failed", unit]);
+}
+
+/// End what may be left of the scope of a turn's program that was killed, once the program has been waited for.
+///
+/// A stop may kill the program while it still asks systemd for the scope. systemd then puts the dead program, which
+/// nothing had waited for yet, into the scope, never hears that the scope is empty, and keeps it as active for good; the
+/// order to end it that came with the stop was too early to find it. Now that the program has been waited for, nothing can
+/// be put into the scope any more.
+///
+/// Only before the session is said to be idle: the next turn's scope may have the same name.
+fn end_killed_unit(unit: &str) {
+    // Not waited for: a scope with nothing in it ends at once.
+    systemctl(&["stop", "--no-block", unit]);
+}
+
+/// Ask this user's systemd for something. What it says is not read: the scope may be gone already.
+fn systemctl(args: &[&str]) {
+    let program = test_hook!("WORKROOM_TEST_SYSTEMCTL");
+    let _ = Command::new(program.as_deref().unwrap_or(fence::session::SYSTEMCTL))
+        .arg("--user")
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -841,6 +886,9 @@ pub struct Live {
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
     /// since is made anew before the next turn.
     handed_from: Mutex<String>,
+    /// The copies of the other projects the task changes too (`turn/keep_parts.rs`), each with the commit it holds, as
+    /// `handed_from` says it of the work copy.
+    parts: Mutex<Vec<part_copies::PartCopy>>,
     /// The next turn gets a new sandbox: this one's work copy holds a file a turn was refused for (`own_lists.rs`),
     /// which the person puts right in the task's worktree.
     remake: AtomicBool,
@@ -901,6 +949,8 @@ struct TurnCtx {
     open: Option<no_sandbox::Open>,
     /// The person's folders the turn's sandbox shows (`Live::shares`).
     shares: Vec<Value>,
+    /// The other projects' copies the turn can change (`Live::parts`).
+    parts: Vec<part_copies::PartCopy>,
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
     /// program never starts.
     allowed: Vec<i64>,
@@ -942,6 +992,7 @@ impl TurnCtx {
             extra: composer::Extra::default(),
             open: None,
             shares: Vec::new(),
+            parts: Vec::new(),
             allowed: Vec::new(),
             switch_told: String::new(),
             by: "person".into(),
@@ -1038,7 +1089,8 @@ struct TurnEnd {
 ///   holds one of those waits for it.
 /// - A copy of a ready-made build (`ahead.rs`) has locks of its own. Its `work` is taken before `ready` and `db`, as it is
 ///   decided whether the copy is made, so nobody who holds one of those waits for a piece of it. `ahead` may be taken under
-///   `ready`, and acquires only a copy's `stands` and `source`, which are leaf locks. A thread at the lowest priority
+///   `ready`, and acquires only a copy's `stands` and `source` and the lock of the runs' lines in `check_line`, which
+///   are leaf locks. A thread at the lowest priority
 ///   takes none of `Engine`'s locks, and of a copy's only what it needs for a piece.
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
@@ -1081,6 +1133,8 @@ pub struct Engine {
     servers_off: own_servers::ServersOff,
     /// The order in which finished work goes into its project (`finish_line.rs`).
     finish_line: finish_line::Line,
+    /// The pull requests that finished work went online in (`pull_follow.rs`).
+    pulls: finish_pull::Pulls,
     /// The restart that was asked for and waits for the commands that run to end; no turn starts meanwhile
     /// (`restart.rs`).
     restarting: Mutex<restart::Restarting>,
@@ -1140,6 +1194,8 @@ pub struct Engine {
     /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
     /// now could not be used, when it could not (the agents before it stay).
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
+    /// Held while what a changed settings file no longer allows is taken back ([`Engine::agents`]).
+    taking_back: taking_back::TakingBack,
     /// Tasks whose workflow is acting now (`actions/`): one chain of actions at a time for each.
     flowing: Mutex<HashSet<i64>>,
     /// How often a task was put into `flowing` or taken out of it, counted while `flowing` is held: a read that

@@ -487,7 +487,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    names, and most real faults name none (a changed file that breaks another file's test): they reach the agent
    one run later. There is no third time: GitHub counts the times a run has run, so a Workroom that restarted
    meanwhile waits for the run it finds and does not ask again. When GitHub refuses the ask, the first failure
-   stands and the output says why. The 45 minutes hold for both
+   stands and the output says why. Where GitHub refuses that ask, or the ask to cancel a run of a check that is
+   stopped or gives up waiting for the run to begin, for lack of permission, the check also says once which
+   permission gh's key needs ("Actions: Read and write" for the repository). The 45 minutes hold for both
    times together: past them the check could not run, which goes to you and not to the agent.
    What else a check may use is yours to turn on, for each project: sandboxes of its own (the calls
    that takes are open in the check's sandbox, which has no relay to the network; of the agents, they are open to Claude
@@ -622,6 +624,39 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the project (table `finish_half`), whatever becomes of its task. It is taken back when it is exactly what that
    finish staged (`worktree::half_done`); when that cannot be told from an edit of the person's, nothing is touched,
    and the line stands still and asks, on whichever task is next. `crates/workroom/tests/flow_finish_line.py` walks it.
+   A project with a copy on github.com may have its finished work go in through a pull request instead
+   (`engine/finish_pull.rs`, `projects.finish_by`, `POST /api/projects/N/finish-by`): off until the person turns it on,
+   and refused while the project's branch here has work that is not online. A Finish then names the repository the person
+   was shown (`online` in `POST /api/tasks/N/merge`), and is refused where the work goes elsewhere by now; the line keeps
+   it too (`finish_line.goes`), and a task whose work would go another way when its turn comes leaves. In its turn in
+   the line, what they read is sent as one commit in their name on the newest version online (`worktree::for_online`),
+   with their own git and gh sign-in and their git hooks, on a branch of its own, and a pull request is opened. More work
+   for it follows what is on that branch, never by force, and what others added there has to be in the task first (Update
+   brings it). Then the task leaves the line and has a row in `pull_requests`, so nobody waits behind it. A task that
+   changed several projects (`engine/finish_parts.rs`) goes in nowhere while one of them sends its work online: its page
+   says so, and what to choose. Workroom merges nothing online itself. Where the person chose so beside that setting, a
+   Finish has GitHub merge the pull request once the repository's rules are met (`engine/pull_rules.rs`,
+   `projects.finish_merge`, `rules` in the same request; off by default, and refused where the repository does not allow
+   auto-merge). The person is told who merges before they send, and what they were told holds to the end: `online` in
+   the request, and the line's `goes`, name it too (`OWNER/NAME:rules`). GitHub is told with `gh pr merge --auto` for
+   exactly the commit that was sent (`--match-head-commit`), never `--admin`, so no rule of the repository is passed; one
+   with no rules merges at once, which the setting says before it is saved. What others added there and nobody read here
+   is not merged by itself: looked for each minute, it has GitHub told not to merge. Between two looks it can go in, as
+   GitHub merges whatever is in the branch then; the command after Finish does not run by itself in that case. Writing to the task's agent takes it back (auto-merge off, out of GitHub's own line, read
+   back until GitHub says so); after that, and after somebody turned it off online, only the person's press
+   (`finish-line/online-rules`) or their next Finish turns it on again. A pull request that a rule wants up to date first
+   GitHub brings up to date, one at a time. Workroom asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each
+   five) and says it once when one needs the person: a failed check, asked changes, newer work in its way, closed. When
+   somebody merged it, the project here moves forward to the version online. The task is finished only when what was
+   merged has all of what was sent (`worktree::last_merged`): merged a moment before more came, or after its branch was set
+   back, the rest stays with the task and the person is told. One merged into another branch does not count until its work
+   is in the project's; it can be let go or finished again. After the setting is turned off, what is open is followed to
+   its end, and more of it goes there too. What follows a finish then happens as ever:
+   the task is finished, its worktree goes, and the command after Finish runs, unless others added work nobody read
+   here, in a commit or inside a merge. What the task did since it was sent stays with it as a new change. What is written online is shown as text and
+   given to no agent. Only the page's requests and `workroom task finish` send work, take it back
+   (`finish-line/online-back`) or set this: no agent tool and no workflow action does, which a test in
+   `engine/finish_line_tests.rs` holds. `crates/workroom/tests/flow_finish_online.py` walks it.
    A project may have a command for after Finish (`engine/after_finish.rs`), which only the person sets, in the
    project's settings (`project.after_finish`): once a Finish has merged, Workroom runs it in the project folder, on
    this machine, outside the sandbox, as the person, with Workroom's own environment and the task, branch, base, merge
@@ -705,6 +740,36 @@ The page reads `GET /api/tasks/N/sides` (the list, what a first question costs i
 has no event of any of it: open pages are told with one that is not kept.
 
 `crates/workroom/tests/flow_aside.py` tries each of these with an agent that writes, asks for tools and names its servers.
+
+A task that changes other projects too ([together.md](together.md)) has a part in each: a row of `tasks` in that project, with
+`part_of`, the task it belongs to (`engine/task_parts.rs`). So its work there has its own work copy, branch, commits and
+check, by that project's settings, through the same code as any task's. A part has no agent, conversation or turns of its
+own, is left out by the same view, and is answered 404 by its number. Only a person gives a task one, when they make
+it, in a project that they let this one's tasks change, that takes new work and that offers the task's agent. Such a
+task is not pushed, and its keep in a plain folder is not undone: both would take its own project alone. Two triggers on
+`finish_line` refuse its Finish to an earlier Workroom, which knows no parts. Discarding the task discards them.
+
+In a turn each of those projects has a work copy beside the task's, at `../more/NAME` (`engine/turn/keep_parts.rs`), with
+its own read-only view of git. The agent is told where each is, and each project's own instructions. After the turn each
+is brought back, looked at for sign-in tokens and committed by itself, on the part's branch: one that can't be fails the
+turn by its project's name, and the others are kept. So it is after a turn that a stop of Workroom cut. Each project
+holds the task as its own does: the stricter answer to every request, only the places on the network that all of them
+name, no turn while one is paused or may not be changed any more, and always a sandbox, also where the task's own project
+asks for none. Each project's setup runs on its copy.
+
+One commit stands for the work in all of them: the task's own newest commit names each part's in its message
+(`Workroom-Part: ID COMMIT`, `engine/parts_heads.rs`), and where only another project's work moved on, a commit that
+changes no file says so. So whatever holds for a commit, a check, a workflow's step or the diff a person looked at, holds
+for the whole. The check is each changed project's own, one after the other, and passes when all of them do
+(`engine/whole_check.rs`). Update brings each copy up to date with its project, and the agent combines what clashes in
+whichever it is (`engine/parts_update.rs`).
+
+There is one Finish (`engine/finish_parts.rs`). It holds the line of finished work of each of the projects, tries first
+whether the work fits into every one, aside, and puts nothing in where it does not. Then it goes into one after the other,
+as one commit in each that has the task's name, the task's own project last. Nothing takes work out of a project
+again: where Workroom is stopped in between, or somebody commits to a project in those moments, a part of it is in, the
+task says in which project, stays unfinished, and the next look or Finish puts in the rest. Each project's command after Finish runs there. A
+message to the finished task gives it a copy of each project again, from what is there then.
 
 ## The parts
 
@@ -1570,11 +1635,12 @@ it was before. What is promised of them:
   command that takes long (none that goes through that line, also one known to be small): a turn that asks for one
   stands in line and is told why; what an agent runs itself in its sandbox, such as git or reading files, goes on. A
   check that runs in the project's CI is not waited for: its runs go on there while Workroom restarts, and the check
-  that begins again afterwards reads them, so a cut costs it nothing. Its task says
+  that begins again afterwards reads them, so a cut costs it nothing. Where the task has that one check, it says
   then that Workroom reads on and does not start the check a second time, and the time it shows for the check is the
   whole run's where the runs came to an end: from when the commit was made for the push to when the CI's runs ended
   (the record keeps what the check that read on itself took). Where the pushed commit is gone from the remote, or the
-  task's work has changed, the check runs again and its task says so. A
+  task's work has changed, the check runs again and its task says so. A task that changes several projects still says
+  "it runs again" after a restart, whatever its checks do. A
   workflow's command that comes due during the wait is held back too, and starts after the restart, or once it is called
   off. One that is cut in the end is run again only where its step allows that; where it does not, its task says so
   (`GET /api/restart` marks it `again: false`).

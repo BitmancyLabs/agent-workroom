@@ -147,7 +147,8 @@ def ready_mended(base, others):
     n = len(entries())
     (outside / "stop").write_text("")  # the one in its place fails, for a reason that is not the project's
     told, note = harmed("Damaged")
-    until(lambda: entries()[n:n + 2] == ["damaged", "failed"], "the one in its place to fail", secs=60)
+    until(lambda: entries()[n:n + 3] == ["damaged", "failed", "failed"], "the one in its place to fail twice", secs=60)
+    until(lambda: said().get("again_in", 0) >= 4, "the second pause to be longer than the first")
     (outside / "stop").unlink()
     until(lambda: said()["state"] == "made", "one in its place", secs=60)
     tries = entries()[n:]

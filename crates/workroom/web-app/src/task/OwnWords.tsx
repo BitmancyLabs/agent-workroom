@@ -9,7 +9,7 @@ import { loadState } from "../lib/appState";
 import { useKeptWords } from "../lib/keyNotice";
 import { OWN_COMMAND, ownWordsOf, ownWordsUsed, ownWordsWaits, type OwnRow } from "../lib/ownWords";
 import { place } from "../lib/route";
-import { finishLabel } from "../lib/words";
+import { finishLabel, goesOnline } from "../lib/words";
 import { CardButton, Fold, WaitCard } from "./WaitCard";
 
 const more = (all: number | undefined, some: string[] | undefined) => (all ?? 0) - (some?.length ?? 0);
@@ -57,7 +57,7 @@ export function OwnWordsCard({ project, task, asks, onFinish }: { project: any; 
   const can = shown.rows.filter((r) => r.can).length, all = shown.rows.length;
   const used = ownWordsUsed(project, own, true);
   // The button that brings the task's work into the project, by its own words.
-  const last = project.history ? "Keep the work" : finishLabel(project.base_branch);
+  const last = project.history ? "Keep the work" : finishLabel(project.base_branch, goesOnline(project, task));
   const run = async (what: () => Promise<unknown>, ok: string) => {
     setBusy(true);
     await act(what, ok);

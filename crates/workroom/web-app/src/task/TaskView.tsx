@@ -24,7 +24,7 @@ import { mayBeCut } from "../lib/restart";
 import { restEnds, spentWords, timeSpent, useNow } from "../lib/time";
 import { moveOf } from "../lib/move";
 import { CLOSE_TITLE, closeTask } from "./done";
-import { agentName, capital, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { agentName, capital, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, goesOnline, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -38,7 +38,7 @@ import { PlaceInLine } from "./PlaceInLine";
 import { FinishLine } from "./FinishLine";
 import { letAgentCombine } from "./versions";
 import { RoomLine } from "./RoomLine";
-import { parsePatch } from "./Diff";
+import { countOfWork, filesOfWork } from "./Diff";
 import { ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
@@ -89,6 +89,7 @@ function useTask(id: number) {
       event: (e: LiveEvent) => {
         if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
         if (e.kind === "state" && (e.data?.line || e.data?.restart)) { soon(); return; } // a line for room moved, a restart was asked for: neither names a task
+        if (e.kind === "state" && e.data?.move === id) { soon(); return; } // what followed its turn is over: whose move it is, said of no task
         if (e.kind === "state" && e.data?.project) { soon(); return; } // what the project's settings show of a task
         // Another task that changed the same files: it is named no more once it has ended.
         if (e.task_id !== id) { if (e.kind === "state" && namesTask(queryClient.getQueryData(["task", id]), e.task_id ?? 0)) soon(); return; }
@@ -215,7 +216,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const [looked, setLooked] = useState<string | null>(null);
   const task = v?.task;
   const diff = useDiff(id, task?.head_sha, !!task);
-  const files = useMemo(() => (diff.data ? parsePatch(diff.data.patch) : []), [diff.data]);
+  const files = useMemo(() => (diff.data ? filesOfWork(diff.data) : []), [diff.data]);
   const roles = useMemo(() => Object.fromEntries((v?.sessions ?? []).map((s: any) => [s.id, s.role])), [v?.sessions]);
   // An older note that the base is behind gets its button from the task's project (a quick chat has none).
   const whereProject = v?.task && !v.chat ? Number(v.task.project_id) : 0;
@@ -301,7 +302,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const running = task.state === "working";
   const ready = task.state === "idle";
   // Nothing to finish while the branch holds no change. Until the diff is read, the buttons stay as they were.
-  const unchanged = !!diff.data && (diff.data.files?.length ?? 0) === 0;
+  // It changes other projects too, and goes into all of them with one Finish.
+  const several = !!task.also?.length;
+  const unchanged = !!diff.data && countOfWork(diff.data) === 0;
   const failed = turnFailed(task);
   // Its place in the line for room moves with the other tasks', which the app's state follows and this task's view does
   // not: the view says whether it waits, the state how many are ahead now.
@@ -336,7 +339,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     // Archive only takes the task out of the side column's list: offered whatever it is doing, a turn running too.
     archive: !chat && task.state !== "discarded",
     // A plain folder's kept work can be taken back out again.
-    unkeep: !!project.history && task.state === "merged" && !!task.merge_sha,
+    unkeep: !!project.history && !several && task.state === "merged" && !!task.merge_sha,
   };
   // What only a task of its own can do is not offered for one of several attempts before it is kept, nor for one that
   // was not (the server's `not_an_attempt`).
@@ -344,9 +347,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const archived = isArchived(task);
   // A plain folder Workroom keeps the history of: its buttons say what they do without git words.
   const kept = !!project.history;
-  const updateWords = kept ? "Bring in my newest files" : `Update from ${project.base_branch}`;
+  const updateWords = several ? "Bring in what is new" : kept ? "Bring in my newest files" : `Update from ${project.base_branch}`;
   const words = {
-    merge: kept ? "Keep the work" : finishLabel(project.base_branch),
+    merge: kept && !several ? "Keep the work" : finishLabel(project.base_branch, goesOnline(project, task), several),
     update: !running ? updateWords
       : task.update_after ? `${updateWords} waits for this turn` : `${updateWords} after this turn`,
     carry: "Make it a task",
@@ -370,6 +373,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     // An update is done when its answer comes: the conversation says what it brought, or that the agent resolves what
     // clashed.
     update: () => taskAct("update", {}, running ? `${updateWords} happens when this turn ends.`
+      : several ? "Checked its projects: see the conversation for what changed."
       : kept ? "Your folder's newest files went to the task: see the conversation for what changed."
       : `Checked ${project.base_branch}: see the conversation for what changed.`),
     discard: async () => {
@@ -414,7 +418,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const NEXT = {
     start: ["Start the agent", "Start the agent on this task's text"],
     retry: ["Retry the turn", RETRY_TITLE],
-    merge: [words.merge, cut ? CUT_FINISH : kept ? KEEP_TITLE : finishTitle(project.base_branch)],
+    merge: [words.merge, cut ? CUT_FINISH : kept && !several ? KEEP_TITLE : finishTitle(project.base_branch, goesOnline(project, task), several)],
     carry: [words.carry, CARRY_TITLE],
   };
   const nextStep = next ? <Button id="t-next" data-next={next} size="sm" variant={next === "carry" || (next === "merge" && (cut || show.combine)) ? "outline" : "default"}
@@ -492,7 +496,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const tabBar = (
         <div className="tabs" id="tabs">
           <button data-tab="session" className={tab === "session" ? "on" : undefined} type="button" onClick={() => setTab("session")}>Overview</button>
-          <button data-tab="changes" className={tab === "changes" ? "on" : undefined} type="button" onClick={() => setTab("changes")}>{chat ? "Files" : "Changes"} <span id="tab-changes-n" className="dim">{diff.data?.files?.length ? String(diff.data.files.length) : ""}</span></button>
+          <button data-tab="changes" className={tab === "changes" ? "on" : undefined} type="button" onClick={() => setTab("changes")}>{chat ? "Files" : "Changes"} <span id="tab-changes-n" className="dim">{countOfWork(diff.data) || ""}</span></button>
           <button data-tab="record" className={tab === "record" ? "on" : undefined} type="button" onClick={() => setTab("record")}>Record</button>
           {chat ? null : <button data-tab="messages" className={tab === "messages" ? "on" : undefined} type="button" onClick={() => setTab("messages")}>Messages <span id="tab-messages-n" className={heldN ? "count warn" : "dim"}>{heldN ? String(heldN) : box?.messages.length ? String(box.messages.length) : ""}</span></button>}
         </div>
@@ -536,7 +540,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {heavy ? <PlaceInLine words={heavy.words} why={`${heavy.why}. It starts by itself.`} /> : null}
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={line ? "" : note} /></div>
         {restart ? <div id="t-restart" className="dim small">{restart}</div> : null}
-        <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
+        <div id="t-check" className="dim small">{!check ? null : <>
           <CheckPill c={check} finished={task.state === "merged"} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {/* Which of the project's two checks the work has had, in words and with no pill: it is not the check. */}
         {!chat && v.quick_check ? <div id="t-quick" className="dim small">{capital(v.quick_check.words)}</div> : null}
@@ -545,7 +549,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           view={withPendingQueue(chatView(st, v, textBack, agentMenu(v.chat ? here?.st ?? st : st, v)), stillPending(pending, events, v.queued ?? []), events)} bridge={bridge}
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} onFinish={show.merge ? () => void actions.merge() : undefined} now={now} />
       </div>
-      <Details v={seen} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}
+      <Details v={seen} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={countOfWork(diff.data)} onClose={() => setInfo(false)}
         tabs={tabBar} pane={tab !== "session" ? panes : undefined}
         onReview={() => { setInfo(false); setTab("changes"); }}
         primary={<>
@@ -553,14 +557,14 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
           {button("done", "", CLOSE_WORDS, CLOSE_TITLE)}
           {button("combine", "primary", `Let ${combiner(combines?.name)} combine them`, `Brings the newer work into the task, and ${combines?.name ?? "its agent"} brings the two together. Finish it again after that.`)}
-          {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept ? KEEP_TITLE : finishTitle(project.base_branch))}
+          {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept && !several ? KEEP_TITLE : finishTitle(project.base_branch, goesOnline(project, task), several))}
           {button("retry", "primary", "Retry the turn", RETRY_TITLE)}
           {button("stop", "", "Stop")}
           {button("carry", "", words.carry, CARRY_TITLE)}
         </>}
         more={<>
           {button("check", "", "Run the check", v.no_sandbox ? "Run the project's check command on this task's work now, as you: the sandbox is off" : "Run the project's check command on this task's work now, in a sandbox of its own")}
-          {button("update", "", words.update, kept ? `Gives the task your folder's newest files. Where you both changed the same part of a file, ${combiner(combines?.name)} brings the two together.` : running ? `When this turn ends, brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch), and checks if ${project.base_branch} is behind its remote. Where both changed the same lines, ${combiner(combines?.name)} is asked to resolve it.`)}
+          {button("update", "", words.update, several ? `Gives the task what is new in each project it changes. Where both changed the same part of a file, ${combiner(combines?.name)} brings the two together.` : kept ? `Gives the task your folder's newest files. Where you both changed the same part of a file, ${combiner(combines?.name)} brings the two together.` : running ? `When this turn ends, brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch), and checks if ${project.base_branch} is behind its remote. Where both changed the same lines, ${combiner(combines?.name)} is asked to resolve it.`)}
           {button("archive", "", archived ? "Unarchive" : "Archive", archived ? "Put this task back in its project's list in the side column" : "Take this task out of its project's list and out of Needs you. Nothing else changes: its work, branch and conversation stay, and a message to it brings it back.")}
           {button("unkeep", "", "Undo keeping", "Take this task's work back out of your folder")}
           {button("discard", "danger", "Discard", "Give this task up: its work copy is removed; its work stays in the project, on its branch.")}

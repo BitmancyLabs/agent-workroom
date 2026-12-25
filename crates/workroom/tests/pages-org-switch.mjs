@@ -217,7 +217,7 @@ try {
   // Such as a page opened while Workroom restarts: the open one's things are there, and the rest is read once that works.
   await b.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/orgs", requestStage: "Request" }] });
   const off = b.listen((msg) => { if (msg.method === "Fetch.requestPaused") void b.send("Fetch.fulfillRequest", { requestId: msg.params.requestId, responseCode: 503, body: "" }); });
-  await b.evaluate("location.reload()"); await b.until(`document.querySelector('#projects')?.innerText.includes(${JSON.stringify(homeName)})`, "the open one's project to be listed", 15000).catch(() => {});
+  await b.reload(); await b.until(`document.querySelector('#projects')?.innerText.includes(${JSON.stringify(homeName)})`, "the open one's project to be listed", 15000).catch(() => {});
   ok((await b.text("#projects")).includes(homeName) && !/letters|undefined/.test(await b.text("#projects")) && !(await has("#org-switch")),
     "while the organizations cannot be read, the open one's projects are listed", await column());
   off(); await b.send("Fetch.disable");

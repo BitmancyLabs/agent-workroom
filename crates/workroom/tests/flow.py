@@ -13,14 +13,14 @@ usage: flow.py WORKROOM [--keep] [--jobs N] [--shard K/N] [--only PART|walk]   e
        only in share 1, so N machines together run every check once. A share without the walk runs N parts at a time.
        `workroom-fence` must lie beside WORKROOM.
 """
-import importlib, os, pathlib, shutil, signal, subprocess, sys, tempfile, time, traceback
+import importlib, os, pathlib, shutil, signal, subprocess, sys, tempfile, threading, time, traceback
 
 # Each part is a file of its own beside this one (flow_PART.py, the first walk in flow_walk.py); what they share,
 # the check count with it, is in flowlib.py. The folder of this file is where they are found, also under `python3 -P`.
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(1, str(HERE.parents[2] / "scripts"))
-import flowlib
+import flowlib, second_go
 from flowparts import flow_parts
 from side_by_side import parse_shard, split
 from flowlib import at_most, check, failed, new_repo, part_limit, persons_kept, processes_of, report, TookTooLong, Workroom, WORKROOM
@@ -87,6 +87,7 @@ def main():
         if beside is not None:
             for part in beside:
                 part.result()
+            again()
         else:
             for part in parts:
                 run(part, base, others)
@@ -126,41 +127,74 @@ def in_parallel(parts, jobs):
     """Run `parts`, `jobs` at a time, each as its own `flow.py WORKROOM --only PART` beside the first walk, which goes on
     in this process. Each part's lines are printed whole when it ends, and its checks are counted here. Returns one
     future for each part."""
-    import concurrent.futures, threading
-    lock = threading.Lock()
+    import concurrent.futures
     order = sorted(parts, key=lambda p: -seconds(p))
-    extra = ["--keep"] if "--keep" in sys.argv else []
 
     def one(part):
-        began = time.time()
-        # The part ends itself at its limit and says where it stood. Should even that not happen, it is ended from
-        # here a while later, and what it printed until then is shown.
-        try:
-            r = subprocess.run([sys.executable, __file__, WORKROOM, "--only", part, *extra], capture_output=True, text=True,
-                               timeout=limit(part) + AFTER)
-            out, err, code = r.stdout, r.stderr, r.returncode
-        except subprocess.TimeoutExpired as late:
-            text = lambda b: b.decode(errors="replace") if isinstance(b, bytes) else b or ""
-            out, err, code = text(late.stdout), text(late.stderr), None
-        lines = out.splitlines()
-        with lock:
-            print(f"---- {part} ({time.time() - began:.0f} s)\n" + out + err, end="", flush=True)
-            flowlib.checks += sum(1 for line in lines if line.startswith(("ok     ", "FAILED ")))
-            failed.extend(f"{part}: {line[7:]}" for line in lines if line.startswith("FAILED "))
-            # What the runner itself finds wrong with a part is a check of its own, so that the count stays right.
-            if code is None:
-                flowlib.checks += 1
-                print(f"FAILED {part}: its output had not ended {AFTER} seconds after its limit (the part, or something it left"
-                      " running, was still there), and it was ended from outside", flush=True)
-                failed.append(f"{part}: its output had not ended {AFTER} seconds after its limit")
-            elif code != 0 and not any(line.startswith("FAILED ") for line in lines):
-                flowlib.checks += 1
-                failed.append(f"{part}: ended with exit code {code} before any check failed")
+        checks, said = ENDED[part] = alone(part)
+        with PRINTING:
+            flowlib.checks += checks
+            failed.extend(f"{part}: {why}" for why in said)
 
     pool = concurrent.futures.ThreadPoolExecutor(jobs)
     futures = [pool.submit(one, p) for p in order]
     pool.shutdown(wait=False)
     return futures
+
+
+# What each part that ran beside the walk came to: how many checks, and what those that failed said. And whose turn it is
+# to print and to count.
+ENDED, PRINTING = {}, threading.Lock()
+BROKE_OFF = "ended with exit code"
+
+
+def alone(part):
+    """Run one part as its own `flow.py WORKROOM --only PART` and print its lines whole. Returns how many checks it made
+    and what each that failed said."""
+    extra = ["--keep"] if "--keep" in sys.argv else []
+    began = time.time()
+    # The part ends itself at its limit and says where it stood. Should even that not happen, it is ended from
+    # here a while later, and what it printed until then is shown.
+    try:
+        r = subprocess.run([sys.executable, __file__, WORKROOM, "--only", part, *extra], capture_output=True, text=True,
+                           timeout=limit(part) + AFTER)
+        out, err, code = r.stdout, r.stderr, r.returncode
+    except subprocess.TimeoutExpired as late:
+        text = lambda b: b.decode(errors="replace") if isinstance(b, bytes) else b or ""
+        out, err, code = text(late.stdout), text(late.stderr), None
+    lines = out.splitlines()
+    checks = sum(1 for line in lines if line.startswith(("ok     ", "FAILED ")))
+    said = [line[7:] for line in lines if line.startswith("FAILED ")]
+    with PRINTING:
+        print(f"---- {part} ({time.time() - began:.0f} s)\n" + out + err, end="", flush=True)
+        # What the runner itself finds wrong with a part is a check of its own, so that the count stays right.
+        if code is None:
+            print(f"FAILED {part}: its output had not ended {AFTER} seconds after its limit (the part, or something it left"
+                  " running, was still there), and it was ended from outside", flush=True)
+            return checks + 1, said + [f"its output had not ended {AFTER} seconds after its limit"]
+        if code != 0 and not said:
+            # The end of the traceback says what it waited for, or could not have.
+            last = " / ".join(line.strip() for line in (err or out).splitlines()[-3:])
+            return checks + 1, [f"{BROKE_OFF} {code} before any check failed: {last}"]
+    return checks, said
+
+
+def again():
+    """Where CI asks for it (second_go.py): the parts that failed run once more, one after another with nothing beside
+    them. One that holds this time counts as held, and is named on the run's page."""
+    bad = {f"flow:{part}": part for part, (_, said) in ENDED.items() if said}
+    if len(failed) > sum(len(said) for _, said in ENDED.values()):
+        return  # The first walk failed too, which gets none.
+    for test in second_go.may("flow", bad, lambda test: second_go.refused(test, f"crates/workroom/tests/{LATER[bad[test]][0]}.py", ENDED[bad[test]][1])):
+        part = bad[test]
+        checks, first = ENDED[part]
+        checks_now, now = alone(part)
+        # It must have made its checks this time. One that broke off before counts that as a check of its own.
+        if now or checks_now < max(1, checks - first[-1].startswith(BROKE_OFF)):
+            continue
+        flowlib.checks += checks_now - checks
+        failed[:] = [line for line in failed if line not in [f"{part}: {why}" for why in first]]
+        second_go.tell(test, first[0])
 
 
 if __name__ == "__main__":

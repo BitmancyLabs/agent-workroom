@@ -14,11 +14,7 @@ const { b, ok, base } = w;
 const room = (bytes) => fs.writeFileSync(`${base}/free`, String(bytes)), plenty = 2 ** 50;
 const older = (home) => execFileSync("python3", ["-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript('DROP TABLE database_log; PRAGMA user_version = 0;')", `${home}/workroom.db`]);
 const heading = () => b.evaluate("document.querySelector('main h1')?.textContent ?? ''");
-// The page that was open has a heading too: only the page that comes after it counts.
-const again = async () => {
-  await b.evaluate("window.__before = true; location.reload()");
-  await b.until("!window.__before && document.readyState === 'complete' && !!document.querySelector('main h1')", "the page after a reload", 10000);
-};
+const again = () => b.reload("!!document.querySelector('main h1')", 10000);
 const SIZES = [[1280, 900], [950, 865], [710, 860], [390, 844, true]];
 const settings = async (phone) => {
   if (phone) { await b.click("#tab-more"); await b.wait("[data-slot=sidebar][data-mobile=true] #settings-open", 5000); }

@@ -114,8 +114,8 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "finish",
-        usage: "TASK [--head COMMIT] [--anyway]",
-        valued: &["--head"],
+        usage: "TASK [--head COMMIT] [--online REPOSITORY] [--anyway]",
+        valued: &["--head", "--online"],
         switches: &["--anyway"],
         run: finish,
     },
@@ -726,7 +726,19 @@ fn finish(client: &Client, given: &Given) -> Done {
     }
     let diff = client.get(&format!("/api/tasks/{id}/diff"))?;
     let head = given.value("--head").unwrap_or(text(&diff, "head"));
-    let merged = post_in_line(client, given, id, "merge", &json!({ "head": head }))?;
+    let online = &diff["online"];
+    // Nothing goes online before the caller was told what goes, and where: the command that sends it names both.
+    let named = given.value("--head").is_some() && given.value("--online").is_some();
+    if !text(online, "repo").is_empty() && !named {
+        print(
+            given,
+            &json!({"sent": false, "head": head, "online": online, "files": diff["files"]}),
+            || said::asks_to_send(id, head, online, &diff),
+        );
+        return Ok(said::NEEDS_AN_ANSWER);
+    }
+    let body = json!({"head": head, "online": given.value("--online")});
+    let merged = post_in_line(client, given, id, "merge", &body)?;
     // Its check could not be started: it was sent back at once, and stands in no line.
     if merged["finish_line"]["state"] == "left" {
         return Err(Fault::Failed(format!(
@@ -744,6 +756,11 @@ fn finish(client: &Client, given: &Given) -> Done {
         if text(&status, "standing") == "line_to_finish" {
             out.push_str(&format!(
                 "  It goes in by itself. See when it is in: workroom task wait {id}\n"
+            ));
+        }
+        if text(&status, "standing") == "online" {
+            out.push_str(&format!(
+                "  Once it is merged there, it goes in by itself: workroom task wait {id}\n"
             ));
         }
         if text(&status, "standing") == "finishing" {

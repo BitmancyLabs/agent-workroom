@@ -54,6 +54,10 @@ This repository is public from the first push, and it is being filled piece by p
   checks what is there; build only the crate you need. The quick check builds in the same `target/`, so set no
   `CARGO_PROFILE_...` or `RUSTFLAGS` of your own (all would be built twice), and build with `run_check`, not in your own
   shell: a `target/` in your own copy takes the place of the kept one, and no run's build is kept any more.
+- In CI, a flow part or page test that failed runs once more at the end of its job; one that passes then is
+  named in a warning on the run's page. That is a fault to repair, not to live with. `scripts/second_go.py` says which
+  tests get no second go: those of the sandbox, sign-in and permissions, and those your change adds or alters. A new test
+  of such a thing says so by its line `# fits:`, or gets a word in `ALSO` there.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
 - `scripts/merge_main.sh` brings the newest `main` into your branch when it conflicts with `main` (the merge queue
   tests every pull request on top of the newest `main`, so a branch that merges cleanly need not be brought up to date).

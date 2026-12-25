@@ -577,7 +577,7 @@ fn where_the_check_waits_for_finish_work_goes_in_only_with_a_check_of_its_very_c
         assert_eq!(stands(), Check::Needed, "a quick check: {state}");
     }
     assert_eq!(
-        p.e.finish_held(&p.e.finish_row(t).unwrap()),
+        p.e.finish_held(&p.e.finish_row(t).unwrap()).as_deref(),
         Some("waits for its check")
     );
     p.check(t, "passed");
@@ -1291,6 +1291,12 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "engine.merge(",
         "self.merge(",
         "engine.set_after_combine(",
+        // What sends it online, or takes it back from there (`finish_pull.rs`).
+        "set_finish_by(",
+        "pull_take_back(",
+        "pull_send(",
+        "pull_rules_again(",
+        "pull_merge_by_itself(",
         // Closing a task that changed nothing (`done.rs`).
         "nothing_to_finish(",
         "end_unchanged(",
@@ -1323,6 +1329,8 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "finish_line_fault_tests.rs",
         "finish_command_tests.rs",
         "finish_combine_tests.rs",
+        "finish_pull_tests.rs",
+        "pull_rules_tests.rs",
     ];
     callers.retain(|c| !tests.iter().any(|t| c.contains(t)));
     let want = [
@@ -1335,11 +1343,18 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "api/routes.rs finish_run_again(",
         "api/routes.rs finish_take_back(",
         "api/routes.rs nothing_to_finish(",
+        "api/routes.rs pull_rules_again(",
+        "api/routes.rs pull_take_back(",
+        "api/routes.rs set_finish_by(",
         // Their workflow's last step, the person's request, and the coordinator's `end_task`. They close, and
         // `closing_a_task_has_no_call_that_brings_work_in` holds that closing never brings work in.
         "engine/actions/closing.rs mark_done(",
         "engine/done.rs mark_done(",
+        // Only in the task's turn in the line, where the person's Finish put it.
+        "engine/finish_pull.rs pull_send(",
         "engine/leads.rs mark_done(",
+        // Only where the row of that Finish says that GitHub merges it.
+        "engine/pull_rules.rs pull_merge_by_itself(",
         "engine/tasks.rs finish_or_wait(",
     ];
     assert_eq!(callers.iter().map(String::as_str).collect::<Vec<_>>(), want);

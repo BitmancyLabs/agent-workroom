@@ -233,6 +233,7 @@ mod tests {
         ("resume_after_limit", "a turn that waits"),
         ("turn_line", "a place in a line"),
         ("finish_line", "a place in a line"),
+        ("pull_requests", "what was sent online of a task"),
         (
             "finish_half",
             "what a finish left in a folder of this computer",

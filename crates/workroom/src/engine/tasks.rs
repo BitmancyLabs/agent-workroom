@@ -1,6 +1,7 @@
 //! What a person does with a project and a task: add, start, follow up, stop, update, merge, discard. A task is made
 //! in `new_task.rs`.
 
+use super::part_copies::has_worktree;
 use super::*;
 
 /// The folder a person named for a project, by its real path: as a folder is named when a project is added any other
@@ -275,14 +276,32 @@ impl Engine {
         }
         let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
+        let mut newer = Vec::new();
+        for row in std::iter::once(task).chain(self.parts_of(task_id)?) {
+            newer.extend(self.start_over(&row)?);
+        }
+        if newer.is_empty() {
+            return Ok(());
+        }
+        self.drop_task_lives(task_id);
+        for text in newer {
+            self.emit(task_id, 0, "note", json!({ "text": text }));
+        }
+        Ok(())
+    }
+
+    /// Bring the worktree of a task that holds no work yet, or of its part in another project, up to that project as it
+    /// is now. Gives what to say, or nothing where it was so already.
+    fn start_over(&self, task: &Value) -> R<Option<String>> {
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let of = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_string();
-        let (wt, base) = (of(&task, "worktree"), project.base_branch().to_string());
+        let (wt, base) = (of(task, "worktree"), project.base_branch().to_string());
+        let task_id = task["id"].as_i64().unwrap_or(0);
         self.save_kept(&project, &format!("task {task_id} started"))?;
-        let Some(tip) = worktree::start_over_at_base(Path::new(&wt), &of(&task, "base_sha"), &base)
+        let Some(tip) = worktree::start_over_at_base(Path::new(&wt), &of(task, "base_sha"), &base)
             .map_err(|e| no(409, e))?
         else {
-            return Ok(());
+            return Ok(None);
         };
         self.db(|c| {
             db::exec(
@@ -291,14 +310,17 @@ impl Engine {
                 params![tip, task_id],
             )
         })?;
-        self.drop_task_lives(task_id);
-        let text = if kept::is_kept(&project) {
+        if task["part_of"] != 0 {
+            let name = project["name"].as_str().unwrap_or("");
+            return Ok(Some(format!(
+                "The task's copy of {name} has that project's files as they are now."
+            )));
+        }
+        Ok(Some(if kept::is_kept(&project) {
             "The task's copy has your folder's files as they are now.".to_string()
         } else {
             format!("The task starts from {base} as it is now.")
-        };
-        self.emit(task_id, 0, "note", json!({ "text": text }));
-        Ok(())
+        }))
     }
 
     /// A task's first start failed: the person can press Start again.
@@ -347,45 +369,23 @@ impl Engine {
     /// person, or the task's workflow), and found again afterwards. Returns the session.
     pub(super) fn worktree_and_session(&self, task_id: i64, actor: &str) -> R<i64> {
         let task = self.row("tasks", task_id)?;
-        let made = task["worktree"]
-            .as_str()
-            .is_some_and(|w| !w.is_empty() && Path::new(w).is_dir());
-        if made {
+        self.parts_worktrees(task_id, actor)?;
+        if has_worktree(&task) {
             return Ok(self.author_session(task_id)?["id"].as_i64().unwrap_or(0));
         }
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let repo = Path::new(project.folder());
-        let stem = branch_name(task_id, task["title"].as_str().unwrap_or(""));
-        // Another Workroom (another home folder) may have used the name in this repository already.
-        let branch = (1..=50)
-            .map(|n| {
-                if n == 1 {
-                    stem.clone()
-                } else {
-                    format!("{stem}-{n}")
-                }
-            })
-            .find(|b| !worktree::branch_exists(repo, b))
-            .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
-        let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
+        let NewWorktree {
+            branch,
+            shown,
+            base_sha,
+            first,
+        } = self.make_worktree(&task, &project)?;
         let base = project.base_branch();
-        let (first, base_sha) = self.starts_from(task_id, repo, || {
-            // With base.check_remote = "update", the base is brought up to date with its remote branch first.
-            let first = self.base_up_first(task_id, &project, base_remote::Look::Start);
-            // A plain folder: the task starts from the person's newest files.
-            self.save_kept(&project, &format!("task {task_id} started"))?;
-            Ok((
-                first,
-                worktree::base_tip(repo, base).map_err(|e| no(409, e))?,
-            ))
-        })?;
-        worktree::worktree_add_at(repo, &worktree, &branch, &base_sha).map_err(|e| no(409, e))?;
-        let shown = worktree.to_string_lossy().into_owned();
         let agent_id = self.agent_id(task_id);
         let sid = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET branch = ?1, worktree = ?2, base_sha = ?3, head_sha = ?3 WHERE id = ?4",
+                WORKTREE_MADE,
                 params![branch, shown, base_sha, task_id],
             )?;
             db::insert(
@@ -423,6 +423,45 @@ impl Engine {
             None => self.look_at_base_remote(task_id, sid, base_remote::Look::Start),
         }
         Ok(sid)
+    }
+
+    /// Make the worktree of a task, or of its part in another project, on a branch of its own from that project's newest
+    /// files. The caller writes it down ([`WORKTREE_MADE`]).
+    pub(super) fn make_worktree(&self, task: &Value, project: &Value) -> R<NewWorktree> {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let repo = Path::new(project.folder());
+        let stem = branch_name(task_id, task["title"].as_str().unwrap_or(""));
+        // Another Workroom (another home folder) may have used the name in this repository already.
+        let branch = (1..=50)
+            .map(|n| {
+                if n == 1 {
+                    stem.clone()
+                } else {
+                    format!("{stem}-{n}")
+                }
+            })
+            .find(|b| !worktree::branch_exists(repo, b))
+            .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
+        let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
+        let base = project.base_branch();
+        let (first, base_sha) = self.starts_from(task_id, repo, || {
+            // With base.check_remote = "update", the base is brought up to date with its remote branch first.
+            let first = self.base_up_first(task_id, project, base_remote::Look::Start);
+            // A plain folder: the task starts from the person's newest files.
+            self.save_kept(project, &format!("task {task_id} started"))?;
+            Ok((
+                first,
+                worktree::base_tip(repo, base).map_err(|e| no(409, e))?,
+            ))
+        })?;
+        worktree::worktree_add_at(repo, &worktree, &branch, &base_sha).map_err(|e| no(409, e))?;
+        let shown = worktree.to_string_lossy().into_owned();
+        Ok(NewWorktree {
+            branch,
+            shown,
+            base_sha,
+            first,
+        })
     }
 
     /// The person's Stop. Finished work that waits to go into the project leaves its line, whether anything runs or not.
@@ -586,14 +625,25 @@ impl Engine {
                 &self.who_changed_words(&task, &project, &files),
             ));
         }
+        if let Some((name, files)) = self.parts_in_two(task_id) {
+            return Err(combine_first(
+                &format!("the project {name}"),
+                &files,
+                true,
+                "",
+            ));
+        }
         let head = worktree::head(wt).map_err(|e| no(500, e))?;
-        if seen != head {
+        // It names the work in the other projects, which has moved on where it does not.
+        if seen != head || self.name_parts(task_id, wt)?.is_some() {
             return Err(no(
                 409,
                 "Not merged: the change is not the one you were looking at any more. Look at it again, then merge.",
             ));
         }
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let project_id = task["project_id"].as_i64().unwrap_or(0);
+        self.parts_still_allowed(task_id, project_id)?;
+        let project = self.row("projects", project_id)?;
         Ok((task, project))
     }
 
@@ -614,12 +664,7 @@ impl Engine {
         }
         let head = seen.to_string();
         let base = project.base_branch();
-        // `versions::finished_task` reads the task's number back from its first line, so a title of several is one here.
-        let title = task["title"].as_str().unwrap_or("").split_whitespace();
-        let message = format!(
-            "Merge task T{task_id}: {} (Workroom)",
-            title.collect::<Vec<_>>().join(" ")
-        );
+        let message = finish_message(&task);
         // A plain folder: what the person changed since the last save is saved first, so the merge keeps it.
         self.save_kept(&project, &format!("task {task_id}'s work was kept"))?;
         let folder = Path::new(project.folder());
@@ -698,14 +743,22 @@ impl Engine {
         let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
         let folder = Path::new(project.folder());
         let plain = kept::is_kept(project);
+        // Its pull request, where it was merged online.
+        let online = self.pull_row(task_id).unwrap_or(Value::Null);
+        // Of a task's part in another project the task's conversation tells.
+        let told_in = self.told_in(task_id);
+        let part = told_in != task_id;
+        let name = project["name"].as_str().unwrap_or("");
         // The person kept their own version of all of it, or the project had the same already.
         let nothing_new = worktree::changed_nothing(folder, sha);
+        // Its work in other projects, which went in before this.
+        let elsewhere = !part_lines::named_at(folder, head).is_empty();
         if !plain {
             // The base holds the task as one commit; its turns stay readable in Workroom, never on a branch.
             let name = format!("T{task_id}-{}", &head[..head.len().min(12)]);
             match worktree::keep_finished(folder, &name, head) {
                 Err(e) if again.is_none() => {
-                    self.emit(task_id, 0, "note", json!({"text": format!(
+                    self.emit(told_in, 0, "note", json!({"text": format!(
                         "The task's own commits could not be kept apart from {base}, so its branch stays: {e}"
                     )}));
                 }
@@ -736,13 +789,15 @@ impl Engine {
         }
         self.finish_cut_here("tidied");
         if again.is_none() || !self.merge_is_recorded(task_id, sha)? {
-            self.happened(
-                "person",
-                "task.merge",
-                &subject(task_id),
-                json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
-                    "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed}),
-            );
+            let mut detail = json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
+                "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed});
+            if !online.is_null() {
+                detail["pull_request"] = online["number"].clone();
+            }
+            if part {
+                detail["part_of"] = json!(told_in);
+            }
+            self.happened("person", "task.merge", &subject(task_id), detail);
         }
         self.finish_cut_here("recorded");
         // Workroom's own source with no command for after Finish: the person is told how to run the new version.
@@ -758,26 +813,35 @@ impl Engine {
             // Written for certain first: a task that is not marked would look as if its work were still to go in.
             self.db(|c| task_state(c, task_id, TaskState::Merged, "merged"))?;
             self.emit(
-                task_id,
+                told_in,
                 0,
                 "note",
-                json!({"text": if plain && nothing_new {
+                json!({"text": if part && plain {
+                    format!("The task's work in {name} is in its folder now.")
+                } else if part {
+                    format!("Merged {branch} into {base} of {name}: {}.{}", &sha[..sha.len().min(10)], tidied.words(branch, base))
+                } else if plain && nothing_new && elsewhere {
+                    "The task is finished. Its work is in its other projects; nothing in your folder changed.".to_string()
+                } else if plain && nothing_new {
                     "The task is finished. Nothing in your folder changed: none of this task's changes were left to add.".to_string()
                 } else if plain {
                     "The task's work is in your folder now.".to_string()
+                } else if let Some(merged) = finish_pull::merged_words(&online) {
+                    format!("{merged} The project here has it: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
                 } else {
                     format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
                 }}),
             );
             self.set_task(task_id, TaskState::Merged, "merged");
         }
-        // Done a second time, after a stop, it finds nothing left to do.
+        // Done a second time, after a stop, each finds nothing left to do.
+        self.quiet_parts_end(task_id);
         self.own_words_went_in(task_id, sha);
         self.finish_cut_here("merged");
         if !again.is_some_and(|since| self.after_finish_began(task_id, since)) {
             self.after_finish_start(task, project, sha);
         }
-        Ok(json!({"ok": true, "merge_commit": sha, "changed": !nothing_new}))
+        Ok(json!({"ok": true, "merge_commit": sha, "changed": !nothing_new || elsewhere}))
     }
 
     /// Whether the entry for the finish that made the commit `sha` is written, or waits beside the record to be. An
@@ -787,13 +851,17 @@ impl Engine {
         if self.recorder.waits("task.merge", "merge_commit", sha) {
             return Ok(true);
         }
-        let there = self.record_entries(Some(task_id), Some("task.merge"), usize::MAX)?;
-        let mut entries = there["entries"].as_array().into_iter().flatten();
-        Ok(entries.any(|e| e["detail"]["merge_commit"] == sha))
+        self.is_recorded(task_id, "task.merge", "merge_commit", sha)
     }
 
     /// Merge a task's commit into the base branch of a repository of the person's own.
-    fn merge_repo(&self, task: &Value, project: &Value, head: &str, message: &str) -> R<String> {
+    pub(super) fn merge_repo(
+        &self,
+        task: &Value,
+        project: &Value,
+        head: &str,
+        message: &str,
+    ) -> R<String> {
         let repo = Path::new(project.folder());
         let base = project.base_branch();
         let was = task["base_sha"].as_str().unwrap_or("");
@@ -863,6 +931,8 @@ impl Engine {
         let mut who = String::new();
         // What is combined is the version online, not the project's own (`finish_online.rs`).
         let mut online = false;
+        // The other projects the task changes too (`parts_update.rs`).
+        let parts;
         let (base, files, again) = 'merged: {
             let one_at_a_time = self.starting.of(task_id);
             if called_off() {
@@ -892,6 +962,7 @@ impl Engine {
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
             let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
             let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+            parts = self.update_parts(task_id, by)?;
             if worktree::merge_head(wt).is_some() {
                 // The last update waits for its author: it is asked again, on what is left.
                 open = self
@@ -901,6 +972,10 @@ impl Engine {
                 if all.is_empty() {
                     // Settled whole, and Workroom stopped before it was committed.
                     self.end_update(task_id, wt)?;
+                    if !parts.clashes.is_empty() {
+                        break 'merged (base.to_string(), Vec::new(), false);
+                    }
+                    self.name_parts(task_id, wt)?;
                     self.check_after_turn(task_id);
                     return self.task_view(task_id);
                 }
@@ -925,8 +1000,10 @@ impl Engine {
                 (base.to_string(), left, true)
             } else {
                 // Anything Workroom brought back and could not commit goes onto the branch first.
-                self.commit_rest(task_id, 0, wt, "work not yet committed, before an update")
+                self.save_rest(task_id, wt, "work not yet committed, before an update")
                     .map_err(|e| no(409, e))?;
+                // What others added to its pull request comes first: the person looks at both together.
+                let added = self.pull_added_in(&task, &project)?;
                 // With base.check_remote = "update", the base is brought up to date with its remote branch first.
                 let first = self.base_up_first(task_id, &project, base_remote::Look::Update);
                 // A plain folder: the person's newest files are what the task is brought up to.
@@ -999,12 +1076,36 @@ impl Engine {
                         ask_instead = unmade;
                         (base.to_string(), due.files, false)
                     }
+                    worktree::Updated::UpToDate if added => {
+                        // What others built on may have been newer than what the task started from.
+                        self.db(|c| {
+                            db::exec(
+                                c,
+                                "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
+                                params![base_tip, task_id],
+                            )
+                        })?;
+                        if !parts.clashes.is_empty() {
+                            break 'merged (base.to_string(), Vec::new(), false);
+                        }
+                        self.name_parts(task_id, wt)?;
+                        self.check_after_turn(task_id);
+                        return self.task_view(task_id);
+                    }
                     worktree::Updated::UpToDate => {
                         self.emit(task_id, 0, "note", json!({"text": if kept::is_kept(&project) {
                             "This task already has your folder's newest files.".to_string()
                         } else {
                             format!("The task's branch already has everything from this project's {base}.")
                         }}));
+                        if !parts.clashes.is_empty() {
+                            break 'merged (base.to_string(), Vec::new(), false);
+                        }
+                        if parts.moved {
+                            self.name_parts(task_id, wt)?;
+                            self.set_task(task_id, TaskState::Idle, "updated");
+                            self.check_after_turn(task_id);
+                        }
                         return self.task_view(task_id);
                     }
                     worktree::Updated::Merged(sha) => {
@@ -1033,6 +1134,10 @@ impl Engine {
                             ask_instead = unmade;
                             break 'merged (base.to_string(), due.files, false);
                         }
+                        if !parts.clashes.is_empty() {
+                            break 'merged (base.to_string(), Vec::new(), false);
+                        }
+                        self.name_parts(task_id, wt)?;
                         // What the merge made is new: the last check was of the work before it.
                         self.check_after_turn(task_id);
                         return self.task_view(task_id);
@@ -1109,7 +1214,7 @@ impl Engine {
                 format!("{told}\n\n{unmarked}")
             };
         }
-        let parts = if marked.is_empty() {
+        let pieces = if marked.is_empty() {
             String::new()
         } else {
             let task = self.row("tasks", task_id)?;
@@ -1133,7 +1238,7 @@ impl Engine {
                  In each of them both sides are marked with lines that start with <<<<<<<, ======= and >>>>>>>. Resolve every \
                  conflict so that the result keeps what both sides meant, remove every marker line, and change nothing else. \
                  Make a file that a build writes again with that build, from the combined sources, rather than by hand. \
-                 {git}{}{parts}{}{unmarked}",
+                 {git}{}{pieces}{}{unmarked}",
                 marked.join(", "),
                 self.due_told(task_id),
                 if unmarked.is_empty() { "" } else { "\n\n" },
@@ -1141,12 +1246,26 @@ impl Engine {
         };
         // The two versions are combined already, and only the command that writes the made files did not work.
         let only_unmade = ask_instead.is_some();
-        let text = ask_instead.unwrap_or(text);
+        let mut text = ask_instead.unwrap_or(text);
+        // In its own project nothing clashes, or it does there too.
+        if files.is_empty() {
+            text = parts.told();
+        } else if !parts.clashes.is_empty() {
+            text = format!("{text}\n\n{}", parts.told());
+        }
         // Who that is, where the task goes through several agents (`writer.rs`).
         let agent = self
             .who_combines(&self.row("tasks", task_id)?, None)
             .map_or_else(|| "The agent".to_string(), |c| c.name);
         let started = self.ask_writer(task_id, &text, writer::Ask::Combine);
+        let whose: Vec<String> = parts.clashes.iter().map(|c| c.who.clone()).collect();
+        let who = match (files.is_empty(), whose.is_empty()) {
+            (_, true) => who,
+            (true, _) => whose.join(". "),
+            _ => format!("{who}. {}", whose.join(". ")),
+        };
+        let mut files = files;
+        files.extend(parts.files());
         // Said once it is known whether the agent has begun.
         let doing = versions::doing(&files, &open);
         let (why, does, to_do) = if only_unmade {
@@ -1225,6 +1344,7 @@ impl Engine {
         }
         // Sandboxes made before this hold the files as they were.
         self.drop_task_lives(task_id);
+        self.parts_back(task_id)?;
         // A folder that is there but no working worktree (a removal left it half done: its `.git` is gone or points
         // nowhere) is as good as none: it is moved aside and deleted, and the worktree made again in its place.
         if wt.is_dir() && !worktree::is_worktree(&wt) {
@@ -1328,6 +1448,14 @@ impl Engine {
         self.happened("person", "task.reopen", &subject(task_id), detail);
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
         if was_merged {
+            let turn = self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT COALESCE(MAX(t.id), 0) AS id FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ?1",
+                    params![task_id],
+                )
+            });
+            let turn = turn.ok().flatten().map_or(Value::Null, |t| t["id"].clone());
             // What comes now is new work on top of what was merged: its commits say what it is, not the old title.
             self.flow_keep(
                 task_id,
@@ -1335,7 +1463,7 @@ impl Engine {
                 &json!({"message": subject_line(
                     message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""),
                     200,
-                ), "ts": now(), "base": base_sha}),
+                ), "ts": now(), "turn": turn, "base": base_sha}),
             );
         }
         let mut preface = preface;
@@ -1365,14 +1493,44 @@ impl Engine {
     pub fn discard(&self, task_id: i64) -> R<Value> {
         let done = self.discard_alone(task_id)?;
         self.drop_sides(task_id);
+        self.drop_parts(task_id);
         Ok(done)
+    }
+
+    /// Commit what is in a task's copy and is not committed yet, an edit made there by hand say, as a turn's end would.
+    pub(super) fn save_rest(
+        &self,
+        task_id: i64,
+        wt: &Path,
+        what: &str,
+    ) -> Result<Option<String>, String> {
+        self.commit_rest(task_id, 0, wt, what)
+    }
+
+    /// Remove a task's worktree from its project, with what was not committed yet kept on the branch. Whether there was
+    /// one.
+    pub(super) fn take_worktree(&self, task: &Value) -> R<bool> {
+        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+        if wt.as_os_str().is_empty() || !wt.exists() {
+            return Ok(false);
+        }
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        if worktree::merge_head(wt).is_none() {
+            // What Workroom brought back and could not commit is kept on the branch.
+            let id = task["id"].as_i64().unwrap_or(0);
+            let _ = self.save_rest(id, wt, "work not yet committed, at discard");
+        }
+        self.remove_worktree(Path::new(project.folder()), wt)
+            .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
+        Ok(true)
     }
 
     fn discard_alone(&self, task_id: i64) -> R<Value> {
         let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
         // The worktree in a side question's row is its task's: it never goes with the question (`aside_gone.rs`).
-        if self.is_side(task_id) {
+        // Nor does a part of a task go without it.
+        if self.is_side(task_id) || self.is_part(task_id) {
             return Err(not_found("task", task_id));
         }
         match TaskState::of(&task) {
@@ -1394,24 +1552,14 @@ impl Engine {
         }
         self.not_while_flowing(task_id)?;
         self.finish_not_owed(task_id)?;
+        self.pull_let_go(task_id)?;
         self.stop_runs(task_id);
         self.drop_task_lives(task_id);
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let (branch, worktree) = (
             task["branch"].as_str().unwrap_or(""),
             task["worktree"].as_str().unwrap_or(""),
         );
-        let mut removed = false;
-        if !worktree.is_empty() && Path::new(worktree).exists() {
-            let wt = Path::new(worktree);
-            if worktree::merge_head(wt).is_none() {
-                // What Workroom brought back and could not commit is kept on the branch.
-                let _ = self.commit_rest(task_id, 0, wt, "work not yet committed, at discard");
-            }
-            self.remove_worktree(Path::new(project.folder()), wt)
-                .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
-            removed = true;
-        }
+        let removed = self.take_worktree(&task)?;
         self.drop_task_copies(task_id);
         self.clear_versions(task_id);
         self.happened(
@@ -1447,7 +1595,9 @@ impl Engine {
         }
         // The session's read-only view of the repository is made again before its next turn (`git_view_to`), so with
         // its sandbox gone it is of no use, and kept it was one folder more for every session there ever was.
-        let _ = std::fs::remove_dir_all(self.home.join("git-views").join(format!("s{sid}")));
+        for view in [format!("s{sid}"), git_view::of_parts(sid)] {
+            let _ = std::fs::remove_dir_all(self.home.join("git-views").join(view));
+        }
     }
 
     /// End the sandboxes of every session of a task. A work copy whose last way out failed is kept.
@@ -1465,6 +1615,31 @@ impl Engine {
             self.drop_live(s["id"].as_i64().unwrap_or(0), s["work_pending"] == "");
         }
     }
+}
+
+/// A worktree just made, not yet written down.
+pub(super) struct NewWorktree {
+    pub branch: String,
+    /// Where it is.
+    pub shown: String,
+    pub base_sha: String,
+    /// What bringing the base up to date first came to (`base_up_first`).
+    pub first: Option<Value>,
+}
+
+/// Writes down a task's new worktree: its branch, its place, the commit it starts from, and the task.
+pub(super) const WORKTREE_MADE: &str =
+    "UPDATE tasks SET branch = ?1, worktree = ?2, base_sha = ?3, head_sha = ?3 WHERE id = ?4";
+
+/// The message of the commit that a finished task is in its project. `versions::finished_task` reads the task's number back
+/// from its first line, so a title of several is one here.
+pub(super) fn finish_message(task: &Value) -> String {
+    let title = task["title"].as_str().unwrap_or("").split_whitespace();
+    format!(
+        "Merge task T{}: {} (Workroom)",
+        task["id"],
+        title.collect::<Vec<_>>().join(" ")
+    )
 }
 
 /// The files of a clash, to follow a sentence; nothing when they are not known.

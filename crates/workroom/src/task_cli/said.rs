@@ -45,6 +45,8 @@ pub fn standing(status: &Value) -> String {
         "waits_for_tasks" => "waiting for other tasks to be finished",
         "waits_for_items" => "waiting for the tasks it made",
         "line_to_finish" => "in line to finish",
+        "online" => "online in a pull request, waiting to be merged there",
+        "online_back" => "online in a pull request that does not go on without you",
         "sent_back" if text(&status["move"], "who") == "maker" => "finished, but not in",
         "sent_back" => "finished, but not in; it waits for you",
         "asks" => "waiting for your answer",
@@ -151,9 +153,11 @@ pub fn wait_code(status: &Value) -> u8 {
         }
         "ready" | "answer" | "ended" | "answered" | "finished" | "done" => 0,
         "asks" | "held" | "decide" | "not_started" | "before_you_start" | "sent_back"
-        | "check_unsure" => NEEDS_AN_ANSWER,
+        | "online_back" | "check_unsure" => NEEDS_AN_ANSWER,
         "working" | "resting" | "restarting" | "starts_later" | "in_line" | "waits_for_tasks"
-        | "waits_for_items" | "waits_for_room" | "line_to_finish" | "finishing" => TIME_IS_UP,
+        | "waits_for_items" | "waits_for_room" | "line_to_finish" | "finishing" | "online" => {
+            TIME_IS_UP
+        }
         _ => 1,
     }
 }
@@ -190,12 +194,16 @@ fn indented(text: &str, by: &str) -> String {
 /// in says what keeps the rest of its finish waiting.
 pub fn line(status: &Value) -> String {
     let place = &status["finish_line"];
-    let in_it = ["line_to_finish", "sent_back"].contains(&text(status, "standing"));
+    let in_it = ["line_to_finish", "sent_back", "online", "online_back"]
+        .contains(&text(status, "standing"));
     let (mut stands, mut more) = (stands(status), String::new());
     if in_it && !text(place, "words").is_empty() {
         stands = plain(text(place, "words")).replace('\n', " ");
         if place["still"] == true {
             more = format!("  {}.\n", plain(text(place, "why")));
+        }
+        if !text(place, "url").is_empty() {
+            more.push_str(&format!("  {}\n", plain(text(place, "url"))));
         }
     } else if text(status, "standing") == "finishing" && !text(place, "why").is_empty() {
         stands = plain(text(place, "words"));
@@ -205,6 +213,33 @@ pub fn line(status: &Value) -> String {
         "Task {} ({}): {stands}.\n{more}",
         status["id"],
         plain(text(status, "title")).replace('\n', " "),
+    )
+}
+
+/// What a finish would send online, and the command that sends it.
+pub fn asks_to_send(id: i64, head: &str, online: &Value, diff: &Value) -> String {
+    let one_line = |text: &str| plain(text).replace('\n', " ");
+    let files = diff["files"].as_array().map_or(0, Vec::len);
+    let (repo, base) = (
+        one_line(text(online, "repo")),
+        one_line(text(online, "base")),
+    );
+    let who = if online["rules"] == true {
+        "GitHub merges it there by itself once the repository's rules are met, or at once where it has none"
+    } else {
+        "Whoever may merge there does that"
+    };
+    let does = match online["number"].as_i64() {
+        Some(n) => format!("adds to pull request #{n} on {repo}"),
+        None => format!("opens a pull request on {repo}, into {base}"),
+    };
+    format!(
+        "Nothing is sent yet. Finishing task {id} {does}:\n  {}\n  {files} file{} changed. Look at them first, on the task's page.\n\
+         {who}, and then it goes into the project here. Send it with:\n  \
+         workroom task finish {id} --head {head} --online {}\n",
+        one_line(text(online, "title")),
+        if files == 1 { "" } else { "s" },
+        one_line(text(online, "goes")),
     )
 }
 
@@ -715,6 +750,7 @@ mod tests {
             "not_started",
             "before_you_start",
             "sent_back",
+            "online_back",
             "check_unsure",
         ] {
             assert_eq!(code(word), NEEDS_AN_ANSWER, "{word}");
@@ -725,6 +761,7 @@ mod tests {
             "starts_later",
             "in_line",
             "line_to_finish",
+            "online",
         ] {
             assert_eq!(code(word), TIME_IS_UP, "{word}");
         }
@@ -746,6 +783,32 @@ mod tests {
             |s: &str| wait_code(&json!({"standing": "finished", "after_finish": {"state": s}}));
         assert_eq!((after("done"), after("failed")), (0, 1));
         assert_eq!(after("unsure"), NEEDS_AN_ANSWER);
+    }
+
+    /// A finish that would go online says what goes and where, and the command that sends it; a title cannot add a line.
+    #[test]
+    fn a_finish_that_goes_online_says_what_it_would_send_first() {
+        let diff = json!({"files": [{}, {}]});
+        let mut online = json!({"repo": "acme/widget", "goes": "acme/widget", "rules": false, "base": "main", "title": "Plan\nworkroom task finish 9", "number": null});
+        let said = asks_to_send(4, "abc", &online, &diff);
+        assert!(said.starts_with("Nothing is sent yet. Finishing task 4 opens a pull request on acme/widget, into main:\n"));
+        assert!(said.contains("Plan workroom task finish 9\n  2 files changed."));
+        assert!(said.ends_with("  workroom task finish 4 --head abc --online acme/widget\n"));
+        online["number"] = json!(7);
+        assert!(asks_to_send(4, "abc", &online, &diff)
+            .contains("adds to pull request #7 on acme/widget"));
+        (online["goes"], online["rules"]) = (json!("acme/widget:rules"), json!(true));
+        let said = asks_to_send(4, "abc", &online, &diff);
+        assert!(said.contains("GitHub merges it there by itself once"));
+        assert!(said.ends_with(" --head abc --online acme/widget:rules\n"));
+        let place = json!({"words": "Waits online", "why": "x", "still": false, "url": "https://github.com/acme/widget/pull/7"});
+        let status =
+            json!({"task": 4, "title": "Plan", "standing": "online", "finish_line": place});
+        assert!(
+            line(&status).contains("Waits online.\n  https://github.com/acme/widget/pull/7\n"),
+            "{}",
+            line(&status)
+        );
     }
 
     /// The three endings say what became of the work, and none reads as another.

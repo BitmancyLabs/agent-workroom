@@ -30,7 +30,9 @@ import { ProjectOwnWords } from "./ProjectOwnWords";
 import { ownWordsOf } from "../../lib/ownWords";
 import { ProjectPackages } from "./ProjectPackages";
 import { ProjectWorkspace } from "./ProjectWorkspace";
+import { finishByShown, ProjectFinishBy, useFinishBy } from "./ProjectFinishBy";
 import { ProjectSameFiles } from "./ProjectSameFiles";
+import { ProjectTogether } from "./ProjectTogether";
 
 // ------------------------------------------------------------------ a project's own settings
 
@@ -45,6 +47,8 @@ export function ProjectSettingsDialog() {
   const here = useHere();
   // Python packages is a part only where the project lists some: the search counts it only then.
   const pk = useQuery({ queryKey: ["project-packages", v?.project], queryFn: () => api("GET", `/api/projects/${v.project}/packages`), enabled: !!v });
+  // How finished work goes in is a choice only where the project has a copy online.
+  const by = useFinishBy(v?.project);
   useEffect(() => {
     const fn = () => { setV(projectQueued); setTyped(""); };
     projectFns.add(fn);
@@ -61,7 +65,7 @@ export function ProjectSettingsDialog() {
     workspace: !!here?.workspaces.length && partFound("workspace", ...here.workspaces.map((w) => w.name ?? "")),
     instructions: !!project && partFound("instructions"), "new-tasks": !!project && partFound("new-tasks"), coordinator: !!project && partFound("coordinator"),
     setup: !!project && partFound("setup"), packages: !!project && !!pk.data?.lists?.length && partFound("packages"), check: !!project && partFound("check"),
-    shares: partFound("shares"), after: !!project && partFound("after"), combine: !!project && partFound("combine"), intake: partFound("intake", "Schedules timers items hooks intake"),
+    together: !!project?.together && partFound("together"), shares: partFound("shares"), "finish-by": !!project && finishByShown(by.data) && partFound("finish-by"), after: !!project && partFound("after"), combine: !!project && partFound("combine"), intake: partFound("intake", "Schedules timers items hooks intake"),
     made: !!project && partFound("made"), "same-files": !!project && partFound("same-files"), "own-words": !!project && partFound("own-words"),
     pause: !!project && partFound("pause"), allowed: partFound("allowed", "Always allowed in this project permissions take back"),
   };
@@ -119,12 +123,14 @@ export function ProjectSettingsDialog() {
         {project ? <div hidden={!parts["own-words"]}><ProjectOwnWords key={`own:${project.id}\n${ownWordsOf(project)?.task ?? ""}`} p={project} st={st} /></div> : null}
         {project ? <div hidden={!parts.made}><ProjectMadeFiles key={`made:${project.id}\n${project.made_files ?? ""}\n${project.made_command ?? ""}`} p={project} found={finding && parts.made} /></div> : null}
         {project ? <div hidden={!parts["same-files"]}><ProjectSameFiles key={`same:${project.id}\n${project.same_files}`} p={project} /></div> : null}
+        {project?.together ? <div hidden={!parts.together}><ProjectTogether key={`together:${project.id}\n${project.together}`} p={project} /></div> : null}
         <section className="settings-sec" data-section="shares" id="ps-shares" hidden={!parts.shares}><h3 className="text-balance">Shared folders</h3>
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
         </section>
+        {project && finishByShown(by.data) ? <div hidden={!parts["finish-by"]}><ProjectFinishBy key={`by:${project.id}\n${project.finish_by ?? ""}\n${project.finish_merge ?? ""}`} p={project} by={by.data!} /></div> : null}
         {project ? <div hidden={!parts.after}><ProjectAfterFinish key={[project.id, project.after_finish, project.after_finish_waits, project.after_group, project.after_group_wait, project.after_group_waits].join("\n")} p={project} /></div> : null}
-        {project ? <div hidden={!parts.combine}><ProjectAfterCombine key={[project.id, project.after_combine, project.after_finish, project.after_group].join("\n")} p={project} /></div> : null}
+        {project ? <div hidden={!parts.combine}><ProjectAfterCombine key={[project.id, project.after_combine, project.after_finish, project.after_group, project.finish_by].join("\n")} p={project} /></div> : null}
         <div hidden={!parts.intake}><ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} /></div>
         {project ? <div hidden={!parts.pause}><ProjectPauseArchive key={`pa${project.id}`} p={project} /></div> : null}
         <div hidden={!parts.allowed}><ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} /></div>

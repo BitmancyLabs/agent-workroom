@@ -254,7 +254,7 @@ impl Engine {
     /// needed: `big_copy.rs` never clears them by itself.
     pub(super) fn kept_out_by_workroom(&self, task: &Value) -> Vec<String> {
         let mut folders = self.carried_folders(task);
-        folders.push(composer::SAVED_DIR.join("/"));
+        folders.push(attached_folder::SAVED_DIR.join("/"));
         folders
     }
 
@@ -378,6 +378,7 @@ impl Engine {
             let Some(sid) = dir
                 .file_name()
                 .and_then(|n| n.to_str())
+                .map(|n| n.strip_prefix("parts-").unwrap_or(n))
                 .and_then(|n| n.strip_prefix('s'))
                 .and_then(|n| n.parse::<i64>().ok())
             else {

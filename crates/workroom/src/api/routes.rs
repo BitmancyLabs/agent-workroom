@@ -107,13 +107,6 @@ fn answer(
     {
         return Err(crate::engine::tries::not_yet());
     }
-    // Nor one that changes several projects.
-    if parts.get(1) == Some(&"projects")
-        && parts.get(3) == Some(&"together")
-        && !crate::engine::together::in_use()
-    {
-        return Err(crate::engine::together::not_yet());
-    }
     match (req.method.as_str(), parts) {
         // Side questions (`engine::aside`): asked beside a task, which never sees them.
         ("GET", ["api", "tasks", id, "sides"]) => reading(|| engine.sides_view(id_of(id)?)),
@@ -171,6 +164,9 @@ fn answer(
         ("POST", ["api", "projects", id, "after-combine"]) => {
             engine.set_after_combine(id_of(id)?, &body)
         }
+        ("GET", ["api", "projects", id, "finish-by"]) => engine.finish_by(id_of(id)?),
+        ("GET", ["api", "projects", id, "finish-rules"]) => engine.finish_rules(id_of(id)?),
+        ("POST", ["api", "projects", id, "finish-by"]) => engine.set_finish_by(id_of(id)?, &body),
         ("POST", ["api", "projects", id, "made-files"]) => engine.set_made_files(id_of(id)?, &body),
         ("POST", ["api", "projects", id, "same-files"]) => engine.set_same_files(id_of(id)?, &body),
         ("GET", ["api", "projects", id, "clashes"]) => engine.clashes_view(id_of(id)?),
@@ -303,13 +299,13 @@ fn answer(
         ("GET", ["api", "tasks", id, "clashes"]) => engine.clash_count(id_of(id)?),
         // One changed file as it was and as it is, for the Changes view's previews.
         ("GET", ["api", "tasks", id, "file"]) => engine.task_file(
-            id_of(id)?,
+            engine.work_there(id_of(id)?, req.query.get("project").map(|q| q.as_str()))?,
             req.query.get("path").map_or("", |q| q.as_str()),
             req.query.get("side").map_or("", |q| q.as_str()),
         ),
         // The same file whole, for the person to save.
         ("GET", ["api", "tasks", id, "file", "whole"]) => engine.task_file_whole(
-            id_of(id)?,
+            engine.work_there(id_of(id)?, req.query.get("project").map(|q| q.as_str()))?,
             req.query.get("path").map_or("", |q| q.as_str()),
             req.query.get("at").map_or("", |q| q.as_str()),
         ),
@@ -353,6 +349,12 @@ fn answer(
         ("POST", ["api", "tasks", id, "line", "out"]) => engine.line_out(id_of(id)?),
         // The line of finished work, which goes into its project one after the other: the person's acts on it.
         ("POST", ["api", "tasks", id, "finish-line", "first"]) => engine.finish_first(id_of(id)?),
+        ("POST", ["api", "tasks", id, "finish-line", "online-back"]) => {
+            engine.pull_take_back(id_of(id)?)
+        }
+        ("POST", ["api", "tasks", id, "finish-line", "online-rules"]) => {
+            engine.pull_rules_again(id_of(id)?)
+        }
         ("POST", ["api", "tasks", id, "finish-line", "out"]) => engine.finish_out(id_of(id)?),
         // What the line waits for, a command after Finish: go on without it, or run one that did not end well again.
         ("POST", ["api", "tasks", id, "finish-line", "go-on"]) => {
@@ -402,6 +404,7 @@ fn answer(
                 engine.end_unchanged(id, driver)?;
                 return Ok(json!({"ok": true, "closed": true}));
             }
+            engine.finish_shown(id, &body)?;
             let done = engine.merge(id, head, body.get("choices"))?;
             // Sent back out of the line, it is for whoever finished it.
             if done["in_line"] == true {

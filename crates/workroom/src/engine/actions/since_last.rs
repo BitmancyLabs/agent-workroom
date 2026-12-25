@@ -12,13 +12,13 @@ impl Engine {
     pub(super) fn since_last(&self, task: &Value, step: &str) -> Option<(String, Value)> {
         let id = task["id"].as_i64()?;
         let note = self.flow_kept(id, &format!("note:{step}"));
-        let ended = note["ts"].as_i64()?;
+        note["ts"].as_i64()?;
         let text = |v: &Value| v.as_str().unwrap_or("").to_string();
         let (base, seen) = (text(&task["base_sha"]), text(&note["head"]));
         let (wt, head) = (text(&task["worktree"]), head_of_task(task));
         // Finished since, and taken up again from the base: the item's change begins there.
         let again = self.flow_kept(id, "reopened");
-        let finished = again["ts"].as_i64().is_some_and(|ts| ts >= ended);
+        let finished = taken_up_after(&again, &note);
         let from = if finished { &base } else { &seen };
         let mut change = worktree::since(Path::new(&wt), from, &base, &head, MAX_SHOWN_PATCH);
         // Updated after that: the change against the base has none of the newer work, but it did come in.
@@ -33,6 +33,13 @@ impl Engine {
             "files": files, "cut": cut, "problem": change.as_ref().err()});
         Some((told(&note, &shown, &change), shown))
     }
+}
+
+/// Whether the item was taken up again (`reopened`) after the turn of `note`. By the turns' numbers: the times are whole
+/// seconds, and an item can be taken up again and have a turn in one. What an earlier version kept has no number.
+fn taken_up_after(again: &Value, note: &Value) -> bool {
+    let after = |k: &str| Some(again[k].as_i64()? >= note[k].as_i64()?);
+    after("turn").or_else(|| after("ts")).unwrap_or(false)
 }
 
 /// File names in one line, the first MAX_NAMES of them.
@@ -146,6 +153,18 @@ mod tests {
         );
         assert!(cut.contains("\"f199.txt\", and 3 more"), "{cut}");
         assert!(!cut.contains("f200.txt"), "{cut}");
+    }
+
+    #[test]
+    fn a_turn_in_the_second_the_item_was_taken_up_again_is_not_from_before_it() {
+        let again = json!({"turn": 7, "ts": 100});
+        let of = |turn: i64, ts: i64| json!({"turn": turn, "ts": ts});
+        assert!(taken_up_after(&again, &of(7, 100)));
+        assert!(!taken_up_after(&again, &of(9, 100)));
+        // Kept by an earlier version, without the number.
+        assert!(taken_up_after(&json!({"ts": 100}), &of(7, 99)));
+        assert!(!taken_up_after(&json!({"ts": 100}), &of(9, 101)));
+        assert!(!taken_up_after(&Value::Null, &of(7, 99)));
     }
 
     #[test]

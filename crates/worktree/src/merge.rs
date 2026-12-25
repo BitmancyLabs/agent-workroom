@@ -589,3 +589,8 @@ fn merge_with(
         }
     }
 }
+
+/// Take back an update that is in progress in a task's worktree: its files are as they were before it.
+pub fn leave_update(worktree: &Path) -> Result<(), String> {
+    git(worktree, &["merge", "--abort"]).map(|_| ())
+}

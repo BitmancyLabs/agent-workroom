@@ -56,8 +56,7 @@ const lastStart = () => b.evaluate("JSON.stringify(window.__speech.started.at(-1
 // The stand-in is put in as a page loads, so a change of what it can do loads the page again.
 const mode = async (m) => {
   await b.evaluate(`localStorage.setItem('fake-speech', ${JSON.stringify(m)})`);
-  await b.send("Page.reload", {});
-  await b.until("document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load again", 60000);
+  await b.reload();
 };
 const replyText = () => b.evaluate("document.querySelector('#followup')?.innerText.trim() ?? ''");
 

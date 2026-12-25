@@ -87,7 +87,12 @@ impl Engine {
     pub(super) fn needs_a_check(&self, task_id: i64) -> Result<(), String> {
         let task = self.task(task_id).map_err(|r| r.text)?;
         let project = self.project(task.project_id).map_err(|r| r.text)?;
-        if project.check_command.is_empty() {
+        let none = match self.parts_of(task_id).map_err(|r| r.text)?.is_empty() {
+            true => project.check_command.is_empty(),
+            // Which of the projects it is checked in is known once there is work.
+            false => !self.any_check(task_id).map_err(|r| r.text)?,
+        };
+        if none {
             return Err(format!(
                 "this step waits for the project's check, and {} has none: set one in the project's settings, then run the step again",
                 project.name
@@ -178,10 +183,7 @@ impl Engine {
         }
         let task_id = task["id"].as_i64().unwrap_or(0);
         let not_run = |check: Value, why: &str| Look::Said(CHECK_NOT_RUN, check, why.to_string());
-        let command = self
-            .project(task["project_id"].as_i64().unwrap_or(0))
-            .map(|p| p.check_command)
-            .unwrap_or_default();
+        let command = self.check_words_of(task);
         if command.is_empty() {
             return not_run(Value::Null, "the project has no check any more");
         }
@@ -524,10 +526,7 @@ impl Engine {
     /// that leave no room for "it passed" where it did not, or did not run. Also what the record keeps of it.
     pub(super) fn check_shown(&self, task: &Value) -> (String, Value) {
         let task_id = task["id"].as_i64().unwrap_or(0);
-        let command = self
-            .project(task["project_id"].as_i64().unwrap_or(0))
-            .map(|p| p.check_command)
-            .unwrap_or_default();
+        let command = self.check_words_of(task);
         let check = self.last_check(task_id);
         let current = check["current"] == json!(true);
         let state = check["state"].as_str().unwrap_or("");

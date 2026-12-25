@@ -21,6 +21,63 @@ const KEPT: &str = "command_wait";
 const TRIES: Duration = Duration::from_secs(2);
 const LATER: Duration = Duration::from_millis(500);
 const CUTS: &str = "cuts";
+/// The kind under which a message is kept whose command's wait the person stopped, until an agent is told it. It is of the
+/// item's present round: it goes when the item is closed (`task_state`).
+const SAID: &str = "said_before";
+
+/// A message of the person's as it is kept, and as it was: `None` where there is none.
+fn comment_kept((text, extra): &Comment) -> Value {
+    json!({"text": text, "extra": extra.stored_whole().to_string()})
+}
+
+fn comment_of(kept: &Value) -> Option<Comment> {
+    let text = kept["text"].as_str()?.to_string();
+    Some((text, composer::Extra::whole_in(kept)))
+}
+
+/// The mark of the command that waits in the item's row, and the message its list had still to tell an agent.
+fn wait_in(c: &Connection, task_id: i64) -> Result<Option<(Value, Option<Comment>)>, String> {
+    let task = db::one(c, "SELECT flow FROM tasks WHERE id = ?1", params![task_id])?;
+    let Some(flow) = task.map(|t| Flow::of(&t)).filter(Flow::waits_for_command) else {
+        return Ok(None);
+    };
+    let wait = flow.0["running"].clone();
+    let kept = db::one(
+        c,
+        "SELECT data FROM workflow_kept WHERE task_id = ?1 AND kind = ?2",
+        params![task_id, KEPT],
+    )?;
+    let said = kept
+        .and_then(|k| serde_json::from_str::<Value>(k["data"].as_str()?).ok())
+        .filter(|k| k["n"] == wait["n"])
+        .and_then(|k| Chain::of_kept(&k["chain"])?.comment);
+    Ok(Some((wait, said)))
+}
+
+/// Take what a stopped wait left to tell: the turn that is being written tells it (`begin_in_db`).
+pub(in crate::engine) fn take_said_before(
+    c: &Connection,
+    task_id: i64,
+) -> Result<Option<Comment>, String> {
+    let row = db::one(
+        c,
+        "DELETE FROM workflow_kept WHERE task_id = ?1 AND kind = ?2 RETURNING data",
+        params![task_id, SAID],
+    )?;
+    Ok(row.and_then(|k| comment_of(&serde_json::from_str(k["data"].as_str()?).ok()?)))
+}
+
+/// The words of an outcome or a move that no agent was told are to go with whatever starts the next one. Gives the choice,
+/// where there is one with words.
+fn choice_goes_along(c: &Connection, task_id: i64) -> Result<Option<Value>, String> {
+    let row = db::one(
+        c,
+        "UPDATE workflow_kept SET data = json_set(data, '$.with_message', json('true')) \
+         WHERE task_id = ?1 AND kind = 'choice' AND json_extract(data, '$.message') IS NOT NULL RETURNING data",
+        params![task_id],
+    )?;
+    Ok(row.and_then(|k| serde_json::from_str(k["data"].as_str()?).ok()))
+}
 
 impl Flow {
     /// The item's command waits for its place on this machine, and goes on by itself then.
@@ -72,7 +129,7 @@ impl Chain {
             "about": about.as_ref().map(|(head, looked)| json!({"head": head, "looked": looked})),
             "stale": stale,
             "may_ask_again": may_ask_again,
-            "comment": comment.as_ref().map(|(text, extra)| json!({"text": text, "extra": extra.stored_whole().to_string()})),
+            "comment": comment.as_ref().map(comment_kept),
             "came": came,
             "capped": capped,
             "command": command,
@@ -118,7 +175,7 @@ impl Chain {
             may_ask_again: v["may_ask_again"].as_bool()?,
             comment: match there("comment") {
                 None => None,
-                Some(c) => Some((text(&c["text"])?, composer::Extra::whole_in(c))),
+                Some(c) => Some(comment_of(c)?),
             },
             came: text(&v["came"]),
             capped: text(&v["capped"]),
@@ -312,7 +369,7 @@ impl Engine {
                     true
                 }
                 Taken::NotNow if stop.load(Ordering::SeqCst) => {
-                    self.flow_stuck(task_id, STOPPED);
+                    self.command_wait_stopped(task_id);
                     true
                 }
                 Taken::NotNow => false,
@@ -468,9 +525,56 @@ impl Engine {
             json!({"what": "run_command", "waited": true}),
         )
         .map_err(|e| no(500, e))?;
-        self.flow_stuck(task_id, STOPPED);
-        self.command_wait_over(task_id, None);
+        self.command_wait_stopped(task_id);
         Ok(true)
+    }
+
+    /// The wait was stopped by the person, who has the item now. What they had said before and no agent was told is kept for
+    /// the agent that starts next: the message its list carried here, the words of an outcome or a move as `choice`. Where
+    /// there are both, they are kept as one, in the order they were said.
+    fn command_wait_stopped(&self, task_id: i64) {
+        // In one step with the end of the wait: an end of Workroom in between loses nothing, and doubles nothing.
+        let kept = self.db(|c| {
+            let tx = db::write_tx(c)?;
+            let mut said = wait_in(&tx, task_id)?.and_then(|(_, said)| said);
+            let mut before = take_said_before(&tx, task_id)?;
+            let choice = choice_goes_along(&tx, task_id)?;
+            let chose = choice.as_ref().and_then(outcomes::choice_told);
+            // What an earlier stop kept is always older than the choice: that stop took the one before it in.
+            let older = said.is_some() && choice.is_some_and(|c| c["message_since"] == json!(true));
+            if let (Some(chose), Some((text, _))) = (&chose, said.as_mut().or(before.as_mut())) {
+                *text = if older {
+                    format!("{chose}\n\n{text}")
+                } else {
+                    format!("{text}\n\n{chose}")
+                };
+                flow_keep_in(&tx, task_id, "choice", &json!({}))?;
+            }
+            let all = match (before, said) {
+                (Some(first), Some(since)) => Some(said_since(first, since)),
+                (first, since) => first.or(since),
+            };
+            if let Some(all) = &all {
+                flow_keep_in(&tx, task_id, SAID, &comment_kept(all))?;
+            }
+            flow_put_in(&tx, task_id, |f| f["running"] = Value::Null)?;
+            tx.commit().map_err(|e| format!("database: {e}"))?;
+            Ok(all.is_some() || chose.is_some())
+        });
+        if matches!(kept, Ok(true)) {
+            self.flow_stuck(task_id, &format!("{STOPPED}. {GOES_ALONG}"));
+        } else {
+            self.flow_stuck(task_id, STOPPED);
+        }
+        // Where that could not be written, the wait still has it.
+        if kept.is_ok() {
+            self.command_wait_over(task_id, None);
+        }
+    }
+
+    /// The turn that took it ([`take_said_before`]) never ran: it is kept for the next one.
+    pub(in crate::engine) fn said_before_back(&self, task_id: i64, said: &Comment) {
+        self.flow_keep(task_id, SAID, &comment_kept(said));
     }
 
     /// The person's message that waits with the item, for a move or an outcome that takes it over: with it for room in a
@@ -487,11 +591,8 @@ impl Engine {
 
     /// The message a waiting command's list had still to tell an agent.
     fn command_said(&self, task: &Value) -> Option<Comment> {
-        let mark = Flow::of(task);
-        let kept = self.flow_kept(task["id"].as_i64()?, KEPT);
-        Some(kept)
-            .filter(|k| mark.waits_for_command() && k["n"] == mark.0["running"]["n"])
-            .and_then(|k| Chain::of_kept(&k["chain"])?.comment)
+        let id = task["id"].as_i64()?;
+        self.db(|c| wait_in(c, id)).ok()??.1
     }
 
     /// The wait is over (that of the number `n`, where one is given: another may have begun since): of what its list
@@ -520,20 +621,9 @@ impl Engine {
         // With the database held, as at the command's start: whichever comes first, the other finds nothing to do. The
         // mark goes last: an end of Workroom in between loses nothing.
         let was = self.db(|c| {
-            let task = db::one(c, "SELECT flow FROM tasks WHERE id = ?1", params![task_id])?;
-            let Some(flow) = task.map(|t| Flow::of(&t)).filter(Flow::waits_for_command) else {
+            let Some((wait, said)) = wait_in(c, task_id)? else {
                 return Ok(None);
             };
-            let wait = flow.0["running"].clone();
-            let kept = db::one(
-                c,
-                "SELECT data FROM workflow_kept WHERE task_id = ?1 AND kind = ?2",
-                params![task_id, KEPT],
-            )?;
-            let said = kept
-                .and_then(|k| serde_json::from_str::<Value>(k["data"].as_str()?).ok())
-                .filter(|k| k["n"] == wait["n"])
-                .and_then(|k| Chain::of_kept(&k["chain"])?.comment);
             let mut before = None;
             if let (Some(id), Some(said)) = (queued, said.clone()) {
                 let row = db::one(
@@ -552,12 +642,7 @@ impl Engine {
                     before = Some((id, row));
                 }
             }
-            db::exec(
-                c,
-                "UPDATE workflow_kept SET data = json_set(data, '$.with_message', json('true')) \
-                 WHERE task_id = ?1 AND kind = 'choice' AND json_extract(data, '$.message') IS NOT NULL",
-                params![task_id],
-            )?;
+            choice_goes_along(c, task_id)?;
             flow_put_in(c, task_id, |f| f["running"] = Value::Null)?;
             Ok(Some(TakenOver {
                 wait,
@@ -581,14 +666,31 @@ impl Engine {
             &subject(task_id),
             json!({"what": "run_command", "waited": true, "by": "message", "step": over.wait["step"], "run": over.wait["run"]}),
         );
+        let advice = if self.message_runs_it(task_id, &over.wait) {
+            ""
+        } else {
+            " Run this step again to run it."
+        };
         self.tell(
             task_id,
             0,
             &format!(
-                "The workflow's command {} did not run: it waited for its place, and your message came first. Run this step again to run it.",
+                "The workflow's command {} did not run: it waited for its place, and your message came first.{advice}",
                 shown(&over.wait["run"])
             ),
         );
+    }
+
+    /// Whether a message to the item, in the step of the wait `wait`, sets off that very command first. Read from the
+    /// workflow: the message's list runs in a thread of its own, and may not have come to its wait yet, or be past it.
+    fn message_runs_it(&self, task_id: i64, wait: &Value) -> bool {
+        let Ok(mut task) = self.row("tasks", task_id) else {
+            return false;
+        };
+        task["step"] = wait["step"].clone();
+        self.takes_comment(&task).unwrap_or(false)
+            && matches!(self.at_step(&task, "comment"), Ok(Some(at))
+                if at.step["on"]["comment"][0]["run_command"]["run"] == wait["run"])
     }
 
     /// The message did not go: the command waits as before, unless the item went on meanwhile.
@@ -689,6 +791,7 @@ impl Engine {
 }
 
 const STOPPED: &str = "you stopped its wait for a place for its command, which did not run";
+const GOES_ALONG: &str = "What you wrote before goes to the agent that starts next";
 
 /// A command's words as a person reads them.
 fn shown(run: &Value) -> String {

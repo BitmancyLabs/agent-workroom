@@ -15,14 +15,14 @@ import { orgName, projectsIn } from "../lib/here";
 import { useOrgs } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { toast } from "../lib/toast";
-import { filePlace, FilePreview, type Whose } from "./Preview";
+import { filePlace, inProject, FilePreview, type Whose } from "./Preview";
 
 export type ChatFile = { path: string; bytes: number };
 
 /** Save one file, whole and as it was at the commit `at` that is on the page, on the device the page is open on. */
 export async function saveWhole(of: Whose, path: string, at: string) {
   logAction("chat.file_save", {});
-  const f = await act(() => api("GET", `${filePlace(of)}/whole?path=${encodeURIComponent(path)}&at=${at}`), null);
+  const f = await act(() => api("GET", `${filePlace(of)}/whole?path=${encodeURIComponent(path)}&at=${at}${inProject(of)}`), null);
   if (f) saveFile(path.split("/").pop()!, f.data);
 }
 

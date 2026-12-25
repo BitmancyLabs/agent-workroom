@@ -46,7 +46,8 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
   from the same version of the project, as something else is wrong then: the conversation and the settings say so, and the
   next is made when the base branch moves or the command changes. One that was to take the damaged one's place and merely
   failed (no room on the disk, a command that was stopped) does not count for that: as the project has none then, it is
-  made again from the same version an hour later, and so on until it is there.
+  made again from the same version an hour later, then after two hours, four, and so on up to a day, until it is there.
+  The settings say when.
 - **The project's check never uses any of it.** It starts from the commit, as before.
 
 ## The copy is made before it is needed
@@ -82,8 +83,11 @@ agent begins to work, Workroom begins the task's copy too:
 - While the agent works, clearing up for want of room leaves its copy alone, half made or whole.
 - When a new ready-made build takes the place of the one that is being copied, the copy is still one whole build: the old
   one's files stay until they are copied.
+- While a restart of Workroom waits, a test run begins no copy: it could not begin after it. The conversation says that
+  the restart holds it back, and when that is called off the copy is made.
 - After a restart of Workroom what was half copied is removed, and the turn that goes on begins a new copy.
-- A test run with no sandbox cannot use the ready-made build, so no copy is made for it, ahead or at the run.
+- A test run with no sandbox cannot use the ready-made build, so no copy is made for it, ahead or at the run, nor when
+  a new build takes the place of the last.
 
 A copy has the files' content, times, permissions and links. Extended attributes are not copied.
 

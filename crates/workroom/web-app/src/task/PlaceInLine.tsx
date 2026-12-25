@@ -18,7 +18,7 @@ export function PlaceInLine({ words, why, onFirst, onOut, children }: {
   return (
     <div role="status" data-place-in-line className="my-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-muted px-3 py-2 text-sm">
       <span className="min-w-0 basis-60 grow"><b className="font-semibold">{words}</b>{why ? <span className="text-muted-foreground">{` · ${why}`}</span> : null}</span>
-      <span className="flex flex-wrap gap-2">
+      <span className="flex flex-wrap items-center gap-2">
         {onFirst ? <Button size="sm" variant="outline" data-line="first" onClick={onFirst}>Let it go first</Button> : null}
         {children}
         {onOut ? <Button size="sm" variant="ghost" data-line="out" onClick={onOut}>Take it out of the line</Button> : null}

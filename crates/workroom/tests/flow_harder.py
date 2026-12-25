@@ -5,6 +5,19 @@ from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, processes_
     WORKROOM)
 
 
+def scope(unit):
+    """What this user's systemd says of a scope: its states, and the programs in it. No answer counts as settled."""
+    said = subprocess.run(["systemctl", "--user", "show", "-p", "ActiveState,SubState,Result,ControlGroup", unit],
+                          capture_output=True, text=True).stdout
+    found = {"ActiveState": ""} | dict(line.split("=", 1) for line in said.splitlines() if "=" in line)
+    group = found.pop("ControlGroup", "")
+    try:
+        found["programs"] = pathlib.Path(f"/sys/fs/cgroup{group}/cgroup.procs").read_text().split() if group else []
+    except OSError as why:
+        found["programs"] = str(why)
+    return found
+
+
 def review(base, others, name, which):
     """Faults found in review, each pinned by a check that failed before its fix: those of `which`, one after another,
     in a Workroom of their own that `name` names. The parts at the end of this file share them out."""
@@ -91,15 +104,35 @@ def review(base, others, name, which):
             units.append(v["turns"][-1]["unit"])
         check(held == 3 and processes_of(home, h) == [], "a stop asked while a turn is starting ends that turn, every time", f"{held} of 3")
         # systemd settles each turn's scope after its processes are gone: inactive (or unloaded), or failed.
-        # A busy machine's systemd takes its time over that; one that stays is named with its state.
-        state = lambda u: subprocess.run(["systemctl", "--user", "show", "-p", "ActiveState", "--value", u],
-                                         capture_output=True, text=True).stdout.strip()
+        # A busy machine's systemd takes its time over that; one that stays is named with all that systemd says of it.
         end = time.time() + 40
-        while (unsettled := {u: s for u in units if u and (s := state(u)) not in ("", "inactive", "failed")}) and time.time() < end:
+        while (unsettled := [u for u in units if u and scope(u)["ActiveState"] not in ("", "inactive", "failed")]) and time.time() < end:
             time.sleep(0.2)
-        check(not unsettled, "systemd settles the stopped turns' scopes", str(unsettled))
-        failed_units = [u for u in units if u and subprocess.run(["systemctl", "--user", "is-failed", "--quiet", u]).returncode == 0]
-        check(failed_units == [], "and no failed scope of such a turn is left in systemd's list", str(failed_units))
+        check(not unsettled, "systemd settles the stopped turns' scopes", str({u: scope(u) for u in units if u}))
+        failed_units = {u: s for u in units if u and (s := scope(u))["ActiveState"] == "failed"}
+        check(failed_units == {}, "and no failed scope of such a turn is left in systemd's list", str(failed_units))
+
+
+    def part37():
+        """the scope of a turn that was killed is ended once more when its program is gone, and before the next turn may start"""
+        # systemctl, with each order written down: what the two moments of a stop look like is not left to chance.
+        asked, ended, stand_in = base / "h37-asked", base / "h37-ended", base / "h37-systemctl"
+        stand_in.write_text(f'#!/bin/sh\necho "$*" >> "{asked}"\nexec /usr/bin/systemctl "$@"\n'); stand_in.chmod(0o755)
+        w = Workroom(base / "h37", {"WORKROOM_TEST_SYSTEMCTL": str(stand_in), "WORKROOM_TEST_ENDED_HOLD": str(ended)}).start(); others.append(w)
+        p = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-h37"))})["id"]
+        stops = lambda: [line for line in asked.read_text().splitlines() if " stop " in line] if asked.exists() else []
+        t = w.new_task(p, "say one", title="Ends"); w.ok("POST", f"/api/tasks/{t}/start"); v = w.wait(t, idle)
+        check(v["turns"][-1]["state"] == "done" and stops() == [], "a turn that ends by itself asks nothing more of systemd", str(stops()))
+        t = w.new_task(p, "say one\nsleep 60", title="Stopped"); w.ok("POST", f"/api/tasks/{t}/start")
+        v = w.wait(t, lambda v: "one" in says(v)); unit = v["turns"][-1]["unit"]
+        ended.write_text("")
+        w.ok("POST", f"/api/tasks/{t}/stop")
+        until(lambda: ended.read_text() == "waits", "the stopped turn to be over", 20, 0.02)
+        want = [f"--user stop --no-block {unit}"] if unit else []
+        before = stops(); ended.unlink(); v = w.wait(t, idle)
+        # Afterwards the next turn's scope, of the same name perhaps, would be ended with it.
+        check(v["turns"][-1]["state"] == "stopped" and before == want and stops() == want,
+              "a stopped turn's scope is ended once more before the next turn may start, and not after", f"{want} {before} {stops()}")
 
 
     def part5():
@@ -1484,7 +1517,7 @@ true
 # seconds: 37
 def harder(base, others):
     """A task's turns and its work: the network, the sign-in, stops, failed starts, and work that cannot come out."""
-    review(base, others, "harder", (1, 22, 2, 3, 4, 5, 6, 8, 9, 14, 10, 11, 12, 17))
+    review(base, others, "harder", (1, 22, 2, 3, 4, 37, 5, 6, 8, 9, 14, 10, 11, 12, 17))
 
 
 # fits: crates/workroom/src/engine/mod.rs crates/workroom/src/engine/composer/* crates/workroom/src/engine/chats.rs crates/agent/src/rules/*

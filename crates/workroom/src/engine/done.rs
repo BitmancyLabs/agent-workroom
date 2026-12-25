@@ -30,6 +30,29 @@ fn copy_words(tidied: &tidy::Tidied) -> String {
     }
 }
 
+/// Refuse while a copy of a project's files holds a merge under way, or files that no commit holds.
+fn nothing_open(wt: &Path) -> R<()> {
+    if worktree::merge_head(wt).is_some() {
+        return Err(no(
+            409,
+            "two versions are being combined in this task: let that end first, or discard it",
+        ));
+    }
+    match worktree::uncommitted_work(wt) {
+        Ok(0) => Ok(()),
+        Ok(n) => Err(no(
+            409,
+            format!(
+                "{n} file{} in the task's folder {} not committed yet: send the task a message about {}, or discard it",
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "is" } else { "are" },
+                if n == 1 { "it" } else { "them" },
+            ),
+        )),
+        Err(e) => Err(no(409, format!("what is in the task's folder could not be read: {e}"))),
+    }
+}
+
 impl Engine {
     /// `POST /api/tasks/N/done`: the person, or whoever drives the task for them, ends it.
     pub fn end_unchanged(&self, task_id: i64, by: &Driver) -> R<Value> {
@@ -50,7 +73,8 @@ impl Engine {
             && worktree::head(wt).is_ok_and(|tip| {
                 tip == seen
                     && worktree::same_files(wt, task["base_sha"].as_str().unwrap_or(""), &tip)
-            }))
+            })
+            && self.parts_with_work(task_id)?.is_empty())
     }
 
     /// End a task that changed nothing. `actor` is who did it, for the record, `more` what the entry says besides.
@@ -93,6 +117,7 @@ impl Engine {
                 copy_words(&tidied)
             )}),
         );
+        self.quiet_parts_end(task_id);
         self.set_task(task_id, TaskState::Done, "done");
         Ok(json!({"ok": true}))
     }
@@ -138,6 +163,12 @@ impl Engine {
             return Err(no(
                 409,
                 "this task is finished and waits to go into the project: take it out of the line first",
+            ));
+        }
+        if self.pull_row(id).is_some() {
+            return Err(no(
+                409,
+                "this task's work is in a pull request online: take that back first, or wait until it is merged",
             ));
         }
         if self.finish_combining(id) {
@@ -201,8 +232,12 @@ impl Engine {
                 "this task changed files: finish it to bring them in, or discard it",
             )
         };
-        if self.word_at_rest(task) != ANSWER {
+        let id = task["id"].as_i64().unwrap_or(0);
+        if self.word_at_rest(task) != ANSWER || !self.parts_with_work(id)?.is_empty() {
             return Err(differs());
+        }
+        for copy in self.copies_of_parts(id)? {
+            nothing_open(&copy.worktree)?;
         }
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         if !wt.is_dir() || !worktree::is_worktree(wt) {
@@ -213,24 +248,6 @@ impl Engine {
         if !worktree::same_files(wt, task["base_sha"].as_str().unwrap_or(""), &tip) {
             return Err(differs());
         }
-        if worktree::merge_head(wt).is_some() {
-            return Err(no(
-                409,
-                "two versions are being combined in this task: let that end first, or discard it",
-            ));
-        }
-        match worktree::uncommitted_work(wt) {
-            Ok(0) => Ok(()),
-            Ok(n) => Err(no(
-                409,
-                format!(
-                    "{n} file{} in the task's folder {} not committed yet: send the task a message about {}, or discard it",
-                    if n == 1 { "" } else { "s" },
-                    if n == 1 { "is" } else { "are" },
-                    if n == 1 { "it" } else { "them" },
-                ),
-            )),
-            Err(e) => Err(no(409, format!("what is in the task's folder could not be read: {e}"))),
-        }
+        nothing_open(wt)
     }
 }
