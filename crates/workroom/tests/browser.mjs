@@ -165,18 +165,30 @@ async function openBrowserOnce(profileParent, args) {
     // frame) moves what is above it, and a press aimed before that lands beside the control.
     const at = `(() => { const e = ${find}; if (!e) return null; const r = e.getBoundingClientRect();
       const x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
+      window.__aimed = e;
       return top && (top === e || e.contains(top)) ? { x, y } : null; })()`;
-    let x, y;
-    for (let i = 0; ; i++) {
+    // A note at the foot can also go in the very moment between the look and the press: the page says whether the press
+    // reached the control, the one looked at or the one that is there now. When it fell beside it, the control is pressed
+    // where it is then, as a person does, and the test says so: one that keeps moving away is a fault of the page.
+    const watch = `(() => { const aimed = window.__aimed, on = (e, t) => !!e && (e === t || e.contains(t)); window.__beside = false; removeEventListener("pointerdown", window.__pressed, true);
+      window.__pressed = (p) => { window.__beside = !on(aimed, p.target) && !on(${find}, p.target); };
+      addEventListener("pointerdown", window.__pressed, { capture: true, once: true }); })()`;
+    for (let i = 0, beside = 0; ; i++) {
       await settle();
       const one = await evaluate(at);
       // The same place a frame later: it holds still.
       const two = await evaluate(`new Promise((r) => requestAnimationFrame(() => r(${at})))`);
-      if (one && two && one.x === two.x && one.y === two.y) { ({ x, y } = two); break; }
+      if (one && two && one.x === two.x && one.y === two.y) {
+        await evaluate(watch);
+        for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...two, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+        await settle();
+        // A press that led to another page left nothing to ask there.
+        if (!(await evaluate("window.__beside === true").catch(() => false))) return;
+        console.log(`note   ${what} moved away under the press`);
+        if (++beside >= 2) throw new Error(`${what} moved away under the press, twice`);
+      }
       if (i >= 50) throw new Error(`${what} did not hold still, uncovered, to be tapped`);
     }
-    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
-    await settle();
   }
   await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: WATCH });
