@@ -185,7 +185,6 @@ shares Engine::prompt_or_queue
 shares Engine::versions_bind
 shares Engine::versions_note
 starts_after Engine::line_view
-task_agent Engine::org_limits
 task_agent Engine::org_of_task
 task_agent Engine::packages_bind
 task_agent Engine::shared_binds

@@ -176,7 +176,8 @@ impl Engine {
     }
 
     /// The task's agent held to what each other project it changes lets its own agents do: the stricter answer of both
-    /// to every request, and only the places on the network that both name.
+    /// to every request, and only the places on the network that both name. What each one's workspace holds it to is in
+    /// [`Engine::holds_task`].
     pub(super) fn held_to_parts(&self, task_id: i64, mut agent: AgentEntry) -> R<AgentEntry> {
         for part in self.parts_of(task_id)? {
             let other = self.project(part["project_id"].as_i64().unwrap_or(0))?;

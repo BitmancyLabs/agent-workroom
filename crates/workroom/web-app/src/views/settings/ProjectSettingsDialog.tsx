@@ -8,7 +8,7 @@ import { useAppState } from "../../lib/appState";
 import { useHere } from "../../lib/here";
 import { byId, hide } from "../../lib/overlay";
 import { CHOICE_WORDS, RULE_WORDS } from "../../lib/settingWords";
-import { valueWords, type LevelRow } from "../../lib/levels";
+import { heldWords, limitOn, valueWords, type LevelRow } from "../../lib/levels";
 import { WhereFrom } from "../Levels";
 import { openSettings, projectFns, projectQueued } from "../../lib/openSettings";
 import { SharedFolders } from "../../task/Shares";
@@ -86,7 +86,7 @@ export function ProjectSettingsDialog() {
         <div hidden={finding}><WhereFrom lv={v.levels} bare open={(level, row) => {
           // Each level opens where its value is changed: Settings for this computer, Organizations, or the row below.
           if (level === "computer") { hide("project-settings"); void openSettings(row?.section ?? "agent"); }
-          else if (level === "org") { hide("project-settings"); go(place("orgs")); }
+          else if (level === "org" || level === "workspace") { hide("project-settings"); go(place("orgs")); }
           else {
             const at = row ? document.querySelector<HTMLElement>(`#ps-body .setting[data-key="${row.key}"]`) : byId("ps-new-tasks");
             at?.scrollIntoView({ block: "center" }); at?.querySelector<HTMLElement>("button, input")?.focus();
@@ -107,8 +107,8 @@ export function ProjectSettingsDialog() {
                 id: `p${v.project}`, own: r.value, inherited: every,
                 from: r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
                 source: r.value === null ? (lr?.levels.computer !== null && lr?.levels.computer !== undefined ? "computer" : "builtin") : "project",
-                limit: lr?.levels.org ?? null, limitBy: v.levels?.org?.name,
-                note: lr?.not_as_set ? lr.not_as_set : lr?.held ? `${v.levels.org.name} holds this to ${valueWords(lr, lr.in_use)} for every project in it, so ${valueWords(lr, r.value ?? every)} is not used here.`
+                limit: limitOn(v.levels, lr).word, limitBy: limitOn(v.levels, lr).by,
+                note: lr?.not_as_set ? lr.not_as_set : lr?.held ? `${heldWords(v.levels, lr).slice(0, -1)}, so ${valueWords(lr, r.value ?? every)} is not used here.`
                   : lr?.list ? (r.value !== null ? "This list takes the place of this computer's list: it does not add to it." : "Uses this computer's list. A list set here takes its place, not adds to it.") : null,
                 resetWords: "Use every project's", unsetWords: `As every project (${words(every)})`,
                 means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",

@@ -220,11 +220,11 @@ def orgs(base, others):
         (folder / "org.md").write_text(good)
         check(h.call("POST", "/api/tasks", {"project_id": pb, "title": "x", "prompt": "x"})[0] == 200, "mended, it is used again with no restart")
 
-        # Workspaces, written by hand: read, and nothing of what an agent runs with changes.
+        # Workspaces, written by hand: read. What their limits and notes do is flow_workspace_rules.py's.
         shop, labs = folder / "workspaces" / "shop", folder / "workspaces" / "labs"
         shop.mkdir(parents=True); labs.mkdir()
         (shop / "workspace.md").write_text("---\nschema_version: 1\nname: The shop\nabout: What we sell\n---\n")
-        (labs / "workspace.md").write_text("---\nschema_version: 1\nname: Labs\nrules.commands: ask\n---\n")
+        (labs / "workspace.md").write_text("---\nschema_version: 1\nname: Labs\nrules.network: ask\n---\n")
         yes, before = h.ok("GET", "/api/consent")["hash"], cfg.read_text()
         own = lambda: next(p for p in h.ok("GET", "/api/state")["projects"] if p["id"] == pb)
         check("workspace" not in own(), "a project that names no workspace is in none", str(own())[:300])
@@ -232,7 +232,7 @@ def orgs(base, others):
         until(lambda: own().get("workspace") == "shop", "the project to be in its workspace", 10, 0.1)
         news = next(o for o in h.ok("GET", "/api/orgs")["orgs"] if o["id"] == "newsroom")
         check(news["ok"] and news["workspaces"][1] == {"id": "shop", "ok": True, "name": "The shop", "about": "What we sell", "projects": [pb]}
-              and news["workspaces"][0]["ok"] is False and "rules.commands" in {p["file"]: p["problem"] for p in news["problems"]}["orgs/newsroom/workspaces/labs/workspace.md"],
+              and news["workspaces"][0]["ok"] is False and "rules.network" in {p["file"]: p["problem"] for p in news["problems"]}["orgs/newsroom/workspaces/labs/workspace.md"],
               "an organization's workspaces are listed with their projects, and one whose file says more than a workspace can is said and not used", json.dumps(news)[:900])
         check(h.ok("GET", "/api/consent")["hash"] == yes and own()["own_settings"] == [], "being in one is no setting of the project's agents, and asks nothing again", str(own())[:300])
         r = subprocess.run([WORKROOM, "config", "orgs"], env=h.env, capture_output=True, text=True)
@@ -305,6 +305,8 @@ def orgs(base, others):
         wrong, none, gone, right, got = run("set", "workspace", "tea"), run("unset", "workspace"), run("get", "workspace"), run("set", "workspace", "marketing"), run("get", "workspace")
         check(wrong.returncode == 1 and 'no workspace "tea"' in wrong.stderr and none.returncode == 0 and gone.returncode == 1 and right.returncode == 0 and got.stdout.strip() == "marketing",
               "workroom config project DIR set, get and unset workspace", wrong.stderr + none.stdout + right.stdout + right.stderr + got.stdout)
+        check("limits no longer hold for the project" in none.stdout and "Limits and notes in the workspace's own file hold for the project's agents" in right.stdout,
+              "and it says what that changes for the project's agents", none.stdout + right.stdout)
         until(lambda: next(p for p in h.ok("GET", "/api/state")["projects"] if p["id"] == pw).get("workspace") == "marketing", "the running Workroom to follow", 10, 0.1)
         h.ok("POST", f"/api/projects/{pw}/settings", {"key": "workspace", "value": ""})
         (file.parent / "plan.txt").write_text("mine\n")

@@ -39,7 +39,7 @@ function WorkspaceDialog({ org, draft, onClose, onChanged }: { org: Of; draft: D
   return (
     <FormDialog id="workspace-form" open={draft !== null} onOpenChange={(open) => { if (!open) onClose(); }} busy={busy} onSubmit={() => void save()}
       title={d.id ? `Edit ${seen?.name ?? d.name}` : `Add a workspace to ${org.name}`} submit={d.id ? "Save" : "Add it"}
-      description="A part of your work with projects of its own, such as marketing or research. The side column lists its projects under its name. It changes nothing agents are told or may do.">
+      description="A part of your work with projects of its own, such as marketing or research. The side column lists its projects under its name.">
       <Field id="workspace-name" label="Name" error={missing ? NAME_FIRST : null}>
         {(p) => <TextInput {...p} value={d.name} maxLength={60} autoComplete="off" placeholder="e.g. Marketing" onChange={(e) => { setD({ ...d, name: e.target.value }); setMissing(false); setWhy(null); }} />}
       </Field>

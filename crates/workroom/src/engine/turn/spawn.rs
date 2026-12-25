@@ -216,6 +216,9 @@ impl Engine {
         if let Some(text) = self.org_note(ctx) {
             system.push_str(&text);
         }
+        if let Some(text) = self.workspace_note(ctx) {
+            system.push_str(&text);
+        }
         if let Some(text) = self.goal_note(ctx) {
             system.push_str(&text);
         }
@@ -287,6 +290,17 @@ impl Engine {
         let notes = task.org_notes.as_str().trim();
         (!notes.is_empty()).then(|| {
             format!("\n\nThis task belongs to the person's organization {name:?}. Its standing notes, which you follow:\n\n{notes}")
+        })
+    }
+
+    /// The standing notes of the workspace the task's project was in when the task was made, as they were then. They come
+    /// right after the organization's, which it is a part of.
+    pub(in crate::engine) fn workspace_note(&self, ctx: &TurnCtx) -> Option<String> {
+        let task = self.task(ctx.task_id).ok()?;
+        let name = task.workspace_name.as_str().trim();
+        let notes = task.workspace_notes.as_str().trim();
+        (!notes.is_empty()).then(|| {
+            format!("\n\nThis task belongs to {name:?}, a workspace (a part) of the person's organization. Its standing notes, which you follow:\n\n{notes}")
         })
     }
 

@@ -10,10 +10,10 @@
 // is changed. An organization's limit only holds a value back, so its level says "at most". The server works out which
 // level wins (GET /api/projects/N/settings, `levels`).
 import { useState, type ReactNode } from "react";
-import { Bot, Building2, ChevronDown, FolderGit2, Info, Lock, Monitor, Sparkles, Terminal, type LucideIcon } from "lucide-react";
+import { Bot, Building2, ChevronDown, FolderGit2, Info, Layers, Lock, Monitor, Sparkles, Terminal, type LucideIcon } from "lucide-react";
 import { StateBadge, type BadgeTone } from "@/components/workbench/state-badge";
 import { cn } from "@/lib/utils";
-import { levelName, valueWords, type Level, type LevelRow, type Levels } from "../lib/levels";
+import { heldWords, levelName, valueWords, type Level, type LevelRow, type Levels, type Names } from "../lib/levels";
 
 const STEPS: [Level | "task", string, string][] = [
   ["builtin", "Workroom's default", "When nobody chose"],
@@ -23,18 +23,22 @@ const STEPS: [Level | "task", string, string][] = [
   ["task", "Task", "Its agent, model and mode"],
 ];
 
-// The order, as a picture: farthest first, nearest last; the nearest one that sets a value wins.
-export function LevelsPicture({ here, id }: { here: Level; id: string }) {
+const WORKSPACE_STEP: typeof STEPS[number] = ["workspace", "Workspace", "Limits: only ever stricter"];
+
+// The order, as a picture: farthest first, nearest last; the nearest one that sets a value wins. `within`: the project is
+// in a workspace, which is then a step of its own.
+export function LevelsPicture({ here, id, within }: { here: Level; id: string; within?: boolean }) {
+  const steps = within ? [...STEPS.slice(0, 3), WORKSPACE_STEP, ...STEPS.slice(3)] : STEPS;
   return (
     <div id={id} className="levels-picture @container flex flex-col gap-3">
-      <ol className="m-0 grid list-none gap-2.5 p-0 @xl:grid-cols-5 @xl:gap-3" aria-label="The levels a value passes through, farthest first">
-        {STEPS.map(([level, name, what], i) => {
+      <ol className={cn("m-0 grid list-none gap-2.5 p-0 @xl:gap-3", within ? "@xl:grid-cols-6" : "@xl:grid-cols-5")} aria-label="The levels a value passes through, farthest first">
+        {steps.map(([level, name, what], i) => {
           const on = level === here;
           return (
             <li key={level} data-step={level} aria-current={on ? "step" : undefined}
               className={cn("relative flex min-w-0 items-start gap-2.5 @xl:flex-col @xl:gap-1.5",
                 // The line to the next step, beside the numbers on a wide card.
-                i < STEPS.length - 1 && "@xl:after:absolute @xl:after:left-8 @xl:after:-right-2 @xl:after:top-3 @xl:after:h-px @xl:after:bg-border @xl:after:content-['']")}>
+                i < steps.length - 1 && "@xl:after:absolute @xl:after:left-8 @xl:after:-right-2 @xl:after:top-3 @xl:after:h-px @xl:after:bg-border @xl:after:content-['']")}>
               <span className={cn("wb-num flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-semibold",
                 on ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>{i + 1}</span>
               <span className="flex min-w-0 flex-col">
@@ -47,7 +51,7 @@ export function LevelsPicture({ here, id }: { here: Level; id: string }) {
       </ol>
       <p className="text-pretty text-xs text-muted-foreground">
         Each level can change what the one before it set, and the last one that sets a value wins. An organization never
-        loosens a value: its limits only hold one back. A project's list of places or folders takes the place of this
+        loosens a value: its limits only hold one back{within ? ", and so do its workspace's" : ""}. A project's list of places or folders takes the place of this
         computer's list; it does not add to it. A change is used without a restart.
       </p>
     </div>
@@ -58,7 +62,9 @@ export type LevelOpen = (level: Level, row: LevelRow | null) => void;
 
 // Where a value comes from, as one pill: its words, an icon that repeats them, and a tone.
 type Source = { words: string; icon: LucideIcon; tone: BadgeTone };
-function sourceOf(r: LevelRow, org: string): Source {
+function sourceOf(r: LevelRow, names: Names): Source {
+  const { org } = names;
+  if (r.from === "workspace") return { words: `Held back by ${levelName("workspace", names)}`, icon: Lock, tone: "caution" };
   if (r.held && r.from !== "org") return { words: "Held back on this computer", icon: Lock, tone: "caution" };
   if (r.held) return { words: `Held back by ${org}`, icon: Lock, tone: "caution" };
   if (r.from === "project") return { words: "This project", icon: FolderGit2, tone: "info" };
@@ -70,24 +76,25 @@ function sourceOf(r: LevelRow, org: string): Source {
   }
   return { words: "Workroom's default", icon: Sparkles, tone: "pending" };
 }
-const LEVEL_ICON: Record<Level, LucideIcon> = { builtin: Sparkles, computer: Monitor, org: Building2, project: FolderGit2 };
+const LEVEL_ICON: Record<Level, LucideIcon> = { builtin: Sparkles, computer: Monitor, org: Building2, workspace: Layers, project: FolderGit2 };
 
 // One level of a setting, inside its opened row: the level's name over its value; the one in use raised. A level that
 // can be changed is a button to where it is changed; Workroom's own default, and a value from the environment, are not.
-function Stop({ r, level, org, open }: { r: LevelRow; level: Level; org: string; open?: LevelOpen }) {
-  const v = r.levels[level];
-  const words = level === "org" && v !== null ? `at most ${valueWords(r, v)}` : valueWords(r, v);
+function Stop({ r, level, names, open }: { r: LevelRow; level: Level; names: Names; open?: LevelOpen }) {
+  const v = r.levels[level] ?? null;
+  const words = (level === "org" || level === "workspace") && v !== null ? `at most ${valueWords(r, v)}` : valueWords(r, v);
   const on = r.from === level && r.in_use !== null;
   const wouldWin: Level = r.levels.project !== null ? "project" : r.levels.computer !== null ? "computer" : "builtin";
   // A value the organization held back is crossed out where it was set.
   const crossed = r.held && level === wouldWin;
   const env = level === "computer" && v !== null && r.computer_by === "environment";
-  const can = level !== "builtin" && !env && !!open;
+  // A workspace's limits are changed in its file only: no place on the page has them.
+  const can = level !== "builtin" && level !== "workspace" && !env && !!open;
   const Icon = LEVEL_ICON[level];
-  const title = env ? `From ${r.variable}: change it where Workroom is started` : can ? `Change it in ${levelName(level, org)}` : words || undefined;
+  const title = env ? `From ${r.variable}: change it where Workroom is started` : can ? `Change it in ${levelName(level, names)}` : words || undefined;
   const body = <>
     <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-      <Icon className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{levelName(level, org)}</span>
+      <Icon className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{levelName(level, names)}</span>
       {on ? <span className="ml-auto shrink-0 font-semibold text-primary">In use</span> : null}
     </span>
     <span className={cn("block max-w-full truncate text-sm", v === null ? "text-muted-foreground" : "font-medium", crossed && "line-through decoration-2")}>
@@ -103,18 +110,19 @@ function Stop({ r, level, org, open }: { r: LevelRow; level: Level; org: string;
 }
 
 // Every level of one setting, farthest first, then what a person may need to know about it.
-function Chain({ r, org, open }: { r: LevelRow; org: string; open?: LevelOpen }) {
-  const levels = (["builtin", "computer", "org", "project"] as Level[]).filter((l) => (l !== "org" || r.org_can) && (l !== "project" || r.project_can));
+function Chain({ lv, r, names, open }: { lv: Levels; r: LevelRow; names: Names; open?: LevelOpen }) {
+  const levels = lv.order.filter((l) => (l !== "org" || r.org_can) && (l !== "workspace" || r.levels.workspace !== undefined) && (l !== "project" || r.project_can));
   const notes: [LucideIcon, string][] = [];
   if (r.not_as_set) notes.push([Lock, r.not_as_set]);
-  else if (r.held) notes.push([Lock, `${org} holds this to ${valueWords(r, r.in_use)} for every project in it. Its limits are changed on Organizations.`]);
+  else if (r.held) notes.push([Lock, `${heldWords(lv, r)} ${r.from !== "workspace" ? "Its limits are changed on Organizations." : "Its limits are in its own file, workspace.md."}`]);
+  if (r.for_everyone) notes.push([Info, `${names.org} sets this for everyone: a workspace or a project can only be stricter.`]);
   if (r.list && r.project_can) notes.push([Info, r.levels.project !== null
     ? "This project's list takes the place of this computer's list: it does not add to it."
     : "Uses this computer's list. A list set for this project would take its place, not add to it."]);
   return (
     <div className="levels-chain flex flex-col gap-2 px-3 pb-3">
       <div className="flex flex-wrap gap-1 rounded-xl bg-muted/60 p-1" role="group" aria-label={`Every level of ${r.label}, farthest first`}>
-        {levels.map((l) => <Stop key={l} r={r} level={l} org={org} open={open} />)}
+        {levels.map((l) => <Stop key={l} r={r} level={l} names={names} open={open} />)}
       </div>
       {notes.map(([Icon, text]) => (
         <p key={text} className={cn("flex items-start gap-1.5 text-xs text-muted-foreground", Icon === Info && "levels-list-note")}>
@@ -127,9 +135,10 @@ function Chain({ r, org, open }: { r: LevelRow; org: string; open?: LevelOpen })
 
 // One setting: its name, its value (in mono: a path or a list may be long, so it is cut short, all of it on hover),
 // and where it comes from. The whole row opens every level of it.
-function Row({ r, org, open, quiet }: { r: LevelRow; org: string; open?: LevelOpen; quiet?: boolean }) {
+function Row({ lv, r, open, quiet }: { lv: Levels; r: LevelRow; open?: LevelOpen; quiet?: boolean }) {
   const [shown, setShown] = useState(false);
-  const s = sourceOf(r, org);
+  const names: Names = { org: lv.org.name, workspace: lv.workspace?.name };
+  const s = sourceOf(r, names);
   const value = valueWords(r, r.in_use);
   return (
     <li className="levels-row min-w-0" data-level-key={r.key} data-from={r.from} data-in-use={r.in_use ?? ""}>
@@ -144,7 +153,7 @@ function Row({ r, org, open, quiet }: { r: LevelRow; org: string; open?: LevelOp
         </span>
         <ChevronDown className="col-start-3 row-start-1 size-4 text-muted-foreground transition-transform duration-200 group-aria-expanded:rotate-180 @xl:col-start-4" aria-hidden />
       </button>
-      {shown ? <Chain r={r} org={org} open={open} /> : null}
+      {shown ? <Chain lv={lv} r={r} names={names} open={open} /> : null}
     </li>
   );
 }
@@ -167,7 +176,6 @@ function Fold({ id, summary, icon: Icon, children }: { id: string; summary: stri
 // Only what something other than Workroom's default decides is listed; the rest is counted, and folded.
 export function WhereFrom({ lv, open, prefix = "ps", bare }: { lv: Levels | undefined; open?: LevelOpen; prefix?: string; bare?: boolean }) {
   if (!lv) return null;
-  const org = lv.org.name;
   const nw = lv.new_work;
   const decided = lv.rows.filter((r) => r.held || (r.from !== "builtin" && r.from !== "none" && r.in_use !== null));
   // The default login's program is what "New work runs as" already answers; its built-in word would only contradict an
@@ -186,23 +194,29 @@ export function WhereFrom({ lv, open, prefix = "ps", bare }: { lv: Levels | unde
           {nw.in_use && nwWhy ? <span className="flex items-center gap-1 text-xs text-muted-foreground"><NwIcon className="size-3.5 shrink-0" aria-hidden />{nwWhy}</span> : null}
         </span>
       </div>
+      {lv.workspace?.problem ? (
+        <p id={`${prefix}-levels-workspace`} className="m-0 flex items-start gap-1.5 break-words px-3 text-sm">
+          <Lock className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="min-w-0">{`The workspace ${lv.workspace.name} cannot be used, so everything it could hold back is held back: ${lv.workspace.problem}.`}</span>
+        </p>
+      ) : null}
       <div className="flex min-w-0 flex-col gap-1">
         <h4 id={`${prefix}-levels-summary`} className="m-0 flex items-baseline gap-2 px-3 font-mono text-xs font-normal text-muted-foreground">
           <span>Changed from Workroom's defaults</span><span className="wb-num rounded-full bg-muted px-1.5 font-semibold text-foreground">{decided.length}</span>
         </h4>
         {decided.length
-          ? <ul id={`${prefix}-levels-list`} className="m-0 flex list-none flex-col p-0">{decided.map((r) => <Row key={r.key} r={r} org={org} open={open} />)}</ul>
+          ? <ul id={`${prefix}-levels-list`} className="m-0 flex list-none flex-col p-0">{decided.map((r) => <Row key={r.key} lv={lv} r={r} open={open} />)}</ul>
           : <><ul id={`${prefix}-levels-list`} hidden /><p className="flex items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground">
             <Sparkles className="size-4 shrink-0" aria-hidden />Nothing yet: every setting uses Workroom's default. Change one below, in Settings, or on Organizations.</p></>}
       </div>
       <div className="flex min-w-0 flex-col border-t border-border pt-2">
         {defaults.length ? (
           <Fold id={`${prefix}-levels-defaults`} icon={Sparkles} summary={`${defaults.length} more use Workroom's default`}>
-            <ul className="m-0 flex list-none flex-col p-0">{defaults.map((r) => <Row key={r.key} r={r} org={org} open={open} quiet />)}</ul>
+            <ul className="m-0 flex list-none flex-col p-0">{defaults.map((r) => <Row key={r.key} lv={lv} r={r} open={open} quiet />)}</ul>
           </Fold>
         ) : null}
         <Fold id={`${prefix}-levels-how`} icon={Info} summary="How levels work">
-          <div className="px-3 pb-2 pt-1"><LevelsPicture here="project" id={`${prefix}-levels-picture`} /></div>
+          <div className="px-3 pb-2 pt-1"><LevelsPicture here="project" id={`${prefix}-levels-picture`} within={!!lv.workspace} /></div>
         </Fold>
       </div>
     </div>
