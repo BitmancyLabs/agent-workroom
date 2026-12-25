@@ -57,5 +57,19 @@ try {
   for (const f of ["ahead", "rest"]) rmSync(`${w.base}/${f}`);
   await b.until(`/checked its work: all good/.test(document.querySelector("#stream")?.textContent ?? "")`, "the run to go on", 40000);
   ok(!/it waits for/.test(await b.text("#stream")), "a run whose copy is not whole yet says that it waits for it, and then runs", await b.text("#stream"));
+
+  // The kept build is damaged, and the command fails by now: the one in its place fails too.
+  await post(`/api/projects/${pid}/check-command`, { command: "", quick: "true", ready: "exit 4" });
+  const said = async () => JSON.parse((await project()).ready_said);
+  await waitFor(async () => /ended with 4/.test((await said()).why ?? ""), "the build that fails");
+  writeFileSync(`${w.base}/data/check-builds/s${pid}/build/out/all`, "other\n");
+  const finds = (await post("/api/tasks", { project_id: pid, title: "Finds the damage", prompt: 'wr run_check {"command": "test -e x || true"}', mode: "accept-edits" })).id;
+  await post(`/api/tasks/${finds}/start`);
+  await waitFor(async () => { const s = await said(); return s.damaged && s.commit; }, "the one in its place to fail");
+  await w.open("tasks");
+  await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.until(`/ended with 4.*Workroom tries again after .*\\d:\\d\\d.*, or when the project changes\\.$/.test(document.querySelector("#ps-check-ready-said p")?.textContent ?? "")`, "when it tries again", 10000);
+  ok(!/the one before/.test(await b.text("#ps-check-ready-said")), "where a damaged build could not be replaced the settings say when Workroom tries again, and of no build before it", await b.text("#ps-check-ready-said"));
+  await w.shot("ready-build-damaged.png");
 } catch (e) { await w.done(e); }
 await w.done();

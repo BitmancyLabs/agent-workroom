@@ -15,7 +15,8 @@
   waits         GitHub has made the run and does not begin it while the file `wait` is in the state folder: the commit
                 has no check and no check suite, and its run reads "pending"; then both jobs pass. A run that was
                 cancelled meanwhile, or while the file `gone` is there, has ended and has no check either. While the
-                file `refuse-runs` is there, the question which runs the commit has is refused
+                file `refuse-runs` is there, the question which runs the commit has is refused; while `refuse-cancel`
+                is, the ask to cancel its run, for lack of permission
   norun         the project's CI does not run on the pushed branch: no check, no check suite and no run
 The second time it fails in another test than the first time.
 After the ask it goes as on GitHub, one step at each look at the commit's checks: first nothing has changed (the old
@@ -106,6 +107,9 @@ if m and run_of(m.group(1))["calc"] in ("waits", "norun"):
     sys.exit(0)
 m = re.match(r"repos/acme/widget/actions/runs/(\d+)/cancel$", path)
 if m and post and run_of(kept("run-" + m.group(1)))["calc"] == "waits":
+    if os.path.exists(os.path.join(state, "refuse-cancel")):
+        sys.stderr.write("gh: Resource not accessible by personal access token (HTTP 403)\n")
+        sys.exit(1)
     kept("cancelled-" + m.group(1), True)
     print("{}")
     sys.exit(0)

@@ -101,6 +101,8 @@ def check_ci_again(base, others):
     check(end["state"] == "failed" and posts == ["rerun-failed-jobs"] and "1 of 2 checks did not pass (page)" in end["why"]
           and "Not run once more: GitHub did not take the ask." in end["output"] and "HTTP 403" in end["output"],
           "when GitHub refuses the ask the failure stands, and the output says what GitHub said", json.dumps([end, posts])[:900])
+    check(end["output"].count('needs the permission "Actions: Read and write" for acme/widget') == 1,
+          "and it names, once, the permission that the key gh uses lacks", json.dumps(end["output"])[:1500])
 
     end, posts = ends("before")
     check(end["state"] == "passed" and posts == [] and end["why"].startswith("only the second time. The first time, some checks did not pass"),

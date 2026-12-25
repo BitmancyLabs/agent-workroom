@@ -126,9 +126,16 @@ try {
   // ------------------------------------------------------------------ signed out, and in with it
   await b.click("[data-sign-in] button");
   await b.wait("#signin", 15000);
+  // The page asks the server first whether there is a password. Its answer is held back until the person has gone on.
+  const { identifier: held } = await b.send("Page.addScriptToEvaluateOnNewDocument", { source: "{ const real = window.fetch; window.fetch = async (...asked) => { window.fetch = real; const answer = await real(...asked); await new Promise((go) => { window.answerNow = go; }); return answer; }; }" });
   await signInPage(b);
   ok(/workroom password set/.test(await b.text("#signin-part")) && !/made|today/.test(await b.text("#signin-part").then((t) => t.replace("if you made one", ""))), "the sign-in page offers it beside the terminal, and does not say whether there is one", await b.text("#signin-part"));
   await b.click("#forgot");
+  await b.until("!!window.answerNow", "the server's answer", 10000);
+  await b.evaluate("window.answerNow(); 1");
+  await b.settle();
+  await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: held });
+  ok(await b.visible("#code-part") && !(await b.visible("#signin-part")), "a late answer of the server leaves the form that was opened meanwhile");
   await everySize(b, "the form", "main", "#code-part :is(p, input, button, label)", "#with-code");
   await useOnPage(b, codes[1], next, third);
   ok(await said(b, "#code-error", "differ"), "two passwords that differ are not sent");
