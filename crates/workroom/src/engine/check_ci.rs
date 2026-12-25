@@ -492,6 +492,20 @@ impl Again {
     }
 }
 
+/// Which permission gh's key lacks, in a sentence, when `said` (what gh printed as GitHub refused to start or stop a
+/// run of `owner/repo`) shows a refusal for lack of it; None for any other refusal. GitHub also answers 403 past its
+/// rate limit and for a run it cannot run again ("this workflow run ..."): no permission helps there.
+fn key_lacks(said: &str, (owner, repo): (&str, &str)) -> Option<String> {
+    let lower = said.to_lowercase();
+    let other = lower.contains("rate limit") || lower.contains("workflow run");
+    (lower.contains("resource not accessible by") || (lower.contains("http 403") && !other)).then(|| {
+        format!(
+            "The key that gh uses on this computer may read the runs of {owner}/{repo} but may not start or stop them: \
+             it needs the permission \"Actions: Read and write\" for {owner}/{repo}, set in the key's settings on GitHub."
+        )
+    })
+}
+
 /// Waits as long as `wait`, or until the check is to stop: whether it is.
 fn stopped_within(stop: &AtomicBool, wait: Duration) -> bool {
     let until = std::time::Instant::now() + wait;
@@ -505,12 +519,16 @@ fn stopped_within(stop: &AtomicBool, wait: Duration) -> bool {
 }
 
 impl Engine {
-    /// Cancel one workflow run: whether GitHub took it.
-    fn ci_cancel(&self, dir: &Path, (owner, repo): (&str, &str), id: &str) -> bool {
+    /// Cancel one workflow run: what gh said when GitHub did not take it.
+    fn ci_cancel(
+        &self,
+        dir: &Path,
+        (owner, repo): (&str, &str),
+        id: &str,
+    ) -> Result<String, String> {
         let path = format!("repos/{owner}/{repo}/actions/runs/{id}/cancel");
         let args = ["api", "-X", "POST", &path];
         self.ci_run(dir, "gh", &args, crate::ask::MAX_ANSWER)
-            .is_ok()
     }
 
     /// Which time a workflow run runs (1: the first) and whether it has ended; None when gh could not say.
@@ -550,7 +568,10 @@ impl Engine {
                 &["api", "-X", "POST", &path],
                 crate::ask::MAX_ANSWER,
             )
-            .map_err(|e| format!("Not run once more: GitHub did not take the ask. {e}\n"))?;
+            .map_err(|e| {
+                let lacks = key_lacks(&e, (owner, repo)).map_or(String::new(), |l| l + "\n");
+                format!("Not run once more: GitHub did not take the ask. {e}\n{lacks}")
+            })?;
         }
         Ok(Again {
             runs: ids,
@@ -582,6 +603,7 @@ impl Engine {
         let (mut answered, mut asked) = (false, false);
         let mut found: Vec<String> = Vec::new();
         let mut refused: Vec<String> = Vec::new();
+        let mut lacks: Option<String> = None;
         for look in 0..STOP_LOOKS {
             if look > 0 {
                 std::thread::sleep(Duration::from_secs(3));
@@ -596,8 +618,12 @@ impl Engine {
                 let new = !found.iter().any(|f| f == id);
                 if new && id.bytes().all(|b| b.is_ascii_digit()) {
                     found.push(id.to_string());
-                    if *status != "completed" && !self.ci_cancel(dir, (owner, repo), id) {
+                    if *status == "completed" {
+                        continue;
+                    }
+                    if let Err(e) = self.ci_cancel(dir, (owner, repo), id) {
                         refused.push(id.to_string());
+                        lacks = lacks.or_else(|| key_lacks(&e, (owner, repo)));
                     }
                 }
             }
@@ -615,9 +641,10 @@ impl Engine {
             "The check was stopped, and with it what still ran of this commit in the project's CI.\n".into()
         } else {
             format!(
-                "The check was stopped. GitHub did not let Workroom stop {} of its runs, which go on there and are not read: {}.\n",
+                "The check was stopped. GitHub did not let Workroom stop {} of its runs, which go on there and are not read: {}.\n{}",
                 refused.len(),
-                refused.join(", ")
+                refused.join(", "),
+                lacks.map_or(String::new(), |l| l + "\n")
             )
         }
     }
@@ -641,7 +668,7 @@ impl Engine {
     /// stopped (the sign-in may not allow it) runs on, and its end is not read.
     fn ci_stop_rest(&self, dir: &Path, (owner, repo): (&str, &str), runs: &[Run]) -> Vec<String> {
         for id in unfinished_runs(runs) {
-            self.ci_cancel(dir, (owner, repo), &id);
+            let _ = self.ci_cancel(dir, (owner, repo), &id);
         }
         runs.iter().filter(|r| !r.2).map(|r| r.1.clone()).collect()
     }
@@ -1040,20 +1067,22 @@ impl Engine {
                 }
                 if started.elapsed() > whole {
                     // Given up: the run goes too, so that it holds no later check of the branch.
-                    let stopped = waiting
+                    let refused: Vec<String> = waiting
                         .iter()
-                        .filter(|id| self.ci_cancel(dir, (owner, repo), id))
-                        .count();
+                        .filter_map(|id| self.ci_cancel(dir, (owner, repo), id).err())
+                        .collect();
+                    let lacks = refused.iter().find_map(|e| key_lacks(e, (owner, repo)));
                     return ended(
                         "error",
                         format!(
-                            "the project's CI had not begun the commit's run after {}: it waited there for a free machine, or behind an earlier run of the same branch. {}",
+                            "the project's CI had not begun the commit's run after {}: it waited there for a free machine, or behind an earlier run of the same branch. {}{}",
                             minutes(whole),
-                            if stopped == waiting.len() {
+                            if refused.is_empty() {
                                 "Workroom stopped the run there"
                             } else {
                                 "Workroom could not stop the run there, so it may still begin; it is not read"
-                            }
+                            },
+                            lacks.map_or(String::new(), |l| format!(". {l}"))
                         ),
                         &said,
                     );
@@ -1808,6 +1837,30 @@ mod tests {
         assert!(again_once(
             &json!({"check_ci": "github", "check_ci_again": "once"})
         ));
+    }
+
+    #[test]
+    fn a_key_that_may_not_start_or_stop_a_run_is_told_which_permission_it_lacks() {
+        let at = ("acme", "widget");
+        for said in [
+            "`gh api` ended with 1: gh: Resource not accessible by personal access token (HTTP 403)",
+            "`gh api` ended with 1: gh: Must have admin rights to Repository. (HTTP 403)",
+        ] {
+            let words = key_lacks(said, at).expect("a permission is lacking");
+            assert!(
+                words.contains("\"Actions: Read and write\" for acme/widget"),
+                "{words}"
+            );
+            assert!(!words.contains('\n'), "{words}");
+        }
+        for said in [
+            "`gh api` ended with 1: gh: Server Error (HTTP 502)",
+            "`gh api` ended with 1: gh: Cannot cancel a workflow run that is completed. (HTTP 409)",
+            "`gh api` ended with 1: gh: API rate limit exceeded for user ID 1. (HTTP 403)",
+            "`gh api` ended with 1: gh: Unable to retry this workflow run because it was created over a month ago (HTTP 403)",
+        ] {
+            assert_eq!(key_lacks(said, at), None, "{said}");
+        }
     }
 
     #[test]

@@ -481,7 +481,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    names, and most real faults name none (a changed file that breaks another file's test): they reach the agent
    one run later. There is no third time: GitHub counts the times a run has run, so a Workroom that restarted
    meanwhile waits for the run it finds and does not ask again. When GitHub refuses the ask, the first failure
-   stands and the output says why. The 45 minutes hold for both
+   stands and the output says why. Where GitHub refuses that ask, or the ask to cancel a run of a check that is
+   stopped or gives up waiting for the run to begin, for lack of permission, the check also says once which
+   permission gh's key needs ("Actions: Read and write" for the repository). The 45 minutes hold for both
    times together: past them the check could not run, which goes to you and not to the agent.
    What else a check may use is yours to turn on, for each project: sandboxes of its own (the calls
    that takes are open in the check's sandbox, which has no relay to the network; of the agents, they are open to Claude
