@@ -487,7 +487,8 @@ RULES = [
 
 # What every file of a kind gets besides. A file that only these match is one nothing is known about.
 WIDE = [
-    ("crates/*.rs", "checks:module_loops checks:project_folder checks:leak_gate_list"),
+    ("crates/*.rs", "checks:module_loops checks:project_folder checks:leak_gate_list checks:old_git"),
+    (TESTS + "*.py", "checks:old_git"),
     ("crates/workroom/src/engine/*.rs", "checks:engine_areas"),
     ("scripts/*.py", "checks:vendored checks:leak_gate_list"),
     (APP + "*", "types web-lib.mjs"),
