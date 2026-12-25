@@ -395,7 +395,7 @@ impl Engine {
                     "This message went in while the agent was at work, so the new task begins before that turn, which you began with “{}”.",
                     subject_line(words, 80).trim_end_matches('.'))),
                 "outside": "The files and the conversation are as they were then. What was done outside the task stays done: a \
-                    message that was sent, a page that was published.",
+                    message that was sent, a page that was published, a note its agent saved for the project.",
             },
             "conversation": if from.nothing_before { Value::Null } else { self.conversation_told(&from, &project)? },
         }))

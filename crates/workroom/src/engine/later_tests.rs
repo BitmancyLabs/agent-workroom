@@ -306,7 +306,7 @@ fn what_cannot_be_put_aside_says_why() {
     let works = at_rest(&e, p, "state = 'working'");
     let theirs = at_rest(&e, p, &format!("driver = 'script', driver_ts = {}", now()));
     for id in [works, theirs] {
-        assert!(refused(&e, id, json!({})).contains("Nothing on this task waits for you"));
+        assert!(refused(&e, id, json!({})).contains("doesn't need you now"));
     }
     // The line of finished work stands still on it.
     sql(&e, "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, still) VALUES (?1, 1, 1, 9, 1, 'waits', 'a', 'x')", id);

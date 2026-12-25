@@ -170,7 +170,10 @@ impl Engine {
             return Err(no(409, format!("This can't be put aside. {why}.")));
         }
         if said["who"] != "you" {
-            return Err(no(409, "Nothing on this task waits for you now."));
+            return Err(no(
+                409,
+                "This task doesn't need you now, so there is nothing to put aside.",
+            ));
         }
         // It would go on without the person having seen it again: a little before that it is back.
         let goes_on = said["goes_on"].as_i64().filter(|on| *on > at);

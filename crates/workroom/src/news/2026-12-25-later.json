@@ -3,7 +3,7 @@
   "time": "14:18",
   "kind": "new",
   "title": "Put a card aside until later",
-  "body": "A card in Needs you has a Later button: for 3 hours, until tomorrow or next week, until a time you pick, or until something happens. It comes back by itself, and earlier if something new needs you. Its work goes on meanwhile.",
+  "body": "A card in Needs you has a Later button: for 3 hours, until tomorrow or next week, until a time you pick, or until something happens. It comes back by itself, and earlier if something new needs you. Nothing else about it changes.",
   "open": "needs",
   "moved": []
 }
