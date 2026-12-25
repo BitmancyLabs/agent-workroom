@@ -31,6 +31,13 @@ class Trials(Agents):
     def ended(self, tasks):
         return ["\n".join(says(answer_all(self.h, t))) for t in tasks]
 
+    def said_last(self, t):
+        """What a task's last turn has said, once its agent has said what it was told (`argv`); empty before."""
+        events = self.h.task(t)["events"]
+        last = max(i for i, e in enumerate(events) if e["kind"] == "prompt")
+        said = "\n".join(says({"events": events[last:]}))
+        return said if "Be careful." in said else ""
+
     def state(self, t):
         return self.h.task(t)["task"]["state"]
 
@@ -111,7 +118,8 @@ def trials(base, others):
         h.wait(x, lambda v: len(v["turns"]) == 2 and v["turns"][-1]["state"] == "running")
     trial = a.waiting()[0]["trial"]
     check(trial["runs"] and trial["try"] == again["id"] and trial["text"] == "My own words.", "after a restart both go on, and the card says the second trial", json.dumps(trial))
-    words = [h.task(x)["turns"] and "\n".join(says(h.task(x))) for x in t2]
+    # What each is told now, after the restart: a turn runs a moment before its agent has said it.
+    words = [until(lambda: a.said_last(x), "the agent to say what it was told") for x in t2]
     check("My own words." not in words[0] and "My own words." in words[1] and WORDS not in words[1], "what is tried is the person's own words", json.dumps(words)[-900:])
 
     # Approved while it still runs.
