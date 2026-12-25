@@ -229,7 +229,6 @@ impl Engine {
                 },
             ));
         }
-        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_AFTER_CHOICE"));
         self.settle_tries();
         self.try_view(project_id, id)
     }
@@ -333,8 +332,13 @@ impl Engine {
                 ),
                 [],
             )
-        });
-        for t in undone.unwrap_or_default() {
+        })
+        .unwrap_or_default();
+        // Held here, a choice is written and nothing of it is settled: whoever looks next waits for the lock, the clock too.
+        if !undone.is_empty() {
+            crate::test_hooks::wait(test_hook!("WORKROOM_TEST_AFTER_CHOICE"));
+        }
+        for t in undone {
             let by = t["chosen_by"].as_str().unwrap_or("");
             people::by(by, || self.settle_try(&t, !by.is_empty()));
         }
