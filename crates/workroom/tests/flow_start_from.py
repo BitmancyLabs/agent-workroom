@@ -82,7 +82,7 @@ def start_from(base, others):
     f = form(h, t, said[1])
     copy = f["conversation"]["copy"]
     check(f["title"] == "" and f["told"]["from"] == "Goes on from before your second message in Paint the fence." and f["told"]["into"] is None
-          and "stays done" in f["told"]["outside"] and copy["kind"] == f["kind"] and "copy of the conversation" in copy["said"]
+          and "stays done" in f["told"]["outside"] and "a note its agent saved" in f["told"]["outside"] and copy["kind"] == f["kind"] and "copy of the conversation" in copy["said"]
           and copy["again"] == "The task worked a few minutes ago, so most of it is cheap to read again.", "from a later one it says where it goes on from, and how", json.dumps(f))
     check(f["files"] == [{**notes, "text": "the notes of the second\n"}, sheet], "with the files of that message, also where an earlier one had the same name", json.dumps(f["files"]))
 

@@ -55,7 +55,7 @@ export function backWords(t: any): string {
 export async function putAside(id: number, shown: string[] | undefined, at?: number): Promise<void> {
   logAction("task.later", { id });
   const done: any = await act(() => api("POST", `/api/tasks/${id}/later`, { waits_for: shown, ...(at ? { until: at } : {}) }));
-  if (done) toast(`Put aside ${untilWords(done.later.until)}. Its work goes on.`, false, { label: "Undo", run: () => void bringBack(id) });
+  if (done) toast(`Put aside ${untilWords(done.later.until)}. Nothing else about it changes.`, false, { label: "Undo", run: () => void bringBack(id) });
 }
 export async function bringBack(id: number): Promise<void> {
   logAction("task.later_over", { id });

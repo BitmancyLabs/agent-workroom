@@ -2589,7 +2589,8 @@ same task begun anew.
   conversation and under Links where the other is, and the new one offers to archive the first.
 - **The files are as they were** when that message came. A message that was sent into a running turn has no such moment of
   its own: the new task begins before that turn, and the form says before which words.
-- **What was done outside the task stays done**: a message that was sent, a page that was published.
+- **What was done outside the task stays done**: a message that was sent, a page that was published. So does a note its
+  agent saved for the project after that message, and the new task's agent can read it as any other can.
 - **What its agent knows.** Claude Code, with the same account and as the same named agent, goes on in a copy of the
   conversation that ends before that message. It knows all that was said until then and nothing after. It reads that
   first, so its first answer costs more than the next ones; the form says how much of it is cheap to read again. Any other
