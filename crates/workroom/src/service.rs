@@ -20,7 +20,7 @@
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpStream};
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use fence::session::SYSTEMCTL;
@@ -143,14 +143,29 @@ pub fn this_command() -> String {
     }
 }
 
-/// `systemctl --user WORDS`, its output passed through.
+/// `systemctl --user WORDS`, its output passed through. Every start and restart asked here is one a person asked for.
 fn systemctl(words: &[&str]) -> Result<(), String> {
-    let status = Command::new(SYSTEMCTL)
-        .arg("--user")
-        .args(words)
-        .stdin(Stdio::null())
-        .status()
-        .map_err(|e| format!("systemctl could not be started: {e}"))?;
+    uncounted(words, &|words, quiet| {
+        let mut command = Command::new(SYSTEMCTL);
+        command.arg("--user").args(words).stdin(Stdio::null());
+        if quiet {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+        command.status()
+    })
+}
+
+/// `run` the words (and whether to hide what it prints). Before a start or restart, systemd's count of the unit's
+/// starts is set back, so that this one does not use up the start limit (`StartLimitBurst`), which is for starts that
+/// keep failing. That this fails is no error: there may be nothing to set back.
+fn uncounted(
+    words: &[&str],
+    run: &dyn Fn(&[&str], bool) -> std::io::Result<ExitStatus>,
+) -> Result<(), String> {
+    if let ["start" | "restart", .., unit] = words {
+        let _ = run(&["reset-failed", "--", unit], true);
+    }
+    let status = run(words, false).map_err(|e| format!("systemctl could not be started: {e}"))?;
     if status.success() {
         Ok(())
     } else {
@@ -765,6 +780,39 @@ mod tests {
             health_words(&serde_json::json!({"status": "pass", "checks": {}})),
             "pass"
         );
+    }
+
+    #[test]
+    fn a_start_a_person_asks_for_does_not_count_towards_the_start_limit() {
+        use std::os::unix::process::ExitStatusExt;
+        // What systemctl is given for the words, when each call that begins with `fails` fails.
+        let given = |words: &[&str], fails: &str| {
+            let calls = std::cell::RefCell::new(Vec::new());
+            let done = uncounted(words, &|words, quiet| {
+                calls.borrow_mut().push((words.join(" "), quiet));
+                Ok(ExitStatus::from_raw(i32::from(words[0] == fails) << 8))
+            });
+            (calls.into_inner(), done.is_ok())
+        };
+        let reset = ("reset-failed -- wr.service".to_string(), true);
+        for words in [
+            &["restart", "--", "wr.service"][..],
+            &["restart", "--no-block", "--", "wr.service"],
+            &["start", "--", "wr.service"],
+        ] {
+            let both = vec![reset.clone(), (words.join(" "), false)];
+            assert_eq!(given(words, ""), (both.clone(), true));
+            // Nothing to set back is no reason not to start; a start that fails is still said.
+            assert_eq!(given(words, "reset-failed"), (both.clone(), true));
+            assert_eq!(given(words, words[0]), (both, false));
+        }
+        for words in [
+            &["stop", "--", "wr.service"][..],
+            &["disable", "--now", "--quiet", "--", "wr.service"],
+            &["daemon-reload"],
+        ] {
+            assert_eq!(given(words, ""), (vec![(words.join(" "), false)], true));
+        }
     }
 
     #[test]
