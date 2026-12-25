@@ -1,5 +1,5 @@
 // fits: crates/workroom/web-app/src/task/Later.tsx crates/workroom/web-app/src/lib/putAside.ts crates/workroom/web-app/src/lib/move.ts crates/workroom/web-app/src/views/Overview.tsx crates/workroom/web-app/src/task/WaitCard.tsx crates/workroom/src/engine/later.rs
-// seconds: 20
+// seconds: 25
 // Later: a card of Needs you put aside until a time or until something happens. Its menu, the times it offers and the
 // moment that is kept, what leaves with the card (the counts in the title, the side column and the bell), "1 put aside"
 // at the end with the way back, Undo, the task's own page, and all of it with the keyboard and at a phone's width.
@@ -34,6 +34,9 @@ const aside = "#needs-aside > button";
 
 try {
   await b.timezone("Europe/Berlin");
+  // What this browser would say outside the page, kept in a list.
+  await b.onLoad("window.__notes = []; localStorage.setItem('workroom.notify', 'on'); window.Notification = class { static permission = 'granted'; constructor(t, o) { window.__notes.push(`${t}. ${o?.body ?? ''}`); } };");
+  await b.reload();
   const ready = await start("Price list", "writenow price.txt 1");
   const answer = await start("Why so slow", "say It is the disk.");
   const asks = await start("Two files", "write a.txt 1");
@@ -134,5 +137,30 @@ try {
   await b.gone("#needs-aside", 5000);
   ok(!(await kept(ready)), "Bring back now brings it back, and the line goes with the last one");
   await w.shot("put-aside-back.png");
+  const notes = () => b.evaluate("window.__notes.splice(0)");
+  const told = await notes();
+  ok(told.filter((n) => /is back/.test(n)).join() === "Why so slow is back. You had put it aside until now." && !told.some((n) => /Price list/.test(n)),
+    "with notifications on, the browser tells of the one whose time came, and not of one brought back by hand", JSON.stringify(told));
+
+  // ------------------------------------------------------------------------------------------------ what comes meanwhile
+  const failed = async (n) => {
+    await post(`/api/tasks/${ready}/check`);
+    await waitFor(async () => { const c = (await get(`/api/tasks/${ready}`)).check; return c?.state === "failed" && c.id !== n && c.id; }, "the check to fail");
+    return (await get(`/api/tasks/${ready}`)).check.id;
+  };
+  await post(`/api/projects/${w.project.id}/check-command`, { command: "exit 1", fix_rounds: 0 });
+  await openMenu(ready);
+  const first = await failed(0);
+  await waitFor(async () => (await get("/api/state")).tasks.find((t) => t.id === ready).move.why === "check_failed", "the task to stand at its failed check");
+  await b.tap(`${LATER} [data-until="something"]`);
+  await b.until("/Something new came on this task/.test(document.body.innerText)", "the refusal", 5000).catch(() => {});
+  ok((await shows(card(ready))) && !(await kept(ready)), "what came while the menu was open is not put aside unseen: the page says to look again");
+  await choose(ready, "something");
+  await b.until("document.querySelector('#needs-aside .aside-n')?.textContent === '1'", "it to be put aside", 5000);
+  await notes();
+  await failed(first);
+  await b.wait(card(ready), 10000);
+  const early = await notes();
+  ok(early.length === 1 && /^Price list/.test(early[0]), "what is new on one put aside brings its card back, and the browser tells of it once", JSON.stringify(early));
   await w.done();
 } catch (e) { await w.shot("put-aside-failed.png"); await w.done(e); }
