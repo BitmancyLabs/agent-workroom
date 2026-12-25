@@ -154,6 +154,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const newCode = useNewCode();
   useEffect(() => { if (newCode) { setTyped(""); setSection(SIGNING_IN[0]); } }, [newCode, n]);
   useEffect(() => onShown(byId("settings"), () => { if (byId("settings")?.hidden) putCodeAway(); }), []);
+  const toSection = (k: string) => { if (k !== SIGNING_IN[0]) putCodeAway(); setTyped(""); setSection(k); };
   const { marks, save } = useSaver();
   const st = useAppState();
   useEffect(() => {
@@ -215,12 +216,12 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
         <details><summary className="cursor-pointer">How levels work</summary><div className="mt-2"><LevelsPicture here="computer" id="settings-levels-picture" /></div></details>
       </div>
       <Unusable problem={v.problem} />
-      <p className="dim small settings-scope" hidden={finding}>These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
+      <p className="dim small settings-scope" hidden={finding}>These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => toSection("advanced")}>see each project</button>.</p>
       <div className="settings-grid">
         <nav id="settings-nav" className="settings-nav" aria-label="Sections of the settings">
           {sections.map(([k, title]) => {
             const count = k === "advanced" ? advanced.length : 0;
-            return <button key={k} type="button" data-section={k} aria-current={String(!finding && section === k) as "true" | "false"} className={!finding && section === k ? "on" : undefined} onClick={() => { if (k !== SIGNING_IN[0]) putCodeAway(); setTyped(""); setSection(k); }}>
+            return <button key={k} type="button" data-section={k} aria-current={String(!finding && section === k) as "true" | "false"} className={!finding && section === k ? "on" : undefined} onClick={() => toSection(k)}>
               {title}{waiting.some((r: any) => r.section === k) ? <span className="dot info" title="a change here waits for a restart"></span> : null}
               {count ? <span className="count" title="settings decided by the environment">{String(count)}</span> : null}</button>;
           })}

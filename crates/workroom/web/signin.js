@@ -17,8 +17,8 @@
 
 const code = (location.hash.match(/^#setup=([0-9a-f]+)$/) || [])[1] || "";
 
-// `then`: what is done with a good answer; else the page itself is loaded.
-async function post(path, body, error, button, then) {
+// `then`: what is done with a good answer; else the page itself is loaded. `noAnswer`: what to say when none came.
+async function post(path, body, error, button, then, noAnswer) {
   error.textContent = "";
   button.disabled = true;
   try {
@@ -41,7 +41,7 @@ async function post(path, body, error, button, then) {
     const answer = await r.json().catch(() => ({}));
     error.textContent = answer.error || `failed (${r.status})`;
   } catch (e) {
-    error.textContent = `cannot reach Workroom: ${e.message}`;
+    error.textContent = noAnswer || `cannot reach Workroom: ${e.message}`;
   } finally {
     button.disabled = false;
   }
@@ -87,7 +87,7 @@ withCode.addEventListener("submit", (event) => {
       newCode.replaceChildren(...answer.code.split("-").flatMap((group, i) => (i ? ["-", document.createElement("wbr"), group] : [group])));
       show("new-code-part");
       document.querySelector("#new-code-part h1").focus();
-    });
+    }, "No answer came from Workroom, so the password may have changed or not. Try to sign in with the new one first.");
 });
 document.getElementById("code-copy").addEventListener("click", async () => {
   let copied = false;

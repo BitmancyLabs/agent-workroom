@@ -15,7 +15,7 @@ import { signOut } from "../../shell/signOut";
 import { BACKUP_CODE, BackupCode } from "./BackupCode";
 
 export const SIGNING_IN: [string, string] = ["signing-in", "Signing in"];
-const WHERE = "Where you are signed in", CHANGE = "Change the password", EVERYWHERE = "Sign out everywhere else";
+const WHERE = "Where you are signed in", CHANGE = "Change the password", EVERYWHERE = "Sign out everywhere";
 /** What Settings' search finds this part by. */
 export const SIGNING_IN_WORDS = [SIGNING_IN[1], WHERE, CHANGE, EVERYWHERE, BACKUP_CODE, "page password devices browsers log out forgot recovery"];
 
@@ -64,6 +64,7 @@ function SignIns({ all }: { all: SignIn[] }) {
   const [wrong, setWrong] = useState("");
   const [said, setSaid] = useState("");
   const title = useRef<HTMLHeadingElement>(null);
+  const mine = all.some((s) => s.this);
   const end = async (path: string, body: object, words: string) => {
     if (busy) return;
     setBusy(true); setWrong(""); setSaid("");
@@ -97,8 +98,8 @@ function SignIns({ all }: { all: SignIn[] }) {
       })}
       {all.length > 1 ? (
         <div className="setting">
-          <div className="setting-text"><div className="setting-help">{all.some((s) => s.this) ? "Every browser but this one has to sign in again." : "Every browser in this list has to sign in again."}</div></div>
-          <div className="setting-control"><button type="button" id="sign-out-others" disabled={busy} onClick={() => { logAction("page.sign_out_others"); void end("/api/sign-ins/end-others", {}, "Signed out everywhere else."); }}>{EVERYWHERE}</button></div>
+          <div className="setting-text"><div className="setting-help">{mine ? "Every browser but this one has to sign in again." : "Every browser in this list has to sign in again."}</div></div>
+          <div className="setting-control"><button type="button" id="sign-out-others" disabled={busy} onClick={() => { logAction("page.sign_out_others"); void end("/api/sign-ins/end-others", {}, mine ? "Signed out everywhere else." : "Signed out everywhere."); }}>{mine ? `${EVERYWHERE} else` : EVERYWHERE}</button></div>
         </div>
       ) : null}
       <div role="status" id="sign-ins-said" className="setting-help">{said}</div>
@@ -168,7 +169,7 @@ function ChangePassword({ here, hasCode, onCode }: { here: boolean; hasCode: boo
         </div>
         <Refusal id="password-wrong" text={wrong.all} />
         <p role="status" id="password-said" className="text-sm font-medium">{said}</p>
-        <p className="text-xs text-muted-foreground">Forgot it? {here ? "On this computer" : "On the computer that runs Workroom"}, type <code>workroom password set</code> in a terminal to choose a new one.</p>
+        <p className="text-xs text-muted-foreground">Forgot it? {hasCode && !here ? "Sign out, and the sign-in page takes your backup code. Or on the computer that runs Workroom" : here ? "On this computer" : "On the computer that runs Workroom"}, type <code>workroom password set</code> in a terminal to choose a new one.</p>
       </form>
     </>
   );

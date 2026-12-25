@@ -106,7 +106,14 @@ try {
   const stored = "JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href, history.state])";
   ok(await b.evaluate(nowhere) && !(await b.evaluate(stored)).includes(codes[0].slice(0, 5)), "closed, it is nowhere on the page, in the browser's storage or in the address");
   await everySize(b, "the part", "#settings .panel", "#settings-body section:not([hidden]) :is(button, input, h3, p)", "#backup-code");
-  // Leaving Settings with a code open puts it away too.
+  // Leaving the section or Settings with a code open puts it away too. One link beside the sections leaves it as well.
+  await b.type("#backup-code-now", first);
+  await b.click("#backup-code-make");
+  const left = await shown(b);
+  await b.click("#settings-to-projects");
+  await b.click("#settings-nav [data-section=signing-in]");
+  await stateIs(b, "You have one, made today");
+  ok(!(await b.visible("#shown-code")) && !(await b.evaluate("document.documentElement.outerHTML")).includes(left.slice(0, 5)), "\"see each project\" puts a shown code away");
   await b.type("#backup-code-now", first);
   await b.click("#backup-code-make");
   codes.push(await shown(b));
@@ -128,6 +135,10 @@ try {
   await useOnPage(b, codes[0], next);
   ok(await said(b, "#code-error", "not the backup code"), "the code that a newer one replaced opens nothing");
   ok(await second.visible("#side"), "and nobody is signed out by it");
+  await b.evaluate("window.asBefore = window.fetch; window.fetch = () => Promise.reject(new TypeError('gone')); 1");
+  await useOnPage(b, codes[0], next);
+  ok(await said(b, "#code-error", "may have changed or not"), "with no answer it says that nobody knows, and what to try", await b.text("#code-error"));
+  await b.evaluate("window.fetch = window.asBefore; 1");
   await useOnPage(b, codes[1].toLowerCase().replaceAll("-", " "), next);
   codes.push(await shown(b));
   ok(LOOKS.test(codes[2]) && codes[2] !== codes[1], "typed in small letters with spaces it is taken, and brings a new code");

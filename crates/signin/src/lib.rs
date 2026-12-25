@@ -23,8 +23,9 @@
 //!   changes nothing, and the backup code still holds. Who has forgotten the password and has no code chooses a new one in
 //!   the terminal.
 //! - The backup code is made and deleted only by who knows the password. It is kept as a one-way hash, holds for that password
-//!   and that person alone, and works once: a changed password brings a new one to who had one. A wrong one is told nothing of
-//!   whether there is one. A file that is damaged or cannot be read is no code.
+//!   and that person alone, and works once. Any new password ends it: one chosen through [`SignIns`] brings a new code to who
+//!   had one, and one set in the terminal brings none. A wrong one is told nothing of whether there is one. A file that is
+//!   damaged or cannot be read is no code.
 //! - A person sees and ends their own sign-ins alone. In what they are shown, one is named by something that signs nobody in
 //!   and is not what the file keeps.
 //! - A password or an account whose file is there but damaged or unreadable lets nobody in, and says why.
