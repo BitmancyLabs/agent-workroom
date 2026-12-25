@@ -7,7 +7,9 @@
 //!   one the ignore rules leave out of every commit, such as a `.env` copied in) or a merge is in progress in it:
 //!   then it stays, and the task says why. Build output that a task's commits leave out (`worktree::BUILD_OUTPUT`:
 //!   the `__pycache__` a test run wrote, say) is nobody's work and does not keep it, nor do the folders the project's
-//!   check carries in (installed packages), nor an ignored folder with no file in it. The worktree is taken out of the repository at once and its folder
+//!   check carries in (installed packages), nor an ignored folder with no file in it, nor a file the person named
+//!   in the project's settings as one a command writes (`made.rs`: a built page, say, that the ignore rules leave
+//!   out; the command writes it again). The worktree is taken out of the repository at once and its folder
 //!   moved aside (`worktree::worktree_set_aside`); its files, gigabytes of build output maybe, are deleted after, on
 //!   a thread of their own, so nothing else waits for that (`delete_aside`);
 //! - the task's branch is deleted, but only when the base branch holds its last commit and no worktree has it
@@ -212,7 +214,7 @@ impl Engine {
                 Ok(0) if worktree::merge_head(wt).is_some() => {
                     t.kept = Some("a merge is in progress in it".to_string());
                 }
-                Ok(0) => match worktree::ignored_work(wt, &self.kept_out_by_workroom(task)) {
+                Ok(0) => match worktree::ignored_work(wt, &self.keeps_no_worktree(task)) {
                     Ok(left) if !left.is_empty() => t.kept = Some(ignored_words(&left)),
                     Ok(_) => match self.remove_worktree(repo, wt) {
                         Ok(()) => t.worktree_removed = true,
@@ -247,6 +249,19 @@ impl Engine {
             t.branch_removed = worktree::remove_branch_if_held(repo, branch, base).unwrap_or(false);
         }
         t
+    }
+
+    /// What the ignore rules leave out and still does not keep a merged task's worktree: what Workroom keeps out
+    /// itself (`kept_out_by_workroom`), and the files and folders the person said a command writes (`made.rs`). Nobody
+    /// wrote those: the command writes them again from the sources, which the base branch holds. A project with the
+    /// files named and no command has none.
+    fn keeps_no_worktree(&self, task: &Value) -> Vec<String> {
+        let mut paths = self.kept_out_by_workroom(task);
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0));
+        if let Some(made) = project.ok().as_ref().and_then(made::MadeFiles::of) {
+            paths.extend(made.files);
+        }
+        paths
     }
 
     /// The ignored folders that do not keep a merged task's worktree: those its check carries in, and the one

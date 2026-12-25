@@ -4,13 +4,13 @@ import json, pathlib, signal, sqlite3, time
 from flowlib import check, git, idle, new_repo, record_of, until, Workroom
 
 
-# seconds: 16
+# seconds: 22
 def tidy(base, others):
     """A merged task's worktree and branch are cleared away where nothing is lost by it: at the merge, and for tasks
     merged before, at the look Workroom takes after a start and once a day. A message to the task makes them again."""
     try:
         home, repo = base / "h-tidy", new_repo(base / "repo-tidy")
-        (repo / ".gitignore").write_text(".env\n.drafts/\n")
+        (repo / ".gitignore").write_text(".env\n.drafts/\nbuilt.js\nout/\n")
         git(repo, "add", ".gitignore"); git(repo, "commit", "-q", "-m", "ignore .env and .drafts")
         h = Workroom(home).start(); others.append(h)
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
@@ -61,6 +61,35 @@ def tidy(base, others):
               and any("Its worktree stays: .env in it is left out of every commit by the ignore rules" in n for n in notes(c)),
               "a worktree holding a file the ignore rules leave out of every commit stays, with its branch, and the task says which file",
               str(merged_c) + str(notes(c)[-1:]))
+
+        # What the person named as files a command writes (a built page that the ignore rules leave out) is nobody's
+        # work: it keeps no worktree. A file beside it that nobody named still does, and only that one is said.
+        h.ok("POST", f"/api/projects/{project}/made-files", {"files": "built.js\nout", "command": "true"})
+        m, vm = made("Built", "writenow m.txt m")
+        wt_m, br_m = pathlib.Path(vm["task"]["worktree"]), vm["task"]["branch"]
+        (wt_m / "built.js").write_text("made\n")
+        (wt_m / "out").mkdir()
+        (wt_m / "out" / "page.css").write_text("made\n")
+        status, _ = h.finish(m)
+        merged_m = record_of(h, m, "task.merge")
+        check(status == 200 and not wt_m.exists() and not has_branch(br_m) and merged_m and merged_m[0]["worktree_removed"],
+              "a worktree that holds only files the person said a command writes, left out by the ignore rules, is removed at the merge",
+              f"{status} {wt_m.exists()} {merged_m} {notes(m)[-1:]}")
+        n, vn = made("Built and more", "writenow n.txt n")
+        wt_n = pathlib.Path(vn["task"]["worktree"])
+        (wt_n / "built.js").write_text("made\n")
+        (wt_n / ".env").write_text("TOKEN=mine\n")
+        status, _ = h.finish(n)
+        said = [x for x in notes(n) if "Its worktree stays" in x]
+        check(status == 200 and (wt_n / ".env").exists() and said and ".env in it is left out" in said[-1] and "built.js" not in said[-1],
+              "with a file beside them that nobody named, the worktree stays and the task names that file alone", f"{status} {said}")
+        h.ok("POST", f"/api/projects/{project}/made-files", {"files": "", "command": ""})
+        k, vk = made("Not named", "writenow k.txt k")
+        wt_k = pathlib.Path(vk["task"]["worktree"])
+        (wt_k / "built.js").write_text("made\n")
+        status, _ = h.finish(k)
+        check(status == 200 and (wt_k / "built.js").exists() and any("Its worktree stays: built.js in it" in x for x in notes(k)),
+              "where the project names no such files, the same file keeps the worktree as before", f"{status} {notes(k)[-1:]}")
 
         h.ok("POST", f"/api/tasks/{a}/prompt", {"text": "writenow more.txt more"})
         v = h.wait(a, lambda v: idle(v) and len(v["turns"]) == 2)
