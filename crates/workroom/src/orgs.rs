@@ -39,7 +39,8 @@
 //! organization cannot widen what the settings allow. It has no key for network or folders at all. Its limits
 //! ([`LIMIT_KEYS`]: the rules, and which other items its agents may message or read) only narrow: each is the most
 //! its agents may do, whatever this computer's or a project's settings say, and a looser setting there is held to
-//! it. A file copied from someone else can make its agents ask more, never less.
+//! it. A file copied from someone else can make its agents ask more, never less. A limit written `only WORD` is set for
+//! everyone: it holds as WORD does, and what its workspaces and projects say otherwise counts where it is stricter.
 //!
 //! One limit holds for every organization's agents and not for its own alone: `sandbox.off`, what may run with no
 //! sandbox ([`sandbox_off_cap`]). What runs with none can read the files of every organization of this computer. For the
@@ -122,6 +123,50 @@ pub fn stricter_reach<'a>(a: &'a str, b: &'a str) -> &'a str {
         a
     }
 }
+
+/// The one of two words of a limit's setting that lets less through; `a` where they let the same through.
+pub fn stricter<'a>(key: &str, a: &'a str, b: &'a str) -> &'a str {
+    if key.ends_with(".reach") {
+        return stricter_reach(a, b);
+    }
+    let b_is = if key == SANDBOX_OFF {
+        When::of(Some(b)) < When::of(Some(a))
+    } else {
+        let rank = |w: &str| match w {
+            "allow" => 2,
+            "ask" => 1,
+            _ => 0,
+        };
+        rank(b) < rank(a)
+    };
+    if b_is {
+        b
+    } else {
+        a
+    }
+}
+
+/// Whether each limit is one of `keys` with a word of its setting. `what` has them: "an organization".
+pub(crate) fn check_limits(
+    limits: &[(String, String)],
+    keys: &[&str],
+    what: &str,
+) -> Result<(), String> {
+    for (key, word) in limits {
+        if !keys.contains(&key.as_str()) {
+            return Err(format!("{key} is not a limit {what} has"));
+        }
+        let words = limit_words(key);
+        if !words.contains(&word.as_str()) {
+            return Err(format!(
+                "{key} is {}, not {word:?}",
+                crate::words::or_list(words)
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The one version of the file this program reads.
 pub const SCHEMA_VERSION: &str = "1";
 /// The longest standing notes.
@@ -142,6 +187,10 @@ pub struct Org {
     pub notes: String,
     /// Its limits, each `(key, word)` of [`LIMIT_KEYS`], in that order. None: no limit, the settings decide.
     pub limits: Vec<(String, String)>,
+    /// The limits its file says are set for everyone (`rules.commands: only ask`), by their keys. Each holds as its plain
+    /// word does, and a stricter word of a workspace or a project still counts. The file is the one place it is said:
+    /// neither the page nor the API sets it yet.
+    pub only: Vec<String>,
 }
 
 /// The settings folder, which holds the organizations.
@@ -188,19 +237,17 @@ impl Org {
         if self.notes.len() > MAX_NOTES {
             return Err(format!("the notes are longer than {} KB", MAX_NOTES >> 10));
         }
-        for (key, word) in &self.limits {
-            let words = limit_words(key);
-            if words.is_empty() {
-                return Err(format!("{key} is not a limit an organization has"));
-            }
-            if !words.contains(&word.as_str()) {
-                return Err(format!(
-                    "{key} is {}, not {word:?}",
-                    crate::words::or_list(words)
-                ));
-            }
+        check_limits(&self.limits, &LIMIT_KEYS, "an organization")
+    }
+
+    /// The same organization with these limits as well: of each key the stricter word of both.
+    pub fn with_limits(mut self, more: &[(String, String)]) -> Org {
+        for (key, word) in more {
+            let word = self.held(key, word).to_string();
+            self.limits.retain(|(k, _)| k != key);
+            self.limits.push((key.clone(), word));
         }
-        Ok(())
+        self
     }
 
     /// The word of one limit, when the organization sets it.
@@ -241,29 +288,7 @@ impl Org {
     /// the organization limits; the word itself for any other key. The page's "where each value comes from" says
     /// it, and it is what [`Org::rules_cap`] and [`Org::reach_cap`] hold agents to.
     pub fn held<'a>(&'a self, key: &str, word: &'a str) -> &'a str {
-        let Some(cap) = self.limit(key) else {
-            return word;
-        };
-        if key.ends_with(".reach") {
-            return stricter_reach(word, cap);
-        }
-        if key == SANDBOX_OFF {
-            return if When::of(Some(cap)) < When::of(Some(word)) {
-                cap
-            } else {
-                word
-            };
-        }
-        let rank = |w: &str| match w {
-            "allow" => 2,
-            "ask" => 1,
-            _ => 0,
-        };
-        if rank(cap) < rank(word) {
-            cap
-        } else {
-            word
-        }
+        self.limit(key).map_or(word, |cap| stricter(key, word, cap))
     }
 
     /// Read an `org.md`. `id` is its folder's name.
@@ -280,7 +305,15 @@ impl Org {
                 "schema_version" => version = Some(v),
                 "name" => org.name = v,
                 "about" => org.about = v,
-                limit => org.limits.push((limit.to_string(), v)),
+                // `sandbox.off` holds for this whole computer already, and takes no `only`.
+                limit => match v.strip_prefix("only ").filter(|_| limit != SANDBOX_OFF) {
+                    Some(word) => {
+                        org.only.push(limit.to_string());
+                        org.limits
+                            .push((limit.to_string(), word.trim().to_string()));
+                    }
+                    None => org.limits.push((limit.to_string(), v)),
+                },
             }
         }
         org.limits
@@ -312,7 +345,8 @@ impl Org {
             out.push_str(&format!("about: {}\n", self.about));
         }
         for (key, word) in &self.limits {
-            out.push_str(&format!("{key}: {word}\n"));
+            let only = if self.only.contains(key) { "only " } else { "" };
+            out.push_str(&format!("{key}: {only}{word}\n"));
         }
         out.push_str("---\n");
         if !self.notes.is_empty() {
@@ -329,7 +363,11 @@ impl Org {
             .iter()
             .map(|(k, w)| (k.clone(), json!(w)))
             .collect();
-        json!({"id": self.id, "name": self.name, "about": self.about, "notes": self.notes, "limits": limits})
+        let mut v = json!({"id": self.id, "name": self.name, "about": self.about, "notes": self.notes, "limits": limits});
+        if !self.only.is_empty() {
+            v["only"] = json!(self.only);
+        }
+        v
     }
 }
 
@@ -552,7 +590,7 @@ mod tests {
             name: "Newsroom".into(),
             about: "Drafts and checks the weekly letter".into(),
             notes: "Write in plain words.\n\n- name a source".into(),
-            limits: vec![],
+            ..Org::default()
         }
     }
 
@@ -579,6 +617,35 @@ mod tests {
             "---\nschema_version: 1\nname: Newsroom\n---\n"
         );
         assert_eq!(Org::parse("newsroom", &bare.render()), Ok(bare));
+    }
+
+    /// `only ask` holds as `ask` does, is written back as it was, and is no word of its own anywhere else.
+    #[test]
+    fn a_limit_set_for_everyone_holds_as_its_plain_word() {
+        let file = |line: &str| format!("---\nschema_version: 1\nname: Home\n{line}\n---\n");
+        let org = Org::parse("home", &file("rules.commands: only ask")).unwrap();
+        assert_eq!(org.limit("rules.commands"), Some("ask"));
+        assert_eq!(org.only, ["rules.commands"]);
+        assert_eq!(org.render(), file("rules.commands: only ask"));
+        assert_eq!(org.json()["limits"]["rules.commands"], "ask");
+        assert_eq!(org.json()["only"], json!(["rules.commands"]));
+        let plain = Org::parse("home", &file("rules.commands: ask")).unwrap();
+        assert_eq!(org.rules_cap(), plain.rules_cap());
+        assert_eq!(plain.json().get("only"), None);
+        // A stricter word beside it still counts, a looser one does not.
+        for (word, held) in [("allow", "ask"), ("ask", "ask"), ("deny", "deny")] {
+            let more = [("rules.commands".to_string(), word.to_string())];
+            let both = org.clone().with_limits(&more);
+            assert_eq!(both.limit("rules.commands"), Some(held));
+        }
+        for wrong in [
+            "rules.commands: only",
+            "rules.commands: only maybe",
+            "rules.commands: only only ask",
+            "sandbox.off: only never",
+        ] {
+            assert!(Org::parse("home", &file(wrong)).is_err(), "{wrong}");
+        }
     }
 
     /// An organization's limits are read, written back as they were, and only narrow: an "allow" in the settings

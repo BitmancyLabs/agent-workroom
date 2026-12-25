@@ -31,7 +31,7 @@ export function ProjectSettingsTab({ p }: { p: any }) {
       </div>
       {q.data ? <WhereFrom lv={q.data.levels} prefix="pp" open={(level, row) => {
         if (level === "computer") void openSettings(row?.section ?? "agent");
-        else if (level === "org") go(place("orgs"));
+        else if (level === "org" || level === "workspace") go(place("orgs"));
         else void openProjectSettings(p.id, row ? undefined : "new-tasks", row?.key);
       }} /> : null}
       <ul id="pp-settings-parts" className="grid gap-2 @2xl/main:grid-cols-2">

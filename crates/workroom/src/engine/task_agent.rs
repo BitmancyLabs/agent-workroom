@@ -3,11 +3,6 @@
 use super::*;
 use crate::settings::sandbox_off::{Began, Runs};
 
-/// The built-in organization's id, for a task from before there were organizations.
-fn orgs_default() -> String {
-    crate::orgs::DEFAULT.into()
-}
-
 impl Engine {
     /// A quick chat is in no project, so what its project is offered does not say whose organization's logins it may
     /// use: an account that only other organizations may use is refused by the organization of the chat.
@@ -223,14 +218,10 @@ impl Engine {
             .agent_of_kind(project.folder(), kind)
             .ok_or_else(|| no(409, self.turned_off_words(kind)))?;
         self.chat_may_use(&task, &agent.id)?;
-        // The task's organization may hold its rules stricter than the settings, never looser.
-        let org = if task.org.is_empty() {
-            orgs_default()
-        } else {
-            task.org.clone()
-        };
-        agent.rules = agent.rules.stricter(&self.org_limits(&org).rules_cap());
-        // Other projects that the task changes too hold it as well, and with it a side question about it.
+        // Its organization and its workspace, and those of the other projects it changes, may hold its rules stricter than
+        // the settings, never looser.
+        agent.rules = self.holds_task(&task)?.rules(&agent.rules);
+        // The settings of the other projects that the task changes too hold it as well, and with it a side question about it.
         self.held_to_parts(together::whose_parts(&task), agent)
     }
 

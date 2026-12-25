@@ -304,7 +304,7 @@ fn a_project_is_in_one_organization_which_is_no_setting_of_its_own() {
     s.put_project("/srv/letter", "rules.commands", Some("ask"));
     s.put_project_org("/srv/letter", None);
     assert_eq!(s.project_org("/srv/letter"), basics::names::DEFAULT_ORG);
-    // The workspace is another: it changes nothing an agent runs with, and a move to another organization takes it out.
+    // The workspace is another: no setting of the project's own, and a move to another organization takes it out.
     let mut w =
         from("[projects.\"/srv/letter\"]\norg = \"newsroom\"\nworkspace = \"weekly\"\n").unwrap();
     assert!(w.project_dirs().is_empty() && w.project_values("/srv/letter").is_empty());

@@ -116,6 +116,8 @@ struct NewTask<'a> {
     prompt: &'a str,
     attached: composer::Extra,
     org: Org,
+    /// The name and the standing notes of the workspace its project is in; both empty for none.
+    workspace: (String, String),
     goal: InGoal,
     named: Option<NamedAgent>,
     choices: Choices,
@@ -266,6 +268,7 @@ impl Engine {
             prompt: asked.prompt,
             attached,
             org,
+            workspace: self.workspace_told(dir),
             goal,
             named,
             choices,
@@ -491,14 +494,15 @@ impl Engine {
             let id = db::insert(
                 &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file, changes, agent_learned, person_id, made_by_id, agent_skills) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file, changes, agent_learned, person_id, made_by_id, agent_skills, \
+                 workspace_name, workspace_notes) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)",
                 params![new.project_id, new.title, new.prompt, choices.model, choices.effort, choices.mode, new.kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.map_or(0, |m| m.parent),
                     made.map_or("", |m| m.source), agent_tools, agent_messages, goal.id, goal.name, goal.notes,
                     who_runs::program_of(&new.agent), agent_file,
                     if new.changes.is_empty() { String::new() } else { json!(new.changes).to_string() },
-                    agent_learned, whose, made_by, agent_skills],
+                    agent_learned, whose, made_by, agent_skills, new.workspace.0, new.workspace.1],
             )?;
             if new.attached.attached() {
                 let stored = new.attached.stored().to_string();
@@ -599,6 +603,11 @@ impl Engine {
         if !org.notes.is_empty() {
             // The organization's standing notes in full, as its file said them then: its author is told them.
             detail["org_notes"] = json!({"name": org.name, "notes": org.notes});
+        }
+        let (workspace, notes) = &new.workspace;
+        if !notes.is_empty() {
+            // Its workspace's, the same way.
+            detail["workspace_notes"] = json!({"name": workspace, "notes": notes});
         }
         if !goal.id.is_empty() {
             // The goal, and its notes in full as the task was given them: its agent is told them.

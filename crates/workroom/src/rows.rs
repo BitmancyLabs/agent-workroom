@@ -73,6 +73,8 @@ row_struct! {
         org: String,
         org_name: String,
         org_notes: String,
+        workspace_name: String,
+        workspace_notes: String,
         goal: String,
         goal_name: String,
         goal_notes: String,

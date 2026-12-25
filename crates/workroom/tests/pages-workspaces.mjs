@@ -89,12 +89,12 @@ try {
 
   // A file that is wrong, a second organization, twelve workspaces and a long name.
   const dir = `${w.base}/workspaces/labs`; fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(`${dir}/workspace.md`, "---\nschema_version: 1\nname: Labs\nrules.commands: ask\n---\n");
+  fs.writeFileSync(`${dir}/workspace.md`, "---\nschema_version: 1\nname: Labs\nrules.network: ask\n---\n");
   await post("/api/orgs", { name: "Tea lab" }); await post("/api/orgs/tea-lab/workspaces", { name: "Marketing" });
   for (const name of ["Research", LONG, ...Array.from({ length: 8 }, (_, i) => `Part ${i + 1}`)]) await post("/api/orgs/default/workspaces", { name, about: name === LONG ? LONG : "" });
   await post(`/api/projects/${book}/settings`, { key: "workspace", value: (await get("/api/orgs")).orgs[0].workspaces.find((x) => x.name === LONG).id });
   await w.open("orgs"); await b.reload(); await b.wait("[data-org=default] [data-workspace=labs]", 10000);
-  ok(/Not used until its file is mended: .*rules\.commands/.test(await b.text("[data-workspace=labs]")) && !(await has("[data-workspace=labs] .workspace-edit")) && !(await has("[data-org=default] .org-problems")),
+  ok(/Not used until its file is mended: .*rules\.network/.test(await b.text("[data-workspace=labs]")) && !(await has("[data-workspace=labs] .workspace-edit")) && !(await has("[data-org=default] .org-problems")),
     "one whose file is wrong says why, once, and is not edited", await b.text("[data-workspace=labs]"));
   ok(await b.evaluate("document.querySelector('[data-org=tea-lab] .workspace-add').getAttribute('aria-label')") === "Add a workspace to Tea lab", "with two organizations each button names its own");
   for (const theme of ["light", "dark"]) {

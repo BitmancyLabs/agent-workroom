@@ -5,7 +5,7 @@
 //! ```text
 //! workspaces/
 //!   marketing/
-//!     workspace.md       the workspace: a header
+//!     workspace.md       the workspace: a header, then its standing notes
 //! ```
 //!
 //! ```text
@@ -13,30 +13,57 @@
 //! schema_version: 1
 //! name: Marketing
 //! about: Campaigns, the newsletter and the shop window
+//! rules.commands: ask
 //! ---
+//! Write as the house style says.
 //! ```
 //!
 //! Which workspace a project is in is a word of its table in the settings file (`workspace = "marketing"`), beside its
 //! organization's: the word names a workspace of that organization. A project without one is the organization's own.
 //!
-//! Only these three keys are read, and nothing may follow the header: a workspace changes nothing that an agent is told or
-//! may do. A file that says more is shown with what is wrong and not used, so that nobody takes for a rule what is none. It is
-//! no wall either: what keeps things apart is the organization.
+//! Besides its name and the line about it, it may have the limits an organization has ([`LIMIT_KEYS`]), with the same words,
+//! and standing notes. A limit only narrows: an agent is held to the organization's and to the workspace's, whichever is
+//! stricter (`engine/holds.rs`). The one limit it does not have is `sandbox.off`, which is about the whole computer. A file
+//! with any other key is shown with what is wrong and not used, and the projects that name it are then held as strictly as a
+//! limit goes ([`holding`]).
+//!
+//! Limits and notes are only read here: neither the page nor the API writes them yet. A Workroom from before they were read
+//! takes such a file for a wrong one and holds its projects to nothing, so a later one writes them. It is no wall either: what
+//! keeps things apart is the organization.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
 use crate::agent_files;
-use crate::orgs::{self, id_ok, MAX_ABOUT, MAX_NAME, SCHEMA_VERSION};
+use crate::orgs::{self, id_ok, MAX_ABOUT, MAX_NAME, MAX_NOTES, SCHEMA_VERSION};
 
 /// The keys a `workspace.md` header may have.
-const KEYS: [&str; 3] = ["schema_version", "name", "about"];
+const KEYS: [&str; 9] = [
+    "schema_version",
+    "name",
+    "about",
+    "rules.edits",
+    "rules.commands",
+    "rules.read_commands",
+    "rules.other_tools",
+    "messages.reach",
+    "sessions.reach",
+];
+/// The limits a workspace may set: an organization's ([`orgs::LIMIT_KEYS`]) but `sandbox.off`.
+pub const LIMIT_KEYS: [&str; 6] = [
+    "rules.edits",
+    "rules.commands",
+    "rules.read_commands",
+    "rules.other_tools",
+    "messages.reach",
+    "sessions.reach",
+];
 /// The file of a workspace, in its folder.
 pub const FILE: &str = "workspace.md";
 /// The most workspaces read of an organization, and the longest file read as one.
 pub const MAX_WORKSPACES: usize = 100;
-const MAX_FILE: u64 = 4096;
+const MAX_FILE: u64 = (MAX_NOTES as u64) + 4096;
 
 /// A workspace as its `workspace.md` says it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -45,6 +72,10 @@ pub struct Workspace {
     pub id: String,
     pub name: String,
     pub about: String,
+    /// The file's body: what the author agents of its projects' tasks are told, after the organization's.
+    pub notes: String,
+    /// Its limits, each `(key, word)` of [`LIMIT_KEYS`], in that order.
+    pub limits: Vec<(String, String)>,
 }
 
 /// The folder that holds an organization's workspaces.
@@ -55,7 +86,7 @@ pub fn folder_of(root: &Path, org: &str) -> PathBuf {
 impl Workspace {
     /// Read a `workspace.md`. `id` is its folder's name.
     pub fn parse(id: &str, text: &str) -> Result<Workspace, String> {
-        let (head, rest) = agent_files::header(text, &KEYS, "a workspace")?;
+        let (head, notes) = agent_files::header(text, &KEYS, "a workspace")?;
         let of = |key: &str| {
             let found = head.iter().find(|(k, _)| *k == key);
             found.map(|(_, v)| v.clone())
@@ -73,23 +104,29 @@ impl Workspace {
                 ))
             }
         }
-        if !rest.is_empty() {
-            return Err(
-                "there is text after the header, which no agent would be told: a workspace has no standing notes"
-                    .into(),
-            );
-        }
+        let limit = |key: &&str| Some((key.to_string(), of(key)?));
         let it = Workspace {
             id: id.to_string(),
             name: of("name").unwrap_or_default(),
             about: of("about").unwrap_or_default(),
+            limits: LIMIT_KEYS.iter().filter_map(limit).collect(),
+            notes,
         };
         if it.name.trim().is_empty() {
             return Err("a workspace needs a name".into());
         }
-        agent_files::plain("name", &it.name, MAX_NAME)?;
-        agent_files::plain("about", &it.about, MAX_ABOUT)?;
+        it.values_ok()?;
         Ok(it)
+    }
+
+    /// Every value as an organization's file wants it.
+    fn values_ok(&self) -> Result<(), String> {
+        agent_files::plain("name", &self.name, MAX_NAME)?;
+        agent_files::plain("about", &self.about, MAX_ABOUT)?;
+        if self.notes.len() > MAX_NOTES {
+            return Err(format!("the notes are longer than {} KB", MAX_NOTES >> 10));
+        }
+        orgs::check_limits(&self.limits, &LIMIT_KEYS, "a workspace")
     }
 
     /// Whether it can be written: what its file would say is read back as the same workspace.
@@ -100,22 +137,30 @@ impl Workspace {
                 self.id
             ));
         }
-        agent_files::plain("name", &self.name, MAX_NAME)?;
-        agent_files::plain("about", &self.about, MAX_ABOUT)?;
+        self.values_ok()?;
         if Workspace::parse(&self.id, &self.render())? != *self {
             return Err("its name or the line about it would not be read back as written".into());
         }
         Ok(())
     }
 
-    /// The file's text.
+    /// The file's text. Limits and notes that a person wrote there stay when the page changes the name.
     pub fn render(&self) -> String {
         let about = match self.about.as_str() {
             "" => String::new(),
             about => format!("about: {about}\n"),
         };
+        let limits: String = self
+            .limits
+            .iter()
+            .map(|(key, word)| format!("{key}: {word}\n"))
+            .collect();
+        let notes = match self.notes.as_str() {
+            "" => String::new(),
+            notes => format!("\n{notes}\n"),
+        };
         format!(
-            "---\nschema_version: {SCHEMA_VERSION}\nname: {}\n{about}---\n",
+            "---\nschema_version: {SCHEMA_VERSION}\nname: {}\n{about}{limits}---\n{notes}",
             self.name
         )
     }
@@ -215,15 +260,36 @@ pub fn load(root: &Path, org: &str, id: &str) -> Result<Workspace, String> {
     }
 }
 
+/// The workspace that holds the projects of `org` which name `id`, as its file says it now, or why it cannot be used: such
+/// projects are then held as strictly as a limit goes.
+///
+/// One reached through a link is not used, though the lists show it: what is behind a link can lie where an agent writes, or
+/// be another organization's. `None` as `root`: there is no settings folder.
+pub fn holding(root: Option<&Path>, org: &str, id: &str) -> Result<Workspace, String> {
+    let none = || format!("its organization has no workspace {id:?}");
+    let root = root.filter(|_| id_ok(id)).ok_or_else(none)?;
+    let folder = folder_of(root, org);
+    let dir = folder.join(id);
+    let file = dir.join(FILE);
+    if let Some(link) = [&folder, &dir, &file].into_iter().find(|at| is_link(at)) {
+        return Err(format!("{} is a link to somewhere else", link.display()));
+    }
+    match file.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(none()),
+        _ => read(id, &file),
+    }
+}
+
 /// What is wrong with the word a project names its workspace by, where it names none that can be used.
 pub fn missing(all: &[Listed], word: &str) -> Option<String> {
     match all.iter().find(|l| l.id == word) {
         Some(l) if l.workspace.is_ok() => None,
         Some(_) => Some(format!(
-            "the workspace {word:?} cannot be used until its file is mended"
+            "the workspace {word:?} cannot be used until its file is mended, and until then the strictest limits hold here"
         )),
         None => Some(format!(
-            "its organization has no workspace {word:?}, so it is in none"
+            "its organization has no workspace {word:?}, so it is in none, and the strictest limits hold here until \
+             that word is changed or taken out"
         )),
     }
 }
@@ -246,8 +312,95 @@ mod tests {
 
     const MARKETING: &str = "---\nschema_version: 1\nname: Marketing\nabout: Campaigns\n---\n";
 
+    /// A file with these lines in its header, and these notes.
+    fn file(head: &str, notes: &str) -> String {
+        format!("---\nschema_version: 1\nname: Lab\n{head}---\n{notes}")
+    }
+
     #[test]
-    fn a_workspace_is_a_header_and_nothing_that_would_only_look_like_a_rule() {
+    fn it_has_an_organizations_limits_with_the_same_words_but_the_computers() {
+        let of_orgs = orgs::LIMIT_KEYS.iter().filter(|k| **k != "sandbox.off");
+        assert_eq!(LIMIT_KEYS.to_vec(), of_orgs.copied().collect::<Vec<_>>());
+        for key in LIMIT_KEYS {
+            assert!(KEYS.contains(&key), "{key}");
+            for word in orgs::limit_words(key) {
+                let w = Workspace::parse("lab", &file(&format!("{key}: {word}\n"), "")).unwrap();
+                assert_eq!(w.limits, [(key.to_string(), word.to_string())]);
+                assert_eq!(Workspace::parse("lab", &w.render()), Ok(w));
+            }
+            // "only" is the organization's word alone.
+            let strictest = orgs::strictest(key);
+            for word in ["", "maybe", &format!("only {strictest}")] {
+                let said = Workspace::parse("lab", &file(&format!("{key}: {word}\n"), ""));
+                assert!(said.unwrap_err().contains(key), "{key}: {word}");
+            }
+        }
+        for key in ["sandbox.off: never", "agent.egress: example.com:443"] {
+            let said = Workspace::parse("lab", &file(&format!("{key}\n"), "")).unwrap_err();
+            assert!(said.contains("not a key a workspace has"), "{said}");
+        }
+    }
+
+    #[test]
+    fn its_notes_are_as_long_as_an_organizations_and_written_back_with_its_limits() {
+        let root = testdir::TestDir::new("wr", "workspace-notes");
+        let dir = folder_of(&root, orgs::DEFAULT).join("lab");
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = "n".repeat(MAX_NOTES);
+        let text = file("messages.reach: off\nrules.edits: ask\n", &long);
+        std::fs::write(dir.join(FILE), &text).unwrap();
+        let w = holding(Some(&root), orgs::DEFAULT, "lab").unwrap();
+        assert_eq!(w.notes, long);
+        assert_eq!(w.limits[0].0, "rules.edits", "in the keys' own order");
+        assert_eq!(w.check(), Ok(()));
+        save(&root, orgs::DEFAULT, &w).unwrap();
+        assert_eq!(holding(Some(&root), orgs::DEFAULT, "lab"), Ok(w));
+        let said = Workspace::parse("lab", &file("", &format!("{long}n"))).unwrap_err();
+        assert!(said.contains("longer than 16 KB"), "{said}");
+    }
+
+    #[test]
+    fn one_that_is_missing_broken_a_link_or_anothers_holds_nobody_as_it_says() {
+        let root = testdir::TestDir::new("wr", "workspace-holding");
+        let put = |org: &str, id: &str, text: &str| {
+            let dir = folder_of(&root, org).join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(FILE), text).unwrap();
+        };
+        let why = |org: &str, id: &str| holding(Some(&root), org, id).unwrap_err();
+        put("tea", "lab", &file("", ""));
+        assert!(holding(Some(&root), "tea", "lab").is_ok());
+        assert!(why(orgs::DEFAULT, "lab").contains("no workspace"));
+        assert!(why("tea", "../lab").contains("no workspace"));
+        assert!(holding(None, "tea", "lab").is_err());
+        std::fs::create_dir_all(folder_of(&root, "tea").join("empty")).unwrap();
+        assert!(why("tea", "empty").contains("no workspace"));
+        put("tea", "odd", &file("rules.network: ask\n", ""));
+        assert!(why("tea", "odd").contains("rules.network"));
+        put("tea", "long", &"x".repeat(MAX_FILE as usize + 1));
+        assert!(why("tea", "long").contains("too long"));
+        // A link at each place, the last of them to nothing.
+        let link = |to: &Path, at: &Path| std::os::unix::fs::symlink(to, at).unwrap();
+        let tea = folder_of(&root, "tea");
+        link(&tea.join("lab"), &tea.join("dir"));
+        std::fs::create_dir_all(tea.join("file")).unwrap();
+        link(&tea.join("lab").join(FILE), &tea.join("file").join(FILE));
+        std::fs::create_dir_all(orgs::folder_of(&root, "lent")).unwrap();
+        link(&tea, &folder_of(&root, "lent"));
+        std::fs::create_dir_all(tea.join("gone")).unwrap();
+        link(Path::new("/no/such"), &tea.join("gone").join(FILE));
+        for (org, id) in [
+            ("tea", "dir"),
+            ("tea", "file"),
+            ("lent", "lab"),
+            ("tea", "gone"),
+        ] {
+            assert!(why(org, id).contains("is a link"), "{org}/{id}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_wrong_is_refused_with_the_reason() {
         let w = Workspace::parse("marketing", MARKETING).unwrap();
         assert_eq!(
             (w.name.as_str(), w.about.as_str()),
@@ -262,15 +415,7 @@ mod tests {
             (MARKETING.replace("name: Marketing\n", ""), "a name"),
             (
                 MARKETING.replace("about:", "rules.commands:"),
-                "not a key a workspace has",
-            ),
-            (
-                MARKETING.replace("about:", "agent.egress:"),
-                "not a key a workspace has",
-            ),
-            (
-                format!("{MARKETING}\nAsk before you spend.\n"),
-                "no standing notes",
+                "rules.commands is",
             ),
         ] {
             let said = Workspace::parse("marketing", &text).unwrap_err();
@@ -283,7 +428,7 @@ mod tests {
         let w = Workspace {
             id: "marketing".into(),
             name: "Marketing: 茶 & more".into(),
-            about: String::new(),
+            ..Workspace::default()
         };
         assert_eq!(w.check(), Ok(()));
         assert_eq!(Workspace::parse("marketing", &w.render()), Ok(w.clone()));
@@ -299,6 +444,7 @@ mod tests {
                 id: id.into(),
                 name: name.into(),
                 about: about.into(),
+                ..Workspace::default()
             };
             assert!(w.check().is_err(), "{w:?}");
         }

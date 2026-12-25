@@ -117,6 +117,10 @@ project has, and the project's row under Projects, in the page's Tasks view, doe
 project has it. The agent program, its sign-in, the data folder and the port are the same for every project. "Before you
 start" names each project that has settings of its own.
 
+Rules and reach (`rules.*`, `messages.reach`, `sessions.reach`) can be held stricter still by the project's organization and by
+the workspace it is in, in their own files and never here ([agents.md](agents.md#organizations)): of the value set here and
+both limits, the strictest counts.
+
 ## When a change takes effect
 
 `config set` checks a value as `start` would and saves nothing it would refuse. A file with a key it does not know is
