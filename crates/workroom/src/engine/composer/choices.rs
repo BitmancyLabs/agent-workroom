@@ -74,13 +74,10 @@ impl Engine {
                 self.keep_own_agent(&self.row("tasks", task_id)?)?;
                 kept_first = true;
             }
-            let before = match own.as_ref().and_then(|own| own.get(key)) {
-                Some(kept) => kept.clone(),
-                None => task[key].as_str().unwrap_or("").to_string(),
-            };
-            if before == value {
+            let row = self.row("tasks", task_id)?;
+            let Some(before) = who_runs::before_choice(&row, key, &value) else {
                 continue;
-            }
+            };
             changed.insert(key.into(), json!({"from": before, "to": value}));
             said.push(match key {
                 "model" if value.is_empty() => "the model to the agent's default".to_string(),

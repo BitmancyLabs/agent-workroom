@@ -36,10 +36,11 @@ export const modelsOf = (report: any) => (report?.models ?? []).filter((m: any, 
   m.value && m.value !== "default" && all.findIndex((x: any) => x.value === m.value) === i);
 // The item as the agent it was made to run as has it. Its row holds what the agent a step put on it (`agent_on`) runs
 // with, and what the person chooses here is kept for the item's own: so that one's choices are shown, and its models.
+// Where it is on the item itself, only its mode may differ there: a freer one waits for the next turn.
 function asItsOwn(task: any): any {
-  if (!task.agent_on) return task;
   let own: any = null;
-  try { own = JSON.parse(task.own_agent); } catch { /* an old row */ }
+  try { own = JSON.parse(task.own_agent); } catch { /* none is kept, or an old row */ }
+  if (!task.agent_on) return own?.mode ? { ...task, mode: own.mode } : task;
   if (!own) return { ...task, model: "", effort: "" };
   const report = own.runs_program === task.runs_program ? task.agent_report : "";
   return { ...task, kind: own.kind, runs_as_name: null, model: own.model ?? "", effort: own.effort ?? "", mode: own.mode || task.mode, agent_report: report };
@@ -49,8 +50,9 @@ const nameOn = (task: any): string => (task.agent_on ? task.agent_on.name || tas
 const stepReplies = (v: any) => (v.workflow?.reply_to?.of === "step" && v.workflow.reply_to.mode ? v.workflow.reply_to : null);
 // A choice as it shows at once, before the server has it: on the item's own agent, as the server keeps it.
 export function withChoice(task: any, body: Record<string, string>): any {
-  if (!task.agent_on) return { ...task, ...body };
-  try { return { ...task, own_agent: JSON.stringify({ ...JSON.parse(task.own_agent), ...body }) }; } catch { return task; }
+  const row = task.agent_on ? task : { ...task, ...body };
+  if (!task.own_agent) return row;
+  try { return { ...row, own_agent: JSON.stringify({ ...JSON.parse(task.own_agent), ...body }) }; } catch { return row; }
 }
 // The model of the item, and beside it that of the step's agent that worked last.
 export function modelOfItem(task: any): string {

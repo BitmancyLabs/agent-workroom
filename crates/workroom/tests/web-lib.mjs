@@ -1214,6 +1214,8 @@ try {
     // Shown at once where the server keeps it.
     assert.deepEqual(JSON.parse(reply.withChoice({ ...on, model: "big", own_agent: '{"model":"small","mode":"ask"}' }, { model: "x" }).own_agent), { model: "x", mode: "ask" });
     assert.equal(reply.withChoice({ model: "big" }, { model: "x" }).model, "x");
+    // Its own agent on it, with the mode a step's page gave the turn that ran: its own shows, which the next turn takes.
+    assert.equal(box({ mode: "ask", own_agent: '{"mode":"accept-edits"}' }).mode.words, "Edits go ahead");
     assert.equal(kept("codex").modelMenu.items.length, 1, "the models of the step's agent, another program, are not offered for it");
     const alone = box({ report: models, model: "big" });
     assert.deepEqual([alone.model.main, alone.modelMenu.foot.length, alone.modelMenu.items[2].inUse], ["Big", 1, true]);
