@@ -45,6 +45,10 @@ The check is a copy, byte for byte, of `scripts/check-public-text.py` in
 [gh-workflows](https://github.com/Ait0u5hi/gh-workflows), which keeps the full tests of every rule.
 `scripts/vendored.sha256` records the copy's hash and source commit, and `make test-checks` fails when the file
 differs from it. To change the check, change it there and copy it here again.
+With no mode given, as `make public` runs it, the check reads the files git tracks and the new ones git does not
+ignore, so a file that was written and not yet added is read too. A copy with no list of private names says so
+with `git config publictext.names none`; the check's refusal names a way for one run where the settings cannot be
+written. `PRIVATE_NAMES` holds the names themselves, never the word `none`.
 The check of the sign-in, `scripts/sign_in_check.py`, is pinned the same way: a copy of
 `conformance/sign_in_check.py` in [Latchwise](https://github.com/Ait0u5hi/latchwise) (Apache-2.0, named in `NOTICE`).
 This copy is newer than the file there: it adds `--live-path` (rule SI-26). Its source commit is added to
