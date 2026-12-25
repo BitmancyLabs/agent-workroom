@@ -77,6 +77,9 @@ fn not_later(task_id: i64, why: &str, rows: &AtOnce) -> Option<&'static str> {
         return Some(ATTEMPTS);
     }
     match why {
+        "line_stands" if rows.merged_online(task_id) => {
+            Some("Its work is merged online, and comes into the project once you have looked")
+        }
         "line_stands" => Some("Other finished work waits behind it"),
         "before_you_start" => Some("Every task waits until you have accepted it"),
         _ => None,
@@ -95,6 +98,7 @@ impl Engine {
     /// - `put_aside`: when the person had put it aside. Its time has come, and it waits for what it waited for then.
     /// - `not_later`: why it can't be put aside.
     /// - `goes_on`: when it goes on by itself, whatever the person does.
+    /// - `waits_for`: a name for each thing that waits now. Whoever puts it aside sends back those they were shown.
     pub(super) fn say_later(&self, said: &mut Value, task: &Value, rows: &AtOnce) {
         let id = task["id"].as_i64().unwrap_or(0);
         let why = said["why"].as_str().unwrap_or("").to_string();
@@ -105,17 +109,15 @@ impl Engine {
         if let Some(at) = self.moves_on_at(task, rows) {
             said["goes_on"] = json!(at);
         }
+        let waits = waiting_here(task, &why, rows);
+        said["waits_for"] = json!(waits);
         let Some(kept) = kept(task) else {
             return;
         };
-        let seen = kept["seen"].as_array().map_or(&[][..], Vec::as_slice);
-        if !waiting_here(task, &why, rows)
-            .iter()
-            .all(|n| seen.contains(&json!(n)))
-        {
+        if !all_in(&waits, &kept["seen"]) {
             return;
         }
-        if is_over(&kept) {
+        if is_over(&kept, said["goes_on"].as_i64()) {
             said["put_aside"] = kept["since"].clone();
             return;
         }
@@ -125,7 +127,8 @@ impl Engine {
     }
 
     /// `POST /api/tasks/N/later` with `{"until": SECONDS}`, or without it until something happens: put aside what the
-    /// task waits for. `{"later": false}` brings it back now.
+    /// task waits for. With `waits_for`, the names its move had when the person looked, it is refused when something came
+    /// since. `{"later": false}` brings it back now.
     pub fn put_later(&self, task_id: i64, body: &Value) -> R<Value> {
         match &body["later"] {
             Value::Null | Value::Bool(true) => {}
@@ -172,12 +175,19 @@ impl Engine {
         // It would go on without the person having seen it again: a little before that it is back.
         let goes_on = said["goes_on"].as_i64().filter(|on| *on > at);
         if let Some(on) = goes_on {
-            let before = on - BEFORE_IT_GOES_ON.min((on - at) / 2);
+            let before = back_before(on, at);
             if until == 0 || until > before {
                 until = before.max(at + 1);
             }
         }
         let seen = waiting_here(&task, said["why"].as_str().unwrap_or(""), &rows);
+        // What came while the menu was open they have not seen: it would leave with the rest, and nothing would tell of it.
+        if !body["waits_for"].is_null() && !all_in(&seen, &body["waits_for"]) {
+            return Err(no(
+                409,
+                "Something new came on this task just now. Look at it again.",
+            ));
+        }
         let kept = json!({"since": at, "until": until, "seen": seen}).to_string();
         // Of two that ask at once the second finds the task otherwise than it read it.
         let changed = self.db(|c| {
@@ -264,7 +274,13 @@ impl Engine {
                 continue;
             }
             let said = self.move_of(task, all, Some(rows));
-            if !said["later"].is_null() || !is_over(&kept) && said["who"] != "you" {
+            // What was in its way online is over, and has the same name when it comes again.
+            if said["why"] == "online" {
+                self.forget_later(id, Some(&task["later"]));
+                continue;
+            }
+            let over = is_over(&kept, said["goes_on"].as_i64());
+            if !said["later"].is_null() || !over && said["who"] != "you" {
                 continue;
             }
             if said["put_aside"].is_null() {
@@ -296,11 +312,24 @@ impl Engine {
     }
 }
 
-/// Whether the time a task was put aside for has come.
-fn is_over(kept: &Value) -> bool {
-    kept["until"]
-        .as_i64()
-        .is_some_and(|until| until > 0 && until <= clock())
+fn all_in(names: &[String], seen: &Value) -> bool {
+    let seen = seen.as_array().map_or(&[][..], Vec::as_slice);
+    names.iter().all(|n| seen.contains(&json!(n)))
+}
+
+/// When a task is back that goes on by itself at `on` and was put aside at `since`.
+fn back_before(on: i64, since: i64) -> i64 {
+    on - BEFORE_IT_GOES_ON.min((on - since) / 2)
+}
+
+/// Whether the time a task was put aside for has come. `goes_on`: when it goes on by itself, which may have begun to
+/// count only since, as after a pause of its project. One that was told to be back stays back.
+fn is_over(kept: &Value, goes_on: Option<i64>) -> bool {
+    let at = clock();
+    let until = kept["until"].as_i64().unwrap_or(0);
+    kept["told"] == true
+        || until > 0 && until <= at
+        || goes_on.is_some_and(|on| back_before(on, kept["since"].as_i64().unwrap_or(0)) <= at)
 }
 
 #[cfg(test)]

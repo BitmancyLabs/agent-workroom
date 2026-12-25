@@ -25,6 +25,8 @@ export type Move = {
   put_aside?: number;
   not_later?: string;
   goes_on?: number;
+  // A name for each thing that waits now: sent back when it is put aside, so nothing newer goes with it.
+  waits_for?: string[];
 };
 const NOBODY: Move = { who: "", why: "", level: "", maker: null, seen: null, quiet: false, words: "" };
 export const moveOf = (t: any): Move => t?.move ?? NOBODY;

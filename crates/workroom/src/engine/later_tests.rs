@@ -169,6 +169,54 @@ fn only_what_is_new_brings_it_back_early() {
     assert!(said(&e, id)["put_aside"].is_null());
 }
 
+/// What came between the look and the press the person has not seen: nothing is put aside with it.
+#[test]
+fn what_came_while_the_menu_was_open_is_not_put_aside_unseen() {
+    let (_dir, e) = engine("later-shown", "");
+    let p = project(&e);
+    let id = at_rest(&e, p, "head_sha = 'a'");
+    let shown = said(&e, id)["waits_for"].clone();
+    assert_eq!(shown.as_array().unwrap().len(), 1, "{shown}");
+    check(&e, id, "failed");
+    let why = refused(&e, id, json!({"waits_for": shown}));
+    assert!(why.contains("Look at it again"), "{why}");
+    assert_eq!(count(&e), 1);
+    // Looked at again it goes, and another time can be chosen while it is put aside.
+    for body in [json!({}), json!({"until": now() + 60})] {
+        let mut body = body;
+        body["waits_for"] = said(&e, id)["waits_for"].clone();
+        later(&e, id, body);
+        assert_eq!(count(&e), 0);
+    }
+}
+
+/// The same trouble online has the same name each time: once it was over, it is news again.
+#[test]
+fn what_went_wrong_online_again_brings_it_back() {
+    let (_dir, e) = engine("later-online", "");
+    let p = project(&e);
+    let id = at_rest(&e, p, "");
+    sql(&e, "INSERT INTO pull_requests (task_id, project_id, state, repo, base, branch, number, seen, sent, way, since) \
+             VALUES (?1, 1, 'open', 'o/r', 'main', 'b', 7, 'a', 'a', 'checks', 1)", id);
+    assert_eq!(said(&e, id)["why"], "online_back");
+    later(&e, id, json!({}));
+    e.moves_tick();
+    assert_eq!(count(&e), 0);
+    sql(
+        &e,
+        "UPDATE pull_requests SET way = '' WHERE task_id = ?1",
+        id,
+    );
+    assert_eq!(said(&e, id)["why"], "online");
+    e.moves_tick();
+    sql(
+        &e,
+        "UPDATE pull_requests SET way = 'checks' WHERE task_id = ?1",
+        id,
+    );
+    assert_eq!(count(&e), 1);
+}
+
 /// Two questions, of which the person had seen one: with the new one answered, the old one does not hide the task again.
 #[test]
 fn a_new_question_brings_it_back_for_good() {
@@ -291,6 +339,31 @@ fn it_is_back_before_its_step_moves_it_on() {
         let until = later(&e, id, body)["later"]["until"].as_i64().unwrap();
         assert!((3500..=3600).contains(&(on - until)), "{until} {on}");
     }
+    // Put aside while the project was paused, and its step had no limit that counted: the limit is minded once it does.
+    sql(
+        &e,
+        "UPDATE projects SET paused_ts = 1 WHERE id = (SELECT project_id FROM tasks WHERE id = ?1)",
+        id,
+    );
+    assert!(said(&e, id)["goes_on"].is_null());
+    assert_eq!(later(&e, id, json!({}))["later"]["until"], 0);
+    sql(
+        &e,
+        "UPDATE projects SET paused_ts = 0 WHERE id = (SELECT project_id FROM tasks WHERE id = ?1)",
+        id,
+    );
+    assert_eq!(said(&e, id)["who"], "");
+    // Ten minutes are left of it.
+    sql(&e, "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) \
+             SELECT 'w', workflow, text, json_set(parsed, '$.steps[0].stall_secs', 600), 1 FROM workflow_versions WHERE sha = 'v' AND ?1 > 0", id);
+    sql(
+        &e,
+        "UPDATE tasks SET workflow_sha = 'w', later = json_set(later, '$.since', 1) WHERE id = ?1",
+        id,
+    );
+    let back = said(&e, id);
+    assert_eq!(back["who"], "you", "{back}");
+    assert_eq!(back["put_aside"], 1);
     let soon = now() + 60;
     assert_eq!(
         later(&e, id, json!({ "until": soon }))["later"]["until"],

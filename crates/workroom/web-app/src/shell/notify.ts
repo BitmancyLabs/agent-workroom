@@ -14,9 +14,9 @@ import { toast } from "../lib/toast";
 // notification says only that it is there: no title and no words of it.
 const TITLE = "Workroom";
 const NOTIFY_KEY = "workroom.notify";
-const seen: { asks: Set<number> | null; ready: Map<number, boolean> | null; back: Set<number> } = { asks: null, ready: null, back: new Set() };
+const seen: { asks: Set<number> | null; ready: Map<number, boolean> | null; back: Set<number>; aside: Set<number> } = { asks: null, ready: null, back: new Set(), aside: new Set() };
 // At rest and the person's to look at. One they put away counts as seen, so bringing it back is not news; a quick chat
-// that answered waits on nothing, and is still told. One put aside was seen too; that it is back at its time is told.
+// that answered waits on nothing, and is still told. One put aside was seen too; that it is back is told.
 const readyFor = (t: any) => t.state === READY_STATE && (!!t.chat || t.archived_ts > 0 || isAside(t) || isYours(t)); // eslint-disable-line @typescript-eslint/no-explicit-any
 
 // The tab's icon: the logo, with an amber dot while something waits on the person, a green one while agents work. The

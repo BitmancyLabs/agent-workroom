@@ -50,10 +50,11 @@ export function backWords(t: any): string {
   return `You put this aside ${day === "today" ? "earlier today" : day}`;
 }
 
-/** Put it aside until `at` (seconds), or with none until something happens. Undo is offered. */
-export async function putAside(id: number, at?: number): Promise<void> {
+/** Put it aside until `at` (seconds), or with none until something happens. `shown`: what waited on it when the person
+ *  looked; with something newer the server refuses. Undo is offered. */
+export async function putAside(id: number, shown: string[] | undefined, at?: number): Promise<void> {
   logAction("task.later", { id });
-  const done: any = await act(() => api("POST", `/api/tasks/${id}/later`, at ? { until: at } : {}));
+  const done: any = await act(() => api("POST", `/api/tasks/${id}/later`, { waits_for: shown, ...(at ? { until: at } : {}) }));
   if (done) toast(`Put aside ${untilWords(done.later.until)}. Its work goes on.`, false, { label: "Undo", run: () => void bringBack(id) });
 }
 export async function bringBack(id: number): Promise<void> {

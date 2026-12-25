@@ -22,10 +22,12 @@ export function LaterMenu({ task, trigger }: { task: any; trigger?: ReactElement
   // Worked out each time it opens, by the clock of that moment.
   const [now, setNow] = useState(() => new Date());
   const move = moveOf(task);
+  // What waited on it when the menu was opened: what comes while it stands open they may not have seen.
+  const [shown, setShown] = useState<string[]>();
   const waits = move.why === "asks";
   return (
     <>
-      <DropdownMenu onOpenChange={(open) => { if (open) setNow(new Date()); }}>
+      <DropdownMenu onOpenChange={(open) => { if (open) { setNow(new Date()); setShown(move.waits_for); } }}>
         <DropdownMenuTrigger render={trigger ?? <CardButton quiet className="need-aside ml-auto" title="Put this aside: it leaves Needs you and comes back by itself" />}>{trigger ? "Later…" : <><Clock3 aria-hidden />Later</>}</DropdownMenuTrigger>
         <DropdownMenuContent align="end" collisionPadding={8} className="w-72" data-later={task.id}>
           {move.not_later ? <DropdownMenuGroup><DropdownMenuLabel className="whitespace-normal text-pretty" data-not-later>{`This can't be put aside. ${move.not_later}.`}</DropdownMenuLabel></DropdownMenuGroup> : (
@@ -33,22 +35,22 @@ export function LaterMenu({ task, trigger }: { task: any; trigger?: ReactElement
               <DropdownMenuLabel className="whitespace-normal text-pretty">{waits ? "Leaves Needs you until then. The agent waits meanwhile." : "Leaves Needs you until then."}</DropdownMenuLabel>
               {move.goes_on ? <DropdownMenuLabel className="whitespace-normal text-pretty" data-goes-on>{`Its workflow moves it on by itself ${restEnds(move.goes_on)}. It comes back before that.`}</DropdownMenuLabel> : null}
               {laterTimes(now, move.goes_on).map((t) => (
-                <DropdownMenuItem key={t.id} data-until={t.id} className="min-h-10 px-2" onClick={() => void putAside(task.id, t.at)}>
+                <DropdownMenuItem key={t.id} data-until={t.id} className="min-h-10 px-2" onClick={() => void putAside(task.id, shown, t.at)}>
                   <span className="flex-1">{t.words}</span><span className="wb-num text-xs text-muted-foreground">{restEnds(t.at)}</span>
                 </DropdownMenuItem>
               ))}
               <DropdownMenuItem data-until="pick" className="min-h-10 px-2" onClick={() => setPicking(true)}>Pick a time…</DropdownMenuItem>
-              <DropdownMenuItem data-until="something" className="min-h-10 px-2" onClick={() => void putAside(task.id)}>Until something happens</DropdownMenuItem>
+              <DropdownMenuItem data-until="something" className="min-h-10 px-2" onClick={() => void putAside(task.id, shown)}>Until something happens</DropdownMenuItem>
             </DropdownMenuGroup>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {picking ? <PickTime task={task} onClose={() => setPicking(false)} /> : null}
+      {picking ? <PickTime task={task} shown={shown} onClose={() => setPicking(false)} /> : null}
     </>
   );
 }
 
-function PickTime({ task, onClose }: { task: any; onClose: () => void }) {
+function PickTime({ task, shown, onClose }: { task: any; shown?: string[]; onClose: () => void }) {
   const [start] = useState(() => fieldsOf(laterTimes().find((t) => t.id === "tomorrow")!.at));
   const [day, setDay] = useState(start.day);
   const [time, setTime] = useState(start.time);
@@ -59,7 +61,7 @@ function PickTime({ task, onClose }: { task: any; onClose: () => void }) {
     if (!at) return setWrong("Pick a day and a time.");
     if (at * 1000 <= Date.now()) return setWrong("That time is over already. Pick a later one.");
     setBusy(true);
-    await putAside(task.id, at);
+    await putAside(task.id, shown, at);
     onClose();
   };
   const field = "h-10 border-solid";
