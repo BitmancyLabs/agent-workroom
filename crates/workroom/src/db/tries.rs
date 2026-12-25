@@ -4,6 +4,8 @@
 //! `tries.state` is `open` until the person chooses, then `kept` (with the task, `kept_task`) or `none`. `base_sha` is the
 //! commit all its attempts start from, empty until the first one starts; `recorded` says that the choice is in the
 //! record; `chosen_by` is the person who chose, empty where an earlier Workroom finished an attempt without a choice.
+//! `hidden`: who does which attempt is not shown until the choice (`engine/attempts_hidden.rs`). It came later, so a table
+//! from before gets the column, and nothing made before is hidden.
 //!
 //! `trials` says of a piece of work that it only tries a suggestion for an agent (`engine/trials.rs`): which one, the words
 //! that are tried (`was`: what the note or skill said that they replace or take away), and the task that is done again.
@@ -18,7 +20,7 @@ const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS tries (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL,
   base_sha TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'open', kept_task INTEGER NOT NULL DEFAULT 0,
   recorded INTEGER NOT NULL DEFAULT 0, created_ts INTEGER NOT NULL, decided_ts INTEGER NOT NULL DEFAULT 0,
-  person_id TEXT NOT NULL DEFAULT '', chosen_by TEXT NOT NULL DEFAULT '');
+  person_id TEXT NOT NULL DEFAULT '', chosen_by TEXT NOT NULL DEFAULT '', hidden INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS attempts (task_id INTEGER PRIMARY KEY, try_id INTEGER NOT NULL, place INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_try ON attempts (try_id);
 CREATE TABLE IF NOT EXISTS trials (try_id INTEGER PRIMARY KEY, suggestion INTEGER NOT NULL, org TEXT NOT NULL,
@@ -51,7 +53,16 @@ pub fn bring_up(conn: &Connection) -> Result<(), String> {
     for sql in [TABLES, GO_TOO, super::ONE_FINISH] {
         conn.execute_batch(sql).map_err(super::err)?;
     }
+    if !has_hidden(conn, "main")? {
+        conn.execute_batch("ALTER TABLE tries ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+            .map_err(super::err)?;
+    }
     Ok(())
+}
+
+fn has_hidden(conn: &Connection, of: &str) -> Result<bool, String> {
+    let named = super::rows(conn, &format!("PRAGMA {of}.table_info(tries)"), [])?;
+    Ok(named.iter().any(|c| c["name"] == "hidden"))
 }
 
 /// A copy of the database that is put back (`then`) brings no choice back that is made by now (`main`): else a second
@@ -64,6 +75,14 @@ pub fn as_now(conn: &Connection, then: &str) -> Result<(), String> {
         if super::one(conn, &sql, [])?.is_none() {
             return Ok(());
         }
+    }
+    // Who did what stays shown once it was.
+    if has_hidden(conn, "main")? && has_hidden(conn, then)? {
+        conn.execute_batch(&format!(
+            "UPDATE {then}.tries SET hidden = 0 WHERE EXISTS (SELECT 1 FROM main.tries n \
+             WHERE n.id = {then}.tries.id AND n.uid = {then}.tries.uid AND n.hidden = 0)"
+        ))
+        .map_err(super::err)?;
     }
     conn.execute_batch(&format!(
         "UPDATE {then}.tries SET (state, kept_task, decided_ts, chosen_by, recorded) = \
@@ -240,6 +259,53 @@ mod tests {
         )
         .unwrap();
         assert!(!copied);
+    }
+
+    fn hidden(c: &Connection, of: &str) -> Vec<i64> {
+        let named = rows(c, &format!("SELECT hidden FROM {of}.tries ORDER BY id"), []);
+        let of_row = |r: &serde_json::Value| r["hidden"].as_i64().unwrap();
+        named.unwrap().iter().map(of_row).collect()
+    }
+
+    #[test]
+    fn a_table_from_before_gets_the_column_and_nothing_in_it_is_hidden() {
+        let dir = testdir::TestDir::new("wr", "tries-hidden");
+        let path = file(&dir);
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("ALTER TABLE tries DROP COLUMN hidden")
+            .unwrap();
+        drop(c);
+        let c = open(&path).unwrap();
+        assert_eq!(hidden(&c, "main"), [0, 0]);
+        // An earlier Workroom writes its rows beside the column, and reads the ones that have it.
+        c.execute_batch("UPDATE tries SET hidden = 1 WHERE id = 1")
+            .unwrap();
+        drop(c);
+        let c = as_older(&path);
+        c.execute_batch("INSERT INTO tries (project_id, title, created_ts) VALUES (1, 't', 1)")
+            .unwrap();
+        assert_eq!(hidden(&c, "main"), [1, 0, 0]);
+    }
+
+    #[test]
+    fn a_copy_put_back_does_not_hide_again_what_was_shown() {
+        let dir = testdir::TestDir::new("wr", "tries-shown");
+        let path = file(&dir);
+        let c = open(&path).unwrap();
+        c.execute_batch("UPDATE tries SET hidden = 1").unwrap();
+        let copy = dir.join("then.db");
+        c.execute("VACUUM INTO ?1", params![copy.to_string_lossy()])
+            .unwrap();
+        c.execute_batch("UPDATE tries SET hidden = 0 WHERE id = 1")
+            .unwrap();
+        c.execute("ATTACH ?1 AS was", params![copy.to_string_lossy()])
+            .unwrap();
+        super::as_now(&c, "was").unwrap();
+        assert_eq!(hidden(&c, "was"), [0, 1]);
+        // A copy from before the column is put back as well.
+        c.execute_batch("ALTER TABLE was.tries DROP COLUMN hidden")
+            .unwrap();
+        super::as_now(&c, "was").unwrap();
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The one row that stands for all attempts at one piece of work, in every list of tasks a person is shown.
 //!
-//! Which tasks have no row of their own is `attempts::UNDER_A_TRY`, read with [`tried_rows`]. Here the others are taken
+//! Which tasks have no row of their own is `attempts::UNDER_A_TRY`, read with [`Engine::tried_now`]. Here the others are taken
 //! out of a list, and while the choice is open one row is left for them: that of the attempt that needs the person most
 //! (its number, its place in the list), by the title they gave the work, with how all of them stand in words (`try`) and
 //! the attempts under it (`attempts`). After the choice the attempts that were not kept show only where discarded tasks
@@ -10,7 +10,8 @@
 //!
 //! Area: Turns.
 
-use super::attempts::{could_not_start, lower_first, name_in_trial, tried_rows};
+use super::attempts::{could_not_start, lower_first, name_in_trial};
+use super::attempts_hidden::{is_hidden, leave_out, say_without_names, words as words_hidden};
 use super::notices::Notice;
 use super::*;
 
@@ -35,7 +36,7 @@ enum Stands {
 use Stands::*;
 
 impl Stands {
-    /// From the word of `standing.rs` (or `why` of its move) and the attempt's row of [`tried_rows`].
+    /// From the word of `standing.rs` (or `why` of its move) and the attempt's row of [`attempts::tried_rows`].
     fn of(word: &str, attempt: &Value) -> Stands {
         match TaskState::of(&json!({"state": attempt["task_state"]})) {
             Some(TaskState::Discarded) => return Discarded,
@@ -165,7 +166,10 @@ pub(super) fn pieces(tried: &[Value], at: impl Fn(i64) -> (String, String)) -> V
             let mut attempts = Vec::new();
             for a in of {
                 let task = a["task_id"].as_i64().unwrap_or(0);
-                let (word, waits) = at(task);
+                let (word, mut waits) = at(task);
+                if is_hidden(a) {
+                    waits = words_hidden(a, &waits);
+                }
                 let stands = Stands::of(&word, a);
                 attempts.push(json!({
                     "task": task, "n": a["place"], "state": a["task_state"], "stands": word,
@@ -222,7 +226,7 @@ pub(super) fn pieces(tried: &[Value], at: impl Fn(i64) -> (String, String)) -> V
         .collect()
 }
 
-/// The page of the work that a row of [`tried_rows`] is an attempt at.
+/// The page of the work that a row of [`attempts::tried_rows`] is an attempt at.
 fn page_of_row(a: &Value) -> String {
     let int = |key: &str| a[key].as_i64().unwrap_or(0);
     attempts::page_of(int("project_id"), int("try_id"))
@@ -251,6 +255,7 @@ fn attempt_said(a: &Value) -> Value {
     json!({
         "try": a["try_id"], "n": a["place"], "of": a["count"], "state": a["try_state"], "kept": a["kept_task"],
         "kept_n": a["kept_place"], "words": words, "page": page_of_row(a), "trial": name.is_some(), "name": name,
+        "hidden": is_hidden(a),
     })
 }
 
@@ -317,6 +322,9 @@ pub(super) fn one_row_each(
                 .collect();
             if !of_it.is_empty() {
                 row["cost_usd"] = json!(of_it.iter().sum::<f64>());
+            }
+            if is_hidden(a) {
+                leave_out(&mut row, a);
             }
             Some(row)
         })
@@ -392,6 +400,10 @@ impl Engine {
                 let a = tried.iter().find(|a| a["task_id"] == t["id"])?;
                 let mut whole = t.clone();
                 whole["attempt"] = attempt_said(a);
+                // It has who does it, as other parts need it; what is told of how it stands does not say it.
+                if is_hidden(a) {
+                    say_without_names(&mut whole, a);
+                }
                 Some(whole)
             })
             .collect();
@@ -404,7 +416,7 @@ impl Engine {
     /// A list the workflows' part made, with one row for all attempts at the same work: a board (`steps`, `strays`), which
     /// shows discarded tasks, or a workflow's `items`.
     pub fn with_one_row_each(&self, mut answer: Value) -> R<Value> {
-        let tried = self.db(|c| tried_rows(c, 0))?;
+        let tried = self.tried_now(0)?;
         if tried.is_empty() {
             return Ok(answer);
         }
@@ -429,7 +441,7 @@ impl Engine {
     /// `said` is whose move it is.
     pub(super) fn say_attempt(&self, task: &mut Value, move_at: &str) {
         let id = task["id"].as_i64().unwrap_or(0);
-        let tried = self.db(|c| tried_rows(c, id)).unwrap_or_default();
+        let tried = self.tried_now(id).unwrap_or_default();
         let Some(a) = tried.iter().find(|a| a["task_id"] == json!(id)) else {
             return;
         };

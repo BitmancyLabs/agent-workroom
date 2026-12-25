@@ -9,7 +9,7 @@ import { Pill, type Tone } from "@/components/app/pill";
 import { Said } from "@/components/app/said";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
-import { attemptName, canStart } from "../lib/attempts";
+import { attemptName, canStart, SHOWN_LATER } from "../lib/attempts";
 import { usedWords } from "../lib/attemptUse";
 import { Markdown } from "../lib/Markdown";
 import { useOpenTask } from "../lib/openTask";
@@ -17,8 +17,7 @@ import { queryClient } from "../lib/query";
 import { spentWords, useNow } from "../lib/time";
 import { capital, failWords, seconds } from "../lib/words";
 import { AskCard } from "./Asks";
-import { kindsOf } from "../views/agentChoice";
-import { modelsOf } from "./chatView";
+import { modelWords } from "./ranAs";
 import { Diff, filesWord, parsePatch } from "./Diff";
 import { CheckPill, QuickPill } from "./pills";
 import { FilePreview, previewOf } from "./Preview";
@@ -46,15 +45,9 @@ const NotYet = ({ children }: { children: ReactNode }) => <p className="m-0 text
 
 const inside = (a: any) => attemptName({ n: a.place, name: a.name }, true);
 
-/** Who does it: the named agent, the account or program it runs as, its model and thinking level. An account that runs one
- *  model, as one of a model server does, is said as the form for a new task says it, and not as its program names it. */
-function whoWords(st: any, agent: any, project: string): string {
-  const models = modelsOf(st?.agent_reports?.[agent.runs_as]);
-  const word = agent.model || agent.answered;
-  const model = kindsOf(st, project).find((k) => k.word === agent.runs_as)?.model
-    || (word ? models.find((m: any) => m.value === word)?.name ?? word : "its default model");
-  return [agent.runs_as_name || agent.runs_as, model, agent.effort ? `thinking: ${agent.effort}` : ""].filter(Boolean).join(" · ");
-}
+/** Who does it: the account or program it runs as, its model and thinking level. */
+const whoWords = (st: any, agent: any, project: string): string =>
+  [agent.runs_as_name || agent.runs_as, modelWords(st, agent, project), agent.effort ? `thinking: ${agent.effort}` : ""].filter(Boolean).join(" · ");
 
 function Worked({ a }: { a: any }) {
   const since: number | null = a.worked.since;
@@ -145,8 +138,8 @@ export function AttemptCard({ a, st, work, projectName, hidden, keep }: {
       className={cn("wb-lift min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-0 rounded-2xl border border-solid border-border bg-card text-card-foreground", hidden ? "hidden" : "grid")}>
       <header className="flex min-w-0 flex-col gap-1 px-5 pb-3 pt-5">
         <h2 id={title} className="m-0 font-display text-lg font-semibold tracking-tight">{attemptName({ n: a.place, name: a.name })}</h2>
-        {a.agent.named ? <div className="text-sm font-medium wrap-anywhere">{a.agent.named}</div> : null}
-        <div data-slot="who" className="text-sm text-muted-foreground wrap-anywhere">{whoWords(st, a.agent, work.project)}</div>
+        {a.agent?.named ? <div className="text-sm font-medium wrap-anywhere">{a.agent.named}</div> : null}
+        <div data-slot="who" className="text-sm text-muted-foreground wrap-anywhere">{a.agent ? whoWords(st, a.agent, work.project) : SHOWN_LATER}</div>
         {a.ask_view.no_sandbox ? <Pill tone="amber" icon={ShieldOff} className="self-start" title="It runs as you, and can read whatever you can, the other attempts too">no sandbox</Pill> : null}
       </header>
       <div data-part="stands" className="flex min-w-0 flex-col gap-1.5 px-5 pb-3.5">
@@ -167,7 +160,7 @@ export function AttemptCard({ a, st, work, projectName, hidden, keep }: {
       <Part name="used" title="Time and use">
         <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">Worked</dt><dd className="m-0"><Worked a={a} /></dd>
-          <dt className="text-muted-foreground">Used</dt><dd data-slot="used" className="wb-num m-0 wrap-anywhere">{usedWords(a, work.tokens, true)}</dd>
+          <dt className="text-muted-foreground">Used</dt><dd data-slot="used" className="wb-num m-0 wrap-anywhere">{a.used ? usedWords(a, work.tokens, true) : SHOWN_LATER}</dd>
         </dl>
       </Part>
       <div data-part="actions" className="flex flex-wrap items-center gap-2 border-0 border-t border-solid border-border px-5 py-3.5">

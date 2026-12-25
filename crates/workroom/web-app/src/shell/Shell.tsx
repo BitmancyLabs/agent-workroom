@@ -35,7 +35,7 @@ import { SIDE_KEY, useKeptOpen } from "../lib/panels";
 import { usePageKeys } from "./pageKeys";
 import { live, type LiveStatus } from "../live";
 import { SideView } from "../task/Sides";
-import { TaskView } from "../task/TaskView";
+import { TaskOrAsk } from "../task/TaskOrAsk";
 import { BellPhone, BellRow } from "./Bell";
 import { Beside } from "./Beside";
 import { Jump, PhoneFind } from "./Jump";
@@ -199,7 +199,7 @@ export function Shell() {
             <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v)}>{isOpen && route.view === v && <Fetched part={laterPages}>{({ KIT_PAGES }) => { const P = KIT_PAGES[v]; return <P key={route.n} />; }}</Fetched>}</section>
           ))}
           <div id="task" ref={taskRef} className="task-frame view legacy wb-enter fill-mode-backwards" hidden={!shows("task")}>
-            {task && isOpen && route.view === "task" && route.task !== null && <TaskView key={route.task} id={route.task} frame={task} want={taskWant} />}
+            {task && isOpen && route.view === "task" && route.task !== null && <TaskOrAsk key={route.task} id={route.task} frame={task} want={taskWant} />}
           </div>
         </main>
         </NarrowPlace>

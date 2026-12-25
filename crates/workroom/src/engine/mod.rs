@@ -74,6 +74,7 @@ mod at_once;
 mod attached;
 mod attached_folder;
 mod attempts;
+mod attempts_hidden;
 mod attempts_row;
 mod attempts_view;
 mod backups;

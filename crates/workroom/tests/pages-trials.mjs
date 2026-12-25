@@ -36,7 +36,7 @@ try {
   await post(`/api/projects/${pid}/check-command`, { command: "echo looked" });
   await post(`/api/projects/${pid}/settings`, { key: "rules.commands", value: "allow" });
   await post("/api/consent", { hash: (await get("/api/consent")).hash });
-  const first = (await post("/api/tasks", { project_id: pid, title: "Count the stock", agent: "ada", prompt: "waitfor go\nbash echo counted > stock.txt\nsay Counted." })).id;
+  const first = (await post("/api/tasks", { project_id: pid, title: "Count the stock", agent: "ada", model: "haiku", prompt: "waitfor go\nbash echo counted > stock.txt\nsay Counted." })).id;
   await post(`/api/tasks/${first}/start`); await w.go(first); await idle(first);
   const other = (await post("/api/tasks", { project_id: pid, title: "Sort the shelves by their numbers, from the door to the window", agent: "ada", prompt: "say sorted" })).id;
   await post(`/api/tasks/${other}/start`); await idle(other);
@@ -56,13 +56,25 @@ try {
   const asks = (await text(`${c} [data-trial=choose]`)).replace(/\s+/g, " ");
   ok(/Count the stock/.test(asks) && /The agent does this task twice, once with the note and once without\. That uses its plan or budget twice\. Nothing of it goes into your project\./.test(asks) && await there(`${c} .suggestion-approve`),
     "it opens in the card, with the task it came from chosen and what it costs in one sentence", asks);
-  await b.evaluate(`document.querySelector(${JSON.stringify(c)}).scrollIntoView({ block: "center" })`);
-  for (const [width, height] of [[2300, 1200], [950, 900], [710, 900], [390, 844]]) {
-    await b.viewport(width, height, width < 641); await b.settle();
-    ok(await fits(), `the choice of the task fits at ${width} px`);
-    await w.shot(`trial-before-${width}.png`);
+  const runsAs = await text(`${c} [data-slot=runs-as]`);
+  ok(/^Both run as Ada does now: its default model\. The first time it ran on Haiku\.$/.test(runsAs), "and above Start it says what both run on, and that the first time it was another model", runsAs);
+  // Another task of the agent's, on its own model, and a thinking level of its own.
+  await w.pick(`${c} [data-trial=choose]`, "Sort the shelves by their numbers, from the door to the window");
+  const same = await text(`${c} [data-slot=runs-as]`);
+  ok(same === "Both run as Ada does now: its default model.", "of a task that ran on the agent's own model it says only that", same);
+  await w.pick(`${c} [data-trial=choose]`, "Count the stock");
+  for (const theme of ["dark", "light"]) {
+    await b.evaluate(`localStorage.setItem('workroom.theme', ${JSON.stringify(theme)})`);
+    await b.reload(); await b.wait(`${c} .suggestion-try`, 20000);
+    await b.click(`${c} .suggestion-try`); await b.wait(`${c} [data-slot=runs-as]`, 10000);
+    await b.evaluate(`document.querySelector(${JSON.stringify(c)}).scrollIntoView({ block: "center" })`);
+    for (const [width, height] of [[2300, 1200], [950, 900], [710, 900], [390, 844]]) {
+      await b.viewport(width, height, width < 641); await b.settle();
+      ok((await fits()) && (await text(`${c} [data-slot=runs-as]`)) === runsAs, `the choice of the task fits at ${width} px, ${theme}, with what both run on`);
+      await w.shot(`trial-before-${width}-${theme}.png`);
+    }
+    await b.viewport(1440, 900, false); await b.settle();
   }
-  await b.viewport(1440, 900, false); await b.settle();
   await b.click(`${c} .trial-start`);
 
   // --------------------------------------------------------------------------------------------------- while it runs

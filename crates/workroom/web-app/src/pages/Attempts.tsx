@@ -27,6 +27,7 @@ import { useLiveReread } from "../lib/soon";
 import { AttachedChip } from "../task/Conversation";
 import { AttemptCard, partsOf } from "../task/AttemptCard";
 import { useKeep } from "../task/keepAttempt";
+import { modelWords } from "../task/ranAs";
 import { Differences, SkillWords, Words } from "../task/Suggestions";
 import { Fold } from "../task/WaitCard";
 import { Page } from "./Page";
@@ -68,7 +69,8 @@ export default function AttemptsPage() {
   const key = ["try", project, id];
   const q = useQuery<any>({ queryKey: key, enabled: !!project && !!id, queryFn: () => api("GET", `/api/projects/${encodeURIComponent(project)}/tries/${encodeURIComponent(id)}`) });
   const work = q.data, attempts: any[] = work?.attempts ?? [];
-  useLiveReread([key], (e) => e.kind === "state" || (MOVES.includes(e.kind) && attempts.some((a) => a.task === e.task_id)), { ms: 1000, min: 200, mode: "throttle" });
+  // Until the first answer is there, whose task it is that moved is not known: the answer can be from before it did.
+  useLiveReread([key], (e) => e.kind === "state" || (MOVES.includes(e.kind) && (!work || attempts.some((a) => a.task === e.task_id))), { ms: 1000, min: 200, mode: "throttle" });
   const narrow = useNarrow(el, CARD_PX * (attempts.length || 2) - 1);
   const [dialog, keep, none] = useKeep();
   // Where one is shown at a time: the one that was picked, else the one that asked as the page opened, which stays.
@@ -91,18 +93,26 @@ export default function AttemptsPage() {
     void queryClient.invalidateQueries({ queryKey: ["try"] });
   };
   const keepOne = async (a: any) => {
-    if (await keep(where, all.find((x) => x.task === a.task)!, all.filter((x) => x.task !== a.task))) nav.go(`task-${a.task}`);
+    if (await keep(where, all.find((x) => x.task === a.task)!, all.filter((x) => x.task !== a.task)) && !work.hidden) nav.go(`task-${a.task}`);
+    // Where it was hidden, this page says now who it was.
+  };
+  const show = async () => {
+    await act(() => api("POST", `/api/projects/${where.project}/tries/${where.id}/show`, {}), null);
+    void queryClient.invalidateQueries({ queryKey: ["try"] });
   };
   // The one that was kept is a task like any other, and can have been discarded since.
   const since = kept?.state === "discarded" ? ` Attempt ${kept.place} was discarded since.` : "";
+  const who = work.was_hidden && kept?.agent ? `: ${kept.agent.named || kept.agent.runs_as_name || kept.agent.runs_as}, ${modelWords(st, kept.agent, String(project))}` : "";
   const stands = open ? work.try?.words ?? "" : trial ? "The trial is over. Both attempts were discarded, and can still be looked at."
-    : kept ? `Attempt ${kept.place} was kept. ${attempts.length === 2 ? "The other one was" : "The others were"} discarded, and can still be looked at.${since}` : "None of these attempts was kept. They can still be looked at.";
+    : kept ? `Attempt ${kept.place} was kept${who}. ${attempts.length === 2 ? "The other one was" : "The others were"} discarded, and can still be looked at.${since}` : "None of these attempts was kept. They can still be looked at.";
   const back = <Button id="attempts-back" type="button" className="wb-press h-10 rounded-full px-4" onClick={() => nav.go("needs")}>Back to the suggestion</Button>;
   return (
     <div id="attempts" ref={setEl} data-state={work.state} data-narrow={narrow || undefined}>
       {dialog}
       <Page wide title={<span className="wrap-anywhere">{work.title}</span>}
-        purpose={<><span id="attempts-stand" role="status" className="text-foreground">{stands}</span>{`  ·  ${here?.nameOf(where.project) ?? placeName(st, where.project)}`}</>}
+        purpose={<><span id="attempts-stand" role="status" className="text-foreground">{stands}</span>{`  ·  ${here?.nameOf(where.project) ?? placeName(st, where.project)}`}
+          {work.hidden ? <span id="attempts-hidden" className="block">{"Who did what is hidden until you choose. "}<button id="attempts-show" type="button" onClick={() => void show()}
+            className="min-h-8 rounded-sm font-medium underline decoration-border underline-offset-2 hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring max-sm:min-h-10">Show who did what</button></span> : null}</>}
         actions={open ? <>
           {attempts.every(canStart) ? <Button id="attempts-start" type="button" className="wb-press h-10 rounded-full px-4" onClick={() => void start()}>{`Start ${attempts.length} attempts`}</Button> : null}
           {trial?.waits ? back : null}

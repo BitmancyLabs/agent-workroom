@@ -3,8 +3,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { compact, dollars, NOT_KNOWN } from "./figures";
 
-/** One of them said its tokens and no dollars: then tokens are said for all. */
-export const inTokens = (attempts: any[]): boolean => attempts.some((a) => a.used.cost_usd === null && a.used.tokens !== null);
+/** One of them said its tokens and no dollars: then tokens are said for all. What is hidden (`used` null) says neither. */
+export const inTokens = (attempts: any[]): boolean => attempts.some((a) => a.used && a.used.cost_usd === null && a.used.tokens !== null);
 
 const but = (missing: number) => (missing ? `, and ${missing === 1 ? "1 turn" : `${missing} turns`} ${NOT_KNOWN}` : "");
 

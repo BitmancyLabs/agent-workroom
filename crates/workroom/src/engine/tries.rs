@@ -39,9 +39,23 @@ pub(super) fn only_keys(of: &Value, known: &[&str], what: &str) -> R<()> {
     }
 }
 
+/// Put `all` into an order drawn from the kernel's random numbers, each order as likely as any other.
+fn mixed<T>(all: &mut [T]) -> R<()> {
+    for last in (1..all.len()).rev() {
+        let drawn = basics::random::random::<8>().map_err(|e| no(500, e))?;
+        // Of two or three, what the division leaves over changes nothing one could see.
+        let to = u64::from_le_bytes(drawn) % (last as u64 + 1);
+        all.swap(last, to as usize);
+    }
+    Ok(())
+}
+
 impl Engine {
     /// `POST /api/projects/N/tries`: `{"title", "prompt", "mode", "goal", "attachments", "attempts": [{"agent" | "kind",
-    /// "model", "effort"}, ...]}`. A task for each, none started yet. All are checked before the first is made.
+    /// "model", "effort"}, ...], "hide"}`. A task for each, none started yet. All are checked before the first is made.
+    ///
+    /// `hide`: who does which is not shown until the choice (`attempts_hidden.rs`). Then the tasks are made in an order
+    /// that is drawn here, so that neither an attempt's place nor its task's number says where the form had it.
     pub fn create_try(&self, project_id: i64, body: &Value) -> R<Value> {
         const SHARED: [&str; 5] = ["title", "prompt", "mode", "goal", "attachments"];
         const OWN: [&str; 4] = ["agent", "kind", "model", "effort"];
@@ -52,8 +66,18 @@ impl Engine {
             ));
         }
         // `key_anyway` is for the notice of a key, which every request passes first (`api/key_notice.rs`).
-        let known = [&SHARED[..], &["attempts", "key_anyway"]].concat();
+        let known = [&SHARED[..], &["attempts", "hide", "key_anyway"]].concat();
         only_keys(body, &known, "the request")?;
+        let hide = match &body["hide"] {
+            Value::Null => false,
+            Value::Bool(hide) => *hide,
+            _ => {
+                return Err(no(
+                    400,
+                    "hide is true or false: whether it is hidden who did what until you choose",
+                ))
+            }
+        };
         let asked = body["attempts"]
             .as_array()
             .filter(|a| (FEWEST..=MOST).contains(&a.len()))
@@ -76,12 +100,18 @@ impl Engine {
             }
             bodies.push(task);
         }
-        let (id, made) = self.make_attempts(&bodies, |_, _, _| Ok(()))?;
+        if hide {
+            mixed(&mut bodies)?;
+        }
+        let (id, made) = self.make_attempts(&bodies, |c, id, _| {
+            let set = "UPDATE tries SET hidden = ?1 WHERE id = ?2";
+            db::exec(c, set, params![hide, id]).map(|_| ())
+        })?;
         self.happened(
             "person",
             "try.make",
             &format!("project/{project_id}"),
-            json!({"try": id, "count": made.len(), "tasks": made, "tried": self.tried(id)?}),
+            json!({"try": id, "count": made.len(), "tasks": made, "tried": self.tried(id)?, "hidden": hide}),
         );
         self.emit(0, 0, "state", json!({ "project": project_id }));
         self.try_said(project_id, id)
@@ -162,6 +192,9 @@ impl Engine {
                 }
             }
         }
+        for (task, e) in &mut refused {
+            e.text = self.said_of(*task, &e.text);
+        }
         if begun == 0 && !refused.is_empty() {
             return Err(refused.remove(0).1);
         }
@@ -172,6 +205,29 @@ impl Engine {
             }
         }
         Ok(view)
+    }
+
+    /// `POST /api/projects/N/tries/ID/show`: who does which attempt is shown from now on, before the choice. The person's
+    /// own decision, and for good: what was seen can't be hidden again.
+    pub fn show_who(&self, project_id: i64, id: i64) -> R<Value> {
+        self.try_row(project_id, id)?;
+        let shown = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tries SET hidden = 0 WHERE id = ?1 AND hidden = 1 AND state = 'open'",
+                params![id],
+            )
+        })?;
+        if shown > 0 {
+            self.happened(
+                "person",
+                "try.show",
+                &format!("project/{project_id}"),
+                json!({"try": id}),
+            );
+            self.emit(0, 0, "state", json!({ "project": project_id }));
+        }
+        self.try_said(project_id, id)
     }
 
     /// `POST /api/projects/N/tries/ID/keep`, `{"task": N}`: that attempt goes on as a task of its own, and the others are
@@ -246,10 +302,23 @@ impl Engine {
     /// read by itself (`attempts_view.rs`).
     pub(super) fn try_said(&self, project_id: i64, id: i64) -> R<Value> {
         let row = self.try_row(project_id, id)?;
+        let (asked, open) = (row["hidden"] == json!(1), row["state"] == "open");
+        let mut attempts = self.attempts_in(id)?;
+        if asked && open {
+            let first = attempts.first().and_then(|a| a["task"].as_i64());
+            let tried = self.tried_now(first.unwrap_or(0))?;
+            for one in &mut attempts {
+                if let Some(a) = tried.iter().find(|a| a["task_id"] == one["task"]) {
+                    attempts_hidden::say_without_names(one, a);
+                }
+            }
+        }
         Ok(json!({
             "id": row["id"], "project_id": row["project_id"], "title": row["title"], "state": row["state"],
             "kept_task": row["kept_task"], "base_sha": row["base_sha"], "created_ts": row["created_ts"],
-            "decided_ts": row["decided_ts"], "attempts": self.attempts_in(id)?,
+            "decided_ts": row["decided_ts"], "attempts": attempts,
+            // Who does what is hidden now; and that it was, until the choice.
+            "hidden": asked && open, "was_hidden": asked && !open,
         }))
     }
 
@@ -266,8 +335,8 @@ impl Engine {
             })
     }
 
-    /// Its attempts in the order the person named them: each task with where it stands, and whether a list shows it in a
-    /// row of its own (`attempts::UNDER_A_TRY`).
+    /// Its attempts in their order, the one the person named them in or the one that was drawn: each task with where it
+    /// stands, and whether a list shows it in a row of its own (`attempts::UNDER_A_TRY`).
     fn attempts_in(&self, id: i64) -> R<Vec<Value>> {
         let mut rows = self.db(|c| {
             db::rows(

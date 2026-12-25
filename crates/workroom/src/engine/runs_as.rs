@@ -14,10 +14,9 @@ pub(super) const MOVED_KEY: &str = "runs_as_moved";
 /// Words with which an agent program or its model service says that its account's allowance is used up. Copilot CLI:
 /// "You have exceeded your monthly quota"; Claude Code: "You've hit your limit", "Credit balance is too low". A request's
 /// rate ("Rate limit reached for requests") passes by itself, so it is not one of them.
-const LIMIT: [&str; 9] = [
-    "quota",
-    "usage limit",
-    "hit your limit",
+const LIMIT: [&str; 3] = ["quota", "usage limit", "hit your limit"];
+/// Those that say it has no money left: no wait helps, the person has to allow more.
+const NO_MONEY: [&str; 6] = [
     "spending limit",
     "out of credits",
     "credit balance",
@@ -50,13 +49,19 @@ pub(super) fn stopped_on(outcome: &str) -> Option<&'static str> {
     let says = |words: &[&str]| words.iter().any(|w| low.contains(w));
     if outcome.contains(SERVER_OFF) {
         Some("server")
-    } else if says(&LIMIT) {
+    } else if says(&LIMIT) || no_money(outcome) {
         Some("limit")
     } else if says(&SIGN_IN) {
         Some("sign_in")
     } else {
         None
     }
+}
+
+/// Whether a failed turn's outcome says that its account has no money left.
+pub(super) fn no_money(outcome: &str) -> bool {
+    let low = outcome.to_lowercase();
+    NO_MONEY.iter().any(|w| low.contains(w))
 }
 
 /// The named agent a step of the task's workflow put on it, when it is not the task's own: its file says what it runs

@@ -208,6 +208,9 @@ fn answer(
         ("POST", ["api", "projects", id, "tries", t, "none"]) => {
             engine.keep_no_attempt(id_of(id)?, id_of(t)?)
         }
+        ("POST", ["api", "projects", id, "tries", t, "show"]) => {
+            engine.show_who(id_of(id)?, id_of(t)?)
+        }
         ("POST", ["api", "tasks"]) => {
             let made = engine.create_task(&body)?;
             engine.driven_by(made["id"].as_i64().unwrap_or(0), driver);
@@ -337,10 +340,18 @@ fn answer(
         // A past task's summary, for the reply box of another task (`engine::referred`).
         ("GET", ["api", "tasks", id, "summary"]) => engine.task_summary_view(id_of(id)?),
         // `"here": true` runs the agent on the task's text where it is, and leaves its workflow aside.
-        ("POST", ["api", "tasks", id, "start"]) => match body["here"] == json!(true) {
-            true => engine.start_task_here(id_of(id)?),
-            false => engine.start_task(id_of(id)?),
-        },
+        ("POST", ["api", "tasks", id, "start"]) => {
+            let id = id_of(id)?;
+            let started = match body["here"] == json!(true) {
+                true => engine.start_task_here(id),
+                false => engine.start_task(id),
+            };
+            // Of an attempt whose doer is hidden, the refusal does not name it.
+            started.map_err(|mut e| {
+                e.text = engine.said_of(id, &e.text);
+                e
+            })
+        }
         ("POST", ["api", "tasks", id, "prompt"]) => {
             let sent = engine.prompt_from_person(id_of(id)?, &body)?;
             engine.driven_by(id_of(id)?, driver);
