@@ -62,7 +62,8 @@ def main():
             print(f"FAILED no flow_*.py here has a part {only}")
         return 1
     # Not under the checkout, where a unix socket's path can get too long, and not under /tmp, which the sandbox replaces.
-    base = pathlib.Path(tempfile.mkdtemp(prefix="workroom-flow-", dir="/var/tmp")).resolve()
+    # `FLOW_FOLDER` is for the tests of this file alone, which start no sandbox and may run where /var/tmp is read-only.
+    base = pathlib.Path(tempfile.mkdtemp(prefix="workroom-flow-", dir=os.environ.get("FLOW_FOLDER") or "/var/tmp")).resolve()
     home, repo = base / "h", new_repo(base / "repo")
     h = Workroom(home)
     others = []

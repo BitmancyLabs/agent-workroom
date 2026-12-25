@@ -208,7 +208,7 @@ class TestATimeLimit(unittest.TestCase):
             (tests / f"flow_{name}.py").write_text(body.replace("TOKEN", top.name))
         began = time.time()
         r = subprocess.run([sys.executable, str(tests / "flow.py"), "/bin/true", *args], capture_output=True, text=True,
-                           timeout=90, env={**os.environ, **(env or {})})
+                           timeout=90, env={**os.environ, "FLOW_FOLDER": str(top), **(env or {})})
         return r.stdout + r.stderr, r.returncode, time.time() - began, top.name
 
     def left(self, token):
