@@ -39,11 +39,13 @@ not hold it.
 
 - **Changes** lists the files project by project.
 - **The check** runs the check of each project the task changed, one after the other. It passes when all of them do, and
-  a failure says in which project.
+  a failure says in which project. Where one of them has its check run at Finish, nothing goes in anywhere before it has
+  passed.
 - **Update** brings every copy up to date with its project. Where the two clash, the agent combines them.
 - **Finish** first tries, aside, whether the work fits into every project. If it doesn't fit into one, nothing goes into
   any, and you are told where. If it does, it goes into one after the other, as one commit in each, the task's own
-  project last. Then each project's own command after Finish runs.
+  project last. Then each project's own command after Finish runs. Where only other projects changed, the task's own
+  still gets a commit, without files, that says the task is finished.
 
 If Workroom or the computer stops in the middle of a Finish, one project can have the work before another. The task says
 so, stays unfinished, and Workroom puts in the rest when it is back.

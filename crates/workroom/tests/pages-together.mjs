@@ -90,5 +90,25 @@ try {
   ok(/session\.txt/.test(clash) && /the project Login/.test(clash) && /added to any of its projects/.test(clash), "where one has newer work on the same file it is said, with its project", clash);
   await w.shot("together-clash.png");
   ok(!fs.existsSync(`${w.base}/repo/login.txt`) && !/week/.test(fs.readFileSync(`${papers}/help.md`, "utf8")), "and nothing is in any of them");
+
+  // Its work is in another project alone: that is said before, and it is not told as nothing afterwards.
+  const only = (await post("/api/tasks", { project_id: app, title: "Only there", mode: "accept-edits", also: [login], prompt: "writenow ../more/login/src/session.txt a week, again" })).id;
+  await post(`/api/tasks/${only}/start`);
+  await waitFor(async () => { const v = await task(only); return v.task.state === "idle" && v.check && v.check.state !== "running"; }, "its turn and its check", 40000);
+  await openTask(only); await b.click('[data-tab="changes"]'); await b.wait("#fin-merge", 10000); await b.settle();
+  await b.click("#fin-merge"); await b.wait("[role=alertdialog]", 10000); await b.settle();
+  const alone = await said("[role=alertdialog]");
+  ok(/work to Login\?/.test(alone) && /commit without files/.test(alone), "work in another project alone: Finish names that one, and what its own gets", alone);
+  await b.evaluate(yes);
+  await b.until("/Added to its projects/.test(document.body.innerText)", "what the page says of it", 10000).catch(() => {});
+  ok(/Added to its projects/.test(await said("body")) && !/nothing new/.test(await said("body")), "and it is told as added");
+  await waitFor(async () => (await task(only)).task.state === "merged", "it to be in", 10000);
+  ok(/Its work is in its projects/.test(await b.evaluate("document.querySelector('[data-placeholder*=\"Its work\"]')?.dataset.placeholder ?? document.body.innerHTML")), "finished, its box says where its work is");
+
+  // Nothing changed anywhere: it is closed, and that is what the page asks.
+  const none = (await post("/api/tasks", { project_id: app, title: "Only asked", mode: "accept-edits", also: [login], prompt: "hello" })).id;
+  await post(`/api/tasks/${none}/start`); await waitFor(async () => (await task(none)).task.state === "idle", "its turn", 40000);
+  await openTask(none); await b.wait("#details", 10000);
+  ok((await task(none)).task.move.why === "answer" && /Close/.test(await said("body")), "one that changed nothing in any project is offered to be closed", JSON.stringify((await task(none)).task.move));
 } catch (e) { await w.done(e); }
 await w.done();

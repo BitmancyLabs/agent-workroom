@@ -747,6 +747,8 @@ impl Engine {
         let name = project["name"].as_str().unwrap_or("");
         // The person kept their own version of all of it, or the project had the same already.
         let nothing_new = worktree::changed_nothing(folder, sha);
+        // Its work in other projects, which went in before this.
+        let elsewhere = !part_lines::named_at(folder, head).is_empty();
         if !plain {
             // The base holds the task as one commit; its turns stay readable in Workroom, never on a branch.
             let name = format!("T{task_id}-{}", &head[..head.len().min(12)]);
@@ -811,6 +813,8 @@ impl Engine {
                     format!("The task's work in {name} is in its folder now.")
                 } else if part {
                     format!("Merged {branch} into {base} of {name}: {}.{}", &sha[..sha.len().min(10)], tidied.words(branch, base))
+                } else if plain && nothing_new && elsewhere {
+                    "The task is finished. Its work is in its other projects; nothing in your folder changed.".to_string()
                 } else if plain && nothing_new {
                     "The task is finished. Nothing in your folder changed: none of this task's changes were left to add.".to_string()
                 } else if plain {
@@ -828,7 +832,7 @@ impl Engine {
         if !again.is_some_and(|since| self.after_finish_began(task_id, since)) {
             self.after_finish_start(task, project, sha);
         }
-        Ok(json!({"ok": true, "merge_commit": sha, "changed": !nothing_new}))
+        Ok(json!({"ok": true, "merge_commit": sha, "changed": !nothing_new || elsewhere}))
     }
 
     /// Whether the entry for the finish that made the commit `sha` is written, or waits beside the record to be. An

@@ -15,6 +15,8 @@ import { StatePill } from "./pills";
 import { partsOf } from "./Diff";
 import { keepChoice, letAgentCombine, useChooseVersions, type Pick, type Versions } from "./versions";
 
+const CLOSE_ASK = { title: "Close this task?", body: CLOSE_TITLE, yes: "Close it" };
+
 // The project's own commands that run once the work is in, for the task and once for all that are finished together.
 const commandsAfter = (diff: any, folder: string) =>
   (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in ${folder}, outside the sandbox: ${diff.after_finish}` : "")
@@ -33,12 +35,16 @@ export const changesByProject = (diff: any, base: string): { name: string; count
 function finishSeveralAsk(diff: any, base: string): { title: string; body: string; yes: string } {
   const all = changesByProject(diff, base);
   const left = [diff, ...partsOf(diff)].reduce((n, d) => n + (d?.uncommitted ?? 0), 0);
+  if (diff?.files && !all.length && !left) return CLOSE_ASK;
+  // Work in the others alone: the task's own project under git still gets the commit that every finished task has there.
+  const marked = !diff?.kept && all.length > 0 && !diff?.files?.length;
   const commands = [{ name: diff.project, d: diff }, ...partsOf(diff).map((p) => ({ name: p.project, d: p }))].filter(({ d }) => d?.after_finish || d?.after_group).map(({ name }) => name);
   return {
     title: all.length > 1 ? `Add this task's work to ${all.length} projects?` : `Add this task's work to ${all[0]?.name ?? diff.project}?`,
     body: `The task's work as you read it goes into ${all.map((x) => `${x.name} (${x.where}, ${plural(x.count, "file")})`).join(", ") || diff.project}. `
       + "Workroom tries all of it first: where one of them has newer work that doesn't fit, nothing goes in anywhere."
       + checkFirst(diff)
+      + (marked ? ` No file of ${diff.project} changed: it gets a commit without files, which says that the task is finished.` : "")
       + (left ? ` ${plural(left, "file")} in the work copies ${left === 1 ? "is" : "are"} not committed and not part of this: send a follow-up first, or they stay behind.` : "")
       + (commands.length ? ` Then Workroom runs the commands for after Finish of ${commands.join(" and ")}, outside the sandbox.` : ""),
     yes: all.length > 1 ? "Add to all of them" : "Add the work",
@@ -50,7 +56,7 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
   if (partsOf(diff).length) return finishSeveralAsk(diff, base);
   const files = diff?.files?.length ?? 0;
   // Finish of a task that changed no file closes it: nothing goes into the project, and nothing waits in line.
-  if (diff?.files && !files && !diff.uncommitted) return { title: "Close this task?", body: CLOSE_TITLE, yes: "Close it" };
+  if (diff?.files && !files && !diff.uncommitted) return CLOSE_ASK;
   // A plain folder Workroom keeps the history of: said without git, to someone who need not know it is there.
   if (diff?.kept) {
     return {
