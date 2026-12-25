@@ -39,7 +39,7 @@
 //! no agent messages it), `receive` (it is messaged and sends none) or `off` (neither, and it is given no message
 //! tools). It can only narrow what the machine allows.
 //!
-//! And `suggests`, whose notes (`agent_files/notes.rs`, in the folder `ID/notes/` beside the file) it may suggest a change of:
+//! And `suggests`, whose notes and skills (`agent_files/learned.rs`, in the folder `ID/` beside the file) it may suggest a change of:
 //! `off` (nobody's), `self` (the default: its own) or `org` (those of the other agents of its organization too). A
 //! suggestion changes nothing: the person approves it or not.
 
@@ -50,7 +50,11 @@ use serde_json::{json, Value};
 
 pub use crate::names::file_id_ok as id_ok;
 
+pub mod learned;
 pub mod notes;
+pub mod skills;
+
+use learned::Learned;
 
 /// The keys a header may have, in the order they are written.
 pub const KEYS: [&str; 10] = [
@@ -58,7 +62,7 @@ pub const KEYS: [&str; 10] = [
 ];
 /// What a named agent may do with messages between agents (`messages`). Empty is `both`.
 pub const MESSAGES: [&str; 4] = ["both", "send", "receive", "off"];
-/// Whose notes a named agent may suggest a change of (`suggests`). Empty is `self`.
+/// Whose notes and skills a named agent may suggest a change of (`suggests`). Empty is `self`.
 pub const SUGGESTS: [&str; 3] = ["off", "self", "org"];
 /// The most tools one agent names.
 pub const MAX_TOOLS: usize = 16;
@@ -96,12 +100,14 @@ pub struct NamedAgent {
     pub tools: Vec<String>,
     /// What it may do with messages between agents, one of [`MESSAGES`]. Empty: `both`.
     pub messages: String,
-    /// Whose notes it may suggest a change of, one of [`SUGGESTS`]. Empty: `self`.
+    /// Whose notes and skills it may suggest a change of, one of [`SUGGESTS`]. Empty: `self`.
     pub suggests: String,
     pub instructions: String,
     /// Its notes as it is told them ([`notes::told`]): from their own files, so set by [`list`] and
     /// [`load`], and never written to this one.
     pub learned: String,
+    /// Its skills, each name with what the skill says, from their files likewise ([`skills::told`]).
+    pub skills: Vec<(String, String)>,
 }
 
 /// The ids of a `tools` line: `[docs, search]`, or the same without the brackets. An empty list names none.
@@ -451,6 +457,7 @@ impl NamedAgent {
             messages: s("messages"),
             suggests: s("suggests"),
             learned: String::new(),
+            skills: Vec::new(),
             // A list of ids, or the same as one line of text.
             tools: match &v["tools"] {
                 Value::Array(ids) => ids
@@ -550,22 +557,22 @@ pub fn list(dir: &Path) -> Vec<Listed> {
 
 /// The file of one agent, read alone: with many agents, one of them costs no more than with few.
 pub fn find(dir: &Path, id: &str) -> Option<Listed> {
-    find_with_notes(dir, id).map(|(l, _)| l)
+    find_with_learned(dir, id).map(|(l, _)| l)
 }
 
-/// The same with its notes as they were read for it.
-pub fn find_with_notes(dir: &Path, id: &str) -> Option<(Listed, Vec<notes::Listed>)> {
+/// The same with its notes and skills as they were read for it.
+pub fn find_with_learned(dir: &Path, id: &str) -> Option<(Listed, Learned)> {
     files_of(dir)
         .into_iter()
         .find(|f| id_of(f) == id)
         .map(|file| listed(dir, file))
 }
 
-fn listed(dir: &Path, file: PathBuf) -> (Listed, Vec<notes::Listed>) {
+fn listed(dir: &Path, file: PathBuf) -> (Listed, Learned) {
     let id = id_of(&file);
-    let all = notes::list(dir, &id);
+    let all = Learned::read(dir, &id);
     let agent = read_one(&file, &id, "a named agent", NamedAgent::parse).map(|mut a| {
-        a.learned = notes::told(&all);
+        all.give(&mut a);
         a
     });
     (Listed { id, file, agent }, all)
@@ -607,6 +614,7 @@ mod tests {
             suggests: String::new(),
             instructions: "Look for what breaks.\n\n- first\n- second".into(),
             learned: String::new(),
+            skills: Vec::new(),
         }
     }
 

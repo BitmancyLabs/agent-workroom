@@ -60,6 +60,7 @@ impl Engine {
                 ("agent_name", a.name.clone()),
                 ("agent_notes", a.instructions.clone()),
                 ("agent_learned", a.learned.clone()),
+                ("agent_skills", crate::agent_files::skills::told(&a.skills)),
                 ("agent_tools", a.tools.join(",")),
                 ("agent_messages", a.messages.clone()),
                 ("model", a.model.clone()),

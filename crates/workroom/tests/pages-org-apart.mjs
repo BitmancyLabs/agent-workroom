@@ -33,6 +33,7 @@ async function settle(org, word, project) {
   await post("/api/accounts", { id: `${word}-login`, label: `${W} login`, kind: "acp", program, args: "acp", egress: "", offer: true, orgs: [org] });
   for (const name of ["scribe", "critic"]) await post(`/api/orgs/${org}/agents`, { name: `${W} ${name}`, kind: "claude", instructions: `${word} rule` });
   await post(`/api/orgs/${org}/agents/${word}-scribe/notes`, { text: `Mind the ${word}.` });
+  await post(`/api/orgs/${org}/agents/${word}-scribe/skills`, { name: `${word}-list`, text: `Counts the ${word}.\n\nStep by step.` });
   await post("/api/mcp", { id: `${word}-tool`, command: "/bin/cat" });
   await post(`/api/mcp/${word}-tool/users`, { agents: [{ org, id: `${word}-scribe` }] });
   await services.set(`${word}.example.com`, { tools: [tool("find", `Finds ${word} papers`)] });
@@ -59,7 +60,8 @@ async function work(org, word, project, place) {
   const idea = await start("ideas", `wr propose_task ${JSON.stringify({ title: `${W} idea`, prompt: word })}`);
   const folder = await start("folder", `wr ask_for_folder {"what": "the ${word} folder", "why": "${word} why"}`);
   const lesson = (text) => `wr suggest_note ${JSON.stringify({ action: "add", text: `${text} ${word}.`, why: `${word} was missing.`, happened: `${word} failed.` })}`;
-  const learns = await start("learns", `${lesson("Look for")}\n${lesson("Never drop")}`, { agent: `${word}-scribe` });
+  const howTo = `wr suggest_skill ${JSON.stringify({ action: "add", name: `${word}-count`, description: `For the ${word}.`, text: `Look at the ${word}.`, why: `${word} was missing.`, happened: `${word} failed.` })}`;
+  const learns = await start("learns", `${lesson("Look for")}\n${howTo}`, { agent: `${word}-scribe` });
   const chat = (await post("/api/chats", { org, title: `${W} small talk`, prompt: `say ${word} hi` })).id;
   const room = (await post("/api/rooms", { org, name: `${W} round table`, agents: [`${word}-scribe`, `${word}-critic`] })).room.id;
   await post(`/api/rooms/${room}/say`, { text: `@${word}-scribe say ${word} round` });
@@ -140,7 +142,7 @@ try {
       await b.goto(`${w.url}#${v}`); await b.evaluate("location.reload()");
       const css = v.startsWith("task-") ? "#app" : `#view-${v.split(/[?/]/)[0]}`;
       if (v === "sandbox") await b.wait("#view-sandbox .sandbox-project", 15000); else await own(css, v);
-      if (v.startsWith("agents/")) await own("#ag-notes", "an agent's notes");
+      if (v.startsWith("agents/")) { await own("#ag-notes", "an agent's notes"); await own("#ag-skills", "an agent's skills"); }
       if (v === "needs") await own("#view-needs .suggestion", "what an agent suggests");
       await b.settle();
       if (v === `task-${its.letter}`) {

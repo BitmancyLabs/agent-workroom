@@ -79,7 +79,7 @@ export function reasons(n: Numbers): { key: string; words: string; short: string
   ];
 }
 
-const CHANGED: Record<string, string> = { instructions: "Instructions", kind: "Program", account: "Login", model: "Model", effort: "Thinking", mode: "What it may do without asking", tools: "Tools", notes: "Notes" };
+const CHANGED: Record<string, string> = { instructions: "Instructions", kind: "Program", account: "Login", model: "Model", effort: "Thinking", mode: "What it may do without asking", tools: "Tools", notes: "Notes", skills: "Skills" };
 const EMPTY: Record<string, string> = { account: "the program’s own", model: "the program’s default", effort: "the program’s default", mode: "not said, so it asks first", tools: "none" };
 const MODES: Record<string, string> = { ask: "nothing, it asks first", "accept-edits": "change files in its own copy", plan: "nothing, it plans first" };
 /** What changed in an agent's file: "Model: opus, before: sonnet". */

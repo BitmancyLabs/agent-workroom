@@ -7,6 +7,7 @@ import re
 import subprocess
 import threading
 import urllib.request
+from flow_agent_notes import Agents
 from flowlib import check, idle, new_repo, Workroom
 
 
@@ -143,6 +144,7 @@ def places(base, others):
     left_behind(h, base)
     answers_apart(h, pb)
     suggestions_apart(h, pa, pb)
+    learned_stays(h, pa)
 
     names = json.dumps(h.ok("GET", "/api/places"))
     check("Asks" not in names and "press-hook" not in names and str(base) not in names, "what is counted names no thing", names[:300])
@@ -198,7 +200,7 @@ def answers_apart(h, pb):
 
 
 def suggestions_apart(h, pa, pb):
-    """What waits for an agent's notes, and the notes, are the business of that agent's organization alone."""
+    """What waits for an agent's notes and skills, and those, are the business of that agent's organization alone."""
     accept(h)
     words, waits, asks = {"default": "kestrel", "press": "puffin"}, {}, {}
     state = lambda org: h.ok("GET", f"/api/state?org={org}")
@@ -211,25 +213,34 @@ def suggestions_apart(h, pa, pb):
         notes = f"/api/orgs/{org}/agents/ann/notes"
         note = h.ok("POST", notes, {"text": f"A {word} note."})["note"]
         change = h.ok("GET", notes)["changes"][0]["id"]
+        skill = {"action": "add", "name": f"{word}-list", "description": f"A {word} how-to.", "text": f"{word} steps", "why": f"{word} why", "happened": f"{word} went wrong"}
+        t2 = h.new_task(project, "wr suggest_skill " + json.dumps(skill), title=f"The {word} list", agent="ann", start=True)
+        h.wait(t2, lambda v: idle(v) and v["turns"])
+        n2 = next(s for s in state(org)["suggestions"] if s.get("from_task") == t2)["id"]
+        skills, says = f"/api/orgs/{org}/agents/ann/skills", f"For {word}.\n\nSteps."
+        h.ok("POST", skills, {"name": "mine", "text": says})
         n = waits[org]["id"]
         asks[org] = [("POST", f"/api/suggestions/{n}/approve", {"text": lesson["text"]}), ("POST", f"/api/suggestions/{n}/dismiss", {}),
                      ("GET", notes, None), ("POST", notes, {"text": "From outside."}), ("POST", f"{notes}/{note}", {"text": "From outside.", "was": f"A {word} note."}),
-                     ("POST", f"{notes}/{note}/remove", {"was": f"A {word} note."}), ("POST", f"/api/orgs/{org}/agents/ann/note-changes/{change}/undo", {})]
+                     ("POST", f"{notes}/{note}/remove", {"was": f"A {word} note."}), ("POST", f"/api/orgs/{org}/agents/ann/note-changes/{change}/undo", {}),
+                     ("POST", f"/api/suggestions/{n2}/approve", {"text": f"A {word} how-to.\n\n{word} steps"}), ("GET", skills, None),
+                     ("POST", skills, {"name": "b", "text": "From.\n\nOutside."}), ("POST", f"{skills}/mine", {"text": "From.\n\nOutside.", "was": says}), ("POST", f"{skills}/mine/remove", {"was": says})]
     for org, other in (("default", "press"), ("press", "default")):
         here = state(org)
         away = [s for s in here["suggestions"] if s["id"] == waits[other]["id"]]
-        check(waits[org] in here["suggestions"] and away == [{"id": waits[other]["id"], "org": other, "elsewhere": True}] and words[other] not in json.dumps(here),
+        check(waits[org] in here["suggestions"] and away == [{"id": waits[other]["id"], "org": other, "elsewhere": True}] and words[other] not in json.dumps(here)
+              and [set(s) for s in here["suggestions"] if s["org"] == other] == [{"id", "org", "elsewhere"}] * 2,
               f"a suggestion that waits in {other} only counts for {org}: no name and no word", str(away))
         never = lambda path: re.sub(r"suggestions/\d+", "suggestions/987654", path.replace(f"/orgs/{org}/", "/orgs/never/"))
         said = lambda name: [(status, re.sub(r'"[^"]*"|\d+', "N", answer.get("error", str(answer)))) for status, answer in
                              (h.call(m, name(p), b, headers={"workroom-org": other}) for m, p, b in asks[org])]
         refused = said(str)
-        check(refused == said(never) and all(status in (400, 404) for status, _ in refused), f"{other} is refused {org}'s suggestions, notes and their undo as things that never were", str(refused))
+        check(refused == said(never) and all(status in (400, 404) for status, _ in refused), f"{other} is refused {org}'s suggestions, notes, skills and their undo as things that never were", str(refused))
         kept = h.ok("GET", asks[org][2][1])
-        check([n["says"] for n in kept["notes"]] == [f"A {words[org]} note."] and waits[org] in state(org)["suggestions"], "and nothing of it was done", json.dumps(kept)[:400])
-        record = [e for e in h.ok("GET", f"/api/record?org={org}&limit=2000")["entries"] if e["action"].startswith(("suggestion.", "agent_note."))]
-        check({e["action"] for e in record} == {"suggestion.make", "agent_note.add"} and all(e["detail"]["org"] == org for e in record),
-              f"the record's part for {org} has its own suggestion and note, and not the other's", str([(e["action"], e["detail"]) for e in record])[:600])
+        check([n["says"] for n in kept["notes"]] == [f"A {words[org]} note."] and [n["says"] for n in h.ok("GET", asks[org][8][1])["skills"]] == [f"For {words[org]}.\n\nSteps."] and waits[org] in state(org)["suggestions"], "and nothing of it was done", json.dumps(kept)[:400])
+        record = [e for e in h.ok("GET", f"/api/record?org={org}&limit=2000")["entries"] if e["action"].startswith(("suggestion.", "agent_note.", "agent_skill."))]
+        check({e["action"] for e in record} == {"suggestion.make", "agent_note.add", "agent_skill.add"} and all(e["detail"]["org"] == org for e in record),
+              f"the record's part for {org} has its own suggestions, note and skill, and not the other's", str([(e["action"], e["detail"]) for e in record])[:600])
 
     # The project goes over while the suggestion waits: it stays with its agent, without the title of a task elsewhere.
     h.ok("POST", f"/api/projects/{pa}/settings", {"key": "org", "value": "press"})
@@ -285,6 +296,42 @@ def suggestions_apart(h, pa, pb):
     record = [e for e in h.ok("GET", "/api/record?org=default&limit=2000")["entries"] if mine(e)]
     there = [e for e in h.ok("GET", "/api/record?org=press&limit=2000")["entries"] if mine(e)]
     check(record == [] and len(there) == 1, "and in the record of its organization alone", str([record, there])[:400])
+
+
+def learned_stays(h, project):
+    """A task whose project went to another organization reads no notes or skills of the one it was made in, and suggests
+    nothing there: its agent is not told of the tools, and a call is refused. Back again, it has them."""
+    a = Agents(h, project)
+    h.ok("POST", "/api/orgs/default/agents", {"name": "Olga", "kind": "claude", "suggests": "org"})
+    skill = lambda agent: f"/api/orgs/default/agents/{agent}/skills"
+    says = lambda word: f"The {word} how-to.\n\nThe {word} steps."
+    h.ok("POST", skill("olga"), {"name": "heron-list", "text": says("heron")})
+    h.ok("POST", skill("ann"), {"name": "stork-list", "text": says("stork")})
+    tools = ("agent_notes", "suggest_note", "suggest_skill", "read_skill")
+    why = {"action": "add", "why": "why", "happened": "happened"}
+
+    def calls(n):
+        return ["argv", "wr list", 'wr read_skill {"name": "heron-list"}', 'wr read_skill {"name": "stork-list", "agent": "ann"}', "wr agent_notes {}",
+                "wr suggest_note " + json.dumps({**why, "text": f"Lesson {n}."}),
+                "wr suggest_skill " + json.dumps({**why, "name": f"new-{n}", "description": "For it.", "text": f"Steps {n}."})]
+
+    def listed(said):
+        return {x.strip() for x in said.split("tools: ")[1].splitlines()[0].split(",")} & set(tools)
+
+    works = lambda said: listed(said) == set(tools) and "[heron-list]" in said and "The heron steps." in said and "The stork steps." in said and said.count("Suggested as #") == 2
+    t, said = a.run("olga", *calls(1))
+    check(works(said), "an agent reads its skills and another's, and suggests, where its task was made", said[-2500:])
+    h.ok("POST", f"/api/projects/{project}/settings", {"key": "org", "value": "press"})
+    h.ok("POST", f"{skill('olga')}/heron-list", {"text": says("newer heron"), "was": says("heron")})
+    waits = lambda: [s["id"] for s in h.ok("GET", "/api/state")["suggestions"]]
+    before, said = waits(), a.more(t, *calls(2))
+    refused = [line for line in said.splitlines() if "another organization now" in line]
+    check(len(refused) == 5 and not listed(said) and waits() == before, "its project in another organization, each of the four tools is refused and none is listed", said[-2500:])
+    check(not re.search("heron|stork|suggest_|read_skill|agent_notes", said) and not any(re.search("default|press", line, re.I) for line in refused),
+          "no answer has a skill's name or text, it is told of no tool that is not there, and no organization is named", said[-2500:])
+    h.ok("POST", f"/api/projects/{project}/settings", {"key": "org", "unset": True})
+    said = a.more(t, *calls(3)).replace("The newer heron steps.", "The heron steps.")
+    check(works(said), "moved back, it has them again", said[-2500:])
 
 
 def accept(h):

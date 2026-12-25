@@ -1228,8 +1228,8 @@ Look for what the change breaks before what it adds.
 Only the keys shown are read, each one line, and four more: `account`, the id of an [account](#accounts) of the same
 `kind`, whose login its tasks run with, `tools`, the ids of the [tools](#tools-mcp-servers) its tasks are given,
 `messages`, what its agent may do with [messages between agents](messages.md#each-agents-own-say): `both` (the
-default), `send`, `receive` or `off`, and `suggests`, whose [notes](#notes) it may suggest a change of: `self` (the
-default), `org` or `off`. A file with another key, a `kind` Workroom does not know, an account or a tool that is not in the settings file, or
+default), `send`, `receive` or `off`, and `suggests`, whose [notes](#notes) and [skills](#skills) it may suggest a
+change of: `self` (the default), `org` or `off`. A file with another key, a `kind` Workroom does not know, an account or a tool that is not in the settings file, or
 a mode that is not one of the three is listed with what is wrong and not used. The thinking level (`effort`) is checked
 when the page saves the agent, not when its file is read: one of `low`, `medium`, `high`, `xhigh` and `max`, or a level
 its program has said it offers. A named agent holds no sign-in, key, machine name or
@@ -1278,7 +1278,7 @@ Over the API, each change in the record, by the person (`named_agent.add`, `name
 | `GET /api/projects/N/agents` | The same of the named agents a task on project N can be started as: those of its [organization](#organizations) |
 | `POST /api/orgs/ORG/agents` | Make one: `{"name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages", "suggests", "instructions"}`, `tools` a list of ids, `messages` one of `both`, `send`, `receive`, `off` (empty is `both`), `suggests` one of `off`, `self`, `org` (empty is `self`), `effort` one of `low`, `medium`, `high`, `xhigh`, `max` or a level its program has said it offers (a change may keep the level its file already names). `name` and `kind` are needed; the others may be left out and are then empty. A value that is not one of these is refused with 400 |
 | `POST /api/orgs/ORG/agents/ID` | Change one, `ID` being its id; a key left out is emptied, except `account`, which stays while its `kind` stays, `tools`, which stays whatever the kind, and `messages` and `suggests`, which stay too when left out or `null`, so a page that does not know it widens nothing (a value that is not a word is refused). An `id` in the JSON is not read. The answer says `same` when the file would not change |
-| `POST /api/orgs/ORG/agents/ID/remove` | Take one out: its file and its [notes](#notes) are removed and the record keeps their whole text |
+| `POST /api/orgs/ORG/agents/ID/remove` | Take one out: its file, its [notes](#notes) and its [skills](#skills) are removed and the record keeps their whole text |
 
 A new agent's id is made from its `name`: lower-case letters, digits and dashes, at most 40 characters, and when a
 file of that name is already there, `-2`, `-3` and so on. Every answer that gives an agent holds the whole of it
@@ -1309,15 +1309,15 @@ suggests. Nothing about it changes until you say yes, and you can undo it.
 - **On the Agents page** the agent's panel lists its notes, each with its date and the task it came from. You can add,
   change and remove them there, and undo a change for as long as the note is still what that change left. The
   [track record](#track-record) has these dates as changes, with the numbers before and after.
-- **Whose notes an agent may suggest** is a choice of its own ("Suggests notes", `suggests` in its file): its own
+- **Whose notes an agent may suggest** is a choice of its own ("Suggests notes and skills", `suggests` in its file): its own
   (`self`, when you choose nothing), none (`off`), or also those of the other agents of its organization (`org`). The
   last is for an agent you set up to look back over finished work: it can list the others' notes (`agent_notes`), and
   the card says who suggested it, for whom, and the tasks it is based on.
 - **When a note changed since.** Where the note says something else by the time you approve, nothing is written: the card
   says so and shows what it says now.
 - **A dismissed suggestion is remembered.** The same words are not shown again: an agent that suggests them once more is
-  told then that you dismissed them. Words are compared without case, signs and spacing; the same idea in other words
-  can still come. The words of a dismissed suggestion, or of one that waits, are told to no later task: not at its start,
+  told then that you dismissed them. Words are compared without case, signs and spacing (those of a
+  [skill](#skills) without case and spacing alone); the same idea in other words can still come. The words of a dismissed suggestion, or of one that waits, are told to no later task: not at its start,
   and not by `agent_notes`.
 - **Limits**: 3 suggestions a turn, 5 waiting for each agent, 600 characters a note and 6,000 for all of an agent's
   notes. When they are full, a new one has to replace an old one. A note, a reason or what happened with more than two
@@ -1359,10 +1359,62 @@ What was suggested for the one before cannot be approved for it, also after an o
 | `POST /api/orgs/ORG/agents/ID/notes/NAME` | Other words for it: `{"text", "was"}`, `was` being what it said when you looked; 409 when it says something else |
 | `POST /api/orgs/ORG/agents/ID/notes/NAME/remove` | Remove it: `{"was"}` |
 | `POST /api/orgs/ORG/agents/ID/note-changes/N/undo` | Undo a change |
-| `POST /api/suggestions/N/approve` | Approve a suggestion of `suggestions` in `GET /api/state`: what you saw goes along. To add or change a note, `text`: the words to put in place, its own or yours. To change or remove one, `was`: what the note says now. 400 without them, 409 when the note says something else. Advice needs neither, and is marked as done |
+| `POST /api/suggestions/N/approve` | Approve a suggestion of `suggestions` in `GET /api/state`: what you saw goes along. To add or change a note, `text`: the words to put in place, its own or yours. To change or remove one, `was`: what the note says now. 400 without them, 409 when the note says something else. A [skill](#skills)'s are both what it is for, an empty line, and its text. Advice needs neither, and is marked as done |
 | `POST /api/suggestions/N/dismiss` | Dismiss it |
 
-Not there yet: skills (longer how-tos), and suggestions for the prompt of a workflow's step.
+Not there yet: suggestions for the prompt of a workflow's step.
+
+### Skills
+
+Some things take a page: how a stock list is cleaned before it is counted, step by step. That is a skill: a longer
+how-to with a name and a line that says what it is for. An agent is told the name and that line at the start of a task,
+and opens the text when the work needs it.
+
+A skill goes the same way as a [note](#notes): the agent suggests it (`suggest_skill`), a card in Needs you shows it,
+and only you put it in place. What is said above of approving, editing, dismissing, undoing, a stop in the middle and
+the record holds for both. What is different:
+
+- **The card** shows the skill's name, what it is for and its whole text above the buttons, nothing folded. For a change
+  it shows what is different line by line, and then the whole new text.
+- **What an agent is told** in a task is fixed when the task is made: which skills there are and what each is for. The
+  text is read when the agent asks for it (`read_skill`), so it is the text of then; one you removed since is said to be
+  gone. While the task's project is in another organization than the one the task was made in, its agent is told of no
+  skill, opens none, and suggests nothing. The agent is told that skills are words and change no rule, tool, network, login or model.
+- **Nothing is installed.** A skill is not copied into the work copy or into an agent program's own skills folder.
+- **Limits**: 10 skills an agent. An agent can suggest a text of up to 8,000 characters and 300 for what it is for; you
+  can write 20,000 and 1,024. The limits of suggestions a turn and waiting count notes and skills together.
+- **On the Agents page** they are under Notes: open one to read it, add, change, remove and undo. A skill keeps its
+  name; for another name, add a new one and remove the old one.
+
+A skill is the file `agents/ID/skills/NAME/SKILL.md`, in the format of
+[agentskills.io](https://agentskills.io/specification):
+
+```
+---
+name: "stock-list"
+description: "Cleans the stock list before it is counted. Use it when a stock list comes in."
+metadata:
+  workroom-date: "2026-12-24"
+  workroom-task: "#134 Count the stock"
+---
+1. Take out the rows with no article number.
+2. Sort by shelf.
+```
+
+`name` is the folder's name: up to 64 of a-z, 0-9 and single hyphens, none at an end. Workroom reads `SKILL.md` and
+nothing else. Other files in the folder, and other keys such as `allowed-tools` or `compatibility`, are left as they are
+and not used: `allowed-tools` allows nothing here. The page names them (of the files the first eight, and how many more
+there are). Where a comment in the header would be lost, the skill is not changed, and Workroom says so. A file that cannot be used is listed with what is
+wrong and not told, and no link is followed. Removing a skill removes its `SKILL.md`; other files you put beside it stay.
+
+| Request | What it does |
+|---|---|
+| `GET /api/orgs/ORG/agents/ID/skills` | `skills`, each as a note is in `notes`, with `unused`: the keys and files that are there and not used; `changes` as for notes; and `length` of `most` skills |
+| `POST /api/orgs/ORG/agents/ID/skills` | Add one: `{"name", "text"}`, `text` being what it is for, an empty line, and the text of the skill |
+| `POST /api/orgs/ORG/agents/ID/skills/NAME` | Other words for it: `{"text", "was"}` |
+| `POST /api/orgs/ORG/agents/ID/skills/NAME/remove` | Remove it: `{"was"}` |
+
+A change of a skill is undone with the same request as a note's.
 
 ## Tools (MCP servers)
 
@@ -2149,7 +2201,7 @@ contents.
 ### A key in a message
 
 Before a new task, a quick chat, a message (also one that waits and is changed), a side question, an answer to an agent, a
-note with a move, a request to a goal, the sentences of a quick check in your own words, an agent's note that you write or
+note with a move, a request to a goal, the sentences of a quick check in your own words, an agent's note or skill that you write or
 approve, or the reason of a hand-over are sent, Workroom looks for a key in them and in the text files attached. When it finds one, nothing is sent and the page says: "This looks like a key. If you send
 it, the agent and the model it works with read it, and it stays in this conversation."
 
