@@ -17,7 +17,7 @@ import { Pill, type Tone } from "@/components/app/pill";
 import { cn } from "@/lib/utils";
 import { act, api, takenOut } from "../lib/api";
 import { isArchived } from "../lib/archive";
-import { tryWords } from "../lib/attempts";
+import { placeOfRow, tryWords } from "../lib/attempts";
 import { loadState, useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { useRooms } from "../lib/rooms";
@@ -86,7 +86,7 @@ function TaskRow({ t }: { t: Task }) {
     <li>
       <button type="button" data-task={t.id} data-group={g.id}
         className="pp-task wb-press flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors duration-(--wb-dur-micro) hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={() => { logAction("project.task", { id: t.id }); go(`task-${t.id}`); }}>
+        onClick={() => { logAction("project.task", { id: t.id }); go(placeOfRow(t)); }}>
         <span className={cn("size-2 flex-none rounded-full", g.id === "you" ? "bg-wb-s-amber" : g.id === "finish" ? "bg-wb-s-green" : g.id === "answer" ? "bg-wb-s-blue" : g.id === "working" ? "bg-wb-bright wb-live" : "bg-wb-dim")} aria-hidden />
         <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{t.title}</span>
           <MoveLine task={t} /></span>
@@ -444,7 +444,7 @@ export function LeadOverview({ st, projectId }: { st: any; projectId: number }) 
         <div key={g.id} data-group={g.id} className="flex flex-col">
           <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground"><g.icon className="size-3" />{g.words}<span className="wb-num">{by[g.id].length}</span></div>
           {by[g.id].slice(0, 5).map((t) => (
-            <button key={t.id} type="button" data-task={t.id} className="link truncate rounded px-1 py-0.5 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={tryWords(t) || undefined} onClick={() => go(`task-${t.id}`)}>{[t.title, tryWords(t)].filter(Boolean).join(" · ")}</button>
+            <button key={t.id} type="button" data-task={t.id} className="link truncate rounded px-1 py-0.5 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={tryWords(t) || undefined} onClick={() => go(placeOfRow(t))}>{[t.title, tryWords(t)].filter(Boolean).join(" · ")}</button>
           ))}
         </div>
       )) : <div className="text-xs text-muted-foreground">{`No open task in ${p.name}.`}</div>}

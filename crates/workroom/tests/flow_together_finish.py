@@ -169,8 +169,9 @@ def together_finish(base, others):
     needs = "test -f made/ready.txt && echo login looks && grep -q good src/b.txt"
     h.ok("POST", f"/api/projects/{login}/check-command", {"command": needs, "quick": "echo looked", "carry": ["made"], "when": "finish"})
     t = h.new_task(app, "writenow ../more/login/src/late.txt late", title="Checked last", mode="accept-edits", also=[login], start=True)
-    v = h.wait(t, idle); s, said = h.finish(t)
-    check(v["check"] is None and h.ok("GET", f"/api/tasks/{t}/diff")["check_first"] and s == 200 and said.get("in_line") and file("login", "src/b.txt") != "",
+    # Whether it comes first is asked before Finish, as the page does: after it the check may be over already.
+    v = h.wait(t, idle); first = h.ok("GET", f"/api/tasks/{t}/diff")["check_first"]; s, said = h.finish(t)
+    check(v["check"] is None and first and s == 200 and said.get("in_line") and file("login", "src/b.txt") != "",
           "where the other project's check waits for Finish, nothing goes in before it has run", json.dumps([v["check"], said])[:400])
     v = h.wait(t, lambda v: v["task"]["state"] == "merged")
     check(v["check"]["state"] == "passed" and "login looks" in v["check"]["output"] and file("login", "src/late.txt") == "late", "it runs then, and the work goes in by itself", json.dumps(v["check"])[:300])

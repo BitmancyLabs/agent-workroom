@@ -11,7 +11,7 @@ def key_notice(base, others):
     """A key in what a person sends is noticed by the server before anything is sent. `workroom task start`, `send`,
     `answer` and `hand-over` say so on the terminal and go on with --anyway. Then the agent gets the message whole; the
     record holds that it was chosen, and neither it nor the project's history holds the key."""
-    h = Workroom(base / "h-key", {"WORKROOM_TEST_TRIES": "1"}).start(); others.append(h)
+    h = Workroom(base / "h-key").start(); others.append(h)
     repo = new_repo(base / "repo-key")
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     env = {**h.env, "WORKROOM_PORT": h.url.rsplit(":", 1)[1], "PATH": f"{pathlib.Path(WORKROOM).parent}:{h.env['PATH']}"}

@@ -119,14 +119,31 @@ with its text again. A failed check is not sent to an agent whose account can do
 
 ### One task for several agents
 
-**This can't be used yet.** The page has no way to start one or to choose, and every request for it answers that it can't
-be used yet. What follows is what is in place for it.
+You can give the same task to two or three agents, see what each made of it beside the others, and keep the one you like
+best. It helps when you have several accounts or models and want to know which suits a kind of work.
 
-One task can be given to two or three agents (`POST /api/projects/N/tries`, with `attempts`: for each its `agent` or
-`kind`, `model` and `effort`). Each attempt is a task of its own: its own copy of the project, conversation, account and
-cost, and its own place in the line and before the budgets. So one may run while another waits or was refused, and that one
-can be started later. It works for a folder of documents as it does for code, and only where new tasks follow the built-in
-workflow.
+1. **Start.** In New task, press "Try with more than one agent" beside the agent menu. Choose agent, model and thinking
+   level for each attempt; "Add a third" adds one more. The same choice may stand twice. The words, files and goal are
+   shared. "Start 2 attempts" begins them all. Each one does the whole task and uses its own plan or budget, so two
+   attempts use about twice as much.
+2. **Compare.** The work has a page of its own, which its row in every list opens. It shows for each attempt, in the same
+   order: how it stands, what it asks, what it said last, what it changed, what the project's check said, how long it
+   worked and what it used. In a narrow window you see one at a time and switch at the top. You can answer an attempt's
+   question right there. Workroom gives no score and marks none as the best.
+3. **Choose.** "Keep this one" goes on with that attempt; "Keep none" drops them all. Workroom asks once, since it can't
+   be taken back: the others are stopped, if they still work, and discarded. You can still look at them. The one you kept
+   is then a task like any other: write to it, and finish it.
+
+It works for a folder of documents as it does for code. It can't be used for a quick chat, nor in a project whose new
+tasks follow a workflow of your own; the form then says so. A task that [changes several projects](together.md) goes to
+one agent for now: the two don't go together yet. When one attempt can't start, for example because a budget is
+used up, its place on the page says why, the others go on, and you can start it later.
+
+Each attempt is a task of its own: its own copy of the project, conversation, account and cost, and its own place in the
+line and before the budgets. For scripts the request is `POST /api/projects/N/tries`, with `attempts`: for each its `agent`
+or `kind`, `model` and `effort`; `GET /api/projects/N/tries/ID` answers with all the page shows.
+
+What holds before you choose:
 
 - **Only a person asks for it**, each time, since it costs several times as much. An agent, a coordinator, a schedule, a
   hook and a workflow cannot.
@@ -141,9 +158,9 @@ workflow.
   1 working, 1 done". It is the row of the attempt that needs you most: one that asks or was cut goes before one that
   works, then one that waits, then one that is done. When all have ended it says that you can choose now, and the bell says
   so once, and again only after another turn of an attempt. Archive all of them, and the choice waits for you no more, as
-  with any archived task. The row opens that attempt, whose page names the others by number and state. A question, a
-  request, a failed turn or a budget that stops one is told at once, with the attempt's number. The work counts once as
-  open work; each attempt's turns, cost, memory and disk count by themselves. In the API a row has `try` (the words,
+  with any archived task. The row opens the work's page, and a question under "Needs you" the attempt that asks. A
+  question, a request, a failed turn or a budget that stops one is told at once, with the attempt's number. The work
+  counts once as open work; each attempt's turns, cost, memory and disk count by themselves. In the API a row has `try` (the words,
   `choose` when you can, and `works` while one of them works) and `attempts` (for each its `task`, `n`, `state`, how it
   stands and what it waits for). `GET /api/state` has each attempt whole, beside the tasks, in `attempts`. After the
   choice the others are where discarded tasks are, and each says which one was kept.
@@ -155,6 +172,8 @@ workflow.
   that searches the raw objects could find it. And where you share the project's own folder with an agent, it reads that
   folder's git, with every branch. A second Workroom on the same repository knows nothing of these attempts, and its
   agents see their branches.
+- **With the sandbox off nothing keeps them apart**: agents that run [without a sandbox](#without-a-sandbox) can read
+  whatever you can, each other's attempts too.
 - **The choice** is made once: one attempt is kept (`.../keep`, `{"task": N}`), also while others still work, or none is
   (`.../none`). The others are stopped and discarded, and cannot be reopened. The kept one is a task like any other from
   then on, and the only one that can ever be finished into the project.

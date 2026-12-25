@@ -1,6 +1,7 @@
 //! Which agent a task runs as, as the settings say now, and what its rules and grants allow it.
 
 use super::*;
+use crate::settings::sandbox_off::{Began, Runs};
 
 /// The built-in organization's id, for a task from before there were organizations.
 fn orgs_default() -> String {
@@ -693,6 +694,9 @@ impl Engine {
 pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<Value> {
     let default = agents.default_for(dir);
     let own_id = agents.for_dir(dir).id.clone();
+    // As the work a person starts runs there (`how_runs.rs`).
+    let open = crate::orgs::sandbox_off_here(agents.sandbox_off.clone()).answer(dir, Began::Person)
+        == Runs::Open;
     let mut all: Vec<Value> = agents
         .offered(dir)
         .iter()
@@ -713,7 +717,8 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
             // Where its tasks reach, and the one model of an account that fixes it (a model server, or a key with
             // a model named): a menu of other models would change nothing.
             json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": o.id == own_id,
-                "orgs": agents.account_orgs.get(&o.id), "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": offers::fixed_model(o)})
+                "orgs": agents.account_orgs.get(&o.id), "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": offers::fixed_model(o),
+                "no_sandbox": open && o.server.as_ref().and_then(|s| s.secret_header()).is_none()})
         })
         .collect();
     all.sort_by_key(|k| k["default"] != json!(true));

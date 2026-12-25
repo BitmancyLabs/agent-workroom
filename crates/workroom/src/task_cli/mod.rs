@@ -475,9 +475,13 @@ fn status(client: &Client, id: i64) -> Result<Value, Refused> {
         .map(|s| paged(client, s))
 }
 
-/// The status with where the page shows the task: only this side knows the address it asked.
+/// The status with where the page shows the task: only this side knows the address it asked. For one of several attempts
+/// whose choice is open, that is the page of the work, with all of them and the choice.
 fn paged(client: &Client, mut status: Value) -> Value {
-    status["page"] = json!(client.page_of(status["id"].as_i64().unwrap_or(0)));
+    status["page"] = json!(match status["try"]["page"].as_str() {
+        Some(work) => client.page_at(work),
+        None => client.page_of(status["id"].as_i64().unwrap_or(0)),
+    });
     status
 }
 

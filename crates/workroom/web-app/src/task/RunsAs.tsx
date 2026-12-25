@@ -10,8 +10,9 @@ import { send } from "@/lib/api";
 import { useNav } from "@/lib/route";
 import { hm } from "@/lib/time";
 import { isClosed } from "@/lib/words";
+import { isOpenAttempt } from "@/lib/attempts";
 import { CHAT } from "@/lib/newTask";
-import { newTaskAgentOptions, ownKindOf } from "@/views/NewTask";
+import { newTaskAgentOptions, ownKindOf } from "@/views/agentChoice";
 import type { View } from "../chat/Composer";
 import { useHere } from "../lib/here";
 import { taskAgentName } from "./chatView";
@@ -70,6 +71,9 @@ export function RunAsPick({ id, options, taskId, goOn, running, label, after }: 
   );
 }
 
+/** In the place of that picker for one of several attempts: it stays with its agent until it is kept. */
+export const ONCE_KEPT = "Another agent can take it over once you have kept it.";
+
 export type AccountStopFacts = { why: "limit" | "sign_in" | "server"; account: string; name: string; until?: number | null };
 
 // The task stopped because its account can do no more: its limit is used up, it is not signed in, or its model server is off. Said above the
@@ -84,10 +88,11 @@ export function AccountStop({ stop, st, task, fixed }: { stop: AccountStopFacts;
       <p><b>{waits ? `The model server of ${stop.name} doesn’t answer, so this task waits.` : server ? `The model server of ${stop.name} stopped answering, so this task stopped.` : limit ? `${stop.name} has reached its usage limit, so this task stopped.` : `${stop.name} is not signed in, so this task stopped.`}</b>{" "}
         {waits ? "It goes on by itself once the server answers, or now with another agent or account." : task.resumes_at ? `It goes on by itself at ${hm(task.resumes_at)}, or sooner with another agent or account.` : ""}</p>
       {fixed ? <p>This step has its own agent. Pick what that agent runs as on the Agents page.</p>
+        : isOpenAttempt(task) ? <p>{ONCE_KEPT}</p>
         : options.length ? <RunAsPick id="account-stop" options={options} taskId={task.id} goOn running={task.state === "working"} label="Switch and go on"
           after="It takes over the same work and your request." />
         : <p id="account-stop-none">No other agent is offered here. Add an account, or turn one on, then switch to it here.</p>}
-      <p className="text-xs">{waits ? "" : server ? "Or see that the server runs, then send a message." : limit ? "Or wait for the limit to reset, then send a message." : "Or sign it in again, then send a message."}{" "}
+      <p className="text-xs">{waits || isOpenAttempt(task) ? "" : server ? "Or see that the server runs, then send a message." : limit ? "Or wait for the limit to reset, then send a message." : "Or sign it in again, then send a message."}{" "}
         <button id="account-stop-accounts" type="button" className="link" onClick={() => go("accounts")}>Open Accounts</button></p>
     </div>
   );

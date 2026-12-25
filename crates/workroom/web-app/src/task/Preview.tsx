@@ -157,15 +157,16 @@ function SheetsView({ now, was }: { now: Sheet[]; was: Sheet[] | null }) {
 }
 
 /** `head` says which state of the file it is: another one is read afresh. */
-export function FilePreview({ of, path, head }: { of: Whose | OnTab; path: string; head: string }) {
+// `id`: its own where a page shows several.
+export function FilePreview({ of, path, head, id = "preview" }: { of: Whose | OnTab; path: string; head: string; id?: string }) {
   const named = previewOf(path);
   const alone = !("task" in of);
   const now = useSide(of, path, "new", head);
   const was = useSide(of, path, "old", head);
-  if (now.isPending || (!alone && was.isPending)) return <div id="preview" className="preview dim small" aria-busy="true">Reading the file…</div>;
-  if (now.error) return <div id="preview" className="preview bad small">{(now.error as Error).message}</div>;
+  if (now.isPending || (!alone && was.isPending)) return <div id={id} className="preview dim small" aria-busy="true">Reading the file…</div>;
+  if (now.error) return <div id={id} className="preview bad small">{(now.error as Error).message}</div>;
   const n: any = now.data, o: any = alone ? { kind: "missing" } : was.data;
-  if (alone && n.kind === "missing") return <div id="preview" className="preview dim small">This file is not here any more.</div>;
+  if (alone && n.kind === "missing") return <div id={id} className="preview dim small">This file is not here any more.</div>;
   const gone = n.kind === "missing";
   const fresh = o?.kind === "missing";
   const note = gone ? "This file is removed by the task's work; as it was:" : fresh && !alone ? "A new file." : null;
@@ -185,7 +186,7 @@ export function FilePreview({ of, path, head }: { of: Whose | OnTab; path: strin
   else if (kind === null) body = <pre className="m-0 whitespace-pre-wrap wrap-anywhere">{shown.text ?? ""}</pre>;
   else body = <div className="say md-say preview-md"><MarkdownFile text={shown.text ?? ""} /></div>;
   return (
-    <div id="preview" className="preview" data-preview={kind ?? ""}>
+    <div id={id} className="preview" data-preview={kind ?? ""}>
       {note ? <div className="dim small">{note}</div> : null}
       {shown.cut ? <div className="dim small">Only the first megabyte is shown.</div> : null}
       {body}

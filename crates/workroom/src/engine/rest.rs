@@ -455,8 +455,14 @@ impl Engine {
                 when(until)
             )
         } else if again {
+            // An attempt takes neither a message nor another account before it is kept (`attempts.rs`).
+            let meanwhile = if self.is_unkept_attempt(task_id) {
+                ""
+            } else {
+                " A message you send meanwhile waits for the reset and goes after it; to go on sooner, give the item another account."
+            };
             format!(
-                "The account {} reached its usage limit{window}. It rests until {}, and Workroom starts this turn again by itself then. A message you send meanwhile waits for the reset and goes after it; to go on sooner, give the item another account.",
+                "The account {} reached its usage limit{window}. It rests until {}, and Workroom starts this turn again by itself then.{meanwhile}",
                 self.account_name(account),
                 when(until)
             )

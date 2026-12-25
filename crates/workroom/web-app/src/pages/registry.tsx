@@ -10,6 +10,7 @@ import OrgsPage from "./Orgs";
 import AgentsPage from "./Agents";
 import TeamPage from "./Team";
 import GoalsPage from "./Goals";
+import AttemptsPage from "./Attempts";
 
 // What a visit does not start with: the pages of the left column's lower parts, the settings dialogs and the
 // setup steps. They are one file of their own, ui-pages.js, which the page fetches a moment after it shows
@@ -22,4 +23,6 @@ export { SettingsDialog } from "../views/settings/SettingsDialog";
 export const KIT_PAGES: Record<LaterPage, ComponentType> = {
   board: BoardPage, workflows: WorkflowsPage, triggers: TriggersPage,
   accounts: AccountsPage, usage: UsagePage, tools: ToolsPage, orgs: OrgsPage, agents: AgentsPage, team: TeamPage, goals: GoalsPage,
+  // Opened by the row of a piece of work (lib/attempts.ts), not from the side column: a visit does not start with it.
+  attempts: AttemptsPage,
 };

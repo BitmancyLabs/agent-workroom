@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-25",
+  "time": "10:27",
+  "kind": "new",
+  "title": "Give one task to several agents and keep the best",
+  "body": "In New task, press \"Try with more than one agent\". Two or three agents each do the whole task, you see their results beside each other, and you keep the one you like best. Each one uses its own plan or budget.",
+  "open": "tasks",
+  "moved": []
+}

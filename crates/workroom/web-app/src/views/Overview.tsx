@@ -13,9 +13,9 @@ import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const useOpens = () => {
   const { go } = useNav();
-  return (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
+  return (t: Task) => ({ role: "link", tabIndex: 0, onClick: () => go(placeOfRow(t)), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(placeOfRow(t)); } });
 };
-import { attemptOf, atWork, canChoose, couldNotStart, isOpenAttempt, rowsFor, taskIn, titleIn, tryWords } from "../lib/attempts";
+import { attemptOf, atWork, canChoose, couldNotStart, isOpenAttempt, placeOfRow, rowsFor, taskIn, titleIn, tryWords } from "../lib/attempts";
 import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, goesOnline, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
 import { moveOf, othersOf, yoursOf } from "../lib/move";
 import { MoveLine } from "../task/MoveLine";
@@ -124,12 +124,14 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
   const stage = stageOf(t);
   const here = useHere();
   const openTask = useOpenTask();
+  const { go } = useNav();
   // What every card of this task says: the task, its project and since when.
   const project = here?.nameOf(t.project_id) ?? projectNameOf(st, t.project_id);
   // One of several attempts at the same work says which it is.
   const at = { "data-task": t.id, project: attemptOf(t) ? `${project} · ${attemptOf(t)!.words}` : project, ts: t.state_ts, title: t.title };
   const open = (label: string, main = false, tab?: "changes") => <CardButton main={main} className="need-open" onClick={() => openTask(t.id, tab)}>{label}</CardButton>;
-  if (canChoose(t)) return <WaitCard {...at} data-choose tone="amber" icon={ListChecks} kind="You can choose now" actions={open("Open", true)}><What>{`${tryWords(t)}.`}</What></WaitCard>;
+  // The card's heading says that the person can choose, which the server's words end with: the line says how they stand.
+  if (canChoose(t)) return <WaitCard {...at} data-choose tone="amber" icon={ListChecks} kind="You can choose now" actions={<CardButton main className="need-open" onClick={() => go(placeOfRow(t))}>Compare and choose</CardButton>}><What>{`${tryWords(t).split(";")[0]}.`}</What></WaitCard>;
   if (couldNotStart(t)) return <WaitCard {...at} tone="red" icon={CircleAlert} kind="Could not start" actions={open("Open")}><What>{capital(t.note)}</What></WaitCard>;
   if (stage === "asks") {
     const p = v?.permissions?.[0];
@@ -442,7 +444,7 @@ export function Overview({ el }: { el: HTMLElement }) {
           <div className="box">
             <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>
             <div id="running">{running.length ? running.map((t) => (
-              <div key={t.id} className="run" data-task={t.id} {...opens(t.id)}>
+              <div key={t.id} className="run" data-task={t.id} {...opens(t)}>
                 <div><div className="t" title={t.title}>{t.title}</div><div className="sub" title={sub(t)}>{sub(t)}</div></div>
                 <div className="act">{activityWords(atWork(own, t).activity) || "starting…"}</div>
                 <div className="el">{ago(atWork(own, t).state_ts)}</div>
@@ -461,7 +463,7 @@ export function Overview({ el }: { el: HTMLElement }) {
           <div key={key} className="col" data-col={key}>
             <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
             {col[key].length ? col[key].map((t) => (
-              <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? plainWhy(failWords(t.last_turn)).head : undefined} {...opens(t.id)}>
+              <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? plainWhy(failWords(t.last_turn)).head : undefined} {...opens(t)}>
                 <span className="k">{t.try ? `${name(t.project_id)} · ${tryWords(t)}` : `${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.line ? ` · ${t.line.words}` : ""}${stageOf(t) === "resting" ? ` · ${restWords(t)}` : ""}${t.finish_line ? ` · ${t.finish_line.words}` : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}${isClosed(t) ? ` · ${STATE_WORDS[t.state as TaskState][0]}` : ""}`}</span>{t.title}
               </div>
             )) : <div className="col-empty">Nothing here</div>}
@@ -529,7 +531,7 @@ export function NeedsView() {
           <h2 className="flex items-center gap-2 px-2 font-display text-base font-semibold tracking-tight">Running now
             <span id="needs-running-n" className="wb-num rounded-full bg-muted px-2 text-xs font-semibold leading-5 text-muted-foreground">{String(running.length)}</span></h2>
           <div id="needs-running" className="mt-2 flex flex-col">{running.length ? running.map((t) => (
-            <button key={t.id} type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}
+            <button key={t.id} type="button" data-task={t.id} onClick={() => go(placeOfRow(t))}
               className="flex min-h-12 min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
               <span className="wb-live size-2 flex-none rounded-full bg-wb-bright" aria-hidden />
               <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium" title={t.title}>{t.title}</span>
@@ -570,7 +572,7 @@ export function TasksView() {
           {taskParts(here.st).map(([key, title, part]) => <tbody key={key} data-part={key}>
             <tr className="t-part"><th colSpan={6} scope="rowgroup" className="text-left text-sm font-semibold">{`${title} · ${part.length}`}</th></tr>
             {part.map((t) => (
-            <tr key={t.id} className="click" data-task={t.id} {...opens(t.id)}>
+            <tr key={t.id} className="click" data-task={t.id} {...opens(t)}>
               <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state">{stageOf(t) === "maker" && !turnFailed(t) ? null : <TaskStatePill task={t} base={baseOf(st, t.project_id)} />}<MoveLine task={t} /></td>
               <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check">{t.quick_check ? <QuickPill q={t.quick_check} /> : <CheckPill c={t.check} finished={t.state === "merged"} waits={checkWaits(t)} />}</td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>

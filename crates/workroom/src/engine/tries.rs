@@ -23,20 +23,6 @@ const MOST: usize = 3;
 /// One look at a time settles what a choice leaves to do, so that nothing of it is recorded twice.
 static SETTLING: Mutex<()> = Mutex::new(());
 
-/// Whether the page's API takes these requests. Not yet: the page shows neither the attempts as one piece of work nor
-/// what each of them did. A test switches them on; a release build cannot.
-pub fn in_use() -> bool {
-    test_hook!("WORKROOM_TEST_TRIES").is_some()
-}
-
-/// What such a request is told until then.
-pub fn not_yet() -> Refusal {
-    no(
-        409,
-        "Giving one task to several agents can't be used yet: this version of Workroom has only a part of it.",
-    )
-}
-
 /// Refuse a key that is not one of `known`: nobody is to think that it did something.
 fn only_keys(of: &Value, known: &[&str], what: &str) -> R<()> {
     let keys = of
@@ -57,6 +43,12 @@ impl Engine {
     pub fn create_try(&self, project_id: i64, body: &Value) -> R<Value> {
         const SHARED: [&str; 5] = ["title", "prompt", "mode", "goal", "attachments"];
         const OWN: [&str; 4] = ["agent", "kind", "model", "effort"];
+        if body.get("also").is_some() {
+            return Err(no(
+                409,
+                "A task that changes several projects can't be given to several agents yet.",
+            ));
+        }
         // `key_anyway` is for the notice of a key, which every request passes first (`api/key_notice.rs`).
         let known = [&SHARED[..], &["attempts", "key_anyway"]].concat();
         only_keys(body, &known, "the request")?;
@@ -123,7 +115,7 @@ impl Engine {
             json!({"try": id, "count": made.len(), "tasks": made, "tried": self.tried(id)?}),
         );
         self.emit(0, 0, "state", json!({ "project": project_id }));
-        self.try_view(project_id, id)
+        self.try_said(project_id, id)
     }
 
     /// `POST /api/projects/N/tries/ID/start`: start every attempt that has not begun, one after the other. The answer says
@@ -157,7 +149,7 @@ impl Engine {
         if begun == 0 && !refused.is_empty() {
             return Err(refused.remove(0).1);
         }
-        let mut view = self.try_view(project_id, id)?;
+        let mut view = self.try_said(project_id, id)?;
         for a in view["attempts"].as_array_mut().into_iter().flatten() {
             if let Some((_, e)) = refused.iter().find(|(t, _)| a["task"] == json!(t)) {
                 a["refused"] = json!(e.text);
@@ -230,11 +222,12 @@ impl Engine {
             ));
         }
         self.settle_tries();
-        self.try_view(project_id, id)
+        self.try_said(project_id, id)
     }
 
-    /// `GET /api/projects/N/tries/ID`: the piece of work and its attempts.
-    pub fn try_view(&self, project_id: i64, id: i64) -> R<Value> {
+    /// The piece of work and where each of its attempts stands, as an action is answered. What its page shows of each is
+    /// read by itself (`attempts_view.rs`).
+    pub(super) fn try_said(&self, project_id: i64, id: i64) -> R<Value> {
         let row = self.try_row(project_id, id)?;
         Ok(json!({
             "id": row["id"], "project_id": row["project_id"], "title": row["title"], "state": row["state"],

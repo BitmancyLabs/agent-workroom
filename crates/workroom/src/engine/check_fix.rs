@@ -1671,6 +1671,14 @@ impl Engine {
                 true,
             );
         }
+        // What the person can do now. An attempt takes no message and no other agent before it is kept.
+        let can = |of_its_own: &'static str| {
+            if self.is_unkept_attempt(task_id) {
+                "You can send it to the agent once you have kept this attempt."
+            } else {
+                of_its_own
+            }
+        };
         // An agent whose account can do no more would only fail on it again.
         // While its model server is off its turn waits for that.
         let stop = self.account_stop(task_id);
@@ -1679,8 +1687,13 @@ impl Engine {
             return held(
                 "account",
                 &format!(
-                    "Not sent to the agent: {name} {}. Switch this task to another agent or account, or send it later.",
-                    if stop["why"] == "limit" { "has reached its usage limit" } else { "is not signed in" }
+                    "Not sent to the agent: {name} {}. {}",
+                    if stop["why"] == "limit" {
+                        "has reached its usage limit"
+                    } else {
+                        "is not signed in"
+                    },
+                    can("Switch this task to another agent or account, or send it later.")
                 ),
                 true,
             );
@@ -1697,7 +1710,7 @@ impl Engine {
                 task_id,
                 0,
                 "note",
-                json!({"text": format!("{what}. Workroom sent it back to the agent {} in a row, and stops there: tell the agent what to do next, or press Send it to the agent.", if rounds == 1 { "1 time".to_string() } else { format!("{rounds} times") }),
+                json!({"text": format!("{what}. Workroom sent it back to the agent {} in a row, and stops there. {}", if rounds == 1 { "1 time".to_string() } else { format!("{rounds} times") }, can("Tell the agent what to do next, or press Send it to the agent.")),
                     mark: rounds}),
             );
             lead_hears(&format!(
