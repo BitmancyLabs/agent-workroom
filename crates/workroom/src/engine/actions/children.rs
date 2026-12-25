@@ -36,7 +36,7 @@ impl Engine {
             .db(|c| {
                 db::one(
                     c,
-                    "SELECT COUNT(*) AS n FROM tasks WHERE parent_id = ?1",
+                    "SELECT COUNT(*) AS n FROM seen_tasks WHERE parent_id = ?1",
                     params![task_id],
                 )
             })
@@ -183,7 +183,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, title, state, step, workflow, workflow_sha FROM tasks WHERE parent_id = ?1 ORDER BY id",
+                    "SELECT id, title, state, step, workflow, workflow_sha FROM seen_tasks WHERE parent_id = ?1 ORDER BY id",
                     params![task_id],
                 )
             })
@@ -216,6 +216,10 @@ impl Engine {
         if let Ok(t) = self.row("tasks", task_id) {
             let how = match t["state"].as_str() {
                 Some("merged") => "ended: finished (merged)".to_string(),
+                Some("done") => {
+                    "ended: closed, it changed nothing in the files, so there was nothing to bring in"
+                        .to_string()
+                }
                 Some("discarded") => "ended: discarded".to_string(),
                 _ => format!(
                     "ended: in the final step {:?} of its workflow",
@@ -271,7 +275,11 @@ impl Engine {
         // the workflow runs by itself then, and after a restart nothing that was under way is run again. The items
         // stay waited for: once the person goes on (moves it, picks an outcome, writes to it), the end of that looks.
         // Nor while its move to another step waits for room: it is done here.
-        if !Flow::of(&task).waiting_for_person().is_empty() || task_facts::waits_for_room(&task) {
+        // Nor while its command waits for its place, whose list is not over.
+        if !Flow::of(&task).waiting_for_person().is_empty()
+            || task_facts::waits_for_room(&task)
+            || Flow::of(&task).waits_for_command()
+        {
             return false;
         }
         // Not while a turn runs in the task, or has ended and is still to be followed: the list's agent would not start over it, and its command would run

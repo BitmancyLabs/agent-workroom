@@ -256,7 +256,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
             id: "coordinate",
             name: "Coordinate a project",
             short: "Starts tasks, or suggests them to you",
-            about: "See how the project's tasks stand, and start new ones or suggest them to you.",
+            about: "See how the project's tasks stand, start new ones or suggest them to you, and close its own that changed nothing.",
             stands: ("some", "Only a project's coordinator"),
             differs: "You turn a coordinator on in each project's own settings.".into(),
             settings: &[],
@@ -264,6 +264,7 @@ fn abilities(set: &Set) -> Vec<Ability> {
                 ("project_status", "See how the project's tasks stand"),
                 ("task_summary", "Read one task's summary"),
                 ("start_task", "Start a task, or suggest it"),
+                ("end_task", "Close a task it started that changed nothing"),
             ],
         },
     ]

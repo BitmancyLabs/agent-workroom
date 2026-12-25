@@ -11,7 +11,7 @@ import { ELSEWHERE, useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { useNav } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
-import { lineOf } from "../lib/words";
+import { isClosed, lineOf } from "../lib/words";
 
 // From this task's side, in the words the page shows.
 export const LINK_WORDS: Record<string, [string, string]> = {
@@ -53,7 +53,7 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
   const away = (id: number) => !!org && !org.holdsTask(id);
   const candidates: Option[] = (org?.tasks ?? [])
     .filter((t: any) => t.id !== taskId && t.state !== "discarded" && !isChatProject(st, t.project_id)
-      && (asNow !== "after" || (t.project_id === here?.project_id && t.state !== "merged")))
+      && (asNow !== "after" || (t.project_id === here?.project_id && !isClosed(t))))
     .sort((a: any, b: any) => (b.state_ts ?? 0) - (a.state_ts ?? 0))
     .map((t: any): Option => [String(t.id), t.title, nameOf(t.project_id)]);
   const otherNow = candidates.some(([v]) => v === other) ? other : "";

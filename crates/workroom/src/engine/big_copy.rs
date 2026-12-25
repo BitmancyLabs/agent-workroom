@@ -960,7 +960,7 @@ impl Engine {
     /// or is finished, and its copy stayed), and only while no turn runs. The caller holds the gate.
     fn copy_at_rest(&self, task_id: i64, or_finished: bool) -> R<PathBuf> {
         let task = self.row("tasks", task_id)?;
-        let finished = task["state"] == TaskState::Merged;
+        let finished = task["state"] == TaskState::Merged || task["state"] == TaskState::Done;
         if TaskState::is_closed(&task) && !(or_finished && finished) {
             return Err(no(409, "this task has ended"));
         }

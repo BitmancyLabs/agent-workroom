@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "16:21",
+  "kind": "improved",
+  "title": "See where a check in your CI failed",
+  "body": "When a project's check runs in its own CI and a job fails, its Details now end with the last lines up to the end of the step that failed, where the job's log says which one that was, and not with the clean-up that came after it.",
+  "open": "",
+  "moved": []
+}

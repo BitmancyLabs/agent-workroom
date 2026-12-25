@@ -84,7 +84,8 @@ function standingOf(st: any, v: any): Standing {
 // ---- the box itself: what it says while it is empty, and its Send button
 function placeholderOf(v: any, now: Standing): string {
   if (now.state === "new") return notStartedWords(v.workflow);
-  if (now.state === "merged") return `Finished. Write to keep going from ${v.project?.base_branch ?? "the base branch"}`;
+  if (now.state === "merged") return `Its work is in the project. Write to keep going from ${v.project?.base_branch ?? "the base branch"}`;
+  if (now.state === "done") return "Closed. A message opens it again";
   if (now.closed) return "This task was discarded before it started";
   if (now.state === "discarded") return "Discarded. A message brings it back, with its work";
   if (now.steers) return "Write now: it goes in when the agent's current step ends";

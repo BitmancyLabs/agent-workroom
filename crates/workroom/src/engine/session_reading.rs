@@ -319,7 +319,7 @@ impl Engine {
             "conversation" => {
                 self.conversation_of(item, &numbers(&self.readable(task_id)?), args)?
             }
-            "record" => self.record_of_item(item, args)?,
+            "record" => self.record_of_item(&task, args)?,
             "summary" => {
                 let s = self.task_summary(item)?;
                 (redact(&s.text).into_owned(), (0, 0), String::new())
@@ -417,10 +417,15 @@ impl Engine {
         Ok((text.join("\n"), (first, last), more))
     }
 
-    /// An item's entries of the record, newest last, by their place in the record.
-    fn record_of_item(&self, item: i64, args: &Value) -> R<(String, (i64, i64), String)> {
+    /// An item's entries of the record, newest last, by their place in the record: those of the organization it is in
+    /// now. What it suggested for an agent of another one, before its project moved, is not among them.
+    fn record_of_item(&self, item: &Value, args: &Value) -> R<(String, (i64, i64), String)> {
         let limit = number(args, "limit", 80, MAX_ENTRIES);
-        let all = self.record_entries(Some(item), None, usize::MAX)?;
+        let id = item["id"].as_i64().unwrap_or(0);
+        // As the page's lists have it: one whose organization is gone is in the built-in one.
+        let placed = self.placed()?;
+        let org = placed.of_task(id).unwrap_or(crate::orgs::DEFAULT);
+        let all = self.task_entries_in(org, id, None, usize::MAX)?;
         let entries = all["entries"].as_array().cloned().unwrap_or_default();
         let numbered: Vec<(i64, Value)> = entries
             .into_iter()

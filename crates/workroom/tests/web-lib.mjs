@@ -256,7 +256,7 @@ try {
   });
   await load("workflowLines");
   await load("workflowModel");
-  await load("workflowEdits", { "./workflowLines": 'export * from "./workflowLines.mjs";' });
+  await load("workflowEdits", { "./workflowLines": 'export * from "./workflowLines.mjs";', "./workflowModel": 'export * from "./workflowModel.mjs";' });
   const wf = await load("workflowText", Object.fromEntries(["Lines", "Model", "Edits"].map((n) => [`./workflow${n}`, `export * from "./workflow${n}.mjs";`])));
   const long = "Read every change the agent made and say what it broke";
   check("a new id from a long name is at most 40 characters, as the program takes ids", () => {
@@ -410,6 +410,33 @@ try {
     both(["  - id: a", "    on:", "      enter: [wait_for_person]  # why"], ["  - id: a", "    on:", "      enter: [wait_for_person, start_agent]  # why"]);
     for (const at of ["      ", "        "]) both(["  - id: a", "    on:", "      enter:", `${at}- wait_for_person # why`, "    name: A"], ["  - id: a", "    on:", "      enter:", `${at}- wait_for_person # why`, `${at}- start_agent`, "    name: A"]);
     assert.deepEqual(edited(["  - id: a", "    on: {}  # none"], act(true)), ["  - id: a", "    on:  # none", "      enter: [start_agent]"]);
+  });
+  check("whether a command may run again is written into its own action, in the form that has, and nowhere else", () => {
+    const again = (on, at = 1) => ({ op: "again", step: "a", trigger: "enter", at, on });
+    const list = (...command) => ["  - id: a", "    on:", "      enter:", "        # first", "        - run_command: { run: [a], timeout: 5 } # one", ...command, "        - start_agent", "  - id: b"];
+    const both = (without, withIt) => {
+      assert.deepEqual(edited(list(...without), again(true)), list(...withIt));
+      assert.deepEqual(edited(list(...withIt), again(false)), list(...without));
+      assert.deepEqual(edited(list(...withIt), again(true)), list(...withIt), "on already");
+      assert.deepEqual(edited(list(...without), again(false)), list(...without), "off already");
+    };
+    both([`        - run_command: { run: ["x, }", 'y'], timeout: 9 }  # why`], [`        - run_command: { run: ["x, }", 'y'], timeout: 9, run_again_after_restart: true }  # why`]);
+    both(["        - run_command: {run: [x]}"], ["        - run_command: {run: [x], run_again_after_restart: true}"]);
+    both(["        - run_command:", "            run: [x] # what", "            timeout: 9", "            # a note"], ["        - run_command:", "            run: [x] # what", "            timeout: 9", "            run_again_after_restart: true", "            # a note"]);
+    both(["        - run_command:", "            run:", "              - x"], ["        - run_command:", "            run:", "              - x", "            run_again_after_restart: true"]);
+    // The key may stand anywhere, and `false` is no reason to write it twice.
+    assert.deepEqual(edited(list("        - run_command: { run_again_after_restart: false, run: [x] }"), again(true)), list("        - run_command: { run: [x], run_again_after_restart: true }"));
+    assert.deepEqual(edited(list("        - run_command:", "            run_again_after_restart: false # no", "            run: [x]"), again(true)), list("        - run_command:", "            run_again_after_restart: true # no", "            run: [x]"));
+    const elsewhere = "the actions of enter are changed in the Text tab";
+    refused(["  - id: a", "    on:", "      enter: [{run_command: {run: [x]}}]"], again(true, 0), elsewhere);
+    refused(list("        - { run_command: { run: [x] } }"), again(true), elsewhere);
+    refused(list("        - run_command: { run: [x],", "            timeout: 9 }"), again(true), elsewhere);
+    refused(list("        - run_command: { run: [x] }"), again(true, 2), elsewhere);
+    const m = { name: "", about: "", start: "a", steps: [{ id: "a", name: "A", category: "active", on: { enter: [{ run_command: { run: ["x"], timeout: 5 } }, { run_command: { run: ["y"], timeout: 5 } }] } }] };
+    const after = wf.apply(m, again(true));
+    assert.deepEqual(after.steps[0].on.enter.map((a) => a.run_command.run_again_after_restart), [undefined, true]);
+    assert.deepEqual(wf.apply(after, again(false)), wf.apply(m, again(false)));
+    assert.equal(m.steps[0].on.enter[1].run_command.run_again_after_restart, undefined, "the model given is not changed");
   });
   check("what is written in a form the picture does not change is refused, with where to change it", () => {
     const outcomes = "outcomes written on one line are changed in the Text tab";
@@ -571,7 +598,8 @@ try {
     for (const far of [now + 5 * 86400, now - 60]) assert.equal(time.resetWords(iso(far), now), time.dateTime(far));
     assert.equal(time.resetWords("next week", now), "next week");
   });
-  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';" });
+  await load("move", { "./time": 'export * from "./time.mjs";' });
+  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";' });
   const figures = await load("figures", {});
   check("a cost says what it is, and why a turn's is not known", () => {
     assert.match(figures.costWords("$0.17", [""]), /reported, not a bill\. With a plan/);
@@ -595,6 +623,20 @@ try {
     assert.equal(words.stageOf({ state: "new", flow: JSON.stringify({ waiting: "asked" }) }), "yours", "asked before its first turn too");
     assert.equal(words.stageOf({ state: "merged", flow: flagged }), "finished");
     assert.equal(words.stageOf({ state: "discarded", flow: JSON.stringify({ waiting: "asked" }) }), "other");
+  });
+  check("a task at rest is the person's only where the server says so", () => {
+    const at = (who, why, more = {}) => ({ state: "idle", move: { who, why, words: "" }, ...more });
+    assert.equal(words.stageOf(at("you", "ready")), "yours");
+    assert.equal(words.stageOf(at("you", "answer")), "answer");
+    assert.equal(words.stageOf(at("maker", "ready")), "maker");
+    // Put away by the person, or waiting for the tasks it made: nobody's, whatever else its row says.
+    for (const t of [at("", "ready"), at("", "answer"), at("", "waits_for_items"), at("", "decide", { flow: { waiting: "flagged" } }), at("", "sent_back", { finish_line: { state: "left", kind: "check" } })]) assert.equal(words.stageOf(t), "rest", JSON.stringify(t));
+    assert.equal(words.atRestWords(at("", "waits_for_items")), "waits for the tasks it made");
+    assert.equal(words.atRestWords(at("", "ready")), "at rest");
+    assert.equal(words.stageOf(at("", "working")), "busy");
+  });
+  check("the button is called Discard, so what it leaves is called discarded", () => {
+    assert.equal(words.STATE_WORDS.discarded[0], "discarded");
   });
   check("a turn that waits says its own reason, and only the account's limit is called one", () => {
     const said = (state, waits, more = {}) => { const t = { state, waits, ...more }; return [words.stageOf(t), words.restWords(t), words.restWhy(t)]; };
@@ -655,6 +697,8 @@ try {
     at_work.push({ task: 11, what: "workflow", cuts: 0, runs: "The workflow's command", waited: true, again: false, cut_before: false });
     assert.match(may(11), /^Workroom is about to restart, and waits until T60 at the latest for the workflow's command here\. A workflow's command that still runs when Workroom restarts is cut/);
     assert.equal(restart.workWords(at_work[3]), "the workflow's command runs");
+    // One that its step lets run again goes on by itself, as a check does.
+    assert.match(restart.mayBeCut({ until: 60, at_work: [{ ...at_work[3], again: true }] }, 11, (ts) => `T${ts}`), /waits until T60 at the latest for what runs here now\. .+ goes on by itself after the restart\.$/);
     // With no longer wait, as before.
     assert.match(restart.mayBeCut({ until: 60, usual: 60, at_work }, 10, (ts) => `T${ts}`), /waits until T60 at the latest for what runs here now\./);
   });
@@ -1104,7 +1148,7 @@ try {
     const ran = box({ state: "discarded" }), never = box({ state: "discarded", report: { context: { used: 10, size: 100 } } }, { turns: [] });
     assert.deepEqual([ran.closed, ran.disabled, ran.placeholder], [false, false, "Discarded. A message brings it back, with its work"]);
     assert.deepEqual([never.closed, never.disabled, never.placeholder, never.ctx], [true, true, "This task was discarded before it started", null]);
-    assert.equal(box({ state: "merged" }, { project: { base_branch: "trunk" } }).placeholder, "Finished. Write to keep going from trunk");
+    assert.equal(box({ state: "merged" }, { project: { base_branch: "trunk" } }).placeholder, "Its work is in the project. Write to keep going from trunk");
   });
   check("the reply box: a reply names the step's agent, else the task's own, and says when it only reads", () => {
     const to = (reply_to) => box({}, { workflow: { reply_to } }).placeholder;

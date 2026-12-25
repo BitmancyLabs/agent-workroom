@@ -41,6 +41,13 @@ export function rel(ts: number, now = Date.now() / 1000): string {
   return d >= 0 ? `in ${words}` : `${words} ago`;
 }
 
+/** Which day a time was on, seen from today, by this device's calendar: "today", "yesterday", "3 days ago". */
+export function dayWords(ts: number, now = Date.now() / 1000): string {
+  const day = (t: number) => { const d = new Date(t * 1000); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400_000; };
+  const days = day(now) - day(ts);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+}
+
 /** The clock in milliseconds, read again every `everyMs` while `on`, for what counts up or down on screen. */
 export function useNow(everyMs: number, on = true) {
   const [now, setNow] = useState(() => Date.now());

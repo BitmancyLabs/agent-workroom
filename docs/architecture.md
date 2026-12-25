@@ -382,7 +382,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `run-check [--quick | COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
    the PATH, and asks the same tool on Workroom's own path through the sandbox's relay socket; it ends with 0 when the
    run passed, 1 when it failed, 2 when it could not run and 3 when it is not known to have passed. Claude Code's sandbox does not get it: it has the tool. The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
-   named, the errors, the last 30 lines; and the
+   named, the errors, the last 30 lines (of a check in CI, what its first failed job said, below); and the
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
    A project can also have a quick check (`engine/quick_check.rs`, [quick-check.md](quick-check.md)), with a check or
    without one: a command of yours that the agent asks `run_check` for, on the files its task has changed. It runs in the
@@ -435,7 +435,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
    for that commit's checks and check suites (`gh api` on the repository the push went to, 45 minutes at most), and
-   reads a failed GitHub Actions job's log for what failed. The commit is as public as the repository. In CI the
+   reads a failed GitHub Actions job's log for what failed. Handed over of it are the lines that said something
+   failed, the first of them with a few lines around (8 before and 5 after, so a deep traceback lacks its outer
+   frames), then the last 25 lines up to the end of the step that failed (the log's last
+   `##[error]Process completed with exit code N.`), not the clean-up after it. A log with no such line gives its own
+   last 25 lines instead. The agent is sent this of the first failed job only, at most 4500 bytes: where it is longer,
+   its middle is left out. The commit is as public as the repository. In CI the
    agent's code runs outside the sandbox, with the network and whatever the CI gives a push to the branch, so the
    setting says to give those branches no secret, and a commit that changes `.github/` is not pushed. A failed run is
    the check's failure, kept, shown and sent back as a local one is; a run the code cannot have caused to end so
@@ -448,7 +453,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A project that checks in its CI can also have the CI run what failed once more, for tests that fail now and then
    without a fault in the work (`check_ci_again` is `once`; `ci_again` in `POST /api/projects/N/check-command`; off
    unless you turn it on). Then a failed job whose lines, those Workroom would hand to the agent, name a file the
-   commit changes is the check's failure at once, as ever, and so is one whose lines Workroom could not read (a
+   commit changes (by its whole name, or by its name without the ending when that has six letters or more and is a
+   made-up name such as `check_ci`, or is joined to another name as in `engine::restart`, `app.restart` or
+   `src/restart`; an ordinary word in a sentence names no file)
+   is the check's failure at once, as ever, and so is one whose lines Workroom could not read (a
    check of another CI among them). One that names none is not: Workroom waits for the
    commit's other checks without stopping them, asks GitHub once to run the failed jobs of that run again
    (`rerun-failed-jobs`), and reads on until the run says it is at its second time and has ended. A check that
@@ -577,7 +585,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`engine/turn_line.rs`). Only the page's requests and `workroom task finish` put work in it or move it (`POST
    /api/tasks/N/finish-line/first|out|take-back|go-on|run-again`), and only the page's request sets what becomes of combined work (`POST
    /api/projects/N/after-combine`): no agent tool and no workflow action does, which a test in
-   `engine/finish_line_tests.rs` holds. While something stands in the way, a look only asks whether it still does.
+   `engine/finish_line_tests.rs` holds. A Finish of a task that changed no file closes it at once and takes no place.
+   Closing (`engine/done.rs`) is another act: the person, the coordinator for an unchanged task it started, or a
+   workflow's last step may do it, it is refused for a task that holds work, and it has no call that brings work in,
+   which tests there hold too. While something stands in the way, a look only asks whether it still does.
    After a restart, and after any error of a finish, the commit in the project is the proof of what went in: it is
    looked for among the commits made since the place kept just before, so nothing goes in twice and what follows a
    finish happens once. What follows and cannot be written to the database is tried again until it is done; the command
@@ -639,6 +650,38 @@ A team chat is one conversation between the person and two to six named agents (
 Each of its agents speaks in a quick chat of its own, so each runs with the same sandbox, network and rules as any
 chat; the team chat only decides whose turn it is (the agents a message @mentions, in order) and tells each agent
 what was said since it last spoke. It gives no agent anything a quick chat does not have.
+
+A side question ([agents.md](agents.md#side-questions), `engine/aside.rs`) is asked beside a task and never reaches it. It
+is a row of `tasks` of its own kind: `side_of` names its task. So its turns run as every turn does, in a sandbox of the
+same make, behind the same proxy, by the same rules, and it is allowed less, never more:
+
+- **Its work copy is read-only**, by the same three things that hold a step with `access: read` (below), at the task's last
+  commit. Nothing is brought back and nothing is committed.
+- **It has no tools of others.** Neither the person's tool servers nor Workroom's own tools are given to it, and it is shown
+  only the shared folders its task is shown. A request that would go to the person is refused (`gate.rs`).
+- **The task's conversation is only read.** For Claude Code, Workroom copies its file, up to the last whole line, from
+  the task's settings folder into the side question's own, following no link in either (`copy_conversation`), and the
+  program goes on there under a new name (`--resume ID --fork-session`). The copy keeps the system prompt it was made
+  with, so what the side agent must know (that it only reads, which folder it has) is said with the question; what
+  holds it is the sandbox and the gate, not those words. Its first request then begins as the task's last one did, which
+  makes most of it cheap to read again. `tests/checks/test_side_copy.py` holds that with the real program, where it is
+  installed. Another program gets the newest part of what was said as text.
+- **It is no task a person sees.** Every list, search and count of tasks, the page's, the terminal's and the agents', reads
+  the view `seen_tasks` (`db.rs`), which is the one place that says so. A unit test goes through the source and
+  refuses a new reading of the table `tasks` itself. A request for a side question as a task (`/api/tasks/N/...`) is
+  answered 404, and so is one that gives its number in the body or the query as a task's. What it uses is metered on its
+  task, once. The record has its steps, and `side.ask` and `side.discard` on the task.
+- **It is given up rather than kept waiting.** With no room, before a restart or with its model server off it is refused, and
+  a restart that cuts it does not begin it again. So the list of what a restart that waits would cut, which says that all of
+  it goes on, leaves it out (`engine/restart.rs`).
+- **It goes with its task.** A discard, its own or the task's, stops it and removes its sandbox and its copy of the
+  conversation (`engine/aside_gone.rs`).
+
+The page reads `GET /api/tasks/N/sides` (the list, what a first question costs in words, and why none can be asked) and
+`GET /api/tasks/N/sides/M`, and posts to `.../sides`, `.../sides/M/ask`, `/stop` and `/discard`. The task's conversation
+has no event of any of it: open pages are told with one that is not kept.
+
+`crates/workroom/tests/flow_aside.py` tries each of these with an agent that writes, asks for tools and names its servers.
 
 ## The parts
 
@@ -962,7 +1005,8 @@ in with the page password, or is refused when there is none. What holds the door
   together 300 an hour; past that a sign-in (or a setup code) is answered 429 unchecked. An IPv6 address is counted
   by its /64, so the many addresses of one network are one guesser. A right password is not counted. This user's
   own browser on this machine needs no password and is never stopped by any of it, so the person can always reach
-  the page there (or run `workroom password set`). What this does not hold: behind a reverse proxy on this machine
+  the page there (or run `workroom password set`). The password of now, which a change of it on the page asks for, is
+  checked in the same place with the same count, on this machine too. What this does not hold: behind a reverse proxy on this machine
   every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
   wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
   has no way to know which proxy to believe. Tests in `api/tests.rs` and `crates/signin/src/tests.rs` hold it.
@@ -974,6 +1018,22 @@ in with the page password, or is refused when there is none. What holds the door
   it too, until the 90 days are over. Use is written to `page-sessions` at most once an hour for each sign-in. A
   sign-in may so end up to an hour early, or two after a restart, never late. Tests in `api/tests.rs` and
   `tests/pages-sign-in.mjs` hold it.
+- **A person sees and ends their own sign-ins, and only who knows the password changes it** (`crates/signin/src/sign_ins/own.rs`,
+  `own_sign_ins` in `api/gate.rs`; Settings, Signing in). `POST /api/sign-ins` lists them, `/api/sign-ins/end` and
+  `/api/sign-ins/end-others` end one or all others, `POST /api/password` changes the password. Each passes the checks of
+  every request, and looks at whether who asks is still signed in once more when its turn comes, so of two browsers that
+  end each other at once one stays. In the list a sign-in has a name made one way from what `page-sessions` keeps of it: it
+  signs nobody in, and what the file keeps is in no answer. A change asks for the password of now, also on this machine, so
+  a stolen sign-in is not enough for it. Then every sign-in ends, and the browser that asked gets a new one. Of two
+  changes at once one wins and the other is told, also when one is made in the terminal: both take a lock on the settings
+  folder and the page looks again at what is stored. The step is written to the record first. Not written: nothing
+  changes. Written, and then the password cannot be saved: the old one stays, and `page.password_not_saved` says so. No tool,
+  workflow or schedule asks for any of this. What this does not hold: a program that runs as this user outside
+  a sandbox, an agent whose sandbox the person turned off among them, is taken for the person on this machine. It can end
+  sign-ins here, and run `workroom password set`. A stolen sign-in can end the others, though not change the password: end it
+  from this machine, or change the password. Where a disk knows no locks on a folder, a change in the terminal at the very
+  moment of one on the page is not held apart. Tests in `crates/signin/src/tests.rs`, `api/tests.rs` and
+  `tests/pages-signing-in.mjs` hold it.
 - **A live stream ends with the sign-in that opened it.** `/api/events` asks whether it still holds before each event
   and at least every second. This user's own browser has no sign-in, and its stream is not asked. Tests in
   `api/tests.rs` and `tests/pages-sign-in.mjs` hold it.
@@ -1060,7 +1120,9 @@ the reader drop a repeat by its id.
 Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the record copied while
 the record's lock keeps appends out, and the database after, without the lock, with SQLite's `VACUUM INTO`; the anchor
 rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
-moment, and appends are not held up for the database's copy. With them goes the settings folder; keys stay out, as each
+moment, and appends are not held up for the database's copy. In the copy, a workflow's command that waited or ran is
+stopped and its item waits for the person, by the same statement as for a copy that `workroom database put-back` puts back
+(`db/commands.rs`): once put back, it may have run since. With them goes the settings folder; keys stay out, as each
 is promised to be in one file only, and so does what is secret in the settings folder (`backup/secrets.rs`): the local
 authority's folder `https/`, `page-password`, `page-account` and `page-sessions`, the file `https.key` names, agents' sign-in files and
 accounts' login folders, all known by their real paths wherever in the folder they are; and any other file that is a
@@ -1262,8 +1324,10 @@ every entry of this machine: it names the installation, not one of the person's 
 
 A workspace (`workspaces.rs`, [agents.md](agents.md#organizations)) is a part of an organization, for its projects: a folder
 in the organization's `workspaces/` with a header (`schema_version`, `name`, `about`) and nothing else. A project names it by
-the key `workspace` of its table. An earlier Workroom does not start with a settings file that holds a word it does not know, so a
-new word of that file is read one version before anything writes it: this one is read, and written by hand only.
+the key `workspace` of its table. The page and `workroom config` write both (`engine/workspaces.rs`), with the record's entry
+beside each. An earlier Workroom does not start with a settings file that holds a word it does not know, so a new word of that
+file is read by one change before a later one writes it, as this one was. A Workroom from before it was read still does not start
+once a project is in a workspace: take the `workspace` lines out of the settings file to go back that far.
 
 A person (`people.rs`, [record.md](record.md#which-person)) is a row of the table `people`: an id no other Workroom gives,
 and a name that may be empty. The first start makes one, for whoever runs the computer, with no name: the page asks for that. Which
@@ -1400,10 +1464,18 @@ it was before. What is promised of them:
   nothing a workflow, a schedule, an agent or a coordinator does begins one, so no loop gives itself more tries. At most 20 moves follow one another with no turn of an
   agent between them; a workflow moves one task 100 times in all; made items are at most 20 an action, 50 for one
   task, and two deep. At each limit the task stops and waits for the person. A person's own moves are not held.
-- **Nothing is run again after a restart, but a cut turn goes on.** What a workflow does on a task is written to the
-  task's row before it starts. A start that finds such a note leaves the task in its step, waiting for the person
-  (`workflow.interrupted`). A turn the workflow had started is the exception: like every turn a restart cuts, it goes
-  on by itself in the same conversation (below), and the workflow carries out what follows its end.
+- **What a restart cut is not run again unless the workflow's file allows it, but a cut turn goes on.** What a workflow
+  does on a task is written to the task's row before it starts. A start that finds such a note leaves the task in its step,
+  waiting for the person (`workflow.interrupted`), with a notification for a command. A command that waits for its place on
+  the machine has not begun (`engine/actions/command_wait.rs`): its row says `waits`, what its list carries is kept beside it
+  (`workflow_kept`), and nothing holds the item, so what a person does first takes its place. Whoever gets the place takes
+  the item, reads the row again, takes the word away in the database, and only then starts the command: where that write
+  fails, it does not start. So after a restart only a row with that word is asked again; one without it may have run. A
+  command that was cut waits for its place anew, on the same commit, only where its step has `run_again_after_restart: true`,
+  and not after the third end in a row that nobody asked for. A copy of the database that is put back
+  runs neither by itself, nor does a daily backup copied back by hand, which is made with those commands stopped. A turn
+  the workflow had started goes on too: like every turn a restart cuts, it goes on by itself in the same conversation
+  (below), and the workflow carries out what follows its end.
 - **A restart does not lose work under way.** An agent's turn that a restart cuts (an update, a crash, a restart from
   the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says
@@ -1434,25 +1506,24 @@ it was before. What is promised of them:
   says nothing of the long one), after a restart that waited the longest for it and cut it all the same, after a
   day, and after a stop nobody asked for. So the restart after one that cut a long command waits for that command when it runs again, and a
   command that hangs holds up one restart, not every one. (An entry whose command never runs as long again stays for
-  its day: a restart then waits for the task's commands of that kind until they end by themselves.) A workflow's command and a project's ready-made
-  build are not remembered: nothing runs the first again, and the second gives way by itself. The price: while such
+  its day: a restart then waits for the task's commands of that kind until they end by themselves.) A project's ready-made
+  build is not remembered: it gives way by itself. The price: while such
   a restart waits, no new turn and no new long command starts for anyone, for up to 45 minutes in place of ten;
   "Restart now" ends that. From the ask on no new turn starts and no new
   command that takes long (none that goes through that line, also one known to be small): a turn that asks for one
   stands in line and is told why; what an agent runs itself in its sandbox, such as git or reading files, goes on. A
   check that runs in the project's CI is not waited for: its runs go on there while Workroom restarts, and the check
-  that begins again afterwards reads them, so a cut costs it nothing. The one
-  exception is a workflow's own command: nothing of a workflow is run again after a restart, so one that comes due
-  during the wait still starts, and is waited for from when it is asked for, also while it waits for room on the
-  machine. Once the wait is over and the restart is being made, none starts at all: it would only be cut. A workflow's
-  command that is cut in the end is not run again, and its task says so (`GET /api/restart` marks it `again: false`).
+  that begins again afterwards reads them, so a cut costs it nothing. A
+  workflow's command that comes due during the wait is held back too, and starts after the restart, or once it is called
+  off. One that is cut in the end is run again only where its step allows that; where it does not, its task says so
+  (`GET /api/restart` marks it `again: false`).
   What would have started is kept: a message in its line, any other turn in the store (`resume_after_limit`, `held`), and
   starts after the restart, or at once when the person calls it off (`POST /api/restart/cancel`). The line for
   heavy commands is in memory, so its order is written down as the restart is made (`engine/kept_places.rs`, one row
   of `upkeep`) and put back by the start as marks: for half an hour a task's next command of the same kind stands
   where that one stood, before whatever waits and came after the start (`flow_kept_places.py`). A mark holds nobody
   back (with room, whoever asks goes), another kind of command of the task does not take it (the setup of the
-  sandbox a cut turn goes on in comes first), a workflow's command leaves none, and a stop nobody asked for keeps
+  sandbox a cut turn goes on in comes first), and a stop nobody asked for keeps
   none (the tests in `engine/check_line.rs`).
   `GET /api/restart`
   says what is at work and, for each, whether the restart waits for it (`waited`). A turn whose files are still being
@@ -1730,14 +1801,16 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   card shows every word as plain text above its buttons, and a text with characters nobody sees is refused. What was
   approved is what is written, and a note that says something else by then than the card showed is not written over. The
   words of a suggestion that waits or was dismissed are told to no later task by themselves; an agent that looks into
-  another task's work ([messages.md](messages.md)) can read there what was suggested in it. No note is read or written
-  through a link. What is to change is kept in the database before the file is written, so an approval cut by a stop is
+  another task's work ([messages.md](messages.md)) can read there what was suggested in it (its record leaves that out
+  once its project is in another organization than the agent it was for). No note is read or written through a link.
+  What is to change is kept in the database before the file is written, so an approval cut by a stop is
   finished at the next start, and only there: one that fails is taken back at once, with an entry in the record
   (`agent_note.not_done`) where that had it already, and the card waits again. While a change is in place that the database could not take, or a
   cut one waits for its agent's file to be there, the suggestion is not decided against what the file says. A change is known in the record by a random
   mark, never by its number. Notes are told as words, after the agent's instructions: nothing reads them for a rule, a
-  tool, a place or a login. What this does not hold: approved words are followed as well as the model follows any, so a bad note the person approves does harm
-  until it is removed; and where the person made the settings folder itself a project, a task's work there can change
+  tool, a place or a login. What this does not hold: an agent that runs with the sandbox off can use the page as the
+  person does, so it could approve a suggestion of its own ([agents.md](agents.md#without-a-sandbox)); approved words
+  are followed as well as the model follows any, so a bad note the person approves does harm until it is removed; and where the person made the settings folder itself a project, a task's work there can change
   the notes, as it can the agents' files, once they press Finish. `crates/workroom/tests/flow_agent_notes.py`,
   `flow_agent_notes_whole.py`, `flow_agent_notes_cut.py` and `flow_agent_notes_unended.py` hold the rest.
 - **A project's coordinator starts only what the person let it.** It is off until the person turns it on in the
@@ -1749,7 +1822,15 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   summaries starts in no other project (`engine/proposals.rs`). It has
   no tool that answers a request, merges, finishes, discards or changes a setting, and news starts it at most the
   day's limit, never when nothing changed. `crates/workroom/tests/flow_leads.py` and
-  `flow_lead_choices.py` hold it.
+  `flow_lead_choices.py` hold it. It can end one kind of task: `end_task` closes a task it started itself that changed
+  no file (`engine/done.rs`). Before, it could end none. Workroom looks at the files itself, in the branch and in the
+  work copy, and refuses when any differs; the record names the coordinator, and a message opens the task again. It
+  refuses too once the person has written to the task or was given it, and while a message waits for the task.
+  `flow_whose_move.py` and `engine/finish_line_tests.rs` hold that it cannot close a task of the person's.
+- **Who drives a task is a word, not a key.** `workroom task --as NAME` says who has the next move, so that Needs you
+  can leave out what waits for a script (`engine/whose_move.rs`). It gives no right that the command does not have
+  without it, and hides nothing that stops work: a permission request, a question or a workflow's ask is always the
+  person's, whoever drives the task, and what a driver leaves alone for too long becomes the person's.
 - **The tools are not asked about**, but for the two that reach the web ([below](#web-search-and-web-pages)), whose
   every call is put to the person's rules by Workroom itself. The others' calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
@@ -2082,7 +2163,10 @@ What a visit does not start with is in two files beside it, so that a first visi
 `web/ui-pages.js`, most pages of the left column, the settings and the setup steps, fetched a moment after the page
 shows, and `web/ui-graph.js`, the workflow graph, fetched when one is shown. A tab from before an update asks for neither
 (the state says which page is served now) and offers the reload instead. Each file also has in it the sum of all that the
-page was built from (`PAGE_SOURCE`), so that one of another build is not used even before the tab was told.
+page was built from (`PAGE_SOURCE`), so that one of another build is not used even before the tab was told. One that
+failed to load is asked for the next time under another address (`?again=N`; the server looks at the path alone), since
+some browsers do not fetch a failed module's address again. For that each of the two takes what it shares from `ui.js`
+alone, never from the other, which may be here under another address: the build stops when one does (`vite.config.ts`).
 `web/index.html` only holds the places the program draws into: the frame's parts and the dialogs, each shown by taking
 its `hidden` away. git does not keep the built files, because any two changes to the page would clash in them:
 `scripts/build_page.sh` builds them, and `crates/workroom/build.rs` puts them into the program. The build writes down

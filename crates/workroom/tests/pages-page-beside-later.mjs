@@ -24,10 +24,11 @@ b.listen((m) => {
   const it = !!what && new URL(request.url).pathname === what;
   if (it && how === "lose") lost++;
   if (it && how === "hold") held.push(requestId);
-  else void b.send(...(it && how === "lose" ? ["Fetch.failRequest", { requestId, errorReason: "ConnectionReset" }] : ["Fetch.continueRequest", { requestId }]));
+  else void answer(...(it && how === "lose" ? ["Fetch.failRequest", { requestId, errorReason: "ConnectionReset" }] : ["Fetch.continueRequest", { requestId }]));
 });
-// One that a page made before it was loaded again is gone with that page.
-const letGo = async () => { how = "come"; for (const requestId of held.splice(0)) await b.send("Fetch.continueRequest", { requestId }).catch((e) => { if (!/Invalid InterceptionId/.test(e.message)) throw e; }); };
+// One that a page made before it was loaded again is gone with that page: there is nothing left to answer.
+const answer = (method, params) => b.send(method, params).catch((e) => { if (!/Invalid InterceptionId/.test(e.message)) throw e; });
+const letGo = async () => { how = "come"; for (const requestId of held.splice(0)) await answer("Fetch.continueRequest", { requestId }); };
 
 try {
   const make = async (project_id, title) => {
@@ -46,7 +47,7 @@ try {
   const [fair, letter] = await Promise.all([make(w.project.id, "Plan the spring fair"), make(letters, "Write to the neighbours")]);
   await b.viewport(1440, 900, false);
   await b.evaluate("localStorage.setItem('workroom.org', 'default')");
-  await b.send("Fetch.enable", { patterns: [{ urlPattern: "*/ui-pages.js" }, { urlPattern: "*/api/state*" }] });
+  await b.send("Fetch.enable", { patterns: [{ urlPattern: "*/ui-pages.js*" }, { urlPattern: "*/api/state*" }] });
 
   // ------------------------------------------------------------------------------------- the part is on its way
   what = "/ui-pages.js"; how = "hold";
@@ -88,7 +89,7 @@ try {
   ok(/did not load/.test(words) && /Reload the page/.test(words) && await inBox() === REPLY, "a page that did not come says so beside the conversation, which stays", words);
   ok(await w.fits(), "nor does that run off the side");
   await w.shot("beside-lost.png");
-  // The part stays lost until the reload: a newer browser asks for it again and would find it.
+  // The part stays lost until the reload: each new try asks for it again and would find it.
   // It asks first, since the reply is not sent; Escape is that question's, not the page's beside.
   await b.click("#beside #part-reload"); await b.wait("[data-slot=alert-dialog-content]", 5000);
   await b.key("Escape"); await b.gone("[data-slot=alert-dialog-content]", 5000);

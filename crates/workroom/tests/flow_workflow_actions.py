@@ -383,6 +383,8 @@ def workflow_actions(base, others):
 
         # The move back cannot be made (the workflow's version is gone from the database): the reopen still ends, the
         # item is idle with its worktree back and says why it stays, and a second message does not reopen it again.
+        # It writes a file of its own: with nothing changed, its last step would end it with nothing to finish.
+        (root / "prompts" / "reopen.md").write_text("writenow lost.txt r\n")
         add(reopening("reopens-lost"))
         rl = new("Reopens lost", "reopens-lost")
         h.wait(rl, lambda v: at("build")(v) and len(v["turns"]) == 1)

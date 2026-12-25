@@ -13,8 +13,8 @@ import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { Said } from "@/components/app/said";
 import { act, api } from "../lib/api";
-import { checkWaits, commandWaits } from "../lib/words";
-import { CATEGORY_DOT, checkAwaited, workflowPlace } from "../lib/workflows";
+import { checkWaits, commandWaits, isClosed, type CommandWaits } from "../lib/words";
+import { awaited, CATEGORY_DOT, commandAwaited, workflowPlace } from "../lib/workflows";
 
 type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null; starts?: boolean };
 
@@ -35,6 +35,11 @@ function runningWords(flow: any, room: boolean): string {
   if (action === "run_check" && said) return `its agent has reported ${said.word}, and ${room ? inLine : "it waits for the project's check"}`;
   return RUNNING_WORDS[action] ?? "the workflow is acting";
 }
+
+// What a command that has not begun waits for: the restart that is about to come, or room on this machine. With no place
+// in the line, something else comes first, and the program does not say which: these words are true of each.
+const placeWords = (w: CommandWaits | null) => (!w ? "a command waits for what comes first (a paused project, “Before you start”, or work that still ends or is being brought back)"
+  : / about to restart/.test(w.words) ? "a command waits until Workroom has restarted" : `a command waits for room on this machine (${w.ahead ? `${w.ahead} ahead of it` : "it is next"})`);
 
 // The words a step offers the person, as buttons: choosing one asks for an optional reason (the next agent is told
 // it), then sends `POST /api/tasks/N/outcome`. The item's page and a board card's panel both offer them so.
@@ -93,13 +98,15 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   const there = `#${workflowPlace(org, flow.id, { step: flow.step?.id })}`;
   const steps: FlowStep[] = flow.steps ?? [];
   const name = (sid: string) => steps.find((s) => s.id === sid)?.name || sid;
-  const open = !["merged", "discarded"].includes(task.state);
+  const open = !isClosed(task);
   const working = task.state === "working";
-  // While it waits for the project's check nothing acts on the item: it can be moved, and the wait ended.
-  const checks = open && checkAwaited(flow);
-  const idle = open && (!flow.busy || checks) && !working;
+  // While it waits for the project's check, or for its command's place, nothing acts on the item: it can be moved, and
+  // the wait ended. A command that has not begun also gives way to an outcome.
+  const command = open && commandAwaited(flow);
+  const waits = open && awaited(flow);
+  const idle = open && (!flow.busy || waits) && !working;
   // An outcome is chosen while nothing runs on the item: the program refuses one while a turn runs, whoever began it.
-  const offered: { word: string; to: string }[] = idle && !checks ? flow.offered ?? [] : [];
+  const offered: { word: string; to: string }[] = idle && (!waits || command) ? flow.offered ?? [] : [];
   const moveTo = steps.filter((s) => s.manual && s.id !== flow.step?.id);
   const asked = flow.waiting && !flow.needs_person && !flow.held;
   // An item not started yet starts by moving to a step: the first one in the file that a person may move it to and
@@ -112,14 +119,15 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   };
   const again = () => run(() => api("POST", `/api/tasks/${id}/move`, { step: flow.step.id, again: true }), `${flow.step.name || flow.step.id} runs again.`);
   const move = (to: string) => run(() => api("POST", `/api/tasks/${id}/move`, { step: to }), `Moved to ${name(to)}.`);
-  const stopWait = () => run(() => api("POST", `/api/tasks/${id}/stop`), "It waits for the check no longer.");
+  const stopWait = () => run(() => api("POST", `/api/tasks/${id}/stop`), command ? "Its command does not run." : "It waits for the check no longer.");
   const stopCheck = () => run(() => api("POST", `/api/tasks/${id}/check/stop`), "The check is stopped.");
   const release = () => run(() => api("POST", `/api/tasks/${id}/release`), "Let in: its first step runs.");
 
   let status: { tone: "live" | "warn" | "bad" | "quiet"; text: string } | null = null;
   // The agent goes on while the check beside it waits, but not while the project's setup does, which comes before its turn.
   const goesOn = !!flow.running?.said || (!!flow.running?.beside && checkWaits(task));
-  if (flow.busy && commandWaits(task) && !goesOn) status = { tone: "quiet", text: "In this step a command waits for room on this machine." };
+  if (command) status = { tone: "quiet", text: `In this step ${placeWords(commandWaits(task))}, and starts by itself.` };
+  else if (flow.busy && commandWaits(task) && !goesOn) status = { tone: "quiet", text: "In this step a command waits for room on this machine." };
   else if (flow.busy) status = { tone: "live", text: `In this step ${runningWords(flow, checkWaits(task))}.` };
   else if (flow.held) status = { tone: "warn", text: flow.why || "It came from outside and waits for you to let it in." };
   else if (flow.needs_person) status = { tone: "bad", text: flow.why || "The workflow could not go on by itself." };
@@ -171,9 +179,9 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
               <RotateCw />Run this step again
             </Button>
           )}
-          {checks && (
+          {waits && (
             <Button id="t-flow-stop-wait" size="sm" variant="outline" className="wb-press h-8 rounded-full" disabled={busyHere}
-              title="The item stays in this step and waits for you; what the check says moves nothing then" onClick={() => void stopWait()}>
+              title={command ? "The item stays in this step and waits for you; its command does not run" : "The item stays in this step and waits for you; what the check says moves nothing then"} onClick={() => void stopWait()}>
               <Hand />Stop waiting
             </Button>
           )}

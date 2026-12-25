@@ -185,7 +185,10 @@ impl Engine {
             let _ = self.db(|c| db::exec(c, "DELETE FROM messages WHERE id = ?1", params![id]));
             no(500, format!("the message was not sent: the record could not take it ({e})"))
         })?;
-        let shown = json!({"id": id, "from": caller.task_id, "from_name": caller.name, "to": to, "text": clip(&text, 4000),
+        if state != "held" {
+            self.maker_wrote(caller.task_id, to);
+        }
+        let shown = json!({"id": id, "from": caller.task_id,"from_name": caller.name, "to": to, "text": clip(&text, 4000),
             "needs_reply": needs_reply, "reply_to": reply_to, "state": state, "why": held_why.clone().unwrap_or_default()});
         let mut out_event = shown.clone();
         out_event["dir"] = json!("out");

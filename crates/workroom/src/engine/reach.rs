@@ -41,8 +41,8 @@ impl Engine {
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT * FROM tasks WHERE (project_id = ?1 OR (?2 != '' AND goal = ?2)) \
-                 AND (?3 OR state NOT IN ('merged', 'discarded')) ORDER BY id",
+                "SELECT * FROM seen_tasks WHERE (project_id = ?1 OR (?2 != '' AND goal = ?2)) \
+                 AND (?3 OR state NOT IN ('merged', 'done', 'discarded')) ORDER BY id",
                 params![project, goal, closed],
             )
         })?;

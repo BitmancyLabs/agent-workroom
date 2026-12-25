@@ -5,7 +5,7 @@
 // sign-in ended. A Workroom that only restarts asks for nothing, and this machine's own user is never cut off. Only what
 // a person does on the page makes a sign-in and its cookie last on, not what an open page does by itself. The browser is at a made-up name, lan.test, as another computer is.
 //   node pages-sign-in.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
+import { allHere, startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -66,6 +66,7 @@ try {
   await b.wait(reply, 30000);
   ok(await b.evaluate("location.hash") === `#task-${t}`, "signing in keeps the place on the page the address names", await b.evaluate("location.href"));
   await live();
+  await allHere(b);
 
   // The password is changed on the machine while a reply is being written.
   const other = await stream(await signIn(1));

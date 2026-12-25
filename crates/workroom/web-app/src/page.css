@@ -756,6 +756,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
   table.tasks thead, table.projects thead { display:none; }
   table.tasks tr, table.projects tr { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:10px 4px; border-bottom:1px solid var(--wb-hairline); }
   table.tasks td, table.projects td { display:block; border:0; padding:0; }
+  table.tasks .t-part th { flex:1; border:0; padding:10px 0 0; }
   table.tasks td:empty { display:none; }
   table.tasks .t-key { flex:none; } table.tasks .t-title { flex:1 1 calc(100% - 50px); font-weight:600; font-size:13.5px; }
   table.tasks .t-project, table.tasks .t-since { color:var(--wb-muted); } table.tasks .t-model { display:none; }

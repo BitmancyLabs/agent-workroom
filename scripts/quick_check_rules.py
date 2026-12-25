@@ -26,6 +26,7 @@ LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-sm
 RULES = [
     # The engine: turns, tasks and what they run behind.
     (ENGINE + "turn/*", "flow:walk flow:quiet_turns flow:live_stream flow:cut_work"),
+    (ENGINE + "aside*", "flow:aside page:aside unit:workroom checks:side_copy"),
     (ENGINE + "own_servers.rs", "flow:server_off flow:account_fallback"),
     (ENGINE + "server_off.rs", "flow:server_off flow:turn_line flow:account_fallback page:server-off"),
     (ENGINE + "turn/begin.rs", "flow:starts flow:turn_line flow:budgets flow:account_fallback flow:agent_switch"),
@@ -184,6 +185,7 @@ RULES = [
     (SRC + "agent_files.rs", "flow:orgs flow:step_options"),
     (SRC + "orgs.rs", "flow:org_edges page:orgs"),
     (SRC + "workspaces.rs", "unit:workroom flow:orgs"),
+    (ENGINE + "workspaces.rs", "unit:workroom flow:orgs page:workspaces"),
     (SRC + "workflows/*", "flow:workflow_edges flow:workflow_actions flow:step_options"),
     (SRC + "yaml.rs", "flow:workflows flow:workflow_examples"),
     (SRC + "cron.rs", "flow:intake"),
@@ -243,7 +245,7 @@ RULES = [
     ("crates/settings/src/*", "flow:project_controls page:settings-search page:network"),
     ("crates/settings/src/budget_table.rs", "flow:budgets"),
     ("crates/settings/src/web_search.rs", "flow:search_stalls page:web"),
-    ("crates/signin/src/*", "flow:walk page:sign-in"),
+    ("crates/signin/src/*", "flow:walk page:sign-in page:signing-in"),
     ("crates/testdir/*", "unit:testdir"),
     ("crates/worktree/src/*", "flow:walk flow:harder"),
     ("crates/worktree/src/history.rs", "flow:kept"),

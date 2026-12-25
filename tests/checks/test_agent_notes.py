@@ -74,6 +74,7 @@ NAMES_A_TABLE = {
     "api/place.rs",
     "api/apart.rs",
     "engine/placing.rs",
+    "engine/whose_move.rs",  # counts the state's list among what waits for the person, and asks the table nothing
 }
 
 # The files that name the folder of an agent's notes, by the functions that give it or act on it.
@@ -96,6 +97,10 @@ WRITES_FILES = {
     "goals.rs": {"write_file"},
     "orgs.rs": {"write_atomic"},
     "workflows/files.rs": {"write_atomic"},
+    # A workspace's own file, in an organization's `workspaces/`: of the agents' files they use only how a header, a line
+    # and an id are read.
+    "workspaces.rs": {"write_atomic"},
+    "engine/workspaces.rs": {"record_written", "remove_recorded", "fs::remove_dir"},
 }
 
 ROWS = re.compile(

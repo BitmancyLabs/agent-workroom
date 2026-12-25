@@ -166,7 +166,8 @@
                   "items": { "type": "string", "maxLength": 1000 },
                   "description": "The program and its words, one per item. Never one line for a shell; nothing is filled in."
                 },
-                "timeout": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 600, "description": "Seconds." }
+                "timeout": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 600, "description": "Seconds." },
+                "run_again_after_restart": { "type": "boolean", "default": false, "description": "The command may run again from the start when a restart of Workroom cut it in the middle. Not for one that sends, publishes or pays: it may do so twice." }
               }
             }
           }

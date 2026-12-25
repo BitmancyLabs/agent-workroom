@@ -30,7 +30,7 @@ impl Engine {
         ctx: &TurnCtx,
         end: TurnEnd,
     ) -> TurnAfter {
-        stopping::hold_if_told();
+        told::hold_if_told();
         *lock(&live.steerable) = None;
         let unit = lock(&live.turn).as_ref().and_then(|h| h.unit.clone());
         let again = self.finish_turn(live, ctx, end);
@@ -341,7 +341,15 @@ impl Engine {
                     ctx.prompt
                 ),
                 by: "workroom".into(),
-                extra: Box::default(),
+                // What a side agent is comes with its question alone: without it a copy takes itself for the task's agent.
+                extra: Box::new(composer::Extra {
+                    preface: if self.is_side(task_id) {
+                        ctx.extra.preface.clone()
+                    } else {
+                        String::new()
+                    },
+                    ..Default::default()
+                }),
             };
         }
         if let Some(prompt) = follow_up.filter(|_| state == "done" && !stopped) {
@@ -354,7 +362,8 @@ impl Engine {
         if let Some(limit) = &limit {
             return self.follows_limit(ctx, limit);
         }
-        if server_off {
+        // A side question does not wait for its server: the person asks it again.
+        if server_off && !self.is_side(task_id) {
             return self.follows_server_off(ctx);
         }
         if sign_in_lost {

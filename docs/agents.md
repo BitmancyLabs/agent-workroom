@@ -134,7 +134,7 @@ workflow.
 - **Before the choice** an attempt is not finished, updated, pushed, linked, written to or given to another agent or
   model, and it waits when its account rests instead of going on with another. Its questions are asked and answered as
   any task's. It is told of no other attempt; Workroom's tools show it none, nor it to other agents; and it cannot write
-  to the project's memory or files, message other agents or propose tasks.
+  to the project's memory or files, message other agents, propose tasks or suggest notes.
 - **Git keeps the attempts apart too**, until the choice: no agent's git and no check's shows an open attempt's branch,
   here or as a remote's, but the attempt's own. Every other task's git is without it from the next turn that task starts;
   a coordinator has no git of the project to read. After the choice the kept attempt's branch is seen like any task's,
@@ -577,8 +577,8 @@ the cut one had run does not make Workroom forget the long one. When a check as 
 its end, or a restart waited that long and had to cut it all the same, the next restart waits its usual time
 again: a check that hangs is cut by the restart that waited for it, and the one after that does not wait for it.
 While a restart waits, no new turn and no new check starts, so the longer wait is also a longer pause for
-everyone: "Restart now" still restarts now. A workflow's own command is not remembered, since
-nothing runs it again by itself, and after a stop that Workroom was not asked for nothing is remembered.
+everyone: "Restart now" still restarts now. After a stop that Workroom was not asked for nothing is
+remembered.
 
 What an agent runs in its own shell does not wait. Workroom sees such a command only when the agent program asks to run
 it, as a line of text that does not say whether it is heavy, and many commands are never asked about. The memory it
@@ -1067,10 +1067,26 @@ org = "newsroom"
 workspace = "weekly"
 ```
 
-So far Workroom only reads this: `GET /api/orgs` and `workroom config orgs` list the workspaces, and nothing on the page shows
-them yet. A workspace changes nothing its agents are told or may do, so a file with any other key, or with text after the header,
-is said and not used. It keeps nothing apart either: that is what an organization is for. A project that moves to another
-organization leaves its workspace.
+You add, change and remove workspaces on the Organizations page, and pick a project's there, in the project's settings, or
+as you add it. Or in a terminal:
+
+```
+workroom config project /srv/work/letter set workspace weekly   # refused when its organization has no such workspace to use
+workroom config project /srv/work/letter unset workspace        # in none
+```
+
+The side column lists projects under their workspace's name, and those in none last, under "Other projects". Until an
+organization has a workspace, nothing on the page speaks of them but "Add a workspace" on the Organizations page and in the
+search in Settings.
+
+A workspace sorts projects and does nothing else. It changes nothing its agents are told or may do, so a file with any
+other key, or with text after the header, is said and not used, and "Before you start" is not asked again. It keeps nothing
+apart either: that is what an organization is for. A project that you move to another organization on the page or with
+`workroom config` leaves its workspace in the same save. If you change its `org` in the settings file by hand, take its
+`workspace` line out too: Workroom leaves the word there. A project whose workspace is not there or cannot be used counts as
+in none. A workspace is not removed while a project is in it, and a new one takes its id from its name: one that is taken is
+refused. A folder without a `workspace.md` is no workspace. Where a workspace's folder, or `workspaces` itself, is a link to
+somewhere else, Workroom reads what is there and changes nothing. `GET /api/orgs` and `workroom config orgs` list them.
 
 **The notes reach the author.** The author agent of each task made in an organization is told that organization's
 standing notes: with Workroom's own note, before its named agent's instructions and the project's `CLAUDE.md` and
@@ -1112,14 +1128,18 @@ Over the API, each change in the record, by the person:
 | `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits", "accounts"}`. Without an id it is named after its name. `accounts` lists the ids of the accounts it may use: every other account that all organizations may use is then for the ones there are now (its `orgs`), and a picked one that only some may use is for this one too. Without `accounts` it may use every account that names no organization. The computer's own logins are everyone's. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about`, `notes` or `limits`; a key left out stays. In `limits` a key with an empty word (or `null`) takes that limit out, and one not named stays; a key that is not a limit, or a word its setting does not know, is refused (400). For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/initiative` | Setup's question, how much its agents decide on their own: `{"choice": "finish" | "ask" | ""}` writes that answer as the first paragraph of its notes ("How much agents decide on their own: ..."), replacing the one there, or takes it out; the record has it as a change of the notes. `GET /api/orgs` gives each organization's `initiative`: the choice, `own` for a paragraph the person reworded, or empty. Workroom has no answer of its own |
-| `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files with their notes; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
+| `POST /api/orgs/ID/remove` | Remove its `org.md`, its named agents' files with their notes, and its workspaces' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
+| `POST /api/orgs/ID/workspaces` | Add a workspace: `{"name", "about", "id"}`. Without an id it is named after its name. One that is taken is refused (409). Recorded as `workspace.add` |
+| `POST /api/orgs/ID/workspaces/WORKSPACE` | Change its `name` or `about`; a key left out stays. Its id stays too, so its projects do. Recorded as `workspace.change` |
+| `POST /api/orgs/ID/workspaces/WORKSPACE/remove` | Remove its file; the record keeps what it said (`workspace.remove`). Refused (409) while a project is in it, with the projects' names. Other files in its folder are left |
 | `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents: the [requests below](#named-agents) |
 | `GET /api/projects/N/agents` | The named agents a task on project N can be started as: those of its organization |
 | `GET /api/projects/N/packages` | Project N's lists of Python packages (`lists`), the packages each names (`named`: `list`, `packages` with `name` and `version`), the Python they would be downloaded for (`python`: `version`, `path`), when the project asks for a newer Python than its agents have, the gap (`gap`: `words`, `needs`, `found` with the `version` and `folder` of a new-enough Python on this computer, or null), the last download's failure (`failed`: `said`, `details`, `when`; null once one works), what was downloaded of them (`downloaded`: `count`, `bytes`, `about` with the lists, the Python version, when, and what was left out; or null), whether its agents' network reaches the package index (`index`), and whether a download runs now (`busy`) |
 | `POST /api/projects/N/packages` | Download the packages project N's lists pin, for the Python its sandbox runs, as prebuilt files with their hashes checked, replacing the last download; recorded as `project.packages`. 409 without a list or a Python, or when the project asks for a newer Python than its agents have (before anything is downloaded), 502 with what went wrong in one plain sentence when it fails (what pip printed is kept as `failed.details`; the last download is kept) |
 | `POST /api/projects/N/settings` | Put project N in an organization: `{"key": "org", "value": "newsroom"}`, or `default` (or `"unset": true`); recorded as `project.org`. Refused (409) when the project names a workflow that organization does not have or cannot use. `GET /api/projects/N/settings` gives it as `org` |
+| `POST /api/projects/N/settings` with `{"key": "workspace", "value": "weekly"}` | Put project N in a workspace of its organization, or (an empty value, or `"unset": true`) in none; recorded as `project.workspace`. Refused (400) for one its organization does not have or cannot use. `POST /api/projects` takes `workspace` beside `org` |
 
-`workroom config` writes only which organization a project is in; to make or change an organization without the API,
+`workroom config` writes only which organization and workspace a project is in; to make or change an organization without the API,
 make the folder and write the files. A change made in a text editor is not in the record; what a task was made with
 is, whichever way the files were written.
 
@@ -1279,7 +1299,8 @@ suggests. Nothing about it changes until you say yes, and you can undo it.
 - **The card.** The suggestion waits in Needs you: which agent, the exact words, the reason and the task it came from;
   for a change, what the note says now and what it would say. The words are shown as plain text, whole, above the
   buttons: the agent may have read a page that told it to suggest something. **Approve** puts them in place, **Edit**
-  lets you approve your own words instead, **Dismiss** drops the suggestion.
+  lets you approve your own words instead, **Dismiss** drops the suggestion. An agent you let run
+  [without a sandbox](#without-a-sandbox) can use the page as you can, so for that one the card is no wall.
 - **Advice.** An agent can also say that a note would not help and something else would, such as a stronger model or a
   tool it lacks. The card opens the agent's settings; you change something there or not, and press Done.
 - **What it is told.** An approved note is told to that agent and no other, from its next task on; a task that is
@@ -2156,6 +2177,37 @@ the agent go on reading: it switches no mode, and every change the agent tries i
 A turn that tries things in a copy (`access: try`) does start in plan mode: there is something to start on, and once you
 approve the plan the agent tries it. That approval is for this turn alone, and nothing of what it tries is kept: the task
 stays in plan mode, so the next step that changes the work shows you a plan first.
+
+## Side questions
+
+"Ask on the side", in a task's head, asks something about the task while its agent goes on. The answer comes from a side
+agent: a copy of the task's agent, with the same account, model and thinking level, which knows the conversation so far
+and may read the task's files. It changes nothing, and the task never sees the question or the answer. It opens beside
+the conversation, or over it as a sheet on a narrow window or a phone. A task's side questions are listed there and in
+its details; each can be asked further, stopped and discarded.
+
+- **Add to the task** puts an answer in the task's reply box as a quote, below what is typed there. Nothing is sent until
+  you send it.
+- **What it costs.** The side agent reads the whole conversation first, so a first question costs more than the next ones.
+  With a Claude subscription, what was read is kept for an hour: within it, most of the conversation is cheap to read
+  again. The page says before the first question which of the two holds, by when the task last worked, and says nothing
+  of time where what is read is not kept for an hour. What an answer cost stands under it. It counts on the task's
+  budgets, once.
+- **The files are those of the last commit.** What the task's agent has changed in its running turn is not in them, and the
+  side agent is told so.
+- **It asks for nothing.** It has no tool servers and none of Workroom's tools, and what would need your permission is
+  refused. So it reads no web pages through Workroom.
+- **It never waits.** One side question of a task runs at a time. Where the account or the machine has no room for one more
+  agent, the page says so and nothing is started. An answer that a restart of Workroom cut is not begun again: the page
+  says that it was cut, and Ask again asks it again.
+- **After Finish** the answers stay to be read until you discard them, and no more can be asked. Discarding the task takes
+  its side questions with it.
+- Only Claude Code can continue a copy of a conversation. The side agent of any other program gets the newest part of
+  the conversation as text, up to 16,000 characters, and may not know what came before. The page says so. The same holds
+  for Claude Code where the conversation's file is gone: it deletes old ones by itself (after 30 days unless set
+  otherwise).
+- There are none in quick chats and team chats, and none in a project whose agents work without a sandbox: nothing would
+  hold the side agent to reading there.
 
 ## What is different from Claude Code
 

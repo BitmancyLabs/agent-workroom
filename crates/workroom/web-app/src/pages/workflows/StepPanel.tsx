@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { ACCESS_WORDS, accessOf, CATEGORY_DOT, CATEGORY_WORDS, nextMoveWords, saidLine, type Access, type Said } from "../../lib/workflows";
-import { CATEGORIES, FOLLOWS, final, has, idleSteps, plain, readsItsOwn, STARTS, startsAgent, type Step } from "../../lib/workflowText";
+import { CATEGORIES, commandOf, FOLLOWS, final, has, idleSteps, plain, readsItsOwn, RUN_AGAIN, STARTS, startsAgent, type Step } from "../../lib/workflowText";
 import { StepPrompt } from "./PromptDialog";
 
 // What the person edits of one step, and what the step does, said in words. Keys the panel has no field for
@@ -74,10 +74,11 @@ function Limit({ id, label, hint, value, onCommit, disabled }: { id: string; lab
   );
 }
 
-export function StepPanel({ org, workflow, step, steps, start, agents, readOnly, problems, warnings, onName, onKey, onAction, onStart, onOutcome, onRename, onDrop, onAddOutcome, onRemove, onClose }: {
+export function StepPanel({ org, workflow, step, steps, start, agents, readOnly, problems, warnings, onName, onKey, onAction, onAgain, onStart, onOutcome, onRename, onDrop, onAddOutcome, onRemove, onClose }: {
   org: string; workflow: string; step: Step; steps: Step[]; start: string; agents: PickOption[]; readOnly: boolean; problems: Said[]; warnings: Said[];
   onName: (v: string) => void; onKey: (key: string, v: unknown) => void; onStart: () => void;
   onAction: (a: typeof STARTS | typeof FOLLOWS, on: boolean) => void;
+  onAgain: (trigger: string, at: number, on: boolean) => void;
   onOutcome: (word: string, to: string) => void; onRename: (word: string, to: string) => void; onDrop: (word: string) => void;
   onAddOutcome: () => void; onRemove: () => void; onClose?: () => void;
 }) {
@@ -268,7 +269,11 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
             <div key={trigger} className="rounded-lg bg-muted/60 p-3 text-sm">
               <div className="font-medium">{TRIGGERS[trigger] ?? trigger}</div>
               <ol className="mt-1 list-decimal pl-5 text-muted-foreground">
-                {(Array.isArray(list) ? list : []).map((a, i) => <li key={i}>{actionWords(a, nameOf)}</li>)}
+                {(Array.isArray(list) ? list : []).map((a, i) => (
+                  <li key={i}>{actionWords(a, nameOf)}
+                    {commandOf(a) && <RunAgain id={`wf-again-${trigger}-${i + 1}`} on={commandOf(a)![RUN_AGAIN] === true} readOnly={readOnly} onChange={(c) => onAgain(trigger, i, c)} />}
+                  </li>
+                ))}
               </ol>
             </div>
           ))}
@@ -277,12 +282,25 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
               {facts.map(([k, v]) => <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>)}
             </dl>
           )}
-          <p className="text-xs text-muted-foreground">Change these in the Text tab.</p>
+          <p className="text-xs text-muted-foreground">Change the rest in the Text tab.</p>
         </section>
       )}
       {!readOnly && (
         <Button variant="destructive" className="wb-press h-9 w-fit rounded-full" onClick={onRemove}><Trash2 />Remove step</Button>
       )}
+    </div>
+  );
+}
+
+// Whether a command may run once more, from the start, when a restart of Workroom cut it (docs/workflows.md).
+function RunAgain({ id, on, readOnly, onChange }: { id: string; on: boolean; readOnly: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="my-1.5 grid gap-1 text-foreground">
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor={id} className="text-sm">Safe to run again if Workroom restarts in the middle</Label>
+        <Switch id={id} checked={on} disabled={readOnly} aria-describedby={`${id}-about`} onCheckedChange={onChange} />
+      </div>
+      <p id={`${id}-about`} className="text-xs text-muted-foreground">{on ? "It starts over by itself then. Not for a command that sends, publishes or pays: that would happen twice." : "Off: a command that was cut waits for you."}</p>
     </div>
   );
 }

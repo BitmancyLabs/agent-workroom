@@ -373,8 +373,7 @@ impl Engine {
         else {
             return;
         };
-        let over = task
-            .is_none_or(|t| t["state"] == TaskState::Merged || t["state"] == TaskState::Discarded);
+        let over = task.is_none_or(|t| TaskState::is_closed(&t));
         if over && !self.check_line.busy(task_id) {
             self.drop_quick_check_dir(task_id);
         }

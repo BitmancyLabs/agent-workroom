@@ -13,6 +13,9 @@
 //! - the task's branch is deleted, but only when the base branch holds its last commit and no worktree has it
 //!   checked out.
 //!
+//! A task ended as done (`done.rs`: it changed nothing) is looked at the same way: its branch goes only where the base
+//! holds it, so one with commits that undo each other stays.
+//!
 //! A message to the task makes both again from the base branch (`reopen`), as for a discarded task. The diff of a
 //! merged task is read in the project folder, between the commits the task kept. A discarded task keeps its branch:
 //! its work is nowhere else.
@@ -283,8 +286,8 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    &format!("SELECT t.id, p.path, p.base_branch FROM tasks t JOIN {projects} p ON p.id = t.project_id \
-                     WHERE t.state = 'merged' ORDER BY t.id"),
+                    &format!("SELECT t.id, p.path, p.base_branch FROM seen_tasks t JOIN {projects} p ON p.id = t.project_id \
+                     WHERE t.state IN ('merged', 'done') ORDER BY t.id"),
                     [],
                 )
             })
@@ -306,7 +309,7 @@ impl Engine {
             };
             let worktree = task["worktree"].as_str().unwrap_or("");
             let branch = task["branch"].as_str().unwrap_or("");
-            if task["state"] != TaskState::Merged
+            if !(task["state"] == TaskState::Merged || task["state"] == TaskState::Done)
                 || !matches!(self.running_session(task_id), Ok(None))
                 || ((worktree.is_empty() || !Path::new(worktree).is_dir())
                     && (branch.is_empty() || !worktree::branch_exists(&repo, branch)))
@@ -398,7 +401,7 @@ impl Engine {
             let state = state.map(|r| r["state"].as_str().unwrap_or("").to_string());
             let left = match state.as_deref() {
                 None => true,
-                Some(s) => s == TaskState::Merged || s == TaskState::Discarded,
+                Some(s) => TaskState::parse(s).is_some_and(TaskState::closed),
             };
             if left && std::fs::remove_dir_all(&dir).is_ok() {
                 gone += 1;

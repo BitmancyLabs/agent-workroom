@@ -105,7 +105,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT * FROM tasks WHERE project_id = ?1 AND state NOT IN ('merged', 'discarded') ORDER BY id",
+                    "SELECT * FROM seen_tasks WHERE project_id = ?1 AND state NOT IN ('merged', 'done', 'discarded') ORDER BY id",
                     params![id],
                 )
             })

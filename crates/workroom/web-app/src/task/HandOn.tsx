@@ -18,7 +18,7 @@ function alongWords(p: any): string {
  *  confirm shows them word for word first, and the server runs only what was shown (`engine/publish.rs`). Not
  *  offered for a project with no remote. */
 export function HandOn({ id, task }: { id: number; task: any }) {
-  const on = !["new", "working", "discarded"].includes(task.state) && !!task.branch;
+  const on = !["new", "working", "done", "discarded"].includes(task.state) && !!task.branch;
   const q = useQuery({ queryKey: ["publish", id, task.head_sha ?? "", task.title], queryFn: () => api("GET", `/api/tasks/${id}/publish`).catch(() => null), enabled: on });
   const [dialog, confirm] = useConfirm();
   if (!on || !(q.data as any)?.offered) return null;

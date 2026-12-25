@@ -80,6 +80,7 @@ impl Engine {
     /// (`engine/kept.rs`); or `start_tracking`: then it is made a repository first (`git init` and a first commit of
     /// its files). Either is written to the record before the project is. `org` puts it in that organization, asked
     /// before anything is made; without it the project is where the settings file has its folder, or in the built-in one.
+    /// `workspace` puts it in that workspace of its organization, asked before too.
     pub fn add_project(self: &Arc<Self>, body: &Value) -> R<Value> {
         let real = project_folder(body)?;
         let dir = real.to_string_lossy();
@@ -89,6 +90,12 @@ impl Engine {
             .filter(|o| !o.is_empty() && self.agents().org_of(&dir) != *o);
         if let Some(org) = org {
             self.may_be_in(&dir, org)?;
+        }
+        // Said, with none in it or with one, it is where the project stands; left out, the settings file's word stays.
+        let workspace = body["workspace"].as_str().map(str::trim);
+        if let Some(workspace) = workspace.filter(|w| !w.is_empty()) {
+            let org = org.map_or_else(|| self.agents().org_of(&dir).to_string(), str::to_string);
+            super::workspaces::usable_in(&org, workspace)?;
         }
         // Before git is started in it: a first commit would take an account's sign-in with the rest.
         self.login_in(&real)
@@ -171,6 +178,16 @@ impl Engine {
                 ),
                 ..r
             })?;
+        }
+        if let Some(workspace) = workspace {
+            self.set_project_workspace(id, workspace)
+                .map_err(|r| Refusal {
+                    text: format!(
+                    "{name} is added as a project. Which workspace it is in could not be saved: {}",
+                    r.text
+                ),
+                    ..r
+                })?;
         }
         self.row("projects", id)
     }
@@ -1226,7 +1243,9 @@ impl Engine {
             })?;
         }
         let short = |s: &str| s[..s.len().min(10)].to_string();
-        let (note, preface, base_sha, conflicts) = if state == TaskState::Merged {
+        // One ended with nothing to bring in starts again from the newest base too: it had no work of its own.
+        let was_merged = state == TaskState::Merged;
+        let (note, preface, base_sha, conflicts) = if was_merged || state == TaskState::Done {
             let base_tip = worktree::head_of(&repo, &base).map_err(|e| no(409, e))?;
             let outcome = worktree::restart_from_base(
                 &wt,
@@ -1238,12 +1257,20 @@ impl Engine {
                 worktree::Updated::Conflicts(files) => files,
                 _ => Vec::new(),
             };
-            let mut preface = format!(
-                "Your earlier work in this task was merged into {base}. The task's branch now starts again from {base} \
-                 at {}, which holds that work and anything else merged since: what you change now is a new change on top \
-                 of it.",
-                short(&base_tip)
-            );
+            let mut preface = if was_merged {
+                format!(
+                    "Your earlier work in this task was merged into {base}. The task's branch now starts again from {base} \
+                     at {}, which holds that work and anything else merged since: what you change now is a new change on top \
+                     of it.",
+                    short(&base_tip)
+                )
+            } else {
+                format!(
+                    "This task was closed, for it had changed no file, and is now taken up again. Its branch starts from \
+                     {base} at {}, which holds what was merged since: files you read before may have changed.",
+                    short(&base_tip)
+                )
+            };
             let open = self
                 .open_versions(&task, &project)
                 .map_err(|e| no(500, e))?;
@@ -1263,8 +1290,9 @@ impl Engine {
             }
             (
                 format!(
-                    "Reopened. The branch starts again from {base} at {}, which has the earlier work; what the agent does now is a new change.",
-                    short(&base_tip)
+                    "Reopened. The branch starts again from {base} at {}{}; what the agent does now is a new change.",
+                    short(&base_tip),
+                    if was_merged { ", which has the earlier work" } else { "" }
                 ),
                 preface,
                 base_tip,
@@ -1297,7 +1325,7 @@ impl Engine {
         }
         self.happened("person", "task.reopen", &subject(task_id), detail);
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
-        if state == TaskState::Merged {
+        if was_merged {
             // What comes now is new work on top of what was merged: its commits say what it is, not the old title.
             self.flow_keep(
                 task_id,
@@ -1333,8 +1361,18 @@ impl Engine {
     /// Give a task up: its sandboxes and its worktree go, its branch stays in the project. For a task that
     /// cannot be started, or whose work is not wanted.
     pub fn discard(&self, task_id: i64) -> R<Value> {
+        let done = self.discard_alone(task_id)?;
+        self.drop_sides(task_id);
+        Ok(done)
+    }
+
+    fn discard_alone(&self, task_id: i64) -> R<Value> {
         let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
+        // The worktree in a side question's row is its task's: it never goes with the question (`aside_gone.rs`).
+        if self.is_side(task_id) {
+            return Err(not_found("task", task_id));
+        }
         match TaskState::of(&task) {
             Some(TaskState::Merged) => {
                 return Err(no(
@@ -1342,6 +1380,10 @@ impl Engine {
                     "this task is merged; it stays as the account of that merge",
                 ))
             }
+            Some(TaskState::Done) => return Err(no(
+                409,
+                "this task is closed already: it changed nothing, so there is nothing to discard",
+            )),
             Some(TaskState::Discarded) => return Err(no(409, "this task is discarded already")),
             _ => {}
         }

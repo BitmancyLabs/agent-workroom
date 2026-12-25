@@ -22,7 +22,8 @@ An approval of an agent's note that a stop cut, and the next start finishes or g
 
 There is one person so far, the one who runs this computer, and the page's password is theirs. A step taken with a sign-in has
 the id of the person whose sign-in it is, and so has the sign-in itself (`page.sign_in`) and choosing the password
-(`page.password_chosen`), once it succeeded: before that a request is nobody's. Wrong passwords are not in the record. Nobody
+(`page.password_chosen`), once it succeeded: before that a request is nobody's. Wrong passwords are not in the record. A
+sign-in that the person ends (`page.sign_in_ended`) is named by the kind of device it was made on alone, `device`. Nobody
 can say who a person is in a request or in an agent's tool call: a `person_id` there is refused.
 
 ## Which task or project
@@ -87,6 +88,10 @@ prints it as it is. Another document that names an action names one of these.
 | `page.password_chosen` | chose the page password | Workroom |
 | `page.sign_in` | signed in to the page | Workroom |
 | `page.sign_out` | signed out of the page | Workroom |
+| `page.password_changed` | changed the page password | Workroom |
+| `page.password_not_saved` | could not save the new page password, so the old one stays | Workroom |
+| `page.sign_in_ended` | ended a sign-in to the page: {device} | Workroom |
+| `page.other_sign_ins_ended` | ended all other sign-ins to the page: {count} | Workroom |
 | `person.name` | changed what Workroom calls them | Workroom |
 | `consent.accept` | accepted Before you start | Workroom |
 | `consent.withdraw` | took back Before you start | Workroom |
@@ -130,6 +135,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.rule_removed` | took back an "always allow" of {tool} in a task | Workroom |
 | `project.rule_lapsed` | an "always allow" of {tool} in a project lapsed after {days} days | Workroom |
 | `project.org` | put a project in the organization {org} | Workroom |
+| `project.workspace` | set the workspace a project is in to {workspace} | Workroom |
 | `project.left_behind` | took back {grants_dropped} "always allow" answers and the shared folders of a project that is now in the organization {org} | Workroom |
 | `project.together` | chose which other projects a project's tasks may change too ({count}) | Workroom |
 | `project.workflow` | set the workflow of a project's new tasks to {workflow} | Workroom |
@@ -206,7 +212,11 @@ prints it as it is. Another document that names an action names one of these.
 | `task.made_files` | ran the command that writes {files} again: {command} | Workroom |
 | `task.push` | pushed {branch} to {remote} | Workroom |
 | `task.draft_pr` | opened a draft pull request of {branch} into {into} | Workroom |
+| `task.done` | ended it: nothing had changed, so there was nothing to bring in | Workroom |
+| `task.hand_over` | gave the next move to the person: {why} | Workroom |
 | `task.discard` | discarded | Workroom |
+| `side.ask` | asked on the side: {text} | Workroom |
+| `side.discard` | discarded a side question | Workroom |
 | `try.make` | gave one task to {count} agents | Workroom |
 | `try.keep` | kept task {kept}, one of {count} attempts at the same work | Workroom |
 | `try.none` | kept none of {count} attempts at the same work | Workroom |
@@ -318,6 +328,9 @@ prints it as it is. Another document that names an action names one of these.
 | `org.accounts` | picked the accounts the new organization {org} may use: {accounts} | Workroom |
 | `org.change` | changed the organization {org} | Workroom |
 | `org.remove` | removed the organization {org} | Workroom |
+| `workspace.add` | added the workspace {name} | Workroom |
+| `workspace.change` | changed the workspace {name} | Workroom |
+| `workspace.remove` | removed the workspace {name} | Workroom |
 | `workflow.add` | added the workflow {id} | Workroom |
 | `workflow.change` | changed the workflow {id} | Workroom |
 | `workflow.layout` | moved the steps of the workflow {id} on its map | Workroom |

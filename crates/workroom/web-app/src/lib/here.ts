@@ -13,11 +13,12 @@ import { getAppState, useAppState } from "./appState";
 import { usableIn } from "./accounts";
 import { isArchived } from "./archive";
 import { isChatProject, placeName } from "./chats";
-import { chooseOrg, setOrg, useOrg, useOrgs, type Org, type Orgs } from "./org";
+import { chooseOrg, setOrg, useOrg, useOrgs, type Org, type Orgs, type Workspace } from "./org";
 import { queryClient } from "./query";
+import { yoursOf } from "./move";
 import { dropBeside, getRoute, go, useRoute, type Beside, type Route, type View } from "./route";
 import { roomsNow, useRooms, type RoomRow } from "./rooms";
-import { isHeld, waitsOnYou } from "./words";
+import { isClosed, isHeld } from "./words";
 
 export type Elsewhere = { org: Org; open: number; waiting: number };
 export type Here = {
@@ -28,6 +29,8 @@ export type Here = {
   // `held_messages`, `proposals`, `shares`, `suggestions`), `links`, `requests` and what its quick chats can run as
   // (`chat_kinds`). The rest of it is this computer's, as it is.
   st: any;
+  // Its workspaces that can be used, by name; and the one a project is in. None: the page does not speak of workspaces.
+  workspaces: Workspace[]; workspaceOf: (project: any) => Workspace | undefined;
   // Its projects, and their tasks with its quick chats.
   projects: any[]; tasks: any[];
   // The other organizations, each with its open tasks and what waits on the person there: for the menu that switches.
@@ -51,6 +54,9 @@ export const taskTitle = (here: Here | null, st: any, id: number): string =>
 
 // An organization's name, or its id where its file cannot be read.
 export const orgName = (o: Org) => o.name || o.id;
+/** An organization's workspaces that a project can be put in, by name. */
+export const usableWorkspaces = (o: { workspaces?: Workspace[] } | undefined): Workspace[] =>
+  (o?.workspaces ?? []).filter((w) => w.ok).sort((a, b) => (a.name ?? a.id).localeCompare(b.name ?? b.id));
 
 // An organization by its id as a thing names it. One that is not there any more counts as the built-in one, as on the
 // Organizations page: nothing is out of every list.
@@ -84,8 +90,8 @@ export const projectsIn = (st: any, org: string): any[] => {
   return (st?.projects ?? []).filter((p: any) => !orgs.length || orgOfProject(st, orgs, p.id) === org);
 };
 
-// What waits on the person, of a state or of one organization's part of it.
-const waitsIn = (st: any): any[] => [...(st.tasks ?? []).filter(waitsOnYou), ...(st.held_messages ?? []), ...(st.proposals ?? []), ...(st.shares ?? []), ...(st.suggestions ?? [])];
+// What waits on the person, of a state or of one organization's part of it. Which tasks do is the server's word.
+const waitsIn = (st: any): any[] => [...yoursOf(st), ...(st.held_messages ?? []), ...(st.proposals ?? []), ...(st.shares ?? []), ...(st.suggestions ?? [])];
 /** How many cards Needs you has. */
 export const needsCount = (here: Here | null): number => (here ? waitsIn(here.st).length : 0);
 
@@ -113,12 +119,14 @@ function hereOf(st: any, orgs: Org[], id: string): Here {
   const mine = part(id);
   const others = orgs.filter((o) => o.id !== id).map((org) => {
     const its = part(org.id);
-    return { org, waiting: waitsIn(its).length, open: its.tasks.filter((t: any) => !t.chat && !["merged", "discarded"].includes(t.state) && !isArchived(t)).length };
+    return { org, waiting: waitsIn({ ...st, ...its }).length, open: its.tasks.filter((t: any) => !t.chat && !isClosed(t) && !isArchived(t)).length };
   });
   const heldElsewhere = all.filter((t) => placed.get(t.id) !== id && isHeld(t)).length;
   const holds = (p: number | null | undefined) => !known || isChatProject(st, p as number) || (ofProject(p) ?? id) === id;
   const now = orgs.find((o) => o.id === id);
+  const workspaces = usableWorkspaces(now);
   return {
+    workspaces, workspaceOf: (p) => (p?.workspace ? workspaces.find((w) => w.id === p.workspace) : undefined),
     id, name: now ? orgName(now) : id, orgs, many: orgs.length > 1, st: { ...st, ...mine, chat_kinds: (st.chat_kinds ?? []).filter((k: any) => !known || usableIn({ orgs: k.orgs ?? undefined }, id)) }, projects: mine.projects, tasks: mine.tasks, others,
     openElsewhere: others.reduce((n, o) => n + o.open, 0), waitingElsewhere: others.reduce((n, o) => n + o.waiting, 0),
     heldElsewhere, holds, holdsTask: (t) => !known || (ofTask(t) ?? id) === id, holdsOrg: (o) => !known || listed(orgs, o) === id,
@@ -147,7 +155,9 @@ const OF_ONE: View[] = ["agents", "goals", "workflows"];
 // The organization of the task, project or team chat an address opens, or the one it names; null for a place that is no
 // organization's, undefined for one the page has not read yet.
 function orgOfPlace(st: any, orgs: Org[], route: Route, rooms: RoomRow[] | undefined): string | null | undefined {
-  if (route.view === "task" && route.task !== null) { const t = taskOf(st, route.task); return t ? orgOfTask(st, orgs, t) : undefined; }
+  // Side questions are where the task is that they are about.
+  const task = route.view === "side" && route.path[0] ? Number(route.path[0]) : route.view === "task" ? route.task : null;
+  if (task !== null) { const t = taskOf(st, task); return t ? orgOfTask(st, orgs, t) : undefined; }
   if (route.view === "team" && route.path[0]) { const r = rooms?.find((x) => x.id === Number(route.path[0])); return r ? listed(orgs, r.org) : undefined; }
   // One made a moment ago is not in the list yet: its page is drawn, and it is opened once it is in the list.
   if (OF_ONE.includes(route.view) && route.path[0]) return orgs.some((o) => o.id === route.path[0]) ? route.path[0] : null;
@@ -210,9 +220,12 @@ export function useNewOrgs() {
   const { data, isError, refetch } = useOrgs();
   useEffect(() => {
     if (!data) { if (isError) void refetch(); return; }
-    const unknown = (st?.projects ?? []).map((p: any) => p.org || "default").filter((org: string) => !lookedFor.has(org) && !data.orgs.some((o) => o.id === org));
+    const there = new Set(data.orgs.flatMap((o) => [o.id, ...(o.workspaces ?? []).map((w) => `${o.id}/${w.id}`)]));
+    // A workspace is looked for the same way, as ORG/ID; of a project elsewhere none is told.
+    const unknown = (st?.projects ?? []).flatMap((p: any) => { const org = p.org || "default"; return p.workspace ? [org, `${org}/${p.workspace}`] : [org]; })
+      .filter((id: string) => !lookedFor.has(id) && !there.has(id));
     if (!unknown.length) return;
-    for (const org of unknown) lookedFor.add(org);
+    for (const id of unknown) lookedFor.add(id);
     void queryClient.invalidateQueries({ queryKey: ["orgs"] });
   }, [st, data]); // eslint-disable-line react-hooks/exhaustive-deps
 }

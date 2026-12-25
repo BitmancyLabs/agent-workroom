@@ -240,6 +240,10 @@ def suggestions_apart(h, pa, pb):
     theirs = h.ok("GET", f"/api/record?task={s['from_task']}&org=press&limit=2000")["entries"]
     check(theirs and not [e for e in theirs if e["action"].startswith("suggestion.")],
           "and that task's record, read where it is now, does not say what was suggested for an agent elsewhere", str([e["action"] for e in theirs]))
+    reader = h.new_task(pa, "wr read_session " + json.dumps({"item": s["from_task"], "part": "record", "limit": 200}), title="Looks back", start=True)
+    read = json.dumps(h.wait(reader, lambda v: idle(v) and v["turns"])["events"])
+    check(f"[Start of item {s['from_task']}'s record " in read and "task.create" in read and "suggestion.make" not in read,
+          "nor does an agent there read it in that record", read[-1500:])
     # Approving the suggestion here writes that task's number alone.
     status, _ = h.call("POST", f"/api/suggestions/{s['id']}/approve", {"text": s["text"]}, headers={"workroom-org": "default"})
     view = h.ok("GET", "/api/orgs/default/agents/ann/notes")

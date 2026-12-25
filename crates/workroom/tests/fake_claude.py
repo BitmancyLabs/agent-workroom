@@ -135,7 +135,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
 Before the message it answers an `initialize` control request, as the real program does, with a short list of models
 (Default, Opus, Sonnet, Haiku) and commands (compact, init, and a project's `fix-tests`), and nothing about an account.
 It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR), so `--resume ID` continues that count, and
-an unknown ID fails as the real program does.
+an unknown ID fails as the real program does. The conversation is also a file under `projects/` there, one line for each
+thing that happened, and `--resume ID --fork-session` goes on in a copy of it under a new ID, as the real program does.
 
 It counts as the real program does (2.1.354, measured): one running total for the whole conversation, which each result
 names and which it says at any time when asked (`get_session_cost`, in words for a person with rounded numbers). The
@@ -153,7 +154,7 @@ result is what bubblewrap said. In it, a helper that nobody may look into starts
 runs, started as /proc/self/fd/N, as the real program's is (seen with 2.1.356). `sandboxed COMMAND` as the only arguments runs one command so and ends with its exit
 code, for the sandbox's own tests (crates/fence/tests/claude_commands.rs).
 """
-import base64, hashlib, json, os, re, select, socket, struct, subprocess, sys, tempfile, time, uuid
+import base64, glob, hashlib, json, os, re, select, socket, struct, subprocess, sys, tempfile, time, uuid
 
 args = sys.argv[1:]
 
@@ -392,13 +393,36 @@ def save_state(state):
     with open(path + f".{os.getpid()}.tmp", "w") as f:
         json.dump(state, f)
     os.replace(path + f".{os.getpid()}.tmp", path)
+    # The conversation itself, one line for each thing said, where the real program keeps it: Workroom copies this file
+    # for a side question. Here each line is the whole state, and how long the provider keeps what it read: an hour, as
+    # with a subscription.
+    os.makedirs(os.path.dirname(conversation(state["id"])), exist_ok=True)
+    kept = {"cache_creation": {"ephemeral_1h_input_tokens": 500, "ephemeral_5m_input_tokens": 0}}
+    with open(conversation(state["id"]), "a") as f:
+        f.write(json.dumps({**state, "message": {"usage": kept}}) + "\n")
+
+
+def conversation(sid):
+    return os.path.join(os.path.dirname(store), "projects", re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()), sid + ".jsonl")
+
+
+def copied(sid):
+    """The state in a conversation's file that was put here from elsewhere, in the folder of any working folder, as the
+    real program finds it (2.1.356). None without one."""
+    found = glob.glob(os.path.join(os.path.dirname(store), "projects", "*", glob.escape(sid) + ".jsonl"))
+    lines = open(found[0]).read().splitlines() if found else []
+    return json.loads(lines[-1]) if lines else None
 
 resume = opt("--resume")
 if resume:
     path = os.path.join(store, resume + ".json")
-    if not os.path.exists(path):
+    # Only a copy is looked for among the conversations' files: a test that takes ID.json away takes the conversation away.
+    state = json.load(open(path)) if os.path.exists(path) else copied(resume) if "--fork-session" in args else None
+    if state is None:
         sys.stderr.write(f"No conversation found with session ID: {resume}\n"); sys.exit(1)
-    state = json.load(open(path))
+    # A copy goes on under a name of its own, from the total of the one it was made of.
+    if "--fork-session" in args:
+        state["id"] = str(uuid.uuid4())
 else:
     state = {"id": str(uuid.uuid4()), "turns": 0}
 sid = state["id"]
@@ -785,7 +809,10 @@ while True:
                 over = verb == "waitfor" and os.path.exists(rest)
                 msg = read(0 if over else 0.05 if verb == "waitfor" else left)
                 if over and msg == "wait":  # all that was sent before is read in
-                    os.remove(rest)
+                    try:
+                        os.remove(rest)
+                    except OSError:
+                        pass  # the folder is read-only in a turn that only reads: the test takes it away
                     break
                 if msg is None:
                     sys.exit(0)

@@ -10,6 +10,9 @@ use ledger::hex::hex;
 
 use crate::{account, password, Account, Device};
 
+mod own;
+pub use own::{Asks, Change, Shown, Step};
+
 /// How long a sign-in lasts without use by a person (the server says what that is), and how long the browser keeps
 /// its cookie. Each use starts both again.
 /// A session also ends when the password changes or clears, and at sign-out. It outlives a restart
@@ -50,6 +53,23 @@ struct Session {
 }
 
 impl Session {
+    fn new(right: Right, device: Device, at: i64) -> Session {
+        Session {
+            expires: at + SESSION_SECS,
+            used: at,
+            kept: (at + SESSION_SECS, at),
+            made: at,
+            under: right.under,
+            person: right.person,
+            device: Some(device),
+        }
+    }
+
+    /// Does it hold at `at`, for this account with the password whose fingerprint is `under`?
+    fn holds(&self, under: &[u8; 32], account: &Account, at: i64) -> bool {
+        self.expires > at && self.under == *under && self.is_of(&account.person)
+    }
+
     fn is_of(&self, person: &str) -> bool {
         self.person.is_empty() || self.person == person
     }
@@ -90,6 +110,11 @@ pub struct SignIns {
     setup: Mutex<Option<[u8; 32]>>,
     /// Held while a password is checked, so that one is checked at a time.
     checking: Mutex<()>,
+    /// Held while a person ends a sign-in or changes the password, from the last look at what is there to the end.
+    changing: Mutex<()>,
+    /// How many changes of the password are past their check, for a test to wait for.
+    #[cfg(test)]
+    checked: std::sync::atomic::AtomicUsize,
 }
 
 /// Take a lock, also after a thread that held it panicked.
@@ -171,6 +196,12 @@ fn write_sessions(file: &Path, sessions: &HashMap<[u8; 32], Session>) -> Result<
     .map_err(|e| format!("cannot write {}: {e}", file.display()))
 }
 
+/// What a new sign-in's cookie holds.
+fn new_token() -> Result<String, (u16, String)> {
+    let bytes = random::<32>().map_err(|_| (500, "no random bytes for a session".to_string()))?;
+    Ok(hex(&bytes))
+}
+
 fn session_key(token: &str) -> [u8; 32] {
     password::fingerprint(token) // leak-gate: allow password module call, no secret
 }
@@ -193,6 +224,9 @@ impl SignIns {
             wrong: Mutex::new(HashMap::new()),
             setup: Mutex::new(None),
             checking: Mutex::new(()),
+            changing: Mutex::new(()),
+            #[cfg(test)]
+            checked: Default::default(),
         }
     }
 
@@ -280,7 +314,7 @@ impl SignIns {
     }
 
     /// Count a wrong guess from `from`, taken as the name it is counted under.
-    pub fn guessed_wrong(&self, from: &str, at: i64) {
+    fn guessed_wrong(&self, from: &str, at: i64) {
         lock(&self.wrong)
             .entry(from.to_string())
             .or_default()
@@ -289,8 +323,7 @@ impl SignIns {
 
     /// Begin a sign-in, after a password that was right or was just chosen: its token, for the cookie.
     pub fn begin(&self, right: Right, device: Device, at: i64) -> Result<String, (u16, String)> {
-        let bytes = random::<32>();
-        let token = hex(&bytes.map_err(|_| (500, "no random bytes for a session".to_string()))?);
+        let token = new_token()?;
         self.name(&right.person);
         let mut sessions = lock(&self.sessions);
         sessions.retain(|_, s| s.expires > at);
@@ -301,18 +334,7 @@ impl SignIns {
             };
             sessions.remove(&key);
         }
-        sessions.insert(
-            session_key(&token),
-            Session {
-                expires: at + SESSION_SECS,
-                used: at,
-                kept: (at + SESSION_SECS, at),
-                made: at,
-                under: right.under,
-                person: right.person,
-                device: Some(device),
-            },
-        );
+        sessions.insert(session_key(&token), Session::new(right, device, at));
         self.keep(&mut sessions);
         Ok(token)
     }
@@ -338,8 +360,9 @@ impl SignIns {
     }
 
     /// Write the sessions down, so that the next start knows them. A failure is said in the log and changes nothing
-    /// else: the session holds until the program stops, as it did before sessions were kept.
-    fn keep(&self, sessions: &mut HashMap<[u8; 32], Session>) {
+    /// else: the session holds until the program stops, as it did before sessions were kept. False for a failure, for
+    /// whoever has to say that a sign-in which ended is still in the file.
+    fn keep(&self, sessions: &mut HashMap<[u8; 32], Session>) -> bool {
         // Counted as kept even when the write fails, so a full disk is tried again after an hour, not every request.
         for s in sessions.values_mut() {
             s.kept = (s.expires, s.used);
@@ -347,8 +370,10 @@ impl SignIns {
         if let Some(file) = &self.sessions_file {
             if let Err(e) = write_sessions(file, sessions) {
                 eprintln!("workroom: page sign-ins are not kept across a restart: {e}");
+                return false;
             }
         }
+        true
     }
 
     /// Choose the first password with the setup code. The right code, unused, and an acceptable password: `record` <!-- leak-gate: allow names the password step, no secret -->
@@ -404,7 +429,7 @@ impl SignIns {
         let sessions = lock(&self.sessions);
         sessions
             .get(&session_key(token))
-            .is_some_and(|s| s.expires > at && s.under == under && s.is_of(&account.person))
+            .is_some_and(|s| s.holds(&under, account, at))
     }
 
     /// Check a password against the account's. Too many wrong ones lately: refused without a check. A right one is no

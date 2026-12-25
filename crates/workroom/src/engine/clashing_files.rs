@@ -155,7 +155,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id FROM tasks WHERE project_id = ?1 AND state = 'merged'",
+                    "SELECT id FROM seen_tasks WHERE project_id = ?1 AND state = 'merged'",
                     params![id],
                 )
             })?

@@ -23,6 +23,7 @@ const WORDS: Record<string, [done: string, doing: string]> = {
   suggest_note: ["Made a suggestion about its notes", "making a suggestion about its notes"],
   agent_notes: ["Looked at the notes of its organization's agents", "looking at the notes of its organization's agents"],
   start_task: ["Started a task", "starting a task"],
+  end_task: ["Closed a task that changed no file", "closing a task that changed no file"],
   bring_in_newest: ["Brought in the newest work", "bringing in the newest work"],
   web_search: ["Searched the web", "searching the web"],
   read_web_page: ["Read a web page", "reading a web page"],

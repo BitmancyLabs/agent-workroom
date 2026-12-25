@@ -68,7 +68,7 @@ try {
     "the confirm asks to keep the work, says the person's own changes stay, and has no git word", asked);
   await w.shot("kept-folder-confirm.png");
   await w.answer("Keep the work");
-  await b.until("document.querySelector('#t-state').textContent === 'finished'", "the work to be kept");
+  await b.until("document.querySelector('#t-state').textContent === 'in the project'", "the work to be kept");
   ok(fs.readFileSync(`${notes}/summary.md`, "utf8").trim() === "It rained twice." && fs.readFileSync(`${notes}/chapter-one.md`, "utf8") === "It rained. Then it snowed.\n"
     && !fs.existsSync(`${notes}/.git`),
     "the agent's file is in the folder, the person's edit made meanwhile is kept, and still nothing of git is in the folder");
@@ -95,7 +95,7 @@ try {
   await b.click("#choose-versions [data-pick=mine]");
   await b.click("#choose-versions [data-pick=both]");
   await w.answer("Keep the work");
-  await b.until("document.querySelector('#t-state').textContent === 'finished'", "the second task's work to be kept");
+  await b.until("document.querySelector('#t-state').textContent === 'in the project'", "the second task's work to be kept");
   const copy = `${notes}/chapter-one (agent's version).md`;
   ok(fs.readFileSync(`${notes}/chapter-one.md`, "utf8") === "It rained, then it hailed.\n" && fs.existsSync(copy)
     && fs.readFileSync(copy, "utf8").trim() === "It poured.",
@@ -108,7 +108,7 @@ try {
   ok(/back out of your folder/.test(undoAsk) && /What you changed since stays/.test(undoAsk) && !/\b(git|commit|branch|merge|revert)\b/i.test(undoAsk),
     "Undo keeping asks first, says the person's later changes stay, and has no git word", undoAsk);
   await w.answer("Undo");
-  await b.until("document.querySelector('#t-state').textContent !== 'finished'", "the keep to be undone");
+  await b.until("document.querySelector('#t-state').textContent !== 'in the project'", "the keep to be undone");
   ok(!fs.existsSync(copy) && fs.readFileSync(`${notes}/chapter-one.md`, "utf8") === "It rained, then it hailed.\n"
     && fs.readFileSync(`${notes}/summary.md`, "utf8").trim() === "It rained twice." && !fs.existsSync(`${notes}/.git`),
     "undone, the agent's copy leaves the folder, the person's file and the first task's work stay");

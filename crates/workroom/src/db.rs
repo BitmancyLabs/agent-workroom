@@ -8,6 +8,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Params};
 use serde_json::{json, Map, Value};
 
+pub mod commands;
 pub mod folders;
 pub mod together;
 pub mod tries;
@@ -218,6 +219,9 @@ CREATE INDEX IF NOT EXISTS shares_project ON shares (project_id);
 CREATE TABLE IF NOT EXISTS project_files (project_id INTEGER NOT NULL, name TEXT NOT NULL, bytes INTEGER NOT NULL,
   sha256 TEXT NOT NULL, by TEXT NOT NULL, task_id INTEGER NOT NULL DEFAULT 0, text INTEGER NOT NULL DEFAULT 0,
   ts INTEGER NOT NULL, PRIMARY KEY (project_id, name));
+CREATE TABLE IF NOT EXISTS drivers (name TEXT PRIMARY KEY, seen_ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS same_work (base TEXT NOT NULL, head TEXT NOT NULL, same INTEGER NOT NULL,
+  PRIMARY KEY (base, head)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, org TEXT NOT NULL,
   agent TEXT NOT NULL, life INTEGER NOT NULL, by_agent TEXT NOT NULL, action TEXT NOT NULL, note TEXT NOT NULL,
   was TEXT NOT NULL, text TEXT NOT NULL, why TEXT NOT NULL, happened TEXT NOT NULL, based_on TEXT NOT NULL,
@@ -653,6 +657,11 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("tasks", "runs_program"),
         // what made the task when no person and no other item did: `schedule:ORG/WORKFLOW/ID` or `hook:ID`
         ("tasks", "source"),
+        // who drives the task when that is not as it was made (`engine::whose_move`): `person` once the person took
+        // it up or was given it, `script` or `name:NAME` for whoever uses `workroom task`; empty is as it was made
+        ("tasks", "driver"),
+        // that its maker gave the task to the person: who, why and when, as JSON; empty when nobody did
+        ("tasks", "handed"),
         // the team chat an agent's quick chat speaks in, by its id; empty is none (`engine::rooms`)
         ("tasks", "room"),
         // the commit that holds a team chat's files as its last speaker left them (`engine::chat_files`); empty is none
@@ -758,6 +767,11 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("tasks", "lead_of", "INTEGER NOT NULL DEFAULT 0"),
         // the item that made this one by a create_items action of its workflow; 0 for one a person made
         ("tasks", "parent_id", "INTEGER NOT NULL DEFAULT 0"),
+        // when whoever drives the task with `workroom task` last named it there; 0 when nobody does so
+        ("tasks", "driver_ts", "INTEGER NOT NULL DEFAULT 0"),
+        // of a side question (`engine/aside.rs`): the task it is about. Such a row is no task a person sees, and is not in
+        // `seen_tasks` ([`SEEN_TASKS`]); 0 for every task
+        ("tasks", "side_of", "INTEGER NOT NULL DEFAULT 0"),
         // when the person archived the task (it leaves its project's list in the sidebar, nothing else); 0 when not
         ("tasks", "archived_ts", "INTEGER NOT NULL DEFAULT 0"),
         // when the task came into the step it is in (`engine/actions/stall.rs` counts a step's `stall_after` from it,
@@ -830,6 +844,7 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
     }
     tx.execute_batch("CREATE INDEX IF NOT EXISTS tasks_parent ON tasks (parent_id);")
         .map_err(err)?;
+    tx.execute_batch(SEEN_TASKS).map_err(err)?;
     tx.execute_batch(TRACK).map_err(err)?;
     tx.execute_batch(crate::people::TABLE).map_err(err)?;
     // The table came before the page asked for a name.
@@ -841,6 +856,14 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
     retired_states(tx)?;
     workflows(tx)
 }
+
+/// The rows of `tasks` that are tasks a person sees: the one place that says it. Whatever lists, searches, counts or
+/// looks for tasks reads this view and not the table, which holds a row for each side question too. A read of the table
+/// that is not of one row by its id is refused by a test, which has the few that need every row and why
+/// (`engine/aside_tests.rs`). SQLite reads `*` anew for each connection, so a column added later is in it.
+const SEEN_TASKS: &str =
+    "CREATE INDEX IF NOT EXISTS tasks_side ON tasks (side_of) WHERE side_of != 0; \
+     CREATE VIEW IF NOT EXISTS seen_tasks AS SELECT * FROM tasks WHERE side_of = 0;";
 
 /// Earlier versions ran a review of their own, and a task could be `reviewing` (the review's turn was running) or
 /// `reviewed` (it had ended with a verdict). This version has neither state: such a task is work that waits for the
@@ -873,9 +896,9 @@ fn workflows(conn: &Connection) -> Result<(), String> {
     .map_err(err)?;
     conn.execute(
         "UPDATE tasks SET workflow = ?1, workflow_sha = ?2, \
-           step = CASE state WHEN 'new' THEN 'todo' WHEN 'merged' THEN 'done' WHEN 'discarded' THEN 'stopped' ELSE 'doing' END, \
-           visits = CASE state WHEN 'new' THEN '{\"todo\":1}' WHEN 'merged' THEN '{\"doing\":1,\"done\":1,\"todo\":1}' \
-             WHEN 'discarded' THEN '{\"stopped\":1,\"todo\":1}' ELSE '{\"doing\":1,\"todo\":1}' END \
+           step = CASE state WHEN 'new' THEN 'todo' WHEN 'merged' THEN 'done' WHEN 'done' THEN 'done' WHEN 'discarded' THEN 'stopped' ELSE 'doing' END, \
+           visits = CASE WHEN state = 'new' THEN '{\"todo\":1}' WHEN state IN ('merged', 'done') THEN '{\"doing\":1,\"done\":1,\"todo\":1}' \
+             WHEN state = 'discarded' THEN '{\"stopped\":1,\"todo\":1}' ELSE '{\"doing\":1,\"todo\":1}' END \
          WHERE workflow = ''",
         rusqlite::params![BUILTIN, sha],
     )
@@ -883,8 +906,20 @@ fn workflows(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many statements this thread has run through this file, for a test that holds how many something takes.
+    pub static RUN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn count_one() {
+    #[cfg(test)]
+    RUN.set(RUN.get() + 1);
+}
+
 /// Every row of a query, each as an object.
 pub fn rows(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>, String> {
+    count_one();
     let mut st = conn.prepare(sql).map_err(err)?;
     let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
     let mut found = st.query(params).map_err(err)?;
@@ -913,6 +948,7 @@ pub fn typed_one<T>(
     params: impl Params,
     from: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>,
 ) -> Result<Option<T>, String> {
+    count_one();
     let mut st = conn.prepare(sql).map_err(err)?;
     let mut found = st.query(params).map_err(err)?;
     match found.next().map_err(err)? {
@@ -926,6 +962,7 @@ pub fn one(conn: &Connection, sql: &str, params: impl Params) -> Result<Option<V
 }
 
 pub fn exec(conn: &Connection, sql: &str, params: impl Params) -> Result<usize, String> {
+    count_one();
     conn.execute(sql, params).map_err(err)
 }
 

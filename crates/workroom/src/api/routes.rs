@@ -1,6 +1,7 @@
 //! The routes of `/api/`, each handed to the engine, the stream of events, and the files of the page by path.
 
 use super::*;
+use crate::engine::whose_move::Driver;
 use crate::page_reads::reading;
 
 fn id_of(text: &str) -> R<i64> {
@@ -35,9 +36,14 @@ pub(super) fn carried_out(method: &str, mut answer: Value) -> Value {
     answer
 }
 
-/// Carries a request out. `gone` says whether the one who sent it has ended the connection, for the request that may
-/// take minutes and is of no use then.
-pub(super) fn route(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool) -> R<Value> {
+/// Who asks, as `workroom task` says with each request (`engine::whose_move`); the page says nothing.
+fn driver_of(req: &Request) -> R<Driver> {
+    let said = req.headers.get("workroom-driver");
+    Driver::read(&http::percent_decode(said.map_or("", |s| s.trim()))).map_err(|e| no(400, e))
+}
+
+/// What a change's body says. One that names a person is refused: who a request is from is not theirs to say.
+pub(super) fn body_of(req: &Request) -> R<Value> {
     let body: Value = if req.method == "POST" && !req.body.is_empty() {
         serde_json::from_slice(&req.body)
             .map_err(|_| no(400, "the request body is not valid JSON"))?
@@ -50,10 +56,27 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool
             "person_id cannot be sent: Workroom says itself which person a request is from",
         ));
     }
+    Ok(body)
+}
+
+/// Carries a request out. `gone` says whether the one who sent it has ended the connection, for the request that may
+/// take minutes and is of no use then.
+pub(super) fn route(engine: &Arc<Engine>, req: &Request, gone: &dyn Fn() -> bool) -> R<Value> {
+    let body = body_of(req)?;
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
+    let driver = driver_of(req)?;
     // The open organization, which an answer is about beside this computer's own things (`engine::placing`).
     let org = reading(|| place::check(engine, req, &parts, &body))?;
-    let answer = answer(engine, req, &parts, body, org.as_deref(), gone)?;
+    // Only now: a request that is refused for its organization leaves no sign on a task of another.
+    engine.heard_from(
+        &driver,
+        match parts.get(1..3) {
+            Some(["tasks", id]) => id.parse().ok(),
+            _ => None,
+        },
+    );
+    let answer = answer(engine, req, &parts, body, &driver, org.as_deref(), gone)?;
+    let answer = engine.with_move(answer);
     match org {
         Some(org) => reading(|| apart::cut(engine, &req.method, &parts, &org, answer)),
         None => Ok(answer),
@@ -67,9 +90,15 @@ fn answer(
     req: &Request,
     parts: &[&str],
     body: Value,
+    driver: &Driver,
     org: Option<&str>,
     gone: &dyn Fn() -> bool,
 ) -> R<Value> {
+    // A side question is no task to ask for or act on: it is reached through its task alone. Looked up as a page reads,
+    // or an open task would wait here for a change that waits for the database.
+    if let [_, "tasks", id, ..] = parts {
+        reading(|| engine.no_side_as_task(id))?;
+    }
     // One task for several agents: refused as a whole until the page has its part.
     if parts.get(1) == Some(&"projects")
         && parts.get(3) == Some(&"tries")
@@ -85,6 +114,21 @@ fn answer(
         return Err(crate::engine::together::not_yet());
     }
     match (req.method.as_str(), parts) {
+        // Side questions (`engine::aside`): asked beside a task, which never sees them.
+        ("GET", ["api", "tasks", id, "sides"]) => reading(|| engine.sides_view(id_of(id)?)),
+        ("POST", ["api", "tasks", id, "sides"]) => engine.ask_aside(id_of(id)?, None, &body),
+        ("GET", ["api", "tasks", id, "sides", side]) => {
+            reading(|| engine.side_view(id_of(id)?, id_of(side)?))
+        }
+        ("POST", ["api", "tasks", id, "sides", side, "ask"]) => {
+            engine.ask_aside(id_of(id)?, Some(id_of(side)?), &body)
+        }
+        ("POST", ["api", "tasks", id, "sides", side, "stop"]) => {
+            engine.stop_aside(id_of(id)?, id_of(side)?)
+        }
+        ("POST", ["api", "tasks", id, "sides", side, "discard"]) => {
+            engine.discard_aside(id_of(id)?, id_of(side)?)
+        }
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
         ("GET", ["api", "state"]) => reading(|| {
             let mut state = engine.state()?;
@@ -162,7 +206,11 @@ fn answer(
         ("POST", ["api", "projects", id, "tries", t, "none"]) => {
             engine.keep_no_attempt(id_of(id)?, id_of(t)?)
         }
-        ("POST", ["api", "tasks"]) => engine.create_task(&body),
+        ("POST", ["api", "tasks"]) => {
+            let made = engine.create_task(&body)?;
+            engine.driven_by(made["id"].as_i64().unwrap_or(0), driver);
+            Ok(made)
+        }
         ("POST", ["api", "tasks", id, "rules", rule, "remove"]) => {
             engine.remove_task_rule(id_of(id)?, id_of(rule)?)
         }
@@ -271,7 +319,15 @@ fn answer(
             true => engine.start_task_here(id_of(id)?),
             false => engine.start_task(id_of(id)?),
         },
-        ("POST", ["api", "tasks", id, "prompt"]) => engine.prompt_from_person(id_of(id)?, &body),
+        ("POST", ["api", "tasks", id, "prompt"]) => {
+            let sent = engine.prompt_from_person(id_of(id)?, &body)?;
+            engine.driven_by(id_of(id)?, driver);
+            Ok(sent)
+        }
+        ("POST", ["api", "tasks", id, "hand-over"]) => {
+            engine.hand_over(id_of(id)?, driver, body["why"].as_str().unwrap_or(""))
+        }
+        ("POST", ["api", "tasks", id, "done"]) => engine.end_unchanged(id_of(id)?, driver),
         ("POST", ["api", "tasks", id, "config"]) => engine.set_config(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "runs-as"]) => engine.set_runs_as(id_of(id)?, &body),
         ("GET", ["api", "tasks", id, "levels"]) => engine.task_levels(id_of(id)?),
@@ -339,7 +395,18 @@ fn answer(
         }
         ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => {
-            engine.merge(id_of(id)?, body["head"].as_str(), body.get("choices"))
+            let (id, head) = (id_of(id)?, body["head"].as_str());
+            // It changed no file: closed at once, and never in the line of finished work.
+            if engine.nothing_to_finish(id, head.unwrap_or(""))? {
+                engine.end_unchanged(id, driver)?;
+                return Ok(json!({"ok": true, "closed": true}));
+            }
+            let done = engine.merge(id, head, body.get("choices"))?;
+            // Sent back out of the line, it is for whoever finished it.
+            if done["in_line"] == true {
+                engine.driven_by(id, driver);
+            }
+            Ok(done)
         }
         ("POST", ["api", "tasks", id, "unkeep"]) => engine.unkeep(id_of(id)?),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?, body["look"] == true),
@@ -417,6 +484,15 @@ fn answer(
         ("POST", ["api", "orgs", org, "agents", id]) => engine.change_named_agent(org, id, &body),
         ("POST", ["api", "orgs", org, "agents", id, "remove"]) => {
             engine.remove_named_agent(org, id)
+        }
+        // Workspaces: the parts of an organization that its projects stand under (`crate::workspaces`). `GET /api/orgs`
+        // lists them; which one a project is in is a key of its settings.
+        ("POST", ["api", "orgs", org, "workspaces"]) => engine.add_workspace(org, &body),
+        ("POST", ["api", "orgs", org, "workspaces", id]) => {
+            engine.change_workspace(org, &http::percent_decode(id), &body)
+        }
+        ("POST", ["api", "orgs", org, "workspaces", id, "remove"]) => {
+            engine.remove_workspace(org, &http::percent_decode(id))
         }
         ("GET", ["api", "orgs", org, "agents", id, "notes"]) => engine.agent_notes_view(org, id),
         ("POST", ["api", "orgs", org, "agents", id, "notes"]) => {

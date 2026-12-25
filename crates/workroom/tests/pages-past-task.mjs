@@ -46,7 +46,7 @@ try {
     "the tasks come first, above the work copy's many files, under Recent tasks", `${order.slice(0, 60)} | ${menu.slice(0, 200)}`);
   await w.shot("reply-box-at-tasks.png");
   const row = await b.text(`${MENU} [data-task="${found}"]`);
-  ok(/Find where the answer is kept/.test(row) && /research/.test(row) && /ready for you/.test(row),
+  ok(/Find where the answer is kept/.test(row) && /research/.test(row) && /answer ready to read|ready for you/.test(row),
     "a task in the list shows its title, its project and where it stands", row);
 
   // Words after the @ find a task by its title.

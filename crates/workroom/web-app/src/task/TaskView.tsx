@@ -20,7 +20,9 @@ import { namesTask, readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
 import { mayBeCut } from "../lib/restart";
 import { restEnds, spentWords, timeSpent, useNow } from "../lib/time";
-import { agentName, checkWaits, choiceWaits, choiceWords, combiner, combinesOf, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { moveOf } from "../lib/move";
+import { CLOSE_TITLE, closeTask } from "./done";
+import { agentName, checkWaits, choiceWaits, choiceWords, CLOSE_WORDS, combiner, combinesOf, commandWaits, isClosed, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -43,11 +45,12 @@ import type { Place, Tab, Want } from "../lib/openTask";
 import { SHOWN_MS, showPlace } from "./showPlace";
 import { ownWordsOf, ownWordsUsed } from "../lib/ownWords";
 import { useNav } from "../lib/route";
+import { AskAside } from "./Sides";
 import { AsideButton } from "../shell/AsideButton";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
 import { CHAT_WORDS } from "../lib/chats";
 import { carryChat } from "./carryChat";
-import { ACCESS_WORDS, accessOf, checkAwaited } from "../lib/workflows";
+import { ACCESS_WORDS, accessOf, awaited, commandAwaited } from "../lib/workflows";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { Button } from "@/components/ui/button";
@@ -68,7 +71,7 @@ function useTask(id: number) {
   const q = useQuery({
     queryKey: ["task", id], queryFn: () => readTask(id),
     // A wait for the project's check can last long and ends with an event: it is not asked for each second.
-    refetchInterval: (query) => { const flow = (query.state.data as any)?.workflow; return flow?.busy ? (checkAwaited(flow) ? 10_000 : 1000) : false; }, // eslint-disable-line @typescript-eslint/no-explicit-any -- the task's shape is untyped here
+    refetchInterval: (query) => { const flow = (query.state.data as any)?.workflow; return flow?.busy ? (awaited(flow) ? 10_000 : 1000) : false; }, // eslint-disable-line @typescript-eslint/no-explicit-any -- the task's shape is untyped here
   });
   const [extra, setExtra] = useState<Ev[]>([]);
   const [textBack, setTextBack] = useState<View["textBack"]>(null);
@@ -317,14 +320,16 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Who combines its work with newer work, where the item goes through several agents.
   const combines = combinesOf(v);
   const show = {
-    start: task.state === "new" && !own && !line, here: task.state === "new" && own && !v.workflow.held && !line, stop: running, retry: failed,
+    start: task.state === "new" && !own && !line, here: task.state === "new" && own && !v.workflow.held && !line && !commandAwaited(v.workflow), stop: running, retry: failed,
+    // It changed no file: ending it is offered in Finish's place.
+    done: !chat && ready && !line && ["answer", "ended"].includes(moveOf(task).why),
     // One that waits in the line of finished work is finished already.
     merge: !chat && ready && !unchanged && !finishWaits({ finish_line: place }),
     // It left that line because newer work changed the same: this is what to do next, and Finish would meet it again.
     combine: !chat && finishClash({ ...task, line, finish_line: place }),
-    check: !chat && !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
+    check: !chat && !!project.check_command && !!task.worktree && !isClosed(task) && check?.state !== "running",
     // While a turn runs, Update waits for it to end and happens then: no need to stop the agent or start a new task.
-    update: !chat && !!task.worktree && (ready || running), discard: !running && !["merged", "discarded"].includes(task.state),
+    update: !chat && !!task.worktree && (ready || running), discard: !running && !isClosed(task),
     carry: chat && task.state !== "new",
     // Archive only takes the task out of the side column's list: offered whatever it is doing, a turn running too.
     archive: !chat && task.state !== "discarded",
@@ -354,7 +359,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     start: () => begin(taskAct("start", {}, null), v.no_sandbox ? "The agent is starting." : "The agent is starting in its sandbox.", turnBusy),
     here: () => begin(taskAct("start", { here: true }, null), v.no_sandbox ? "The agent is starting, outside the workflow's steps." : "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
     stop: () => taskAct("stop", {}, "Stopped."),
-    retry, merge,
+    retry, merge, done: () => closeTask(id),
     combine: () => letAgentCombine(id, combines?.name).then(readAgain),
     check: () => begin(taskAct("check", {}, null), "The check runs.", (x) => x.check?.state === "running"),
     // An update is done when its answer comes: the conversation says what it brought, or that the agent resolves what
@@ -506,6 +511,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
           {/* One group, at the right end of whichever line it is on. */}
           <div className="head-end ml-auto flex flex-none items-center gap-2">
+            {chat || ["new", "discarded"].includes(task.state) ? null : <AskAside task={id} />}
             {phone ? null : nextStep}
             <Button id="t-panel" variant="ghost" size="icon" className="text-muted-foreground" aria-controls="details" aria-expanded={detailsShown}
               aria-label={withKeys(`${detailsShown ? "Hide" : "Show"} the details`, detailsKeys)} title={withKeys(`${detailsShown ? "Hide" : "Show"} the details`, detailsKeys)}
@@ -537,6 +543,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         primary={<>
           {button("start", "primary", "Start the agent")}
           {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
+          {button("done", "", CLOSE_WORDS, CLOSE_TITLE)}
           {button("combine", "primary", `Let ${combiner(combines?.name)} combine them`, `Brings the newer work into the task, and ${combines?.name ?? "its agent"} brings the two together. Finish it again after that.`)}
           {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept ? KEEP_TITLE : finishTitle(project.base_branch))}
           {button("retry", "primary", "Retry the turn", RETRY_TITLE)}
@@ -563,6 +570,7 @@ function waitsWords(flow: any): string {
   const step: FlowStepSeen = flow.step ?? { id: "" };
   const here = step.name || step.id || "its first step";
   const who = flow.reply_to?.name || step.agent || "";
+  if (commandAwaited(flow)) return `It is in ${here}, where a command comes first. It starts by itself.`;
   if (step.starts) return flow.busy ? `It is in ${here}, and its agent is starting.` : `It waits in ${here}, and its agent has not started: run the step again, or move it.`;
   if (step.agent) {
     return `It waits in ${here}. That step names ${who}, but its workflow does not start ${who} when an item comes in, so nothing runs here by itself. `

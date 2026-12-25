@@ -7,7 +7,7 @@ import {
   removeEntry, removeLines, replaceValue, scalar, spaces, splitKey, stepLines, stepsOnOneLine, topLine, unquote, withDeeperNotes, withoutQuietEnd,
   withoutQuotes, type Entries, type Entry, type StepLines,
 } from "./workflowLines";
-import type { OpOf } from "./workflowModel";
+import { RUN_AGAIN, type OpOf } from "./workflowModel";
 
 // ------------------------------------------------------------------------------------------------------------
 // The keys at the top of the file.
@@ -324,9 +324,7 @@ function setActionOnOneLine(lines: string[], trigger: Entry, o: OpOf<"action">) 
 
 // `enter:` then `- start_agent`, one a line.
 function setActionInBlock(lines: string[], trigger: Entry, indent: number, limit: number, o: OpOf<"action">) {
-  const end = endUnder(lines, trigger.line, indent, limit);
-  const items: number[] = [];
-  for (let i = trigger.line + 1; i < end; i++) if (isListItem(lines[i]) && (!items.length || indentOf(lines[i]) === indentOf(lines[items[0]]))) items.push(i);
+  const end = endUnder(lines, trigger.line, indent, limit), items = itemsOf(lines, trigger.line, end);
   const written = new RegExp(`^\\s*-\\s*${idPattern(o.action)}\\s*(#.*)?$`);
   const mine = items.filter((i) => written.test(lines[i]));
   if (!o.on) { for (const line of mine.reverse()) removeAction(lines, line); return; } // from the last up: the others keep their numbers
@@ -334,6 +332,52 @@ function setActionInBlock(lines: string[], trigger: Entry, indent: number, limit
   const last = items.at(-1);
   if (last === undefined) insertLines(lines, trigger.line + 1, `${spaces(indent + 2)}- ${o.action}`);
   else insertLines(lines, endUnder(lines, last, indentOf(lines[last]), end), `${spaces(indentOf(lines[last]))}- ${o.action}`);
+}
+
+// The lines the items of a list in block form start on, the list being under `line` and up to `end`.
+function itemsOf(lines: string[], line: number, end: number): number[] {
+  const items: number[] = [];
+  for (let i = line + 1; i < end; i++) if (isListItem(lines[i]) && (!items.length || indentOf(lines[i]) === indentOf(lines[items[0]]))) items.push(i);
+  return items;
+}
+
+// Whether a command of a step may run again after a restart that cut it: written into its own action, or taken out. The
+// list is in block form; the action's own map is under it or on its line (`- run_command: { run: [...] }`).
+export function setAgain(lines: string[], o: OpOf<"again">) {
+  const on = stepLines(lines, o.step).keys.get("on"), triggers = on && triggerEntries(lines, on);
+  const trigger = triggers?.list.find((e) => e.key === o.trigger);
+  if (!trigger || trigger.kv.value) throw actionsInTextTab(o.trigger);
+  const end = endUnder(lines, trigger.line, triggers!.indent, on!.end);
+  const line = itemsOf(lines, trigger.line, end)[o.at] ?? -1;
+  const kv = line < 0 ? null : splitKey(lines[line], keyColumn(lines[line]));
+  if (!kv || kv.key !== "run_command") throw actionsInTextTab(o.trigger);
+  const command: Entry = { key: kv.key, line, end: endUnder(lines, line, kv.keyAt, end), kv };
+  if (kv.value) { againOnOneLine(lines, command, o); return; }
+  const { indent, list } = entriesUnder(lines, command), had = list.find((e) => e.key === RUN_AGAIN);
+  if (!list.length) throw actionsInTextTab(o.trigger);
+  if (had && o.on) replaceValue(lines, had, "true");
+  else if (had) removeEntry(lines, had);
+  else if (o.on) insertLines(lines, list.at(-1)!.end, `${spaces(indent)}${RUN_AGAIN}: true`);
+}
+
+// `run_command: { run: [...], timeout: 600 }`: its keys stand between the commas that are in no bracket of their own.
+function againOnOneLine(lines: string[], command: Entry, o: OpOf<"again">) {
+  const { value } = command.kv, bare = withoutQuotes(value, true);
+  if (!/^\{.*\S.*\}$/.test(bare) || command.end !== command.line + 1) throw actionsInTextTab(o.trigger);
+  const cuts = [0];
+  let depth = 0;
+  for (let i = 0; i < bare.length; i++) {
+    if ("[{".includes(bare[i])) depth++;
+    else if ("]}".includes(bare[i])) depth--;
+    else if (bare[i] === "," && depth === 1) cuts.push(i);
+  }
+  cuts.push(bare.length - 1);
+  const parts = cuts.slice(1).map((end, n) => value.slice(cuts[n] + 1, end));
+  const mine = (part: string) => splitKey(part.trim(), 0)?.key === RUN_AGAIN;
+  const room = /\s$/.test(parts.at(-1)!) ? " " : "", kept = parts.filter((p) => p.trim() && !mine(p)).map((p) => p.trimEnd());
+  if (!o.on && !parts.some(mine)) return;
+  if (o.on) kept.push(` ${RUN_AGAIN}: true`);
+  replaceValue(lines, command, `{${kept.join(",")}${room}}`);
 }
 
 const TRIGGER_KEYS = ["on", "enter", "turn_end", "comment", "children_done", "unblocked"];

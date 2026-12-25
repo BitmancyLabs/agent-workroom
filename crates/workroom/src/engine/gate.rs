@@ -199,6 +199,11 @@ fn path_fields(input: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// What the agent of a side question (`aside.rs`) is told where a task's agent would wait for the person.
+const SIDE_ASKS_NOTHING: &str =
+    "This is a side question, which only reads: the person is not asked to allow anything in \
+    it. Read files with your own tools, or say in your answer what you could not look up.";
+
 /// What the gate decided before the person: allowed or refused with why, or asked of the person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Gate {
@@ -316,6 +321,8 @@ impl Engine {
             Gate::Ask if self.allowed_under_tools(&asked.tool, &asked.pending) => {
                 auto(true, "allowed under Tools, by a person");
             }
+            // A side question asks the person nothing: what would need them is refused.
+            Gate::Ask if self.is_side(task_id) => auto(false, SIDE_ASKS_NOTHING),
             Gate::Ask => {
                 let asks = self.ask_person(live, ctx, &asked);
                 if asks.is_none() {
@@ -331,13 +338,17 @@ impl Engine {
     }
 
     /// A request for the person: stored in `permissions`, kept as pending for its answer, shown with an `ask` event,
-    /// written as `permission.ask` (by the agent), and noticed. Its id, or none when it could not be stored.
+    /// written as `permission.ask` (by the agent), and noticed. Its id, or none when it could not be stored, and in a
+    /// side question, which asks nothing.
     pub(super) fn ask_person(
         &self,
         live: &Arc<Live>,
         ctx: &GateTurn,
         asked: &Asked,
     ) -> Option<i64> {
+        if self.is_side(ctx.task_id) {
+            return None;
+        }
         let (task_id, sid, tool) = (ctx.task_id, ctx.sid, asked.tool.clone());
         let shown = clip_value(&asked.input, asked.shown_max);
         let stored = shown.to_string();

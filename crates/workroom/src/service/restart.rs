@@ -134,16 +134,26 @@ pub(super) fn ask(page: &dyn Page, name: &str, wait: Wait, default: u64) -> Resu
                     said = line;
                 }
             }
-            Err(_) if silent >= COMES_BACK => {
-                return Err(format!(
-                    "Workroom went down to restart and has not answered for {COMES_BACK} seconds"
-                ))
-            }
+            Err(_) if silent >= COMES_BACK => return Err(not_back(name)),
             Err(_) => silent += ASK_EVERY.as_secs(),
         }
         page.pause(ASK_EVERY);
         waited += ASK_EVERY.as_secs();
     }
+}
+
+/// Workroom went down and stays down: what to look at, and the way out when systemd has counted too many starts
+/// (`StartLimitBurst` in the unit).
+fn not_back(name: &str) -> String {
+    let flag = super::name_flag(name);
+    format!(
+        "Workroom went down to restart and has not answered for {COMES_BACK} seconds\n  \
+         To see how it is: workroom service status{flag}\n  \
+         If it was restarted many times within a few minutes, the system has stopped starting it. These two commands \
+         let it start again:\n    \
+         systemctl --user reset-failed {name}.service\n    \
+         workroom service start{flag}"
+    )
 }
 
 fn running_turns(page: &dyn Page) -> Option<u64> {
@@ -208,7 +218,7 @@ fn at_the_latest(waiting: &Value) -> String {
             "Workroom restarts as soon as a command that it waits longer for, since an earlier restart ended one \
              like it, has ended and what follows its end is done: in {left} at the latest ({until}). It does not \
              wait for turns: what still runs then is cut, and a turn goes on by itself after the restart. No new \
-             turn and no new long command starts until then; only a command that a workflow runs still does."
+             turn and no new long command starts until then."
         );
     }
     if let Some(usual) = usual.filter(|_| for_commands(waiting)) {
@@ -218,16 +228,14 @@ fn at_the_latest(waiting: &Value) -> String {
             "Workroom restarts once the checks and other long commands that run now have ended, in {soon} at the \
              latest ({usual}); only for a command like one that an earlier restart ended it waits longer, until \
              it has ended, {until} at the latest. It does not wait for turns: one that still runs then is cut, and goes on by \
-             itself after the restart. No new turn and no new long command starts until then; only a command that a \
-             workflow runs still does."
+             itself after the restart. No new turn and no new long command starts until then."
         );
     }
     if for_commands(waiting) {
         return format!(
             "Workroom restarts once the checks and other long commands that run now have ended, in {left} at the \
              latest ({until}). It does not wait for turns: one that still runs then is cut, and goes on by itself \
-             after the restart. No new turn and no new long command starts until then; only a command that a \
-             workflow runs still does."
+             after the restart. No new turn and no new long command starts until then."
         );
     }
     if closes(waiting) {
@@ -596,10 +604,23 @@ mod tests {
             ask(&Stub::of(answers), "workroom", at_once(), 15),
             Ok(Next::Systemd)
         );
-        // One that went down and stays down is said, not waited for without end.
-        let page = Stub::of(vec![idle("a", ""), Ok(json!({}))]);
-        assert!(ask(&page, "workroom", Wait::default(), 15)
-            .unwrap_err()
-            .contains("has not answered"));
+        // One that went down and stays down is said, not waited for without end, with what to do next for that service.
+        for (name, flag) in [("workroom", ""), ("wr2", " --name wr2")] {
+            let page = Stub::of(vec![idle("a", ""), Ok(json!({}))]);
+            let why = ask(&page, name, Wait::default(), 15).unwrap_err();
+            assert!(why.contains("has not answered"), "{why}");
+            assert!(why.contains("the system has stopped starting it"), "{why}");
+            let lines: Vec<&str> = why.lines().map(str::trim).collect();
+            let look = format!("To see how it is: workroom service status{flag}");
+            assert!(lines.contains(&look.as_str()), "{why}");
+            assert_eq!(
+                lines[lines.len() - 2..],
+                [
+                    format!("systemctl --user reset-failed {name}.service"),
+                    format!("workroom service start{flag}"),
+                ],
+                "{why}"
+            );
+        }
     }
 }

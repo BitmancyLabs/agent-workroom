@@ -76,6 +76,34 @@ impl Engine {
         .is_some_and(|r| r["kind"] == rows::CHATS)
     }
 
+    /// The task that this row is a side question of (`aside.rs`); 0 for a task, and for what is not there.
+    pub(super) fn side_of(&self, task_id: i64) -> i64 {
+        self.task(task_id).map_or(0, |t| t.side_of)
+    }
+
+    /// Is this a side question, and no task a person sees?
+    pub(super) fn is_side(&self, task_id: i64) -> bool {
+        self.side_of(task_id) != 0
+    }
+
+    /// A request that names a side question where a task belongs (`/api/tasks/N/...`, or a number in its body or query)
+    /// is about nothing that is there.
+    pub fn no_side_as_task(&self, id: &str) -> R<()> {
+        match id.parse::<i64>() {
+            Ok(id) if self.is_side(id) => Err(not_found("task", id)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The row whose budgets, meter and notices a turn of `task` counts on: the task itself, and for a side question
+    /// the task it is about.
+    pub(super) fn counted_on(&self, task: &Value) -> Value {
+        match task["side_of"].as_i64() {
+            Some(of) if of != 0 => self.row("tasks", of).unwrap_or_else(|_| task.clone()),
+            _ => task.clone(),
+        }
+    }
+
     /// Refuse what a quick chat has no use for: a check, an update or a finish.
     pub(super) fn not_for_a_chat(&self, task_id: i64, what: &str) -> R<()> {
         if self.is_chat(task_id) {
@@ -140,8 +168,11 @@ impl Engine {
 
     /// What the step the task is in lets an agent do with the work (`access`). A task on the built-in workflow, and a
     /// step that does not say, lets its agent change it. When the task's own workflow cannot be read the question has
-    /// no answer, and no turn starts on a guess.
+    /// no answer, and no turn starts on a guess. A side question only ever reads, whatever the step says.
     pub(super) fn step_access(&self, task: &Value) -> R<Access> {
+        if task["side_of"].as_i64().unwrap_or(0) != 0 {
+            return Ok(Access::Reads);
+        }
         if matches!(task["workflow"].as_str(), None | Some("") | Some(BUILTIN)) {
             return Ok(Access::Writes);
         }
@@ -181,6 +212,18 @@ impl Engine {
             let flow = t["flow"].as_str().unwrap_or("");
             let flow: Value = serde_json::from_str(flow).unwrap_or_default();
             flow["running"]["action"] == "run_check" && !TaskState::is_closed(&t)
+        })
+    }
+
+    /// Whether an item's workflow has a command that waits for its place on this machine (`actions/command_wait.rs`).
+    pub(super) fn waits_for_command(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id).is_ok_and(|t| {
+            let flow = t["flow"].as_str().unwrap_or("");
+            let flow: Value = serde_json::from_str(flow).unwrap_or_default();
+            let runs = &flow["running"];
+            runs["action"] == "run_command"
+                && runs["waits"] == json!(true)
+                && !TaskState::is_closed(&t)
         })
     }
 
@@ -248,14 +291,25 @@ impl Engine {
     /// Whether a task (a row with its `state`, `step` and `workflow_sha`) has ended: it is in a final step of its
     /// workflow, or was merged or discarded.
     pub(super) fn has_ended(&self, t: &Value) -> bool {
-        TaskState::is_closed(t)
-            || self
-                .version(t["workflow_sha"].as_str().unwrap_or(""))
-                .ok()
-                .and_then(|p| {
-                    step_of(&p, t["step"].as_str().unwrap_or("")).map(|s| s["final"] == json!(true))
-                })
-                .unwrap_or(false)
+        self.has_ended_in(t, &mut HashMap::new())
+    }
+
+    /// The same, for a caller that asks about many tasks: `versions` keeps the parsed versions read.
+    pub(super) fn has_ended_in(
+        &self,
+        t: &Value,
+        versions: &mut HashMap<String, Option<Value>>,
+    ) -> bool {
+        if TaskState::is_closed(t) {
+            return true;
+        }
+        let sha = t["workflow_sha"].as_str().unwrap_or("");
+        versions
+            .entry(sha.to_string())
+            .or_insert_with(|| self.version(sha).ok())
+            .as_ref()
+            .and_then(|p| step_of(p, t["step"].as_str().unwrap_or("")))
+            .is_some_and(|s| s["final"] == json!(true))
     }
 
     /// The final step a task on a workflow of the person's own has come to while its work is neither merged nor
@@ -268,8 +322,7 @@ impl Engine {
         task: &Value,
         versions: &mut HashMap<String, Option<Value>>,
     ) -> Value {
-        let open = !["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
-        if !open || !Self::on_own_workflow(task) {
+        if TaskState::is_closed(task) || !Self::on_own_workflow(task) {
             return Value::Null;
         }
         let sha = task["workflow_sha"].as_str().unwrap_or("").to_string();

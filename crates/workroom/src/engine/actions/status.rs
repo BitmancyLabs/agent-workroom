@@ -4,13 +4,13 @@ use super::*;
 
 /// The tasks that wait for their items to end. `flow` is JSON, or `''` for a task no workflow ever ran on: a plain
 /// `json_extract` fails the whole query on that, so it is asked only of JSON.
-pub(in crate::engine) const WAITING_FOR_ITEMS: &str = "SELECT id FROM tasks \
+pub(in crate::engine) const WAITING_FOR_ITEMS: &str = "SELECT id FROM seen_tasks \
      WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.kids') END = 'waiting' \
-     AND state NOT IN ('merged', 'discarded')";
+     AND state NOT IN ('merged', 'done', 'discarded')";
 
 impl Engine {
     /// At a start: a task whose row says its workflow was doing something when the last Workroom ended is left
-    /// where it is, waiting for the person. Nothing of the workflow is run again. A turn the workflow had started
+    /// where it is, waiting for the person, but for a command that had not begun or may run again (`command_wait.rs`). A turn the workflow had started
     /// that the restart cut goes on by itself (`recover.rs`, after which this runs): the workflow waits for its end
     /// as it did, and carries out what follows it then. With `only`, that task alone, once its cut turn's work is
     /// back; without, every task but those whose work is still to come.
@@ -21,7 +21,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, step, flow FROM tasks WHERE flow LIKE '%\"running\":{%'",
+                    "SELECT id, step, flow FROM seen_tasks WHERE flow LIKE '%\"running\":{%'",
                     [],
                 )
             })
@@ -51,13 +51,20 @@ impl Engine {
                 self.check_wait_kept(task_id);
                 continue;
             }
+            // A command that had not begun goes on too (`commands_wait_again`), and one that ran is seen to.
+            if flow.waits_for_command() {
+                continue;
+            }
+            if running["action"] == "run_command" {
+                self.command_cut(task_id, &task["step"], &running);
+                continue;
+            }
             let what = match running["action"].as_str().unwrap_or("") {
                 "start_agent" => "a turn the workflow had started".to_string(),
-                "run_command" => "a command of the workflow".to_string(),
                 other => format!("the workflow's {other}"),
             };
             let why = format!(
-                "Workroom was restarted while {what} ran. It was not run again: nothing of a workflow is, after a restart. Move the item, choose an outcome or write to it to go on"
+                "Workroom was restarted while {what} ran. It was not run again. Move the item, choose an outcome or write to it to go on"
             );
             self.flow_put(task_id, |f| {
                 f["waiting"] = json!("flagged");
@@ -134,7 +141,7 @@ impl Engine {
                 db::rows(
                     c,
                     "SELECT to_task AS id FROM messages WHERE state = 'waiting' UNION SELECT task_id AS id FROM queued \
-                     UNION SELECT id FROM tasks WHERE update_after != '' ORDER BY id",
+                     UNION SELECT id FROM seen_tasks WHERE update_after != '' ORDER BY id",
                     [],
                 )
             })

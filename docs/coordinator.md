@@ -24,9 +24,10 @@ In the project's settings, **Coordinator**:
 
 A project's name in the side column (or in the jump box) opens its page. Its box starts a task of the project with
 what the project's settings run; with the coordinator on, what you write there goes to the coordinator instead and
-its conversation opens. Under the box are the project's tasks, grouped by where they stand: **Waiting on you**
-(asks you, waits for your next message, or its last turn failed), **Ready to finish**, **Working**, **Not started**,
-**Idle** and **Finished**. Beside them: the coordinator, the instructions, the shared folders and the check, each with
+its conversation opens. Under the box are the project's tasks, grouped by where they stand: **Your turn**
+(asks you, waits for your next message, or its last turn failed), **Ready to finish**, **Answers to read** (it changed
+no file), **Waiting for someone else** (a script, the coordinator or another task looks at it next), **Working**,
+**Not started**, **Idle** and **Ended**, where each says what became of its work. Beside them: the coordinator, the instructions, the shared folders and the check, each with
 the way to the part of the project's settings that changes it. A coordinator's conversation lists its project's open
 tasks in its details, as the page does.
 
@@ -59,6 +60,7 @@ Beside the tools every agent on Workroom's server has ([messages.md](messages.md
 | `project_status` | Each open task of the project (number, title, state, step, what it waits for from you, its place in line when it waits for [room to start](agents.md#how-many-turns-run-at-once), whether its check is running, passed, failed or could not run, who made it, which files it is to change and has changed, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Then the named agents, workflows and goals a task can be given, a line each; one that cannot be used now says why. Never a whole conversation |
 | `task_summary` | One task's summary, as `@` hands it on (what was asked, the agent's last reply, the files it changed), 8 KB at a time: a longer one says from which byte (`from`) to read on. Only a task of its project |
 | `start_task` | `title`, `prompt` and optionally `agent`, `workflow` and `goal` (by their ids in `project_status`) and `summaries` (up to 5 tasks of the project, whose summaries the new task's agent is given whole, as files with the prompt) and `after` (tasks of the project that must be finished first, [links.md](links.md#starting-after-other-tasks): the task is made now and starts by itself then, with their work in its copy) and `changes` (up to 10 files or folders it is to change: the answer names the open tasks that change the same, [links.md](links.md#tasks-that-change-the-same-file)): the task is made in the project and started, by the coordinator. At most 3 a turn and 10 it started open at once. One there is no room for waits in line and starts by itself, and the coordinator is told so. When it may only propose, this proposes the task to you instead: the card in Needs you says what it chose, and your Start makes the task so (with summaries or `after`, only in the coordinator's own project) |
+| `end_task` | Closes a task it started itself, at rest, that changed no file: nothing is brought into the project, and the answer stays readable. Refused for any other task. The record names the coordinator, and a message of yours opens the task again |
 
 It reaches the agent of each of the project's tasks with `list_peers` and `send_message`, whatever
 `messages.reach` says but `off`, and each of those agents can message it ("your project's coordinator"). A message is
@@ -66,7 +68,14 @@ another agent's words: it approves nothing, and the limits on messages hold. To 
 the folder with `ask_for_folder`, and you allow it on a card ([shares.md](shares.md)).
 
 It cannot answer a permission request or a question of a task, merge, finish or discard a task, change a workflow, a
-rule or a setting, or reach another project: none of that is a tool, and nothing it says counts as yours.
+rule or a setting, or reach another project: none of that is a tool, and nothing it says counts as yours. Closing its
+own task with `end_task` is the one ending it has, and it can lose no work: a task with any changed file is refused.
+
+A task it started, and that has news it has not looked at yet, waits for the coordinator and not for you: Needs you
+shows it apart ([task-command.md](task-command.md#whose-move-it-is)). Once the coordinator has looked and left it as
+it is, or has been quiet for too long, it is yours. So it is when news has started the coordinator as often as it may in
+a day: it cannot look then. A task you wrote to is yours too, and the coordinator cannot close it until it has written
+to it again.
 
 ## When it runs
 
@@ -78,7 +87,7 @@ When you write to it, and when news of the project starts it; never on a timer. 
   check that passed is not news, nor is one its agent was sent to fix, nor one you asked for;
 - such a task that will not start by itself any more, because one it was to start after was discarded;
 - such a task and another open one that have both changed the same file, once for each file;
-- any task of the project ending (finished, discarded, or in a final step of its workflow), and an item a schedule or
+- any task of the project ending (finished, closed, discarded, or in a final step of its workflow), and an item a schedule or
   a hook made.
 
 A turn of a task it neither started nor messaged is not news. News that comes together is told together, as one

@@ -38,6 +38,9 @@ let asking: Promise<Ended | "in" | null> | null = null;
 /** Did this browser's sign-in end? If so the page is covered, and the answer (true) comes once it is signed in again. */
 export async function signInEnded(): Promise<boolean> {
   if (!back) {
+    // The sign-in of before ends as the password changes, and the new one comes with the answer: asked in between, the
+    // server would say that this browser is signed out.
+    if (changing) await changing;
     asking ??= ask().finally(() => { asking = null; });
     const said = await asking;
     if (!said || said === "in") return false;
@@ -77,6 +80,28 @@ export async function signInAgain(typed: string): Promise<string> {
   const d = await r.json().catch(() => ({}));
   await lookAgain(); // signed in by another tab meanwhile, or the password is gone
   return ended ? d.error || `failed (${r.status})` : "";
+}
+
+let changing: Promise<unknown> | null = null;
+/** What came of a change: nothing wrong, and whether this browser came with a sign-in; or what is wrong, and with which
+ *  field, if it is one's. */
+export type Changed = { ok: true; signedIn: boolean } | { ok: false; error: string; field: "now" | "new" | null };
+
+/** Change the page password. This browser stays signed in, with a new sign-in; every other one ends. */
+export async function changePassword(typedNow: string, typedNew: string): Promise<Changed> {
+  const sent = fetch("/api/password", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ now: typedNow, new: typedNew }) });
+  const mine = changing = sent.catch(() => {});
+  void mine.finally(() => { if (changing === mine) changing = null; });
+  let r: Response;
+  try { r = await sent; } catch {
+    return { ok: false, error: "No answer came from Workroom, so the password may have changed or not. If this page asks for it, try the new one first.", field: null };
+  }
+  const d = await r.json().catch(() => ({}));
+  if (r.ok) return { ok: true, signedIn: d.signed_in === true };
+  if (r.status === 401 && await signInEnded()) return { ok: false, error: "Not done: your sign-in had ended. Do it again now that you are signed in.", field: null };
+  const field = r.status === 401 || r.status === 429 ? "now" : r.status === 400 ? "new" : null;
+  return { ok: false, error: d.error || `failed (${r.status})`, field };
 }
 
 // What is pressed on the cover is not the page's: a dialog open under it would take a press outside it, Escape or the

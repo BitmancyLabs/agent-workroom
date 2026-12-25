@@ -1,6 +1,7 @@
 //! What the page reads: the state, a task's view, its events, its diff and files, the record, consent, and the
 //! record's check.
 
+use super::at_once::{by_task, AtOnce};
 use super::*;
 
 /// When a turn of the task starts by itself, from its row of `resume_after_limit`: at `resumes_at` for one that was cut;
@@ -21,7 +22,7 @@ fn say_resumes(task: &mut Value, row: Option<&Value>) {
 const TO_START: &str = "SELECT t.id AS task_id, r.at, r.held, r.restart, r.tries, r.since, r.cut_turn, \
      q.now AS message_now, q.rest AS message_rest, q.created_ts AS message_since, \
      t.id IN (SELECT to_task FROM messages WHERE state = 'waiting') AS told \
-   FROM tasks t \
+   FROM seen_tasks t \
    LEFT JOIN (SELECT task_id, MAX(at) AS at, MAX(held) AS held, MAX(why = 'restart') AS restart, MAX(tries) AS tries, \
      MAX(since) AS since, MAX(cut_turn) AS cut_turn FROM resume_after_limit GROUP BY task_id) r ON r.task_id = t.id \
    LEFT JOIN queued q ON q.id = (SELECT w.id FROM queued w WHERE w.task_id = t.id AND (w.held = 0 OR w.now = 1) \
@@ -51,36 +52,25 @@ struct StateRows {
     beside: BesideTasks,
 }
 
-/// The rows that say more of the tasks, each with its `task_id`. All but `sessions` have one row a task at most.
+/// The rows that say more of the tasks, each with its `task_id`, besides those that say where each stands
+/// (`at_once.rs`). All but `sessions` have one row a task at most.
 struct BesideTasks {
-    /// How many requests wait (`n`).
-    pending: Vec<Value>,
     sessions: Vec<Value>,
-    /// The latest check.
-    checks: Vec<Value>,
     /// When the task came to its state.
     state_events: Vec<Value>,
     /// The last thing its agent did.
     act_events: Vec<Value>,
-    /// Its agent's last turn, when that has ended.
-    ended: Vec<Value>,
-    /// What starts by itself: the turn that was cut or kept, or a message (`waits.rs`).
-    to_start: Vec<Value>,
 }
 
 impl StateRows {
-    /// Every row of the state, in one call of `Engine::db`: nothing another thread writes comes between two of these
-    /// queries (`page_reads.rs` reads as of one moment; the connection for everything is held throughout).
+    /// Every row of the state, in one call of `Engine::db`, that of [`Engine::at_once`]: nothing another thread writes
+    /// comes between two of these queries (`page_reads.rs` reads as of one moment; the connection for everything is
+    /// held throughout).
     fn read(c: &Connection) -> Result<StateRows, String> {
         let projects = project_folder::all(c)?;
         let tasks = db::rows(
             c,
-            "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC",
-            [],
-        )?;
-        let pending = db::rows(
-            c,
-            "SELECT task_id, COUNT(*) AS n FROM permissions WHERE state = 'pending' GROUP BY task_id",
+            "SELECT * FROM seen_tasks WHERE state != 'discarded' ORDER BY id DESC",
             [],
         )?;
         let sessions = db::rows(
@@ -92,12 +82,7 @@ impl StateRows {
         let waiting = db::rows(
             c,
             "SELECT p.id AS permission_id, p.task_id, p.tool, p.input, p.asked_ts, t.title FROM permissions p \
-             JOIN tasks t ON t.id = p.task_id WHERE p.state = 'pending' AND t.state != 'discarded' ORDER BY p.id",
-            [],
-        )?;
-        let checks = db::rows(
-            c,
-            "SELECT task_id, state, head FROM checks WHERE id IN (SELECT MAX(id) FROM checks GROUP BY task_id)",
+             JOIN seen_tasks t ON t.id = p.task_id WHERE p.state = 'pending' AND t.state != 'discarded' ORDER BY p.id",
             [],
         )?;
         let granted = db::rows(c, "SELECT * FROM project_rules ORDER BY id", [])?;
@@ -113,21 +98,13 @@ impl StateRows {
              WHERE id IN (SELECT MAX(id) FROM events WHERE kind IN ('tool', 'say', 'ask') GROUP BY task_id)",
             [],
         )?;
-        let ended = db::rows(
-            c,
-            "SELECT s.task_id, t.state, t.outcome, t.ended_ts, t.cut_why FROM turns t JOIN sessions s ON s.id = t.session_id \
-             WHERE t.id IN (SELECT MAX(t2.id) FROM turns t2 JOIN sessions s2 ON s2.id = t2.session_id \
-             WHERE s2.role = 'author' GROUP BY s2.task_id) AND t.state != 'running'",
-            [],
-        )?;
         let held = db::rows(
             c,
             "SELECT m.id, m.uid, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
-             t.title AS to_title, f.title AS from_title FROM messages m JOIN tasks t ON t.id = m.to_task \
+             t.title AS to_title, f.title AS from_title FROM messages m JOIN seen_tasks t ON t.id = m.to_task \
              LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
             [],
         )?;
-        let to_start = to_start(c, 0)?;
         Ok(StateRows {
             projects,
             tasks,
@@ -136,13 +113,9 @@ impl StateRows {
             held,
             granted,
             beside: BesideTasks {
-                pending,
                 sessions,
-                checks,
                 state_events,
                 act_events,
-                ended,
-                to_start,
             },
         })
     }
@@ -150,13 +123,9 @@ impl StateRows {
 
 /// What the rows beside the tasks add to each, by the task's id.
 struct TaskFacts {
-    pending: HashMap<i64, Value>,
     sessions: HashMap<i64, Vec<Value>>,
-    checks: HashMap<i64, Value>,
     state_events: HashMap<i64, Value>,
     act_events: HashMap<i64, Value>,
-    ended: HashMap<i64, Value>,
-    to_start: HashMap<i64, Value>,
     /// How many messages to the task are held for the person.
     held: HashMap<i64, usize>,
 }
@@ -175,21 +144,17 @@ impl TaskFacts {
             *held.entry(m["to_task"].as_i64().unwrap_or(0)).or_default() += 1;
         }
         TaskFacts {
-            pending: by_task(rows.pending),
             sessions,
-            checks: by_task(rows.checks),
             state_events: by_task(rows.state_events),
             act_events: by_task(rows.act_events),
-            ended: by_task(rows.ended),
-            to_start: by_task(rows.to_start),
             held,
         }
     }
 
     /// Put on a task what its own rows say.
-    fn add_to(&self, task: &mut Value) {
+    fn add_to(&self, task: &mut Value, every: &AtOnce) {
         let tid = task["id"].as_i64().unwrap_or(0);
-        task["last_turn"] = self.ended.get(&tid).map_or(Value::Null, last_turn_of);
+        task["last_turn"] = every.ended.get(&tid).map_or(Value::Null, last_turn_of);
         // For the Overview: when it came to its state, and the last thing its agent did.
         task["state_ts"] = match self.state_events.get(&tid) {
             Some(e) => e["ts"].clone(),
@@ -197,24 +162,17 @@ impl TaskFacts {
         };
         task["activity"] = self.act_events.get(&tid).map_or(Value::Null, activity_of);
         // One with a turn that was cut or kept: Workroom starts it by itself at this time.
-        say_resumes(task, self.to_start.get(&tid));
-        let waiting = self.pending.get(&tid).and_then(|p| p["n"].as_i64());
-        task["pending"] = json!(waiting.unwrap_or(0));
+        say_resumes(task, every.to_start.get(&tid));
+        task["pending"] = json!(every.pending.get(&tid).copied().unwrap_or(0));
         task["messages_held"] = json!(self.held.get(&tid).copied().unwrap_or(0));
         let (cost, no_cost) = cost_of(self.sessions.get(&tid).map_or(&[], Vec::as_slice));
         task["cost_usd"] = cost;
         task["no_cost"] = json!(no_cost);
         // The task's latest check, and whether it ran on the commit the task is at.
-        task["check"] = self.checks.get(&tid).map_or(Value::Null, |c| {
+        task["check"] = every.checks.get(&tid).map_or(Value::Null, |c| {
             json!({"state": c["state"], "current": c["head"] != "" && c["head"] == task["head_sha"]})
         });
     }
-}
-
-fn by_task(rows: Vec<Value>) -> HashMap<i64, Value> {
-    rows.into_iter()
-        .map(|r| (r["task_id"].as_i64().unwrap_or(0), r))
-        .collect()
 }
 
 /// How a task's last turn ended, from its row.
@@ -381,8 +339,13 @@ impl Engine {
 
     /// Put on every task what its own rows say (`facts`), its place in the line for room and in its workflow, and
     /// whether it is a quick chat.
-    fn add_to_tasks(&self, tasks: &mut [Value], facts: &TaskFacts, chats_id: Option<&Value>) {
-        let mut versions = HashMap::new();
+    fn add_to_tasks(
+        &self,
+        tasks: &mut [Value],
+        facts: &TaskFacts,
+        every: &AtOnce,
+        chats_id: Option<&Value>,
+    ) {
         // The tasks that wait in line for room (what for, and how many are ahead), or for other tasks to be finished.
         let mut in_line = self.waits_view();
         // And those with a heavy command that waits for the machine (`check_line.rs`).
@@ -391,12 +354,12 @@ impl Engine {
         // And those whose finished work waits to go into the project (`finish_line.rs`).
         let mut finished = self.finish_view();
         for task in tasks.iter_mut() {
-            facts.add_to(task);
+            facts.add_to(task, every);
             // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
-            task["ended_in"] = self.ended_in_flow(task, &mut versions);
+            task["ended_in"] = self.ended_in_flow(task, &mut every.versions.borrow_mut());
             let tid = task["id"].as_i64().unwrap_or(0);
             let line = in_line.remove(&tid).unwrap_or(Value::Null);
-            task["waits"] = self.waits_for(task, facts.to_start.get(&tid), &all);
+            task["waits"] = self.waits_for(task, every.to_start.get(&tid), &all);
             task["line"] = self.say_line(tid, line, &task["waits"], &all);
             task["command_waits"] = heavy.remove(&tid).unwrap_or(Value::Null);
             task["own_words_tries"] = json!(self.own_words_tries(tid));
@@ -412,11 +375,13 @@ impl Engine {
         }
     }
 
-    /// Everything the page shows of all there is (`GET /api/state`). What it says of projects, tasks and requests is
-    /// from rows read in one go ([`StateRows::read`]).
-    pub fn state(&self) -> R<Value> {
+    /// Everything the page shows of all there is, but for whose move each task waits for ([`Engine::state`]), and the
+    /// rows that say it. What it says of projects, tasks and requests is from rows read in one go
+    /// ([`StateRows::read`]).
+    pub(super) fn state_read(&self) -> R<(Value, AtOnce)> {
         let agents = self.agents();
         let agent = &agents.every;
+        let (rows, every) = self.at_once(None, StateRows::read)?;
         let StateRows {
             mut projects,
             mut tasks,
@@ -425,7 +390,7 @@ impl Engine {
             held,
             granted,
             beside,
-        } = self.db(StateRows::read)?;
+        } = rows;
         let waiting = self.requests_waiting(waiting);
         let held = held_messages(held);
         // The quick chats' project is Workroom's own, not one of the person's: its tasks say they are chats.
@@ -438,8 +403,11 @@ impl Engine {
             self.add_to_project(project, &agents, &granted);
         }
         let facts = TaskFacts::of(beside, &held);
-        self.add_to_tasks(&mut tasks, &facts, chats_id.as_ref());
-        Ok(json!({
+        self.add_to_tasks(&mut tasks, &facts, &every, chats_id.as_ref());
+        let (proposals, shares) = (self.open_proposals(), self.open_shares());
+        let state = json!({
+            // What waits for the person: how much, which tasks, and which wait for somebody else. `whose_move.rs` fills it.
+            "needs_you": null,
             "product": "Workroom",
             "version": env!("CARGO_PKG_VERSION"),
             "home": self.home.to_string_lossy(),
@@ -469,11 +437,11 @@ impl Engine {
             "waiting": waiting,
             "held_messages": held,
             // Follow-up tasks agents proposed, waiting for the person to start or dismiss (`proposals.rs`).
-            "proposals": self.open_proposals(),
+            "proposals": proposals,
             // Changes of an agent's notes that an agent suggested, waiting for the person (`suggestions.rs`).
             "suggestions": self.open_suggestions(),
             // Folders agents asked to read, waiting for the person to pick and allow, or say no (`shares.rs`).
-            "shares": self.open_shares(),
+            "shares": shares,
             // Links between tasks (`links.rs`): each `blocks` link says whether its blocker has ended.
             "links": self.state_links(),
             // Requests between goals that are open, or were answered in the last day (`requests.rs`).
@@ -483,7 +451,8 @@ impl Engine {
             "consent_needed": self.require_consent().is_err(),
             // The restart of Workroom that waits for running work to end, if one does (`restart.rs`).
             "restart": self.restart_view(),
-        }))
+        });
+        Ok((state, every))
     }
 
     pub(super) fn parse_events(rows: Vec<Value>) -> Vec<Value> {
@@ -634,6 +603,8 @@ impl Engine {
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
         // offered, and what the workflow last did.
         let workflow = self.flow_view(&task, acted_on.has(&task));
+        // Handed on to whose move it is, which is said after this view is read (`whose_move.rs`, `with_move`).
+        task["acted_on"] = json!(acted_on.has(&task));
         // The step that ended its workflow, as the state's list of tasks says it: the page reads it here too.
         task["ended_in"] = self.ended_in_flow(&task, &mut HashMap::new());
         // Who speaks in it now, and what it runs as, in the person's words (an account's label, not its id).
@@ -795,6 +766,7 @@ impl Engine {
         actions: Option<&str>,
         limit: usize,
     ) -> R<Value> {
+        self.no_side_as_task(&task_id.unwrap_or(0).to_string())?;
         let (total, entries) = self.record_last(limit, &mut asked(task_id, actions))?;
         Ok(json!({"total": total, "entries": entries}))
     }

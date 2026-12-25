@@ -16,7 +16,8 @@
 //! - **Read with gh**, from the repository the push went to (its owner and name read from the remote's address, so a
 //!   fork's checks are read from the fork). The commit's check runs, waited for until every one has ended and every
 //!   check suite with runs is complete (a job waiting on another has no run yet), for [`CI_WAIT`] at most; a failed
-//!   one's log, when it is a GitHub Actions job, for the lines that say a failure and its last lines.
+//!   one's log, when it is a GitHub Actions job, for the lines that say a failure, with a few
+//!   around the first of them, and the end of the step that failed ([`log_words`]).
 //! - **The same result as a local check.** It is kept, shown, recorded and sent back to the agent as any check is.
 //!   What the agent's code cannot have caused (a cancelled run, one waiting for approval, a run the CI could not
 //!   start, the wait running out) ends with an error, which goes to the person, not back to the agent. A short run
@@ -36,6 +37,7 @@
 
 use super::check::{tail, CheckEnd};
 use super::*;
+use std::collections::BTreeSet;
 
 /// The branch a task's commit is pushed to for its check, before the task's name (`workroom-check/t7`).
 pub(super) const CI_BRANCH: &str = "workroom-check/";
@@ -60,8 +62,16 @@ const NOTHING: [&str; 2] = ["skipped", "neutral"];
 /// The longest a failed run lasts that can be the echo of one that did not run to its end ([`verdict`]): a job that
 /// only reports on the others takes seconds, one that builds or tests takes longer.
 const ECHO_SECS: i64 = 120;
-/// The last lines kept of a failed job's log.
+/// The lines kept up to the end of a failed job's step, or of its log.
 const LOG_LINES: usize = 25;
+/// What stands above a job's lines that said a failure, and above its last lines.
+const SAID: &str = "Lines that said something failed:";
+const STEP_END: &str = "The last lines up to the end of the step that failed:";
+const LOG_END: &str = "Its last lines:";
+/// The lines kept before and after a line that said a failure, and the most bytes kept of each.
+const LINES_BEFORE: usize = 8;
+const LINES_AFTER: usize = 5;
+const MAX_AROUND: usize = 200;
 /// The most of a failed job's log read: a long log's failures are often at its end.
 const MAX_LOG: u64 = 32 << 20;
 /// gh's answers about a commit's check runs and suites, a line each (its `--jq`).
@@ -147,25 +157,70 @@ fn without_time(line: &str) -> &str {
     }
 }
 
-/// What a failed job's log says: its lines that said a failure, then its last lines.
+/// What a failed job's log says: its lines that said a failure, the first of them with a few lines around (at most half
+/// as many lines more), then the last lines up to the end of the step that failed, not the clean-up after it. A log
+/// that does not say where a failed step ended gives its own last lines.
 pub(super) fn log_words(log: &str) -> String {
     let lines: Vec<&str> = log.lines().map(without_time).collect();
-    let said: Vec<&str> = lines
-        .iter()
-        .copied()
-        .filter(|l| check_fix::says_failure(l))
+    let said: Vec<usize> = (0..lines.len())
+        .filter(|&i| check_fix::says_failure(lines[i]))
         .take(check_fix::MAX_SEEN)
         .collect();
-    let from = lines.len().saturating_sub(LOG_LINES);
+    let step_end = lines
+        .iter()
+        .rposition(|l| l.starts_with("##[error]Process completed with exit code "));
+    let (heading, end) = match step_end {
+        Some(i) => (STEP_END, i + 1),
+        None => (LOG_END, lines.len()),
+    };
+    let from = end.saturating_sub(LOG_LINES);
+    let most = said.len() + (said.len() + end - from) / 2;
+    let mut shown: BTreeSet<usize> = said.iter().copied().collect();
+    for &at in &said {
+        let before = at.saturating_sub(LINES_BEFORE)..at;
+        for i in before.rev().chain(at + 1..=at + LINES_AFTER) {
+            if i < from && shown.len() < most {
+                shown.insert(i);
+            }
+        }
+    }
     let mut out = String::new();
-    if !said.is_empty() {
-        out.push_str("Lines that said something failed:\n");
-        out.push_str(&said.join("\n"));
+    if !shown.is_empty() {
+        out.push_str(SAID);
         out.push('\n');
     }
-    out.push_str("Its last lines:\n");
-    out.push_str(&lines[from..].join("\n"));
+    for i in shown {
+        if said.contains(&i) {
+            out.push_str(lines[i]);
+        } else {
+            // Secrets are hidden first: one that the cut went through would not be known as one.
+            out.push_str(&clip(&redact(lines[i]), MAX_AROUND));
+        }
+        out.push('\n');
+    }
+    out.push_str(&format!("{heading}\n{}", lines[from..end].join("\n")));
     out
+}
+
+/// What an agent is sent of a check's output that holds failed jobs' logs: the first one's words alone, so that those
+/// of the others cannot push its error out. None where it holds no log.
+pub(super) fn first_job(output: &str) -> Option<String> {
+    let lines: Vec<&str> = output.trim_end().lines().collect();
+    let words = lines
+        .iter()
+        .position(|l| [SAID, STEP_END, LOG_END].contains(l))?;
+    let ends = FAILED.map(|end| format!(": {end} http"));
+    let next_job = |l: &&str| l.starts_with("== ") && ends.iter().any(|end| l.contains(end));
+    let end = lines[words..]
+        .iter()
+        .position(next_job)
+        .map_or(lines.len(), |n| words + n);
+    // From the job's own heading, the line above.
+    let mut told = lines[words.saturating_sub(1)..end].join("\n");
+    if end < lines.len() {
+        told.push_str("\n(What the other failed jobs said is left out here.)");
+    }
+    Some(told)
 }
 
 /// One check of a commit: its id, name, whether it ended, how, its page, and when it began, when it ended and which
@@ -322,22 +377,50 @@ fn unfinished_runs(runs: &[Run]) -> Vec<String> {
     workflow_runs(runs.iter().filter(|r| !r.2))
 }
 
+/// Whether a file's name without its ending is a made-up name (`check_ci`, `pages-task`, `TaskView`, `HTTPServer`,
+/// `step22`) and not a word a sentence may hold for other reasons (`record`, `Record`, `README`).
+fn made_up(stem: &str) -> bool {
+    let mixed =
+        stem.chars().skip(1).any(char::is_uppercase) && stem.chars().any(char::is_lowercase);
+    mixed
+        || stem
+            .chars()
+            .any(|c| c == '_' || c == '-' || c.is_ascii_digit())
+}
+
 /// The first of the `files` a commit changed that the words of a failed job name: by its whole name (`flow_x.py`), or
-/// by its name without the ending when that has six letters or more (`check_ci` in `engine::check_ci::tests`), and
-/// never as a part of a longer name. This is how Workroom tells a failure the change may have caused from one it
-/// cannot have: a guess from names, so one that names no changed file can still be the change's.
+/// by its name without the ending when that has six letters or more, and never as a part of a longer name. A name
+/// without its ending that is an ordinary word counts only where it is joined to another name, as in a path
+/// (`engine::restart::tests`, `app.restart`, `restart.test.ts`, `src/restart`): "every step in the record says
+/// which person" does not name `docs/record.md`. This is how Workroom tells a failure the change may have caused
+/// from one it cannot have: a guess from names, so one that names no changed file can still be the change's.
 fn names_changed<'a>(words: &str, files: &'a [String]) -> Option<&'a str> {
     let part = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
-    let whole = |name: &str| {
+    // Joined to a name before it or after it: by `::`, by a `/` before it (`./restart`, `x/restart`), or by a `.` or a
+    // `/` with a name right beyond it (a full stop at a sentence's end joins nothing).
+    let joined = |before: &str, after: &str| {
+        let named = |c: Option<char>| c.is_some_and(part);
+        before.ends_with("::")
+            || after.starts_with("::")
+            || before.ends_with('/')
+            || named(before.strip_suffix('.').and_then(|r| r.chars().next_back()))
+            || ['.', '/']
+                .iter()
+                .any(|&j| named(after.strip_prefix(j).and_then(|r| r.chars().next())))
+    };
+    let stands = |name: &str, in_a_path: bool| {
         words.match_indices(name).any(|(at, _)| {
-            !words[..at].chars().next_back().is_some_and(part)
-                && !words[at + name.len()..].chars().next().is_some_and(part)
+            let (before, after) = (&words[..at], &words[at + name.len()..]);
+            !before.chars().next_back().is_some_and(part)
+                && !after.chars().next().is_some_and(part)
+                && (!in_a_path || joined(before, after))
         })
     };
     files.iter().map(String::as_str).find(|f| {
         let name = f.rsplit('/').next().unwrap_or(f);
         let stem = name.split('.').next().unwrap_or(name);
-        (!name.is_empty() && whole(name)) || (stem.len() >= 6 && stem != name && whole(stem))
+        (!name.is_empty() && stands(name, false))
+            || (stem.chars().count() >= 6 && stem != name && stands(stem, !made_up(stem)))
     })
 }
 
@@ -1072,6 +1155,80 @@ mod tests {
         assert_eq!(without_time("a plain line"), "a plain line");
     }
 
+    /// A log as GitHub Actions writes it: each line with its time.
+    fn actions_log(lines: &[String]) -> String {
+        lines
+            .iter()
+            .map(|l| format!("2026-12-21T00:20:21.0252745Z {l}\n"))
+            .collect()
+    }
+
+    fn numbered(what: &str, n: usize) -> Vec<String> {
+        (1..=n).map(|i| format!("{what} {i}")).collect()
+    }
+
+    /// The words of a job whose step said `failure`, then `closing` lines more, and ended; then came the clean-up,
+    /// more lines than are kept of a log's end.
+    fn failed_job(failure: &str, closing: usize) -> String {
+        let mut lines = numbered("compiling part", 60);
+        lines.extend(failure.lines().map(str::to_string));
+        lines.extend(numbered("closing part", closing));
+        lines.extend([EXIT.into(), "Post job cleanup.".into()]);
+        lines.extend(numbered("[command]/usr/bin/git config --unset-all", 30));
+        lines.push("Cleaning up orphan processes".into());
+        log_words(&actions_log(&lines))
+    }
+
+    const TRACEBACK: &str = "Traceback (most recent call last):\n  File \"/runner/_work/widget/widget/build.py\", line 41, in <module>\n    main()\n  File \"/runner/_work/widget/widget/build.py\", line 30, in main\n    total = add(1, None)\n  File \"/runner/_work/widget/widget/calc.py\", line 7, in add\n    return a + b\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'";
+    const EXIT: &str = "##[error]Process completed with exit code 1.";
+
+    #[test]
+    fn a_failed_steps_own_lines_are_handed_over_not_the_clean_up_after_it() {
+        let words = failed_job(&format!("{}\n{TRACEBACK}", "x".repeat(5000)), 40);
+        assert!(
+            words.contains(&format!("x… (4800 more bytes not shown)\n{TRACEBACK}\n")),
+            "the traceback is whole, and a long line says truly what is left out of it:\n{words}"
+        );
+        assert!(words.starts_with(SAID) && !words.contains("/usr/bin/git"));
+        assert!(words.ends_with(&format!("closing part 40\n{EXIT}")));
+        let sent = check_fix::fix_prompt("make test", "it failed", &words, 1, 2);
+        assert!(sent.contains(TRACEBACK), "{sent}");
+        // Of many failures every line is there, and the lines around add at most half (two headings aside).
+        let many = failed_job(&format!("{TRACEBACK}\n").repeat(60), 40);
+        let said = many.matches("TypeError: ").count();
+        assert_eq!(said, check_fix::MAX_SEEN);
+        assert!(many.lines().count() <= (said + LOG_LINES) * 3 / 2 + 2);
+    }
+
+    /// Two jobs failed, each within the last lines of its step: the agent is sent the first failure whole.
+    #[test]
+    fn a_second_failed_job_does_not_push_out_the_error_of_the_first() {
+        let test = "ERROR: test_add (tests.test_calc.CalcTest.test_add)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/runner/_work/widget/widget/tests/test_calc.py\", line 9, in test_add\n    self.check(1, 2)\n  File \"/runner/_work/widget/widget/tests/test_calc.py\", line 5, in check\n    self.assertEqual(add(a, b), 4)\nAssertionError: 3 != 4";
+        let first = failed_job(test, 5);
+        let second = first.replace("test_add", "test_page");
+        let sent = check_fix::told_end(&format!(
+            "[Workroom] pushed\n\n== unit: failure https://ci.example/1\n{first}\n\n== page: failure https://ci.example/2\n{second}\n"
+        ));
+        assert!(
+            sent.contains(test) && sent.contains(&format!("closing part 5\n{EXIT}\n")),
+            "{sent}"
+        );
+        assert!(
+            !sent.contains("test_page") && sent.contains("other failed jobs"),
+            "{sent}"
+        );
+    }
+
+    #[test]
+    fn a_log_with_no_end_of_a_failed_step_gives_its_last_lines() {
+        let lines = numbered("compiling part", 60);
+        let last = lines[35..].join("\n");
+        assert_eq!(
+            log_words(&actions_log(&lines)),
+            format!("Its last lines:\n{last}")
+        );
+    }
+
     #[test]
     fn a_failed_check_stops_the_workflow_runs_that_still_run_and_nothing_else() {
         let run = |id: i64, done: bool, end: &str, page: &str| {
@@ -1350,6 +1507,73 @@ mod tests {
             None
         );
         assert_eq!(names_changed("anything", &[]), None);
+    }
+
+    #[test]
+    fn an_ordinary_word_in_a_line_does_not_name_the_file_called_so() {
+        let files: Vec<String> = [
+            "docs/record.md",
+            "docs/agents.md",
+            "crates/workroom/src/engine/restart.rs",
+            "web/src/task/TaskView.tsx",
+        ]
+        .map(String::from)
+        .to_vec();
+        let named = |words: &str| names_changed(words, &files);
+        // Seen on a real check: lines of tests that passed, which hold the word and not the file.
+        assert_eq!(
+            named("ok   every step of a person in h-check-ci's record says which person"),
+            None
+        );
+        assert_eq!(named("ok   the agents of a project are listed"), None);
+        assert_eq!(
+            named("the restart waited for the check, then it failed"),
+            None
+        );
+        // The file by its whole name, and the word in a path of code, still name it.
+        assert_eq!(named("see docs/record.md, line 40"), Some("docs/record.md"));
+        assert_eq!(
+            named("test engine::restart::tests::it_waits ... FAILED"),
+            Some("crates/workroom/src/engine/restart.rs")
+        );
+        assert_eq!(
+            named("thread 'record::tests::a' panicked"),
+            Some("docs/record.md")
+        );
+        // A made-up name is no ordinary word: it names its file wherever it stands.
+        assert_eq!(
+            named("Error: TaskView did not render"),
+            Some("web/src/task/TaskView.tsx")
+        );
+        // Joined to another name, as paths are written in other languages' output too.
+        for line in [
+            "FAIL src/restart.test.ts",
+            "ModuleNotFoundError: No module named 'app.restart'",
+            "FAIL: test_waits (tests.restart.Waits)",
+            "FAIL example.com/x/restart 0.01s",
+            "Cannot find module './restart'",
+        ] {
+            assert_eq!(
+                named(line),
+                Some("crates/workroom/src/engine/restart.rs"),
+                "{line}"
+            );
+        }
+        // A full stop at a sentence's end joins nothing, nor does one with a blank after it.
+        assert_eq!(named("it waited for the restart."), None);
+        assert_eq!(named("after the restart. Then it failed"), None);
+        for (stem, is) in [
+            ("check_ci", true),
+            ("pages-task", true),
+            ("TaskView", true),
+            ("HTTPServer", true),
+            ("step22", true),
+            ("record", false),
+            ("Record", false),
+            ("README", false),
+        ] {
+            assert_eq!(made_up(stem), is, "{stem}");
+        }
     }
 
     #[test]

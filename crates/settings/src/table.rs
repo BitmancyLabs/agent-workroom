@@ -385,7 +385,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 8] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 44] = [
+pub const SETTINGS: [Setting; 45] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -485,13 +485,30 @@ pub const SETTINGS: [Setting; 44] = [
             unit: "minutes",
             zero: "do not wait",
         },
-        "how many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile, except a command that a workflow runs. A command that an earlier restart cut is waited for past this time, until it ends by itself, 45 minutes from its start at the most (default 10; 0: do not wait)",
+        "how many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile. A command that an earlier restart cut is waited for past this time, until it ends by itself, 45 minutes from its start at the most (default 10; 0: do not wait)",
     )
     .default("10")
     .page(
         "general",
         "How long an update waits for running commands",
         "How many minutes a restart of Workroom, such as for an update, waits at most for checks and other long commands that are running to end. It does not wait for agents' turns: a turn that runs is cut and goes on by itself after the restart. No new turn and no new check starts meanwhile. A check that an earlier restart ended is waited for longer: until it is through, up to 45 minutes from its start. 0: it does not wait.",
+    )
+    .empty_is_default(),
+    Setting::new(
+        MAKER_QUIET_HOURS,
+        "WORKROOM_MAKER_QUIET_HOURS",
+        Shape::Count {
+            most: 30 * 24,
+            unit: "hours",
+            zero: "it stays with them",
+        },
+        "how many hours a task that a script, a coordinator or another task drives waits for them to look at it before it is said to wait for you (default 4; 0: it stays with them)",
+    )
+    .default("4")
+    .page(
+        "general",
+        "A task goes to you when its maker is quiet",
+        "Some tasks are looked after by a script, a coordinator or another task. How many hours such a task waits for them before Workroom says it waits for you. 0: it stays with them.",
     )
     .empty_is_default(),
     Setting::new(
@@ -1071,7 +1088,7 @@ pub const PROJECT_KEYS: [&str; 12] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 31] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 32] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

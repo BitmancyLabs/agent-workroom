@@ -14,8 +14,8 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT t.id AS id FROM tasks t JOIN workflow_versions v ON v.sha = t.workflow_sha \
-                     WHERE t.state NOT IN ('merged', 'discarded') AND v.parsed LIKE '%\"stall_secs\"%'",
+                    "SELECT t.id AS id FROM seen_tasks t JOIN workflow_versions v ON v.sha = t.workflow_sha \
+                     WHERE t.state NOT IN ('merged', 'done', 'discarded') AND v.parsed LIKE '%\"stall_secs\"%'",
                     [],
                 )
             })
@@ -63,6 +63,10 @@ impl Engine {
         }
         // Waiting for the project's check, which runs: something does run. It has a time limit of its own.
         if flow.waits_for_check() && lock(&self.checking).contains_key(&task_id) {
+            return None;
+        }
+        // Its command waits for a place on this machine: that is no time the item took.
+        if flow.waits_for_command() {
             return None;
         }
         // A paused project runs nothing, its workflow's moves included.

@@ -193,11 +193,11 @@ struct Seen {
 }
 
 impl Engine {
-    /// Whose notes the agent at work on a task may suggest a change of; none for work with no named agent, or for one
-    /// the person lets suggest nothing. What its tools are.
+    /// Whose notes the agent at work on a task may suggest a change of; none for work with no named agent, for one
+    /// the person lets suggest nothing, or for a side question. What its tools are.
     pub(super) fn may_suggest_for(&self, task_id: i64) -> Option<May> {
         let task = self.task(task_id).ok()?;
-        if task.named_agent.is_empty() {
+        if task.named_agent.is_empty() || task.side_of != 0 {
             return None;
         }
         may_suggest(&named_agent(&self.org_of_task(task_id), &task.named_agent).ok()?)
@@ -258,6 +258,9 @@ impl Engine {
         name: &str,
         args: &Value,
     ) -> R<String> {
+        if self.is_side(task_id) {
+            return Err(no(403, "a side question suggests nothing"));
+        }
         let _one = lock(&SAVING_ORG_FILES);
         let by = self.suggester(task_id, turn_id)?;
         match name {
@@ -282,8 +285,8 @@ impl Engine {
             ));
         }
         for t in &a.tasks {
-            // One of another organization is answered like one that is not there.
-            if self.task(*t).is_err() || self.org_of_task(*t) != by.org {
+            // One of another organization is answered like one that is not there, and so is a side question.
+            if self.task(*t).map_or(true, |t| t.side_of != 0) || self.org_of_task(*t) != by.org {
                 return Err(no(
                     400,
                     format!("there is no task {t} in your organization"),
@@ -418,7 +421,11 @@ impl Engine {
                 task.agent_learned
             ));
         }
-        let Some(may) = self.may_suggest_for(task.id) else {
+        // An attempt suggests nothing before it is kept (`NOT_YET`, engine/attempts.rs).
+        let Some(may) = self
+            .may_suggest_for(task.id)
+            .filter(|_| !self.is_unkept_attempt(task.id))
+        else {
             return out;
         };
         out.push_str(

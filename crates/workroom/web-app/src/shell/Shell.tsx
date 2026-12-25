@@ -28,12 +28,13 @@ import { useOrg } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place, setCovered, useBeside, useRoute, type View } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
-import { plural, stageOf } from "../lib/words";
+import { isClosed, plural, stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
 import { keysAsked, useKeyWords, withKeys } from "../lib/keys";
 import { SIDE_KEY, useKeptOpen } from "../lib/panels";
 import { usePageKeys } from "./pageKeys";
 import { live, type LiveStatus } from "../live";
+import { SideView } from "../task/Sides";
 import { TaskView } from "../task/TaskView";
 import { BellPhone, BellRow } from "./Bell";
 import { Beside } from "./Beside";
@@ -44,6 +45,7 @@ import { AskName } from "./AskName";
 import { pages, type Icon } from "./places";
 import { frameClass, pageOf, wantOf } from "./PlaceView";
 import { STAGE_DOT } from "./stageDot";
+import { ByWorkspace } from "./ByWorkspace";
 import { Restarting } from "./Restarting";
 import { Updated } from "./Updated";
 import { openNews, WhatsNew } from "./WhatsNew";
@@ -68,7 +70,7 @@ import { openSetup } from "../lib/openSetup";
 import ProjectPage from "../pages/Project";
 import { Fetched, WaitingDialog } from "@/components/app/fetched";
 import { LATER, laterPages, type Pages } from "../lib/later";
-import { forgetDrafts } from "../chat/drafts";
+import { signedIn, signOut } from "./signOut";
 import { useRooms } from "../lib/rooms";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -190,6 +192,7 @@ export function Shell() {
           <section id="view-sandbox" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("sandbox")}>{isReady && route.view === "sandbox" && <SandboxView />}</section>
           {/* The pages built from the kit: styled by its classes, not page.css. */}
           <section id="view-project" className="view kit wb-enter fill-mode-backwards" hidden={!shows("project")}>{isOpen && route.view === "project" && <ProjectPage key={route.n} />}</section>
+          <section id="view-side" className="view kit wb-enter fill-mode-backwards" hidden={!shows("side")}>{isOpen && route.view === "side" && <SideView />}</section>
           {LATER.map((v) => (
             <section key={v} id={`view-${v}`} className="view kit wb-enter fill-mode-backwards" hidden={!shows(v)}>{isOpen && route.view === v && <Fetched part={laterPages}>{({ KIT_PAGES }) => { const P = KIT_PAGES[v]; return <P key={route.n} />; }}</Fetched>}</section>
           ))}
@@ -414,7 +417,7 @@ function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
   );
 }
 
-// A project's tasks in the side column: those not archived, then the three newest merged ones, then a line that shows
+// A project's tasks in the side column: those not archived, then the three newest that have ended, then a line that shows
 // or hides the archived ones. Archiving the task that is open takes it out of the list at once too, as Claude Code does
 // and as the note says ("It left the list"); the task stays open where it is.
 function ProjectTasks({ tasks, projectId, openId }: { tasks: Task[]; projectId: number; openId: number | null }) {
@@ -423,8 +426,8 @@ function ProjectTasks({ tasks, projectId, openId }: { tasks: Task[]; projectId: 
   const archived = tasks.filter((t) => !shown(t));
   return (
     <>
-      {tasks.filter((t) => t.state !== "merged" && shown(t)).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
-      {tasks.filter((t) => t.state === "merged" && shown(t)).slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+      {tasks.filter((t) => !isClosed(t) && shown(t)).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+      {tasks.filter((t) => isClosed(t) && shown(t)).slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
       {archived.length ? (
         <SidebarMenuItem>
           <SidebarMenuButton size="sm" className="archived-toggle pl-3 text-xs text-muted-foreground" data-project={projectId} aria-expanded={showArchived}
@@ -540,7 +543,7 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
             <SidebarGroupLabel className="font-mono text-[11px]">Projects</SidebarGroupLabel>
             <SidebarGroupAction id="project-new" title="Add a project" aria-label="Add a project" onClick={() => { close(); openProjectDialog(); }}><Plus /></SidebarGroupAction>
             <div id="projects" className="flex flex-col gap-2">
-              {!here ? null : projects.length ? projects.map((p) => (
+              {!here ? null : projects.length ? <ByWorkspace here={here} projects={projects}>{(p) => (
                 <div className="project" data-project={p.id} key={p.id}>
                   <div className={cn("pname group/p flex items-center gap-1 rounded-md pr-1 text-[13px] font-semibold", projectOpen === p.id && "bg-sidebar-accent text-sidebar-accent-foreground")}>
                     {/* The project's name opens its own page: its tasks by where they stand, its box, what every task starts with. */}
@@ -558,7 +561,7 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
                     <ProjectTasks tasks={tasks.filter((t) => t.project_id === p.id)} projectId={p.id} openId={openId} />
                   </SidebarMenu>
                 </div>
-              )) : <div className="empty-note px-2 text-xs text-muted-foreground">{here.projects.length ? "Every project here is archived. Tasks lists them." : `${noProjectYet(here)}. The + beside Projects adds one.`}</div>}
+              )}</ByWorkspace> : <div className="empty-note px-2 text-xs text-muted-foreground">{here.projects.length ? "Every project here is archived. Tasks lists them." : `${noProjectYet(here)}. The + beside Projects adds one.`}</div>}
             </div>
           </SidebarGroup>
         </SidebarContent>
@@ -601,18 +604,6 @@ function TeamChats({ view, close }: { view: View; close: () => void }) {
       </SidebarMenu>
     </SidebarGroup>
   );
-}
-
-// A browser that signed in with the page password (the sign-in page marks it: the session cookie is out of the page's
-// reach, and this user's own browser on the machine never signs in) is offered Sign out. It ends the session on the
-// server (POST /api/signout); the page then loads again, which shows the sign-in page.
-const SIGNED_IN = "workroom.signed-in";
-const signedIn = () => { try { return localStorage.getItem(SIGNED_IN) === "1"; } catch { return false; } };
-async function signOut() {
-  try { await api("POST", "/api/signout"); } catch (e) { return toast((e as Error).message, true); }
-  try { localStorage.removeItem(SIGNED_IN); } catch { /* nothing kept */ }
-  forgetDrafts();
-  location.reload();
 }
 
 // The bottom-left corner: Settings, where it is easy to find, and a menu of the rest (the record, the sandbox, light

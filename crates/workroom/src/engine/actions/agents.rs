@@ -575,17 +575,7 @@ impl Engine {
         }
         // The person's reason for the outcome they chose by hand, when they gave one and no agent was told yet.
         let choice = self.flow_kept(task_id, "choice");
-        let chose = choice["message"]
-            .as_str()
-            .filter(|m| !m.is_empty())
-            .map(|m| match choice["moved"].as_str() {
-                // A move by hand says where the person put the item, not an outcome word.
-                Some(how) => format!("The person {how}: {m}"),
-                None => format!(
-                    "The person chose {}: {m}",
-                    choice["word"].as_str().unwrap_or("an outcome")
-                ),
-            });
+        let chose = outcomes::choice_told(&choice);
         if let Some(chose) = &chose {
             parts.push(chose.clone());
         }
@@ -705,6 +695,7 @@ impl Engine {
         let listens = self.task(task_id).ok().is_some_and(|t| {
             steps_own
                 && t.state != "merged"
+                && t.state != "done"
                 && self
                     .version(&t.workflow_sha)
                     .ok()

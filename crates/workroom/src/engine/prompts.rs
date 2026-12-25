@@ -293,7 +293,7 @@ impl Engine {
         let tasks = self.db(|c| {
             db::rows(
                 c,
-                "SELECT id, title, org, workflow_sha FROM tasks WHERE state NOT IN ('merged', 'discarded') \
+                "SELECT id, title, org, workflow_sha FROM seen_tasks WHERE state NOT IN ('merged', 'done', 'discarded') \
                  AND workflow != ?1 ORDER BY id",
                 params![workflows::BUILTIN],
             )

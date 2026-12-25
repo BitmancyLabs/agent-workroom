@@ -285,9 +285,9 @@ def heavy_commands_look(base, others):
         pid = h.ok("POST", "/api/projects", {"path": str(base / name), "keep_history": True})["id"]
         return pid, h.ok("POST", f"/api/projects/{pid}/own-words", {"text": "\n".join(samples.TEXT_SENTENCES)})["task"]
 
-    def in_use(pid, making):
+    def in_use(pid, making, shown):
         h.wait(making, idle)
-        h.ok("POST", f"/api/projects/{pid}/own-words/yes", {"tree": own(pid)["shown"]["tree"]})
+        h.ok("POST", f"/api/projects/{pid}/own-words/yes", {"tree": shown["tree"]})
         h.finish(making)
         until(lambda: own(pid)["used"], "the check to be in use")
 
@@ -304,21 +304,22 @@ def heavy_commands_look(base, others):
     looked = record_of(h, making, "check.described")
     check(shown["state"] == "ready" and looked and looked[0]["ok"] and still(),
           "the look at the files and the trial start with little memory free, and a project's own check waits on", json.dumps([shown["state"], shown["why"], looked, waits(theirs)])[:800])
-    in_use(pid, making)
+    in_use(pid, making, shown)
     t = asks(pid)
     ran = until(lambda: record_of(h, t, "check.quick"), "the quick check with little memory free")
     check(ran[0]["state"] == "found" and still(), "and so does each later run that an agent asks for", json.dumps([ran, waits(theirs)]))
 
     # One that takes more than it is held to.
     pid, making = button("Hungry", HUNGRY + samples.TEXT_RULES)
-    until(lambda: waits(making), "the trial that went past what it is held to")
-    wait = waits(making)
+    # Its wait as a big command: a look can also find it in the line for a moment before it starts as a small one.
+    as_big = lambda wait: wait if wait and much in wait["why"] else None
+    wait = until(lambda: as_big(waits(making)), "the trial that went past what it is held to")
     check(wait["words"].startswith("The trial of the quick check waits for room") and much in wait["why"] and own(pid)["shown"] is None,
           "one that takes more memory than it is held to waits as a big command, and its card says so", json.dumps(wait))
     free(40)
     shown = until(lambda: own(pid)["shown"], "the trial as a big command")
     check(shown["state"] == "ready" and not faults(making), "it ends well then, and nobody reads of a fault", json.dumps([shown["state"], shown["why"], faults(making)]))
-    in_use(pid, making)
+    in_use(pid, making, shown)
     until(lambda: not waits(theirs), "the project's own check to go")
     free(4)
     stopped = asks(pid)
@@ -337,8 +338,8 @@ def heavy_commands_look(base, others):
           "a stop ends one that waits to begin again, and says so once", json.dumps([quick(stopped), waits(stopped)]))
     free(4)
     t = asks(pid)
-    until(lambda: "room" in quick(t) and waits(t), "one that was small again and went past it")
-    wait, told = waits(t), lambda: json.dumps(h.task(t)["events"])
+    wait = until(lambda: "room" in quick(t) and waits(t), "one that was small again and went past it")
+    told = lambda: json.dumps(h.task(t)["events"])
     anew = "It will read your work copy as it is when it begins"
     until(lambda: anew in told(), "its agent to be told that it waits")
     goes_on = "nothing you do now changes it" in told()

@@ -66,7 +66,7 @@ try {
   await b.reload();
   await b.wait("#stream", 20000);
   await b.click("#act-start");
-  await b.until(`document.querySelector('#t-state')?.textContent === 'ready for you'`, "the first turn", 40000);
+  await b.until(`document.querySelector('#t-state')?.textContent === 'answer ready to read'`, "the first turn", 40000);
 
   // A sandbox being made is said to the page while it lasts, as a passing event: no number of its own (the browser's
   // place in the stream stays where it was), and nothing the server keeps.
@@ -88,7 +88,7 @@ try {
   ok(await b.evaluate(`(document.querySelector(${JSON.stringify(ED)})?.innerText ?? "").trim() === ""`), "the box is empty again at once");
   await w.shot("send-pending.png");
   await b.until(`/Got it/.test([...document.querySelectorAll("#stream [data-kind=say]")].map((e) => e.innerText).join(" "))`, "the answer", 40000);
-  await b.until(`document.querySelector('#t-state')?.textContent === 'ready for you'`, "the turn to end", 40000);
+  await b.until(`document.querySelector('#t-state')?.textContent === 'answer ready to read'`, "the turn to end", 40000);
   await stop();
   const after = await b.evaluate(`({ pending: document.querySelectorAll("#stream [data-pending]").length, sent: ${sent} })`);
   ok(after.pending === 0 && after.sent.filter((x) => x === "say Got it.").length === 1,
@@ -109,7 +109,7 @@ try {
 
   // Sent while a turn runs: it shows at once in the line of waiting messages, then is Workroom's own there, once.
   await post(`/api/tasks/${t}/prompt`, { text: "sleep 6\nsay Slept." });
-  await b.until(`document.querySelector('#t-state')?.textContent !== 'ready for you'`, "the turn to run", 10000);
+  await b.until(`document.querySelector('#t-state')?.textContent !== 'answer ready to read'`, "the turn to run", 10000);
   stop = await holdSends(t, 1000);
   await b.write(ED, "say After the nap.");
   await timeIt(".qi.sending");
@@ -129,7 +129,7 @@ try {
     const last = events.at(-1);
     return last.kind === "state" && last.data.state === "idle" && events.some((e) => e.kind === "prompt" && /After the nap/.test(e.data.text));
   }, "the waiting message's turn to end", 60000);
-  await b.until(`/After the nap/.test((${sent}).join(" ")) && document.querySelector('#t-state')?.textContent === 'ready for you'`, "the page to show it", 20000);
+  await b.until(`/After the nap/.test((${sent}).join(" ")) && document.querySelector('#t-state')?.textContent === 'answer ready to read'`, "the page to show it", 20000);
 
   // Following the task read only its new events after the first read, gzipped; the conversation still has it all.
   const reads = await b.evaluate("window.__reads");

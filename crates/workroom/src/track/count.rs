@@ -155,7 +155,7 @@ pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
         .prepare(&format!(
             "SELECT t.id, t.title, t.project_id, p.name, t.state, t.workflow, t.workflow_sha, t.step, \
                p.check_command != '' OR p.check_ci != '' \
-             FROM tasks t JOIN {} p ON p.id = t.project_id WHERE p.kind != ?2 AND {}",
+             FROM seen_tasks t JOIN {} p ON p.id = t.project_id WHERE p.kind != ?2 AND {}",
             crate::project_folder::ROWS,
             only("t.id")
         ))
@@ -167,7 +167,7 @@ pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
         let workflow: String = r.get(5).map_err(err)?;
         let key = (r.get(6).map_err(err)?, r.get(7).map_err(err)?);
         let outcome = match state.as_str() {
-            "merged" => Outcome::Finished,
+            "merged" | "done" => Outcome::Finished,
             "discarded" => Outcome::Dropped,
             _ => match ends.get(&key) {
                 Some(end) => *end,

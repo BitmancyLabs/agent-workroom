@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "../lib/api";
+import { useHere } from "../lib/here";
 import { PROJECT_PARTS } from "../lib/projectParts";
 import { place, useNav } from "../lib/route";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
@@ -16,7 +17,9 @@ export function ProjectSettingsTab({ p }: { p: any }) {
   const q = useQuery({ queryKey: ["project-settings", p.id], queryFn: () => api("GET", `/api/projects/${p.id}/settings`) });
   // Python packages is a part only for a project that lists some, as its window shows it only then.
   const pk = useQuery({ queryKey: ["project-packages", p.id], queryFn: () => api("GET", `/api/projects/${p.id}/packages`) });
-  const parts = PROJECT_PARTS.filter(([id]) => id !== "packages" || pk.data?.lists?.length);
+  // A workspace is one only where the organization has some.
+  const here = useHere();
+  const parts = PROJECT_PARTS.filter(([id]) => (id === "packages" ? pk.data?.lists?.length : id !== "workspace" || here?.workspaces.length));
   return (
     <div id="pp-settings-tab" className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">

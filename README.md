@@ -219,8 +219,14 @@ that browser (opened it, or pressed, typed or scrolled in it; a tab only left op
 SHA-256 of each session's token, never the token itself. Setting or clearing the password signs every browser out. A
 page that is open when its sign-in ends asks for the password again and then goes on where it was.
 
+Settings, **Signing in** shows where you are signed in, and signs out any one of these browsers or all but the one you are
+looking from. You change the password there too, from any browser that is signed in and on the machine itself: it asks for
+the one of now, also on the machine. Every other browser is then signed out, and the one you changed it in stays signed in.
+Who has forgotten the password chooses a new one in the terminal, with `workroom password set`.
+
 Wrong passwords are counted for each address they come from: five in a minute or 30 in an hour, and that address
-waits; 300 an hour from all addresses together, and every sign-in waits. Until a browser has signed in, a request may
+waits; 300 an hour from all addresses together, and every sign-in waits. The password of now, asked for when you change it,
+is counted with them. Until a browser has signed in, a request may
 carry at most 16 KB, and the page serves at most 256 connections at once. Behind a proxy every browser comes from the
 proxy's address, so they share one count.
 
@@ -284,7 +290,8 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `https.cert` | `WORKROOM_HTTPS_CERT` | A certificate of your own for HTTPS, a PEM file with its chain (with https.key); empty: one signed by Workroom's local authority | |
 | `https.key` | `WORKROOM_HTTPS_KEY` | The private key of https.cert, a PEM file | |
 | `https.names` | `WORKROOM_HTTPS_NAMES` | More names the local authority's certificate for this machine covers, split at commas, such as a name your router gives it (default: localhost, the host name and .local, its addresses) | |
-| `restart.wait_minutes` | `WORKROOM_RESTART_WAIT_MINUTES` | How many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile, except a command that a workflow runs. A command that an earlier restart cut is waited for past this time, until it ends by itself, 45 minutes from its start at the most (default 10; 0: do not wait) | |
+| `restart.wait_minutes` | `WORKROOM_RESTART_WAIT_MINUTES` | How many minutes a restart of Workroom, such as for an update, waits at most for running checks and other commands that take long to end; it does not wait for turns: one that runs is cut and goes on by itself after the restart, and no new turn or long command starts meanwhile. A command that an earlier restart cut is waited for past this time, until it ends by itself, 45 minutes from its start at the most (default 10; 0: do not wait) | |
+| `tasks.maker_quiet_hours` | `WORKROOM_MAKER_QUIET_HOURS` | How many hours a task that a script, a coordinator or another task drives waits for them to look at it before it is said to wait for you (default 4; 0: it stays with them) | |
 | `agent.kind` | `WORKROOM_AGENT_KIND` | The agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default: the first of claude, copilot and antigravity found on PATH, one signed in first) | yes |
 | `agent.kinds` | `WORKROOM_AGENT_KINDS` | More agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none) | |
 | `agent.default` | `WORKROOM_AGENT_DEFAULT` | What new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's) | |

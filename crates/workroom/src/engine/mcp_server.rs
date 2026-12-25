@@ -190,14 +190,16 @@ impl Engine {
     /// `ask_user` (an agent with no question tool of its own, `asking.rs`), the web tools (`web.rs`),
     /// or a project coordinator's tools?
     /// With it come `propose_task` and `ask_for_folder` (`shares.rs`). Every agent reads web pages through it, so
-    /// every one has it; only a task whose agent cannot be read from the settings may have none.
+    /// every one has it; only a task whose agent cannot be read from the settings may have none. A side question has
+    /// none: it reads the task's files and answers (`aside.rs`).
     pub(super) fn workroom_server_for(&self, task_id: i64) -> bool {
-        self.messaging_for(task_id)
-            || self.asks_here(task_id)
-            || self.reading_for(task_id)
-            || self.is_lead(task_id)
-            || self.check_tool_for(task_id)
-            || self.web_for(task_id).is_some()
+        !self.is_side(task_id)
+            && (self.messaging_for(task_id)
+                || self.asks_here(task_id)
+                || self.reading_for(task_id)
+                || self.is_lead(task_id)
+                || self.check_tool_for(task_id)
+                || self.web_for(task_id).is_some())
     }
 
     /// What answers the proxy's own path for one session: Workroom's own MCP tools, as that session's agent.
@@ -350,7 +352,7 @@ impl Engine {
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
             }
-            "project_status" | "task_summary" | "start_task" => {
+            "project_status" | "task_summary" | "start_task" | "end_task" => {
                 let done = self
                     .running_turn(sid)
                     .and_then(|turn_id| self.lead_call(task_id, turn_id, name, args));

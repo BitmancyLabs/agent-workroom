@@ -107,6 +107,7 @@ impl Engine {
             flow_changes: AtomicUsize::new(0),
             step_room: Mutex::new(()),
             commands: Mutex::new(HashMap::new()),
+            command_waiters: Mutex::default(),
             making: Mutex::new(HashSet::new()),
             intake: Mutex::new(intake::Intake::default()),
             firing: Mutex::new(()),
@@ -125,6 +126,8 @@ impl Engine {
             lead_settling: Mutex::new(HashSet::new()),
             after_looking: Mutex::new(HashSet::new()),
             changed_files: Mutex::new(HashMap::new()),
+            moves: whose_move::Moves::default(),
+            asides: Mutex::new(HashSet::new()),
             note_changes: Mutex::default(),
             clash_counts: Mutex::new(HashMap::new()),
         });
@@ -154,6 +157,7 @@ impl Engine {
         // And before anything asks for a place: those the restart wrote down stand in the line again.
         engine.places_kept();
         engine.drop_base_check_leftovers();
+        engine.load_same_work();
         // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
         // here, and each has it done once its own work is back (`recover.rs`).
         let cut_turns = engine.cut_turns();

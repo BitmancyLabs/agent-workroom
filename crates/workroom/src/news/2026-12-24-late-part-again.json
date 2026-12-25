@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "11:16",
+  "kind": "fixed",
+  "title": "A page that did not load comes at the next try",
+  "body": "When the connection dropped while a page, the settings or a workflow's graph was loading, some browsers showed it as not loaded until you reloaded. Now it is fetched again when you next open it.",
+  "open": "",
+  "moved": []
+}

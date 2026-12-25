@@ -30,6 +30,7 @@ import { defaultOf, SettingRow, useSaver, type Scope } from "./controls";
 import { COPIES_WORDS, DatabaseCopies } from "./DatabaseCopies";
 import { KEYBOARD, KeyboardRows, keysFound } from "./Keyboard";
 import { NAME_WORDS, NameRow } from "./NameRow";
+import { SIGNING_IN, SIGNING_IN_WORDS, SigningIn } from "./SigningIn";
 import { REACH_WORDS, reachLines, ReachRows } from "./Reach";
 
 // Start Workroom again from the page. While an agent or a check is at work the restart waits for them, and the line
@@ -121,8 +122,16 @@ function BrowserRows({ keys }: { keys: string[] }) {
 
 // Where a second organization is made: with one, nothing else on the page speaks of them.
 const ORGS_WORDS: [string, string] = ["Organizations", "A set of projects, agents, workflows and notes that is kept apart from the others, such as one for each business you run. With more than one, you switch between them at the top of the side column."];
-function OrgsRow() {
+// What the search finds in their place: a workspace is added on the same page, and nothing else in Settings says so.
+const WORKSPACES_WORDS = "Add a workspace A part of an organization, such as marketing or research, to list its projects under. workspaces";
+function OrgsRow({ workspaces }: { workspaces: boolean }) {
   const here = useHere();
+  if (workspaces) return (
+    <div className="setting">
+      <div className="setting-text"><div className="setting-label">Workspaces</div><div className="setting-help">A part of an organization, such as marketing or research, to list its projects under. They are on the Organizations page.</div></div>
+      <div className="setting-control"><button id="settings-workspaces" type="button" onClick={() => { hide("settings"); go("orgs"); }}>{here?.workspaces.length ? "Manage workspaces" : "Add a workspace"}</button></div>
+    </div>
+  );
   return (
     <div className="setting">
       <div className="setting-text"><div className="setting-label">{ORGS_WORDS[0]}</div><div className="setting-help">{ORGS_WORDS[1]}</div></div>
@@ -158,11 +167,11 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const titleOf = (k: string) => (k === "changes" ? "Changes" : v.sections.find((x: [string, string]) => x[0] === k)?.[1] ?? k);
   const found = (k: string): any[] => rowsFound(words, v.settings.filter((r: any) => r.section === k), (r: any) => [r.label, r.help, r.key], [titleOf(k)]);
   const browserFound = browserKeys().filter((k) => finds(words, titleOf("general"), "This browser", k, ...BROWSER_SETTINGS[k]));
-  const orgsFound = finds(words, titleOf("general"), ...ORGS_WORDS), nameFound = finds(words, titleOf("general"), ...NAME_WORDS);
-  const reachFound = reachLines(st).length > 0 && finds(words, titleOf("network"), REACH_WORDS), changesFound = finds(words, "Changes history record of the settings"), extraFound = finds(words, titleOf("advanced"), "Settings file Projects of its own Decided by the environment", COPIES_WORDS);
+  const orgsFound = finds(words, titleOf("general"), ...ORGS_WORDS, WORKSPACES_WORDS), nameFound = finds(words, titleOf("general"), ...NAME_WORDS);
+  const reachFound = reachLines(st).length > 0 && finds(words, titleOf("network"), REACH_WORDS), changesFound = finds(words, "Changes history record of the settings"), signingInFound = finds(words, ...SIGNING_IN_WORDS), extraFound = finds(words, titleOf("advanced"), "Settings file Projects of its own Decided by the environment", COPIES_WORDS);
   const keyRows = keysFound(words);
   const foundIn = (k: string): number => found(k).length + (k === "general" ? browserFound.length + (orgsFound ? 1 : 0) + (nameFound ? 1 : 0) : 0)
-    + (k === KEYBOARD[0] ? keyRows.length : 0) + (k === "network" && reachFound ? 1 : 0) + (k === "changes" && changesFound ? 1 : 0) + (k === "advanced" && extraFound ? 1 : 0);
+    + (k === KEYBOARD[0] ? keyRows.length : 0) + (k === SIGNING_IN[0] && signingInFound ? 1 : 0) + (k === "network" && reachFound ? 1 : 0) + (k === "changes" && changesFound ? 1 : 0) + (k === "advanced" && extraFound ? 1 : 0);
   const rows = (k: string) => found(k).map((r: any) => {
     const def = defaultOf(r);
     const wins = ["environment", "flag"].includes(r.by);
@@ -181,8 +190,9 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
     return <SettingRow key={r.key} r={row} scope={scope} marks={marks} />;
   });
   const advanced = v.settings.filter((r: any) => r.by === "environment");
-  // Two sections are the page's own: the keys, which this browser keeps, and the settings' changes from the record.
-  const sections: [string, string][] = [...v.sections, KEYBOARD, ["changes", "Changes"]];
+  // Three sections are the page's own: where the person is signed in, the keys, which this browser keeps, and the
+  // settings' changes from the record.
+  const sections: [string, string][] = [...v.sections, SIGNING_IN, KEYBOARD, ["changes", "Changes"]];
   const labelOf = (k: string) => v.settings.find((r: any) => r.key === k)?.label ?? k;
   const waiting = v.settings.filter((r: any) => r.restart);
   const total = finding ? sections.reduce((sum, [k]) => sum + foundIn(k), 0) : null;
@@ -214,7 +224,8 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
           {total === 0 ? <NothingFound id="settings-none" typed={typed} clear={() => setTyped("")} body="Try another word. What one project does its own way is in that project's settings." /> : null}
           {sections.map(([k, title]) => (
             <section key={k} className="settings-sec" data-section={k} hidden={!shows(k)}>
-              <h3 className="text-balance">{title}</h3>{k === "general" && nameFound ? <NameRow marks={marks} save={save} /> : null}{rows(k)}{k === "general" && orgsFound ? <OrgsRow /> : null}{k === "general" ? <BrowserRows keys={browserFound} /> : null}{k === "network" && reachFound ? <ReachRows /> : null}
+              <h3 className="text-balance">{title}</h3>{k === "general" && nameFound ? <NameRow marks={marks} save={save} /> : null}{rows(k)}{k === "general" && orgsFound ? <OrgsRow workspaces={finding && !finds(words, titleOf("general"), ...ORGS_WORDS)} /> : null}{k === "general" ? <BrowserRows keys={browserFound} /> : null}{k === "network" && reachFound ? <ReachRows /> : null}
+              {k === SIGNING_IN[0] && shows(k) ? <SigningIn /> : null}
               {k === KEYBOARD[0] ? <KeyboardRows rows={keyRows} /> : null}
               {k === "changes" && shows(k) ? <SettingsChanges labelOf={labelOf} n={n} /> : null}
               {k === "advanced" && extraFound ? <div className="setting-extra">

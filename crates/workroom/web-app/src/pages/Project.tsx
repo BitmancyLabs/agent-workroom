@@ -7,7 +7,7 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderMinus, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles, Users,
+  ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderMinus, FolderOpen, Hand, Hourglass, Inbox, Loader2, MessageSquareText, Plus, Search, Settings2, Sparkles, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,7 +24,9 @@ import { place, useNav, useRoute } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
 import { startMade } from "../lib/startTask";
 import { ago } from "../lib/time";
-import { finishPlace, isResting, notStarted, restWhy, restWords, stageOf } from "../lib/words";
+import { finishPlace, isClosed, isResting, notStarted, restWhy, restWords, STATE_WORDS, stageOf, type TaskState } from "../lib/words";
+import { isYours } from "../lib/move";
+import { MoveLine } from "../task/MoveLine";
 import { newTask } from "../lib/newTask";
 import { taskBody } from "../views/NewTask";
 import { openProjectSettings } from "../lib/openSettings";
@@ -52,14 +54,16 @@ type Task = any;
 // finished last. Each stage of a task (lib/words.ts stageOf) is in one of them;
 // one that rests before its first turn stands with those not started, as on the Overview.
 export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox; stages: string[]; about: string }[] = [
-  { id: "you", words: "Waiting on you", tone: "amber", icon: Hand, stages: ["asks", "held", "yours", "failed"], about: "It asks you something, waits for your next message, or its last turn failed" },
+  { id: "you", words: "Your turn", tone: "amber", icon: Hand, stages: ["asks", "held", "yours", "failed"], about: "It asks you something, waits for your next message, or its last turn failed" },
   { id: "finish", words: "Ready to finish", tone: "green", icon: CircleCheck, stages: ["finish"], about: "Done in its workflow: Finish adds its work to the base branch" },
+  { id: "answer", words: "Answers to read", tone: "primary", icon: MessageSquareText, stages: ["answer"], about: "It changed no file: its answer is ready to read, and it can be closed" },
+  { id: "maker", words: "Waiting for someone else", tone: "muted", icon: Hourglass, stages: ["maker"], about: "Whoever started it (a script, a coordinator, another task) looks at it next" },
   { id: "finishing", words: "In line to finish", tone: "green", icon: CircleCheck, stages: ["finishing"], about: "Finished by you: its work goes into the project by itself when its turn comes" },
-  { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running", "checking"], about: "Its agent is taking a turn, or its workflow waits for the project's check" },
+  { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running", "busy", "checking", "command"], about: "Its agent is taking a turn, or its workflow waits for the project's check or for its command's place" },
   { id: "line", words: "Waiting to start", tone: "muted", icon: Clock, stages: ["line"], about: "It starts by itself: when there is room for it, or once the tasks it waits for are finished" },
   { id: "new", words: "Not started", tone: "muted", icon: CircleDot, stages: ["new"], about: "Made, with no turn yet" },
-  { id: "quiet", words: "Idle", tone: "muted", icon: Clock, stages: ["resting", "ended", "chat", "other"], about: "Not at work: its next turn starts by itself later, for the reason beside it, or it is done with nothing to finish" },
-  { id: "finished", words: "Finished", tone: "muted", icon: CircleCheck, stages: ["finished"], about: "Its work was added to the base branch" },
+  { id: "quiet", words: "Idle", tone: "muted", icon: Clock, stages: ["resting", "rest", "ended", "chat", "other"], about: "Not at work: its next turn starts by itself later, for the reason beside it, or it is done with nothing to finish" },
+  { id: "finished", words: "Ended", tone: "muted", icon: CircleCheck, stages: ["finished", "closed"], about: "Its work is in the project, or it changed no file and there was nothing to bring in" },
 ];
 export const groupOf = (t: Task) => notStarted(t) ? "new" : GROUPS.find((g) => g.stages.includes(stageOf(t)))?.id ?? "quiet";
 // A project's tasks in their groups, newest change first in each, and those in line to finish in the order they go in:
@@ -81,10 +85,12 @@ function TaskRow({ t }: { t: Task }) {
       <button type="button" data-task={t.id} data-group={g.id}
         className="pp-task wb-press flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors duration-(--wb-dur-micro) hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => { logAction("project.task", { id: t.id }); go(`task-${t.id}`); }}>
-        <span className={cn("size-2 flex-none rounded-full", g.id === "you" ? "bg-wb-s-amber" : g.id === "finish" ? "bg-wb-s-green" : g.id === "working" ? "bg-wb-bright wb-live" : "bg-wb-dim")} aria-hidden />
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{t.title}</span>
+        <span className={cn("size-2 flex-none rounded-full", g.id === "you" ? "bg-wb-s-amber" : g.id === "finish" ? "bg-wb-s-green" : g.id === "answer" ? "bg-wb-s-blue" : g.id === "working" ? "bg-wb-bright wb-live" : "bg-wb-dim")} aria-hidden />
+        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{t.title}</span>
+          <MoveLine task={t} /></span>
         {t.pending > 0 ? <Pill tone="amber">asks you</Pill> : stageOf(t) === "failed" ? <Pill tone="red">turn failed</Pill>
           : t.line ? <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground" title={[t.line.words, t.line.why].filter(Boolean).join(" · ")}>{t.line.words}</span>
+          : isClosed(t) ? <span className="flex-none text-xs text-muted-foreground">{STATE_WORDS[t.state as TaskState][0]}</span>
           : isResting(t) ? <span className="flex-none text-xs text-muted-foreground" title={restWhy(t)}>{restWords(t)}</span>
           : t.finish_line ? <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground" title={[t.finish_line.words, t.finish_line.why].filter(Boolean).join(" · ")}>{t.finish_line.words}</span> : null}
         {isArchived(t) ? <span className="flex-none font-mono text-[11px] text-muted-foreground">archived</span> : null}
@@ -339,7 +345,7 @@ export default function ProjectPage() {
       </Page>
     );
   }
-  const waiting = tasks.filter((t) => groupOf(t) === "you" && !isArchived(t)).length;
+  const waiting = tasks.filter(isYours).length;
   const held = heldOf(p);
   const runs = newTasksWords(p);
   const leadOn = p.lead_on === 1;

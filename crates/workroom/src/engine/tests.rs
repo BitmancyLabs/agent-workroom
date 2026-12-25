@@ -962,7 +962,7 @@ fn a_quick_check_that_waits_to_begin_again_ends_with_the_turn() {
 }
 
 /// A restart waits for the command that takes long and runs when it is asked, not for one that only stands in line,
-/// and lets no new one start but a workflow's. Called off, the one in line goes.
+/// and lets no new one start, a workflow's neither. Called off, the one in line goes.
 #[test]
 fn a_restart_waits_for_the_command_that_runs_and_starts_no_new_one() {
     use restart::{Ask, Due, How};
@@ -993,7 +993,7 @@ fn a_restart_waits_for_the_command_that_runs_and_starts_no_new_one() {
         }
     };
     // One that asks for a place on a thread of its own: whether it had to wait, and whether it has gone.
-    let asks = |task: i64, what: &'static str, through: bool| {
+    let asks = |task: i64, what: &'static str| {
         let (waits, went) = (
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
@@ -1001,10 +1001,7 @@ fn a_restart_waits_for_the_command_that_runs_and_starts_no_new_one() {
         let (eng, w, g) = (eng.clone(), waits.clone(), went.clone());
         let thread = std::thread::spawn(move || {
             let told = || w.store(true, Ordering::SeqCst);
-            let place = match through {
-                true => eng.heavy_place_through_restart(task, what, &|| false, &told),
-                false => eng.heavy_place(task, what, &|| false, &told),
-            };
+            let place = eng.heavy_place(task, what, &|| false, &told);
             g.store(true, Ordering::SeqCst);
             drop(place);
         });
@@ -1025,7 +1022,7 @@ fn a_restart_waits_for_the_command_that_runs_and_starts_no_new_one() {
     );
 
     // There is room for a second command, yet it does not start: it stands in line, and is not waited for.
-    let (in_line, held, went) = asks(2, "The agent's check", false);
+    let (in_line, held, went) = asks(2, "The agent's check");
     // As a task at work is known, before its command has its place.
     lock(&eng.commands).insert(2, Arc::new(AtomicBool::new(false)));
     until("the second is in line", &|| {
@@ -1042,41 +1039,13 @@ fn a_restart_waits_for_the_command_that_runs_and_starts_no_new_one() {
         "{words:?}"
     );
 
-    // A workflow's command, which nothing asks for again after a restart, starts all the same, past the one that is
-    // held back, and is waited for. It is said as one that is not run again.
-    let through = eng.heavy_place_through_restart(4, "The workflow's command", &never, &|| {});
-    assert!(through.is_some() && !went.load(Ordering::SeqCst));
-    assert!(waited(&eng).contains(&(4, "The workflow's command".to_string(), true)));
-    let own = |task: i64| {
-        let all = eng.still_at_work();
-        all.into_iter().find(|w| w["task"] == task).unwrap()
-    };
-    assert!(own(4)["again"] == false && own(1)["again"] == true);
-
-    // A second one finds the machine full (the build, the check, the first): it waits for room, with nobody before
-    // it, and is waited for from now on, as one that does not run yet.
-    let (second, full, second_went) = asks(5, "The workflow's command", true);
-    until("the second workflow's command waits for room", &|| {
-        full.load(Ordering::SeqCst)
+    // Nor does a workflow's command, which waits in its item's row and goes on after the restart.
+    let (flow, flow_held, flow_went) = asks(4, "The workflow's command");
+    until("the workflow's command is in line", &|| {
+        flow_held.load(Ordering::SeqCst) && eng.check_line.tasks().1.contains(&4)
     });
-    assert!(!second_went.load(Ordering::SeqCst));
-    assert_eq!(waited(&eng).last(), Some(&(5, String::new(), true)));
-    assert_eq!(own(5)["again"], false);
-    let view = eng.heavy_view();
-    assert!(
-        view[&5]["ahead"] == 0
-            && view[&5]["words"]
-                .as_str()
-                .unwrap()
-                .contains("waits for room"),
-        "the one a restart holds back does not stand before it: {view:?}"
-    );
-    // The check ends: there is room, and it goes, past the one that is held back.
+    assert!(waited(&eng).iter().all(|w| w.0 != 4));
     drop(runs);
-    second.join().unwrap();
-    assert!(second_went.load(Ordering::SeqCst) && !went.load(Ordering::SeqCst));
-    assert!(matches!(eng.restart_due(), Due::Wait));
-    drop(through);
 
     // Workroom's own work between two things (here: a workflow that acts) is waited for, while its time lasts.
     lock(&eng.flowing).insert(3);
@@ -1084,37 +1053,25 @@ fn a_restart_waits_for_the_command_that_runs_and_starts_no_new_one() {
     assert!(matches!(eng.restart_due(), Due::Wait));
     lock(&eng.flowing).remove(&3);
 
-    // Nothing is waited for any more, whatever stands in line: the restart is due. From here on not even a
-    // workflow's command starts, though there is room: it would only be cut.
+    // Nothing is waited for any more, whatever stands in line: the restart is due.
     let going = match eng.restart_due() {
         Due::Go(How::InPlace, guard) => guard,
-        _ => panic!("with only a command in line left, the restart is not due"),
+        _ => panic!("with only commands in line left, the restart is not due"),
     };
-    let (late, late_held, late_went) = asks(6, "The workflow's command", true);
-    until(
-        "a workflow's command is held while the restart is made",
-        &|| late_held.load(Ordering::SeqCst),
-    );
-    assert!(!late_went.load(Ordering::SeqCst) && !went.load(Ordering::SeqCst));
-    // Asked for once more meanwhile, it is the same restart, and lets nothing through again.
+    // Asked for once more meanwhile, it is the same restart, and it is still being made.
     assert!(!eng.restart_ask(ask, How::InPlace, 0).unwrap());
     assert!(eng.check_line.holds_all());
-    let words = eng.heavy_view();
-    assert!(
-        words[&6]["words"]
-            .as_str()
-            .unwrap()
-            .contains("does not start now: Workroom is about to restart"),
-        "{words:?}"
-    );
+    assert!(!flow_went.load(Ordering::SeqCst) && !went.load(Ordering::SeqCst));
     drop(going);
 
     // Called off, those in line go by themselves.
     eng.restart_call_off().unwrap();
     in_line.join().unwrap();
-    late.join().unwrap();
+    flow.join().unwrap();
     lock(&eng.commands).remove(&2);
-    assert!(went.load(Ordering::SeqCst) && !eng.restart_closes());
+    assert!(
+        went.load(Ordering::SeqCst) && flow_went.load(Ordering::SeqCst) && !eng.restart_closes()
+    );
     assert!(matches!(eng.restart_due(), Due::CalledOff));
 
     // One that cannot be made opens the line again too, and says why: also one that was already due.
@@ -1124,7 +1081,7 @@ fn a_restart_waits_for_the_command_that_runs_and_starts_no_new_one() {
     eng.restart_failed("the settings cannot be read");
     assert!(!eng.check_line.is_shut() && !eng.restart_closes());
     assert_eq!(eng.restart_view()["failed"], "the settings cannot be read");
-    let after = eng.heavy_place_through_restart(4, "The workflow's command", &never, &|| {});
+    let after = eng.heavy_place(4, "The workflow's command", &never, &|| {});
     assert!(after.is_some());
     drop(build);
 }
@@ -1379,6 +1336,9 @@ fn a_notice_told_twice_rings_and_reaches_the_coordinator_once() {
     let dir = testdir::TestDir::new("wr", "notice-told-once");
     let (eng, one, _two) = engine_with_two_projects(&dir);
     let (lead, task) = lead_and_its_task(&eng, one);
+    // The person has taken it up, so nobody else drives it and the bell rings at once. For one that the coordinator
+    // drives: `whose_move::tests::the_bell_of_a_task_its_coordinator_drives_waits_and_rings_once`.
+    eng.driven_by(task, &whose_move::Driver::Person);
     let tell = |key: &str| {
         eng.notice(notices::Notice {
             key: key.to_string(),

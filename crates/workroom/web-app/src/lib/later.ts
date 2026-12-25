@@ -3,8 +3,10 @@
 // asked for again the next time it is needed; what the person sees meanwhile is components/app/fetched.tsx.
 import { useEffect, useSyncExternalStore, type ComponentType } from "react";
 import { getAppState } from "./appState";
+import { api } from "./call";
 import { loadedBuild } from "./pageBuild";
 import "./pageSource";
+import { signInEnded } from "./signin";
 
 export type Later<T> = {
   /** Fetch it now, unless it is here or on its way. Never throws: `now` says how it went. */
@@ -19,18 +21,27 @@ export type Later<T> = {
 // taken when it comes.
 const LONG = 15_000;
 
-/** `builtFrom`: PAGE_SOURCE as the part's own file has it. */
-export function later<T extends { builtFrom: string }>(get: () => Promise<T>): Later<T> {
+/** `get` imports the part, which the build writes as `file` beside ui.js. `builtFrom`: PAGE_SOURCE as that file has it. */
+export function later<T extends { builtFrom: string }>(file: "ui-pages.js" | "ui-graph.js", get: () => Promise<T>): Later<T> {
   let now: T | "coming" | "missing" = "coming";
   let asked = false;
+  // How often it failed to load. Some browsers (Chromium 153) keep that a module failed, and say so again for the same
+  // address, without asking for it, until the page is loaded anew. So each try after one that failed has an address of
+  // its own; the server looks at the path alone. While a try is on its way the next one waits for the same.
+  let failed = 0;
+  const load = () => (failed ? import(/* @vite-ignore */ `./${file}?again=${failed}`) as Promise<T> : get());
   const fns = new Set<() => void>();
   const set = (to: typeof now) => { now = to; for (const fn of fns) fn(); };
   const come = async () => {
+    // Asked for in the moment a sign-in ends, it would be refused, and a browser does not ask for the same file twice: it
+    // waits until the person signed in again.
+    const said = await api("GET", "/api/signin").catch(() => null);
+    if (said && said.signed_in !== true) await signInEnded();
     // The file served now belongs to the page served now: with this tab's ui.js from before it would not work.
     const served = getAppState()?.page_build;
     if (served && loadedBuild() && served !== loadedBuild()) return null;
     // Updated a moment ago, the state does not say so yet: then the part itself does.
-    return get().then((part) => (part.builtFrom === PAGE_SOURCE ? part : null), () => null);
+    return load().then((part) => (part.builtFrom === PAGE_SOURCE ? part : null), () => { failed++; return null; });
   };
   return {
     now: () => now,
@@ -63,7 +74,7 @@ export type Pages = {
 };
 
 /** They are in ui-pages.js. */
-export const laterPages = later(() => bring());
+export const laterPages = later("ui-pages.js", () => bring());
 // Said by main.tsx: what is in lib/ stands below the pages and does not import them.
 let bring = (): Promise<Pages> => Promise.reject(new Error("nobody said where the pages are"));
 export const pagesFrom = (from: () => Promise<Pages>) => { bring = from; };

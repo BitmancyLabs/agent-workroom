@@ -241,6 +241,37 @@ fn a_choice_that_was_only_written_is_brought_to_its_end_later() {
 }
 
 #[test]
+fn an_attempt_that_is_not_kept_takes_its_side_questions_along() {
+    let p = place("tries-side", false);
+    let (id, t) = attempts(&p, 2);
+    let ask = |task: i64| {
+        let row = p.e.row("tasks", task).unwrap();
+        let side = p.e.new_side(&row, "Why this way?").unwrap();
+        let sid = p.e.author_session(side).unwrap()["id"].as_i64().unwrap();
+        p.e.emit(side, sid, "say", json!({"text": "It is shorter."}));
+        let login = p.e.home.join(format!("login/s{sid}"));
+        std::fs::create_dir_all(login.join("projects")).unwrap();
+        (side, login)
+    };
+    let (kept, gone) = (ask(t[0]), ask(t[1]));
+    p.e.keep_attempt(p.project, id, &json!({"task": t[0]}))
+        .unwrap();
+    let said = |side: i64| {
+        let sql = "SELECT id FROM events WHERE task_id = ?1 AND kind = 'say'";
+        p.e.db(|c| db::rows(c, sql, params![side])).unwrap().len()
+    };
+    assert_eq!((p.state(t[1]), p.state(gone.0)), {
+        let ended = || "discarded".to_string();
+        (ended(), ended())
+    });
+    assert!(said(gone.0) == 0 && !gone.1.exists());
+    assert!(p.e.side_rows(t[1]).unwrap().is_empty());
+    // The kept one's stays with it.
+    assert_eq!(p.state(kept.0), "idle");
+    assert!(said(kept.0) == 1 && kept.1.exists());
+}
+
+#[test]
 fn one_an_earlier_workroom_finished_is_the_one_that_was_kept() {
     let p = place("tries-older", false);
     let (id, t) = attempts(&p, 2);
@@ -362,6 +393,7 @@ fn an_attempt_has_no_tool_that_writes_for_others_before_it_is_kept() {
             json!({"name": "memory_read"}),
             json!({"name": "memory_write"}),
             json!({"name": "propose_task"}),
+            json!({"name": "suggest_note"}),
         ]
     };
     assert_eq!(
@@ -379,7 +411,7 @@ fn an_attempt_has_no_tool_that_writes_for_others_before_it_is_kept() {
     assert!(!p.e.not_given_words(t[0]).contains("attempt"));
     p.e.keep_attempt(p.project, id, &json!({"task": t[0]}))
         .unwrap();
-    assert_eq!(p.e.tools_for_attempt(t[0], all()).len(), 3);
+    assert_eq!(p.e.tools_for_attempt(t[0], all()).len(), 4);
     p.e.call_for_attempts(t[0], "memory_write", &json!({}))
         .unwrap();
 }

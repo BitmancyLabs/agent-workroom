@@ -529,7 +529,7 @@ impl Engine {
             let tasks = self.db(|c| {
                 db::rows(
                     c,
-                    "SELECT id FROM tasks WHERE project_id = ?1",
+                    "SELECT id FROM seen_tasks WHERE project_id = ?1",
                     params![project_id],
                 )
             })?;
@@ -675,6 +675,7 @@ impl Engine {
                 }
                 // The item may wait for this in a step of its workflow.
                 me.check_has_ended(task_id);
+                me.at_rest_now(task_id);
             });
         if let Err(e) = started {
             lock(&self.checking).remove(&task_id);
@@ -708,7 +709,9 @@ impl Engine {
             // in between has left its wait in the row.
             let turn_ended = lock(&self.following).contains_key(&task_id)
                 && matches!(self.running_session(task_id), Ok(None));
-            let acts = turn_ended || lock(&self.flowing).contains(&task_id);
+            let acts = turn_ended
+                || lock(&self.flowing).contains(&task_id)
+                || self.waits_for_command(task_id);
             if self.waits_for_check(task_id) || self.check_is_beside(task_id) {
                 return true;
             }

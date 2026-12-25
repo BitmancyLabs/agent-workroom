@@ -2,7 +2,7 @@
 //! else changes. Its work copy, branch, conversation and record stay as they are, a turn that runs goes on, and it can
 //! be opened, continued or merged as before; the Board and the search still find it. It also leaves Needs you, where
 //! what the person has seen and put away would only bury what they have not: an agent of it that asks for something
-//! still shows there, and so does what happens on it after the archive (the page's `waitsOnYou`). Unarchive brings it
+//! still shows there, and so does what happens on it after the archive (`whose_move.rs`). Unarchive brings it
 //! back, and so does a message the person sends it.
 //!
 //! The task's `archived_ts` says when it was archived (0: not). Each change is a `task.archive` or `task.unarchive`

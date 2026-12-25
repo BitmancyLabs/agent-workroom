@@ -39,7 +39,7 @@ import { GAP_X, GAP_Y, placeMissing, type Positions } from "./workflows/layout";
 import { StepPanel, WorkflowPanel } from "./workflows/StepPanel";
 
 // The graph (React Flow, most of its weight) is a file of its own, ui-graph.js, fetched the first time a Graph tab is shown.
-const graph = later(() => import("./workflows/Graph"));
+const graph = later("ui-graph.js", () => import("./workflows/Graph"));
 
 const enc = encodeURIComponent;
 const modelOf = ({ name, about, start, stop_new_when_waiting, steps }: Model): Model => ({ name, about, start, stop_new_when_waiting, steps });
@@ -514,6 +514,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
       onName={(n) => n && named(step, n)}
       onKey={(k, val) => keyed(step, k, val as string | number | boolean | string[] | undefined)}
       onAction={(a, on) => change({ op: "action", step: step.id, ...a, on })}
+      onAgain={(trigger, at, on) => change({ op: "again", step: step.id, trigger, at, on })}
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
       onRename={(w, to) => {

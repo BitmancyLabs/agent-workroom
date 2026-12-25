@@ -64,6 +64,13 @@ impl Engine {
         said: &str,
         silence: crate::workflows::Silence,
     ) {
+        // Nothing follows the answer to a side question: no check, no workflow, no message and no bell.
+        if self.is_side(ctx.task_id) {
+            if let TurnAfter::Again { prompt, by, extra } = after {
+                self.start_again(ctx, &prompt, &by, *extra);
+            }
+            return;
+        }
         let mut trial_tells = false;
         match after {
             TurnAfter::Again { prompt, by, extra } => {

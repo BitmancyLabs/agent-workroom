@@ -1743,7 +1743,7 @@ impl Engine {
                     "SELECT EXISTS (SELECT 1 FROM events e WHERE e.kind = 'note' AND e.task_id = k.id \
                        AND (e.data LIKE '%\"check_try\":\"running\"%' OR e.data LIKE '%\"check_quick\":\"running\"%') \
                        AND e.data NOT LIKE '%\"reads\":true%') AS ran \
-                     FROM tasks k WHERE k.project_id = ?1 AND k.id != ?2 AND EXISTS (SELECT 1 FROM turns t \
+                     FROM seen_tasks k WHERE k.project_id = ?1 AND k.id != ?2 AND EXISTS (SELECT 1 FROM turns t \
                        JOIN sessions s ON s.id = t.session_id \
                        WHERE s.task_id = k.id AND t.state = 'done' AND t.read_only = 0) \
                      ORDER BY k.id DESC LIMIT ?3",
@@ -1928,7 +1928,7 @@ impl Engine {
         self.db(|c| {
             db::rows(
                 c,
-                "SELECT k.id, k.base_sha FROM tasks k WHERE k.project_id = ?1 AND k.state NOT IN ('merged', 'discarded') \
+                "SELECT k.id, k.base_sha FROM seen_tasks k WHERE k.project_id = ?1 AND k.state NOT IN ('merged', 'done', 'discarded') \
                  AND (EXISTS (SELECT 1 FROM turn_line l WHERE l.task_id = k.id) OR EXISTS (SELECT 1 FROM turns t \
                  JOIN sessions s ON s.id = t.session_id WHERE s.task_id = k.id AND (t.state = 'running' OR t.ended_ts > ?2))) \
                  ORDER BY k.id",
@@ -1984,9 +1984,9 @@ impl Engine {
             return;
         }
         // One that ended meanwhile has had its copies dropped, and nobody would drop this one.
-        let ended = self.row("tasks", task_id).map_or(true, |t| {
-            matches!(t["state"].as_str(), Some("merged" | "discarded"))
-        });
+        let ended = self
+            .row("tasks", task_id)
+            .map_or(true, |t| TaskState::is_closed(&t));
         if ended {
             return self.drop_run_builds(task_id);
         }

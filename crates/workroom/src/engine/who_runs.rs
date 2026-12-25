@@ -396,7 +396,7 @@ impl Engine {
                 &format!("SELECT t.id, t.project_id, t.kind, t.model, t.effort, t.runs_program, t.own_agent, p.path, \
                  (SELECT COUNT(*) FROM sessions s WHERE s.task_id = t.id AND s.agent_session != '') AS talks \
                  FROM tasks t JOIN {projects} p ON p.id = t.project_id \
-                 WHERE CASE WHEN ?1 = 0 THEN t.state NOT IN ('merged', 'discarded') ELSE t.id = ?1 END \
+                 WHERE CASE WHEN ?1 = 0 THEN t.state NOT IN ('merged', 'done', 'discarded') ELSE t.id = ?1 END \
                  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = t.id AND s.state = 'running')"),
                 params![only.unwrap_or(0)],
             )
@@ -602,8 +602,15 @@ mod tests {
     #[test]
     fn no_other_file_writes_who_runs_a_task() {
         // A new row, and the program that runs telling its own conversation's id and cost.
-        let allowed: [(&str, &str, &[&str]); 6] = [
+        let allowed: [(&str, &str, &[&str]); 8] = [
             ("engine/new_task.rs", "tasks", &WHO),
+            // A side question's row, as its task runs, and its conversation, which begins as a copy of the task's.
+            ("engine/aside.rs", "tasks", &WHO),
+            (
+                "engine/aside.rs",
+                "sessions",
+                &["agent", "agent_session", "agent_cost"],
+            ),
             ("engine/tasks.rs", "sessions", &["agent"]),
             ("engine/acp.rs", "sessions", &["agent_session"]),
             ("engine/turn/stream.rs", "sessions", &["agent_session"]),
@@ -642,7 +649,7 @@ mod tests {
                     if of.is_some_and(|(_, _, may)| {
                         columns.iter().all(|c| may.contains(&c.as_str()))
                     }) {
-                        seen.insert(name.clone());
+                        seen.insert((name.clone(), table));
                     } else {
                         wrong.push(format!("{name}: {table}.{}", columns.join(", ")));
                     }

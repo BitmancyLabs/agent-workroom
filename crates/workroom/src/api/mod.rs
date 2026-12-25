@@ -502,6 +502,12 @@ fn answer(engine: &Arc<Engine>, gate: &Gate, req: &Request, stream: &mut Conn, b
             &session_cookie(req, ""),
         );
     }
+    if req.method == "POST" {
+        // The person's own sign-ins and the page password. By no other way: nothing an agent can ask has them.
+        if let Some(answer) = own_sign_ins(engine, gate, req, &stream_peer(stream), by_sign_in) {
+            return answer_own(req, stream, answer);
+        }
+    }
     if req.method == "GET" && req.path == "/api/events" {
         let _ = stream.set_read_timeout(None);
         // A stream outlives the request that opened it, so its sign-in is asked for again while it runs.

@@ -177,6 +177,7 @@ impl Engine {
         let flow = Flow::of(&task);
         if !flow.waiting_for_person().is_empty()
             || flow.starts_after()
+            || flow.waits_for_command()
             || task_facts::waits_for_room(&task)
         {
             return false;
@@ -240,7 +241,7 @@ impl Engine {
                 db::rows(
                     c,
                     "SELECT DISTINCT l.to_task AS id FROM links l JOIN tasks t ON t.id = l.to_task \
-                     WHERE l.kind = 'blocks' AND t.state NOT IN ('merged', 'discarded')",
+                     WHERE l.kind = 'blocks' AND t.state NOT IN ('merged', 'done', 'discarded')",
                     [],
                 )
             })

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "11:25",
+  "kind": "new",
+  "title": "Ask about a task while it works",
+  "body": "“Ask on the side”, at the top of a task, answers a question about it while its agent goes on. The task never sees it, and nothing is changed. “Add to the task” puts an answer in the reply box.",
+  "open": "",
+  "moved": []
+}

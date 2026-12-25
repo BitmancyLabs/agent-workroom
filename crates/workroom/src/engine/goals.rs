@@ -62,7 +62,7 @@ impl Engine {
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT goal, state FROM tasks WHERE goal != '' AND (org = ?1 OR (?1 = 'default' AND org = ''))",
+                "SELECT goal, state FROM seen_tasks WHERE goal != '' AND (org = ?1 OR (?1 = 'default' AND org = ''))",
                 params![org],
             )
         })?;
@@ -72,7 +72,7 @@ impl Engine {
                 .entry(r["goal"].as_str().unwrap_or("").to_string())
                 .or_default();
             match r["state"].as_str().unwrap_or("") {
-                "merged" => e.1 += 1,
+                "merged" | "done" => e.1 += 1,
                 "discarded" => {}
                 _ => e.0 += 1,
             }

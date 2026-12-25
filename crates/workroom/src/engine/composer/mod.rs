@@ -300,7 +300,26 @@ impl Engine {
     ) -> R<Value> {
         self.not_an_attempt(task_id, "sent")?;
         self.finish_not_owed(task_id)?;
-        let sent = self.take_message(task_id, body, ask)?;
+        // It comes before a command of the item's workflow that waits for its place, which then does not run. Not the
+        // news of a folder the person shared (`shares.rs`), which waits for what is under way.
+        let mut over = match body["after_turn"] == json!(true) {
+            true => None,
+            false => self.message_comes_first(task_id, None)?,
+        };
+        // What they said before, that waited with the command: it goes with this message.
+        let first = over.as_mut().and_then(|o| o.said.take());
+        let sent = match self.take_message(task_id, body, ask, first) {
+            Ok(sent) => sent,
+            Err(refused) => {
+                if let Some(over) = over {
+                    self.command_wait_back(task_id, over);
+                }
+                return Err(refused);
+            }
+        };
+        if let Some(over) = over {
+            self.command_gave_way(task_id, &over);
+        }
         self.finish_written_to(task_id);
         Ok(sent)
     }
@@ -310,6 +329,7 @@ impl Engine {
         task_id: i64,
         body: &Value,
         ask: super::writer::Ask,
+        first: Option<(String, Extra)>,
     ) -> R<Value> {
         let text = body["text"].as_str().unwrap_or("").trim().to_string();
         // A past task the person picked goes as its summary, which the server builds (`referred.rs`).
@@ -324,7 +344,10 @@ impl Engine {
         } else {
             text
         };
-        let mut extra = extra;
+        let (text, mut extra) = match first {
+            Some(first) => actions::said_since(first, (text, extra)),
+            None => (text, extra),
+        };
         extra.after_turn = body["after_turn"] == json!(true);
         // A finished or discarded task takes more work: the message reopens it, and the agent is told how.
         if let Some(preface) = self.reopen(task_id, &text)? {
@@ -385,14 +408,16 @@ impl Engine {
         task_id: i64,
         sid: i64,
         text: &str,
-        extra: Extra,
+        mut extra: Extra,
         referred: &[(i64, String)],
     ) -> R<Value> {
-        if let Err(e) = self.begin_turn_with(sid, text, "person", extra.clone()) {
-            if e.status == 409 && self.running_session(task_id)?.is_some() {
+        self.choice_with_message(task_id, &mut extra);
+        match self.begin_turn_with(sid, text, "person", extra.clone()) {
+            Ok(turn) => self.choice_went(task_id, turn),
+            Err(e) if e.status == 409 && self.running_session(task_id)?.is_some() => {
                 return self.message_waits(task_id, text, &extra, false, referred);
             }
-            return Err(e);
+            Err(e) => return Err(e),
         }
         self.note_referred(task_id, "person", referred);
         self.task_view(task_id)

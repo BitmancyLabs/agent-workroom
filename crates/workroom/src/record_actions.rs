@@ -103,6 +103,16 @@ pub const ACTIONS: &[Action] = &[
     a("page.password_chosen", "chose the page password"),
     a("page.sign_in", "signed in to the page"),
     a("page.sign_out", "signed out of the page"),
+    a("page.password_changed", "changed the page password"),
+    a(
+        "page.password_not_saved",
+        "could not save the new page password, so the old one stays",
+    ),
+    a("page.sign_in_ended", "ended a sign-in to the page: {device}"),
+    a(
+        "page.other_sign_ins_ended",
+        "ended all other sign-ins to the page: {count}",
+    ),
     // Never the name itself: it is in the person's row alone (`people.rs`).
     a("person.name", "changed what Workroom calls them"),
     a("consent.accept", "accepted Before you start"),
@@ -229,6 +239,10 @@ pub const ACTIONS: &[Action] = &[
         "an \"always allow\" of {tool} in a project lapsed after {days} days",
     ),
     a("project.org", "put a project in the organization {org}"),
+    a(
+        "project.workspace",
+        "set the workspace a project is in to {workspace}",
+    ),
     a(
         "project.left_behind",
         "took back {grants_dropped} \"always allow\" answers and the shared folders of a project that is now in the organization {org}",
@@ -389,7 +403,11 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("task.push", "pushed {branch} to {remote}"),
     a("task.draft_pr", "opened a draft pull request of {branch} into {into}"),
+    a("task.done", "ended it: nothing had changed, so there was nothing to bring in"),
+    a("task.hand_over", "gave the next move to the person: {why}"),
     a("task.discard", "discarded"),
+    a("side.ask", "asked on the side: {text}"),
+    a("side.discard", "discarded a side question"),
     a("try.make", "gave one task to {count} agents"),
     a("try.keep", "kept task {kept}, one of {count} attempts at the same work"),
     a("try.none", "kept none of {count} attempts at the same work"),
@@ -623,6 +641,9 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("org.change", "changed the organization {org}"),
     a("org.remove", "removed the organization {org}"),
+    a("workspace.add", "added the workspace {name}"),
+    a("workspace.change", "changed the workspace {name}"),
+    a("workspace.remove", "removed the workspace {name}"),
     a("workflow.add", "added the workflow {id}"),
     a("workflow.change", "changed the workflow {id}"),
     a(
@@ -1136,11 +1157,12 @@ mod tests {
             "docs/record.md does not print the list as it is; put this between its markers:\n{}",
             doc_table()
         );
-        // Words of other kinds that a document writes the same way: settings keys, a file, and fields of the API's
+        // Words of other kinds that a document writes the same way: settings keys, two files, and fields of the API's
         // views. Every other `noun.verb` whose noun is one of the actions' is an action, and must be one.
         let settings: BTreeSet<&str> = crate::settings::SETTINGS.iter().map(|s| s.key).collect();
         let not_actions = [
             "org.md",
+            "workspace.md",
             "workflow.held",
             "workflow.choice",
             "workflow.reply_to",

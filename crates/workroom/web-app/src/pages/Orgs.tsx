@@ -3,7 +3,7 @@
 // Workroom decides nothing about the work an organization does: the words here say what it is for, never how to work.
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, Bot, Building2, FolderGit2, FolderPlus, Pencil, Plus, Trash2, Workflow } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bot, Building2, FolderGit2, FolderPlus, Layers, Pencil, Plus, Trash2, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarkdownArea } from "@/components/app/markdown-area";
 import { EmptyState } from "@/components/workbench/empty-state";
@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
 import { act, api, at } from "../lib/api";
 import { LoginsField, useLogins } from "./org-logins";
+import { brokenWorkspace, OrgWorkspaces } from "./org-workspaces";
 import { reloadSoon, useAppState, useStateOfAll } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { setOrg, useEveryOrg, useOrg, type Org } from "../lib/org";
@@ -22,6 +23,8 @@ import { queryClient } from "../lib/query";
 import { go, place } from "../lib/route";
 import { againWorkflows, useWorkflowExamples, type Listed } from "../lib/workflows";
 import { toast } from "../lib/toast";
+import { usableWorkspaces } from "../lib/here";
+import { workspaceOptions } from "../lib/workspaces";
 import { Choose } from "../lib/Choose";
 import { LIMIT_KEYS, valueWords } from "../lib/levels";
 import { RULE_WORDS, settingWords, useSettingWords } from "../lib/settingWords";
@@ -64,10 +67,12 @@ function Count({ icon: Ic, n, words }: { icon: typeof Bot; n: number | string; w
   );
 }
 
-function OrgCard({ o, current, onEdit, onRemove, delay }: { o: OrgRow; current: boolean; onEdit: () => void; onRemove: () => void; delay: number }) {
+function OrgCard({ o, current, nameOf, onEdit, onRemove, delay }: { o: OrgRow; current: boolean; nameOf: (project: number) => string; onEdit: () => void; onRemove: () => void; delay: number }) {
   const wf = useWorkflowCount(o);
   const name = o.name ?? o.id;
   const agents = o.agents.filter((a) => a.ok).length;
+  // A workspace's own file is said at the workspace.
+  const problems = o.problems.filter((p) => !(o.ok && brokenWorkspace(p.file)));
   const open = () => { logAction("org.open", { id: o.id }); void setOrg(o.id).then((open) => open && go(place("agents", [o.id]))); };
   return (
     <article data-org={o.id} style={{ animationDelay: `${delay}ms` }}
@@ -102,16 +107,17 @@ function OrgCard({ o, current, onEdit, onRemove, delay }: { o: OrgRow; current: 
           ))}
         </ul>
       ) : null}
-      {o.problems.length ? (
+      {problems.length ? (
         <div className="org-problems rounded-xl bg-destructive/10 p-3 text-sm" role="note">
-          <div className="mb-1 font-semibold text-destructive">{o.ok ? `${plural(o.problems.length, "file")} not used` : "This organization is not used until its file is mended"}</div>
+          <div className="mb-1 font-semibold text-destructive">{o.ok ? `${plural(problems.length, "file")} not used` : "This organization is not used until its file is mended"}</div>
           <ul className="space-y-1">
-            {o.problems.map((p) => (
+            {problems.map((p) => (
               <li key={p.file + p.problem} className="min-w-0 break-words"><span className="font-mono text-xs">{p.file}</span>: {p.problem}</li>
             ))}
           </ul>
         </div>
       ) : null}
+      {o.ok ? <OrgWorkspaces org={{ id: o.id, name }} list={o.workspaces ?? []} nameOf={nameOf} onChanged={again} /> : null}
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
         {o.ok ? (
           <Button className={cn("org-open wb-press h-9 rounded-full px-4", !current && "wb-glow")} variant={current ? "outline" : "default"} onClick={open}>
@@ -256,9 +262,8 @@ function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () =>
 }
 
 // Which organization each project is in: one menu per project.
-function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
-  const st = useStateOfAll(true);
-  const projects: { id: number; name: string; path: string; kind: string; org?: string }[] = (st?.projects ?? []).filter((p: { id: number }) => !isChatProject(st, p.id));
+function ProjectsIn({ orgs, st }: { orgs: OrgRow[]; st: ReturnType<typeof useStateOfAll> }) {
+  const projects: { id: number; name: string; path: string; kind: string; org?: string; workspace?: string }[] = (st?.projects ?? []).filter((p: { id: number }) => !isChatProject(st, p.id));
   const options = orgs.filter((o) => o.ok).map((o) => ({ value: o.id, label: o.name ?? o.id, description: o.about || undefined, icon: Building2 }));
   const orgOf = (id: number) => orgs.find((o) => o.projects.includes(id))?.id ?? "default";
   const [moving, setMoving] = useState<Moving | null>(null);
@@ -270,6 +275,12 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
     if (own) return setMoving({ id, name: projects.find((p) => p.id === id)?.name ?? "", from: orgOf(id), to: org, toName: name, workflow: own });
     const r = await act(() => api<Moved>("POST", at(orgOf(id), `/api/projects/${id}/settings`), { key: "org", value: org }), `Its next tasks are made in ${name}.`);
     if (r) { again(); stays(r); }
+  };
+  const into = async (p: { id: number; name: string }, o: OrgRow, workspace: string) => {
+    const name = (o.workspaces ?? []).find((w) => w.id === workspace)?.name;
+    const r = await act(() => api("POST", at(o.id, `/api/projects/${p.id}/settings`), { key: "workspace", value: workspace }),
+      name ? `${p.name} is in ${name} (${o.name ?? o.id}) now.` : `${p.name} is in no workspace now.`);
+    if (r) again();
   };
   return (
     <section id="org-projects" className="flex flex-col gap-3">
@@ -289,7 +300,7 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
               action={<Button variant="outline" className="wb-press h-9 rounded-full" onClick={() => openProjectDialog()}><FolderPlus />Add a project</Button>} />
           ) : (
             <ul className="divide-y">
-              {projects.map((p) => (
+              {projects.map((p) => { const o = orgs.find((x) => x.id === orgOf(p.id)); return (
                 <li key={p.id} data-project={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
                   <span className="grid size-8 flex-none place-items-center rounded-lg bg-muted text-muted-foreground"><FolderGit2 className="size-4" /></span>
                   <span className="min-w-0 flex-1">
@@ -299,8 +310,15 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
                   <span className="project-org w-full min-[641px]:w-64">
                     <Picker name="project-org" label={`Organization of ${p.name}`} options={options} value={orgOf(p.id)} onChange={(v) => void move(p.id, v)} />
                   </span>
+                  {/* Its workspace, where its organization has one; a word that names one that cannot be used can be taken out here. */}
+                  {o?.ok && (o.workspaces?.length || p.workspace) ? (
+                    <span className="project-workspace w-full min-[641px]:w-56">
+                      <Picker name="project-workspace" label={`Workspace of ${p.name} in ${o.name ?? o.id}`} options={workspaceOptions(usableWorkspaces(o), p.workspace, "No workspace").map(([value, label, description]) => ({ value, label, description, icon: Layers }))}
+                        value={p.workspace ?? ""} onChange={(v) => { if (v !== (p.workspace ?? "")) void into(p, o, v); }} />
+                    </span>
+                  ) : null}
                 </li>
-              ))}
+              ); })}
             </ul>
           )}
       </div>
@@ -312,6 +330,8 @@ export default function OrgsPage() {
   useSettingWords();
   const app = useAppState();
   const q = useEveryOrg();
+  const st = useStateOfAll(true);
+  const nameOf = (id: number): string => (st?.projects ?? []).find((p: { id: number }) => p.id === id)?.name ?? `project ${id}`;
   const { id: currentId } = useOrg();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirmDialog, confirm] = useConfirm();
@@ -324,7 +344,7 @@ export default function OrgsPage() {
       title: `Remove ${name}?`,
       body: o.projects.length
         ? `It still has ${plural(o.projects.length, "project")}. Put each in another organization first (Projects, below); until then it is not removed.`
-        : `Its org.md${agents ? ` and its ${plural(agents, "agent")}' files` : ""} are deleted; the record keeps what each said. Other files you keep in its folder, such as workflows, are left as they are.`,
+        : `Its org.md${agents ? ` and its ${plural(agents, "agent")}' files` : ""} are deleted${o.workspaces?.length ? `, and its ${plural(o.workspaces.length, "workspace")} with it` : ""}; the record keeps what each said. Other files you keep in its folder, such as workflows, are left as they are.`,
     });
     if (!yes) return;
     const r = await act(() => api<{ said?: string }>("POST", `/api/orgs/${o.id}/remove`), `Removed ${name}.`);
@@ -351,13 +371,13 @@ export default function OrgsPage() {
       ) : (
         <div id="org-list" className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {orgs.map((o, i) => (
-            <OrgCard key={o.id} o={o} current={o.id === currentId} delay={Math.min(i, 6) * 40}
+            <OrgCard key={o.id} o={o} current={o.id === currentId} nameOf={nameOf} delay={Math.min(i, 6) * 40}
               onEdit={() => setDraft({ id: o.id, name: o.name ?? "", about: o.about ?? "", notes: o.notes ?? "", limits: { ...(o.limits ?? {}) } })}
               onRemove={() => void remove(o)} />
           ))}
         </div>
       )}
-      {q.data ? <ProjectsIn orgs={orgs} /> : null}
+      {q.data ? <ProjectsIn orgs={orgs} st={st} /> : null}
       {q.data?.folder ? <p className="font-mono text-xs text-muted-foreground">Each organization other than the built-in one is a folder in <span className="break-all">{q.data.folder}</span>. You can edit its files by hand; a change made there is not in the record.</p> : null}
       <OrgDialog draft={draft} onClose={() => setDraft(null)} />
       {confirmDialog}

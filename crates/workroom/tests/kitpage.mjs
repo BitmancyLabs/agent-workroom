@@ -155,6 +155,10 @@ export async function waitFor(fn, what, ms = 60000) {
 // browser (b.evaluate) and for Playwright's (page.evaluate) alike.
 export const FITS = "document.scrollingElement.scrollWidth <= innerWidth && (document.querySelector('#app')?.scrollWidth ?? 0) <= innerWidth";
 
+// The page has its later file (lib/later.ts), which it fetches a second after it shows. A check that ends a sign-in waits
+// for it first: asked for in that very moment the file is refused, and Chromium does not ask for it again.
+export const allHere = (b) => b.until("performance.getEntriesByType('resource').some((e) => e.name.endsWith('/ui-pages.js') && e.responseEnd > 0)", "the page's later file", 20000);
+
 const DIALOG_BUTTONS = "[data-slot=dialog-content] button, [data-slot=alert-dialog-content] button";
 export const MENU_ITEM = "[data-slot=popover-content] [data-slot=command-item]";
 

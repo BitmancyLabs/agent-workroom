@@ -429,6 +429,7 @@ impl Engine {
     /// (`task_id`). Takes effect from each task's next turn.
     pub fn add_share(&self, body: &Value) -> R<Value> {
         let task_id = body["task_id"].as_i64().unwrap_or(0);
+        self.no_side_as_task(&task_id.to_string())?;
         let (project_id, scope) = if task_id != 0 {
             (self.task(task_id)?.project_id, "task")
         } else {
@@ -627,7 +628,7 @@ impl Engine {
             return Vec::new();
         };
         let rows = self
-            .task_shares_rows(task.project_id, task_id)
+            .task_shares_rows(task.project_id, its_shares(&task))
             .unwrap_or_default();
         let mut out = Vec::new();
         for r in rows.iter().take(MAX_SHOWN) {
@@ -666,7 +667,7 @@ impl Engine {
         };
         let rows = self
             .task(task_id)
-            .and_then(|task| self.task_shares_rows(task.project_id, task_id))
+            .and_then(|task| self.task_shares_rows(task.project_id, its_shares(&task)))
             .unwrap_or_default();
         rows.into_iter().filter(bound).collect()
     }
@@ -698,6 +699,14 @@ impl Engine {
             },
             lines.join("\n")
         ))
+    }
+}
+
+/// Whose shared folders a task is shown: its own, and a side question those of the task it is about.
+fn its_shares(task: &rows::Task) -> i64 {
+    match task.side_of {
+        0 => task.id,
+        of => of,
     }
 }
 

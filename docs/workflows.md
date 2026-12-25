@@ -297,7 +297,7 @@ The actions, each list carried out in the order written:
 | `use_outcome` | take the outcome word that was reported and follow it |
 | `wait_for_person` | stop and wait for you; the step's outcome words are your choices |
 | `move_to: STEP` | go on to a step |
-| `run_command: {run: [...], timeout: N}` | run a program. `run` is a list of words, the program first; never one line for a shell. `timeout` is in seconds, at most 3600, 600 when not said |
+| `run_command: {run: [...], timeout: N}` | run a program. `run` is a list of words, the program first; never one line for a shell. `timeout` is in seconds, at most 3600, 600 when not said. With `run_again_after_restart: true` it runs again when a restart of Workroom cut it, and only then; see below |
 | `run_check` | wait for the project's own check of the item's work, and follow what it says: `ok`, `failed` or `not-run`. See [The project's check in a step](#the-projects-check-in-a-step) |
 | `create_items: [{title, prompt, workflow}]` | make new items under this one, each on a workflow of the same organization |
 
@@ -377,6 +377,17 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   (`sh -c`) cannot be asked how each part ended: a line with a pipe or a row then goes by its last part, and the
   item says that only that decided. A value the command sets itself, such as
   `["env", "PIP_FIND_LINKS=/other", ...]`, is the one it runs with.
+  While the command waits for room on this machine nothing holds the item: a stop, a move, an outcome or a message of
+  yours takes the command's place, and it does not run. A message says so in the conversation, and what you had said before
+  that no agent was told yet (with an outcome, or in an earlier message, with its files) goes to the agent with it. After a
+  new commit on the item's branch the command does not start either: the item then waits for you, and a notification says so.
+- `run_again_after_restart: true` in a `run_command` says that the command is safe to run again from the start when
+  Workroom restarts in the middle of it (in the step's panel: "Safe to run again if Workroom restarts in the middle").
+  **Do not set it for a command that sends, publishes or pays**, or changes anything outside its sandbox that must happen
+  once: nobody can tell how much of a command that was cut was done, and it would be done twice. Tests, a build and a linter
+  are safe. Without it the item waits for you. A command that failed, ran too long or that you stopped is never run again by
+  this, and after three ends of Workroom in a row that nobody asked for (a crash, a power cut), all in the middle of the
+  command, the item waits for you, as the command may be the cause.
 - `create_items` makes items under this one, in the same project and organization, each on the workflow it names
   (else the one any new task of the project gets), in that workflow's first step, whose `enter` list then runs.
   An item with no `prompt` gets its title as its text.
@@ -835,14 +846,18 @@ that coming to a final step should merge the work, and Workroom does not guess i
 **What is left after a final step is said.** An item whose workflow ended in a `done` step with work on its branch
 that is not merged is not "ready for you" as before: its head, the task list and its card read "done: finish to
 merge", Needs you lists it as done in its workflow with Finish beside it, and the bell's notification of it says
-that Finish is left, and into which branch. With no change on its branch it reads "done in its workflow", with
-nothing to finish. `GET /api/state` gives each such item `ended_in`: the step's `step`, `name` and `category`, and
+that Finish is left, and into which branch. With no change on its branch there is nothing to finish, and your workflow
+has said that it is done: Workroom closes the item there. It reads "closed, nothing to bring in", its answer stays
+readable, the record has a `task.done` by the workflow, and a follow-up opens it again. A `stopped` step closes
+nothing. `GET /api/state` gives each such item `ended_in`: the step's `step`, `name` and `category`, and
 `changed` (its branch holds work since it left the base). Finish, wherever it is offered, asks first: the branch,
 the commit, the base branch, and how many commits and files it brings.
 
-**After a restart nothing runs again, but a cut turn goes on.** What a workflow is doing on an item is written to
-the item before it starts. A Workroom that starts and finds an item mid-command leaves it in its step, waiting for
-you, and says so. An item that waits for the project's check goes on waiting, and a check the restart cut runs again. An
+**After a restart, what had not begun goes on, and what was cut is not repeated unless you said it may be.** What a
+workflow is doing on an item is written to the item before it starts. A command that only waited for its place on this
+machine had not begun: it goes on waiting, runs once, and its list goes on after it, with what the commands before it said.
+A Workroom that starts and finds an item whose command was cut in the middle leaves it in its step, waiting for you, and says
+so, unless the action has `run_again_after_restart: true`: then it runs again from the start, on the same commit. An item that waits for the project's check goes on waiting, and a check the restart cut runs again. An
 agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does,
 and what follows its end (`use_outcome`, say) follows as if it had not been cut; only the third cut in a row of one
 conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
@@ -1025,11 +1040,12 @@ is something you do with the task, which has rules of its own:
 | new, not started | `todo` |
 | an agent is working; work waits for you | `doing` |
 | merged | `done` |
+| closed, with nothing to bring in | `done` |
 | discarded | `stopped` |
 
-So starting a task moves it to `doing`, merging it to `done`, discarding it to `stopped`, and a follow-up that reopens
-a merged or discarded task moves it back to `doing`. These moves are in the record as they always were
-(`task.start`, `task.merge`, `task.discard`, `task.reopen`); they write no `task.move`.
+So starting a task moves it to `doing`, merging or closing it to `done`, discarding it to `stopped`, and a follow-up that reopens
+a merged, closed or discarded task moves it back to `doing`. These moves are in the record as they always were
+(`task.start`, `task.merge`, `task.done`, `task.discard`, `task.reopen`); they write no `task.move`.
 
 No file may be named `simple.yaml`. To start from it, copy the text above into a file with another `id`.
 
@@ -1090,12 +1106,12 @@ Refused:
 - a step the task's workflow (in the task's version) does not have;
 - a step with `manual: false`, which is every step of `simple`;
 - while an agent's turn is running in the task, or its workflow is acting on it: stop it first;
-- out of a final step when the task itself is merged or discarded. Such a task is reopened as before, by a
-  follow-up, which brings its worktree back. A task that only stands in a `done` or `stopped` column, and was
-  neither merged nor discarded, can be moved back out;
+- out of a final step when the task itself is merged, closed or discarded. Such a task is reopened as before, by a
+  follow-up, which brings its worktree back. A task in a `done` step that changed no file is closed there. One that
+  only stands in a `done` or `stopped` column with its work not merged can be moved back out;
 - a quick chat.
 
-A follow-up to a merged or discarded task reopens it, and on a workflow of your own it also takes the task out of the
+A follow-up to a merged, closed or discarded task reopens it, and on a workflow of your own it also takes the task out of the
 final step it stands in, so the steps after the one where work is done run again on the new change (as an issue that
 is reopened goes back to an open state). It goes:
 

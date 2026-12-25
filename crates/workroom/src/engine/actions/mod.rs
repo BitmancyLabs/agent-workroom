@@ -29,9 +29,10 @@
 //! - **Everything it does is in the record**, by the actor `workflow:ORG/ID`, with the person or event that set
 //!   it off as `principal`: each action (`workflow.action`), each move (`task.move`), each stop that needs the
 //!   person (`workflow.flag`).
-//! - **Nothing is run again after a restart.** What the workflow is doing on a task is written to the task's row
-//!   before it starts. A Workroom that starts and finds such a note leaves the task where it is, waiting for the
-//!   person. An agent's turn the workflow started is not run again either: it goes on, in its own conversation, as
+//! - **Nothing is run again after a restart that the file does not say is safe to.** What the workflow is doing on a
+//!   task is written to the task's row before it starts. A Workroom that starts and finds such a note leaves the task
+//!   where it is, waiting for the person. A command that only waited for its place had not begun, and goes on; one that
+//!   was cut runs again only with `run_again_after_restart` (`command_wait.rs`). An agent's turn the workflow started is not run again either: it goes on, in its own conversation, as
 //!   every turn a restart cuts does (`recover.rs`), and the workflow carries out what follows its end.
 //!
 //! - **Where the file says how much may be under way, no more is** (`room.rs`): a move the workflow makes, and work that
@@ -39,7 +40,7 @@
 //!
 //! What it does not promise: that a workflow is a good one. A command is the person's, and so is a prompt.
 
-use super::acting::with_principal;
+use super::acting::{acting_for, with_principal};
 use super::check::{tail, Fenced, FencedEnd};
 use super::task_facts::step_of;
 use super::workflows::visits_of;
@@ -56,7 +57,9 @@ mod between;
 pub(super) use beside::{check_says_it, ENDED_EARLY};
 mod blocked;
 mod children;
+mod closing;
 mod command;
+mod command_wait;
 mod limits;
 mod outcomes;
 mod project_check;
@@ -146,11 +149,23 @@ impl Cause {
 /// A person's message, with what goes with it.
 pub(super) type Comment = (String, composer::Extra);
 
+/// Two messages of the person's that go to an agent together: what they wrote first, then what they wrote `since`, each
+/// with what is attached to it.
+pub(super) fn said_since(first: Comment, since: Comment) -> Comment {
+    let (text, mut extra) = first;
+    let after_turn = since.1.after_turn;
+    extra.add(since.1);
+    extra.after_turn = after_turn;
+    (format!("{text}\n\n{}", since.0), extra)
+}
+
 /// One run of lists of actions on a task, from what set it off to where the task comes to rest.
 pub(super) struct Chain {
     cause: Cause,
     /// How many moves this run has made.
     moves: usize,
+    /// Which action of the list it is at.
+    at: usize,
     /// An outcome that was reported and is not used yet, or why there is none.
     reported: Option<Result<Reported, String>>,
     /// The commit that outcome is about, and who looked at it ([`BY_AGENT`] and the others): the outcome is
@@ -185,6 +200,7 @@ impl Chain {
         Chain {
             cause,
             moves: 0,
+            at: 0,
             reported: None,
             about: None,
             stale: None,
@@ -503,6 +519,17 @@ fn flow_put_in(
     .map(|_| ())
 }
 
+/// Keep something with a task ([`Engine::flow_keep`]), with whatever else `c` writes.
+fn flow_keep_in(c: &Connection, task_id: i64, kind: &str, data: &Value) -> Result<(), String> {
+    db::exec(
+        c,
+        "INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT (task_id, kind) DO UPDATE SET data = excluded.data, ts = excluded.ts",
+        params![task_id, kind, data.to_string(), now()],
+    )
+    .map(|_| ())
+}
+
 impl Engine {
     fn me(&self) -> Option<Arc<Engine>> {
         self.me.get().and_then(std::sync::Weak::upgrade)
@@ -620,9 +647,10 @@ impl Engine {
         }
     }
 
-    /// Refuse what a person asks of a task while its workflow is acting on it.
+    /// Refuse what a person asks of a task while its workflow is acting on it, or its command waits for its place. What
+    /// takes a waiting command over does not come through here: a move, an outcome, a message, a stop.
     pub(super) fn not_while_flowing(&self, task_id: i64) -> R<()> {
-        if lock(&self.flowing).contains(&task_id) {
+        if lock(&self.flowing).contains(&task_id) || self.waits_for_command(task_id) {
             return Err(no(409, self.busy_words(task_id)));
         }
         Ok(())
@@ -660,18 +688,23 @@ impl Engine {
     }
 
     /// The person put an item into the step `to` by hand. `waited` is the message that waited with it for room
-    /// ([`Engine::room_message`]), read before: it goes along where that is the step it waited for.
+    /// ([`Engine::message_that_waits`]), read before: it goes along where that is the step it waited for. Or it is the one a
+    /// command that waited had still to follow, which goes along to any step, as with the
+    /// command's own outcome.
     pub(super) fn flow_put_by_hand(
         &self,
         claim: Claim,
         by: &str,
         to: &Value,
-        waited: Option<(String, Comment)>,
+        waited: Option<(Option<String>, Comment)>,
     ) {
+        // A command that waited here does not run any more.
+        self.command_wait_over(claim.task_id, None);
         if waited.is_some() {
             self.room_message_over(claim.task_id);
         }
-        let comment = waited.and_then(|(step, said)| (*to == json!(step)).then_some(said));
+        let comment =
+            waited.and_then(|(step, said)| step.is_none_or(|s| *to == json!(s)).then_some(said));
         self.flow_arrived_with(claim, Cause::person(by), comment);
     }
 
@@ -690,7 +723,7 @@ impl Engine {
         };
         if step["final"] == json!(true) {
             drop(claim);
-            self.child_ended(task_id);
+            self.came_to_its_end(task_id, &cause.principal);
         } else if step["on"]["enter"]
             .as_array()
             .is_some_and(|a| !a.is_empty())
@@ -740,6 +773,7 @@ impl Engine {
     pub(super) fn flow_done(self: &Arc<Self>, claim: Claim) {
         let task_id = claim.task_id;
         drop(claim);
+        self.at_rest_now(task_id);
         self.let_go(task_id);
     }
 
@@ -793,14 +827,7 @@ impl Engine {
     /// last finished turn) and `command` (the end of the last command's output). They are in a table of their
     /// own, not in the task's row, which every list of tasks carries.
     pub(super) fn flow_keep(&self, task_id: i64, kind: &str, data: &Value) {
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT (task_id, kind) DO UPDATE SET data = excluded.data, ts = excluded.ts",
-                params![task_id, kind, data.to_string(), now()],
-            )
-        });
+        let _ = self.db(|c| flow_keep_in(c, task_id, kind, data));
     }
 
     /// Every kept value of a task whose kind begins with `prefix` (`note:` for each step's last note), in the order
@@ -1056,10 +1083,39 @@ impl Engine {
         // What this thread writes until the run ends is the run's. A run can begin inside another's thread (an
         // item's end sets off `children_done` on the item that made it): that one's principal comes back after.
         let principal = chain.cause.principal.clone();
-        with_principal(&principal, || self.flow_chain_run(task_id, trigger, chain));
+        with_principal(&principal, || {
+            self.flow_chain_run(task_id, trigger, chain, None)
+        });
     }
 
-    fn flow_chain_run(self: &Arc<Self>, task_id: i64, trigger: &str, mut chain: Chain) {
+    /// The step the task is in, for the list it has for `trigger`; none where its workflow has no such step.
+    fn at_step(&self, task: &Value, trigger: &str) -> Result<Option<At>, &'static str> {
+        let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let (workflow, sha) = (text("workflow"), text("workflow_sha"));
+        let parsed = self
+            .version(&sha)
+            .map_err(|_| "the version of the workflow this task follows is not in the database")?;
+        let step = step_of(&parsed, &text("step")).cloned();
+        Ok(step.map(|step| At {
+            task_id,
+            actor: actor_of(&self.org_of_task(task_id), &workflow),
+            workflow,
+            sha,
+            parsed,
+            step,
+            trigger: trigger.to_string(),
+        }))
+    }
+
+    /// With `went`, the list goes on after the action `chain.at`, which did that.
+    fn flow_chain_run(
+        self: &Arc<Self>,
+        task_id: i64,
+        trigger: &str,
+        mut chain: Chain,
+        mut went: Option<Did>,
+    ) {
         let mut trigger = trigger.to_string();
         loop {
             let Ok(task) = self.row("tasks", task_id) else {
@@ -1068,34 +1124,16 @@ impl Engine {
             if !Self::on_own_workflow(&task) {
                 return;
             }
-            let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
-            let (workflow, sha) = (text("workflow"), text("workflow_sha"));
-            let Ok(parsed) = self.version(&sha) else {
-                self.flow_stuck(
-                    task_id,
-                    "the version of the workflow this task follows is not in the database",
-                );
-                return;
-            };
-            let Some(step) = step_of(&parsed, &text("step")).cloned() else {
-                return;
+            let at = match self.at_step(&task, &trigger) {
+                Ok(Some(at)) => at,
+                Ok(None) => return,
+                Err(why) => return self.flow_stuck(task_id, why),
             };
             // A task that has ended runs nothing more; the item that made it may be waiting for that.
-            if step["final"] == json!(true)
-                || TaskState::parse(&text("state")).is_some_and(TaskState::closed)
-            {
-                self.child_ended(task_id);
+            if at.step["final"] == json!(true) || TaskState::is_closed(&task) {
+                self.came_to_its_end(task_id, &acting_for().unwrap_or_default());
                 return;
             }
-            let at = At {
-                task_id,
-                actor: actor_of(&self.org_of_task(task_id), &workflow),
-                workflow,
-                sha,
-                parsed,
-                step,
-                trigger: trigger.clone(),
-            };
             let actions = at.step["on"][trigger.as_str()]
                 .as_array()
                 .cloned()
@@ -1104,8 +1142,11 @@ impl Engine {
                 self.flow_put(task_id, |f| between::acts(f, &trigger));
             }
             let mut next = None;
-            for action in &actions {
-                match self.flow_act(&at, action, &mut chain) {
+            let from = if went.is_some() { chain.at } else { 0 };
+            for (n, action) in actions.iter().enumerate().skip(from) {
+                chain.at = n;
+                let did = went.take();
+                match did.unwrap_or_else(|| self.flow_act(&at, action, &mut chain)) {
                     Did::Next => {}
                     Did::Rest => return,
                     Did::Move { to, word } => {
@@ -1301,21 +1342,7 @@ impl Engine {
                 None => Did::Flag("move_to names no step".into()),
             },
             "run_command" => match self.act_run_command(at, value, chain) {
-                Ok(true) => {
-                    chain.reported = Some(Ok(Reported {
-                        word: COMMAND_OK.into(),
-                        from: "command",
-                    }));
-                    Did::Next
-                }
-                // A command that failed ends the list: its word is followed at once, where the step has it.
-                Ok(false) => match follow(&at.step, COMMAND_FAILED) {
-                    Ok(to) => Did::Move {
-                        to,
-                        word: COMMAND_FAILED.into(),
-                    },
-                    Err(why) => Did::Flag(format!("a command failed, and {why}")),
-                },
+                Ok(()) => Did::Rest,
                 Err(why) => Did::Flag(why),
             },
             "run_check" => match self.act_run_check(at, chain) {
@@ -1402,12 +1429,11 @@ impl Engine {
         // A message that waited with the item goes on with it, before one the person wrote since.
         let waited = self.room_message(&task);
         let had_waited = waited.is_some();
-        if let Some((_, (mut text, mut extra))) = waited {
-            if let Some((since, with)) = chain.comment.take() {
-                text = format!("{text}\n\n{since}");
-                extra.add(with);
-            }
-            chain.comment = Some((text, extra));
+        if let Some((_, said)) = waited {
+            chain.comment = Some(match chain.comment.take() {
+                Some(since) => said_since(said, since),
+                None => said,
+            });
         }
         let limited = !over
             && !(chain.cause.by == "comment" && chain.moves == 0)

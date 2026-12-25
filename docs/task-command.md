@@ -38,14 +38,16 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 | Command | What it does |
 |---|---|
 | `start TEXT` | Makes a task and starts its agent. `--title`, `--agent`, `--model` and `--workflow` are optional. With `--after 12,13` it starts by itself once those tasks of the project are finished ([links.md](links.md#starting-after-other-tasks)) |
-| `list` | The open tasks, newest first. `--all` adds the finished, discarded and archived ones |
+| `list` | The open tasks, newest first, in parts: those that wait for you, for someone else, and for nobody. `--all` adds the finished, closed, discarded and archived ones |
 | `show TASK` | Where it stands, what waits for an answer, the check, what went wrong, the agent's last reply |
 | `wait TASK` | Returns when the task needs someone or is done. `--timeout SECONDS` limits it |
 | `send TASK TEXT` | Sends the agent a message. While a turn runs, the message waits for its end |
 | `answer TASK ANSWER...` | Answers what the agent asks: one answer for each question, in quotes |
 | `answer TASK --allow` or `--deny` | Answers a request to use a tool, or a plan. `--message WHY` goes with `--deny` |
 | `update TASK` | Brings newer work of the base branch into the task |
-| `finish TASK` | Merges it, as Finish on the page does |
+| `finish TASK` | Merges it, as Finish on the page does. Closes one that changed no file |
+| `done TASK` | Closes a task that changed no file: there is nothing to bring in. Its answer stays readable, and `send` opens it again |
+| `hand-over TASK` | Gives the task to the person: the next move is theirs. `--why TEXT` says why, on the page too |
 
 - **The text** of `start` and `send` is an argument, `-` for standard input, or `--file FILE`.
 - **The project** is the one whose folder you are in, or `--project` with its name, folder or id.
@@ -66,13 +68,41 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 - **`finish` and `update` may wait** until the machine has room to run the project's command that writes files again
   ([agents.md](agents.md#heavy-commands-wait-for-each-other)). They say so on standard error, and go on by themselves.
   With `--json` they say nothing meanwhile; `command_waits` of the task's status does.
+- **`done` refuses** a task that changed a file, one that still works or asks something, one that a message from
+  another agent waits for, and one with a file in its folder that is not committed.
+- **`finish` on a task that changed no file** closes it at once, as `done` does: it takes no place in the line, and
+  nothing in the line waits for it. Its `standing` is then `done`, and `merge_commit` is `null`.
 - **The port** is the one of the settings; `--port N` names another.
+- **Your name** is `--as NAME`, or `WORKROOM_DRIVER` once for all your commands (below).
+
+## Whose move it is
+
+A task a script starts is the script's to look at when its turn ends, not the person's. So the page and `list` do not
+count it as waiting for the person. They show it apart, as "waiting for NAME", with since when it waits and when NAME
+was last heard of. The same holds for a task that a project's coordinator or another task made, while that one still has it to look at.
+
+- **Say who you are.** `--as nightly-build`, or `export WORKROOM_DRIVER=nightly-build` in the script. Any
+  `workroom task` command under that name, about any task, shows that you are still there.
+- **Without a name,** a command at a terminal is the person's, and any other is "a script".
+- **Whoever wrote last has the next move.** `start` and `send` make the task yours to look at; a message from the page
+  makes it the person's. So does finishing it, when it then waits in the line of finished work: a task that is sent back
+  is for whoever finished it.
+- **What stops the work is always the person's:** a permission request, a question, a workflow that asks them, a line
+  of finished work that stands still for something in their folder.
+- **Quiet for too long** (4 hours; `tasks.maker_quiet_hours`, 0 for never): the task is the person's, and says that
+  NAME has not looked since then. Your next command makes it yours again.
+- **`hand-over`** gives a task to the person at once.
+
+A name is one line of up to 60 characters. It cannot be one of Workroom's own words for who has the move (you, person,
+script, coordinator, workroom, "a script", "the project's coordinator"), nor hold a character that cannot be seen. Neither
+a name nor the reason given with `--why` can hold a character that changes how a line reads. A name is not a sign-in:
+any program that runs as you can give any name.
 
 ## How a command ends
 
 | Exit code | Meaning |
 |---|---|
-| 0 | It was done. For `wait`: the work is there (ready to finish, finished, or done with nothing to merge) |
+| 0 | It was done. For `wait`: the work is there (ready to finish, an answer to read, finished, or closed with nothing to bring in) |
 | 1 | It could not be done. For `wait`: the task went wrong (a failed or stopped turn, a failed check or command after Finish, discarded) |
 | 2 | The command was called wrongly |
 | 3 | `wait` only: the task needs an answer or a decision, or was never started |
@@ -94,7 +124,8 @@ In both:
 |---|---|
 | `id`, `title`, `project`, `project_id`, `created_ts` | The task |
 | `standing` | Where it stands, in one word (below) |
-| `needs_you` | `true` when it waits on a person, also to finish it |
+| `needs_you` | `true` when the next move is the person's, also to finish it or to read its answer |
+| `move` | Whose move it is: `who` (`you`, `maker`, or empty for nobody), `why`, `maker` (`kind`, `id`, `name`), `since` (when it began to wait for the maker), `seen` (when the maker was last heard of), `quiet` (too long ago), and `words` |
 | `runs_as`, `runs_as_name` | The agent program or account that runs it: `claude`, `Claude Code` |
 | `agent`, `model` | The named agent and the model, empty when none was chosen |
 | `waits` | Why its next turn has not started, when it starts by itself: `for` (`limit`, `consent`, `restart`, `refused`), `words` (the reason, in short), `why` in whole sentences, and `at`, when it starts, if that is known. `null` otherwise |
@@ -109,7 +140,7 @@ For one task also:
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn that ended: `state`, `outcome` (of one that Workroom's end cut: how often, and whether it goes on by itself), `ended_ts` |
 | `clashes` | With `show` only: whether the project has anything the task does not have yet (`newer`), how many of the task's files clash with it (`count`), the first of them (`files`), and whether there were too many to look at them all (`more`) |
-| `restart` | With `show` only, while a restart of Workroom waits and would cut something of this task: `until` when at the latest (and `usual`, the time that was set, which is sooner where the restart waits longer for a command like one an earlier restart cut; `cut_before`: it is this task's), whether the restart waits for this task (`waited`: it does for a check or long command that runs, not for a turn), that command in words once it runs (`runs`), whether what is cut begins again by itself (`again`: false for a workflow's command, which nothing runs again), and how often its turn was cut before (`cuts`). `null` otherwise |
+| `restart` | With `show` only, while a restart of Workroom waits and would cut something of this task: `until` when at the latest (and `usual`, the time that was set, which is sooner where the restart waits longer for a command like one an earlier restart cut; `cut_before`: it is this task's), whether the restart waits for this task (`waited`: it does for a check or long command that runs, not for a turn), that command in words once it runs (`runs`), whether what is cut begins again by itself (`again`: false for a workflow's command whose step does not let it run again), and how often its turn was cut before (`cuts`). `null` otherwise |
 | `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed or is not known to have passed. `null` when none ran |
 | `command_waits` | The command of the task that waits for room on the machine: `words`, `why`. `null` when none does |
 | `errors` | What went wrong since the last message: `ts`, `text` |
@@ -124,7 +155,7 @@ The words of `standing`:
 | `wait` | Words |
 |---|---|
 | goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_tasks` (it starts once other tasks are finished), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
-| ends with 0 | `ready`, `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished` |
+| ends with 0 | `ready`, `answer` (it changed no file: read `last_reply`), `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished`, `done` (closed, with nothing to bring in) |
 | ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in, or its agent combined it with newer work and you have not seen that yet), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
 | ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `discarded` |
 
@@ -133,7 +164,7 @@ The words of `standing`:
 Any program that runs as you on this machine, as with the page itself
 ([architecture.md](architecture.md#the-http-apis-answers)); there is no key. An agent in Workroom's sandbox cannot
 reach it. The record names what the command does as done by `person`, as it does for the page: it does not tell the two
-apart. So an outside agent that you let run `workroom task answer --allow` answers in your place.
+apart, except that `done` and `hand-over` also say the driver's name. So an outside agent that you let run `workroom task answer --allow` answers in your place.
 
 What an agent wrote is printed without the characters that move a terminal's cursor or hide words, so a request to
 run a command reads as what it is.
@@ -145,6 +176,10 @@ The command adds no rule of its own. A program can use the API itself:
 - `GET /api/tasks?project=N&all=1`: `{"tasks": [...]}`, both parameters optional
 - `GET /api/tasks/N/status?wait=SECONDS`: one task. With `wait` (at most 50), the answer comes when the task no longer
   goes on by itself, or when the time is up
+- `POST /api/tasks/N/done` closes a task that changed nothing, `POST /api/tasks/N/hand-over` with `{"why": TEXT}` gives
+  it to the person
+- The header `Workroom-Driver: name:NAME` on any request says who calls (`script` for one with no name). Without it, it
+  is the person
 
 Every change is sent as JSON, also one with no body:
 

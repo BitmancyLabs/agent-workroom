@@ -7,7 +7,7 @@
 //! - `asks`: an agent asks a permission or a question (one per request)
 //! - `ready`: an item's turn ended and nothing more runs on it, so it waits for the person
 //! - `failed`: an item's turn failed
-//! - `interrupted`: an item's turn was cut by a restart of Workroom (`recover.rs`)
+//! - `interrupted`: an item's turn, or its workflow's command, was cut by a restart of Workroom (`recover.rs`)
 //! - `held`: a message between agents is held for the person
 //! - `budget`: a budget passed its warning mark (once per budget and period)
 //! - `made`: a schedule or a webhook made an item
@@ -17,6 +17,7 @@
 //! Read and cleared are marks on the notice alone, but one that tells of what is settled since is read by itself
 //! (`read_settled_notices`). The newest MAX_KEPT are kept.
 
+use super::maker::{maker_of, Maker, ANSWER};
 use super::placing::Place;
 use super::*;
 
@@ -35,10 +36,9 @@ pub(super) struct Notice<'a> {
 }
 
 impl Engine {
-    /// Write a notice, once for its key. A failure to write one is not the caller's: what it tells of is in the
-    /// record and on the item already.
-    pub(super) fn notice(&self, n: Notice) {
-        let made = self.db(|c| {
+    /// Put a notice into the table, once for its key: its number, or 0 when it is there already.
+    fn keep_notice(&self, n: &Notice) -> R<i64> {
+        self.db(|c| {
             let written = db::exec(
                 c,
                 "INSERT OR IGNORE INTO notices (key, kind, task_id, room_id, title, body, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -54,7 +54,13 @@ impl Engine {
                 params![MAX_KEPT],
             )?;
             Ok(id)
-        });
+        })
+    }
+
+    /// Write a notice, once for its key. A failure to write one is not the caller's: what it tells of is in the
+    /// record and on the item already.
+    pub(super) fn notice(&self, n: Notice) {
+        let made = self.keep_notice(&n);
         // Told already.
         if matches!(made, Ok(0)) {
             return;
@@ -68,9 +74,73 @@ impl Engine {
                 format!("{} ({})", n.title, clip(n.body.trim(), 300))
             };
             self.lead_news(n.task_id, n.kind, &what);
+            // Whose move a task is that somebody else drives is seen when all that follows its turn is known: the clock's
+            // next look, some seconds from now, tells the person of it, or leaves it to its maker
+            // (`tell_what_is_theirs`). Until then what was written stays out of the bell and has no time, so it is not
+            // taken for a notice the person had, and keeps the same from being news to the coordinator twice.
+            let driven = || {
+                self.row("tasks", n.task_id)
+                    .is_ok_and(|t| maker_of(&t) != Maker::Person)
+            };
+            if matches!(n.kind, "ready" | "failed" | "interrupted") && driven() {
+                if let Ok(id) = made {
+                    self.mark_notice(id, "ts = 0, cleared_ts = ?1");
+                }
+                return;
+            }
         }
-        if let Ok(id) = made {
-            self.emit(0, 0, "notice", json!({"id": id, "kind": n.kind}));
+        self.tell_of_notice(made, n.kind);
+    }
+
+    fn mark_notice(&self, id: i64, set: &str) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                &format!("UPDATE notices SET {set} WHERE id = ?2"),
+                params![now(), id],
+            )
+        });
+    }
+
+    /// The notices put aside by [`Engine::notice`] that nothing was decided of yet: number, task and kind.
+    pub(super) fn notices_put_aside(&self) -> Vec<(i64, i64, String)> {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT id, task_id, kind FROM notices WHERE ts = 0 AND read_ts = 0 ORDER BY id",
+                [],
+            )
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| {
+            let kind = r["kind"].as_str()?.to_string();
+            Some((r["id"].as_i64()?, r["task_id"].as_i64()?, kind))
+        })
+        .collect()
+    }
+
+    /// Its task's maker has the next move, or nothing waits any more: the person is not told.
+    pub(super) fn put_aside_for_good(&self, id: i64) {
+        self.mark_notice(id, "read_ts = ?1");
+    }
+
+    /// Its task waits for the person: it is in the bell from now on.
+    pub(super) fn tell_after_all(&self, id: i64, kind: &str) {
+        self.mark_notice(id, "ts = ?1, cleared_ts = 0");
+        self.tell_of_notice(Ok(id), kind);
+    }
+
+    /// Write a notice that is news to nobody but the person.
+    pub(super) fn write_notice(&self, n: Notice) {
+        let made = self.keep_notice(&n);
+        self.tell_of_notice(made, n.kind);
+    }
+
+    /// The pages read the notices again when one was written.
+    fn tell_of_notice(&self, made: R<i64>, kind: &str) {
+        if let Some(id) = made.ok().filter(|id| *id > 0) {
+            self.emit(0, 0, "notice", json!({"id": id, "kind": kind}));
         }
     }
 
@@ -79,15 +149,24 @@ impl Engine {
     /// notices of those are marked read, so the bell does not count what waits for nobody. So are those the person put
     /// away by archiving the item; one that comes after that is news again. Called when the item's state changes,
     /// when an ask of it is answered (`emit`) and when it is archived.
+    ///
+    /// One that was put aside (`notice`) and never told of is settled the same way, and for good: the item works again,
+    /// so its next rest has a notice of its own, and the old one would stand beside it as if it had just happened.
     pub(super) fn read_settled_notices(&self, task_id: i64) {
         let at = now();
         let marked = self.db(|c| {
             db::exec(
                 c,
+                "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND ts = 0 \
+                 AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND t.state IN ('merged', 'done', 'discarded', 'working'))",
+                params![at, task_id],
+            )?;
+            db::exec(
+                c,
                 "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND cleared_ts = 0 AND ( \
                    (kind = 'asks' AND NOT EXISTS (SELECT 1 FROM permissions p WHERE p.task_id = ?2 AND p.state = 'pending' AND notices.key = 'ask-' || p.id)) \
                    OR (kind IN ('ready', 'failed', 'interrupted', 'made') \
-                       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND (t.state IN ('merged', 'discarded', 'working') OR t.archived_ts >= notices.ts))))",
+                       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND (t.state IN ('merged', 'done', 'discarded', 'working') OR t.archived_ts >= notices.ts))))",
                 params![at, task_id],
             )
         });
@@ -183,6 +262,8 @@ impl Engine {
                 format!("{title}: the agent answered")
             } else if ended.is_some() {
                 format!("{title} is done in its workflow")
+            } else if self.word_at_rest(task) == ANSWER {
+                format!("{title}: its answer is ready to read")
             } else {
                 format!("{title} is ready for you")
             },
@@ -195,12 +276,13 @@ impl Engine {
     }
 
     /// Its next turn runs, waits in line for room, or is kept until Workroom has restarted, its workflow waits for
-    /// the project's check or for room, or Workroom tries the quick check it made: it does not wait for the person.
-    fn goes_on_by_itself(&self, task_id: i64) -> bool {
+    /// the project's check, for its command's place or for room, or Workroom tries the quick check it made: it does not wait for the person.
+    pub(super) fn goes_on_by_itself(&self, task_id: i64) -> bool {
         matches!(self.running_session(task_id), Ok(Some(_)))
             || self.in_line(task_id)
             || self.turn_held(task_id)
             || self.waits_for_check(task_id)
+            || self.waits_for_command(task_id)
             || self.own_words_trying(task_id)
             || self
                 .row("tasks", task_id)
@@ -256,6 +338,21 @@ impl Engine {
             room_id: 0,
             title: format!("{title} needs you: it does not go on by itself"),
             body: format!("{stopped} {work} Send a follow-up to go on."),
+        });
+    }
+
+    /// The same for a command of its workflow that ran since `since`, and is not run again by itself: `why`.
+    pub(super) fn notice_command_cut(&self, task_id: i64, since: i64, why: &str) {
+        self.notice(Notice {
+            key: format!("interrupted-command-{task_id}-{since}"),
+            kind: "interrupted",
+            task_id,
+            room_id: 0,
+            title: format!(
+                "{} needs you: it does not go on by itself",
+                self.notice_title(task_id)
+            ),
+            body: format!("{why}."),
         });
     }
 
@@ -334,7 +431,7 @@ impl Engine {
                 if n["kind"] == "ready" && task != 0 {
                     if let Ok(t) = self.row("tasks", task) {
                         match t["state"].as_str() {
-                            Some(s @ ("merged" | "discarded")) => n["now"] = json!(s),
+                            Some(s @ ("merged" | "done" | "discarded")) => n["now"] = json!(s),
                             _ => {
                                 if let Some((base, true)) = self.finish_left(&t) {
                                     n["now"] = json!("finish");
@@ -361,7 +458,9 @@ impl Engine {
         let at = now();
         let ids: Vec<i64> = if body["all"] == json!(true) {
             let placing = org.map(|org| self.placing(org)).transpose()?;
-            let open = format!("SELECT id, task_id, room_id FROM notices WHERE {column} = 0");
+            // Not those put aside (`ts = 0`): the person has not seen them, and may yet be told.
+            let open =
+                format!("SELECT id, task_id, room_id FROM notices WHERE {column} = 0 AND ts > 0");
             self.db(|c| db::rows(c, &open, []))?
                 .iter()
                 .filter(|n| match (org, &placing) {
