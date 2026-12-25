@@ -1,5 +1,6 @@
 """The page checks find a Chromium that can start: Ubuntu's stand-in for the chromium snap is passed over where the snap
-is not there (as in a sandbox), and a check that finds nothing else says what to do.
+is not there (as in a sandbox), and a check that finds nothing else says what to do. And a press reaches a control that
+moves away in the moment it is pressed.
 """
 import json
 import os
@@ -22,11 +23,12 @@ exec /snap/bin/chromium "$@"
 
 @unittest.skipUnless(shutil.which("node"), "no node on this machine")
 class SnapStub(unittest.TestCase):
-    def node(self, script, env=None):
+    def node(self, script, env=None, secs=60):
+        """What the script prints last, as a value: a browser that is started once more says so before."""
         got = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], capture_output=True, text=True,
-                             env={**os.environ, **(env or {})}, timeout=60)
+                             env={**os.environ, **(env or {})}, timeout=secs)
         self.assertEqual(got.returncode, 0, got.stderr)
-        return json.loads(got.stdout)
+        return json.loads(got.stdout.splitlines()[-1])
 
     def test_the_snaps_stand_in_is_passed_over_where_the_snap_is_not(self):
         with tempfile.TemporaryDirectory() as d:
@@ -59,6 +61,27 @@ class SnapStub(unittest.TestCase):
                 env={"PATH": str(d), "HOME": str(d), "PLAYWRIGHT_BROWSERS_PATH": ""})
             self.assertIn("Ubuntu's stand-in for the chromium snap", said)
             self.assertIn("npx playwright install chromium", said)
+
+    def test_a_control_that_moves_away_under_the_press_is_pressed_where_it_is_then(self):
+        # The button goes down as the pointer comes near it, once, as when a note at the foot of the page goes: the press
+        # was aimed at the place before.
+        page = """<!doctype html><button style="position:absolute;top:40px;left:40px;height:30px">Go</button><script>
+            const b = document.querySelector("button"); window.pressed = []; window.beside = 0;
+            addEventListener("mousemove", () => { b.style.top = "140px"; }, { once: true });
+            addEventListener("click", (e) => { if (e.target === b) pressed.push(b.style.top); else beside++; });</script>"""
+        with tempfile.TemporaryDirectory() as d:
+            said = self.node(f"""
+                import {{ openBrowser, browser }} from {json.dumps(str(BROWSER))};
+                if (!browser()) {{ console.log("null"); process.exit(0); }}
+                const b = await openBrowser({json.dumps(d)});
+                await b.send("Page.navigate", {{ url: "data:text/html," + encodeURIComponent({json.dumps(page)}) }});
+                await b.wait("button", 10000);
+                await b.tap("button", 10000);
+                const said = await b.evaluate("({{ pressed, beside }})");
+                await b.close(); console.log(JSON.stringify(said)); process.exit(0);""", secs=120)
+        if said is None:
+            self.skipTest("no Chromium on this machine")
+        self.assertEqual(said, {"pressed": ["140px"], "beside": 1})
 
 
 if __name__ == "__main__":

@@ -103,7 +103,10 @@ try {
   await b.until("/Added to its projects/.test(document.body.innerText)", "what the page says of it", 10000).catch(() => {});
   ok(/Added to its projects/.test(await said("body")) && !/nothing new/.test(await said("body")), "and it is told as added");
   await waitFor(async () => (await task(only)).task.state === "merged", "it to be in", 10000);
-  ok(/Its work is in its projects/.test(await b.evaluate("document.querySelector('[data-placeholder*=\"Its work\"]')?.dataset.placeholder ?? document.body.innerHTML")), "finished, its box says where its work is");
+  // The page hears of it a moment after the server says so.
+  const inBox = () => b.evaluate("document.querySelector('#main #composer [contenteditable]')?.getAttribute('aria-placeholder') ?? ''");
+  await b.until("!!document.querySelector('#main #composer [aria-placeholder*=\"Its work is in its projects\"]')", "the box of the finished task", 10000).catch(() => {});
+  ok(/Its work is in its projects/.test(await inBox()), "finished, its box says where its work is", await inBox());
 
   // Nothing changed anywhere: it is closed, and that is what the page asks.
   const none = (await post("/api/tasks", { project_id: app, title: "Only asked", mode: "accept-edits", also: [login], prompt: "hello" })).id;

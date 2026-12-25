@@ -2,7 +2,7 @@
 // calls in a row run the read once: `debounce` waits until they stop for `ms`; `throttle` runs it at most once every
 // `ms`, the first after `min` (default `ms`) once things were quiet. A lost connection reads again at once (`now`).
 import { useEffect, useRef } from "react";
-import type { QueryKey } from "@tanstack/react-query";
+import type { Query, QueryKey } from "@tanstack/react-query";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "./query";
 
@@ -24,8 +24,20 @@ export function later(run: () => unknown, { ms, mode, min = ms }: Pace): Later {
   };
 }
 
-/** Marks these parts of the page out of date, so each is read again where it is shown. */
-export const reread = (keys: QueryKey[]) => () => Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+/** The parts whose first read is under way and that are read once more after it, however often they change meanwhile. */
+const readAfter = new WeakSet<Query>();
+
+/** Marks these parts of the page out of date, so each is read again where it is shown. A part that is being read for the
+ *  first time is not asked for anew by that: the answer under way may be from before the change, and nothing would ever
+ *  say so. It is read once more when that answer is there. */
+export const reread = (keys: QueryKey[]) => () => Promise.all(keys.map(async (queryKey) => {
+  const first = queryClient.getQueryCache().findAll({ queryKey, predicate: (q) => q.state.data === undefined && q.state.fetchStatus !== "idle" && !readAfter.has(q) });
+  for (const q of first) readAfter.add(q);
+  await queryClient.invalidateQueries({ queryKey });
+  if (!first.length) return;
+  for (const q of first) readAfter.delete(q);
+  await queryClient.invalidateQueries({ queryKey, predicate: (q) => first.includes(q) });
+}));
 
 /** A live event that `match`es reads `keys` again at the pace given; a lost connection reads them at once. Returns the
  *  way to stop. */
