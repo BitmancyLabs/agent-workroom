@@ -34,6 +34,14 @@ export const taskAgentName = (st: any, task: any) => (task?.runs_as_name || (tas
 // is the agent's default, shown first by the menus.
 export const modelsOf = (report: any) => (report?.models ?? []).filter((m: any, i: number, all: any[]) =>
   m.value && m.value !== "default" && all.findIndex((x: any) => x.value === m.value) === i);
+// The model of the item, as it was made: its row holds that of the agent a step put on it (`agent_on`), said beside it.
+export function modelOfItem(task: any): string {
+  const said = (model: unknown) => String(model || "agent's default");
+  if (!task.agent_on) return said(task.model);
+  let own: any = null;
+  try { own = JSON.parse(task.own_agent); } catch { /* an old row */ }
+  return `${said(own?.model)} (${task.agent_on.name || task.agent_on.agent || "worked last"}: ${said(task.model)})`;
+}
 const modelName = (report: any, value: string) => modelsOf(report).find((m: any) => m.value === value)?.name ?? capital(value);
 export function effortsOf(report: any, model: string) {
   if (report?.efforts) return report.efforts.map((e: any) => [e.value, e.name ?? e.value]);
@@ -82,7 +90,7 @@ function standingOf(st: any, v: any): Standing {
 }
 
 // ---- the box itself: what it says while it is empty, and its Send button
-function placeholderOf(v: any, now: Standing): string {
+function placeholderOf(st: any, v: any, now: Standing): string {
   if (now.state === "new") return notStartedWords(v.workflow);
   if (now.state === "merged") return `Its work is in ${v.task?.also?.length ? "its projects" : "the project"}. Write to keep going from ${v.project?.base_branch ?? "the base branch"}`;
   if (now.state === "done") return "Closed. A message opens it again";
@@ -90,7 +98,7 @@ function placeholderOf(v: any, now: Standing): string {
   if (now.state === "discarded") return "Discarded. A message brings it back, with its work";
   if (now.steers) return "Write now: it goes in when the agent's current step ends";
   if (now.running) return "Write now: it waits, and goes when this turn ends";
-  return `Reply to ${replyToWords(v)}, / for commands, @ for files`;
+  return `Reply to ${replyToWords(st, v)}, / for commands, @ for files`;
 }
 // What a task that has not started waits for. On the built-in workflow, or none, that is the person's Start.
 function notStartedWords(workflow: any): string {
@@ -101,9 +109,12 @@ function notStartedWords(workflow: any): string {
   return "This step starts no agent by itself: see above";
 }
 // Who a message written now goes to, as the server says it: the step's agent, else the item's own.
-function replyToWords(v: any): string {
+// Where a step put another agent on the item, that one spoke last and is not who gets the message: the item's own is
+// then named by its account.
+function replyToWords(st: any, v: any): string {
   const to = v.workflow?.reply_to;
-  const name = to?.name || agentName("author", v.task.speaker);
+  const own = to?.of === "item" && v.task.agent_on ? (to.account ? runsAsName(st, v.task.project_id, to.account) : "the item's agent") : null;
+  const name = to?.name || agentName("author", own || v.task.speaker);
   return to?.access === "read" ? `${name} (it only reads in this step)` : to?.access === "try" ? `${name} (it only tries things in this step)` : name;
 }
 function sendTitleOf(now: Standing): string {
@@ -272,7 +283,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"], agentPick:
   return {
     taskId: task.id,
     disabled: cannotWrite, plusDisabled: cannotWrite, closed: now.closed, running: now.running, steers: now.steers,
-    placeholder: placeholderOf(v, now),
+    placeholder: placeholderOf(st, v, now),
     sendTitle: sendTitleOf(now),
     mode: modeButton(rules, task.mode),
     modeMenu: modeMenu(rules, task.mode),

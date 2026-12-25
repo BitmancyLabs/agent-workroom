@@ -661,7 +661,7 @@ fn check_words(check: &Value, finished: bool) -> String {
 /// The quick check that Workroom ran after a turn, which is no check: when the one of all the work comes is said with it.
 fn quick_words(quick: &Value) -> String {
     let mut out = format!(
-        "\nNot checked in full: {}: {}\n",
+        "\nNot checked in full: {}\n  The quick check: {}\n",
         plain(text(quick, "words")),
         plain(text(quick, "command")).replace('\n', " ")
     );
@@ -708,7 +708,9 @@ mod tests {
         );
         let said = show(&quick, "PAGE");
         assert!(
-            said.contains(&format!("Not checked in full: {words}: sh words.sh")),
+            said.contains(&format!(
+                "Not checked in full: {words}\n  The quick check: sh words.sh\n"
+            )),
             "{said}"
         );
         assert!(!said.contains("Check passed") && !said.contains("passed"));

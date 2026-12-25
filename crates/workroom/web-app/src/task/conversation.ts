@@ -43,7 +43,7 @@ export type Block =
   // The project's quick check, run by the agent on what the task changed so far: never shown as a check, whatever it
   // found. What it prints shows as it comes. `after`: Workroom ran it by itself after a turn; then `who` and `sent` say
   // who has what it found, as for a check, and `ended` why one came to no end of its own.
-  | { t: "quick"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean; thrown: boolean; why: string; secs: number | null; output: string; after: boolean; ended: string; task: number; sent: boolean; who: string }
+  | { t: "quick"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean; thrown: boolean; why: string; secs: number | null; output: string; after: boolean; ended: string; endedWhy: string; task: number; sent: boolean; who: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
   // `clash`: it changed the same files as the work finished here.
   | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; clash?: boolean; done: boolean }
@@ -559,7 +559,8 @@ function openRun<T extends "quick" | "tried">(c: Building, t: T, d: any, state: 
 function showQuickCheck(c: Building, e: Ev, d: any) {
   const open = openRun(c, "quick", d, d.check_quick);
   const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), began: d.began === true, copy: d.for === "copy", thrown: d.tried === true || !!open?.thrown, why: String(d.why ?? ""), output: String(d.output ?? ""), secs: secondsIn(d),
-    after: !!d.after_turn, ended: d.after_turn && d.check_quick === "dropped" ? String(d.text ?? "") : "" };
+    after: !!d.after_turn, ended: d.after_turn && d.check_quick === "dropped" ? String(d.text ?? "") : "", endedWhy: "" };
+  now.endedWhy = /^The quick check of this work was ended: (.+?)\.?$/.exec(now.ended)?.[1] ?? "";
   // Newer work is looked at: only what is said of that can be sent. The agent's own runs are its own to act on.
   if (now.after) offerNoMore(c);
   const own = { ...now, sent: !now.after || now.state !== "found", task: c.where?.task ?? 0 };
@@ -705,6 +706,9 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d) => Array.isArray(d.cleared), show: showCleared },
   { is: (d) => d.put_back, show: showPutBack },
   { is: (d) => Array.isArray(d.disk_short), show: showDiskShort },
+  // What failed or was found, mostly by a check, moved the item: said in sight, not folded away with what the next turn
+  // starts with.
+  { is: (d) => d.moved?.by === "workflow" && ["found", "failed"].includes(d.moved.word), show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.ended_early, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.builds_cleared > 0, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.after_no || d.combine || d.made === "wrote", show: showStartedOrCombined },

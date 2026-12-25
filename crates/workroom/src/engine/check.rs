@@ -677,7 +677,7 @@ impl Engine {
         let followed = row.is_some()
             && (self.check_is_followed(task_id, true) || self.quick_was_followed(task_id, run.row));
         if followed && row.as_ref().is_some_and(|r| r["state"] == "found") {
-            let text = "Not sent to the agent: the item's workflow waited for it, and decides what follows.";
+            let text = "The item's workflow waited for this quick check and decides what follows.";
             let held = json!({"text": text, "quick_held": "step", "send": true});
             self.emit(task_id, 0, "note", held);
         }

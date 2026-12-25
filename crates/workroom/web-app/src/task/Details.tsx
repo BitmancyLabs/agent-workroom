@@ -9,7 +9,7 @@ import { MoveLine } from "./MoveLine";
 import { costWords, taskCost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName } from "../lib/runsAs";
-import { taskAgentName } from "./chatView";
+import { modelOfItem, taskAgentName } from "./chatView";
 import { shownPath, type DiffFile } from "./Diff";
 import { spentWords, timeSpent } from "../lib/time";
 import { CopyText } from "@/components/app/copy";
@@ -164,7 +164,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           // The account it runs as is said too: a step with no agent of its own gives the turn to the item's, which may run
           // as another account than the step's agent that worked last.
           replyTo && !v.workflow?.builtin ? ["Messages go to", <span id="d-reply-to">{replyTo.of === "workflow" ? "this step's actions" : `${replyTo.name || "the item's agent"}${replyTo.of === "step" ? " (this step's agent)" : ""}${replyTo.account ? `, as ${runsAsName(st, task.project_id, replyTo.account)}` : ""}${replyTo.access === "read" ? ", which only reads here" : replyTo.access === "try" ? ", which only tries things here" : ""}`}</span>] : null,
-          ["Model", task.model || "agent's default"],
+          ["Model", <span id="d-model">{modelOfItem(task)}</span>],
           ["Goes ahead", goesAhead(task, rules, v.rules)],
           ["Runtime", <span id="d-runtime">{spentWords(spent)}</span>],
           spend ? ["Cost", <span id="d-cost" className="wb-num">{spend}</span>] : null]} />

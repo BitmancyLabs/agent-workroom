@@ -916,6 +916,12 @@ try {
     const held = note(3, { quick_held: "busy", send: true, text: "Not sent to the agent: it was working." });
     assert.deepEqual(last([...found, held]), ["found", false, "Not sent to the agent: it was working."]);
     assert.deepEqual(last([...found, note(3, { quick_fix: 1, of: 2, text: "x" })]), ["found", true, "The agent has it: Workroom sent it to put right (1 of 2 in a row)."]);
+    // One that was not needed any more says why in its line, and a check that sent the item back is followed by where it went.
+    const why = (text) => convo.buildConversation([quick(1, "running", 1), note(2, { check_quick: "dropped", run: 1, after_turn: true, text })], {}, undefined, { task: 7, project: 1 })[0].endedWhy;
+    assert.equal(why("The quick check of this work was ended: a person stopped it."), "a person stopped it");
+    assert.equal(why("Workroom was restarted before the quick check had ended."), "", "words of another kind are said under it");
+    const move = (word) => convo.buildConversation([...found, note(4, { text: "Sandbox ready" }), note(5, { moved: { by: "workflow", word }, text: "Moved" }), note(6, { text: "Agent started" })], {}, undefined, { task: 7, project: 1 }).map((b) => b.t);
+    assert.deepEqual([move("found").includes("event"), move("failed").includes("event"), move("approve").includes("event")], [true, true, false]);
     const older = convo.buildConversation([...found, { id: 4, kind: "check", ts: 4, data: { state: "failed", head: "abc", command: "make" } }], {}, undefined, { task: 7, project: 1 });
     assert.deepEqual(older.map((b) => [b.t, b.sent]), [["quick", true], ["check", false]], "a check of all the work takes its place");
     assert.deepEqual(last([quick(1, "nothing", 1)]), ["nothing", true, ""], "nothing found is nothing to send");
@@ -1182,6 +1188,16 @@ try {
     assert.equal(to(undefined), "Reply to Ann, / for commands, @ for files");
     assert.equal(to({ name: "Critic", access: "read" }), "Reply to Critic (it only reads in this step), / for commands, @ for files");
     assert.equal(to({ access: "read" }), "Reply to Ann (it only reads in this step), / for commands, @ for files");
+  });
+  check("an item whose step's agent spoke last: a reply names the item's own agent, and its model is said beside the step's", () => {
+    const own = { of: "item", name: "", account: "Claude Code" }, on = { agent_on: { agent: "reader", name: "Reader" }, speaker: "Reader" };
+    const to = (task) => box(task, { workflow: { reply_to: own } }).placeholder;
+    assert.equal(to(on), "Reply to Claude Code, / for commands, @ for files");
+    assert.equal(box(on, { workflow: { reply_to: { ...own, account: null } } }).placeholder, "Reply to the item's agent, / for commands, @ for files", "its account is not offered any more");
+    assert.equal(to({}), "Reply to Ann, / for commands, @ for files", "nobody else worked on it: its own agent is who speaks");
+    assert.equal(reply.modelOfItem({ ...on, model: "", own_agent: JSON.stringify({ model: "small" }) }), "small (Reader: agent's default)");
+    assert.equal(reply.modelOfItem({ ...on, model: "big", own_agent: "" }), "agent's default (Reader: big)");
+    assert.deepEqual([reply.modelOfItem({ model: "small" }), reply.modelOfItem({ model: "" })], ["small", "agent's default"]);
   });
   check("the reply box: the first waiting message says what it waits for, those behind it their place", () => {
     const three = { queued: [{ id: 1, text: "a" }, { id: 2, text: "b", attachments: [{}] }, { id: 3, text: "c", now: true }] };
