@@ -30,6 +30,10 @@ const RESTARTED_RUNS_AGAIN: &str =
 const RESTARTED_READS_ON: &str =
     "Workroom was restarted before the check had ended. The check runs in the project's CI, which does not stop when \
      Workroom does: Workroom reads on what is there, and does not start the check a second time.";
+/// What a task says while its check in the project's CI waits for GitHub to begin it.
+const CI_NOT_BEGUN: &str =
+    "The check has not begun yet: GitHub has it, and waits there for a free machine or for an \
+     earlier run to end. Workroom waits with it.";
 /// Why a check that a person ended has no result ([`Engine::stop_check`]).
 pub(super) const STOPPED: &str = "a person stopped it";
 /// The state of a check that its step stopped, as the agent it ran beside had settled where the item goes
@@ -873,6 +877,9 @@ impl Engine {
                 }
             }
             check_ci::CiTold::RunsEnded(when) => runs_ended.set(when),
+            check_ci::CiTold::NotBegun => {
+                self.emit(task_id, 0, "note", json!({"text": CI_NOT_BEGUN}));
+            }
         };
         let not_run = |why: String| CheckEnd {
             state: "error",
