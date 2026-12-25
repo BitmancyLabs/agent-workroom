@@ -1083,6 +1083,10 @@ impl Engine {
                                 params![base_tip, task_id],
                             )
                         })?;
+                        if !parts.clashes.is_empty() {
+                            break 'merged (base.to_string(), Vec::new(), false);
+                        }
+                        self.name_parts(task_id, wt)?;
                         self.check_after_turn(task_id);
                         return self.task_view(task_id);
                     }

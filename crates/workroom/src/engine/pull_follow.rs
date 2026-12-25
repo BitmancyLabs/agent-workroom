@@ -355,13 +355,21 @@ impl Engine {
         let merged_as = text(row, "merged_as");
         // Begun before a stop, its copy may be cleared by now.
         let cleared = int(row, "landed") > 0 && !worktree::is_worktree(wt);
-        let head = if marked || cleared {
+        let mut head = if marked || cleared {
             seen.to_string()
         } else {
             worktree::head(wt).unwrap_or_default()
         };
-        if !marked && !cleared && (head.is_empty() || worktree::merge_head(wt).is_some()) {
-            return;
+        if !marked && !cleared {
+            if head.is_empty() || worktree::merge_head(wt).is_some() {
+                return;
+            }
+            // Its work in other projects came after what was sent: named, it is seen that the task moved on.
+            match self.name_parts(task_id, wt) {
+                Ok(None) => {}
+                Ok(Some(now)) => head = now,
+                Err(e) => return self.pull_not_here(row, "folder", &e.text),
+            }
         }
         // Once it began to go in, that was found out.
         if int(row, "landed") == 0 {
@@ -539,6 +547,8 @@ impl Engine {
             if kept.is_err() {
                 return;
             }
+            // Its new commit names the work in other projects again. Where that fails, its Finish does it, or says why.
+            let _ = self.name_parts(task_id, wt);
             self.drop_task_lives(task_id);
         }
         let is_in = match (came.all, came.seen.is_empty()) {

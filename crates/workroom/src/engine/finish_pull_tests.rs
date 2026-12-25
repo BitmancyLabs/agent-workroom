@@ -1181,3 +1181,32 @@ fn what_ended_online_without_coming_in_does_not_hold_a_finish_into_the_project()
         );
     }
 }
+
+#[test]
+fn work_in_another_project_that_came_after_it_was_sent_is_not_lost_when_that_is_merged() {
+    // Named by the task's own commit as at the end of a turn, or not yet: a stop came between, or it was committed by hand.
+    for named in [true, false] {
+        let o = Online::on(&format!("fp-later-there-{named}"));
+        let docs = o.beside("docs");
+        let t = o.p.task("a.txt", "two\n");
+        let there = o.also_works_in(t, docs);
+        o.finish(t);
+        if named {
+            o.changes_there(t, &there);
+        } else {
+            std::fs::write(there.join("d.txt"), "new\n").unwrap();
+            worktree::commit_all(&there, "there", "test").unwrap();
+        }
+        o.there(&["merge", "7", "squash", "bob"]);
+        o.look();
+        assert_ne!(o.p.state(t), "merged", "named: {named}");
+        assert!(there.join("d.txt").exists(), "its copy there stays");
+        // What it has now is what is shown and finished, with no step between.
+        o.p.e
+            .set_finish_by(o.p.project, &json!({"online": false}))
+            .unwrap();
+        o.p.finish(t).unwrap();
+        o.p.wait("it is in both", || o.p.state(t) == "merged");
+        assert!(o.p.dir.join("docs/d.txt").exists() && o.folder().join("a.txt").exists());
+    }
+}
