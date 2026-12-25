@@ -121,8 +121,8 @@ fn tidied_text(path: &str) -> String {
     }
 }
 
-/// What stands in for a sign-in token wherever this program would have kept or shown one.
-pub const TOKEN_REMOVED: &str = "[a sign-in token was here and was removed]";
+/// What stands in for a sign-in token or another key wherever this program would have kept or shown one.
+pub const TOKEN_REMOVED: &str = "[a key or sign-in was here and was removed]";
 
 /// The public beginnings of the sign-in tokens of the agent programs Workroom knows: Anthropic's, Google's OAuth
 /// access tokens, and GitHub's OAuth, app and fine-grained personal tokens; and of the keys most often near them:

@@ -54,7 +54,7 @@ def review(base, others, name, which):
         check(not record_of(h, t, "permission.ask") and any(e["kind"] == "answer" and e["data"]["by"] == "rule" and e["data"]["decision"] == "deny" for e in v["events"]),
               "a request that names the sign-in file is refused by rule, without asking")
         stored = b"".join(f.read_bytes() for f in home.glob("workroom.db*")) + (home / "record" / "ledger.ndjson").read_bytes()
-        check(token.encode() not in stored and token not in json.dumps(v) and any("a sign-in token was here" in x for x in says(v)),
+        check(token.encode() not in stored and token not in json.dumps(v) and any("a key or sign-in was here" in x for x in says(v)),
               "a token the agent printed is in no event, no stored line and no record entry")
         check(not (wt / "leak.txt").exists() and "leak.txt" not in git(wt, "ls-files") and v["turns"][-1]["state"] == "failed"
               and "sign-in token" in v["turns"][-1]["outcome"] and record_of(h, t, "work.problem")[0]["files"] == ["leak.txt"],
