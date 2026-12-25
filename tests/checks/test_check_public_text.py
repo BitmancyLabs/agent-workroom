@@ -61,12 +61,31 @@ class Repo:
         self.tmp.cleanup()
 
 
+class Ended(int):
+    """An exit code that also shows, where an assertion prints it, what the check had printed."""
+
+    def __new__(cls, code, said):
+        ended = super().__new__(cls, code)
+        ended.said = said
+        return ended
+
+    def __repr__(self):
+        return f"{int(self)} (it printed: {self.said!r})"
+
+
 def quiet_main(args):
     """The check's exit code for these arguments. What it prints is kept out of the test run's output: a planted
-    finding is printed as `FAIL path:line`, and whoever reads a passed run's output would take it for a failed test."""
+    finding is printed as `FAIL path:line`, and whoever reads a passed run's output would take it for a failed test.
+    A failed assertion on the code shows it."""
     out, err = (io.TextIOWrapper(io.BytesIO(), encoding="utf-8") for _ in range(2))  # main() reconfigures them
+
+    def said():
+        for stream in (out, err):
+            stream.flush()
+        return (out.buffer.getvalue() + err.buffer.getvalue()).decode("utf-8", "replace")
+
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        return cpt.main(args)
+        return Ended(cpt.main(args), said())
 
 
 CLEAN = {"README.md": "# demo\n\nA tool for teams.\n", "docs/guide.md": "How to use it.\n"}
