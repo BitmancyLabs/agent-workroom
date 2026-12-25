@@ -581,7 +581,15 @@ impl Engine {
     ///
     /// With other finished work ahead of it, or its check still running, the task takes its place in the project's line
     /// (`finish_line.rs`) and the answer says so (`in_line`).
-    pub fn merge(&self, task_id: i64, seen: Option<&str>, choices: Option<&Value>) -> R<Value> {
+    ///
+    /// `says`: what its pull request is to say, where the work goes online (`pull_text.rs`).
+    pub fn merge(
+        &self,
+        task_id: i64,
+        seen: Option<&str>,
+        choices: Option<&Value>,
+        says: &str,
+    ) -> R<Value> {
         self.not_for_a_chat(task_id, "finish")?;
         let Some(seen) = seen.filter(|s| !s.trim().is_empty()) else {
             return Err(no(
@@ -589,7 +597,7 @@ impl Engine {
                 "Not merged: the request must name `head`, the commit you looked at (GET /api/tasks/N/diff gives it).",
             ));
         };
-        self.finish_or_wait(task_id, seen, choices)
+        self.finish_or_wait(task_id, seen, choices, says)
     }
 
     /// The task at rest, with the commit the person looked at as its work: what a finish needs. Its row, and its

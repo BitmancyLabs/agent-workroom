@@ -21,7 +21,8 @@
 //!
 //! Area: Finish.
 
-use super::finish_pull::{by_itself, said_no, There};
+use super::finish_pull::{said_no, There};
+use super::pull_files::{self, Merges};
 use super::pull_host::{Is, Pull, Repo};
 use super::pull_stands::is_brought_up;
 pub(super) use super::pull_stands::ON;
@@ -460,10 +461,19 @@ impl Engine {
                     "this task went on since: finish it again, and what came since goes along",
                 ));
             }
-            if !by_itself(&self.row("projects", task.project_id)?) {
-                return Err(conflict(
-                    "in this project somebody merges finished work online now. Merge it there",
-                ));
+            match self.who_merges(task_id, &self.row("projects", task.project_id)?) {
+                Merges::GitHub => {}
+                Merges::Somebody(held) if held.is_empty() => {
+                    return Err(conflict(
+                        "in this project somebody merges finished work online now. Merge it there",
+                    ));
+                }
+                Merges::Somebody(held) => {
+                    return Err(conflict(format!(
+                        "it changes {}, which a person merges in this project. Merge it there",
+                        pull_files::some(&held)
+                    )));
+                }
             }
             self.db(|c| {
                 db::exec(

@@ -271,6 +271,21 @@ pub fn file_at(worktree: &Path, commit: &str, name: &str, max: usize) -> Option<
         .map(|(text, _)| text)
 }
 
+/// What lies right in `folder` (from the top, ending in a slash; empty: the top itself) in a commit, as paths from the
+/// top; nothing where there is no such folder.
+pub fn names_in(dir: &Path, commit: &str, folder: &str) -> Vec<String> {
+    if folder.starts_with('/') || commit.starts_with('-') {
+        return Vec::new();
+    }
+    let mut args = vec!["ls-tree", "-z", "--name-only", "--full-tree", commit];
+    if !folder.is_empty() {
+        args.extend(["--", folder]);
+    }
+    let listed = git(dir, &args).unwrap_or_default();
+    let names = listed.split('\0').filter(|n| !n.is_empty());
+    names.map(str::to_string).collect()
+}
+
 /// The bytes of a plain file at `path` (from the top) in a commit, the first `max` of them, and whether there were
 /// more; None when the commit has no plain file there (none at all, a folder, a link, a submodule). For showing a
 /// file as it was and as it is (a picture, a table), never for writing it anywhere.

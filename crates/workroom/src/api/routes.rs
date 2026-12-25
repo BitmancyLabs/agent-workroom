@@ -411,13 +411,16 @@ fn answer(
                 return Ok(json!({"ok": true, "closed": true}));
             }
             engine.finish_shown(id, &body)?;
-            let done = engine.merge(id, head, body.get("choices"))?;
+            let says = engine.pull_words_of(id, &body)?;
+            let done = engine.merge(id, head, body.get("choices"), &says)?;
             // Sent back out of the line, it is for whoever finished it.
             if done["in_line"] == true {
                 engine.driven_by(id, driver);
             }
             Ok(done)
         }
+        // What a title and a text for its pull request would do online (`engine::pull_text`): nothing is kept or sent.
+        ("POST", ["api", "tasks", id, "pull-words"]) => engine.pull_words_look(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "unkeep"]) => engine.unkeep(id_of(id)?),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?, body["look"] == true),
         // Files with two versions the person chooses from, their choice, and a version that was not kept

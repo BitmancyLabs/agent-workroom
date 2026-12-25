@@ -654,3 +654,70 @@ fn what_github_did_not_answer_is_said_in_plain_words() {
         assert_eq!(says_no(why), no, "{why}");
     }
 }
+
+#[test]
+fn work_that_changes_a_file_a_person_merges_is_not_merged_by_github() {
+    let o = by_rules("pr-files");
+    let set = |hold: &str| {
+        let body = json!({"online": true, "rules": true, "hold": hold});
+        o.p.e.set_finish_by(o.p.project, &body)
+    };
+    assert_eq!(set("../up").unwrap_err().status, 400);
+    assert_eq!(
+        set("Makefile\n.github/\n").unwrap()["finish_hold"],
+        "Makefile\n.github/"
+    );
+    let ask = |t: i64| {
+        let task = o.p.e.row("tasks", t).unwrap();
+        o.p.e
+            .finish_online_ask(&task, &o.p.e.row("projects", o.p.project).unwrap())
+    };
+    let (held, free) = (o.p.task("Makefile", "all:\n"), o.p.task("a.txt", "two\n"));
+    assert_eq!(
+        (&ask(held)["goes"], &ask(held)["rules"], &ask(held)["held"]),
+        (&json!("acme/widget"), &json!(false), &json!("Makefile"))
+    );
+    assert_eq!(
+        (&ask(free)["goes"], &ask(free)["held"]),
+        (&json!("acme/widget:rules"), &Value::Null)
+    );
+    sent(&o, held);
+    let n = sent(&o, free).to_string();
+    o.look();
+    assert_eq!(told(&o, "pr merge"), 1);
+    assert_eq!(told(&o, &format!("pr merge {n} ")), 1);
+    assert_eq!(rules(&o, held).0, "");
+    // One that GitHub is to merge gets such a file: it is told not to, and the button does not turn it on again.
+    o.p.works(free, "Makefile", "none:\n");
+    assert_eq!(ask(free)["rules"], false);
+    o.finish(free);
+    o.look();
+    assert_eq!(rules(&o, free).0, "");
+    assert!(o.pulls().iter().all(|p| p["auto"].is_null()));
+    // Taken out of the work again, it is as any other.
+    std::fs::remove_file(o.wt(held).join("Makefile")).unwrap();
+    o.p.works(held, "b.txt", "x\n");
+    assert_eq!(ask(held)["rules"], true);
+    // A setting without the lines leaves them.
+    let off = json!({"online": true});
+    let kept = o.p.e.set_finish_by(o.p.project, &off).unwrap();
+    assert_eq!(kept["finish_hold"], "Makefile\n.github/");
+}
+
+#[test]
+fn a_file_named_after_it_was_held_keeps_the_button_from_turning_it_on() {
+    let o = by_rules("pr-files-later");
+    let t = o.p.task("a.txt", "two\n");
+    sent(&o, t);
+    o.look();
+    let row = "UPDATE pull_requests SET rules = 'held', armed = '' WHERE task_id = ?1";
+    o.p.set(row, t);
+    let body = json!({"online": true, "rules": true, "hold": "*.txt"});
+    o.p.e.set_finish_by(o.p.project, &body).unwrap();
+    let no = o.p.e.pull_rules_again(t).unwrap_err();
+    assert!(
+        no.text.contains("it changes a.txt, which a person merges"),
+        "{}",
+        no.text
+    );
+}

@@ -220,6 +220,16 @@ fn abilities(set: &Set) -> Vec<Ability> {
             calls: &[("bring_in_newest", "Bring in the newest version")],
         },
         Ability {
+            id: "pull_text",
+            name: "Write what a pull request says",
+            short: "A draft; you see it at Finish",
+            about: "Draft the title and the text of the pull request that finished work goes into. You see both when you press Finish, and can change them.",
+            stands: ("some", "Only where finished work goes online"),
+            differs: "How finished work goes in is set in each project's own settings.".into(),
+            settings: &[],
+            calls: &[("pull_request_text", "Draft a pull request's title and text")],
+        },
+        Ability {
             id: "suggest",
             name: "Suggest a task",
             short: "You decide whether it starts",
@@ -382,6 +392,7 @@ mod tests {
             }),
             suggests: Some(suggestions::May::Others),
             skills: Some(suggestions::May::Others),
+            pull_text: Some(String::new()),
             services: false,
             wait_most: 300,
         }
@@ -404,6 +415,7 @@ mod tests {
             }),
             suggests: None,
             skills: None,
+            pull_text: None,
             ..everything()
         }
     }

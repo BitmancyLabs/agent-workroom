@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Textarea } from "@/components/ui/textarea";
 import { api } from "../../lib/api";
 import { goesOnline } from "../../lib/words";
 import { CardFoot, CardRow, useCardSave } from "./cards";
@@ -33,6 +34,7 @@ type How = "" | "online" | "rules";
 export function ProjectFinishBy({ p, by }: { p: any; by: FinishBy }) {
   const saved: How = !goesOnline(p) ? "" : p.finish_merge === "rules" ? "rules" : "online";
   const [how, setHow] = useState<How>(saved);
+  const [hold, setHold] = useState<string>(p.finish_hold ?? "");
   const { why, edited, save } = useCardSave(`/api/projects/${p.id}/finish-by`);
   const cannot = by.can !== "github" && !saved;
   return (
@@ -49,8 +51,12 @@ export function ProjectFinishBy({ p, by }: { p: any; by: FinishBy }) {
         </select>
       </CardRow>
       {how === "rules" && by.can === "github" ? <RulesThere projectId={p.id} base={by.base} /> : null}
-      <CardFoot id="ps-by-save" words="Save" same={how === saved} why={why} onSave={() => void save({ online: how !== "", rules: how === "rules" }, {
-        said: how === "rules" ? `Saved: Finish sends work to ${by.repo} as a pull request, and GitHub merges it once its rules are met. This counts from your next Finish on.`
+      {how === "rules" ? <CardRow name="finish_hold" label="Files a person merges" htmlFor="ps-by-hold"
+        help="Work that changes one of these goes online too, but GitHub does not merge it by itself: somebody does that there. One file or folder a line, such as contracts/ or prices.csv, with * for any letters of a name. A name alone counts wherever it lies in the project.">
+        <Textarea id="ps-by-hold" className="min-h-20 w-72 max-w-full font-mono text-xs" rows={3} value={hold} spellCheck={false} placeholder={"none"} onChange={(e) => { setHold(e.target.value); edited(); }} />
+      </CardRow> : null}
+      <CardFoot id="ps-by-save" words="Save" same={how === saved && (how !== "rules" || hold.trim() === (p.finish_hold ?? ""))} why={why} onSave={() => void save({ online: how !== "", rules: how === "rules", hold: how === "rules" ? hold : undefined }, {
+        said: how === "rules" ? `Saved: Finish sends work to ${by.repo} as a pull request, and GitHub merges it once its rules are met${hold.trim() ? ", except work that changes a file a person merges" : ""}. This counts from your next Finish on.`
           : how ? `Saved: Finish sends work to ${by.repo} as a pull request, and somebody merges it there.`
           : "Saved: Finish puts work into the project. What is online already is followed until it is merged or closed, and more of it goes there too.",
       })} />

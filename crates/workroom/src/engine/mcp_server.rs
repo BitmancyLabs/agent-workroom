@@ -13,6 +13,7 @@
 //! - `shares`: `ask_for_folder`
 //! - `suggestions`: `suggest_note` and `suggest_skill` (a named agent), `agent_notes` (one that may suggest for others),
 //!   `read_skill` (one that has skills, or may suggest for others)
+//! - `pull_text`: `pull_request_text` (a task whose finished work goes online)
 //! - `leads`: `project_status`, `task_summary`, `start_task` (a project's coordinator)
 //! - `memory`: `memory_list`, `memory_read`, `memory_write`, `memory_delete` (a project's memory)
 //! - `project_files`: `project_files`, `project_file_read`, `project_file_save` (a project's files)
@@ -125,6 +126,8 @@ pub(super) struct Given {
     pub suggests: Option<suggestions::May>,
     /// Whose skills it may read, where there are any for it.
     pub skills: Option<suggestions::May>,
+    /// Its work goes online: it may draft what the pull request says, by this template of the repository's.
+    pub pull_text: Option<String>,
     /// It has tools of a service, whose calls may take long.
     pub services: bool,
     /// The longest it may wait in one call, in seconds.
@@ -175,6 +178,9 @@ impl Given {
         }
         if let Some(may) = self.skills {
             l.push(suggestions::read_tool(may));
+        }
+        if let Some(template) = &self.pull_text {
+            l.push(pull_text::tool(template));
         }
         let sends = self.messages == Some(true);
         let runs = self.check.is_some();
@@ -309,6 +315,7 @@ impl Engine {
             web: self.web_for(task_id),
             suggests: self.may_suggest_for(task_id),
             skills: self.may_read_skills(task_id),
+            pull_text: self.pull_text_for(task_id),
             services: self.has_services(sid),
             wait_most: self.wait_most(task_id),
         };
@@ -472,6 +479,15 @@ impl Engine {
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
             }
+            "pull_request_text" => {
+                let kept = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.pull_text_call(task_id, turn_id, args));
+                match kept {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
             "propose_task" => {
                 let proposed = if self.workroom_server_for(task_id) {
                     self.running_turn(sid)
@@ -532,6 +548,10 @@ impl Engine {
         if let Some(web) = self.web_for(task_id) {
             said.push(' ');
             said.push_str(&web.note());
+        }
+        if self.pull_text_for(task_id).is_some() {
+            said.push(' ');
+            said.push_str(pull_text::INSTRUCTIONS);
         }
         said.push_str(&self.not_given_words(task_id));
         said
