@@ -172,6 +172,13 @@ impl TaskFacts {
         task["check"] = every.checks.get(&tid).map_or(Value::Null, |c| {
             json!({"state": c["state"], "current": c["head"] != "" && c["head"] == task["head_sha"]})
         });
+        // What the quick check said is a thing of its own, and only where no check has looked at the work as it is now
+        // (`AtOnce::quick_of`).
+        task["quick_check"] = every.quick_of(task).map_or(Value::Null, |(q, current)| {
+            let mut own = json!({"state": q["state"], "current": current});
+            own["words"] = json!(quick_after::words(&own, q));
+            own
+        });
     }
 }
 
@@ -355,6 +362,17 @@ impl Engine {
         let mut finished = self.finish_view();
         for task in tasks.iter_mut() {
             facts.add_to(task, every);
+            // One that has not begun: the line of runs knows what it waits for.
+            if let Some(project) = every.quick.get(&task["id"].as_i64().unwrap_or(0)) {
+                let own = &mut task["quick_check"];
+                if own["state"] == "running" {
+                    self.say_quick_waits(project["task_id"].as_i64().unwrap_or(0), own);
+                    own["words"] = json!(quick_after::words(own, project));
+                    if let Some(own) = own.as_object_mut() {
+                        own.remove("waits");
+                    }
+                }
+            }
             // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
             task["ended_in"] = self.ended_in_flow(task, &mut every.versions.borrow_mut());
             let tid = task["id"].as_i64().unwrap_or(0);
@@ -626,6 +644,8 @@ impl Engine {
             // Those given for this task alone, each to be taken back (`remove_task_rule`).
             "task_rules": self.task_allowed(task_id),
             "check": self.last_check(task_id),
+            // Beside it and never in it: the quick check after a turn, where the check waits for Finish.
+            "quick_check": self.quick_standing(task_id),
             // The places the task's agent reaches, as its sandbox is made (`AgentEntry::reaches`): its account's own,
             // not those of what new work runs as. None when the settings no longer offer what it runs as.
             "network": agent.as_ref().map(|a| a.reaches()),

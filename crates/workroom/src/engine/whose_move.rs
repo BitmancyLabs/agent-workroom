@@ -51,6 +51,8 @@ const TURN: &[&str] = &[
     "interrupted",
     "check_failed",
     "check_unsure",
+    // The quick check after a turn, where no check of all the work has run (`quick_after.rs`).
+    "quick_check_found",
     "sent_back",
     "ready",
 ];

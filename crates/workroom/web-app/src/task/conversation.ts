@@ -40,8 +40,9 @@ export type Block =
   // what the agent tried in a copy that is thrown away (`access: try`), not of the item's work.
   | { t: "tried"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean; thrown: boolean; why: string; secs: number | null; failing: string[]; output: string }
   // The project's quick check, run by the agent on what the task changed so far: never shown as a check, whatever it
-  // found. What it prints shows as it comes.
-  | { t: "quick"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean; thrown: boolean; why: string; secs: number | null; output: string }
+  // found. What it prints shows as it comes. `after`: Workroom ran it by itself after a turn; then `who` and `sent` say
+  // who has what it found, as for a check, and `ended` why one came to no end of its own.
+  | { t: "quick"; key: string; run: number | null; command: string; state: string; began: boolean; copy: boolean; thrown: boolean; why: string; secs: number | null; output: string; after: boolean; ended: string; task: number; sent: boolean; who: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
   // `clash`: it changed the same files as the work finished here.
   | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; clash?: boolean; done: boolean }
@@ -467,11 +468,15 @@ function showCheck(c: Building, e: Ev, d: any) {
   const running = c.newest((b): b is BlockOf<"event"> => b.t === "event" && b.kind === "check-running");
   if (running) c.blocks.splice(c.blocks.lastIndexOf(running), 1);
   // Only the newest check offers to send itself: an older one's button would send the newest.
-  for (const b of c.blocks) { if (b.t === "check") b.sent = true; if (b.t === "afterEnd" && b.check) b.check.sent = true; }
+  offerNoMore(c);
   const check = checkBlock(e, d, c.where);
   const step = check.ci && !check.passed ? failedStepBefore(c, e) : undefined;
   if (step) step.check = check;
   else c.alone(check);
+}
+
+function offerNoMore(c: Building) {
+  for (const b of c.blocks) { if (b.t === "check" || b.t === "quick") b.sent = true; if (b.t === "afterEnd" && b.check) b.check.sent = true; }
 }
 
 function checkBlock(e: Ev, d: any, where?: Where): BlockOf<"check"> {
@@ -552,9 +557,21 @@ function openRun<T extends "quick" | "tried">(c: Building, t: T, d: any, state: 
 
 function showQuickCheck(c: Building, e: Ev, d: any) {
   const open = openRun(c, "quick", d, d.check_quick);
-  const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), began: d.began === true, copy: d.for === "copy", thrown: d.tried === true || !!open?.thrown, why: String(d.why ?? ""), output: String(d.output ?? ""), secs: secondsIn(d) };
-  if (open) Object.assign(open, now);
-  else c.alone({ t: "quick", key: `e${e.id}`, ...now });
+  const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), began: d.began === true, copy: d.for === "copy", thrown: d.tried === true || !!open?.thrown, why: String(d.why ?? ""), output: String(d.output ?? ""), secs: secondsIn(d),
+    after: !!d.after_turn, ended: d.after_turn && d.check_quick === "dropped" ? String(d.text ?? "") : "" };
+  // Newer work is looked at: only what is said of that can be sent. The agent's own runs are its own to act on.
+  if (now.after) offerNoMore(c);
+  const own = { ...now, sent: !now.after || now.state !== "found", task: c.where?.task ?? 0 };
+  if (open) Object.assign(open, own, { command: own.command || open.command });
+  else c.alone({ t: "quick", key: `e${e.id}`, who: "", ...own });
+}
+
+// Who has what the quick check after a turn found: said in its own block, as for a check.
+function showWhoHasQuick(c: Building, e: Ev, d: any) {
+  const quick = c.newest((b): b is BlockOf<"quick"> => b.t === "quick" && b.after && b.state !== "dropped");
+  if (!quick) return c.line(e, d.text ?? "");
+  quick.who = d.quick_fix && !d.waits ? `The agent has it: Workroom sent it to put right (${d.quick_fix} of ${d.of ?? d.quick_fix} in a row).` : String(d.text ?? "");
+  if (d.quick_fix || d.send === false) quick.sent = true;
 }
 
 function showTriedCheck(c: Building, e: Ev, d: any) {
@@ -678,6 +695,7 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d) => d.check_fix || d.check_held, show: showWhoHasCheck },
   { is: (d) => d.check_fix_done, show: showCheckFixDone },
   { is: (d) => d.check_quick, show: showQuickCheck },
+  { is: (d) => d.quick_fix || d.quick_held || d.quick_fix_done, show: showWhoHasQuick },
   { is: (d) => d.check_try, show: showTriedCheck },
   { is: (d) => d.after_finish, show: showAfterFinish },
   { is: (d, where) => where?.task && Array.isArray(d.ask_versions), show: showAskVersions },

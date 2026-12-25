@@ -245,7 +245,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the same place. So a Python `.venv` or a `node_modules/.bin` the agent made is whole when a later sandbox is handed
    the worktree; a link that leads anywhere else stays out and is named. If you gave the project a check command (`make test`,
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
-   own with no network and no sign-in, and shows you the result (or only when you ask, if the project says so). The
+   own with no network and no sign-in, and shows you the result (or only when you ask, or when you finish the task, if the project says so). The
    check gets the commit's files, not the worktree: nothing the agent or a tool left there and did not commit, and
    none of the agent's build output. Only the build output of the task's earlier checks is kept beside them, so a
    build need not start from nothing each time; a task's first check starts from the build output of the check copy
@@ -342,8 +342,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is not known to have passed, the page says what you can do: finish anyway, or put its lines into a script. A check
    that ended with 0 and failed by a part before its end is sent to the agent too, which can fix that part; it is told
    that the command is yours to change. Tests are spoken of only where the output holds a test program's words. The output of the others is never read.
-   The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
-   its result.
+   The check runs on a task's work only, never on a branch of your own, and nothing is merged because of its result.
+   A project may have it hold work back: with the check at Finish (below), work goes in only once a check of that very
+   commit has ended and you know what it said. In the other projects nothing is refused because of it, but for a check
+   that still runs when you press Finish and then fails: the task leaves the line, and you decide.
    No check follows a turn of a task with no change of its own (it would be a check of the base), nor a turn that an
    update from the base follows at once: the check is then of what the update made.
    A check that fails after a turn goes back to the agent (`engine/check_fix.rs`): Workroom names the tests it failed
@@ -396,6 +398,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from the exit codes
    of its parts alone, never from its words: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
    because of it; the record has each run as `check.quick`.
+   A project with both can have its quick check after each turn and its check at Finish (`check_when` is `finish`,
+   `engine/quick_after.rs`). The program then runs the quick check itself, in the same line and sandbox, and keeps how it
+   ended in a table of its own (`quick_checks`): whatever asks whether the check passed reads `checks`, and finds nothing
+   there. When the quick check is taken away, or goes with the task that made it, the check stays at Finish and nothing
+   runs after a turn.
    A person who writes no command can ask for one from their own sentences (`engine/own_words.rs`). The agent of an
    ordinary task writes it into the project's files. So that it has no reason to run a command, the program first puts
    the file that reads yours into the task's copy, following no link, and runs it there in a sandbox like the setup's
@@ -571,7 +578,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is looked along when something about it changes, at the end of every turn and with the clock's look. It goes in only
    as the commit the person read. A changed commit, a check that fails or is not known to have passed, or a versions
    choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs is passed
-   meanwhile. One that clashes goes to its agent, as with the person's own Update, and is passed too
+   meanwhile. Where the check waits for Finish (`check_when` is `finish`), work that no check has looked at as it is now
+   does not go in: taking its place starts the check, or has it combined first where it clashes with what is there by
+   then, so that it is checked once. A check that fails while the task stands in line sends it back, also when Finish is
+   pressed again meanwhile. What cannot be read just then is not known, and waits. One that clashes goes to its agent, as with the person's own Update, and is passed too
    (`engine/finish_combine.rs`, state `combines`). What comes of it is new work nobody has read: it is shown to the
    person, who finishes it, and it keeps its place for that. Where the person said so for the project
    (`projects.after_combine`), it goes in by itself once its check has passed; never in a project with a command after

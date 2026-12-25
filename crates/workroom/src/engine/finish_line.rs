@@ -9,7 +9,13 @@
 //!   line and says so. What it was finished with is looked at again under the gate turns start through
 //!   (`Engine::merge_seen`).
 //! - **A check that still runs at Finish** is waited for, and others pass meanwhile. It passes: the task goes in. It
-//!   fails: the task leaves. A check that had failed before the person pressed Finish was theirs to look past.
+//!   fails: the task leaves. A check that had failed before the task went into the line was theirs to look past; one that
+//!   fails while it stands there is not, however often Finish is pressed meanwhile (`checked`).
+//! - **Where the check waits for Finish** (`check::AT_FINISH`), work goes in only with a check of the very commit that
+//!   was finished: pressing Finish starts one where there is none, and the task waits for it as for one that still runs.
+//!   What the quick check said of it is no check, whatever it was. Work that clashes with what is in the project is
+//!   combined first ([`Engine::finish_begins_check`]), so that it is checked once.
+//! - **Not known is no answer** ([`Check::Unknown`]): work whose state could not be read waits, and is asked again.
 //! - **Work that does not fit** (the same lines) goes to its agent to be combined, and those behind it go on
 //!   (`finish_combine.rs`). Two versions of a document only the person can choose from: it leaves, with the reason.
 //! - **The person's own edit in the way**, a paused project: the line stands still, says what to do once, and goes on
@@ -48,6 +54,8 @@ const GOES_ON: &str = "the line goes on by itself";
 /// long the newest version online, asked for once for a task in line, is not asked for again.
 const FAULT_WAITS: Duration = Duration::from_secs(60);
 const ONLINE_HOLDS: Duration = Duration::from_secs(600);
+/// How long a task whose work copy cannot be read keeps its place, as that may be over in a moment. Then it leaves.
+const UNREAD_HOLDS: Duration = Duration::from_secs(300);
 
 /// What of the line is kept in memory only.
 #[derive(Default)]
@@ -60,6 +68,8 @@ pub(super) struct Line {
     /// place, and when.
     faults: Mutex<HashMap<i64, (i64, Instant)>>,
     online: Mutex<HashMap<i64, (i64, Instant)>>,
+    /// The tasks whose work copy cannot be read, with the `since` of their place, and when that was first so.
+    unread: Mutex<HashMap<i64, (i64, Instant)>>,
     /// Of a project with something half done in it: how its folder looked when that was compared last, and the files
     /// in which it could not be told from an edit.
     compared: Mutex<HashMap<i64, (String, Vec<String>)>>,
@@ -68,6 +78,9 @@ pub(super) struct Line {
     /// Where a test ends the finish half way.
     #[cfg(test)]
     pub(super) cut: Mutex<&'static str>,
+    /// What a test has in place of [`UNREAD_HOLDS`].
+    #[cfg(test)]
+    unread_holds: Mutex<Option<Duration>>,
 }
 
 /// How long what the person asks for beside the line waits for a look at it to be over.
@@ -188,7 +201,22 @@ enum Check {
     Runs,
     /// A restart of Workroom ended it.
     Cut,
+    /// The project's work goes in only checked, and nothing has checked this commit (`check::AT_FINISH`).
+    Needed,
+    /// It is not known whether there is work to check: something could not be read, or a turn is at the work. It waits,
+    /// and is asked again.
+    Unknown,
     Failed(String),
+}
+
+/// Whether there is work of a task in the line to check.
+enum Work {
+    /// What was finished is there, and changes something.
+    There,
+    /// It changes nothing, or is not what was finished any more, which is said where its turn comes (`finish_next`).
+    None,
+    /// It cannot be read now, or a turn is at it.
+    Unknown,
 }
 
 /// Whether a task's work is in the project, looked up there.
@@ -322,8 +350,23 @@ impl Engine {
             project
         };
         let project_id = int(&project, "id");
+        let moving = self.finish_begin(project_id);
+        // Also while the line stands still, or others go in: it may be done by the time its turn comes.
+        if let Some(row) = self.finish_row(task_id) {
+            if self.finish_check(&row) == Check::Needed {
+                let its_line = moving.is_some() && self.may_go_next(project_id);
+                let asked = its_line && !self.finish_any_ahead(&row);
+                if let Some(why) = self.finish_begins_check(&row, &project, its_line, asked) {
+                    self.finish_put_back(task_id);
+                    self.run_over(project_id);
+                    drop(moving);
+                    self.line_changed();
+                    return Err(why);
+                }
+            }
+        }
         // Someone goes in now: the line is looked along again when that is done.
-        let Some(moving) = self.finish_begin(project_id) else {
+        let Some(moving) = moving else {
             return self.finish_waits(task_id);
         };
         let row = self.finish_row(task_id).unwrap_or(Value::Null);
@@ -359,13 +402,7 @@ impl Engine {
                 )),
                 Landed::No => {
                     // As it is refused with nobody in line: the answer says why, and nothing stays of it.
-                    let _ = self.db(|c| {
-                        db::exec(
-                            c,
-                            "DELETE FROM finish_line WHERE task_id = ?1 AND state IN ('waits', 'going')",
-                            params![task_id],
-                        )
-                    });
+                    self.finish_put_back(task_id);
                     Err(why)
                 }
             }
@@ -398,7 +435,8 @@ impl Engine {
         };
         let again = self.finish_failed_for(project_id) == Some(task_id);
         self.db(|c| {
-            // The last check that had ended when the person pressed Finish: what it said they knew.
+            // The last check that had ended when the task went into the line: what it said the person knew. A task that
+            // stands there already keeps what was known then: how a check ended since is told when the task leaves.
             let last = db::one(
                 c,
                 "SELECT id, state FROM checks WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
@@ -442,7 +480,7 @@ impl Engine {
                 "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds, person_id) \
                  VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9, ?10) \
                  ON CONFLICT (task_id) DO UPDATE SET seen = excluded.seen, choices = excluded.choices, \
-                   checked = excluded.checked, kind = '', person_id = excluded.person_id",
+                   kind = '', person_id = excluded.person_id",
                 params![task_id, project_id, now(), run, seen, choices, checked, pos, int(&shown, "rounds"), people::at_hand()],
             )
         })?;
@@ -473,7 +511,8 @@ impl Engine {
             );
         }
         self.line_changed();
-        Ok(json!({"ok": true, "in_line": true, "finish_line": place}))
+        // One that was sent back at once, as its check could not be started, stands in no line.
+        Ok(json!({"ok": true, "in_line": place["state"] != "left", "finish_line": place}))
     }
 
     // ------------------------------------------------------------------ who goes next
@@ -522,18 +561,25 @@ impl Engine {
         let last = self.db(|c| {
             db::one(
                 c,
-                "SELECT id, head, state, why FROM checks WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
+                "SELECT id, head, command, state, why FROM checks WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
                 params![task_id],
             )
         });
         // Not read is not passed: it waits, and is asked again.
-        let Ok(last) = last else {
+        let (Ok(last), Ok(project)) = (last, self.row("projects", int(row, "project_id"))) else {
             return Check::Runs;
         };
         let last = last.unwrap_or(Value::Null);
-        // One of other work, or none: only what is about to begin matters.
+        let must = check::check_when(&project) == check::AT_FINISH;
+        // One of other work, or none: only what is about to begin matters, or that it is to be checked.
         if last["head"] != row["seen"] {
-            return if busy { Check::Runs } else { Check::Fine };
+            return if busy {
+                Check::Runs
+            } else if must {
+                self.finish_to_check(row)
+            } else {
+                Check::Fine
+            };
         }
         let new = int(&last, "id") > int(row, "checked");
         match text(&last, "state") {
@@ -560,17 +606,125 @@ impl Engine {
                 "its check could not run: {}",
                 clip(text(&last, "why"), 200)
             )),
+            // It ran on this commit, and the person knew what it said when they pressed Finish. Not one that was ended
+            // before it said anything, nor one with another command than the project's now.
+            _ if must
+                && (last["command"] != project["check_command"]
+                    || text(&last, "state") == check::NOT_NEEDED
+                    || [check::CUT_BY_A_STOP, check::STOPPED].contains(&text(&last, "why"))) =>
+            {
+                if busy {
+                    Check::Runs
+                } else {
+                    self.finish_to_check(row)
+                }
+            }
             _ => Check::Fine,
         }
+    }
+
+    /// Where a task stands whose work goes in only checked, and that no check has looked at.
+    fn finish_to_check(&self, row: &Value) -> Check {
+        match self.finish_work(row) {
+            Work::There => Check::Needed,
+            Work::None => Check::Fine,
+            Work::Unknown => Check::Unknown,
+        }
+    }
+
+    fn finish_work(&self, row: &Value) -> Work {
+        let Ok(task) = self.row("tasks", int(row, "task_id")) else {
+            return Work::Unknown;
+        };
+        // One that is finished or given up has its work in, or none that goes in.
+        if TaskState::is_closed(&task) {
+            return Work::None;
+        }
+        if task["state"] != TaskState::Idle {
+            return Work::Unknown;
+        }
+        let (wt, seen) = (Path::new(text(&task, "worktree")), text(row, "seen"));
+        match worktree::head(wt) {
+            // Files that cannot be compared are taken for a change.
+            Ok(head)
+                if head == seen && !worktree::same_files(wt, text(&task, "base_sha"), seen) =>
+            {
+                Work::There
+            }
+            Ok(_) => Work::None,
+            // Its work copy is not there at all: it leaves for that.
+            Err(_) if !wt.is_dir() => Work::None,
+            Err(_) => Work::Unknown,
+        }
+    }
+
+    /// Why a task leaves whose work copy could not be read at any look for [`UNREAD_HOLDS`]; none before that, or where
+    /// it is not known for another reason: a turn is at the work, or the database could not be read.
+    fn finish_unread(&self, row: &Value) -> Option<String> {
+        let task_id = int(row, "task_id");
+        let of = &self.finish_line.unread;
+        let failed = self
+            .row("tasks", task_id)
+            .ok()
+            .filter(|t| t["state"] == TaskState::Idle)
+            .and_then(|t| worktree::head(Path::new(text(&t, "worktree"))).err());
+        let Some(why) = failed else {
+            lock(of).remove(&task_id);
+            return None;
+        };
+        // Known for this place in the line, however long ago that began.
+        if !lately(of, row, Duration::MAX) {
+            note_now(of, row);
+        }
+        let holds = UNREAD_HOLDS;
+        #[cfg(test)]
+        let holds = lock(&self.finish_line.unread_holds).unwrap_or(holds);
+        if lately(of, row, holds) {
+            return None;
+        }
+        lock(of).remove(&task_id);
+        Some(format!(
+            "its work copy could not be read for {} minutes: {}",
+            UNREAD_HOLDS.as_secs() / 60,
+            clip(reason(&why).as_str(), 200)
+        ))
+    }
+
+    /// What a task changed ([`Engine::diff`]), with `check_first`: Finish has the project's check run on this work
+    /// first, and the task waits for it.
+    pub fn diff_to_finish(&self, task_id: i64) -> R<Value> {
+        let mut diff = self.diff(task_id)?;
+        let project = self.row("tasks", task_id)?["project_id"]
+            .as_i64()
+            .and_then(|id| self.row("projects", id).ok());
+        diff["check_first"] = json!(project.is_some_and(|p| self.finish_checks_first(
+            task_id,
+            &p,
+            text(&diff, "head")
+        )));
+        Ok(diff)
+    }
+
+    /// Whether Finish has the project's check run first on the task's work at `head`, as it stands now: what the page
+    /// says before the person presses it. Only where the check waits for Finish.
+    pub(super) fn finish_checks_first(&self, task_id: i64, project: &Value, head: &str) -> bool {
+        // As for a task that goes into the line now: whatever a check has said by now is known.
+        let row = json!({"task_id": task_id, "project_id": project["id"], "seen": head, "checked": i64::MAX});
+        check::check_when(project) == check::AT_FINISH
+            && matches!(self.finish_check(&row), Check::Runs | Check::Needed)
     }
 
     /// Why a task that waits cannot go in yet for a reason of its own, in words that follow "In line to finish: ".
     /// Others pass it meanwhile.
     fn finish_held(&self, row: &Value) -> Option<&'static str> {
-        if matches!(self.finish_check(row), Check::Runs | Check::Cut) {
+        let check = self.finish_check(row);
+        if matches!(check, Check::Runs | Check::Cut | Check::Needed) {
             return Some("waits for its check");
         }
-        self.finish_busy(int(row, "task_id"))
+        self.finish_busy(int(row, "task_id")).or_else(|| {
+            (check == Check::Unknown)
+                .then_some("its work cannot be read now, and Workroom looks again by itself")
+        })
     }
 
     /// The same, but for its check: its agent works, or its workflow does.
@@ -759,7 +913,11 @@ impl Engine {
                 return Some(row);
             }
             let task_id = int(&row, "task_id");
-            match self.finish_check(&row) {
+            let check = self.finish_check(&row);
+            if check != Check::Unknown {
+                lock(&self.finish_line.unread).remove(&task_id);
+            }
+            match check {
                 Check::Failed(why) => {
                     self.finish_leaves(&row, &why, "check");
                     continue;
@@ -769,6 +927,30 @@ impl Engine {
                     if let Err(e) = self.finish_check_again(task_id) {
                         let why = format!("its check could not run again: {}", e.text);
                         self.finish_leaves(&row, &why, "check");
+                    }
+                    continue;
+                }
+                // Its work is being changed, and it leaves for that: nothing is checked that will not go in.
+                Check::Needed => {
+                    if self.finish_busy(task_id).is_none() {
+                        if let Ok(project) = self.row("projects", project_id) {
+                            pressed_by(&row, || {
+                                self.finish_begins_check(&row, &project, true, false)
+                            });
+                        }
+                    }
+                    continue;
+                }
+                // With the project's folder away the line stands still, and says so.
+                Check::Unknown => {
+                    let project = self.row("projects", project_id).unwrap_or(Value::Null);
+                    if let Some(what) = folder_away(&project).filter(|_| !project.is_null()) {
+                        lock(&self.finish_line.unread).remove(&task_id);
+                        self.finish_stands_still(&row, &what);
+                        return None;
+                    }
+                    if let Some(why) = self.finish_unread(&row) {
+                        self.finish_leaves(&row, &why, "changed");
                     }
                     continue;
                 }
@@ -815,6 +997,70 @@ impl Engine {
             return Some(row);
         }
         None
+    }
+
+    /// The work of `row` is to be checked before it goes in: start that. Work that clashes with what is in the project
+    /// by now would need another check once it is combined, so it is combined first and checked then. `its_line`: whoever
+    /// asks is at the line, which may go on; without that a clash is left to who is. `asked`: the person who pressed
+    /// Finish is there for the answer, with nobody ahead. A choice between two versions is then theirs at once: this is
+    /// the refusal that asks for it, as where nothing is to be checked.
+    fn finish_begins_check(
+        &self,
+        row: &Value,
+        project: &Value,
+        its_line: bool,
+        asked: bool,
+    ) -> Option<Refusal> {
+        if its_line && !lately(&self.finish_line.online, row, ONLINE_HOLDS) {
+            note_now(&self.finish_line.online, row);
+            self.finish_newest(row, project);
+        }
+        let Some(why) = self.finish_does_not_fit(row, project) else {
+            self.finish_is_checked(row);
+            return None;
+        };
+        let choice = why
+            .api
+            .as_ref()
+            .is_some_and(|a| a["both_changed"].is_array());
+        if asked && choice {
+            return Some(why);
+        }
+        if its_line && self.finish_move(int(row, "task_id"), "waits", "going") {
+            self.finish_refused(row, project, &why);
+        }
+        None
+    }
+
+    /// A Finish that was refused with its answer: nothing of it stays.
+    fn finish_put_back(&self, task_id: i64) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "DELETE FROM finish_line WHERE task_id = ?1 AND state IN ('waits', 'going')",
+                params![task_id],
+            )
+        });
+    }
+
+    /// Start the check that a task's work needs to go in. Where it cannot be started, the task leaves with the reason, and
+    /// that is kept as a check that could not run: a person who finishes it again has seen it, and goes past it.
+    fn finish_is_checked(&self, row: &Value) {
+        let task_id = int(row, "task_id");
+        let Err(e) = self.finish_check_again(task_id) else {
+            return;
+        };
+        let person = self.person_for("workroom", "", task_id);
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO checks (task_id, project_id, head, command, by, state, why, started_ts, ended_ts, person_id) \
+                 SELECT ?1, id, ?2, check_command, 'workroom', 'error', ?3, ?4, ?4, ?6 FROM project_rows WHERE id = ?5",
+                params![task_id, text(row, "seen"), e.text, now(), int(row, "project_id"), person],
+            )
+        });
+        let why = format!("its check could not run: {}", e.text);
+        self.finish_leaves(row, &why, "check");
     }
 
     pub(super) fn finish_check_again(&self, task_id: i64) -> R<()> {

@@ -628,6 +628,35 @@ fn a_coordinator_that_cannot_be_started_any_more_holds_no_task() {
     assert_eq!(who(&e, id), "maker");
 }
 
+/// What the quick check after a turn found is a next move as a failed check is: its maker's first. Not once a check of all
+/// the work has looked at the same commit, and nobody's while that quick check still runs.
+#[test]
+fn what_a_quick_check_found_is_its_makers_to_look_at() {
+    let (_dir, e) = engine("moves-quick", "");
+    let p = project(&e);
+    let columns = "check_command = 'x', quick_check = 'q', check_when = 'finish'";
+    sql(&e, &crate::project_folder::set(columns, 1), p);
+    let found = |more: &str| {
+        let id = at_rest(&e, p, &format!("head_sha = 'a'{more}"));
+        sql(&e, "INSERT INTO quick_checks (task_id, head, command, state, started_ts) VALUES (?1, 'a', 'q', 'found', 1)", id);
+        id
+    };
+    let script = format!(", driver = 'script', driver_ts = {}", now());
+    let (own, scripts) = (found(""), found(&script));
+    for (id, whose) in [(own, "you"), (scripts, "maker")] {
+        let said = said(&e, id);
+        assert_eq!(
+            (&said["who"], &said["why"]),
+            (&json!(whose), &json!("quick_check_found"))
+        );
+    }
+    lock(&e.quick_after).insert(own, quick_after::Runs { n: 1, row: 1 });
+    assert_eq!(said(&e, own)["why"], "working");
+    lock(&e.quick_after).remove(&own);
+    sql(&e, &format!("INSERT INTO checks (task_id, project_id, head, command, by, state, started_ts) VALUES (?1, {p}, 'a', 'x', 'workroom', 'passed', 1)"), own);
+    assert_ne!(said(&e, own)["why"], "quick_check_found");
+}
+
 /// The page asks for the state often: what it takes to say whose move each task waits for is read for all of them at
 /// once, and git is asked once for two commits, also over a restart.
 #[test]

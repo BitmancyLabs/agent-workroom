@@ -587,6 +587,31 @@ impl Lines {
         }
     }
 
+    /// Run `n` is not needed any more: it is ended when it goes, and not made when it still waits. True when it was not
+    /// begun, and now never is.
+    pub(super) fn drop_run(&self, task: i64, n: i64) -> bool {
+        let mut never = false;
+        if let Some(l) = lock(&self.lines).get_mut(&task) {
+            if let Some(r) = l.runs.iter_mut().find(|r| r.n == n) {
+                r.stop.store(true, Ordering::SeqCst);
+                never = matches!(
+                    r.stage,
+                    Stage::Waiting | Stage::Room | Stage::Going { placed: false, .. }
+                );
+                if never {
+                    r.stage = Stage::Ended(End {
+                        text: format!("Run {n} was not made: it is not needed any more."),
+                        state: "dropped",
+                    });
+                }
+            }
+            l.next();
+        }
+        self.moved.notify_all();
+        self.freed.notify_all();
+        never
+    }
+
     /// Is run `n` the project's quick check?
     pub(super) fn is_quick(&self, task: i64, n: i64) -> bool {
         lock(&self.lines)
@@ -613,6 +638,17 @@ impl Lines {
         lock(&self.lines)
             .get(&task)
             .map_or(Seen::Unknown, |l| l.seen(n))
+    }
+
+    /// Does run `n` wait behind another that is wanted still? Behind one that was told to end it waits a moment only.
+    pub(super) fn stands_behind(&self, task: i64, n: i64) -> bool {
+        lock(&self.lines).get(&task).is_some_and(|l| {
+            matches!(l.seen(n), Seen::Waiting { .. })
+                && l.runs
+                    .iter()
+                    .take_while(|r| r.n != n)
+                    .any(|r| !matches!(r.stage, Stage::Ended(_)) && !r.stop.load(Ordering::SeqCst))
+        })
     }
 
     /// Wait until run `n` goes. False when it never will: it was dropped while it waited.
@@ -2042,12 +2078,36 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_is_not_needed_any_more_leaves_the_others_as_they_are() {
+        let lines = Lines::default();
+        let (goes, waits, next) = (
+            lines.join_as(1, "sh words.sh", true).unwrap(),
+            lines.join_as(1, "sh words.sh", true).unwrap(),
+            lines.join(1, "make").unwrap(),
+        );
+        assert!(lines.room(1, goes, false));
+        assert!(lines.drop_run(1, waits), "it was never begun");
+        assert!(!lines.stop_of(1, goes).load(Ordering::SeqCst));
+        assert!(!lines.drop_run(1, goes), "it goes, and is told to end");
+        assert!(lines.stop_of(1, goes).load(Ordering::SeqCst));
+        assert!(matches!(lines.seen(1, goes), Seen::Going(_)));
+        lines.end(1, goes, passed("goes"));
+        assert!(matches!(lines.seen(1, next), Seen::Going(_)));
+    }
+
+    #[test]
     fn a_quick_check_stands_in_the_same_line_and_is_known_as_one() {
         let lines = Lines::default();
         let check = lines.join(1, "make").unwrap();
         assert!(lines.room(1, check, false));
         let quick = lines.join_as(1, "sh words.sh", true).unwrap();
         assert!(matches!(lines.seen(1, quick), Seen::Waiting { .. }));
+        assert!(lines.stands_behind(1, quick) && !lines.stands_behind(1, check));
+        lines.stop_every(1);
+        assert!(
+            !lines.stands_behind(1, quick),
+            "the one before it is told to end"
+        );
         assert_eq!(
             lines.drop_waiting(1),
             vec![(quick, "sh words.sh".to_string())]

@@ -1,6 +1,7 @@
 //! A project's check: one command the person sets for a project (its tests, a linter, a spell check, a build:
 //! anything that ends with 0 when the work is fine). Workroom runs it itself after each turn of the author that
-//! committed work, and when the person asks; a project can have it run only when asked (`check_when`). It runs in a sandbox of its own, on the files of the task's commit (not
+//! committed work, and when the person asks; a project can have it run only when asked, or once the work is finished,
+//! with its quick check after each turn (`check_when`, `quick_after.rs`). It runs in a sandbox of its own, on the files of the task's commit (not
 //! its worktree: see `check_copy`), with no network and no sign-in, and with the agent's tool folders, so its result is
 //! Workroom's evidence and not the agent's word. Each result is tied to the commit it ran on.
 //!
@@ -139,13 +140,20 @@ fn link_tree(from: &Path, to: &Path, rel: &str, left: &mut u64) -> std::io::Resu
 
 /// When a project's check runs by itself: `turn`, after each turn of the author that moved the task's commit (the
 /// default), or `asked`, only when the person asks for it (the task's Run the check). A check that takes long, or that
-/// is only wanted before the work is handed on, is then run when it is wanted.
-pub(super) const CHECK_WHEN: [&str; 2] = ["turn", "asked"];
+/// is only wanted before the work is handed on, is then run when it is wanted. Or [`AT_FINISH`].
+pub(super) const CHECK_WHEN: [&str; 3] = ["turn", "asked", AT_FINISH];
 
-/// A project's [`CHECK_WHEN`]: what its row says, `turn` when it says nothing.
+/// The project's check runs when the work is finished (`finish_line.rs`), and when the person asks; its quick check runs
+/// after each turn (`quick_after.rs`). Chosen for a project that has both. One whose quick check goes later keeps it:
+/// nothing runs after a turn then, and its work goes in checked all the same.
+pub(super) const AT_FINISH: &str = "finish";
+
+/// A project's [`CHECK_WHEN`]: what its row says, `turn` when it says nothing, or when it says [`AT_FINISH`] and has no
+/// check to run there. Never by whether it has a quick check: losing that would let work in that nothing checked.
 pub(super) fn check_when(project: &Value) -> &str {
     match project["check_when"].as_str() {
         Some("asked") => "asked",
+        Some(AT_FINISH) if !project["check_command"].as_str().unwrap_or("").is_empty() => AT_FINISH,
         _ => "turn",
     }
 }
@@ -496,13 +504,29 @@ impl Engine {
         let quick = Self::quick_check_sent(body)?;
         // The command that builds the project ahead of its tasks (`ready.rs`).
         let ready = Self::ready_build_sent(body)?;
-        // When it runs by itself, when it is sent: after each turn that moved the commit, or only when asked.
+        // When it runs by itself, when it is sent: after each turn that moved the commit, only when asked, or at Finish.
         let when = match &body["when"] {
             Value::Null => None,
             Value::String(w) if CHECK_WHEN.contains(&w.as_str()) => Some(w.clone()),
             _ => return Err(no(400, format!("when is one of {}", CHECK_WHEN.join(", ")))),
         };
-        if let Some(when) = when.filter(|w| check_when(&project) != w.as_str()) {
+        let has_quick = match &quick {
+            Some(q) => !q.is_empty(),
+            None => quick_check::command_of(&project).is_some(),
+        };
+        // A project that has chosen it keeps it, whatever else is saved: its page sends the choice with everything.
+        if when.as_deref() == Some(AT_FINISH)
+            && project["check_when"] != AT_FINISH
+            && (command.is_empty() || !has_quick)
+        {
+            return Err(no(
+                400,
+                "the check can wait for Finish only in a project that has a quick check as well, which then runs after \
+                 each turn: set both, or choose another time",
+            ));
+        }
+        let said = Some(project["check_when"].as_str().unwrap_or("")).filter(|w| !w.is_empty());
+        if let Some(when) = when.filter(|w| said.unwrap_or("turn") != w.as_str()) {
             self.save_project_setting(
                 project_id,
                 &project_folder::set("check_when = ?1", 2),
@@ -585,11 +609,12 @@ impl Engine {
         if TaskState::is_closed(&task) {
             return;
         }
-        // A project whose check runs only when the person asks for it.
-        let asked_only = self
+        let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
-            .is_ok_and(|p| check_when(&p) == "asked");
-        if asked_only {
+            .unwrap_or(Value::Null);
+        let when = check_when(&project);
+        // A project whose check runs only when the person asks for it.
+        if when == "asked" {
             return;
         }
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
@@ -599,11 +624,56 @@ impl Engine {
         if worktree::same_files(wt, task["base_sha"].as_str().unwrap_or(""), &head) {
             return;
         }
+        if when == AT_FINISH {
+            if !head.is_empty() {
+                self.quick_after_turn((task, project), &head);
+            }
+            return;
+        }
         let last = self.last_check(task_id);
         if head.is_empty() || last["head"].as_str() == Some(head.as_str()) {
             return;
         }
         let _ = self.start_check(task_id, "workroom");
+    }
+
+    /// A quick check that Workroom ran after a turn is over (`quick_after.rs`): what it found goes to the agent, unless
+    /// newer work or a check of all the work took its place.
+    pub(super) fn quick_after_ended(self: &Arc<Self>, task_id: i64, run: quick_after::Runs) {
+        if !self.quick_after_is(task_id, run) {
+            return;
+        }
+        // One that could not be made at all has said nothing of how it ended.
+        let none = CheckEnd {
+            state: "error",
+            exit_code: None,
+            output: String::new(),
+            why: "it could not be made".into(),
+        };
+        self.quick_after_kept(run.row, &none, "", 0);
+        let row = self.db(|c| {
+            db::one(
+                c,
+                "SELECT * FROM quick_checks WHERE id = ?1",
+                params![run.row],
+            )
+        });
+        if let Ok(Some(row)) = row {
+            let text = |k: &str| row[k].as_str().unwrap_or("");
+            let person = self.person_for("workroom", "", task_id);
+            people::by(&person, || {
+                self.after_failed_check(
+                    (task_id, check_fix::Which::Quick),
+                    ("workroom", text("head")),
+                    (text("state"), text("why")),
+                    text("command"),
+                    text("output"),
+                )
+            });
+        }
+        self.quick_after_over(task_id, run);
+        // The lists and the task's page read how it stands now.
+        self.line_changed();
     }
 
     /// Start a check in its own thread. A check asked for while one runs in the task runs when that one ends, as
@@ -643,6 +713,8 @@ impl Engine {
             }
             checking.insert(task_id, None);
         }
+        // It looks at all of the work, so what a quick check says of it is not waited for.
+        self.drop_quick_after(task_id);
         let me = self.clone();
         let started = std::thread::Builder::new()
             .name(format!("check-{task_id}"))
@@ -841,7 +913,7 @@ impl Engine {
         );
         if !followed && !stopped {
             self.after_failed_check(
-                task_id,
+                (task_id, check_fix::Which::Full),
                 (by, &head),
                 (end.state, &end.why),
                 &command,
@@ -1779,6 +1851,29 @@ impl Engine {
                     json!({"text": format!("Workroom was restarted before the check had ended, and it could not run again: {}. Run the check to go on.", e.text), "error": true}),
                 ),
             };
+        }
+    }
+
+    /// The same for the quick checks that Workroom ran after a turn (`quick_after.rs`), of the tasks `which` says: each
+    /// runs again on the work as it is now, where nothing else will look at it.
+    pub(super) fn quick_checks_after_restart(self: &Arc<Self>, which: &dyn Fn(i64) -> bool) {
+        for (task_id, run) in self.cut_quick_checks() {
+            if !which(task_id) {
+                continue;
+            }
+            self.cut_quick_check_told(task_id);
+            let goes_on = self
+                .author_session(task_id)
+                .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0)));
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": "Workroom was restarted before the quick check had ended.", "check_quick": "dropped", "run": run, "after_turn": true}),
+            );
+            if !goes_on && !self.in_line(task_id) {
+                self.check_after_turn(task_id);
+            }
         }
     }
 }
