@@ -32,6 +32,8 @@ export type Here = {
   st: any;
   // Its workspaces that can be used, by name; and the one a project is in. None: the page does not speak of workspaces.
   workspaces: Workspace[]; workspaceOf: (project: any) => Workspace | undefined;
+  // Those that cannot be used, for the choice of a project's workspace, which says so.
+  unusable: Workspace[];
   // Its projects, and their tasks with its quick chats.
   projects: any[]; tasks: any[];
   // The other organizations, each with its open tasks and what waits on the person there: for the menu that switches.
@@ -58,6 +60,10 @@ export const orgName = (o: Org) => o.name || o.id;
 /** An organization's workspaces that a project can be put in, by name. */
 export const usableWorkspaces = (o: { workspaces?: Workspace[] } | undefined): Workspace[] =>
   (o?.workspaces ?? []).filter((w) => w.ok).sort((a, b) => (a.name ?? a.id).localeCompare(b.name ?? b.id));
+/** And those that none can be put in: a file that is wrong, or one that is reached through a link. */
+export const unusableWorkspaces = (o: { workspaces?: Workspace[] } | undefined): Workspace[] => (o?.workspaces ?? []).filter((w) => !w.ok);
+/** Whether a project's settings speak of workspaces: its organization has one, whether it can be used or not. */
+export const hasWorkspaces = (here: Here | null): here is Here => !!here && here.workspaces.length + here.unusable.length > 0;
 
 // An organization by its id as a thing names it. One that is not there any more counts as the built-in one, as on the
 // Organizations page: nothing is out of every list.
@@ -135,6 +141,7 @@ function hereOf(st: any, orgs: Org[], id: string): Here {
   const now = orgs.find((o) => o.id === id);
   const workspaces = usableWorkspaces(now);
   return {
+    unusable: unusableWorkspaces(now),
     workspaces, workspaceOf: (p) => (p?.workspace ? workspaces.find((w) => w.id === p.workspace) : undefined),
     id, name: now ? orgName(now) : id, orgs, many: orgs.length > 1, st: { ...st, ...mine, chat_kinds: (st.chat_kinds ?? []).filter((k: any) => !known || usableIn({ orgs: k.orgs ?? undefined }, id)) }, projects: mine.projects, tasks: mine.tasks, others,
     openElsewhere: others.reduce((n, o) => n + o.open, 0), waitingElsewhere: others.reduce((n, o) => n + o.waiting, 0),

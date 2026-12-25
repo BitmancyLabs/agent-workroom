@@ -8,7 +8,7 @@ farthest to the nearest. The nearest level that sets a value wins.
 | Workroom's default | What Workroom does when nobody chose: ask before a change or a command, reach no network | Nowhere: it is the program's own |
 | This computer | The settings file, for every project on this computer | Settings, or `workroom config set KEY VALUE` |
 | Organization | Limits for every project in it. A limit only makes things stricter | Organizations, Edit, "Limits for every project in it"; or its `org.md` |
-| Workspace | Limits for every project in it, only where the project is in one. They only make things stricter too | Its `workspace.md`, in a text editor |
+| Workspace | Limits for every project in it, only where the project is in one. They only make things stricter too | Organizations, Edit at the workspace, "Limits for every project in it"; or its `workspace.md` |
 | Project | The project's own values | The project's settings, or `workroom config project DIR set KEY VALUE` |
 
 A task then runs with what its project has. Its own choices (which agent, which model, plans first or not) are on
@@ -48,8 +48,11 @@ The settings an organization can limit are the four rules (changing a file, runn
 reads, other tools) and how far agents reach other items (messages, and reading other items' conversations). Network
 and folders are not limited by an organization: they stay with this computer and each project.
 
-A workspace of the organization can hold its projects to stricter limits of its own ([agents.md](agents.md#organizations)). A
-limit that the organization sets for everyone (`only ask` in its `org.md`) is marked so in the levels.
+A workspace of the organization can hold its projects to stricter limits of its own ([agents.md](agents.md#organizations)).
+For each limit it sets, the organization chooses: "Workspaces and projects may be stricter", or "The same for everyone"
+(`only ask` in its `org.md`). What is the same for everyone cannot be set in a workspace or a project: both show it as set by
+the organization, and the levels mark it. A stricter word that one of them has from before still holds, until you press
+"Take it out" beside it.
 
 Since a limit only makes things stricter, changing one does not ask you to accept "Before you start" again.
 
@@ -70,7 +73,7 @@ it is changed. Everything still on Workroom's default is counted and folded, and
 Settings (this computer) starts with the same order as a picture, this computer marked, and gives each setting a
 chip saying whether its value is Workroom's default, set on this computer, or decided by an environment variable;
 Reset puts it back to the default. In a project's settings, each level's chip opens the place where that level is
-changed: Settings for this computer, Organizations for the organization, the setting's own row for the project.
+changed: Settings for this computer, Organizations for the organization, the workspace's form for the workspace, the setting's own row for the project.
 
 ## Which agent runs
 

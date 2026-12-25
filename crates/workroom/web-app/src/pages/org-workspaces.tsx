@@ -1,19 +1,24 @@
 // The workspaces of one organization, on its card of the Organizations page: each with how many projects it has, to
-// change or remove, and a new one to add. One whose file is wrong says what is wrong with it.
-import { useState } from "react";
+// change or remove, and a new one to add. One that cannot be used says why. Its form is the organization's own, in small:
+// its name, what it is for, its standing notes and its limits. A save sends only what was changed in it.
+import { useEffect, useState } from "react";
 import { AlertTriangle, Layers, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
+import { limitChanges, NO_LIMITS, WorkspaceLimits, type Limits } from "@/components/app/limits-field";
+import { MarkdownArea } from "@/components/app/markdown-area";
 import { act, api, send } from "../lib/api";
 import type { Workspace } from "../lib/org";
+import { replace } from "../lib/route";
 import { toast } from "../lib/toast";
 import { plural } from "../lib/words";
 
-type Of = { id: string; name: string };
-type Draft = { id?: string; name: string; about: string };
-const EMPTY: Draft = { name: "", about: "" };
+type Of = Limits & { id: string; name: string };
+type Draft = Limits & { id?: string; name: string; about: string; notes: string };
+const EMPTY: Draft = { name: "", about: "", notes: "", ...NO_LIMITS };
+const draftOf = (w: Workspace): Draft => ({ id: w.id, name: w.name ?? "", about: w.about ?? "", notes: w.notes ?? "", limits: { ...(w.limits ?? {}) }, only: [] });
 
 /** Whether a file that is not used is a workspace's, which says so itself. */
 export const brokenWorkspace = (file: string) => /(^|\/)workspaces\/[^/]+\/workspace\.md$/.test(file);
@@ -31,8 +36,12 @@ function WorkspaceDialog({ org, draft, onClose, onChanged }: { org: Of; draft: D
   const save = async () => {
     if (!d.name.trim()) { setMissing(true); return; }
     setBusy(true); setWhy(null);
-    const body = { name: d.name.trim(), about: d.about.trim() };
-    const { r, error } = await send(pathOf(org, d.id), body, [], d.id ? `Saved ${body.name}.` : `Added ${body.name} to ${org.name}. Put projects in it under Projects, below.`);
+    const was = seen ?? EMPTY, name = d.name.trim();
+    const body = {
+      ...(name !== was.name ? { name } : {}), ...(d.about.trim() !== was.about ? { about: d.about.trim() } : {}),
+      ...(d.notes !== was.notes ? { notes: d.notes } : {}), limits: limitChanges(was, d).limits,
+    };
+    const { r, error } = await send(pathOf(org, d.id), body, [], d.id ? `Saved ${name}.` : `Added ${name} to ${org.name}. Put projects in it under Projects, below.`);
     setBusy(false); setWhy(error);
     if (r) { onChanged(); onClose(); }
   };
@@ -46,14 +55,28 @@ function WorkspaceDialog({ org, draft, onClose, onChanged }: { org: Of; draft: D
       <Field id="workspace-about" label="What it is for" optional>
         {(p) => <TextInput {...p} value={d.about} maxLength={300} autoComplete="off" placeholder="One line, e.g. Campaigns, the newsletter and the shop window" onChange={(e) => setD({ ...d, about: e.target.value })} />}
       </Field>
+      <Field id="workspace-notes" label="Standing notes" optional>
+        {(p) => <MarkdownArea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
+          placeholder={`Told to every agent at work on its projects, after the notes of ${org.name}. Your rules still decide what any agent may do.`} />}
+      </Field>
+      <WorkspaceLimits held={org} was={seen ?? EMPTY} value={d} onChange={(v) => { setD({ ...d, ...v }); setWhy(null); }} />
       <Refusal id="workspace-why" text={why} />
     </FormDialog>
   );
 }
 
-export function OrgWorkspaces({ org, list, nameOf, onChanged }: { org: Of; list: Workspace[]; nameOf: (project: number) => string; onChanged: () => void }) {
+/** `asked`: the workspace whose form the page's address asks for. */
+export function OrgWorkspaces({ org, list, nameOf, onChanged, asked }: { org: Of; list: Workspace[]; nameOf: (project: number) => string; onChanged: () => void; asked?: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dialog, confirm] = useConfirm();
+  useEffect(() => {
+    if (!asked) return;
+    const w = list.find((x) => x.id === asked);
+    if (w?.ok) setDraft(draftOf(w));
+    // One that cannot be used has no form: its line says why.
+    else document.querySelector(`[data-org="${CSS.escape(org.id)}"] [data-workspace="${CSS.escape(asked)}"]`)?.scrollIntoView({ block: "center" });
+    replace("orgs");
+  }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
   const sorted = [...list].sort((a, b) => (a.name ?? a.id).localeCompare(b.name ?? b.id));
   const remove = async (w: Workspace) => {
     const name = w.name ?? w.id;
@@ -80,11 +103,11 @@ export function OrgWorkspaces({ org, list, nameOf, onChanged }: { org: Of; list:
                 <div className="min-w-0 flex-1 py-1">
                   <div className="line-clamp-2 break-words font-medium" title={w.name ?? w.id}>{w.name ?? w.id}</div>
                   {w.ok ? <div className="text-xs text-muted-foreground">{w.projects.length ? plural(w.projects.length, "project") : "No project yet"}</div>
-                    : <div className="workspace-problem break-words text-xs text-destructive">Not used until its file is mended: {w.problem}</div>}
+                    : <div className="workspace-problem break-words text-xs text-destructive">Cannot be used: {w.problem}. {w.projects.length ? "Its projects are held as strictly as a limit goes until that is put right." : "No project can be put in it until that is put right."}</div>}
                   {w.about ? <div className="line-clamp-2 break-words text-xs text-muted-foreground" title={w.about}>{w.about}</div> : null}
                 </div>
                 {w.ok ? <Button variant="ghost" size="icon" className="workspace-edit flex-none" title={`Edit ${w.name}`} aria-label={`Edit the workspace ${w.name} of ${org.name}`}
-                  onClick={() => setDraft({ id: w.id, name: w.name ?? "", about: w.about ?? "" })}><Pencil /></Button> : null}
+                  onClick={() => setDraft(draftOf(w))}><Pencil /></Button> : null}
                 <Button variant="ghost" size="icon" className="workspace-remove flex-none text-destructive hover:text-destructive" title={`Remove ${w.name ?? w.id}`} aria-label={`Remove the workspace ${w.name ?? w.id} of ${org.name}`}
                   onClick={() => void remove(w)}><Trash2 /></Button>
               </li>

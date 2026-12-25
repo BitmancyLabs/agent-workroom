@@ -27,9 +27,9 @@
 //! with any other key is shown with what is wrong and not used, and the projects that name it are then held as strictly as a
 //! limit goes ([`holding`]).
 //!
-//! Limits and notes are only read here: neither the page nor the API writes them yet. A Workroom from before they were read
-//! takes such a file for a wrong one and holds its projects to nothing, so a later one writes them. It is no wall either: what
-//! keeps things apart is the organization.
+//! The page and the API write them too, and set no limit that the organization does not leave to its workspaces
+//! ([`may_not_limit`]). A Workroom from before they were read takes such a file for a wrong one and holds its projects to
+//! nothing. It is no wall either: what keeps things apart is the organization.
 
 use std::path::{Path, PathBuf};
 
@@ -144,7 +144,14 @@ impl Workspace {
         Ok(())
     }
 
-    /// The file's text. Limits and notes that a person wrote there stay when the page changes the name.
+    /// What it says, as an organization's is given.
+    pub fn json(&self) -> Value {
+        let limits = self.limits.iter().map(|(k, w)| (k.clone(), json!(w)));
+        let limits: serde_json::Map<String, Value> = limits.collect();
+        json!({"id": self.id, "name": self.name, "about": self.about, "notes": self.notes, "limits": limits})
+    }
+
+    /// The file's text. What a change does not name stays as it was.
     pub fn render(&self) -> String {
         let about = match self.about.as_str() {
             "" => String::new(),
@@ -164,6 +171,21 @@ impl Workspace {
             self.name
         )
     }
+}
+
+/// Why a workspace of `org` may not be given `word` as its limit for `key`: the organization sets that one for everyone, or
+/// is stricter itself, so the word would hold nothing back.
+pub fn may_not_limit(org: &orgs::Org, key: &str, word: &str) -> Option<String> {
+    org.set_for_everyone(key).or_else(|| {
+        let most = org.limit(key)?;
+        (org.held(key, word) != word).then(|| {
+            format!(
+                "{} holds {:?} to at most {most}: a workspace of it can only be stricter, and {word} is not",
+                org.name,
+                orgs::label_of(key)
+            )
+        })
+    })
 }
 
 /// Write a workspace's file, in place of the one it has, and make its folder. Written whole, then moved into place.
@@ -228,13 +250,24 @@ pub fn list(root: &Path, org: &str) -> Vec<Listed> {
         .into_iter()
         .map(|id| {
             let file = folder.join(&id).join(FILE);
+            let link = behind_a_link(&folder, &folder.join(&id), &file);
             Listed {
-                workspace: read(&id, &file),
+                workspace: link.map_or_else(|| read(&id, &file), Err),
                 file,
                 id,
             }
         })
         .collect()
+}
+
+/// Why a workspace that is reached through a link is not used: what is behind a link can lie where an agent writes, or be
+/// another organization's.
+fn behind_a_link(folder: &Path, dir: &Path, file: &Path) -> Option<String> {
+    let link = [folder, dir, file].into_iter().find(|at| is_link(at))?;
+    Some(format!(
+        "it is a link to somewhere else ({})",
+        link.display()
+    ))
 }
 
 fn read(id: &str, file: &Path) -> Result<Workspace, String> {
@@ -261,18 +294,15 @@ pub fn load(root: &Path, org: &str, id: &str) -> Result<Workspace, String> {
 }
 
 /// The workspace that holds the projects of `org` which name `id`, as its file says it now, or why it cannot be used: such
-/// projects are then held as strictly as a limit goes.
-///
-/// One reached through a link is not used, though the lists show it: what is behind a link can lie where an agent writes, or
-/// be another organization's. `None` as `root`: there is no settings folder.
+/// projects are then held as strictly as a limit goes. `None` as `root`: there is no settings folder.
 pub fn holding(root: Option<&Path>, org: &str, id: &str) -> Result<Workspace, String> {
     let none = || format!("its organization has no workspace {id:?}");
     let root = root.filter(|_| id_ok(id)).ok_or_else(none)?;
     let folder = folder_of(root, org);
     let dir = folder.join(id);
     let file = dir.join(FILE);
-    if let Some(link) = [&folder, &dir, &file].into_iter().find(|at| is_link(at)) {
-        return Err(format!("{} is a link to somewhere else", link.display()));
+    if let Some(why) = behind_a_link(&folder, &dir, &file) {
+        return Err(why);
     }
     match file.symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(none()),
@@ -282,10 +312,10 @@ pub fn holding(root: Option<&Path>, org: &str, id: &str) -> Result<Workspace, St
 
 /// What is wrong with the word a project names its workspace by, where it names none that can be used.
 pub fn missing(all: &[Listed], word: &str) -> Option<String> {
-    match all.iter().find(|l| l.id == word) {
-        Some(l) if l.workspace.is_ok() => None,
-        Some(_) => Some(format!(
-            "the workspace {word:?} cannot be used until its file is mended, and until then the strictest limits hold here"
+    match all.iter().find(|l| l.id == word).map(|l| &l.workspace) {
+        Some(Ok(_)) => None,
+        Some(Err(why)) => Some(format!(
+            "the workspace {word:?} cannot be used, and until that is mended the strictest limits hold here: {why}"
         )),
         None => Some(format!(
             "its organization has no workspace {word:?}, so it is in none, and the strictest limits hold here until \
@@ -299,7 +329,10 @@ impl Listed {
     pub fn json(&self, projects: &[Value]) -> Value {
         match &self.workspace {
             Ok(w) => {
-                json!({"id": w.id, "ok": true, "name": w.name, "about": w.about, "projects": projects})
+                let mut v = w.json();
+                v["ok"] = json!(true);
+                v["projects"] = json!(projects);
+                v
             }
             Err(why) => json!({"id": self.id, "ok": false, "problem": why, "projects": projects}),
         }
@@ -338,6 +371,39 @@ mod tests {
         for key in ["sandbox.off: never", "agent.egress: example.com:443"] {
             let said = Workspace::parse("lab", &file(&format!("{key}\n"), "")).unwrap_err();
             assert!(said.contains("not a key a workspace has"), "{said}");
+        }
+    }
+
+    /// Every word of the organization with every word of a workspace: one as strict or stricter may be set, a looser one not,
+    /// and none at all where the organization's is the same for everyone.
+    #[test]
+    fn a_limit_is_only_set_where_the_organization_leaves_it_and_never_looser() {
+        for key in LIMIT_KEYS {
+            // From the loosest to the strictest.
+            let words: &[&str] = match key {
+                "rules.read_commands" => &["allow", "ask"],
+                reach if reach.ends_with(".reach") => &["goal", "project", "family", "off"],
+                _ => &["allow", "ask", "deny"],
+            };
+            let (mut known, mut here) = (orgs::limit_words(key).to_vec(), words.to_vec());
+            known.sort();
+            here.sort();
+            assert_eq!(known, here, "{key}: every word is tried");
+            for (w, word) in words.iter().enumerate() {
+                let mut org = orgs::Org::builtin();
+                assert_eq!(may_not_limit(&org, key, word), None, "{key}: {word}");
+                for (o, most) in words.iter().enumerate() {
+                    org.limits = vec![(key.to_string(), most.to_string())];
+                    org.only.clear();
+                    let why = may_not_limit(&org, key, word);
+                    assert_eq!(why.is_none(), w >= o, "{key}: {most}, {word}: {why:?}");
+                    assert_eq!(org.set_for_everyone(key), None);
+                    org.only.push(key.to_string());
+                    let why = may_not_limit(&org, key, word).unwrap();
+                    assert!(why.starts_with("Default sets ") && why.contains("for everyone"));
+                    assert_eq!(Some(why), org.set_for_everyone(key));
+                }
+            }
         }
     }
 
@@ -396,6 +462,12 @@ mod tests {
             ("tea", "gone"),
         ] {
             assert!(why(org, id).contains("is a link"), "{org}/{id}");
+            // The lists say the same, and no project is put in it.
+            let listed = list(&root, org).into_iter().find(|l| l.id == id).unwrap();
+            assert_eq!(listed.workspace, Err(why(org, id)));
+            assert!(load(&root, org, id).unwrap_err().contains("is a link"));
+            let said = missing(&list(&root, org), id).unwrap();
+            assert!(said.contains("is a link"), "{said}");
         }
     }
 

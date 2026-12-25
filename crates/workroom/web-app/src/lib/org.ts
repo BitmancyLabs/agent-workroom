@@ -19,8 +19,8 @@ import { toast } from "./toast";
 // The page has the things of one organization at a time, as the server gives them: another one is opened by reading its
 // part of the state first, and then all at once (`setOrg`): which one is open, its state, the lists the page keeps by no
 // organization's name (`OF_THE_OPEN`), what the calls name and what the live connection tells.
-/** A part of an organization that holds some of its projects, by their ids. One whose file is wrong has no name, and why. */
-export type Workspace = { id: string; ok: boolean; name?: string; about?: string; problem?: string; projects: number[] };
+/** A part of an organization that holds some of its projects, by their ids. One that cannot be used has no name, and why. */
+export type Workspace = { id: string; ok: boolean; name?: string; about?: string; notes?: string; limits?: Record<string, string>; problem?: string; projects: number[] };
 export type Org = {
   id: string; name: string; about: string; builtin: boolean; folder: string; ok: boolean; problems: string[];
   // Of one that is not open its agents are only counted, and its notes, folder and limits not known.
@@ -29,6 +29,8 @@ export type Org = {
   workspaces?: Workspace[];
   // What it holds its projects' rules and reach to, by key (docs/agents.md, "Limits only narrow").
   limits?: Record<string, string>;
+  // Which of them are the same for everyone in it.
+  only?: string[];
 };
 export type Orgs = { folder: string; orgs: Org[] };
 

@@ -94,7 +94,7 @@ try {
   for (const name of ["Research", LONG, ...Array.from({ length: 8 }, (_, i) => `Part ${i + 1}`)]) await post("/api/orgs/default/workspaces", { name, about: name === LONG ? LONG : "" });
   await post(`/api/projects/${book}/settings`, { key: "workspace", value: (await get("/api/orgs")).orgs[0].workspaces.find((x) => x.name === LONG).id });
   await w.open("orgs"); await b.reload(); await b.wait("[data-org=default] [data-workspace=labs]", 10000);
-  ok(/Not used until its file is mended: .*rules\.network/.test(await b.text("[data-workspace=labs]")) && !(await has("[data-workspace=labs] .workspace-edit")) && !(await has("[data-org=default] .org-problems")),
+  ok(/Cannot be used: .*rules\.network/.test(await b.text("[data-workspace=labs]")) && !(await has("[data-workspace=labs] .workspace-edit")) && !(await has("[data-org=default] .org-problems")),
     "one whose file is wrong says why, once, and is not edited", await b.text("[data-workspace=labs]"));
   ok(await b.evaluate("document.querySelector('[data-org=tea-lab] .workspace-add').getAttribute('aria-label')") === "Add a workspace to Tea lab", "with two organizations each button names its own");
   for (const theme of ["light", "dark"]) {

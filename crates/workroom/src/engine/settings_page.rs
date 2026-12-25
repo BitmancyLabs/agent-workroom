@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use agent::kinds::AgentKind;
 use serde_json::{json, Value};
 
-use super::{lock, no, unusable, Engine, R};
+use super::{conflict, lock, no, unusable, Engine, R};
 use crate::project_folder::WorksIn;
 use crate::settings::sandbox_off::{AGENT_SANDBOX, SANDBOX_OFF};
 use crate::settings::{self, Setting, Settings, PROJECT_KEYS, SECTIONS, SETTINGS};
@@ -514,6 +514,16 @@ impl Engine {
         let before = Settings::load().map_err(unusable)?;
         if before.project_value(&dir, key).as_deref() == value {
             return self.project_settings_view(project_id);
+        }
+        // Where its organization sets it for everyone, a word of the project's own is only taken out.
+        if let Some(why) = value.and_then(|_| {
+            crate::orgs::project_may_not_set(
+                crate::orgs::root().as_deref(),
+                &before.project_org(&dir),
+                key,
+            )
+        }) {
+            return Err(conflict(format!("not saved: {why}")));
         }
         let mut after = before.clone();
         after.put_project(&dir, key, value);

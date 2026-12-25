@@ -231,7 +231,7 @@ def orgs(base, others):
         cfg.write_text(before.replace('org = "newsroom"', 'org = "newsroom"\nworkspace = "shop"'))
         until(lambda: own().get("workspace") == "shop", "the project to be in its workspace", 10, 0.1)
         news = next(o for o in h.ok("GET", "/api/orgs")["orgs"] if o["id"] == "newsroom")
-        check(news["ok"] and news["workspaces"][1] == {"id": "shop", "ok": True, "name": "The shop", "about": "What we sell", "projects": [pb]}
+        check(news["ok"] and news["workspaces"][1] == {"id": "shop", "ok": True, "name": "The shop", "about": "What we sell", "notes": "", "limits": {}, "projects": [pb]}
               and news["workspaces"][0]["ok"] is False and "rules.network" in {p["file"]: p["problem"] for p in news["problems"]}["orgs/newsroom/workspaces/labs/workspace.md"],
               "an organization's workspaces are listed with their projects, and one whose file says more than a workspace can is said and not used", json.dumps(news)[:900])
         check(h.ok("GET", "/api/consent")["hash"] == yes and own()["own_settings"] == [], "being in one is no setting of the project's agents, and asks nothing again", str(own())[:300])
@@ -251,7 +251,7 @@ def orgs(base, others):
         setting = lambda value, project=pb: h.call("POST", f"/api/projects/{project}/settings", {"key": "workspace", "value": value})
         made = h.ok("POST", at, {"name": "Marketing", "about": "Campaigns"})
         file = folder / "workspaces" / "marketing" / "workspace.md"
-        check(made["workspace"] == {"id": "marketing", "name": "Marketing", "about": "Campaigns"}
+        check(made["workspace"] == {"id": "marketing", "name": "Marketing", "about": "Campaigns", "notes": "", "limits": {}}
               and file.read_text() == "---\nschema_version: 1\nname: Marketing\nabout: Campaigns\n---\n", "a new workspace is a folder with a workspace.md, named after its name", str(made))
         for path, body, status, why in ((at, {"name": "Marketing"}, 409, "already"), (at, {"id": "../x", "name": "x"}, 400, "folder name"), (at, {"name": ""}, 400, "name"),
                                         (at, {"name": "a\nb"}, 400, "one line"), (f"{at}/nobody", {"name": "x"}, 404, "no workspace"), (f"{at}/nobody/remove", {}, 404, "no workspace"),

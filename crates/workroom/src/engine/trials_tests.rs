@@ -67,6 +67,35 @@ fn no_attempt_of_a_trial_is_kept_or_goes_on_also_after_it() {
     }
 }
 
+/// Its workspace's file may be saved between the two, as its organization's.
+#[test]
+fn the_second_attempt_is_told_the_notes_the_first_was_made_with() {
+    let p = place("trial-notes", false);
+    let (_, [first, other]) = trial(&p, "add");
+    let set = |c: &Connection, task: i64, word: &str| {
+        db::exec(
+            c,
+            "UPDATE tasks SET org_notes = ?1, workspace_name = ?1, workspace_notes = ?1, goal_notes = ?1 WHERE id = ?2",
+            params![word, task],
+        )
+    };
+    p.e.db(|c| {
+        set(c, first, "before")?;
+        set(c, other, "after")?;
+        who_runs::made_as(c, first, other)
+    })
+    .unwrap();
+    let row = p.e.row("tasks", other).unwrap();
+    for column in [
+        "org_notes",
+        "workspace_name",
+        "workspace_notes",
+        "goal_notes",
+    ] {
+        assert_eq!(row[column], "before", "{column}");
+    }
+}
+
 #[test]
 fn a_trial_whose_suggestion_is_gone_is_over() {
     let p = place("trial-over", false);

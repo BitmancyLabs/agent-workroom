@@ -118,8 +118,9 @@ project has it. The agent program, its sign-in, the data folder and the port are
 start" names each project that has settings of its own.
 
 Rules and reach (`rules.*`, `messages.reach`, `sessions.reach`) can be held stricter still by the project's organization and by
-the workspace it is in, in their own files and never here ([agents.md](agents.md#organizations)): of the value set here and
-both limits, the strictest counts.
+the workspace it is in. Those limits are set on the Organizations page and kept in their own files, never here
+([agents.md](agents.md#organizations)): of the value set here and both limits, the strictest counts. Where the organization
+sets a limit for everyone, a project cannot set its own: `workroom config project` refuses it and says whose it is.
 
 ## When a change takes effect
 

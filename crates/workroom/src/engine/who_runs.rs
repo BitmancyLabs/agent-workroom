@@ -192,9 +192,10 @@ pub(super) fn forget_file_version(c: &Connection, after: i64, to: i64) -> rusqli
 }
 
 /// Give the task `other`, made a moment after `first` and not started yet, all that `first` was made with: who runs it, and
-/// the notes of its organization and goal (`trials.rs`).
+/// the notes of its organization, workspace and goal (`trials.rs`).
 pub(super) fn made_as(c: &Connection, first: i64, other: i64) -> Result<(), String> {
-    let all = WHO.join(", ") + ", org_name, org_notes, goal_name, goal_notes";
+    let all = WHO.join(", ")
+        + ", org_name, org_notes, workspace_name, workspace_notes, goal_name, goal_notes";
     db::exec(
         c,
         &format!(

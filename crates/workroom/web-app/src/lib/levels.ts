@@ -12,7 +12,7 @@ export type LevelRow = {
   key: string; label: string; section: string; choice_labels?: Record<string, [string, string]>;
   levels: Values; computer_by: string; variable: string;
   in_use: string | null; from: Level | "none"; held: boolean; not_as_set?: string | null; project_can: boolean; org_can: boolean; list?: boolean;
-  // Its organization's file says this limit is set for everyone in it.
+  // Its organization sets this limit for everyone in it, so no workspace or project sets its own.
   for_everyone?: boolean;
   // On a task: the workspace that holds it, which can be the one of another project it changes.
   held_by?: Holder;
@@ -34,6 +34,12 @@ export function heldWords(lv: Levels, r: LevelRow): string {
   return by?.problem ? `The workspace ${by.name} cannot be used, so this is held to ${value}: ${by.problem}.`
     : `The workspace ${by?.name ?? ""} holds this to ${value} for every project in it.`;
 }
+
+/** What stands in place of a project's choice where its organization sets it for everyone. */
+export const everyoneWords = (lv: Levels, r: LevelRow) => `${lv.org.name} sets this for everyone: at most ${valueWords(r, r.levels.org)}`;
+/** What a project's own word does there: a stricter one still holds, any other changes nothing. */
+export const ownBesideEveryone = (r: LevelRow, own: string) =>
+  `This project has a word of its own, ${valueWords(r, own)}. ${looserThan(r.levels.org ?? "", own) ? "It is stricter, so it still holds." : "It changes nothing."}`;
 
 // The keys an organization can hold back, in the order its org.md writes them.
 export const LIMIT_KEYS = ["rules.edits", "rules.commands", "rules.read_commands", "rules.other_tools", "messages.reach", "sessions.reach", "sandbox.off"];

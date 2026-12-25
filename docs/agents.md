@@ -1078,15 +1078,24 @@ allow: it has no key for network or folders, and a file that has one (`agent.egr
 runs with its own value or the limit, whichever is stricter. With `rules.commands: ask` a project whose own table says
 `rules.commands = "allow"` still asks before each command; a project set to `deny` stays at `deny`. With
 `sessions.reach: family` no agent of the organization reads past its own item's family, whatever the settings say. A
-limit of `allow` (or `goal` for a reach) holds nothing back. Limits are read at each request, so a change holds for the
-next step of every task with no restart, and since they only narrow, "Before you start" is not asked again. A
+limit of `allow` (or `goal` for a reach) holds nothing back. Limits are read at each request, so a stricter one holds for
+the next step of every task with no restart. A rule that is made looser counts from a task's next turn: the one that runs
+keeps the rules it began with. Since limits only narrow, "Before you start" is not asked again. A
 project's settings, under "Where these settings come from", list what is changed from Workroom's defaults and by whom; opening one shows each level's value and which one holds
 ([settings-levels.md](settings-levels.md)).
 
 A limit may be set for everyone: `rules.commands: only ask`. It holds as `ask` does, and says that no workspace or project
 decides otherwise. A stricter word that one of them has still counts: nothing in a file makes an agent ask less. Every limit
-but `sandbox.off` can be written so. For now it is only read: the page and the API do not write it, and leave it as it is when
-they change something else there. A Workroom from before it was read does not use an `org.md` that has it.
+but `sandbox.off` can be written so. On the page, the organization's form has a choice beside each limit that is set:
+"Workspaces and projects may be stricter" or "The same for everyone". The page sends the word and the choice together. A
+request to the API that sends a word alone leaves the choice as it was, so `only ask` that is set to `deny` becomes
+`only deny`.
+
+Where a limit is the same for everyone, the workspace's form and the project's settings show it as set by the organization,
+by name, and offer no choice. A request to set it there is refused (409) with that reason, and so is `workroom config project`.
+A word that a workspace or project has from before is shown with "Take it out", which takes it away and nothing else. A
+value for this whole computer can still be set: it is for every organization's projects.
+A Workroom from before `only` was read does not use an `org.md` that has it.
 
 `sandbox.off` is the one limit that reaches past its organization. What runs without a sandbox can read every
 organization's files, so the strictest one on the computer holds for all of them, and an `org.md` that cannot be read
@@ -1151,7 +1160,7 @@ org = "newsroom"
 workspace = "weekly"
 ```
 
-You add, change and remove workspaces on the Organizations page, and pick a project's there, in the project's settings, or
+You add, change and remove workspaces on the Organizations page, with their limits and notes, and pick a project's there, in the project's settings, or
 as you add it. Or in a terminal:
 
 ```
@@ -1193,9 +1202,11 @@ Name the source of every figure.
 - `messages.reach` and `sessions.reach` hold both ways between projects: a workspace whose agents may not message, or read,
   another project is not messaged, or read, from another project either, also where both items are in one goal. A message
   sent before still arrives, and so does the answer to a [request](requests.md) that you started.
-- It holds from the next request on, also for a turn that runs: when you change the file, and when you put a project in the
-  workspace. A task that changes other projects too is held by each one's workspace, and a project's coordinator by its
-  project's.
+- A stricter limit holds from the next request on, also for a turn that runs: when you save it, when you change the file, and
+  when you put a project in the workspace. A rule made looser counts from the next turn. A task that changes other projects
+  too is held by each one's workspace, and a project's coordinator by its project's. A coordinator that is replaced or
+  removed goes on as an ordinary quick chat, in no project: its organization's limits still hold it, the workspace's no
+  longer do.
 - The author agent of a task is told the workspace's notes right after its organization's. The task keeps the workspace's name
   and notes as they were when it was made, and `task.create` in the record holds them as `workspace_notes` (for a coordinator,
   `lead.set` does). An agent of the kind Model only is not told them, as it is not told its organization's: the task keeps
@@ -1208,15 +1219,19 @@ Name the source of every figure.
   counts as in none.
 - No agent in a sandbox can write these files: the settings folder is not shown to it.
 
-For now Workroom only reads these limits and notes: you write them in a text editor, and no form or request of the page's sets
-them. A Workroom from before they were read takes such a file for a wrong one, uses nothing of it and lets its projects go on
+You set these on the Organizations page, with "Edit" at the workspace, or write them in a text editor. The form offers for each
+limit only what is as strict as the organization's or stricter, and says what the organization holds it to; a request that
+sets a looser word is refused (409), since it would hold nothing back. A word that is there already stays when the
+organization gets stricter. The form sends only what you changed, so two people who change different things in one
+workspace both keep theirs. Only a person sets, loosens or takes out a limit: no agent has a tool for it. A Workroom from before they were read takes such a file for a wrong one, uses nothing of it and lets its projects go on
 with looser rules. So take them out of the file, or set the same rules on each project, before you go back to one.
 
 A workspace keeps nothing apart: that is what an organization is for. A project that you move to another organization on the page or with
 `workroom config` leaves its workspace in the same save. If you change its `org` in the settings file by hand, take its
 `workspace` line out too: Workroom leaves the word there. A workspace is not removed while a project is in it, and a new one takes its id from its name: one that is taken is
 refused. A folder without a `workspace.md` is no workspace. Where a workspace's folder, or `workspaces` itself, is a link to
-somewhere else, Workroom lists what is there and changes nothing. `GET /api/orgs` and `workroom config orgs` list them.
+somewhere else, Workroom does not use the workspace: the lists, the choice in a project's settings, the API and `workroom
+config` say that it cannot be used and why, and no project is put in it. `GET /api/orgs` and `workroom config orgs` list them.
 
 **The notes reach the author.** The author agent of each task made in an organization is told that organization's
 standing notes: with Workroom's own note, before its named agent's instructions and the project's `CLAUDE.md` and
@@ -1254,13 +1269,13 @@ Over the API, each change in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), `only` with the keys of those set for everyone, if any, its `workspaces` (`id`, `name`, `about` and `projects`, or `ok: false` with the `problem`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
-| `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits", "accounts"}`. Without an id it is named after its name. `accounts` lists the ids of the accounts it may use: every other account that all organizations may use is then for the ones there are now (its `orgs`), and a picked one that only some may use is for this one too. Without `accounts` it may use every account that names no organization. The computer's own logins are everyone's. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
-| `POST /api/orgs/ID` | Change `name`, `about`, `notes` or `limits`; a key left out stays. In `limits` a key with an empty word (or `null`) takes that limit out, and one not named stays; a key that is not a limit, or a word its setting does not know, is refused (400). For `default` this writes its `org.md` the first time |
+| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), `only` with the keys of those set for everyone, if any, its `workspaces` (`id`, `name`, `about`, `notes`, `limits` and `projects`, or `ok: false` with the `problem`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
+| `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits", "only", "accounts"}` (`only` as in the next row). Without an id it is named after its name. `accounts` lists the ids of the accounts it may use: every other account that all organizations may use is then for the ones there are now (its `orgs`), and a picked one that only some may use is for this one too. Without `accounts` it may use every account that names no organization. The computer's own logins are everyone's. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
+| `POST /api/orgs/ID` | Change `name`, `about`, `notes`, `limits` or `only`; a key left out stays. In `limits` a key with an empty word (or `null`) takes that limit out, and one not named stays; a key that is not a limit, or a word its setting does not know, is refused (400). `only` says which limits are the same for everyone: `{"rules.commands": true}`, or `false` where workspaces and projects may be stricter. One not named stays as it was, also when its word changes; a key with no limit set, and `sandbox.off`, are refused (400). Recorded as `org.change`, with `only`: the keys that are the same for everyone. For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/initiative` | Setup's question, how much its agents decide on their own: `{"choice": "finish" | "ask" | ""}` writes that answer as the first paragraph of its notes ("How much agents decide on their own: ..."), replacing the one there, or takes it out; the record has it as a change of the notes. `GET /api/orgs` gives each organization's `initiative`: the choice, `own` for a paragraph the person reworded, or empty. Workroom has no answer of its own |
 | `POST /api/orgs/ID/remove` | Remove its `org.md`, its named agents' files with their notes, and its workspaces' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
-| `POST /api/orgs/ID/workspaces` | Add a workspace: `{"name", "about", "id"}`. Without an id it is named after its name. One that is taken is refused (409). Recorded as `workspace.add` |
-| `POST /api/orgs/ID/workspaces/WORKSPACE` | Change its `name` or `about`; a key left out stays. Its id stays too, so its projects do. Recorded as `workspace.change` |
+| `POST /api/orgs/ID/workspaces` | Add a workspace: `{"name", "about", "id", "notes", "limits"}`. Without an id it is named after its name. One that is taken is refused (409), and so is a limit that its organization sets for everyone, or one looser than its organization's. Recorded as `workspace.add`, with its limits and notes |
+| `POST /api/orgs/ID/workspaces/WORKSPACE` | Change its `name`, `about`, `notes` or `limits`; a key left out stays, and in `limits` an empty word (or `null`) takes that one out. A new word is refused as for a new workspace (409); taking one out never is. Its id stays too, so its projects do. Recorded as `workspace.change`, with its limits and notes as they are then |
 | `POST /api/orgs/ID/workspaces/WORKSPACE/remove` | Remove its file; the record keeps what it said (`workspace.remove`). Refused (409) while a project is in it, with the projects' names. Other files in its folder are left |
 | `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents: the [requests below](#named-agents) |
 | `GET /api/projects/N/agents` | The named agents a task on project N can be started as: those of its organization |
@@ -1268,8 +1283,9 @@ Over the API, each change in the record, by the person:
 | `POST /api/projects/N/packages` | Download the packages project N's lists pin, for the Python its sandbox runs, as prebuilt files with their hashes checked, replacing the last download; recorded as `project.packages`. 409 without a list or a Python, or when the project asks for a newer Python than its agents have (before anything is downloaded), 502 with what went wrong in one plain sentence when it fails (what pip printed is kept as `failed.details`; the last download is kept) |
 | `POST /api/projects/N/settings` | Put project N in an organization: `{"key": "org", "value": "newsroom"}`, or `default` (or `"unset": true`); recorded as `project.org`. Refused (409) when the project names a workflow that organization does not have or cannot use. `GET /api/projects/N/settings` gives it as `org` |
 | `POST /api/projects/N/settings` with `{"key": "workspace", "value": "weekly"}` | Put project N in a workspace of its organization, or (an empty value, or `"unset": true`) in none; recorded as `project.workspace`. Refused (400) for one its organization does not have or cannot use. `POST /api/projects` takes `workspace` beside `org` |
+| `POST /api/projects/N/settings` with a rule or a reach, such as `{"key": "rules.commands", "value": "ask"}` | Refused (409), by the organization's name, where that limit is the same for everyone in it. `"unset": true` always takes the project's own word out |
 
-`workroom config` writes only which organization and workspace a project is in; to make or change an organization without the API,
+`workroom config` writes only which organization and workspace a project is in, never a limit of either; to make or change an organization without the API,
 make the folder and write the files. A change made in a text editor is not in the record; what a task was made with
 is, whichever way the files were written.
 

@@ -109,7 +109,7 @@ export function Segmented<T extends string>({ name, label, options, value, onCha
           key={o.value} type="button" role="radio" aria-checked={value === o.value} data-slot="segment" data-name={name} data-value={o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            "wb-press h-8 rounded-full px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "wb-press min-h-8 rounded-2xl px-3 py-1.5 text-left text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             value === o.value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
           )}
         >{o.label}</button>
