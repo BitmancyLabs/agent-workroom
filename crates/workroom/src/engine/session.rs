@@ -336,12 +336,12 @@ impl Engine {
     /// The person approved the agent's plan: a task in plan mode leaves it, for the mode that asks before edits, as
     /// the agent program itself does. Its next turns start out of plan mode; the turn that runs no longer refuses
     /// changes for it (`Live::plan_approved`), and each goes to the rules and grants.
-    fn leave_plan_mode(&self, task_id: i64) -> R<()> {
+    pub(super) fn leave_plan_mode(&self, task_id: i64) -> R<()> {
         let task = self.task(task_id)?;
         if task.mode != "plan" {
             return Ok(());
         }
-        self.put_choice(task_id, "mode", "ask")?;
+        self.put_out_of_plan(task_id)?;
         self.happened(
             "person",
             "task.config",

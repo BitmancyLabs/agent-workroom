@@ -34,13 +34,21 @@ export const taskAgentName = (st: any, task: any) => (task?.runs_as_name || (tas
 // is the agent's default, shown first by the menus.
 export const modelsOf = (report: any) => (report?.models ?? []).filter((m: any, i: number, all: any[]) =>
   m.value && m.value !== "default" && all.findIndex((x: any) => x.value === m.value) === i);
-// The model of the item, as it was made: its row holds that of the agent a step put on it (`agent_on`), said beside it.
-export function modelOfItem(task: any): string {
-  const said = (model: unknown) => String(model || "agent's default");
-  if (!task.agent_on) return said(task.model);
+// The item as the agent it was made to run as has it. Its row holds what the agent a step put on it (`agent_on`) runs
+// with, and what the person chooses here is kept for the item's own: so that one's choices are shown, and its models.
+function asItsOwn(task: any): any {
+  if (!task.agent_on) return task;
   let own: any = null;
   try { own = JSON.parse(task.own_agent); } catch { /* an old row */ }
-  return `${said(own?.model)} (${task.agent_on.name || task.agent_on.agent || "worked last"}: ${said(task.model)})`;
+  if (!own) return { ...task, model: "", effort: "" };
+  const report = own.runs_program === task.runs_program ? task.agent_report : "";
+  return { ...task, kind: own.kind, runs_as_name: null, model: own.model ?? "", effort: own.effort ?? "", mode: own.mode || task.mode, agent_report: report };
+}
+const stepsAgent = (task: any): string => (task.agent_on ? task.agent_on.name || task.agent_on.agent || "The step's agent" : "");
+// The model of the item, and beside it that of the step's agent that worked last.
+export function modelOfItem(task: any): string {
+  const said = (model: unknown) => String(model || "agent's default");
+  return task.agent_on ? `${said(asItsOwn(task).model)} (${stepsAgent(task)}: ${said(task.model)})` : said(task.model);
 }
 const modelName = (report: any, value: string) => modelsOf(report).find((m: any) => m.value === value)?.name ?? capital(value);
 export function effortsOf(report: any, model: string) {
@@ -141,10 +149,10 @@ function modeClass(rules: Rules, mode: string): string {
   if (mode === "plan") return "plan";
   return mode === "accept-edits" || rules.edits === "allow" ? "edits" : "";
 }
-function modeMenu(rules: Rules, taskMode: string): View["modeMenu"] {
+function modeMenu(rules: Rules, taskMode: string, whose: string): View["modeMenu"] {
   const choice = (mode: string): Choice => ({ value: mode, ico: MODE_ICON[mode], name: MODE_WORDS[mode][0], on: taskMode === mode,
     disabled: refusedByRules(rules, mode), sub: modeChoiceWords(rules, mode) });
-  return { head: "How the agent works · your rules in Settings still win", items: ["ask", "accept-edits", "plan"].map(choice) };
+  return { head: `How ${whose || "the agent"} works · your rules in Settings still win`, items: ["ask", "accept-edits", "plan"].map(choice) };
 }
 function modeChoiceWords(rules: Rules, mode: string): string {
   if (refusedByRules(rules, mode)) return "Your rules refuse every change to a file";
@@ -175,15 +183,15 @@ function effortChoices(report: any, task: any, levels: Levels): Choice[] {
   return [{ value: "", name: "Default", sub: "What the agent uses when no level is named", on: !task.effort },
     ...levels.map(([value, name]) => ({ value, name, on: task.effort === value }))];
 }
-function modelMenu(report: any, task: any, agent: string, levels: Levels): View["modelMenu"] {
+function modelMenu(report: any, task: any, agent: string, levels: Levels, steps: string): View["modelMenu"] {
   const dflt = (report?.models ?? []).find((m: any) => m.value === "default");
   return {
     head: report ? `${agent}'s models · as it reported them` : `${agent} has not said which models it offers yet`,
     items: [{ value: "", name: dflt?.name ?? "Agent's default", sub: dflt?.description || "Whatever the agent program is set to use", on: !task.model },
-      ...modelsOf(report).map((m: any) => ({ value: m.value, name: m.name ?? m.value, sub: m.description ?? "", on: task.model === m.value, inUse: report.model_now === m.value }))],
+      ...modelsOf(report).map((m: any) => ({ value: m.value, name: m.name ?? m.value, sub: m.description ?? "", on: task.model === m.value, inUse: !steps && report.model_now === m.value }))],
     note: report ? "" : "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn.",
     efforts: effortChoices(report, task, levels),
-    foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."],
+    foot: [...(steps ? [`This is for the item's own agent. ${steps} worked last, and keeps the model its own page names.`] : []), "A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."],
   };
 }
 
@@ -275,8 +283,10 @@ export function chatView(st: any, v: any, textBack: View["textBack"], agentPick:
   const now = standingOf(st, v);
   const report = reportOf(st, task);
   const rules: Rules = projectAgent(st, task.project_id).rules ?? st?.agent?.rules ?? {};
-  const agent = taskAgentName(st, task);
-  const levels: Levels = effortsOf(report, task.model);
+  const own = asItsOwn(task), steps = stepsAgent(task);
+  const offers = steps ? reportOf(st, own) : report;
+  const agent = taskAgentName(st, own);
+  const levels: Levels = effortsOf(offers, own.model);
   const cannotWrite = now.closed || now.state === "new";
   const readsPictures = report?.images !== false;
   return {
@@ -284,16 +294,16 @@ export function chatView(st: any, v: any, textBack: View["textBack"], agentPick:
     disabled: cannotWrite, plusDisabled: cannotWrite, closed: now.closed, running: now.running, steers: now.steers,
     placeholder: placeholderOf(st, v, now),
     sendTitle: sendTitleOf(now),
-    mode: modeButton(rules, task.mode),
-    modeMenu: modeMenu(rules, task.mode),
+    mode: modeButton(rules, own.mode),
+    modeMenu: modeMenu(rules, own.mode, steps && "the item's own agent"),
     agent: agentPick,
-    model: modelButton(report, task, levels),
-    effort: effortButton(report, task, levels),
-    modelMenu: modelMenu(report, task, agent ?? "the agent", levels),
+    model: modelButton(offers, own, levels),
+    effort: effortButton(offers, own, levels),
+    modelMenu: modelMenu(offers, own, agent ?? "the agent", levels, steps),
     ctx: contextRing(report, now.closed),
     plus: { attachSub: attachWords(readsPictures) },
     queue: queueOf(v.queued ?? [], now),
-    slash: slashMenu(report, agent),
+    slash: slashMenu(report, taskAgentName(st, task)),
     images: readsPictures, maxAttach: MAX_ATTACH,
     textBack,
   };

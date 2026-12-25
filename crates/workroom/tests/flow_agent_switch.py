@@ -66,5 +66,17 @@ def agent_switch(base, others):
               and sum("takes this turn" in n for n in notes(v)) == 1,
               "the next turn that starts is the step's agent's, in a new conversation, told what it takes over (and not the prompt again, which is its message): the refused one did not use that up",
               json.dumps({"took": [e["detail"] for e in took], "says": says(v)[-2:], "agent_on": v["task"]["agent_on"], "notes": notes(v)[-3:]})[:900])
+
+        # What the person chooses now is the item's: the step's agent does not take it along when the item leaves it.
+        v = h.ok("POST", f"/api/tasks/{b}/config", {"model": "opus"})
+        words = notes(v)[-1]
+        h.move(b, "first")
+        h.wait(b, rested)
+        h.ok("POST", f"/api/tasks/{b}/prompt", {"text": "heard"})
+        v = h.wait(b, lambda v: idle(v) and len(v["turns"]) >= 3)
+        check(words == "You set the model to Opus. It is for the item's own agent, from its next turn: Helper keeps what its own page says."
+              and v["task"]["agent_on"] is None and v["task"]["model"] == "opus",
+              "a model chosen while a step's agent is on the item is the item's own agent's when that one takes over again",
+              json.dumps({"words": words, "agent_on": v["task"]["agent_on"], "model": v["task"]["model"]}))
     except Exception as e:
         check(False, f"the agent_switch part ran to its end ({type(e).__name__}: {e})")

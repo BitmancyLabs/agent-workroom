@@ -1197,6 +1197,17 @@ try {
     assert.equal(to({}), "Reply to Ann, / for commands, @ for files", "nobody else worked on it: its own agent is who speaks");
     assert.equal(reply.modelOfItem({ ...on, model: "", own_agent: JSON.stringify({ model: "small" }) }), "small (Reader: agent's default)");
     assert.equal(reply.modelOfItem({ ...on, model: "big", own_agent: "" }), "agent's default (Reader: big)");
+    // What is chosen here is kept for the item's own agent: its choices show, with the models of its program.
+    const models = { models: [{ value: "small", name: "Small" }, { value: "big", name: "Big" }], model_now: "big" };
+    const kept = (program) => box({ ...on, report: models, runs_program: "claude", model: "big", mode: "ask",
+      own_agent: JSON.stringify({ kind: "", runs_program: program, model: "small", effort: "", mode: "plan" }) });
+    const same = kept("claude"), items = same.modelMenu.items.map((m) => [m.value, m.on, !!m.inUse]);
+    assert.deepEqual([same.model.main, same.mode.words, items], ["Small", "Plan first", [["", false, false], ["small", true, false], ["big", false, false]]]);
+    assert.match(same.modelMenu.foot[0], /the item's own agent\. Reader worked last/);
+    assert.match(same.modeMenu.head, /the item's own agent/);
+    assert.equal(kept("codex").modelMenu.items.length, 1, "the models of the step's agent, another program, are not offered for it");
+    const alone = box({ report: models, model: "big" });
+    assert.deepEqual([alone.model.main, alone.modelMenu.foot.length, alone.modelMenu.items[2].inUse], ["Big", 1, true]);
     assert.deepEqual([reply.modelOfItem({ model: "small" }), reply.modelOfItem({ model: "" })], ["small", "agent's default"]);
   });
   check("the reply box: the first waiting message says what it waits for, those behind it their place", () => {

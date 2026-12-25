@@ -98,6 +98,11 @@ pub(super) fn own_in(row: &Value) -> Option<Who> {
         .map(|own| who_in(&own))
 }
 
+/// Whether a step's agent is on the task, and not the one it was made to run as.
+pub(super) fn another_is_on(row: &Value) -> bool {
+    own_in(row).is_some_and(|own| own.get("named_agent") != Some(&text(row, "named_agent")))
+}
+
 /// Put `to` in place of what `who` ran, which was the program `ran` (None: no longer known, so what was chosen for it
 /// may be anything). Whether it is another program.
 pub(super) fn put_on(who: &mut Who, to: &RunsAs, ran: Option<&str>) -> bool {
@@ -131,7 +136,7 @@ pub(super) fn forget_file_version(c: &Connection, after: i64, to: i64) -> rusqli
 }
 
 impl Engine {
-    fn dir_of_row(&self, row: &Value) -> R<String> {
+    pub(super) fn dir_of_row(&self, row: &Value) -> R<String> {
         let project = self.project(row["project_id"].as_i64().unwrap_or(0))?;
         Ok(project.folder().to_string())
     }
@@ -344,9 +349,29 @@ impl Engine {
         .unwrap_or(0)
     }
 
-    /// The model, thinking level or mode a person chose for the task, of those what it runs as offers.
+    /// The model, thinking level or mode a person chose for the task. It is kept with the agent the task was made to
+    /// run as, which a step gives the task back to with all that was kept (`put_step_agent`). Where a step's agent is
+    /// on the task, the model and level its row says stay what that one ran with; the mode is the turn's that runs too.
     pub(super) fn put_choice(&self, task_id: i64, key: &str, value: &str) -> R<()> {
-        self.write_who(task_id, &[(key, value.to_string())], None)
+        let row = self.row("tasks", task_id)?;
+        let mut set = Vec::new();
+        if let (Some(mut own), Some(key)) = (own_in(&row), WHO.iter().find(|k| **k == key)) {
+            own.insert(key, value.to_string());
+            set.push(("own_agent", json!(own).to_string()));
+        }
+        if key == "mode" || !another_is_on(&row) {
+            set.push((key, value.to_string()));
+        }
+        self.write_who(task_id, &set, None)
+    }
+
+    /// The person approved the plan of the agent that is on the task, which leaves plan mode. Where a step put it
+    /// there, that says nothing of the mode the task's own agent has.
+    pub(super) fn put_out_of_plan(&self, task_id: i64) -> R<()> {
+        if another_is_on(&self.row("tasks", task_id)?) {
+            return self.write_who(task_id, &[("mode", "ask".into())], None);
+        }
+        self.put_choice(task_id, "mode", "ask")
     }
 
     /// What the task's agent says it offers.
@@ -771,6 +796,77 @@ mod tests {
             ),
             ("cop", "", "copilot")
         );
+    }
+
+    /// What a person chooses for an item is the item's: a step that put its own agent there does not take it along, and
+    /// the item's own agent has it when it takes over again, also where it had taken over already.
+    #[test]
+    fn a_choice_outlives_the_agent_a_step_put_on_the_item() {
+        let dir = testdir::TestDir::new("wr", "who-choice");
+        let (eng, project) = engine(&dir);
+        let t = talked(&eng, project, "a", "claude");
+        let row = |k: &str| text(&eng.row("tasks", t).unwrap(), k);
+        let given_back = || {
+            let task = eng.row("tasks", t).unwrap();
+            eng.put_step_agent(&task, &json!({"id": "ready"})).unwrap();
+        };
+        let said = |view: &Value| {
+            let notes = view["events"].as_array().unwrap().iter().rev();
+            let last = notes
+                .map(|e| &e["data"])
+                .find(|d| d["config"] == json!(true));
+            last.unwrap()["text"].as_str().unwrap().to_string()
+        };
+        let set = |body: Value| said(&eng.set_config(t, &body).unwrap());
+        eng.keep_own_agent(&eng.row("tasks", t).unwrap()).unwrap();
+        eng.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET named_agent = 'reader', agent_name = 'Reader', model = 'big', effort = '', mode = 'ask' WHERE id = ?1",
+                params![t],
+            )
+        })
+        .unwrap();
+        let words = set(json!({"model": "small", "effort": "low"}));
+        assert_eq!(
+            (row("model"), row("effort")),
+            ("big".into(), String::new()),
+            "what ran is said as it was"
+        );
+        assert!(
+            words.contains("the item's own agent") && words.contains("Reader keeps"),
+            "{words}"
+        );
+        set(json!({"mode": "plan"}));
+        given_back();
+        assert_eq!(
+            (row("named_agent"), row("model"), row("effort"), row("mode")),
+            (String::new(), "small".into(), "low".into(), "plan".into())
+        );
+        // With the item's own agent on it again there is one agent, and nothing to tell apart.
+        let words = set(json!({"model": "smaller"}));
+        assert!(!words.contains("own agent"), "{words}");
+        assert_eq!(row("model"), "smaller");
+        given_back();
+        assert_eq!(row("model"), "smaller");
+        // Its plan approved, it is out of plan mode for good.
+        eng.leave_plan_mode(t).unwrap();
+        given_back();
+        assert_eq!(row("mode"), "ask");
+        // A step's agent whose own page says plan first: approving its plan is no choice for the item.
+        set(json!({"mode": "accept-edits"}));
+        eng.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET named_agent = 'reader', mode = 'plan' WHERE id = ?1",
+                params![t],
+            )
+        })
+        .unwrap();
+        eng.leave_plan_mode(t).unwrap();
+        assert_eq!(row("mode"), "ask");
+        given_back();
+        assert_eq!(row("mode"), "accept-edits");
     }
 
     /// What an agent was told of its notes and skills is on its own page: neither answer of a task holds it, nor
