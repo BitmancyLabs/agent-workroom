@@ -326,6 +326,17 @@ pub fn sandbox_tools_checks(
     checks(&found, &shown, kinds, &allowed, "workroom config set")
 }
 
+/// The folders of the projects there are, as the database has them. None: it is not there, or cannot be read.
+fn folders_of_projects(data: &Path) -> Option<Vec<String>> {
+    use crate::project_folder::{self, WorksIn};
+    let file = crate::paths::db_file(data);
+    let conn = file
+        .exists()
+        .then(|| crate::db::open_to_read(&file).ok())??;
+    let all = project_folder::all(&conn).ok()?;
+    Some(all.iter().map(|p| p.folder().to_string()).collect())
+}
+
 /// The budgets of the settings file, one line each: what it limits, and, for one in `usd` or `tokens` on an
 /// account whose program does not report that, that it cannot be measured and stops nothing.
 fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> Vec<Check> {
@@ -336,11 +347,31 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
         Err(why) => return vec![check("budgets", Status::Fail, why, vec![])],
     };
     let accounts = settings::accounts_of(settings, user_home, data, &[]).unwrap_or_default();
+    let projects = budgets
+        .iter()
+        .any(|b| matches!(b.scope, Scope::Project(_)))
+        .then(|| folders_of_projects(data))
+        .flatten();
     budgets
         .iter()
         .map(|b| {
             let name = "budget";
             let words = format!("{}: {}", b.id, b.in_words());
+            let not_there = match &b.scope {
+                Scope::Workspace { org, id } => crate::orgs::root()
+                    .is_none_or(|root| !crate::workspaces::is_there(&root, org, id))
+                    .then(|| crate::budgets::no_workspace(org, id)),
+                // Before anything has run there is no list of projects to ask.
+                Scope::Project(folder) => projects
+                    .as_ref()
+                    .is_some_and(|all| !all.contains(folder))
+                    .then(|| crate::budgets::no_project(folder)),
+                _ => None,
+            };
+            if let Some(why) = not_there {
+                let hint = "Name one that is there (`workroom config orgs` shows the workspaces), or take the budget out.";
+                return check(name, Status::Warn, format!("{words}: {why}"), vec![hint.into()]);
+            }
             let Scope::Account(id) = &b.scope else {
                 return check(name, Status::Pass, words, vec![]);
             };

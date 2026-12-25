@@ -51,22 +51,37 @@ pub enum Scope {
     Item,
     /// Every turn on an item that is on one workflow of one organization.
     Workflow { org: String, id: String },
+    /// Every turn on an item of the projects that are in one workspace of one organization now.
+    Workspace { org: String, id: String },
+    /// Every turn on an item of one project, by its folder, as the project's own table names it.
+    Project(String),
 }
 
 impl Scope {
     pub fn parse(text: &str) -> Result<Scope, String> {
-        let bad = || format!("scope is account:ID, org:ID, item or workflow:ORG/ID (got {text:?})");
+        let bad = || {
+            format!(
+                "scope is account:ID, org:ID, workspace:ORG/ID, project:FOLDER (its whole path), item or \
+                 workflow:ORG/ID (got {text:?})"
+            )
+        };
         let named = |id: &str| slug(id, 64).then(|| id.to_string()).ok_or_else(bad);
+        let in_org = |both: &str| -> Result<(String, String), String> {
+            let (org, id) = both.split_once('/').ok_or_else(bad)?;
+            Ok((named(org)?, named(id)?))
+        };
         match text.split_once(':') {
             None if text == "item" => Ok(Scope::Item),
             Some(("account", id)) => Ok(Scope::Account(named(id)?)),
             Some(("org", id)) => Ok(Scope::Org(named(id)?)),
-            Some(("workflow", both)) => {
-                let (org, id) = both.split_once('/').ok_or_else(bad)?;
-                Ok(Scope::Workflow {
-                    org: named(org)?,
-                    id: named(id)?,
-                })
+            Some(("workflow", both)) => in_org(both).map(|(org, id)| Scope::Workflow { org, id }),
+            Some(("workspace", both)) => in_org(both).map(|(org, id)| Scope::Workspace { org, id }),
+            Some(("project", folder)) if folder.starts_with('/') => {
+                // Projects are named without a slash at the end.
+                let named = folder.trim_end_matches('/');
+                Ok(Scope::Project(
+                    if named.is_empty() { "/" } else { named }.into(),
+                ))
             }
             _ => Err(bad()),
         }
@@ -78,6 +93,8 @@ impl Scope {
             Scope::Org(id) => format!("org:{id}"),
             Scope::Item => "item".into(),
             Scope::Workflow { org, id } => format!("workflow:{org}/{id}"),
+            Scope::Workspace { org, id } => format!("workspace:{org}/{id}"),
+            Scope::Project(folder) => format!("project:{folder}"),
         }
     }
 }
@@ -268,6 +285,8 @@ impl Budget {
             self.period.this(),
             match &self.scope {
                 Scope::Item => "each item".to_string(),
+                Scope::Workspace { org, id } => format!("the workspace {id} of {org}"),
+                Scope::Project(folder) => format!("the project in {folder}"),
                 other => other.text(),
             }
         )

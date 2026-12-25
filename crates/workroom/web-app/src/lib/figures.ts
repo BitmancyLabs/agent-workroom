@@ -47,5 +47,7 @@ export function scopeWords(scope: string, orgName: (id: string) => string = (id)
   if (kind === "account") return `Account ${rest}`;
   if (kind === "org") return `Organization ${orgName(rest)}`;
   if (kind === "workflow") return `Workflow ${rest}`;
+  if (kind === "workspace") return `Workspace ${rest}`;
+  if (kind === "project") return `Project in ${rest}`;
   return scope;
 }

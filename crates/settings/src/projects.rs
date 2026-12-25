@@ -59,7 +59,7 @@ impl Settings {
     }
 
     /// The organization of each project that is not in the built-in one, by the project's folder.
-    pub(crate) fn project_orgs(&self) -> BTreeMap<String, String> {
+    pub fn project_orgs(&self) -> BTreeMap<String, String> {
         self.project_tables()
             .into_iter()
             .map(|(dir, _)| {

@@ -45,8 +45,14 @@ impl Status {
 /// nothing, and no budget counts it, not one in turns either: a fault of the machine is not a turn of an agent.
 pub const NOT_STARTED: &str = "not_started";
 
-fn window(b: &Budget, item: Option<i64>, start: i64, end: Option<i64>) -> (String, Vec<Sql>) {
-    let (scope, mut values) = condition(&b.scope, item);
+fn window(
+    b: &Budget,
+    item: Option<i64>,
+    projects: &[i64],
+    start: i64,
+    end: Option<i64>,
+) -> (String, Vec<Sql>) {
+    let (scope, mut values) = condition(&b.scope, item, projects);
     values.push(Sql::Integer(start));
     values.push(Sql::Integer(end.unwrap_or(i64::MAX)));
     (
@@ -61,10 +67,11 @@ pub fn status(
     b: &Budget,
     item: Option<i64>,
     now: i64,
+    places: &Places,
 ) -> Result<Status, String> {
     let tz = zone(b.tz.as_deref())?;
     let (start, end) = bounds(b.period, &tz, now)?;
-    let (cond, values) = window(b, item, start, end);
+    let (cond, values) = window(b, item, &places.projects(conn, &b.scope)?, start, end);
     let value = match b.measure {
         Measure::Usd => "SUM(cost_usd)",
         Measure::Tokens => {
@@ -114,7 +121,7 @@ pub fn status(
 }
 
 /// The items an `item` budget has counted in the period that holds `now`, the most used first.
-fn items(conn: &Connection, b: &Budget, now: i64) -> Result<Vec<Value>, String> {
+fn items(conn: &Connection, b: &Budget, now: i64, places: &Places) -> Result<Vec<Value>, String> {
     let tz = zone(b.tz.as_deref())?;
     let (start, end) = bounds(b.period, &tz, now)?;
     let ids = db::rows(
@@ -125,7 +132,7 @@ fn items(conn: &Connection, b: &Budget, now: i64) -> Result<Vec<Value>, String> 
     let mut out = Vec::new();
     for row in ids {
         let item = row["task_id"].as_i64().unwrap_or(0);
-        let s = status(conn, b, Some(item), now)?;
+        let s = status(conn, b, Some(item), now, places)?;
         let mut one = status_json(b, &s, &tz);
         one["item"] = json!(item);
         out.push(one);
@@ -170,7 +177,7 @@ fn status_json(b: &Budget, s: &Status, tz: &TimeZone) -> Value {
 
 /// A budget as `GET /api/budgets` and `workroom usage` show it: what it is, and how much of it is used now. An
 /// `item` budget is shown by its items, each counted alone.
-pub fn view(conn: &Connection, b: &Budget, now: i64) -> Result<Value, String> {
+pub fn view(conn: &Connection, b: &Budget, now: i64, places: &Places) -> Result<Value, String> {
     let tz = zone(b.tz.as_deref())?;
     let mut out = b.json();
     out["in_words"] = json!(b.in_words());
@@ -182,10 +189,15 @@ pub fn view(conn: &Connection, b: &Budget, now: i64) -> Result<Value, String> {
             json!(start)
         };
         out["period_end"] = json!(end);
-        out["items"] = json!(items(conn, b, now)?);
+        out["items"] = json!(items(conn, b, now, places)?);
         return Ok(out);
     }
-    let s = status(conn, b, None, now)?;
+    if let Scope::Project(folder) = &b.scope {
+        if places.projects(conn, &b.scope)?.is_empty() {
+            out["problem"] = json!(no_project(folder));
+        }
+    }
+    let s = status(conn, b, None, now, places)?;
     if let (Some(o), Value::Object(more)) = (out.as_object_mut(), status_json(b, &s, &tz)) {
         o.extend(more);
     }

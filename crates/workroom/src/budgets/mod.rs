@@ -43,6 +43,8 @@ mod meter;
 pub use meter::*;
 mod periods;
 pub use periods::*;
+mod places;
+pub use places::*;
 mod usage;
 pub use usage::*;
 mod used;
@@ -64,11 +66,21 @@ pub fn counts(scope: &Scope, turn: &Turn) -> bool {
         Scope::Org(id) => *id == turn.org,
         Scope::Item => true,
         Scope::Workflow { org, id } => *org == turn.org && *id == turn.workflow,
+        Scope::Workspace { org, id } => {
+            *org == turn.org && *org == turn.project_org && *id == turn.workspace
+        }
+        Scope::Project(folder) => *folder == turn.folder,
     }
 }
 
-/// The same as a condition on the meter's rows. `item` is the one item an `item` budget is asked about.
-fn condition(scope: &Scope, item: Option<i64>) -> (String, Vec<Sql>) {
+/// The same as a condition on the meter's rows. `item` is the one item an `item` budget is asked about, `projects` the
+/// projects a scope that asks for some is about now ([`Places::projects`]).
+fn condition(scope: &Scope, item: Option<i64>, projects: &[i64]) -> (String, Vec<Sql>) {
+    // The project a turn was for is in its row. One of a coordinator from before that was so has the quick chats' project
+    // there: its conversation says whose it is.
+    const THEIRS: &str = "(project_id IN (SELECT value FROM json_each(?)) OR task_id IN \
+                          (SELECT id FROM seen_tasks WHERE lead_of IN (SELECT value FROM json_each(?))))";
+    let theirs = || vec![Sql::Text(json!(projects).to_string()); 2];
     match scope {
         Scope::Account(id) => ("account = ?".into(), vec![Sql::Text(id.clone())]),
         Scope::Org(id) => ("org = ?".into(), vec![Sql::Text(id.clone())]),
@@ -80,6 +92,12 @@ fn condition(scope: &Scope, item: Option<i64>) -> (String, Vec<Sql>) {
             "org = ? AND workflow = ?".into(),
             vec![Sql::Text(org.clone()), Sql::Text(id.clone())],
         ),
+        Scope::Workspace { org, .. } => {
+            let mut values = vec![Sql::Text(org.clone())];
+            values.extend(theirs());
+            (format!("org = ? AND {THEIRS}"), values)
+        }
+        Scope::Project(_) => (THEIRS.into(), theirs()),
     }
 }
 
@@ -93,12 +111,17 @@ fn why_column(measure: Measure) -> Option<&'static str> {
 }
 
 /// A turn, as far as a budget's scope asks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Turn {
     pub task_id: i64,
     pub org: String,
     pub account: String,
     pub workflow: String,
+    /// The folder of the project its task is on, and where that project is now: its organization, and the workspace it
+    /// names. Empty where nothing asks.
+    pub folder: String,
+    pub project_org: String,
+    pub workspace: String,
 }
 
 #[cfg(test)]

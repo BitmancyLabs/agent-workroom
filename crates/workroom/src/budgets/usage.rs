@@ -4,27 +4,30 @@ use super::*;
 
 // ---------------------------------------------------------------------------------------------- usage
 
-/// The turns of the meter `m` since ?1, of the organization ?2 alone when one is given, and of the tasks ?3 (or of all
-/// but those, when ?4 is 0) when they are given.
+/// The turns of the meter `m` since ?1, of the organization ?2 alone when one is given, and of the tasks ?3 and the
+/// projects ?5 (or of all but those, when ?4 is 0) when they are given.
 const COUNTED: &str =
     "m.started_ts >= ?1 AND (?2 IS NULL OR COALESCE(NULLIF(m.org, ''), 'default') = ?2) \
-     AND (?3 IS NULL OR (m.task_id IN (SELECT value FROM json_each(?3))) = ?4)";
+     AND (?3 IS NULL OR (m.task_id IN (SELECT value FROM json_each(?3)) \
+        OR m.project_id IN (SELECT value FROM json_each(?5))) = ?4)";
 
-/// Which tasks' turns are counted alone.
-pub enum Only {
-    /// Those of these tasks.
-    These(Vec<i64>),
-    /// Those of every task but these.
-    AllBut(Vec<i64>),
+/// Which turns are counted alone: those of these tasks, and those that were for these projects. A coordinator that was
+/// replaced is no task of its project any more, and what it used is still the project's.
+pub struct Only {
+    pub tasks: Vec<i64>,
+    pub projects: Vec<i64>,
+    /// All the others instead.
+    pub but: bool,
 }
 
-/// `only` as the two values [`COUNTED`] takes.
-fn told(only: Option<&Only>) -> (Option<String>, bool) {
-    match only {
-        None => (None, true),
-        Some(Only::These(tasks)) => (Some(json!(tasks).to_string()), true),
-        Some(Only::AllBut(tasks)) => (Some(json!(tasks).to_string()), false),
-    }
+/// `only` as the three values [`COUNTED`] takes.
+fn told(only: Option<&Only>) -> (Option<String>, bool, Option<String>) {
+    let text = |ids: &Vec<i64>| json!(ids).to_string();
+    (
+        only.map(|o| text(&o.tasks)),
+        only.is_none_or(|o| !o.but),
+        only.map(|o| text(&o.projects)),
+    )
 }
 
 /// What the meter holds since `since`, added up by account, organization, item, model or day (`by`). Each row says how
@@ -54,14 +57,14 @@ pub fn usage(
         title: String,
     }
     let mut sums: BTreeMap<String, Sum> = BTreeMap::new();
-    let (tasks, these) = told(only);
+    let (tasks, these, projects) = told(only);
     let rows = db::rows(
         conn,
         &format!(
             "SELECT m.*, COALESCE(t.title, '') AS title FROM meter m LEFT JOIN tasks t ON t.id = m.task_id \
              WHERE {COUNTED} ORDER BY m.turn_id"
         ),
-        params![since, org, tasks, these],
+        params![since, org, tasks, these, projects],
     )?;
     for r in rows {
         let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
@@ -133,7 +136,7 @@ pub fn not_known(
     org: Option<&str>,
     only: Option<&Only>,
 ) -> Result<Vec<Value>, String> {
-    let (tasks, these) = told(only);
+    let (tasks, these, projects) = told(only);
     let mut all = Vec::new();
     for (what, number, why) in [
         ("tokens", "input_tokens", "no_tokens"),
@@ -146,7 +149,7 @@ pub fn not_known(
                  WHERE {COUNTED} AND {number} IS NULL AND state NOT IN ('running', '{NOT_STARTED}') \
                  GROUP BY account, {why} ORDER BY turns DESC, account, why"
             ),
-            params![since, org, tasks, these],
+            params![since, org, tasks, these, projects],
         )?);
     }
     Ok(all)
@@ -311,5 +314,9 @@ pub fn budget_line(v: &Value) -> String {
     } else {
         String::new()
     };
-    format!("{id}: {words}: {used}{state}{missing}")
+    let problem = v["problem"]
+        .as_str()
+        .map(|why| format!("; {why}"))
+        .unwrap_or_default();
+    format!("{id}: {words}: {used}{state}{missing}{problem}")
 }

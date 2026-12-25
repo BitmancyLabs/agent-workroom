@@ -2390,6 +2390,20 @@ fn a_request_is_about_what_its_path_its_query_and_its_body_name() {
         ),
         Some(Things(vec![Org("press".into())]))
     );
+    for (scope, thing) in [
+        ("workspace:press/weekly", Org("press".into())),
+        ("project:/srv/press", Folder("/srv/press".into())),
+    ] {
+        let body = json!({"scope": scope});
+        assert_eq!(
+            about("POST", "api/budgets", &[], body.clone()),
+            Some(Things(vec![thing.clone()]))
+        );
+        assert_eq!(
+            about("POST", "api/budgets/month", &[], body),
+            Some(Things(vec![Budget("month".into()), thing]))
+        );
+    }
     assert_eq!(
         about("POST", "api/budgets", &[], json!({"scope": "item"})),
         Some(Computer)

@@ -286,7 +286,25 @@ impl Engine {
             org: budgets::org_of(task),
             account: agent.id.clone(),
             workflow: task["workflow"].as_str().unwrap_or("").to_string(),
+            ..Turn::default()
         }
+    }
+
+    /// The same with where the task's project is now, for the budgets that ask.
+    fn budget_turn_placed(
+        &self,
+        task: &Value,
+        agent: &AgentEntry,
+        agents: &settings::Agents,
+    ) -> R<Turn> {
+        let project = self.row("projects", turns_project(task))?;
+        let folder = project.folder().to_string();
+        Ok(Turn {
+            project_org: agents.org_of(&folder).to_string(),
+            workspace: agents.workspaces.get(&folder).cloned().unwrap_or_default(),
+            folder,
+            ..Self::budget_turn(task, agent)
+        })
     }
 
     /// Once in a budget's period (and, for an `item` budget, once for the item): true the first time.
@@ -309,8 +327,10 @@ impl Engine {
     /// the message it was to send has gone), so an allowed turn is used, and `budget.pass`, `budget.warn` and
     /// `budget.unmeasured` are written, by [`Engine::budget_passed`] once the turn is there.
     pub(super) fn budget_gate(&self, task: &Value, agent: &AgentEntry, by: &str) -> R<BudgetPass> {
-        let all = self.agents().budgets.clone();
-        let turn = Self::budget_turn(&self.counted_on(task), agent);
+        let agents = self.agents();
+        let all = &agents.budgets;
+        let task_now = self.counted_on(task);
+        let mut turn = Self::budget_turn(&task_now, agent);
         let task_id = turn.task_id;
         let said_on = task["id"].as_i64().unwrap_or(0);
         let mut pass = BudgetPass {
@@ -323,6 +343,10 @@ impl Engine {
         if all.is_empty() {
             return Ok(pass);
         }
+        if all.iter().any(|b| asks_where(&b.scope)) {
+            turn = self.budget_turn_placed(&task_now, agent, &agents)?;
+        }
+        let places = places_of(&agents);
         let now = now();
         let mut stops: Vec<(Budget, budgets::Status)> = Vec::new();
         let BudgetPass {
@@ -333,16 +357,18 @@ impl Engine {
         } = &mut pass;
         for b in all.iter().filter(|b| budgets::counts(&b.scope, &turn)) {
             let item = (b.scope == budgets::Scope::Item).then_some(task_id);
-            let s = self.db(|c| budgets::status(c, b, item, now)).map_err(|e| {
-                // A budget that cannot be worked out stops the turn: it is not passed over as if there were none.
-                no(
-                    409,
-                    format!(
-                        "the budget {} could not be checked, so no turn it counts starts: {}",
-                        b.id, e.text
-                    ),
-                )
-            })?;
+            let s = self
+                .db(|c| budgets::status(c, b, item, now, &places))
+                .map_err(|e| {
+                    // A budget that cannot be worked out stops the turn: it is not passed over as if there were none.
+                    no(
+                        409,
+                        format!(
+                            "the budget {} could not be checked, so no turn it counts starts: {}",
+                            b.id, e.text
+                        ),
+                    )
+                })?;
             if s.over(b) {
                 if s.allowed_left > 0 {
                     lifted.push((b.clone(), s));
@@ -564,7 +590,7 @@ impl Engine {
                 c,
                 turn_id,
                 &turn,
-                task["project_id"].as_i64().unwrap_or(0),
+                turns_project(task),
                 agent.kind.word(),
                 task["step"].as_str().unwrap_or(""),
                 by,
@@ -593,9 +619,20 @@ impl Engine {
             (Some(org), budgets::Scope::Org(id)) => id == org,
             (Some(org), budgets::Scope::Workflow { org: of, .. }) => of == org,
             (Some(org), budgets::Scope::Account(id)) => agents.may_use(id, org),
+            (Some(org), budgets::Scope::Workspace { org: of, .. }) => of == org,
+            (Some(org), budgets::Scope::Project(folder)) => agents.org_of(folder) == org,
         };
+        let places = places_of(&agents);
         for b in agents.budgets.iter().filter(|b| counts_here(b)) {
-            let mut v = self.db(|c| budgets::view(c, b, now))?;
+            let mut v = self.db(|c| budgets::view(c, b, now, &places))?;
+            match &b.scope {
+                budgets::Scope::Workspace { org, id } if !is_workspace(org, id) => {
+                    v["problem"] = json!(budgets::no_workspace(org, id));
+                }
+                // Where it is changed: a folder names no organization.
+                budgets::Scope::Project(folder) => v["org"] = json!(agents.org_of(folder)),
+                _ => {}
+            }
             // An account's budget whose program is not expected to report its measure says so before any turn.
             if let budgets::Scope::Account(id) = &b.scope {
                 let agent = agent_of_account(&agents, id);
@@ -772,6 +809,7 @@ impl Engine {
         let budget =
             Budget::parse(&id, &text).map_err(|why| no(400, format!("not saved: {why}")))?;
         self.measurable(&budget)?;
+        not_yet_set(&budget.scope, None)?;
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.budget_text(&id).is_some() {
@@ -801,6 +839,7 @@ impl Engine {
             return Ok(json!({"ok": true, "same": true, "budget": budget.json()}));
         }
         self.measurable(&budget)?;
+        not_yet_set(&budget.scope, Some(&was.scope))?;
         let mut after = before.clone();
         after.put_budget(id, Some(&text));
         let mut detail = budget.json();
@@ -823,7 +862,9 @@ impl Engine {
             .ok_or_else(|| not_found("budget", id))?;
         let mut after = before.clone();
         after.put_budget(id, None);
-        let detail = json!({"id": id, "scope": was.scope, "measure": was.measure, "limit": was.limit,
+        // As its other entries say it, so that the entry is where the budget was.
+        let scope = budgets::Scope::parse(&was.scope).map_or(was.scope, |s| s.text());
+        let detail = json!({"id": id, "scope": scope, "measure": was.measure, "limit": was.limit,
             "period": was.period, "tz": was.tz, "warn_at": was.warn_at});
         let file = self.save_budgets(&before, &after, "settings.budget.remove", detail)?;
         Ok(json!({
@@ -865,7 +906,9 @@ impl Engine {
             _ => 0,
         };
         let _one = self.starting.any();
-        let s = self.db(|c| budgets::status(c, b, (item > 0).then_some(item), now()))?;
+        let s = self.db(|c| {
+            budgets::status(c, b, (item > 0).then_some(item), now(), &places_of(&agents))
+        })?;
         let detail = json!({"budget": b.id, "scope": b.scope.text(), "measure": b.measure.word(), "limit": b.limit,
             "period": b.period.word(), "period_start": s.start, "period_end": s.end, "spent": s.spent,
             "turns": turns, "item": if item > 0 { json!(item) } else { Value::Null }});
@@ -895,6 +938,48 @@ impl Engine {
             "said": allowed_words(left, id, b.period != budgets::Period::Total, s.over(b)),
         }))
     }
+}
+
+/// The project a turn of this task is for: a coordinator's the one it coordinates, though it talks in a quick chat.
+fn turns_project(task: &Value) -> i64 {
+    let number = |key: &str| task[key].as_i64().unwrap_or(0);
+    match number("lead_of") {
+        0 => number("project_id"),
+        led => led,
+    }
+}
+
+/// Whether an organization has a workspace of this id, also one whose file cannot be used.
+fn is_workspace(org: &str, id: &str) -> bool {
+    crate::orgs::root().is_some_and(|root| crate::workspaces::is_there(&root, org, id))
+}
+
+/// Whether a budget of this scope asks where a task's project is now.
+fn asks_where(scope: &budgets::Scope) -> bool {
+    use budgets::Scope::{Project, Workspace};
+    matches!(scope, Project(_) | Workspace { .. })
+}
+
+/// Where each project is, as the agents' settings say it now.
+fn places_of(agents: &settings::Agents) -> budgets::Places<'_> {
+    budgets::Places {
+        orgs: &agents.orgs,
+        workspaces: &agents.workspaces,
+    }
+}
+
+/// The two scopes that only read so far. An earlier Workroom refuses a settings file that names one, and does not start:
+/// they are not written before the version that a person goes back to can read them.
+fn not_yet_set(scope: &budgets::Scope, was: Option<&str>) -> R<()> {
+    // Read as the file's is: it may have the same folder with a slash at the end.
+    let same = was.is_some_and(|was| budgets::Scope::parse(was).as_ref() == Ok(scope));
+    if !asks_where(scope) || same {
+        return Ok(());
+    }
+    Err(no(
+        400,
+        "not saved: a budget for a workspace or for one project cannot be set here yet",
+    ))
 }
 
 /// A budget's values from the page's JSON: strings or numbers. With `was`, a key the body does not hold keeps

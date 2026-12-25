@@ -224,11 +224,31 @@ fn a_budget_is_read_from_its_table_and_a_wrong_one_is_refused_with_why() {
     );
     assert_eq!((b.warn_at, b.tz.as_deref()), (50, Some("Europe/Berlin")));
     assert_eq!(b.scope.text(), "workflow:acme/build-and-review");
+    for (scope, words) in [
+        (
+            "workspace:acme/marketing",
+            "the workspace marketing of acme",
+        ),
+        // A folder is taken whole, whatever its name holds.
+        ("project:/srv/a: b/c", "the project in /srv/a: b/c"),
+    ] {
+        let b = Budget::parse("a", &text(scope, "usd", "5", "week")).unwrap();
+        assert_eq!(b.scope.text(), scope);
+        assert_eq!(b.in_words(), format!("$5.00 this week for {words}"));
+    }
     for (id, t, why) in [
         ("Month", text("item", "usd", "1", "day"), "lower-case"),
         ("a", text("", "usd", "1", "day"), "needs its scope"),
         ("a", text("item", "usd", "", "day"), "needs its limit"),
         ("a", text("project:x", "usd", "1", "day"), "scope is"),
+        ("a", text("project:", "usd", "1", "day"), "scope is"),
+        ("a", text("workspace:acme", "usd", "1", "day"), "scope is"),
+        ("a", text("workspace:acme/", "usd", "1", "day"), "scope is"),
+        (
+            "a",
+            text("workspace:acme/a/b", "usd", "1", "day"),
+            "scope is",
+        ),
         ("a", text("account:", "usd", "1", "day"), "scope is"),
         ("a", text("workflow:acme", "usd", "1", "day"), "scope is"),
         ("a", text("items", "usd", "1", "day"), "scope is"),
@@ -263,12 +283,115 @@ fn a_scope_counts_the_turns_it_names_and_no_others() {
         org: "acme".into(),
         account: "work".into(),
         workflow: "build".into(),
+        ..Turn::default()
     };
     let m = |scope: &str| counts(&Scope::parse(scope).unwrap(), &turn);
     assert!(m("account:work") && !m("account:claude") && !m("account:acme"));
     assert!(m("org:acme") && !m("org:default") && !m("org:work"));
     assert!(m("item"));
     assert!(m("workflow:acme/build") && !m("workflow:default/build") && !m("workflow:acme/review"));
+    // Nobody said where its project is: no budget of a workspace or a project is asked.
+    assert!(!m("workspace:acme/marketing") && !m("project:/srv/letters"));
+    let placed = |project_org: &str| Turn {
+        folder: "/srv/letters".into(),
+        project_org: project_org.into(),
+        workspace: "marketing".into(),
+        ..turn.clone()
+    };
+    let m = |scope: &str, turn: &Turn| counts(&Scope::parse(scope).unwrap(), turn);
+    let here = placed("acme");
+    assert!(m("workspace:acme/marketing", &here) && m("project:/srv/letters", &here));
+    assert!(!m("workspace:acme/lab", &here) && !m("workspace:default/marketing", &here));
+    assert!(!m("project:/srv", &here) && !m("project:/srv/letters/a", &here));
+    // Its project went to another organization, which has a workspace of that name too: the task stays with the one it was
+    // made in, as with an organization's budget, and its project's budget goes on counting it.
+    let gone = placed("other");
+    assert!(!m("workspace:acme/marketing", &gone) && !m("workspace:other/marketing", &gone));
+    assert!(m("project:/srv/letters", &gone));
+}
+
+/// No project is anywhere: for the budgets that do not ask.
+fn nowhere() -> Places<'static> {
+    static NONE: BTreeMap<String, String> = BTreeMap::new();
+    Places {
+        orgs: &NONE,
+        workspaces: &NONE,
+    }
+}
+
+#[test]
+fn a_workspaces_budget_counts_its_projects_as_they_are_now_and_a_projects_its_own() {
+    use crate::project_folder::for_a_test;
+    let conn = meter();
+    db::migrate(&conn).unwrap();
+    let now = at("2026-12-15T10:00:00+00:00[UTC]");
+    // Letters is in Marketing. So is a project of another organization, in a workspace of the same name.
+    for (id, folder) in [(1, "/srv/letters"), (2, "/srv/lab"), (3, "/srv/other")] {
+        assert_eq!(for_a_test(&conn, "p", folder).unwrap(), id);
+    }
+    // Task 4 is the coordinator of Letters, whose row stands with another project; 5 was it before, and is a quick chat now.
+    for (task, project, lead_of) in [(1, 1, 0), (2, 2, 0), (3, 3, 0), (4, 3, 1), (5, 3, 0)] {
+        db::exec(
+            &conn,
+            "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, lead_of) \
+             VALUES (?1, ?2, 't', 'p', 'idle', 1, ?3)",
+            params![task, project, lead_of],
+        )
+        .unwrap();
+    }
+    // Each turn's row has the project it was for; that of task 4 is from before a coordinator's had.
+    for (turn, task, project, org, cost) in [
+        (1, 1, 1, "acme", 1.0),
+        (2, 2, 2, "acme", 2.0),
+        (3, 3, 3, "other", 4.0),
+        (4, 4, 3, "acme", 8.0),
+        (5, 5, 1, "acme", 16.0),
+        (6, 5, 3, "acme", 32.0),
+    ] {
+        ran(
+            &conn,
+            turn,
+            task,
+            org,
+            "claude",
+            "simple",
+            now,
+            Some(cost),
+            None,
+        );
+        let set = "UPDATE meter SET project_id = ?1 WHERE turn_id = ?2";
+        db::exec(&conn, set, params![project, turn]).unwrap();
+    }
+    let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+        let owned = |(a, b): &(&str, &str)| (a.to_string(), b.to_string());
+        pairs.iter().map(owned).collect()
+    };
+    let orgs = map(&[
+        ("/srv/letters", "acme"),
+        ("/srv/lab", "acme"),
+        ("/srv/other", "other"),
+    ]);
+    let spent = |scope: &str, workspaces: &[(&str, &str)]| {
+        let b = Budget::parse("b", &text(scope, "usd", "50", "month")).unwrap();
+        let workspaces = map(workspaces);
+        let places = Places {
+            orgs: &orgs,
+            workspaces: &workspaces,
+        };
+        status(&conn, &b, None, now, &places).unwrap().spent
+    };
+    let first = [("/srv/letters", "marketing"), ("/srv/other", "marketing")];
+    assert_eq!(spent("workspace:acme/marketing", &first), 25.0);
+    assert_eq!(spent("workspace:other/marketing", &first), 4.0);
+    assert_eq!(spent("workspace:acme/lab", &first), 0.0);
+    // The lab's project is put in it: what it used this month goes with it, as the Usage page shows it.
+    let both = [("/srv/letters", "marketing"), ("/srv/lab", "marketing")];
+    assert_eq!(spent("workspace:acme/marketing", &both), 27.0);
+    assert_eq!(spent("project:/srv/letters", &first), 25.0);
+    assert_eq!(spent("project:/srv/lab", &[]), 2.0);
+    // A slash at the end is no other folder.
+    assert_eq!(spent("project:/srv/lab/", &[]), 2.0);
+    assert_eq!(spent("project:/srv", &first), 0.0);
 }
 
 fn meter() -> Connection {
@@ -295,6 +418,7 @@ fn ran(
         org: org.into(),
         account: account.into(),
         workflow: workflow.into(),
+        ..Turn::default()
     };
     meter_start(conn, turn, &t, 1, "claude", "doing", "person", ["", ""], ts).unwrap();
     let r = Reported {
@@ -372,7 +496,7 @@ fn a_budget_adds_up_what_its_turns_reported_in_its_period_and_nothing_else() {
         t.tz = "UTC".into();
         Budget::parse("b", &t).unwrap()
     };
-    let spent = |b: &Budget, item| status(&conn, b, item, now).unwrap();
+    let spent = |b: &Budget, item| status(&conn, b, item, now, &nowhere()).unwrap();
     // By account, org, workflow: this month's turns only; `total` takes last month's too.
     assert_eq!(
         spent(&b("account:claude", "usd", "10", "month"), None).spent,
@@ -416,6 +540,7 @@ fn a_budget_adds_up_what_its_turns_reported_in_its_period_and_nothing_else() {
         org: "acme".into(),
         account: "work".into(),
         workflow: "review".into(),
+        ..Turn::default()
     };
     meter_start(&conn, 5, &t, 1, "claude", "s", "person", SAYS_ALL, now).unwrap();
     assert_eq!(
@@ -470,9 +595,12 @@ fn turns_a_person_allowed_hold_for_the_period_and_the_item_they_were_given_for()
     let mut t = text("org:acme", "usd", "5", "day");
     t.tz = "UTC".into();
     let org = Budget::parse("org", &t).unwrap();
-    let s = status(&conn, &org, None, now).unwrap();
+    let s = status(&conn, &org, None, now, &nowhere()).unwrap();
     assert!(s.over(&org) && s.allowed_left == 0);
-    assert_eq!(view(&conn, &org, now).unwrap()["state"], "stopped");
+    assert_eq!(
+        view(&conn, &org, now, &nowhere()).unwrap()["state"],
+        "stopped"
+    );
     let allow = |budget: &str, start: i64, item: i64, turns: i64, used: i64| {
         conn.execute(
             "INSERT INTO budget_allowed (budget, period_start, item, turns, used, ts) VALUES (?1, ?2, ?3, ?4, ?5, 0)",
@@ -484,10 +612,18 @@ fn turns_a_person_allowed_hold_for_the_period_and_the_item_they_were_given_for()
     allow("org", s.start, 0, 2, 1);
     allow("org", s.start - 86_400, 0, 3, 0);
     allow("other", s.start, 0, 9, 0);
-    assert_eq!(status(&conn, &org, None, now).unwrap().allowed_left, 1);
-    assert_eq!(view(&conn, &org, now).unwrap()["state"], "allowed");
     assert_eq!(
-        status(&conn, &org, None, now + 86_400)
+        status(&conn, &org, None, now, &nowhere())
+            .unwrap()
+            .allowed_left,
+        1
+    );
+    assert_eq!(
+        view(&conn, &org, now, &nowhere()).unwrap()["state"],
+        "allowed"
+    );
+    assert_eq!(
+        status(&conn, &org, None, now + 86_400, &nowhere())
             .unwrap()
             .allowed_left,
         0
@@ -496,9 +632,19 @@ fn turns_a_person_allowed_hold_for_the_period_and_the_item_they_were_given_for()
     t.scope = "item".into();
     let item = Budget::parse("each", &t).unwrap();
     allow("each", s.start, 1, 4, 0);
-    assert_eq!(status(&conn, &item, Some(1), now).unwrap().allowed_left, 4);
-    assert_eq!(status(&conn, &item, Some(2), now).unwrap().allowed_left, 0);
-    let v = view(&conn, &item, now).unwrap();
+    assert_eq!(
+        status(&conn, &item, Some(1), now, &nowhere())
+            .unwrap()
+            .allowed_left,
+        4
+    );
+    assert_eq!(
+        status(&conn, &item, Some(2), now, &nowhere())
+            .unwrap()
+            .allowed_left,
+        0
+    );
+    let v = view(&conn, &item, now, &nowhere()).unwrap();
     let states: Vec<_> = v["items"]
         .as_array()
         .unwrap()
@@ -548,7 +694,7 @@ fn a_turn_that_reported_no_cost_is_unknown_and_never_zero() {
     let mut t = text("account:copilot", "usd", "5", "month");
     t.tz = "UTC".into();
     let b = Budget::parse("b", &t).unwrap();
-    let s = status(&conn, &b, None, now).unwrap();
+    let s = status(&conn, &b, None, now, &nowhere()).unwrap();
     assert_eq!(
         s.unknown,
         [Unknown {
@@ -558,14 +704,14 @@ fn a_turn_that_reported_no_cost_is_unknown_and_never_zero() {
         }]
     );
     assert!(!s.over(&b) && !s.warns(&b));
-    let v = view(&conn, &b, now).unwrap();
+    let v = view(&conn, &b, now, &nowhere()).unwrap();
     assert!(v["spent"].is_null() && v["percent"].is_null(), "{v}");
     assert_eq!(v["unmeasured"][0]["turns"], 2);
     assert!(budget_line(&v).contains("cannot be measured"));
     // In an organization's budget the reported part is a number, and the rest is said beside it.
     t.scope = "org:acme".into();
     let org = Budget::parse("b", &t).unwrap();
-    let v = view(&conn, &org, now).unwrap();
+    let v = view(&conn, &org, now, &nowhere()).unwrap();
     assert_eq!(
         (v["spent"].as_f64(), v["percent"].as_f64()),
         (Some(1.0), Some(20.0))
@@ -574,7 +720,7 @@ fn a_turn_that_reported_no_cost_is_unknown_and_never_zero() {
     // Turns can always be counted.
     t.measure = "turns".into();
     let turns = Budget::parse("b", &t).unwrap();
-    let s = status(&conn, &turns, None, now).unwrap();
+    let s = status(&conn, &turns, None, now, &nowhere()).unwrap();
     assert_eq!((s.spent, s.unknown.len()), (3.0, 0));
     // What an account's last turn reported.
     assert_eq!(
@@ -687,10 +833,22 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
         let of = |r: &Value| (r["item"].as_i64().unwrap(), r["turns"].as_i64().unwrap());
         (rows.iter().map(of).collect::<Vec<_>>(), why.len())
     };
-    assert_eq!(part(Only::These(vec![1])), (vec![(1, 2)], 2));
-    assert_eq!(part(Only::AllBut(vec![1])), (vec![(2, 1)], 0));
-    assert_eq!(part(Only::These(vec![])), (vec![], 0));
-    assert_eq!(part(Only::AllBut(vec![])).0.len(), 2);
+    let some = |tasks: &[i64], projects: &[i64], but| {
+        part(Only {
+            tasks: tasks.to_vec(),
+            projects: projects.to_vec(),
+            but,
+        })
+    };
+    assert_eq!(some(&[1], &[], false), (vec![(1, 2)], 2));
+    assert_eq!(some(&[1], &[], true), (vec![(2, 1)], 0));
+    assert_eq!(some(&[], &[], false), (vec![], 0));
+    assert_eq!(some(&[], &[], true).0.len(), 2);
+    // And the turns that were for some projects, whatever their tasks are now.
+    let set = "UPDATE meter SET project_id = 7 WHERE task_id = 2";
+    db::exec(&conn, set, []).unwrap();
+    assert_eq!(some(&[], &[7], false), (vec![(2, 1)], 0));
+    assert_eq!(some(&[], &[7], true), (vec![(1, 2)], 2));
     assert!(usage(&conn, "project", 0, &utc, None, None)
         .unwrap_err()
         .contains("by is"));
@@ -707,6 +865,7 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
         org: "default".into(),
         account: "claude".into(),
         workflow: "".into(),
+        ..Turn::default()
     };
     meter_start(&conn, 99, &never, 1, "claude", "s", "person", SAYS_ALL, day).unwrap();
     meter_end(&conn, 99, NOT_STARTED, &Reported::default(), day).unwrap();
@@ -760,6 +919,7 @@ fn a_turn_cut_midway_counts_with_what_it_used_and_one_that_said_nothing_is_not_k
             org: "acme".into(),
             account: "claude".into(),
             workflow: String::new(),
+            ..Turn::default()
         };
         meter_start(&conn, id, &t, 1, "claude", "", "person", missing, now).unwrap();
     };
@@ -786,7 +946,7 @@ fn a_turn_cut_midway_counts_with_what_it_used_and_one_that_said_nothing_is_not_k
     for cost in [1.0, 4.0, 4.0] {
         meter_so_far(&conn, 1, 1, &said(cost)).unwrap();
     }
-    assert_eq!(status(&conn, &b, None, now).unwrap().spent, 4.0);
+    assert_eq!(status(&conn, &b, None, now, &nowhere()).unwrap().spent, 4.0);
     assert_eq!((cost_of("turns"), cost_of("sessions")), (4.0, 6.0));
     let rows = usage(&conn, "org", 0, &tz("UTC"), None, None).unwrap();
     assert_eq!(
@@ -799,7 +959,7 @@ fn a_turn_cut_midway_counts_with_what_it_used_and_one_that_said_nothing_is_not_k
     );
     // Workroom stopped, and started again.
     meter_recover(&conn, now + 9).unwrap();
-    let s = status(&conn, &b, None, now).unwrap();
+    let s = status(&conn, &b, None, now, &nowhere()).unwrap();
     assert_eq!((s.spent, s.turns), (4.0, 2));
     assert_eq!(
         (

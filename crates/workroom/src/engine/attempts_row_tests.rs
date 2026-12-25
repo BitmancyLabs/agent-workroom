@@ -19,7 +19,8 @@ enum Reads {
 use Reads::{Asks, Each, Folded};
 
 #[rustfmt::skip]
-const READS: [(&str, Reads); 39] = [
+const READS: [(&str, Reads); 40] = [
+    ("budgets/mod.rs", Each("whose turns a budget counts: every attempt costs")),
     ("engine/account_users.rs", Each("what runs as an account: each attempt does by itself")),
     ("engine/actions/between.rs", Each("the workflow's own steps after a restart")),
     ("engine/actions/children.rs", Each("the items a task's workflow made")),
