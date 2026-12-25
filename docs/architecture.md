@@ -574,8 +574,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    own.
    After a merge the task's worktree is removed, and its branch deleted only when the base branch holds its last
    commit and no worktree has it out (`engine/tidy.rs`); a worktree with anything not committed in it stays, but
-   for build output that a task's commits leave out anyway (a `__pycache__` a test run wrote, say) and folders
-   with no file in them that the ignore rules leave out. Tasks merged earlier are looked at the same way after a
+   for build output that a task's commits leave out anyway (a `__pycache__` a test run wrote, say), folders
+   with no file in them that the ignore rules leave out, and what the project's settings name under "Files a
+   command writes" (the command writes it again). Tasks merged earlier are looked at the same way after a
    start and once a day (`workroom.tidy`). The diff of a task whose worktree is gone is read in the project folder; a
    message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
    branch kept, since its work is nowhere else.
