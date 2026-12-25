@@ -118,9 +118,49 @@ It looks at the files the task changed. A rule for links also looks at the other
 
 ## What it is not
 
-A quick check is never the project's check. It does not run by itself after a turn, a task is not ready because of it,
-and Finish does not ask about it. The page shows it in the conversation as a quick check: "it found nothing in what it
-looked at", never "passed". The record keeps each run as `check.quick`.
+A quick check is never the project's check: no task is said to have passed because of it, and it lets no work in. Unless
+you choose otherwise (below), it does not run by itself after a turn, and Finish does not ask about it. The page shows it
+in the conversation as a quick check: "it found nothing in what it looked at", never "passed". The record keeps each run
+as `check.quick`.
+
+## After each turn, with the check at Finish
+
+A check that looks at everything can take many minutes, and what it said is out of date as soon as the agent changes the
+next file. In a project that has both, choose **When it runs: At Finish, the quick check after each turn** in the settings
+of the check (`check_when` is `finish`; in a plain folder the button is Keep the work):
+
+- **After each turn that changed something**, Workroom runs the quick check on what the task has changed so far. What it
+  finds goes back to the agent, as a failed check does and as many times in a row ("When the check fails"). Newer work,
+  or the full check, ends one that still runs. While it waits, behind a run of the agent's that goes on after its turn or
+  for room on the machine, the task says that it waits, and for what.
+- **At Finish the full check runs**, once, on exactly the work you finish. When none has run on that work, Finish
+  starts it and the task waits for it in the line of finished work; then it goes in by itself. The question before
+  Finish says so. Work that changed after a full check needs another. A task that changes nothing needs none.
+- **Work that clashes with newer work is combined first**, and checked once it is. With this setting its agent starts on
+  that at once when you press Finish: nobody is asked again whether to combine the two. Only where you have to choose
+  between two versions of a file does Workroom ask you. "After a clash is combined" says, as ever, whether you see
+  the result before it goes in.
+- **A task whose work copy cannot be read** keeps its place for five minutes, as that is often over soon. Then it leaves
+  the line and says what could not be read.
+- **When it fails there**, the agent gets what failed, and the task leaves the line. You press Finish again once the
+  agent has put it right, and the check runs again. The tries of the two checks are counted each alone.
+- **You look past it as before**: when the full check of this very work failed or could not run, and you press Finish
+  knowing that, it goes in. A failure counts as known once the task has left the line and says why: pressing Finish
+  again while it still stands there does not let it in.
+- **You can ask for the full check at any time**, with Run the check on a task.
+
+While a task goes through a workflow of your own, that says what comes next, and Workroom sends its agent nothing of
+what either check found; the task says so. Once the workflow is over, both go back to the agent as in every other task;
+where its last step means it was stopped, only after you press Finish on it. With either of the two other choices of When
+it runs, what a check finds in a task on a workflow of your own always waits for you.
+
+Everywhere a task is shown, in the lists, to other agents and on the command line, words of their own say which of the two
+it has had: "quick check found nothing; the full check runs when you press Finish". A step of a workflow that waits for
+the check (`run_check`) has the full one run.
+
+When the quick check is taken away, also by undoing the task that made it from your own sentences, the full check stays
+at Finish: no work goes in without it. Nothing runs after a turn then, and the settings and the project's page say so.
+Choose After each turn there to have the check run then instead. Without a check command nothing is checked at Finish.
 
 ## What your command is given
 

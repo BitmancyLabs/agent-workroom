@@ -401,6 +401,10 @@ impl Engine {
     }
 }
 
+/// Put on the project's row for [`work_note`]: the task is on a workflow of its own that is not over, and that says what
+/// follows a check, not Workroom.
+const FLOW_DECIDES: &str = "flow_decides";
+
 /// What an agent is told of the project's own steps around its work, from the project's row: the setup that ran before
 /// it started, the check run on its commits, and what Finish does. Without it an agent that cannot push, open a pull
 /// request or run a test that needs what its sandbox lacks stops to ask how to finish, when the person's Finish (or
@@ -430,6 +434,7 @@ pub(super) fn work_note(project: &Value, tools: bool, newest: bool) -> Option<St
     // A plain folder whose history Workroom keeps (`kept.rs`): its person may never have heard of a commit, a branch
     // or a pull request, so its agent is told of none, and is not sent looking for a project's tests.
     let kept = super::kept::is_kept(project);
+    let flow_decides = project[FLOW_DECIDES] == true;
     let base = word("base_branch");
     let base = if base.is_empty() {
         "the project's base branch".to_string()
@@ -465,15 +470,27 @@ pub(super) fn work_note(project: &Value, tools: bool, newest: bool) -> Option<St
         } else {
             ""
         };
-        let asked = super::check::check_when(project) == "asked";
-        let when = match (asked, kept) {
-            (true, _) => "When the person asks for it",
+        let when = super::check::check_when(project);
+        let (asked, at_finish) = (when == "asked", when == super::check::AT_FINISH);
+        let when = match (asked || at_finish, kept) {
+            (true, _) if asked => "When the person asks for it",
+            (true, false) => "When the person finishes the task, or asks for it",
+            (true, true) => "When the person keeps the work, or asks for it",
             (false, false) => "After a turn that commits work",
             (false, true) => "After a turn that changes files",
         };
         let on = if kept { "the work" } else { "the commit" };
         let rounds = super::check_fix::fix_rounds(project);
-        let back = if rounds > 0 && !asked {
+        let back = if flow_decides && !asked {
+            " What it says is not sent to you: this task's workflow says what comes next."
+                .to_string()
+        } else if rounds > 0 && at_finish {
+            let press = if kept { "Keep the work" } else { "Finish" };
+            format!(
+                " When it fails there, Workroom sends you what failed and the end of its output: fix the work and end \
+                 your turn; it runs again when the person presses {press} again."
+            )
+        } else if rounds > 0 && !asked {
             format!(
                 " When it fails, Workroom sends you the tests that failed and the end of its output (up to {rounds} \
                  times in a row): fix the work and end your turn, and it runs again."
@@ -516,11 +533,31 @@ pub(super) fn work_note(project: &Value, tools: bool, newest: bool) -> Option<St
         } else {
             "run `run-check --quick` in your shell"
         };
+        // Where the check of all the work waits for Finish, this one runs after each turn (`quick_after.rs`).
+        let by_itself = if super::check::check_when(project) != super::check::AT_FINISH {
+            String::new()
+        } else {
+            let rounds = super::check_fix::fix_rounds(project);
+            let back = if flow_decides {
+                ", and shows the person what it finds. That is not sent to you: this task's workflow says what comes next"
+                    .to_string()
+            } else if rounds > 0 {
+                format!(
+                    ", and sends you what it finds (up to {rounds} times in a row): fix that and end your turn, and it \
+                     runs again"
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                " Workroom also runs it by itself after each turn that changed something{back}."
+            )
+        };
         lines.push(format!(
             "- The project has a quick check, `{quick}`, for you to use while you work: {ask}, instead of putting a \
              command together yourself. Workroom gives it the files this task has changed so far, and you get what it \
              prints. When it finds nothing, say that it found nothing in what it looked at: it is not the project's \
-             check, and does not say that the work is finished."
+             check, and does not say that the work is finished.{by_itself}"
         ));
     }
     if kept {
@@ -588,9 +625,13 @@ impl Engine {
     /// The project's [`work_note`] for a turn of a task with a worktree; none for a quick chat.
     pub(in crate::engine) fn work_note_for(&self, ctx: &TurnCtx, tools: bool) -> Option<String> {
         let task = self.task(ctx.task_id).ok()?;
-        let project = self.row("projects", task.project_id).ok()?;
+        let mut project = self.row("projects", task.project_id).ok()?;
         if project["kind"].as_str() == Some(chats::CHATS) {
             return None;
+        }
+        // As `after_failed_check` decides it.
+        if let Ok(row) = self.row("tasks", ctx.task_id) {
+            project[FLOW_DECIDES] = json!(self.held_by_its_workflow(&row, &project).is_some());
         }
         let mut note = work_note(&project, tools, tools && !ctx.access.keeps_nothing())?;
         // A language version the project asks for that the sandbox has only older: said before the agent finds out
@@ -787,6 +828,26 @@ mod tests {
         assert!(
             asked.contains("When the person asks for it, Workroom runs the project's check")
                 && !asked.contains("times in a row")
+        );
+        // The check at Finish, the quick one after each turn: which of the two sends what back, and when.
+        let both = json!({"history": "/h", "check_command": "sh all.sh", "quick_check": "sh words.sh", "check_when": "finish", "check_fix": "3"});
+        let both = work_note(&both, true).unwrap();
+        for part in [
+            "When the person keeps the work, or asks for it, Workroom runs the project's check on the work",
+            "it runs again when the person presses Keep the work again",
+            "Workroom also runs it by itself after each turn that changed something, and sends you what it finds (up to 3 times in a row)",
+        ] {
+            assert!(both.contains(part), "{part}: {both}");
+        }
+        assert!(!quick.contains("by itself after each turn"));
+        // On a workflow that is not over nothing of either is sent to it, and it is not told that it is.
+        let own = json!({"check_command": "make ci", "quick_check": "make lint", "check_when": "finish", FLOW_DECIDES: true});
+        let own = work_note(&own, true).unwrap();
+        assert!(
+            own.contains("not sent to you: this task's workflow says what comes next")
+                && !own.contains("sends you what")
+                && !own.contains("sends you the tests"),
+            "{own}"
         );
     }
 

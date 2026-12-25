@@ -1191,7 +1191,7 @@ mod tests {
         );
         assert!(words.starts_with(SAID) && !words.contains("/usr/bin/git"));
         assert!(words.ends_with(&format!("closing part 40\n{EXIT}")));
-        let sent = check_fix::fix_prompt("make test", "it failed", &words, 1, 2);
+        let sent = check_fix::fix_prompt("make test", ("it failed", false), &words, 1, 2);
         assert!(sent.contains(TRACEBACK), "{sent}");
         // Of many failures every line is there, and the lines around add at most half (two headings aside).
         let many = failed_job(&format!("{TRACEBACK}\n").repeat(60), 40);

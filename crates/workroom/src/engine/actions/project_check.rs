@@ -504,6 +504,14 @@ impl Engine {
             };
             format!("The project's check has not run on the item's work as it is now. It last ran on an earlier commit, where it {how}.")
         };
+        // What the quick check said beside it, and that it is not this one.
+        let quick = self.quick_standing(task_id);
+        let told = match quick["words"].as_str() {
+            Some(words) => {
+                format!("{told} Of the project's quick check, which is not that check: {words}.")
+            }
+            None => told,
+        };
         let kept = json!({"what": "check", "check": check["id"], "head": check["head"], "state": check["state"], "current": current});
         (told, kept)
     }

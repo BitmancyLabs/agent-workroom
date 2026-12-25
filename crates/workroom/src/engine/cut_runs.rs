@@ -138,6 +138,10 @@ fn unended(notes: &[Value], stopped: Option<i64>) -> Vec<(i64, CutRun)> {
         else {
             continue;
         };
+        // Workroom's own, after a turn: no agent waits for it, and `quick_checks_after_restart` says how it ended.
+        if data["after_turn"] == true {
+            continue;
+        }
         let (word, quick) = match (data["check_try"].as_str(), data["check_quick"].as_str()) {
             (Some(w), _) => (w, false),
             (None, Some(w)) => (w, true),
@@ -354,6 +358,12 @@ mod tests {
             note(398, 9, json!({"check_try": CUT, "run": 4, "command": "y"})),
             note(399, 9, json!({"check_try": "running", "command": "old"})),
             note(400, 9, json!({"text": "any other note"})),
+            // Workroom's own quick check after a turn is closed by what runs it again.
+            note(
+                400,
+                9,
+                json!({"check_quick": "running", "run": 5, "command": "lint", "after_turn": true}),
+            ),
             // Went, then waited again for room on the machine: it had begun, and does not go.
             note(
                 300,

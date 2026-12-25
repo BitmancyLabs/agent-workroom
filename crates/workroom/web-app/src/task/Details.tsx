@@ -3,7 +3,7 @@
 // narrow window or a phone it opens over the conversation, the same panel.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { atRestWords, capital, CHECK_WAIT, COMMAND_WAIT, CHECK_WORDS, combinesOf, finishBack, finishPlace, isClosed, local, restWords, short, stageOf, finishCombined } from "../lib/words";
+import { atRestWords, capital, CHECK_WAIT, COMMAND_WAIT, CHECK_WORDS, combinesOf, finishBack, finishPlace, isClosed, local, QUICK_WORDS, restWords, short, stageOf, finishCombined } from "../lib/words";
 import { MoveLine } from "./MoveLine";
 import { costWords, taskCost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
@@ -127,6 +127,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
         <KV id="d-status" className="kv small" pairs={[
           ["Changes", diffPending ? "…" : files.length ? `+${add} −${del} · ${fileCount} file${fileCount === 1 ? "" : "s"}` : "none yet"],
           !chat && ["Check", checkWords, checkTone],
+          // Beside the check and never in its place: where the check waits for Finish, what the quick one said.
+          !chat && v.quick_check && ["Quick check", <span id="d-quick" title={v.quick_check.words}>{`${(QUICK_WORDS[v.quick_check.state] ?? [v.quick_check.state])[0].replace(/^quick check /, "")}${v.quick_check.current ? "" : " (earlier work)"}`}</span>],
           clashes && showWork && ["Clashes now", <span id="d-clash-count" title="How many of this task's files don't fit together with the project's newest version by themselves">{clashesInShort(clashes)}</span>, clashes.count ? "warn" : ""],
           // Said before Update or Finish is pressed: nobody else than the one who wrote the work, if it can be helped.
           combines && showWork && ["If newer work clashes", <span id="d-combines" title={combines.why ? `${combines.instead_of} wrote this work and cannot take it now: ${combines.why}` : `${combines.name} is asked to bring the two together`}>{`${combines.name} combines it${combines.instead_of ? `, as ${combines.instead_of} can't now` : ""}`}</span>],

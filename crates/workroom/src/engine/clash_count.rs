@@ -7,7 +7,8 @@
 //! - It counts what the task has **saved** (its commits) against the project's base as it is here. For a plain folder
 //!   that is the files in it as they are now, saved or not, so the answer is not kept there.
 //! - Files the project lists as written by a command (`made.rs`) are left out: Workroom writes those again itself.
-//! - It only informs: it starts nothing, holds nothing back and saves nothing.
+//! - It only informs: it starts nothing, holds nothing back and saves nothing. The line of finished work asks the same
+//!   before it has work checked (`Engine::finish_does_not_fit`).
 //!
 //! Area: Finish.
 
@@ -40,7 +41,7 @@ impl Engine {
         }))
     }
 
-    fn beside_newest(&self, task_id: i64) -> R<worktree::Beside> {
+    pub(super) fn beside_newest(&self, task_id: i64) -> R<worktree::Beside> {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let work = Path::new(task["worktree"].as_str().unwrap_or(""));

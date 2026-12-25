@@ -50,8 +50,20 @@ pub fn standing(status: &Value) -> String {
         "interrupted" => "needs you: cut when Workroom stopped, and does not go on by itself",
         "check_failed" => "its check did not pass",
         "check_unsure" => "its check is not known to have passed: look at it",
-        "ready" if text(&status["move"], "who") == "maker" => "its work is ready to finish",
-        "ready" => "ready for you to finish",
+        "quick_check_found" => "its quick check found something; its full check has not run",
+        "ready" => {
+            let ready = if text(&status["move"], "who") == "maker" {
+                "its work is ready to finish"
+            } else {
+                "ready for you to finish"
+            };
+            // Not a word of a check that passed: only the quick one has looked.
+            let quick = plain(text(&status["quick_check"], "words"));
+            if !quick.is_empty() {
+                return format!("{ready}; {quick}");
+            }
+            ready
+        }
         "answer" => "its answer is ready to read, no file changed",
         "ended" => "at the end of its workflow, with nothing to bring in",
         "answered" => "answered",
@@ -337,6 +349,10 @@ pub fn show(status: &Value, page: &str) -> String {
             check_words(check, text(status, "standing") == "finished")
         ));
     }
+    let quick = &status["quick_check"];
+    if !quick.is_null() {
+        out.push_str(&quick_words(quick));
+    }
     let after = &status["after_finish"];
     if !after.is_null() {
         out.push_str(&format!(
@@ -513,10 +529,47 @@ fn check_words(check: &Value, finished: bool) -> String {
     out
 }
 
+/// The quick check that Workroom ran after a turn, which is no check: when the one of all the work comes is said with it.
+fn quick_words(quick: &Value) -> String {
+    let mut out = format!(
+        "\nNot checked in full: {}: {}\n",
+        plain(text(quick, "words")),
+        plain(text(quick, "command")).replace('\n', " ")
+    );
+    out.push_str(&indented(text(quick, "why"), "  "));
+    out.push_str(&indented(text(quick, "output"), "  | "));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_quick_check_does_not_read_like_a_check() {
+        let words = "quick check found nothing; the full check runs when you press Finish";
+        let quick = json!({"id": 5, "title": "T", "standing": "ready",
+            "quick_check": {"state": "nothing", "words": words, "command": "sh words.sh", "why": "", "output": ""}});
+        assert!(standing(&quick).contains(words));
+        let mut makers = quick.clone();
+        makers["move"] = json!({"who": "maker"});
+        assert_eq!(
+            standing(&makers),
+            format!("its work is ready to finish; {words}")
+        );
+        let said = show(&quick, "PAGE");
+        assert!(
+            said.contains(&format!("Not checked in full: {words}: sh words.sh")),
+            "{said}"
+        );
+        assert!(!said.contains("Check passed") && !said.contains("passed"));
+        // With no quick check told of, it is as it was.
+        assert_eq!(
+            standing(&json!({"standing": "ready"})),
+            "ready for you to finish"
+        );
+    }
 
     #[test]
     fn a_finished_tasks_check_from_before_finish_does_not_read_like_a_fault() {
@@ -627,6 +680,7 @@ mod tests {
             "stopped",
             "interrupted",
             "check_failed",
+            "quick_check_found",
             "discarded",
             "?",
         ] {

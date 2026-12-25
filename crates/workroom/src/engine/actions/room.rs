@@ -296,6 +296,7 @@ impl Engine {
             || lock(&self.following).contains_key(&id)
             || lock(&self.bringing).contains_key(&id)
             || lock(&self.checking).contains_key(&id)
+            || self.quick_after_runs(id)
             || Flow::of(task).0["running"].is_object()
             || self.is_finishing(id)
             || resumes()
