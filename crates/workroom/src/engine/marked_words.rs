@@ -24,21 +24,208 @@ pub(super) struct Mark {
     pub(super) moved: bool,
 }
 
-/// Where marked words stand. A place in a document (a paragraph, a table's cell) would be one more kind.
+/// Where marked words stand.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Place {
     /// In what an agent said: the number of that event.
     Answer { entry: i64 },
-    /// Lines of the task's change, as they were read at `commit`.
+    /// Lines of the task's change: the first and the last, counted in the file as it was before the change, and as it is
+    /// after it.
     Lines {
-        path: String,
-        /// The project the file is in, where that is not the task's own: its number and its name.
-        project: Option<(i64, String)>,
-        commit: String,
-        /// The first and the last line, counted in the file as it was before the change, and as it is after it.
-        old: Option<(u64, u64)>,
-        new: Option<(u64, u64)>,
+        file: InFile,
+        old: Option<Span>,
+        new: Option<Span>,
     },
+    /// Words of a document as it is drawn: the heading above them, their paragraphs counted from the first (headings,
+    /// list items and table rows are ones too), and their lines in the file where it is plain text.
+    Passage {
+        file: InFile,
+        heading: String,
+        paragraphs: Option<Span>,
+        lines: Option<Span>,
+        /// The change took them out.
+        gone: bool,
+    },
+    /// A block of a table's cells: its first and its last, each as row and column from 1, and the sheet it is on.
+    Cells {
+        file: InFile,
+        sheet: Option<String>,
+        from: (u64, u64),
+        to: (u64, u64),
+    },
+}
+
+/// The first and the last.
+type Span = (u64, u64);
+
+/// The file a place is in, as the person read it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct InFile {
+    pub(super) path: String,
+    /// The project the file is in, where that is not the task's own: its number and its name.
+    pub(super) project: Option<(i64, String)>,
+    pub(super) commit: String,
+}
+
+impl InFile {
+    fn of(at: &Value) -> Option<InFile> {
+        Some(InFile {
+            path: at["path"].as_str().filter(|p| !p.is_empty())?.to_string(),
+            project: at["project"]
+                .as_i64()
+                .map(|id| (id, at["of"].as_str().unwrap_or("").to_string())),
+            commit: at["commit"].as_str().filter(|c| is_commit(c))?.to_string(),
+        })
+    }
+}
+
+impl Place {
+    fn of(at: &Value) -> Option<Place> {
+        Some(match at["kind"].as_str()? {
+            "answer" => Place::Answer {
+                entry: at["entry"].as_i64().filter(|n| *n > 0)?,
+            },
+            "lines" => {
+                let (old, new) = (range(&at["old"]), range(&at["new"]));
+                old.or(new)?;
+                Place::Lines {
+                    file: InFile::of(at)?,
+                    old,
+                    new,
+                }
+            }
+            "passage" => Place::Passage {
+                file: InFile::of(at)?,
+                heading: at["heading"].as_str().unwrap_or("").to_string(),
+                paragraphs: range(&at["paragraphs"]),
+                lines: range(&at["lines"]),
+                gone: at["gone"] == json!(true),
+            },
+            "cells" => {
+                let (rows, columns) = (range(&at["rows"])?, range(&at["columns"])?);
+                Place::Cells {
+                    file: InFile::of(at)?,
+                    sheet: at["sheet"].as_str().map(str::to_string),
+                    from: (rows.0, columns.0),
+                    to: (rows.1, columns.1),
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// The file it is in; an answer is in none.
+    pub(super) fn file(&self) -> Option<&InFile> {
+        match self {
+            Place::Answer { .. } => None,
+            Place::Lines { file, .. } | Place::Passage { file, .. } | Place::Cells { file, .. } => {
+                Some(file)
+            }
+        }
+    }
+
+    pub(super) fn file_mut(&mut self) -> Option<&mut InFile> {
+        match self {
+            Place::Answer { .. } => None,
+            Place::Lines { file, .. } | Place::Passage { file, .. } | Place::Cells { file, .. } => {
+                Some(file)
+            }
+        }
+    }
+
+    fn json(&self) -> Value {
+        let mut at = match self {
+            Place::Answer { entry } => return json!({"kind": "answer", "entry": entry}),
+            Place::Lines { old, new, .. } => json!({"kind": "lines", "old": old, "new": new}),
+            Place::Passage {
+                heading,
+                paragraphs,
+                lines,
+                gone,
+                ..
+            } => {
+                json!({"kind": "passage", "heading": heading, "paragraphs": paragraphs, "lines": lines, "gone": gone.then_some(true)})
+            }
+            Place::Cells {
+                sheet, from, to, ..
+            } => {
+                json!({"kind": "cells", "sheet": sheet, "rows": [from.0, to.0], "columns": [from.1, to.1]})
+            }
+        };
+        if let Some(file) = self.file() {
+            at["path"] = json!(file.path);
+            at["commit"] = json!(file.commit);
+            if let Some((id, name)) = &file.project {
+                at["project"] = json!(id);
+                at["of"] = json!(name);
+            }
+        }
+        if let Some(at) = at.as_object_mut() {
+            at.retain(|_, v| !v.is_null());
+        }
+        at
+    }
+
+    /// What of the file it is, for the agent: "line 3", "paragraph 2, under the heading “Costs”", "cells B4 to C9".
+    fn part(&self) -> String {
+        let span = |one: &str, (from, to): &Span| match from == to {
+            true => format!("{one} {from}"),
+            false => format!("{one}s {from} to {to}"),
+        };
+        match self {
+            Place::Answer { .. } => String::new(),
+            Place::Lines { old, new, .. } => match (old, new) {
+                (Some(old), Some(new)) => format!(
+                    "{} as the file is now, {} as it was before the change",
+                    span("line", new),
+                    span("line", old)
+                ),
+                (Some(old), None) => format!("{} as it was before the change", span("line", old)),
+                (None, Some(new)) => span("line", new),
+                (None, None) => String::new(),
+            },
+            Place::Passage {
+                heading,
+                paragraphs,
+                lines,
+                gone,
+                ..
+            } => {
+                let mut said = Vec::new();
+                if let Some(n) = paragraphs {
+                    said.push(format!("{} counted from its start", span("paragraph", n)));
+                }
+                if let Some(n) = lines {
+                    said.push(span("line", n));
+                }
+                if !heading.is_empty() {
+                    said.push(format!("under the heading {}", one_line(heading)));
+                }
+                if *gone {
+                    said.push("taken out by the change".into());
+                }
+                match said.is_empty() {
+                    true => "as it is drawn".into(),
+                    false => said.join(", "),
+                }
+            }
+            Place::Cells {
+                sheet, from, to, ..
+            } => {
+                let name = |(row, column): &(u64, u64)| {
+                    format!("{}{row}", ::office::excel::letters(*column as usize - 1))
+                };
+                let cells = match from == to {
+                    true => format!("cell {}", name(from)),
+                    false => format!("cells {} to {}", name(from), name(to)),
+                };
+                match sheet {
+                    Some(sheet) => format!("sheet {}, {cells}", one_line(sheet)),
+                    None => cells,
+                }
+            }
+        }
+    }
 }
 
 /// A text as lines: every sign that a program may take for the end of a line ends one, and no other control character
@@ -74,32 +261,7 @@ fn is_commit(text: &str) -> bool {
 impl Mark {
     /// One mark as the page sends it, or as it was kept ([`Mark::json`]); none where it names no place or no words.
     pub(super) fn of(v: &Value) -> Option<Mark> {
-        let at = &v["at"];
-        let at = match at["kind"].as_str()? {
-            "answer" => Place::Answer {
-                entry: at["entry"].as_i64().filter(|n| *n > 0)?,
-            },
-            "lines" => Place::Lines {
-                path: at["path"].as_str().filter(|p| !p.is_empty())?.to_string(),
-                project: at["project"]
-                    .as_i64()
-                    .map(|id| (id, at["of"].as_str().unwrap_or("").to_string())),
-                commit: at["commit"].as_str().filter(|c| is_commit(c))?.to_string(),
-                old: range(&at["old"]),
-                new: range(&at["new"]),
-            },
-            _ => return None,
-        };
-        if matches!(
-            &at,
-            Place::Lines {
-                old: None,
-                new: None,
-                ..
-            }
-        ) {
-            return None;
-        }
+        let at = Place::of(&v["at"])?;
         let words = plain(v["words"].as_str()?);
         let (words, cut) = cut_at_most(words.trim_matches('\n').trim_end());
         if words.trim().is_empty() {
@@ -117,69 +279,27 @@ impl Mark {
 
     /// As it is kept with a message that waits, and as the conversation shows it.
     fn json(&self) -> Value {
-        let at = match &self.at {
-            Place::Answer { entry } => json!({"kind": "answer", "entry": entry}),
-            Place::Lines {
-                path,
-                project,
-                commit,
-                old,
-                new,
-            } => {
-                let mut at = json!({"kind": "lines", "path": path, "commit": commit});
-                if let Some((id, name)) = project {
-                    at["project"] = json!(id);
-                    at["of"] = json!(name);
-                }
-                for (side, lines) in [("old", old), ("new", new)] {
-                    if let Some((from, to)) = lines {
-                        at[side] = json!([from, to]);
-                    }
-                }
-                at
-            }
-        };
-        json!({"at": at, "words": self.words, "cut": self.cut, "remark": self.remark})
+        json!({"at": self.at.json(), "words": self.words, "cut": self.cut, "remark": self.remark})
     }
 
     /// Where the words stand, for the agent.
     pub(super) fn place(&self) -> String {
-        let (path, project, commit, old, new) = match &self.at {
-            Place::Answer { .. } => return "From an answer in this conversation".into(),
-            Place::Lines {
-                path,
-                project,
-                commit,
-                old,
-                new,
-            } => (path, project, commit, old, new),
+        let Some(file) = self.at.file() else {
+            return "From an answer in this conversation".into();
         };
-        let lines = |(from, to): &(u64, u64)| match from == to {
-            true => format!("line {from}"),
-            false => format!("lines {from} to {to}"),
-        };
-        let which = match (old, new) {
-            (Some(old), Some(new)) => format!(
-                "{} as the file is now, {} as it was before the change",
-                lines(new),
-                lines(old)
-            ),
-            (Some(old), None) => format!("{} as it was before the change", lines(old)),
-            (None, Some(new)) => lines(new),
-            (None, None) => String::new(),
-        };
-        let project = match project {
+        let project = match &file.project {
             Some((_, name)) => format!(" in the project {}", one_line(name)),
             None => String::new(),
         };
-        let short = &commit[..commit.len().min(7)];
+        let short = &file.commit[..file.commit.len().min(7)];
         let moved = match self.moved {
             true => " The file has changed since then.",
             false => "",
         };
         format!(
-            "From the file {}{project}, {which}, read at commit {short}.{moved}",
-            one_line(path)
+            "From the file {}{project}, {}, read at commit {short}.{moved}",
+            one_line(&file.path),
+            self.at.part()
         )
     }
 }

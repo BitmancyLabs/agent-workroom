@@ -908,6 +908,12 @@ button:is(.too-big-delete, .put-back, .disk-short-clear) { margin-top:6px; text-
 .preview-table tr.del td { background:var(--bad-soft); color:var(--muted-foreground); } .preview-table td.changed { background:var(--ok-soft); }
 .preview-table td .was { display:block; font-size:11px; color:var(--bad-ink); }
 .preview-table tbody th { font-weight:400; color:var(--muted-foreground); }
+/* Cells picked to reply to (task/MarkCells.tsx); the handle at their corner takes more of them along by touch. */
+.markable { outline:none; } .markable:focus-visible, .markable table:focus-visible { outline:2px solid var(--wb-accent); outline-offset:-2px; }
+.markable.picking { user-select:none; -webkit-user-select:none; } .markable [data-c] { cursor:cell; }
+.preview-table [data-c].picked { background:var(--wb-tint); box-shadow:inset 0 0 0 1px var(--wb-accent); position:relative; }
+.cell-grip { position:absolute; right:0; bottom:0; width:36px; height:36px; max-height:100%; touch-action:none; z-index:1; }
+.cell-grip::after { content:""; position:absolute; right:1px; bottom:1px; width:12px; height:12px; border-radius:50%; background:var(--wb-accent); border:2px solid var(--card); }
 .preview-sheets { display:flex; flex-direction:column; gap:14px; } .preview-sheets h5 { margin:0 0 6px; font-size:13px; }
 .preview-doc { display:flex; flex-direction:column; gap:6px; } .preview-doc p { margin:0; white-space:pre-wrap; padding:2px 6px; border-radius:4px; }
 .preview-doc .doc-h { font-weight:600; margin-top:8px; } .preview-doc .doc-h0 { font-size:19px; } .preview-doc .doc-h1 { font-size:17px; } .preview-doc .doc-h2 { font-size:15px; }

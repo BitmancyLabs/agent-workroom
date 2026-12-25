@@ -2260,7 +2260,7 @@ contents.
 
 ### Reply to the exact words
 
-Mark words in an agent's answer, or lines of a task's change under Changes, and press **Reply to this**: say what you
+Mark words in an agent's answer, lines of a task's change under Changes, or a place in a document it wrote, and press **Reply to this**: say what you
 think of them, and press **Add**. They stand above the reply box, in the order of the conversation or the file, until you send
 the message; with nothing else in the box they go alone. **Send** in the small box sends at once. At most 20 places go with one
 message, each with up to 4,000 characters.
@@ -2268,11 +2268,18 @@ message, each with up to 4,000 characters.
 - Lines are marked with the mouse, by a press on a line's number (with Shift, up to that line), or with the arrow keys
   once the lines have the keyboard: Shift takes more along, Enter replies. They always go whole, with lines taken out and
   lines that did not change too. The [key](keyboard.md) Ctrl F2 opens the box for what is marked.
-- A press on a marked place, above the box or in the message you sent, brings its words back into view. Lines the agent has
-  changed since are not there any more, and the page says so.
+- Where a file under Changes is shown as what it is (its Preview), mark the words themselves: in a Markdown file, or a Word
+  document. With the keyboard there, Up and Down mark one paragraph after another, Shift takes more along, Enter replies.
+  The place is the nearest heading and the paragraph's number, or its lines in the file where that is plain text.
+- In a table, a CSV file or a sheet of an Excel workbook, mark one cell or a block of them: with a drag of the mouse, with
+  the arrow keys and Shift, or by touch with a tap and then the handle at the cell's corner. They are named as in a
+  spreadsheet, B4 or B4 to C9, with the sheet; the agent gets their values as a small table. A picture, and a file that can
+  only be saved, have nothing to mark.
+- A press on a marked place, above the box or in the message you sent, brings its words back into view. Where the agent has
+  changed them since, the page says so.
 - What you marked is kept with the words you have not sent, in this browser's tab.
 - Every agent program gets the same text: each place is quoted, with `>` before every line of it, and says where it is from: an
-  answer in this conversation, or the file, its lines and the commit you read them at, and that the file has changed since
+  answer in this conversation, or the file, its lines, paragraph or cells and the commit you read them at, and that the file has changed since
   when it has. Your own remark follows each. Words that came from a file or an agent cannot end their own quotation, so
   they are not taken for yours.
 - The conversation shows what you marked with your message. The record says only how many places went with it.

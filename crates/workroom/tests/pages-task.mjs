@@ -219,8 +219,8 @@ try {
   await b.click('#rv-files [data-file="list.csv"]');
   await b.wait('#preview[data-preview="table"] table', 10000);
   const rows = await b.evaluate("[...document.querySelectorAll('#preview tbody tr')].map((r) => [r.className, ...[...r.cells].map((c) => c.innerText)].join('|'))");
-  ok(await b.text("#preview thead") === "name\tkind" && JSON.stringify(rows) === JSON.stringify(["|fern|plant", "add|moss, green|plant"]),
-    "a CSV file is a table, a quoted comma kept in its cell, and the new row marked", `${await b.text("#preview thead")} ${JSON.stringify(rows)}`);
+  ok(await b.text("#preview thead") === "A\tB\n1\tname\tkind" && JSON.stringify(rows) === JSON.stringify(["|2|fern|plant", "add|3|moss, green|plant"]),
+    "a CSV file is a table with a spreadsheet's letters and numbers, a quoted comma kept in its cell, and the new row marked", `${await b.text("#preview thead")} ${JSON.stringify(rows)}`);
   await b.click('#rv-files [data-file="cover.png"]');
   await b.wait('#preview[data-preview="image"] img', 10000);
   const pics = await b.evaluate("[...document.querySelectorAll('#preview figure')].map((f) => f.innerText.trim() + ':' + (f.querySelector('img').naturalWidth))");

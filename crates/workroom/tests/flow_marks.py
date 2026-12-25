@@ -126,6 +126,13 @@ def marks(base, others):
               "lines are told with their file, their number, the commit they were read at, and that the file changed since", first)
         check("b.txt" in second and "> +two" in second and "has changed" not in second, "and of a file that did not change, nothing of that", second)
         check(" + is a line that was added" in text, "the signs before the lines are explained", text[:500])
+        n = len(h.task(t)["turns"])
+        spot = lambda kind, words, **at: {"mark": {"at": {"kind": kind, "path": "a.txt", "commit": head, **at}, "words": words, "remark": "Dear"}}
+        h.prompt(t, "tail [The person replies to", attachments=[spot("passage", "one", heading="Costs", lines=[4, 5]), spot("cells", "1 | 2", sheet="May", rows=[4, 4], columns=[2, 3])])
+        text = told(h.wait(t, lambda v: idle(v) and len(v["turns"]) == n + 1))
+        check("lines 4 to 5, under the heading “Costs”, read at commit " + head[:7] + ". The file has changed since then.\n> one" in text
+              and "sheet “May”, cells B4 to C4, read at commit " + head[:7] + ". The file has changed since then.\n> 1 | 2" in text and "with | between two cells" in text,
+              "a place in a document is told with its heading, a table's cells with their sheet, and that the file changed since", text)
         work = git(v["task"]["worktree"], "status", "--porcelain") + git(v["task"]["worktree"], "ls-tree", "-r", "--name-only", "HEAD")
         check(".workroom" not in work, "nothing of a mark goes into the work copy", work)
     finally:

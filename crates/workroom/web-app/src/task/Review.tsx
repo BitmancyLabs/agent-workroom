@@ -10,7 +10,7 @@ import { actionWords, useRecordActions } from "../lib/recordWords";
 import { Markdown } from "../lib/Markdown";
 import { useVerified } from "../lib/record";
 import { fileIdOf, MarkLines } from "./MarkLines";
-import type { Mark } from "../lib/marks";
+import type { InFile, Mark } from "../lib/marks";
 import { toast } from "../lib/toast";
 import { countOfWork, Diff, filesWord, partsOf, shownPath, type DiffFile, type Size } from "./Diff";
 import { FilePreview, previewOf } from "./Preview";
@@ -33,7 +33,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
   useEffect(() => { if (picked && !files.some((f) => f.id === picked)) setFile(null); }, [files, picked]);
   useEffect(() => {
-    if (toLines?.at.kind !== "lines" || !diff) return;
+    if (!toLines || toLines.at.kind === "answer" || !diff) return;
     const its = fileIdOf(toLines.at);
     if (files.some((f) => f.id === its)) return setFile(its);
     toast(`${toLines.at.path} is no longer part of the change.`, true);
@@ -121,7 +121,8 @@ function ShownChange({ id, diff, files, file, chat, replies, toLines, onWent }: 
   id: number; diff: any; files: DiffFile[]; file: string | null; chat: boolean; replies: boolean; toLines: Mark | null; onWent: () => void;
 }) {
   const [raw, setRaw] = useState(false);
-  useEffect(() => { if (toLines) setRaw(true); }, [toLines]);
+  // Lines are shown in the diff, words and cells in the file as it is drawn.
+  useEffect(() => { if (toLines) setRaw(toLines.at.kind === "lines"); }, [toLines]);
   const headOf = (f: DiffFile): string => (f.of ? partsOf(diff).find((p) => p.project_id === f.of?.id)?.head : diff?.head) ?? "";
   const one = file ? files.find((f) => f.id === file) : undefined;
   // The diff of the project it is in: the task's own, or another that the task changes too.
@@ -129,13 +130,20 @@ function ShownChange({ id, diff, files, file, chat, replies, toLines, onWent }: 
   const of = { task: id, project: one?.of?.id };
   const previewed = one && (chat || previewOf(one.path)) && its?.head ? one.path : null;
   const saved = one && its?.head && stillThere(its).includes(one.path) ? one.path : null;
+  const inWords = toLines && file && toLines.at.kind !== "answer" && toLines.at.kind !== "lines" && fileIdOf(toLines.at as InFile) === file ? toLines : null;
+  // Its file is open and is no longer one that is drawn.
+  useEffect(() => { if (inWords && !previewed) onWent(); }, [inWords, previewed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const marks = previewed && (replies || inWords) ? {
+    task: id, replies, onWent, to: inWords,
+    file: { path: previewed, ...(one?.of ? { project: one.of.id, of: one.of.name } : {}), commit: its.head },
+  } : undefined;
   return (
     <div className="box rv-diff">
       <div className="rv-diff-head"><span id="rv-file" className="mono">{files.length ? (one ? shownPath(one) : filesWord(files.length)) : ""}</span>
         {previewed ? <PreviewOrDiff raw={raw} setRaw={setRaw} /> : null}
         {saved ? <button id="rv-save" type="button" title="Save this file on the device you are at" onClick={() => void saveWhole(of, saved, its.head)}>Save</button> : null}
         <span id="rv-cut" className="dim small">{[diff, ...partsOf(diff)].some((d) => d?.cut) ? "the patch is cut for length" : ""}</span></div>
-      {previewed && !raw ? <FilePreview of={of} path={previewed} head={its.head} />
+      {previewed && !raw ? <FilePreview key={file} of={of} path={previewed} head={its.head} marks={marks} />
         : diff ? (replies && files.length || toLines ? <MarkLines task={id} files={files} file={file} commitOf={headOf} replies={replies} toLines={toLines} onWent={onWent} /> : <Diff files={files} file={file} />)
         : <div id="diff" className="diff numbered" />}
     </div>

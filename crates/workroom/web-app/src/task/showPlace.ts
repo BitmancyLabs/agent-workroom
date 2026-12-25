@@ -7,11 +7,14 @@ const MARK = "found-words";
 /** What the page adds to a text that is shown, and no reader takes for a part of it. */
 export const ADDED = ".ln, [aria-hidden=true]";
 
+/** What stands between words, or between the cells of a table where they are written down (`wordsOf`, marking.ts). */
+const BETWEEN = /[\s|]+/g;
+
 /** Where `words` stand first in what `el` shows, or after it in `within`: in any letter case, also across bold or a link,
- *  and across paragraphs and lines, however the words are spaced there. Null where the message is written otherwise than
+ *  and across paragraphs, lines and a table's cells, however the words are spaced there. Null where the message is written otherwise than
  *  it shows (Markdown's own signs between the words). */
 function rangeOf(el: HTMLElement, words: string, within: HTMLElement): Range | null {
-  const q = words.toLowerCase().replace(/\s+/g, "");
+  const q = words.toLowerCase().replace(BETWEEN, "");
   // Every character that shows, but for spaces, and where it stands. What the page adds (a line's number) is none of it.
   let text = "";
   const at: [Text, number][] = [];
@@ -22,7 +25,7 @@ function rangeOf(el: HTMLElement, words: string, within: HTMLElement): Range | n
     if (n.parentElement?.closest(ADDED)) continue;
     for (let i = 0; i < n.data.length; i++) {
       const c = n.data[i].toLowerCase();
-      if (c.length === 1 && c.trim()) { text += c; at.push([n, i]); }
+      if (c.length === 1 && c.trim() && c !== "|") { text += c; at.push([n, i]); }
     }
   }
   const from = q ? text.indexOf(q) : -1;

@@ -12,14 +12,14 @@
 // - Where a file is shown that points to files beside it (a project's notes), the place that shows it says what opens
 //   such a link (`open`); anywhere else it stays words.
 // - A wide code block or table scrolls in its own box, so the conversation never scrolls sideways on a phone.
-import { createContext, memo, useContext, type ReactNode } from "react";
+import { createContext, memo, useContext, useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { splitHead } from "./frontMatter";
 
 type Node = {
-  type: string; value?: string; children?: Node[]; url?: string; title?: string | null; alt?: string | null; lang?: string | null; meta?: string | null;
+  type: string; data?: { hProperties?: Record<string, string> }; value?: string; children?: Node[]; url?: string; title?: string | null; alt?: string | null; lang?: string | null; meta?: string | null;
   align?: (string | null)[]; identifier?: string; label?: string | null; position?: { start: { offset?: number; line?: number }; end: { offset?: number; line?: number } };
 };
 
@@ -53,6 +53,21 @@ function wrapped() {
     };
     walk(tree);
   };
+}
+
+// Where a file's words can be marked and replied to (task/MarkWords.tsx), each piece of it says which lines of the file it
+// stands on. `before`: the lines above the text, of the file's head.
+function lined(before: number) {
+  const say = (n: Node, from = n) => {
+    if (from.position) n.data = { ...n.data, hProperties: { ...n.data?.hProperties, "data-lines": `${(from.position.start.line ?? 1) + before}-${(from.position.end.line ?? 1) + before}` } };
+  };
+  const walk = (n: Node) => {
+    if (/^(paragraph|heading|code|tableRow)$/.test(n.type)) say(n);
+    // A short item is drawn without a paragraph in it.
+    else if (n.type === "listItem" && n.children?.[0]?.type === "paragraph") say(n, n.children[0]);
+    n.children?.forEach(walk);
+  };
+  return (tree: Node) => walk(tree);
 }
 
 // For a card the person answers: Markdown leaves some of what was written out of sight (where a link leads, a note no
@@ -118,24 +133,27 @@ const ALL_SEEN = [remarkGfm, remarkBreaks, htmlAsText, nothingHidden];
 const OF_A_FILE = [remarkGfm, wrapped, remarkBreaks, htmlAsText];
 
 /** `answered`: the text is on a card that waits for the person's answer, so nothing of it may be out of sight.
- *  `file`: it stands in a file, whose lines may be kept to a width. */
-export const Markdown = memo(function Markdown({ text, className, id, answered, file }: { text: string; className?: string; id?: string; answered?: boolean; file?: boolean }) {
+ *  `file`: it stands in a file, whose lines may be kept to a width. `before`: each piece says its lines in that file, which
+ *  has so many above this text. */
+export const Markdown = memo(function Markdown({ text, className, id, answered, file, before }: { text: string; className?: string; id?: string; answered?: boolean; file?: boolean; before?: number }) {
+  const ofFile = useMemo(() => (before === undefined ? OF_A_FILE : [...OF_A_FILE, () => lined(before)]), [before]);
   return (
     <div className={`md${className ? ` ${className}` : ""}`} id={id}>
-      <ReactMarkdown remarkPlugins={answered ? ALL_SEEN : file ? OF_A_FILE : PLUGINS} components={parts} urlTransform={keep}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={answered ? ALL_SEEN : file ? ofFile : PLUGINS} components={parts} urlTransform={keep}>{text}</ReactMarkdown>
     </div>
   );
 });
 
 /** A Markdown file read whole: the names and values it begins with, when it has such a head, as a quiet list, then its
  *  text. `open` is what a link to a file beside it does; `typed` says that it is no file but text typed into a box, whose
- *  every line break shows. */
-export function MarkdownFile({ text, className, id, open, typed }: { text: string; className?: string; id?: string; open?: OpenBeside; typed?: boolean }) {
+ *  every line break shows; `lines`, that each piece says which lines of the file it stands on. */
+export function MarkdownFile({ text, className, id, open, typed, lines }: { text: string; className?: string; id?: string; open?: OpenBeside; typed?: boolean; lines?: boolean }) {
   const { head, body } = splitHead(text);
+  const above = lines ? text.slice(0, text.length - body.length).split("\n").length - 1 : undefined;
   return (
     <div id={id} className={className}>
-      {head.length ? <dl className="md-head">{head.map(([name, value], i) => <div key={i}>{name ? <dt>{name}</dt> : null}<dd>{value}</dd></div>)}</dl> : null}
-      <Beside value={open}><Markdown text={body} file={!typed} /></Beside>
+      {head.length ? <dl className="md-head" data-lines={above ? `1-${above}` : undefined}>{head.map(([name, value], i) => <div key={i}>{name ? <dt>{name}</dt> : null}<dd>{value}</dd></div>)}</dl> : null}
+      <Beside value={open}><Markdown text={body} file={!typed} before={above} /></Beside>
     </div>
   );
 }
