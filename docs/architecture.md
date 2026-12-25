@@ -565,7 +565,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    message to it makes worktree and branch again from the base branch. A discarded task's worktree is removed and its
    branch kept, since its work is nowhere else.
    For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
-   (`engine/publish.rs`): `git push REMOTE BRANCH`, and for the second `gh pr create --draft` after it, run on this
+   (`engine/publish.rs`): `git push REMOTE COMMIT:refs/heads/BRANCH`, and for the second `gh pr create --draft` after
+   it. The commit is one for the whole work, in the person's name (`worktree::one_commit`), and a later one goes on top of
+   it: the commits of the task's turns stay here, since they hold what a turn wrote and a later one took out, a secret
+   too. The base's own commits that are not online yet go along, and the page names them. Both commands run on this
    machine outside the sandbox, in the project folder, as the person would type them there, with their own git and gh
    sign-in and their own git hooks (a pre-push check is theirs and is not gone around; the worktree is never the
    folder they run in, so no hook is read from the agent's files). Only the person's press starts them: the page shows

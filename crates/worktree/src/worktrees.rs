@@ -35,7 +35,7 @@ pub fn worktree_add(
     base: &str,
 ) -> Result<String, String> {
     let base_sha = base_tip(repo, base)?;
-    worktree_add_at(repo, worktree, branch, &base_sha)?;
+    add_new(repo, worktree, branch, &base_sha)?;
     Ok(base_sha)
 }
 
@@ -48,13 +48,19 @@ pub fn base_tip(repo: &Path, base: &str) -> Result<String, String> {
     .map_err(|_| format!("the base branch {base} is not in the repository"))
 }
 
-/// A new worktree on a new branch, from `commit`, given as its full name.
+/// A new worktree on a new branch, from `commit`, given as its full name, for work that begins. Other work may have had
+/// the branch's name and been sent as it: a push of this one doesn't follow that.
 pub fn worktree_add_at(
     repo: &Path,
     worktree: &Path,
     branch: &str,
     commit: &str,
 ) -> Result<(), String> {
+    add_new(repo, worktree, branch, commit)?;
+    forget_sent(repo, None, branch)
+}
+
+fn add_new(repo: &Path, worktree: &Path, branch: &str, commit: &str) -> Result<(), String> {
     let wt = worktree.to_string_lossy();
     alone(repo, || {
         git(repo, &["worktree", "add", "-b", branch, &wt, commit])

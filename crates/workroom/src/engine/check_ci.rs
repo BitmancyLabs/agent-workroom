@@ -97,21 +97,21 @@ fn again_once(project: &Value) -> bool {
 /// A GitHub repository's owner and name from a remote's address (`https://github.com/o/r.git`, or an ssh one, scp-like
 /// or `ssh://`); None for any other host, or a name gh could take for something else.
 pub(super) fn github_repo(url: &str) -> Option<(String, String)> {
-    let path = if let Some(i) = url.find("://") {
+    let (host, owner, repo) = hosted_repo(url)?;
+    let host = host.split(':').next()?;
+    host.eq_ignore_ascii_case("github.com")
+        .then_some((owner, repo))
+}
+
+/// The host (with a port that is written), owner and name in a remote's address, whoever hosts it.
+pub(super) fn hosted_repo(url: &str) -> Option<(String, String, String)> {
+    let (host, path) = if let Some(i) = url.find("://") {
         let rest = &url[i + 3..];
         let end = rest.find('/')?;
-        let host = rest[..end].rsplit('@').next()?;
-        let host = host.split(':').next()?;
-        if !host.eq_ignore_ascii_case("github.com") {
-            return None;
-        }
-        &rest[end + 1..]
+        (rest[..end].rsplit('@').next()?, &rest[end + 1..])
     } else {
         let (who, path) = url.split_once(':')?;
-        if !who.rsplit('@').next()?.eq_ignore_ascii_case("github.com") {
-            return None;
-        }
-        path
+        (who.rsplit('@').next()?, path)
     };
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
@@ -122,7 +122,7 @@ pub(super) fn github_repo(url: &str) -> Option<(String, String)> {
             && n.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
     };
-    (fine(owner) && fine(repo)).then(|| (owner.to_string(), repo.to_string()))
+    (fine(owner) && fine(repo)).then(|| (host.to_string(), owner.to_string(), repo.to_string()))
 }
 
 /// Why the push of the commit to check did not go, in one plain line: GitHub's own refusal of access, or the person's
