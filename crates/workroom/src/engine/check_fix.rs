@@ -513,7 +513,7 @@ pub(super) fn playwright_browsers() -> Option<PathBuf> {
     let named = std::env::var_os("PLAYWRIGHT_BROWSERS_PATH")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute());
-    let default = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/ms-playwright"));
+    let default = crate::paths::user_home().map(|h| h.join(".cache/ms-playwright"));
     [named, default]
         .into_iter()
         .flatten()

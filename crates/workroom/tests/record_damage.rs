@@ -105,7 +105,7 @@ fn the_report_names_the_file_by_its_absolute_path() {
     let home = demo_home("r6");
     let parent = home.parent().unwrap();
     let rel = home.file_name().unwrap().to_str().unwrap();
-    let o = std::process::Command::new(bin())
+    let o = program()
         .args(["record", "verify", "--home", rel])
         .current_dir(parent)
         .output()

@@ -21,10 +21,25 @@ pub struct Run {
     pub stderr: String,
 }
 
+/// The program, with a home folder that has nothing in it: not the settings or the data of this computer's Workroom.
+pub fn program() -> Command {
+    let mut command = Command::new(bin());
+    command.env("HOME", std::env::temp_dir().join("workroom-tests-no-home"));
+    for name in [
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "WORKROOM_HOME",
+        "WORKROOM_CONFIG",
+    ] {
+        command.env_remove(name);
+    }
+    command
+}
+
 pub fn workroom(args: &[&str], stdin: &str) -> Run {
-    let mut child = Command::new(bin())
+    let mut child = program()
         .args(args)
-        .env_remove("WORKROOM_HOME")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
