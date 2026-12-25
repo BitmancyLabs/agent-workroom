@@ -87,6 +87,7 @@ function useTask(id: number) {
       event: (e: LiveEvent) => {
         if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
         if (e.kind === "state" && (e.data?.line || e.data?.restart)) { soon(); return; } // a line for room moved, a restart was asked for: neither names a task
+        if (e.kind === "state" && e.data?.move === id) { soon(); return; } // what followed its turn is over: whose move it is, said of no task
         if (e.kind === "state" && e.data?.project) { soon(); return; } // what the project's settings show of a task
         // Another task that changed the same files: it is named no more once it has ended.
         if (e.task_id !== id) { if (e.kind === "state" && namesTask(queryClient.getQueryData(["task", id]), e.task_id ?? 0)) soon(); return; }
