@@ -1059,44 +1059,43 @@ mod tests {
         let path = dir.join("workroom.db");
         drop(open(&path).unwrap());
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writes = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
         let writer = {
-            let (path, stop) = (path.clone(), stop.clone());
+            let (path, stop, writes) = (path.clone(), stop.clone(), writes.clone());
             std::thread::spawn(move || {
                 let c = open(&path).unwrap();
-                let mut n = 0i64;
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     let began = std::time::Instant::now();
                     exec(
                         &c,
                         "INSERT OR REPLACE INTO news_told (id, ts) VALUES ('race', ?1)",
-                        params![n],
+                        params![writes.fetch_add(1, std::sync::atomic::Ordering::Relaxed)],
                     )
                     .unwrap();
-                    n += 1;
                     // As a server writes: often, with a moment between (a loop with none would never let another
                     // connection in, whatever the lock). On a slow disk the write holds the lock for longer: a rest as
                     // long as the write leaves the lock free half of the time there too.
                     std::thread::sleep(began.elapsed().max(std::time::Duration::from_millis(1)));
                 }
-                n
             })
         };
-        let mut failed = Vec::new();
-        for _ in 0..300 {
+        // On a busy machine 300 opens can be over before the other thread had its turn, and then nothing is tested: the
+        // opens go on until it wrote among them.
+        let (mut failed, mut opens) = (Vec::new(), 0);
+        while opens < 300
+            || (writes.load(std::sync::atomic::Ordering::Relaxed) < 20 && !writer.is_finished())
+        {
             if let Err(e) = open(&path) {
                 failed.push(e);
             }
+            opens += 1;
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let writes = writer.join().unwrap();
+        writer.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
-            writes > 0,
-            "the other connection never wrote, so nothing was tested"
-        );
-        assert!(
             failed.is_empty(),
-            "{} of 300 opens failed while another connection wrote: {:?}",
+            "{} of {opens} opens failed while another connection wrote: {:?}",
             failed.len(),
             failed.first()
         );
