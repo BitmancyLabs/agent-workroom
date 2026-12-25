@@ -426,6 +426,8 @@ mod online;
 pub use online::*;
 mod remote;
 pub use remote::*;
+mod send;
+pub use send::*;
 mod sharing;
 pub use sharing::*;
 mod tracking;

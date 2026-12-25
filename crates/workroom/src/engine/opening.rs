@@ -80,6 +80,7 @@ impl Engine {
             connecting: services::Connecting::default(),
             room: Mutex::default(),
             finish_line: finish_line::Line::default(),
+            pulls: finish_pull::Pulls::default(),
             restarting: Mutex::new(restart::Restarting::default()),
             servers_off: own_servers::ServersOff::default(),
             retried: Mutex::new(HashSet::new()),

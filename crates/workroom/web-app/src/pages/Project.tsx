@@ -59,6 +59,7 @@ export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox
   { id: "answer", words: "Answers to read", tone: "primary", icon: MessageSquareText, stages: ["answer"], about: "It changed no file: its answer is ready to read, and it can be closed" },
   { id: "maker", words: "Waiting for someone else", tone: "muted", icon: Hourglass, stages: ["maker"], about: "Whoever started it (a script, a coordinator, another task) looks at it next" },
   { id: "finishing", words: "In line to finish", tone: "green", icon: CircleCheck, stages: ["finishing"], about: "Finished by you: its work goes into the project by itself when its turn comes" },
+  { id: "online", words: "Waiting online", tone: "green", icon: CircleCheck, stages: ["online"], about: "Finished by you and sent as a pull request: once somebody merges it there, it goes into the project by itself" },
   { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running", "busy", "checking", "command"], about: "Its agent is taking a turn, or its workflow waits for the project's check or for its command's place" },
   { id: "line", words: "Waiting to start", tone: "muted", icon: Clock, stages: ["line"], about: "It starts by itself: when there is room for it, or once the tasks it waits for are finished" },
   { id: "new", words: "Not started", tone: "muted", icon: CircleDot, stages: ["new"], about: "Made, with no turn yet" },

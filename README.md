@@ -421,7 +421,9 @@ typo) leaves agents with the settings from before, and the panel says why.
    `__pycache__` does not count); a message to the task makes them again. A discarded task's branch stays.
    For a project whose remote takes work by pull request, Push branch and Open draft PR hand the branch on there
    instead: each shows its exact command (`git push`, `gh pr create --draft`) before it runs with your own sign-in,
-   and the record keeps what ran. A task's details show its work copy's folder, to open in an editor or a terminal.
+   and the record keeps what ran. If all finished work of a project on GitHub is to go in that way, set it in the
+   project's settings, under How finished work goes in: Finish then opens the pull request, and the task is finished once
+   somebody has merged it. A task's details show its work copy's folder, to open in an editor or a terminal.
    When the project is Workroom's own source and the running program was built in it, the finish says the running
    program is unchanged: build it again your way, then Restart Workroom in Settings.
 

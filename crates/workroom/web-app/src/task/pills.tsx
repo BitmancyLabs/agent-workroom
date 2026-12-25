@@ -1,7 +1,7 @@
 // Where a task stands and how its check went, as the short pills its head, the details and the lists show.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { hasAnswer, isMakers, moveOf } from "../lib/move";
-import { atRest, atRestWords, CHAT_IDLE, CHECK_WAIT, CHECK_WORDS, choiceWaits, choiceWords, finishBack, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, waitsForCommand, COMMAND_WAIT, finishCombined } from "../lib/words";
+import { atRest, atRestWords, CHAT_IDLE, CHECK_WAIT, CHECK_WORDS, choiceWaits, choiceWords, finishBack, finishClosed, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, waitsForCommand, COMMAND_WAIT, finishCombined } from "../lib/words";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
@@ -10,6 +10,7 @@ export function StatePill({ task, id }: { task: any; id?: string }) {
   const place = finishPlace(task);
   if (place && finishWaits(task)) return <span id={id} className={`pill ${place.still ? "warn" : "info"}`} title={place.why}>{place.words}</span>;
   if (finishCombined(task) && !turnFailed(task)) return <span id={id} className="pill ok" title={place!.words}>combined: look at it</span>;
+  if (finishClosed(task) && finishBack(task) && !turnFailed(task)) return <span id={id} className="pill warn" title={place!.why}>{place!.words}</span>;
   if (finishBack(task) && !turnFailed(task)) return <span id={id} className="pill warn" title={place!.words}>left the line</span>;
   if (isResting(task)) return <span id={id} className="pill info" title={restWhy(task)}>{restWords(task)}</span>;
   if (waitsForCheck(task)) return <span id={id} className="pill info" title="Its workflow goes on by what the project's check says">{CHECK_WAIT}</span>;

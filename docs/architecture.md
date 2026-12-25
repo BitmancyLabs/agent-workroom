@@ -596,6 +596,22 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the project (table `finish_half`), whatever becomes of its task. It is taken back when it is exactly what that
    finish staged (`worktree::half_done`); when that cannot be told from an edit of the person's, nothing is touched,
    and the line stands still and asks, on whichever task is next. `crates/workroom/tests/flow_finish_line.py` walks it.
+   A project with a copy on github.com may have its finished work go in through a pull request instead
+   (`engine/finish_pull.rs`, `projects.finish_by`, `POST /api/projects/N/finish-by`): off until the person turns it on,
+   and refused while the project's branch here has work that is not online. A Finish then names the repository the person
+   was shown (`online` in `POST /api/tasks/N/merge`), and is refused where the work goes elsewhere by now. In its turn in
+   the line, what they read is sent as one commit in their name on the newest version online (`worktree::for_online`),
+   with their own git and gh sign-in and their git hooks, on a branch of its own, and a pull request is opened. More work
+   for it follows what is on that branch, never by force, and what others added there has to be in the task first (Update
+   brings it). Then the task leaves the line and has a row in `pull_requests`, so nobody waits behind it. Workroom merges
+   nothing online. It asks GitHub how those it sent stand (`engine/pull_follow.rs`: each minute for an hour, then each
+   five) and says it once when one needs the person: a failed check, asked changes, newer work in its way, closed. When
+   somebody merged it, the project here moves forward to the version online, and what follows a finish happens as ever:
+   the task is finished, its worktree goes, and the command after Finish runs, unless others added work nobody read
+   here. What the task did since it was sent stays with it as a new change. What is written online is shown as text and
+   given to no agent. Only the page's requests and `workroom task finish` send work, take it back
+   (`finish-line/online-back`) or set this: no agent tool and no workflow action does, which a test in
+   `engine/finish_line_tests.rs` holds. `crates/workroom/tests/flow_finish_online.py` walks it.
    A project may have a command for after Finish (`engine/after_finish.rs`), which only the person sets, in the
    project's settings (`project.after_finish`): once a Finish has merged, Workroom runs it in the project folder, on
    this machine, outside the sandbox, as the person, with Workroom's own environment and the task, branch, base, merge

@@ -31,6 +31,7 @@ const GOES_ON: &[&str] = &[
     "waits_for_items",
     "line_to_finish",
     "finishing",
+    "online",
 ];
 
 /// Held by a turn's thread from its start until what follows the turn has begun.
@@ -256,6 +257,13 @@ impl Engine {
         // Its agent combined it for the line, which has not looked at it yet, or its check runs.
         if in_finish == "combines" {
             return Ok("line_to_finish");
+        }
+        // Its finished work is in a pull request (`finish_pull.rs`): somebody merges that, or the person has to act on it.
+        // One with newer work than that is a task like any other.
+        match rows.online(task_id) {
+            pull_stands::Stands::Waits => return Ok("online"),
+            pull_stands::Stands::Yours => return Ok("online_back"),
+            pull_stands::Stands::None | pull_stands::Stands::MovedOn => {}
         }
         // One that the person finished and that did not go in is theirs, whatever its workflow waits for.
         if task_facts::waits_for_room(task) && in_finish != "left" {

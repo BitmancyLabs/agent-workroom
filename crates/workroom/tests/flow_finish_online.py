@@ -1,0 +1,92 @@
+"""The flow check's `finish_online` part, in a Workroom of its own: `flow.py WORKROOM --only finish_online` runs it alone.
+What the parts share is in flowlib.py."""
+import json, os, pathlib, subprocess
+from flowlib import check, git, idle, new_repo, until, Workroom, WORKROOM
+
+# The stand-in for gh and GitHub that this part puts on the PATH: what it does is said at its top.
+STAND_IN = pathlib.Path(__file__).with_name("fake_gh_pulls.py")
+
+
+# fits: crates/workroom/src/engine/finish_pull.rs crates/workroom/src/engine/pull_follow.rs crates/workroom/src/task_cli/*
+# seconds: 20
+def finish_online(base, others):
+    """A project whose finished work goes online as a pull request. From the command line a Finish first says what would
+    be sent and where, and sends nothing. Sent, the project here stays as it is, the next task is not held up by it, and
+    a restart changes nothing. Merged there by somebody, while Workroom was not running even, the work comes into the
+    project, the command after Finish runs, and `task wait` ends."""
+    there = base / "fo-github"; (there / "bin").mkdir(parents=True)
+    gh = there / "bin" / "gh"
+    gh.write_text(f"#!/bin/sh\nexec python3 '{STAND_IN}' '{there}' gh \"$@\"\n"); gh.chmod(0o755)
+    act = lambda *args: subprocess.run(["python3", str(STAND_IN), str(there), *map(str, args)], check=True)
+    pulls = lambda: json.loads((there / "pulls.json").read_text()) if (there / "pulls.json").exists() else []
+    repo, url = new_repo(base / "repo-fo"), "https://github.com/acme/widget.git"
+    git(base, "init", "-q", "--bare", "-b", "main", str(there / "online.git"))
+    git(repo, "config", "user.name", "Pat"); git(repo, "config", "user.email", "pat@example.invalid")
+    git(repo, "remote", "add", "origin", url); git(repo, "config", f"url.{there / 'online.git'}.insteadOf", url)
+    git(repo, "push", "-q", "-u", "origin", "main")
+    h = Workroom(base / "h-fo", {"PATH": f"{there / 'bin'}:{os.environ['PATH']}", "WORKROOM_MACHINE_COMMANDS": "1",
+                                 "WORKROOM_TEST_PULL_LOOK_MS": "200"}).start(); others.append(h)
+    env = {**h.env, "PATH": f"{pathlib.Path(WORKROOM).parent}:{h.env['PATH']}"}
+
+    def run(*args):
+        port = h.url.rsplit(":", 1)[1]
+        p = subprocess.run([WORKROOM, "task", *map(str, args), "--port", port], env=env, cwd=base, text=True,
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+        return p.returncode, p.stdout + p.stderr
+
+    project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+    sees = h.ok("GET", f"/api/projects/{project}/finish-by")
+    check(sees == {"online": False, "can": "github", "repo": "acme/widget", "base": "main"}, "a project with a copy on GitHub can, and does not", str(sees))
+    h.ok("POST", f"/api/projects/{project}/finish-by", {"online": True})
+    h.ok("POST", f"/api/projects/{project}/after-finish", {"command": f"cat letter.txt >> '{base}/fo-after'"})
+
+    def works(title, file):
+        t = h.new_task(project, f"writenow {file} {title.lower()}", title=title, mode="accept-edits", start=True)
+        h.wait(t, lambda v: idle(v) and v["turns"])
+        return t
+
+    standing = lambda t: h.ok("GET", f"/api/tasks/{t}/status")["standing"]
+    letter, bill = works("Letter", "letter.txt"), works("Bill", "bill.txt")
+    before = git(repo, "rev-parse", "main")
+
+    code, said = run("finish", letter)
+    head = h.ok("GET", f"/api/tasks/{letter}/diff")["head"]
+    command = f"workroom task finish {letter} --head {head} --online acme/widget"
+    check(code == 3 and "Nothing is sent yet" in said and command in said and pulls() == [], "on the command line a Finish says first what it would send, and where", f"{code} {said}")
+    status, said = h.finish(letter)
+    check(status == 409 and "goes online now" in said["error"] and pulls() == [], "a request that does not name where it goes is refused", str(said))
+    code, said = run("finish", letter, "--head", head, "--online", "somebody/else")
+    check(code == 1 and pulls() == [], "and so is one that names another place", f"{code} {said}")
+    code, said = run(*command.split()[2:])
+    until(lambda: standing(letter) == "online", "the letter to be online")
+    check(code == 0 and [p["title"] for p in pulls()] == ["Letter"] and git(repo, "rev-parse", "main") == before
+          and not (repo / "letter.txt").exists(), "sent, it is one pull request, and the project here is as it was", f"{code} {said}")
+    code, said = run("wait", letter, "--timeout", "1")
+    check(code == 4 and "Waits online" in said and pulls()[0]["url"] in said, "its status says that it waits online, and where", f"{code} {said}")
+
+    # It holds nobody up: the next one is sent beside it, and goes in first.
+    status, said = h.finish(bill, online="acme/widget")
+    until(lambda: standing(bill) == "online", "the bill to be online beside it")
+    act("merge", pulls()[1]["number"], "squash", "ann")
+    h.wait(bill, lambda v: v["task"]["state"] == "merged")
+    check((repo / "bill.txt").exists() and not (repo / "letter.txt").exists() and standing(letter) == "online", "the one that is merged first is in first, and the other waits on")
+
+    # Merged while Workroom is away.
+    h.kill()
+    act("merge", pulls()[0]["number"], "merge", "ann")
+    h.start()
+    # The command after Finish did not end well for the bill: what is merged since waits for the person to say what now.
+    until(lambda: standing(letter) == "online_back", "the letter to wait for the person")
+    held = h.task(letter)["task"]["finish_line"]
+    check("merged online" in held["words"].lower() and "did not go well for" in held["why"] and held["waits_for"] == "ended" and held["still"]
+          and letter in h.ok("GET", "/api/state")["needs_you"]["tasks"] and not (repo / "letter.txt").exists(),
+          "merged while Workroom was not running, it waits for a command after Finish that did not end well, and says so", json.dumps(held))
+    h.ok("POST", f"/api/tasks/{letter}/finish-line/go-on", {"run": held["waits_run"]})
+    code, said = run("wait", letter, "--timeout", "60")
+    until(lambda: h.entries("task.after_finish", task=letter), "the command after Finish to end")
+    check(code == 0 and (repo / "letter.txt").exists() and (base / "fo-after").read_text().strip().endswith("letter"),
+          "let go on, it is in the project, and the command after Finish has run on it", f"{code} {said}")
+    tips = [git(repo, "rev-parse", ref) for ref in ("main", "origin/main")]
+    check(tips[0] == tips[1], "the project here is the version online, with nothing of its own", str(tips))
+    sent = [e["actor"] for e in h.entries("task.pull_request")]
+    check(sent == ["person", "person"] and len(h.entries("task.merge", task=letter)) == 1, "the record has who sent each, and one entry of each going in", str(sent))

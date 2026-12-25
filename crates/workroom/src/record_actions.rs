@@ -366,6 +366,26 @@ pub const ACTIONS: &[Action] = &[
         "project.after_combine",
         "set whether combined work goes in without being shown first to {goes_in}",
     ),
+    a(
+        "project.finish_by",
+        "set that finished work goes in {how}",
+    ),
+    a(
+        "task.pull_request",
+        "sent the finished work online as pull request #{number} of {repo}, into {into}",
+    ),
+    a(
+        "task.pull_request_added",
+        "brought what others added to pull request #{number} into the task",
+    ),
+    a(
+        "task.pull_request_back",
+        "took pull request #{number} back",
+    ),
+    a(
+        "task.pull_request_ended",
+        "pull request #{number} was {how} online, as GitHub says",
+    ),
     a("finish.line.first", "let the finished work go in first"),
     a(
         "finish.line.out",

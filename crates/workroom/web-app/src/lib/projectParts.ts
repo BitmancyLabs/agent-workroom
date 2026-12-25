@@ -16,6 +16,7 @@ export const PROJECT_PARTS: [id: string, name: string, what: string, more: strin
   ["made", "Files a command writes", "Written again by Workroom itself when two tasks both changed them", "made generated built build lock file conflict clash combine merge"],
   ["same-files", "Tasks that change the same file", "Said early, to you and to their agents", "overlap both clash conflict together"],
   ["shares", "Shared folders", "Folders every task of this project may read", "share read-only"],
+  ["finish-by", "How finished work goes in", "Straight into the project, or online as a pull request that somebody merges", "github pull request pr online review merge finish"],
   ["after", "After Finish", "Commands run once a task is finished, or once for several", "deploy build publish group line"],
   ["combine", "After a clash is combined", "Whether you see work first that its agent put together with newer work", "finish line combine merge conflict same file show me first let it go in"],
   ["pause", "Pause or archive", "Stop new work, or put the project away", "delete remove hide"],

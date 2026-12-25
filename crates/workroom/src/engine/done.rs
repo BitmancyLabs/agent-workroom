@@ -140,6 +140,12 @@ impl Engine {
                 "this task is finished and waits to go into the project: take it out of the line first",
             ));
         }
+        if self.pull_row(id).is_some() {
+            return Err(no(
+                409,
+                "this task's work is in a pull request online: take that back first, or wait until it is merged",
+            ));
+        }
         if self.finish_combining(id) {
             return Err(no(
                 409,

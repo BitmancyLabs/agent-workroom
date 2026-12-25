@@ -35,7 +35,7 @@ const ICON: Record<string, typeof Flag> = { active: Flag, paused: CirclePause, d
 // Where an open task of a goal stands, in a word, as the Overview's board says it.
 const STAGE_WORDS: Record<string, [string, Tone]> = {
   asks: ["asks you", "amber"], held: ["let it in?", "amber"], failed: ["turn failed", "red"], yours: ["your turn", "amber"],
-  finish: ["finish it", "green"], running: ["running", "primary"], checking: [CHECK_WAIT, "primary"], command: [COMMAND_WAIT, "primary"], line: ["waits in line", "muted"], finishing: ["in line to finish", "muted"], new: ["not started", "muted"],
+  finish: ["finish it", "green"], running: ["running", "primary"], checking: [CHECK_WAIT, "primary"], command: [COMMAND_WAIT, "primary"], line: ["waits in line", "muted"], finishing: ["in line to finish", "muted"], online: ["waits online", "muted"], new: ["not started", "muted"],
   answer: ["answer to read", "primary"], maker: ["waits for someone else", "muted"], busy: ["finishing up", "muted"], rest: ["at rest", "muted"], ended: ["done in its workflow", "muted"],
 };
 

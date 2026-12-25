@@ -52,6 +52,7 @@ const TURN: &[&str] = &[
     "check_failed",
     "check_unsure",
     "sent_back",
+    "online_back",
     "ready",
 ];
 
@@ -114,6 +115,8 @@ impl Engine {
         let word = match word {
             "failed" if versions_to_choose() => "choice",
             "line_to_finish" if line_stands() => "line_stands",
+            // Merged online, and only the person can say what comes of what keeps it out of their folder.
+            "online_back" if rows.merged_online(id) => "line_stands",
             _ => word,
         };
         // Put away by the person, and nothing has happened on it since.

@@ -199,6 +199,11 @@ prints it as it is. Another document that names an action names one of these.
 | `finish.line.combines` | had its agent combine the finished work with newer work: {why} | Workroom |
 | `finish.line.combined` | found the finished work combined with newer work | Workroom |
 | `project.after_combine` | set whether combined work goes in without being shown first to {goes_in} | Workroom |
+| `project.finish_by` | set that finished work goes in {how} | Workroom |
+| `task.pull_request` | sent the finished work online as pull request #{number} of {repo}, into {into} | Workroom |
+| `task.pull_request_added` | brought what others added to pull request #{number} into the task | Workroom |
+| `task.pull_request_back` | took pull request #{number} back | Workroom |
+| `task.pull_request_ended` | pull request #{number} was {how} online, as GitHub says | Workroom |
 | `finish.line.first` | let the finished work go in first | Workroom |
 | `finish.line.out` | its finished work left the line: {why} | Workroom |
 | `finish.line.left` | sent the finished work back out of the line: {why} | Workroom |

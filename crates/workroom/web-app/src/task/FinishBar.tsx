@@ -2,7 +2,7 @@
 // (branches and commits), for a plain folder Workroom keeps the history of (neither), and for a quick chat (nothing to finish).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState, type ReactNode } from "react";
-import { CUT_FINISH, short } from "../lib/words";
+import { CUT_FINISH, goesOnline, short } from "../lib/words";
 import { PutInProject } from "./ChatFiles";
 import { ClashingFiles, useClashes } from "./ClashCount";
 import { filesWord, type Size } from "./Diff";
@@ -25,14 +25,15 @@ export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }
       <div className="fb-text">
         {cut && show.merge ? <div id="fin-cut" className="warn-text">{CUT_FINISH}</div> : null}
         {kept ? <FolderWords diff={diff} diffError={diffError} size={size} words={words} />
-          : <CodeWords diff={diff} diffError={diffError} size={size} words={words} branch={v.project.base_branch} />}
+          : <CodeWords diff={diff} diffError={diffError} size={size} words={words} branch={v.project.base_branch} online={goesOnline(v.project)} />}
         <ClashingFiles id="fin-clashes" clashes={clashes} project={v.project} className="small" />
       </div>
       <div className="row">
         <ActionButton name="update" offered={offered}>{words.update}</ActionButton>
         <ActionButton name="merge" main={!cut} offered={offered}>{head && show.merge && !kept ? `Finish ${head}` : words.merge}</ActionButton>
       </div>
-      <HandOn id={id} task={v.task} />
+      {/* Where Finish itself opens the pull request, there is nothing to hand on. */}
+      {goesOnline(v.project) ? null : <HandOn id={id} task={v.task} />}
     </div>
   );
 }
@@ -72,13 +73,13 @@ function FolderWords({ diff, diffError, size, words }: WordsOf) {
   );
 }
 
-function CodeWords({ diff, diffError, size, words, branch }: WordsOf & { branch: string }) {
+function CodeWords({ diff, diffError, size, words, branch, online }: WordsOf & { branch: string; online: boolean }) {
   return (
     <>
       <div>Finishing takes <b>the version you read</b> (its commit), not whatever comes after it.</div>
       <div id="fin-what" className="small dim">
         <div><b>{words.update}</b>{`: brings what changed in ${branch} since this task started into the task's work copy. Your project folder is not changed.`}</div>
-        <div><b>Finish</b>{`: puts the task's work into ${branch} in your project folder (a git merge), and the task is done.`}</div>
+        <div><b>Finish</b>{online ? ": sends the task's work online as a pull request. Your project folder stays as it is until somebody merges it there; then the task is done." : `: puts the task's work into ${branch} in your project folder (a git merge), and the task is done.`}</div>
       </div>
       <div id="diff-head" className="mono small dim">{headLine(diff, diffError,
         () => `${diff.branch} @ ${short(diff.head).slice(0, 7)} → ${baseNow(diff, branch)} · ${filesWord(size.files)} +${size.add} −${size.del}`,

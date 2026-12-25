@@ -49,7 +49,9 @@ pub(super) fn not_combined_yet(row: &Value) -> bool {
 
 /// Whether combined work goes in by itself in this project.
 fn goes_in(project: &Value) -> bool {
-    project["after_combine"] == GOES_IN && after_finish::commands(project).is_empty()
+    project["after_combine"] == GOES_IN
+        && after_finish::commands(project).is_empty()
+        && !finish_pull::goes_online(project)
 }
 
 /// The newer work, as the person knows it.
@@ -72,6 +74,13 @@ impl Engine {
             return Err(no(
                 409,
                 "This project runs a command after Finish, and that runs only on work you have seen: combined work is \
+                 shown to you first.",
+            ));
+        }
+        if wanted && finish_pull::goes_online(&project) {
+            return Err(no(
+                409,
+                "Finished work of this project goes online, and only work you have seen is sent there: combined work is \
                  shown to you first.",
             ));
         }

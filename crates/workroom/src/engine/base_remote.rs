@@ -104,7 +104,7 @@ pub(super) fn some_of(files: &[String]) -> String {
 const OWN_NAMED: usize = 6;
 
 /// A commit's first line as the name of finished work: Workroom's own "Merge task T28: NAME (Workroom)" is NAME.
-fn work_name(subject: &str) -> String {
+pub(super) fn work_name(subject: &str) -> String {
     let name = subject
         .strip_prefix("Merge task T")
         .and_then(|rest| rest.split_once(": "))
@@ -206,6 +206,8 @@ impl Engine {
         let by_itself = crate::settings::Settings::load()
             .map(|s| s.base_updates_itself())
             .unwrap_or(false);
+        // Where finished work goes in online, the project here is only ever a copy of that.
+        let by_itself = by_itself || finish_pull::goes_online(project);
         if !by_itself || project["kind"] == chats::CHATS || super::kept::is_kept(project) {
             return None;
         }
@@ -272,7 +274,7 @@ impl Engine {
     }
 
     /// The base was moved, by `actor` (the person's button, or Workroom by the setting): the record has it.
-    fn base_changed(
+    pub(super) fn base_changed(
         &self,
         task_id: i64,
         project_id: i64,

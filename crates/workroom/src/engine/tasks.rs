@@ -696,6 +696,8 @@ impl Engine {
         let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
         let folder = Path::new(project.folder());
         let plain = kept::is_kept(project);
+        // Its pull request, where it was merged online.
+        let online = self.pull_row(task_id).unwrap_or(Value::Null);
         // The person kept their own version of all of it, or the project had the same already.
         let nothing_new = worktree::changed_nothing(folder, sha);
         if !plain {
@@ -734,13 +736,12 @@ impl Engine {
         }
         self.finish_cut_here("tidied");
         if again.is_none() || !self.merge_is_recorded(task_id, sha)? {
-            self.happened(
-                "person",
-                "task.merge",
-                &subject(task_id),
-                json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
-                    "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed}),
-            );
+            let mut detail = json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
+                "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed});
+            if !online.is_null() {
+                detail["pull_request"] = online["number"].clone();
+            }
+            self.happened("person", "task.merge", &subject(task_id), detail);
         }
         self.finish_cut_here("recorded");
         // Workroom's own source with no command for after Finish: the person is told how to run the new version.
@@ -763,6 +764,8 @@ impl Engine {
                     "The task is finished. Nothing in your folder changed: none of this task's changes were left to add.".to_string()
                 } else if plain {
                     "The task's work is in your folder now.".to_string()
+                } else if let Some(merged) = finish_pull::merged_words(&online) {
+                    format!("{merged} The project here has it: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
                 } else {
                     format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
                 }}),
@@ -925,6 +928,8 @@ impl Engine {
                 // Anything Workroom brought back and could not commit goes onto the branch first.
                 self.commit_rest(task_id, 0, wt, "work not yet committed, before an update")
                     .map_err(|e| no(409, e))?;
+                // What others added to its pull request comes first: the person looks at both together.
+                let added = self.pull_added_in(&task, &project)?;
                 // With base.check_remote = "update", the base is brought up to date with its remote branch first.
                 let first = self.base_up_first(task_id, &project, base_remote::Look::Update);
                 // A plain folder: the person's newest files are what the task is brought up to.
@@ -996,6 +1001,18 @@ impl Engine {
                     worktree::Updated::UpToDate if unmade.is_some() => {
                         ask_instead = unmade;
                         (base.to_string(), due.files, false)
+                    }
+                    worktree::Updated::UpToDate if added => {
+                        // What others built on may have been newer than what the task started from.
+                        self.db(|c| {
+                            db::exec(
+                                c,
+                                "UPDATE tasks SET base_sha = ?1 WHERE id = ?2",
+                                params![base_tip, task_id],
+                            )
+                        })?;
+                        self.check_after_turn(task_id);
+                        return self.task_view(task_id);
                     }
                     worktree::Updated::UpToDate => {
                         self.emit(task_id, 0, "note", json!({"text": if kept::is_kept(&project) {
@@ -1392,6 +1409,7 @@ impl Engine {
         }
         self.not_while_flowing(task_id)?;
         self.finish_not_owed(task_id)?;
+        self.pull_let_go(task_id)?;
         self.stop_runs(task_id);
         self.drop_task_lives(task_id);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;

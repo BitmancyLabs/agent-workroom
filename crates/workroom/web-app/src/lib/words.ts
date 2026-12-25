@@ -77,13 +77,22 @@ export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
 // into the project: it waits, goes in now, or left without going in (`kind`: why). `still`: the line stands still for
 // something only the person can put right; `cut`: what a restart left half done in their folder is theirs to judge;
 // `order`: the lower goes in first; `waits_for`: a command after Finish that the line waits for, which runs or has ended
-// and not well.
-export type FinishPlace = { state: "waits" | "going" | "combines" | "left"; ahead: number; order: number; words: string; why: string; still: boolean; cut: boolean; kind: string; waits_for: "runs" | "ended" | null; waits_run?: string | null };
+// and not well. `online`: its work goes in through a pull request online (finish_pull.rs), and as a `state`, it is in one
+// (`url`, `number`) that somebody merges there, or that waits for the person (`still`, and `kind`: why). `newer`: the task
+// has work that is not in that yet, so it can be finished again.
+export type FinishPlace = {
+  state: "waits" | "going" | "combines" | "left" | "online"; ahead: number; order: number; words: string; why: string; still: boolean; cut: boolean; kind: string;
+  waits_for: "runs" | "ended" | null; waits_run?: string | null; online?: boolean; newer?: boolean; url?: string; number?: number;
+};
 export const finishPlace = (t: any): FinishPlace | null => t?.finish_line ?? null;
+/** Its work is in a pull request that is open online, and nothing came since. */
+const inPull = (p: FinishPlace | null) => p?.state === "online" && !p.newer && p.kind !== "closed";
 /** Finished, and it goes in by itself: nothing to finish again meanwhile. */
-export const finishWaits = (t: any) => ["waits", "going", "combines"].includes(finishPlace(t)?.state ?? "");
+export const finishWaits = (t: any) => ["waits", "going", "combines"].includes(finishPlace(t)?.state ?? "") || inPull(finishPlace(t));
+/** Its pull request was closed online and not merged. */
+export const finishClosed = (t: any) => finishPlace(t)?.state === "online" && finishPlace(t)?.kind === "closed" && !finishPlace(t)?.newer;
 /** Finished, and it did not go in: what the person looks at next. */
-export const finishBack = (t: any) => t?.state === "idle" && !isResting(t) && !t.line && finishPlace(t)?.state === "left";
+export const finishBack = (t: any) => t?.state === "idle" && !isResting(t) && !t.line && (finishPlace(t)?.state === "left" || finishClosed(t));
 /** It did not go in because its agent combined it with newer work, which the person has not seen yet. */
 export const finishCombined = (t: any) => finishBack(t) && finishPlace(t)?.kind === "combined";
 // Its last turn was to combine it with newer work, and failed at that: why it did not go in says both.
@@ -151,14 +160,18 @@ export const finishWords = (t: any, base?: string) =>
   `Done in its workflow${t?.ended_in?.name ? ` (${t.ended_in.name})` : ""}: finish it to merge its work into ${base || "the base branch"}.`;
 // Finish, in the words of a person who does not use git: the task's work is added to the base in the project folder.
 // The git words (a merge of the task's branch) are in its title, for whoever wants them.
-export const finishLabel = (base: string) => `Finish: add to ${base}`;
-export const finishTitle = (base: string) => `Adds the task's work to ${base} in your project folder. In git words: merges the task's branch into ${base}; you are asked first.`;
+// Where the project says that finished work goes in through a pull request (`online`), it is sent there instead.
+export const goesOnline = (project: any): boolean => project?.finish_by === "pull_request";
+export const finishLabel = (base: string, online = false) => (online ? "Finish: send online" : `Finish: add to ${base}`);
+export const finishTitle = (base: string, online = false) => (online
+  ? "Sends the task's work online as a pull request, which somebody merges there. Your project folder stays as it is until then; you are asked first."
+  : `Adds the task's work to ${base} in your project folder. In git words: merges the task's branch into ${base}; you are asked first.`);
 export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
   if (isHeld(t)) return "held";
   if (lineOf(t)) return "line";
   // Finished, and waiting for its turn to go in. Where the line stands still for the person, it is theirs.
-  if (finishWaits(t) && t.state !== "working") return finishPlace(t)!.still ? theirs(t) : "finishing";
+  if (finishWaits(t) && t.state !== "working") return finishPlace(t)!.still ? theirs(t) : finishPlace(t)!.state === "online" ? "online" : "finishing";
   // An item the workflow could not take on (its step's agent did not start) or that asks the person waits on them,
   // even before its first turn; not once it is merged or discarded, whose flow may still say it waited (the server's
   // own status asks the same: open and waiting).

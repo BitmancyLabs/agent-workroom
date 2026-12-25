@@ -33,17 +33,34 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
       yes: "Keep the work",
     };
   }
+  const left = diff?.uncommitted ? ` ${plural(diff.uncommitted, "file")} in its work copy ${diff.uncommitted === 1 ? "is" : "are"} not committed and ${diff.uncommitted === 1 ? "is" : "are"} not part of this: `
+    + "send a follow-up first (the end of the agent's turn commits them), or they stay behind in the work copy." : "";
+  if (diff?.online) return onlineAsk(diff, left);
   const commits = typeof diff?.commits === "number" ? `${plural(diff.commits, "commit")}, ` : "";
   return {
     title: `Add this task's work to ${base}?`,
     body: `The task's work as you read it (${diff?.branch || "its branch"} at ${short(diff?.head).slice(0, 7)}) goes into ${base} in the project folder: ${plural(files, "file")} changed. `
       + `In git words: ${commits}a merge of the branch with a merge commit on ${base}. Workroom does not take it back; git can revert it.`
       // Edited in the work copy by hand since the agent's last turn: not in any commit, so not in the finish.
-      + (diff?.uncommitted ? ` ${plural(diff.uncommitted, "file")} in its work copy ${diff.uncommitted === 1 ? "is" : "are"} not committed and ${diff.uncommitted === 1 ? "is" : "are"} not part of this: `
-        + "send a follow-up first (the end of the agent's turn commits them), or they stay behind in the work copy." : "")
+      + left
       // The project's own command after Finish runs once the work is in: named here, before anything happens.
       + commandsAfter(diff, "the project folder"),
     yes: `Add to ${base}`,
+  };
+}
+
+// The project's finished work goes online as a pull request: which repository, which change and which title, before
+// anything is sent.
+function onlineAsk(diff: any, left: string): { title: string; body: string; yes: string } {
+  const { repo, base, title, number } = diff.online as { repo: string; base: string; title: string; number?: number | null };
+  const change = `${plural(diff?.files?.length ?? 0, "file")} changed, as you read ${diff?.files?.length === 1 ? "it" : "them"} (${short(diff?.head).slice(0, 7)})`;
+  const then = " Your project folder stays as it is until somebody merges it there. Then the work comes into the project and this task is finished by itself.";
+  return {
+    title: number ? `Add this to pull request #${number}?` : `Send this task's work to ${repo}?`,
+    body: (number ? `What the task did goes to pull request #${number} on ${repo}: ${change}.`
+      : `A pull request into ${base} is opened on ${repo}, called “${title}”: ${change}. Whoever can read ${repo} can read it.`)
+      + then + left + (diff.after_finish || diff.after_group ? " The project's command for after Finish runs then, and not before." : ""),
+    yes: number ? "Add to it" : "Open the pull request",
   };
 }
 
@@ -84,7 +101,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     if (!at) { toast("The task has no work to merge yet.", true); return false; }
     if (!(await confirm({ name: "task-finish", ...finishAsk({ ...diff, head: at }, base), no: "Not yet" }))) return false;
     const ok = diff?.kept ? "Kept in your folder." : `Added to ${base}.`;
-    const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, choices });
+    const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, choices, online: diff?.online?.repo });
     // Some files have two versions: the answer names them, and the person chooses before anything changes.
     const asked: { versions?: Versions; combine?: Combine } = {};
     const merged = await act(() => merge().catch((e: ApiError) => {
@@ -94,7 +111,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
       throw e;
     }), null);
     // Others are ahead, or its check still runs: it has its place, and nothing went in yet.
-    const said = (done: any) => toast(done.closed ? CLOSED : done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}. It goes in by itself.`
+    const said = (done: any) => toast(done.closed ? CLOSED : done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}. ${finishPlace(done)?.online ? "The task says when it is there" : "It goes in by itself"}.`
       : done.changed === false ? "Finished. There was nothing new to add." : ok);
     if (merged) said(merged);
     // The base has newer work on the same files: the agent combines the two in the task, when the person says so.

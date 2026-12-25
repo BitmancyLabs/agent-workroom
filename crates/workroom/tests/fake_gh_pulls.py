@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""A stand-in for gh and GitHub's pull requests, for the repository acme/widget, whose copy online is DIR/online.git.
+`fake_gh_pulls.py DIR gh ARGS...` answers what gh would; a test puts a small program on the PATH that calls it so.
+A test acts as the people there with:
+  DIR merge N [merge|squash|rebase] [WHO]   merge pull request N
+  DIR close N [WHO]                         close it
+  DIR say N KEY VALUE                       what GitHub says of it (mergeStateStatus, reviewDecision, checks, isInMergeQueue)
+  DIR add N FILE TEXT                       somebody adds a commit to its branch
+  DIR update N                              GitHub's button: bring the base into its branch
+  DIR push FILE TEXT                        somebody else's work goes into main
+DIR/log holds each request; with a file DIR/down every request fails with its words, and a line `WORDS\\tPART` in it only
+those that contain PART. DIR/reader: the person may only read there."""
+import fcntl, json, os, re, subprocess, sys
+
+here, what, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+online, kept = os.path.join(here, "online.git"), os.path.join(here, "pulls.json")
+who = {**os.environ, "GIT_AUTHOR_NAME": "Ann", "GIT_AUTHOR_EMAIL": "ann@example.invalid", "GIT_COMMITTER_NAME": "Ann",
+       "GIT_COMMITTER_EMAIL": "ann@example.invalid", "GIT_CONFIG_GLOBAL": "/dev/null"}
+
+def git(*a, ok=False, cwd=online, **more):
+    done = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, env=who, **more)
+    if done.returncode and not ok:
+        sys.exit(f"git {a}: {done.stderr}{done.stdout}")
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+# One at a time: Workroom may ask in the moment in which a test acts.
+alone = open(os.path.join(here, "alone"), "w"); fcntl.flock(alone, fcntl.LOCK_EX)
+pulls = json.load(open(kept)) if os.path.exists(kept) else []
+
+def save():
+    with open(kept + ".new", "w") as f:
+        json.dump(pulls, f)
+    os.replace(kept + ".new", kept)
+
+def tip(p):
+    now = git("rev-parse", "--verify", "-q", "refs/heads/" + p["branch"], ok=True) if p["state"] == "OPEN" else ""
+    if now and now != p["head"]:
+        p["head"] = now
+        git("update-ref", f"refs/pull/{p['number']}/head", now)
+    return p["head"]
+
+def of(number):
+    return next(p for p in pulls if p["number"] == int(number))
+
+def line(p):
+    state = {"OPEN": "open", "CLOSED": "closed", "MERGED": "merged"}[p["state"]]
+    print("\t".join([str(p["number"]), p["url"], state, tip(p), p.get("merged_as", "")]))
+
+def commit(branch, message, change):
+    """A commit on a branch online, made in a folder of its own."""
+    at = os.path.join(here, "somebody")
+    subprocess.run(["rm", "-rf", at]); git("worktree", "prune")
+    git("worktree", "add", "-q", "--detach", at, branch)
+    change(at)
+    if message:
+        git("add", "-A", cwd=at); git("commit", "-q", "--allow-empty", "-m", message, cwd=at)
+    sha = git("rev-parse", "HEAD", cwd=at)
+    git("worktree", "remove", "--force", at); git("update-ref", "refs/heads/" + branch, sha)
+    return sha
+
+def write(file, text):
+    return lambda at: open(os.path.join(at, file), "w").write(text + "\n")
+
+if what == "merge":
+    p, how = of(args[0]), args[1] if len(args) > 1 else "merge"
+    head, base = tip(p), p["base"]
+    title = f"{p['title']} (#{p['number']})"
+    if how == "squash":
+        sha = commit(base, title, lambda at: git("merge", "--squash", "-q", head, cwd=at))
+    elif how == "rebase":
+        commits = git("rev-list", "--reverse", "--no-merges", f"{base}..{head}").split()
+        sha = commit(base, "", lambda at: git("cherry-pick", *commits, cwd=at))
+    else:
+        sha = commit(base, "", lambda at: git("merge", "-q", "--no-ff", "-m", "Merge pull request #%d" % p["number"], head, cwd=at))
+    git("update-ref", "-d", "refs/heads/" + p["branch"])
+    p.update(state="MERGED", merged_as=sha, by=args[2] if len(args) > 2 else "ann")
+    save()
+elif what == "close":
+    p = of(args[0]); tip(p)
+    p.update(state="CLOSED", by=args[1] if len(args) > 1 else "ann"); save()
+elif what == "say":
+    of(args[0])["says"][args[1]] = args[2]; save()
+elif what == "add":
+    commit(of(args[0])["branch"], "somebody's own", write(args[1], args[2]))
+elif what == "update":
+    p = of(args[0])
+    commit(p["branch"], "", lambda at: git("merge", "-q", "--no-ff", "-m", "Merge branch 'main'", p["base"], cwd=at))
+elif what == "push":
+    commit("main", "somebody else's", write(args[0], args[1]))
+elif what == "gh":
+    with open(os.path.join(here, "log"), "a") as f:
+        f.write(json.dumps(args) + "\n")
+    down = os.path.join(here, "down")
+    if os.path.exists(down):
+        words, _, part = open(down).read().strip().partition("\t")
+        if part in " ".join(args):
+            sys.stderr.write(words + "\n"); sys.exit(1)
+    given = dict(a.split("=", 1) for f, a in zip(args, args[1:]) if f == "-f")
+    text = " ".join(args)
+    if "graphql" in args:
+        out = {}
+        for n in re.findall(r"pullRequest\(number: (\d+)\)", given["query"]):
+            p = of(n); says = p["says"]; head = tip(p)
+            clash = p["state"] == "OPEN" and subprocess.run(["git", "-C", online, "merge-tree", "--write-tree", p["base"], head], capture_output=True).returncode == 1
+            out["p" + n] = {"number": p["number"], "url": p["url"], "state": p["state"], "headRefOid": head,
+                "mergeable": "CONFLICTING" if clash else "MERGEABLE", "mergeStateStatus": says.get("mergeStateStatus", "CLEAN"),
+                "reviewDecision": says.get("reviewDecision"), "isInMergeQueue": says.get("isInMergeQueue") == "yes",
+                "mergeCommit": {"oid": p["merged_as"]} if p.get("merged_as") else None,
+                "mergedBy": {"login": p["by"]} if p["state"] == "MERGED" else None,
+                "timelineItems": {"nodes": [{"actor": {"login": p["by"]}}] if p["state"] == "CLOSED" else []}}
+            if "statusCheckRollup" in given["query"]:
+                out["p" + n]["commits"] = {"nodes": [{"commit": {"statusCheckRollup": {"state": says["checks"]} if "checks" in says else None}}]}
+        print(json.dumps({"data": {"repository": out}}))
+    elif "-X PATCH" in text:
+        p = of(re.search(r"repos/acme/widget/pulls/(\d+)", text).group(1)); tip(p)
+        p.update(state="CLOSED", by="me"); print("closed")
+    elif "-X POST repos/acme/widget/pulls" in text:
+        head = git("rev-parse", "--verify", "-q", "refs/heads/" + given["head"], ok=True)
+        if not head or any(p["state"] == "OPEN" and p["branch"] == given["head"] for p in pulls):
+            sys.stderr.write("gh: Validation Failed (HTTP 422)\n"); sys.exit(1)
+        n = 7 + len(pulls)
+        p = {"number": n, "url": f"https://github.com/acme/widget/pull/{n}", "state": "OPEN", "branch": given["head"],
+             "base": given["base"], "title": given["title"], "body": given["body"], "head": "", "says": {}}
+        pulls.append(p); line(p)
+    elif "-X GET repos/acme/widget/pulls" in text and given.get("state") == "all":
+        for p in reversed(pulls):
+            if "acme:" + p["branch"] == given["head"]:
+                line(p)
+    elif args[:2] == ["api", "repos/acme/widget"]:
+        print("false" if os.path.exists(os.path.join(here, "reader")) else "true")
+    else:
+        sys.stderr.write("the stand-in knows no such request\n"); sys.exit(1)
+    save()

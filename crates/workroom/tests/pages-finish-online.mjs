@@ -1,0 +1,149 @@
+// seconds: 25
+// fits: crates/workroom/web-app/src/task/FinishLine.tsx crates/workroom/web-app/src/views/settings/ProjectFinishBy.tsx crates/workroom/src/engine/finish_pull.rs crates/workroom/tests/fake_gh_pulls.py
+// Finished work that goes online as a pull request, as a person sets and sees it: the choice is in the settings of a
+// project with a copy on GitHub and of no other; Finish names the repository, the title and the change before anything
+// is sent; the task says that it waits online, with the way there; what failed or was closed there is theirs again; and
+// once somebody merged it, the task is finished by itself.
+//   node pages-finish-online.mjs WORKROOM [PICTURE-FOLDER]
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { FITS, startWorkroom, waitFor } from "./kitpage.mjs";
+
+// gh is a stand-in on the PATH; its folder is GitHub (fake_gh_pulls.py says what can be done there).
+const side = fs.mkdtempSync(path.join(os.tmpdir(), "pages-finish-online-")), bin = path.join(side, "bin");
+const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake_gh_pulls.py");
+fs.mkdirSync(bin);
+fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nexec python3 '${fake}' '${side}' gh "$@"\n`, { mode: 0o755 });
+const w = await startWorkroom("pages-finish-online", { env: { PATH: `${bin}:${process.env.PATH}`, WORKROOM_MACHINE_COMMANDS: "1", WORKROOM_TEST_PULL_LOOK_MS: "200" } });
+const { b, ok, get, post, press } = w;
+const pid = w.project.id, repo = w.project.path;
+const LINE = "[data-place-in-line]", ASK = "[data-slot=alert-dialog-content]";
+const git = (...args) => execFileSync("git", ["-C", repo, ...args]).toString().trim();
+const there = (...args) => execFileSync("python3", [fake, side, ...args]);
+const pulls = () => { try { return JSON.parse(fs.readFileSync(path.join(side, "pulls.json"), "utf8")); } catch { return []; } };
+const view = async (id) => (await get(`/api/tasks/${id}`)).task;
+const openTask = async (id) => { await b.goto(`${w.url}#task-${id}`); await b.wait(`#t-key[data-id="${id}"]`, 20000); await b.settle(); };
+const lineSays = (words) => b.until(`document.querySelector('${LINE}')?.innerText.includes(${JSON.stringify(words)})`, `the line to say ${words}`, 20000);
+const buttons = () => b.evaluate(`[...document.querySelectorAll('${LINE} [data-line]')].map((x) => x.innerText)`);
+const make = async (title, file, text) => {
+  const id = (await post("/api/tasks", { project_id: pid, title, prompt: `writenow ${file} ${text}` })).id;
+  await post(`/api/tasks/${id}/start`);
+  await waitFor(async () => { const v = await get(`/api/tasks/${id}`); return v.task.state === "idle" && v.turns.length; }, `${title} to be done`);
+  return id;
+};
+const settings = async () => {
+  await b.goto(`${w.url}?again=${Date.now()}#tasks`);
+  await w.open("tasks");
+  await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-after-finish, #ps-after", 10000);
+};
+
+try {
+  // A project with no copy online: nothing is said of it anywhere.
+  await settings();
+  await b.settle();
+  ok(!(await b.evaluate("!!document.querySelector('#ps-by')")), "a project with no copy online has no such choice");
+
+  const online = path.join(side, "online.git"), url = "https://github.com/acme/widget.git";
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", online]);
+  git("config", "user.name", "Pat"); git("config", "user.email", "pat@example.invalid");
+  git("remote", "add", "origin", url); git("config", `url.${online}.insteadOf`, url);
+  git("push", "-q", "-u", "origin", "main");
+  await settings();
+  await b.wait("#ps-by-online", 10000);
+  const choices = await b.evaluate("[...document.querySelectorAll('#ps-by-online option')].map((o) => o.innerText)");
+  const card = await b.text("#ps-by");
+  ok(JSON.stringify(choices) === '["It goes into the project","It goes online as a pull request"]' && (await b.evaluate("document.querySelector('#ps-by-online').value")) === ""
+    && /acme\/widget/.test(card) && /Workroom never merges it/.test(card), "one with a copy on GitHub has it, off, and it says what it does and where", card);
+  await b.type("#ps-by-online", "online");
+  await b.click("#ps-by-save");
+  await waitFor(async () => (await get("/api/state")).projects.find((x) => x.id === pid).finish_by === "pull_request", "the choice to be saved", 20000);
+  await b.until("document.querySelector('#ps-by-save')?.disabled && document.querySelector('#ps-combine-goes')?.disabled", "the saved choice to be shown", 10000);
+  ok(/only work you have seen is sent/.test(await b.text("#ps-combine")), "combined work is always shown first then, and that card says why");
+  await b.evaluate("document.querySelector('#ps-by').scrollIntoView({ block: 'center' })");
+  await w.shot("finish-online-settings.png");
+  await b.click("#ps-close");
+
+  const letter = await make("Write the letter", "letter.txt", "dear");
+  await openTask(letter);
+  await b.until("!document.querySelector('#act-merge').hidden", "Finish to be offered");
+  ok(await b.text("#act-merge") === "Finish: send online", "Finish says that it sends the work online", await b.text("#act-merge"));
+  await b.click("#act-merge");
+  await b.wait(ASK, 10000);
+  const asked = await b.text(ASK);
+  ok(/Send this task's work to acme\/widget\?/.test(asked) && /“Write the letter”/.test(asked) && /1 file changed/.test(asked) && /into main/.test(asked)
+    && /project folder stays as it is until somebody merges it there/.test(asked), "the question names the repository, the title and the change, and what happens here", asked);
+  ok(pulls().length === 0, "nothing is sent before the answer");
+  await w.shot("finish-online-ask.png");
+  await press("Open the pull request", `${ASK} button`);
+  await lineSays("Waits online");
+  const link = await b.evaluate(`document.querySelector('${LINE} [data-line=pull]')?.href`);
+  ok(pulls().length === 1 && link === pulls()[0].url && /Somebody merges it there/.test(await b.text(LINE)) && await b.evaluate("document.querySelector('#act-merge').hidden"),
+    "sent, the task says that it waits online, with the way there, and offers Finish no more", `${link} ${await b.text(LINE)}`);
+  ok(!fs.existsSync(path.join(repo, "letter.txt")) && /Waits online/.test(await b.text("#t-state")), "the project's folder has nothing of it yet");
+  await w.shot("finish-online-waits.png");
+
+  // Where a list of tasks is: it waits for nobody here.
+  await b.goto(`${w.url}#project/${pid}`);
+  await b.wait(`.pp-task[data-group=online][data-task="${letter}"]`, 20000);
+  ok(/Waits online/.test(await b.text(`.pp-task[data-task="${letter}"]`)) && (await get("/api/state")).needs_you.tasks.length === 0, "the project's page has it in a group of its own, and it needs nothing of the person");
+
+  // A check that failed there is theirs to see to; more work goes to the same pull request.
+  there("say", "7", "checks", "FAILURE");
+  await openTask(letter);
+  await lineSays("A check failed online");
+  ok((await get("/api/state")).needs_you.tasks.includes(letter), "a check that failed there needs the person");
+  await b.goto(w.url); await w.open("overview");
+  await b.wait(`[data-task="${letter}"][data-finish-line=online]`, 20000);
+  const needs = await b.text(`[data-task="${letter}"][data-finish-line=online]`);
+  ok(/Waits for you online/.test(needs) && /A check failed online\. Look there at what failed/.test(needs), "Needs you says what it is", needs);
+  there("say", "7", "checks", "SUCCESS");
+  await post(`/api/tasks/${letter}/prompt`, { text: "writenow second.txt more" });
+  await waitFor(async () => { const v = await get(`/api/tasks/${letter}`); return v.task.state === "idle" && v.turns.length === 2; }, "the second turn");
+  await openTask(letter);
+  await lineSays("An earlier part of it is online");
+  await b.click(`${LINE} [data-line=finish]`);
+  await b.wait(ASK, 10000);
+  ok(/Add this to pull request #7\?/.test(await b.text(ASK)), "finished again, it asks to add to the same one", await b.text(ASK));
+  await press("Add to it", `${ASK} button`);
+  await lineSays("Waits online");
+  ok(pulls().length === 1, "and it does");
+
+  // Phone, tablet and a wide window: whole.
+  for (const [width, height] of [[390, 844], [950, 865], [1440, 900]]) {
+    await b.viewport(width, height, width < 641); await b.settle();
+    const out = await b.evaluate(`[...document.querySelectorAll('${LINE} [data-line]')].filter((x) => { const r = x.getBoundingClientRect(); return !r.width || r.left < 0 || r.right > innerWidth; }).length`);
+    ok(out === 0 && await b.evaluate(FITS), `its place and its buttons are whole at ${width} wide`);
+    await w.shot(`finish-online-${width}.png`);
+  }
+  await b.viewport();
+
+  // Closed there without a merge: it did not go in, and can be finished again.
+  const reply = await make("Write the reply", "reply.txt", "yes");
+  await post(`/api/tasks/${reply}/merge`, { head: (await view(reply)).head_sha, online: "acme/widget" });
+  await waitFor(async () => (await view(reply)).finish_line?.state === "online", "the second to be sent");
+  there("close", "8", "ann");
+  await openTask(reply);
+  await lineSays("Closed by ann online, not merged");
+  ok(JSON.stringify(await buttons()) === '["Open pull request #8","Finish it again"]' && /Closed by ann online/.test(await b.text("#t-state")), "one that was closed there says by whom, and can be finished again", JSON.stringify(await buttons()));
+  await w.shot("finish-online-closed.png");
+
+  // Taken back by the person.
+  await openTask(letter);
+  await b.click(`${LINE} [data-line="online-back"]`);
+  await b.gone(LINE, 15000);
+  ok(pulls()[0].state === "CLOSED" && (await view(letter)).state === "idle", "taken back, its pull request is closed and the task keeps its work");
+  await b.until("!document.querySelector('#act-merge').hidden", "Finish to be offered again");
+  await b.click("#act-merge"); await b.wait(ASK, 10000); await press("Open the pull request", `${ASK} button`);
+  await lineSays("Waits online");
+  there("merge", String(pulls().at(-1).number), "squash", "ann");
+  await waitFor(async () => (await view(letter)).state === "merged", "the merged one to be finished", 30000);
+  await b.until("/was merged online by ann/.test(document.querySelector('#stream').innerText)", "the conversation to say who merged it", 15000);
+  ok(fs.existsSync(path.join(repo, "letter.txt")) && fs.existsSync(path.join(repo, "second.txt")), "merged there, the work is in the project's folder and the task is finished by itself");
+  await w.shot("finish-online-in.png");
+  fs.rmSync(side, { recursive: true, force: true });
+  await w.done();
+} catch (e) { fs.rmSync(side, { recursive: true, force: true }); await w.done(e); }
