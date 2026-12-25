@@ -115,6 +115,18 @@ pub(super) struct TurnRow<'a> {
     /// What was asked first, when the turn starts a cut one again with words around it; empty when the prompt is the
     /// request.
     pub request: &'a str,
+    /// The turn is a step's or the person's own, which tells its agent what a stopped wait of a command left to tell
+    /// (`actions/command_wait.rs`).
+    pub tells_before: bool,
+}
+
+/// The words of a turn with what the person said before them, that no agent was told.
+fn with_before(before: Option<&actions::Comment>, by: &str, prompt: &str) -> String {
+    match before {
+        None => prompt.to_string(),
+        Some((said, _)) if by == "person" => format!("{said}\n\n{prompt}"),
+        Some((said, _)) => format!("The person wrote:\n\n{said}\n\n{prompt}"),
+    }
 }
 
 /// A turn that was written: its id, its number in its session, the turns allowed past a budget that it used, and
@@ -125,6 +137,8 @@ pub(super) struct Begun {
     pub allowed: Vec<i64>,
     pub person: String,
     pub taken: Option<Value>,
+    /// What the person said before, which goes ahead of the turn's words and is kept for no other turn.
+    pub before: Option<actions::Comment>,
     /// The item waited for the person (its workflow asked them, or stopped), and the person's turn ended that.
     pub answered: bool,
 }
@@ -153,6 +167,11 @@ pub(super) fn begin_in_db(
         .as_ref()
         .and_then(|t| t["text"].as_str())
         .unwrap_or(row.prompt);
+    let before = match row.tells_before {
+        true => actions::take_said_before(&tx, row.task_id)?,
+        false => None,
+    };
+    let prompt = &with_before(before.as_ref(), row.by, prompt);
     let allowed = take_allowed(&tx)?;
     let turn_id = db::insert(
         &tx,
@@ -191,6 +210,7 @@ pub(super) fn begin_in_db(
         allowed,
         person: row.person.to_string(),
         taken,
+        before,
         answered,
     }))
 }
@@ -555,6 +575,7 @@ mod tests {
             principal: "",
             person: "",
             request: "",
+            tells_before: true,
         }
     }
 
@@ -661,6 +682,70 @@ mod tests {
         assert_eq!(all(&c), before);
         // What sent it finds it there, to give it back to the person.
         assert_eq!(take_queued(&c, 8).unwrap().unwrap()["text"], "next");
+    }
+
+    /// What a stopped wait of a command left to tell: taken by the turn that is written, and by no other.
+    #[test]
+    fn what_was_said_before_goes_with_one_turn_that_begins() {
+        let c = one_task_waiting();
+        c.execute_batch(
+            r#"INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (1, 'said_before', '{"text": "make it blue", "extra": "{\"files\": [{\"name\": \"a.txt\", \"text\": \"one\"}]}"}', 1);"#,
+        )
+        .unwrap();
+        let kept = || {
+            count(
+                &c,
+                "SELECT COUNT(*) FROM workflow_kept WHERE kind = 'said_before'",
+            )
+        };
+        // One that is not to tell it, and one that is not written after all, leave it.
+        let other = TurnRow {
+            tells_before: false,
+            ..waiting_row(None)
+        };
+        let begun = begin_in_db(&c, &other, |_| Ok(Vec::new()))
+            .unwrap()
+            .unwrap();
+        assert!(begun.before.is_none() && kept() == 1);
+        assert!(begin_in_db(&c, &waiting_row(Some(7)), |_| Err("over budget".into())).is_err());
+        assert_eq!(kept(), 1);
+        let begun = begin_in_db(&c, &waiting_row(Some(7)), |_| Ok(Vec::new()))
+            .unwrap()
+            .unwrap();
+        let (_, extra) = begun.before.unwrap();
+        assert_eq!(extra.files, [("a.txt".to_string(), "one".to_string())]);
+        let prompt: String = c
+            .query_row(
+                "SELECT prompt FROM turns ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            prompt, "The person wrote:\n\nmake it blue\n\nas written",
+            "a turn that is not the person's own says whose words they are"
+        );
+        assert_eq!(kept(), 0);
+        let next = begin_in_db(&c, &waiting_row(None), |_| Ok(Vec::new()))
+            .unwrap()
+            .unwrap();
+        assert!(next.before.is_none(), "told once");
+    }
+
+    /// Each closed state ends the round it was of.
+    #[test]
+    fn a_closed_item_keeps_nothing_said_before() {
+        use crate::task_state::TaskState;
+        for state in [TaskState::Merged, TaskState::Done, TaskState::Discarded] {
+            let c = one_task_waiting();
+            c.execute_batch(
+                r#"INSERT INTO workflow_kept (task_id, kind, data, ts) VALUES (1, 'said_before', '{"text": "a"}', 1),
+                 (1, 'choice', '{"message": "b", "with_message": true}', 1), (1, 'note', '{"text": "c"}', 1);"#,
+            )
+            .unwrap();
+            super::super::task_state(&c, 1, state, "").unwrap();
+            assert_eq!(count(&c, "SELECT COUNT(*) FROM workflow_kept"), 1);
+        }
     }
 
     #[test]

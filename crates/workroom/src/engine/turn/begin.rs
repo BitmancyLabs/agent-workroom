@@ -205,11 +205,24 @@ impl Engine {
 
         // What its agent is told, and what the item and the record say of who takes it.
         let text = words_sent(begun.taken.as_ref(), text, &mut extra);
+        let text = with_before(begun.before.as_ref(), by, &text);
+        let mut told_before = String::new();
+        if let Some((_, mut first)) = begun.before.clone() {
+            told_before = std::mem::take(&mut first.preface);
+            // Its files come first, as its words do.
+            std::mem::swap(&mut first.images, &mut extra.images);
+            std::mem::swap(&mut first.files, &mut extra.files);
+            std::mem::swap(&mut first.docs, &mut extra.docs);
+            extra.add(first);
+        }
         let asked = Asked {
             text: &text,
             ..asked
         };
         self.tell_first(asked, &mut chosen, first, &live, &mut extra);
+        if !told_before.is_empty() {
+            extra.preface = format!("{told_before}\n\n{}", extra.preface);
+        }
         self.say_who_took_it(asked, &chosen);
         if let Some(ask) = &chosen.ask {
             self.ask_kept(task_id, begun.turn_id, &extra, ask);
@@ -225,6 +238,9 @@ impl Engine {
         self.copy_ahead(&ctx, self.disk_floor());
         if let Err(e) = self.run_on_a_thread(&live, &ctx, &chosen.agent) {
             self.drop_ahead(task_id);
+            if let Some(before) = &begun.before {
+                self.said_before_back(task_id, before);
+            }
             self.take_turn_back(&live, &ctx, begun.taken.as_ref(), &handed);
             put_on.give_back(no(500, ""));
             return Err(no(500, format!("the turn could not be started: {e}")));
@@ -488,6 +504,10 @@ impl Engine {
             principal: &principal,
             person: &person,
             request: &extra.request,
+            // Not one that is none of the step's, nor a command of the agent's own (`/compact`), which would be none
+            // behind other words.
+            tells_before: !chosen.ask.as_ref().is_some_and(|a| a.stays)
+                && !super::super::rest::is_agent_command(asked.text),
         };
         match self.db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))? {
             Some(begun) => Ok((budget, begun)),
