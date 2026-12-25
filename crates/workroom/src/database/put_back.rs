@@ -436,20 +436,21 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: None,
     },
-    // Work is merged online with nobody's press there.
-    May {
-        table: "projects",
-        column: "finish_merge",
-        now: "n.finish_merge",
-        only_same: None,
-        unknown: Some("''"),
-    },
+    // Which files a person merges all the same; before the next one, which holds only with these.
     May {
         table: "projects",
         column: "finish_hold",
         now: "n.finish_hold",
         only_same: None,
         unknown: None,
+    },
+    // Work is merged online with nobody's press there. From a copy that knows no such files it does not come back.
+    May {
+        table: "projects",
+        column: "finish_merge",
+        now: "n.finish_merge",
+        only_same: Some("finish_hold"),
+        unknown: Some("''"),
     },
     // It runs by itself when the base branch moves; and how the last one went belongs to the build that is on the disk.
     May {

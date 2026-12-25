@@ -1181,6 +1181,7 @@ dependencies = [
  "miniz_oxide",
  "office",
  "proxy",
+ "pulldown-cmark",
  "rcgen",
  "rusqlite",
  "rustix",

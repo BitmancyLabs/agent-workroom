@@ -1769,3 +1769,41 @@ fn work_keeps_its_id_when_a_copy_from_before_the_folder_was_a_row_is_put_back() 
         assert_eq!(work(), now);
     }
 }
+
+/// Of a copy that does not know yet which files a person merges, GitHub merges nothing by itself.
+#[test]
+fn a_copy_without_the_files_a_person_merges_lets_github_merge_nothing() {
+    let t = TestDir::new("wr-database", "sr-hold");
+    let home = data(&t);
+    raw(&home)
+        .execute_batch(
+            "UPDATE folders SET finish_by = 'pull_request', finish_merge = 'rules' WHERE id = 1; \
+             UPDATE tasks SET state = 'idle' WHERE id IN (1, 2); \
+             DROP VIEW project_rows; ALTER TABLE folders DROP COLUMN finish_hold;",
+        )
+        .unwrap();
+    let copy = copies::make(&raw(&home), &home, db::VERSION, 1_800_000_000).unwrap();
+    drop(db::open(&crate::paths::db_file(&home)).unwrap());
+    raw(&home)
+        .execute_batch("UPDATE folders SET finish_hold = 'Makefile' WHERE id = 1")
+        .unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    drop(db::open(&crate::paths::db_file(&home)).unwrap());
+    let sql = "SELECT finish_by, finish_merge, finish_hold FROM project_rows WHERE id = 1";
+    assert_eq!(
+        all(&home, sql),
+        [json!({"finish_by": "pull_request", "finish_merge": "", "finish_hold": ""})]
+    );
+    // One that knows them gets those of now, and GitHub goes on.
+    let set = "UPDATE folders SET finish_merge = 'rules', finish_hold = 'a' WHERE id = 1";
+    raw(&home).execute_batch(set).unwrap();
+    let copy = copies::make(&raw(&home), &home, db::VERSION, 1_800_000_200).unwrap();
+    raw(&home)
+        .execute_batch("UPDATE folders SET finish_hold = 'b' WHERE id = 1")
+        .unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_300).unwrap();
+    assert_eq!(
+        all(&home, sql),
+        [json!({"finish_by": "pull_request", "finish_merge": "rules", "finish_hold": "b"})]
+    );
+}

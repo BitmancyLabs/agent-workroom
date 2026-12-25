@@ -38,7 +38,7 @@ fn words_that_would_do_harm_online_are_refused_and_others_stay_as_they_are() {
                 \u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}\n| a\t| b |";
     assert_eq!(may_say(" Plan ", fine).unwrap(), words("Plan", fine));
     assert_eq!(may_say("a", "one\r\ntwo\r\n").unwrap().text, "one\ntwo");
-    // [skip ci] in the text keeps nothing from running.
+    // [skip ci] in the text keeps nothing of the pull request from running.
     assert!(may_say("a", "[skip ci]").is_ok());
 }
 
@@ -70,6 +70,14 @@ fn what_the_words_do_online_is_said() {
         [""; 0]
     );
     assert_eq!(does("a", "`@ann\n```\n@bob").len(), 1);
+    // Also where it is written another way.
+    assert_eq!(
+        does("a", "**Closes** #1, GH-2 [skip ci]"),
+        [
+            "Closes #1 when it is merged.",
+            "Has [skip ci]: where a merge takes this text along, no checks run for it.",
+        ]
+    );
 }
 
 #[test]
@@ -82,9 +90,16 @@ fn names_in_an_agents_words_are_marked_as_code() {
             "ann@example.invalid, @, é `@bob`.",
         ),
         ("```\n@ann\n```\n@bob", "```\n@ann\n```\n`@bob`"),
-        ("a `b @ann", "a `b `@ann`"),
+        (r"\@ann", "`@ann`"),
+        ("`a\nb` @ann `c`", "`a\nb` `@ann` `c`"),
+        ("```\na\n```js\n```\n@ann", "```\na\n```js\n```\n`@ann`"),
+        ("    ```\n@ann\n    ```", "    ```\n`@ann`\n    ```"),
     ] {
-        assert_eq!(names_marked(was), is);
+        assert_eq!(names_marked(was).unwrap(), is);
+    }
+    // A mark that would pair with another one, and a sign written by its number.
+    for was in ["a `b @ann", "&#64;ann"] {
+        assert!(names_marked(was).is_err(), "{was}");
     }
 }
 

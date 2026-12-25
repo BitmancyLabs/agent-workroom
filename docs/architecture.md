@@ -635,14 +635,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    says so, and what to choose. What the pull request says (`engine/pull_text.rs`) goes with the press too (`says`: a title
    and a text, or `draft`, the name of the words its caller was shown) and is kept in the line (`finish_line.says`): what
    stood there is what is sent, and a press without words sends the task's title and a fixed sentence, never a draft that
-   nobody was shown. The task's agent only drafts, with its tool `pull_request_text` (table `pull_texts`); names in a draft
-   are marked as code, as GitHub would tell them, or start a program, with the person's rights. The person's own words are
-   not replaced by a draft. Refused are what looks like a key, characters that change how a text reads, and words in the
-   title that keep GitHub's checks from running. A pull request that is open keeps its words. Workroom merges nothing online itself. Where the person chose so beside that setting, a
-   Finish has GitHub merge the pull request once the repository's rules are met (`engine/pull_rules.rs`,
-   `projects.finish_merge`, `rules` in the same request; off by default, and refused where the repository does not allow
-   auto-merge). The person is told who merges before they send, and what they were told holds to the end: `online` in
-   the request, and the line's `goes`, name it too (`OWNER/NAME:rules`). Work that changes a file or folder which the project keeps for a
+   nobody was shown. The task's agent only drafts, with its tool `pull_request_text` (table `pull_texts`); names in a
+   draft are marked as code, as GitHub would tell them, or start a program, with the person's rights; a draft where
+   that fails is refused. The person's own words are not replaced by a draft. Refused are what looks like a key,
+   characters that change how a text reads, and words in the title that keep GitHub's checks from running. A pull
+   request that is open keeps its words. Workroom merges nothing online itself. Where the person chose so beside that
+   setting, a Finish has GitHub merge the pull request once the repository's rules are met (`engine/pull_rules.rs`,
+   `projects.finish_merge`, `rules` in the same request; off by default, and refused where the repository does not
+   allow auto-merge). The person is told who merges before they send, and what they were told holds to the end:
+   `online` in the request, and the line's `goes`, name it too (`OWNER/NAME:rules`). Work that changes a file or
+   folder which the project keeps for a
    person (`projects.finish_hold`, `engine/pull_files.rs`) is never merged by GitHub itself: for it a Finish names the
    repository alone, as where somebody merges, and what cannot be read counts as such a file. GitHub is told with `gh pr merge --auto` for
    exactly the commit that was sent (`--match-head-commit`), never `--admin`, so no rule of the repository is passed; one

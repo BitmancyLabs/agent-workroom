@@ -15,6 +15,7 @@
 use super::maker::one_line;
 use super::*;
 use ledger::hex::sha256_hex;
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 /// The longest title and the longest text, in characters. GitHub takes 256 and 65,536; the text goes to its program as
 /// one argument, which the system holds to 128 KiB.
@@ -61,7 +62,7 @@ impl Words {
     }
 }
 
-/// What in a title keeps GitHub's checks from running.
+/// What in a title, or in what a merge says, keeps GitHub's checks from running.
 fn skips(title: &str) -> Option<&'static str> {
     let small = title.to_lowercase();
     SKIPS.into_iter().find(|s| small.contains(s))
@@ -135,40 +136,56 @@ pub(super) fn may_say(title: &str, text: &str) -> Result<Words, String> {
     Ok(Words { title, text })
 }
 
-/// A text in pieces, and whether each is code, where GitHub reads neither names nor `Closes`: the lines between two
-/// fences, and what stands between two marks in one line. One that is never closed is no code, so that nothing in it is
-/// passed over.
-fn pieces(text: &str) -> Vec<(bool, &str)> {
-    let mut out = Vec::new();
-    let mut lines = text.split_inclusive('\n').peekable();
-    let fence = |line: &str| line.trim_start().starts_with("```");
-    while let Some(line) = lines.next() {
-        if fence(line) {
-            // Is it closed further down?
-            let rest: Vec<&str> = lines.clone().collect();
-            if let Some(end) = rest.iter().position(|l| fence(l)) {
-                out.push((true, line));
-                for l in rest.iter().take(end + 1) {
-                    out.push((true, *l));
-                    lines.next();
-                }
-                continue;
+fn read(text: &str) -> Parser<'_> {
+    let on = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_GFM;
+    Parser::new_ext(text, on)
+}
+
+/// What a text says where it is no code, as GitHub reads it: one for each paragraph, heading or cell. In code GitHub
+/// reads neither names nor `Closes`. A piece of code stands as a sign, what the marks of Markdown hide is as it is seen.
+fn seen(text: &str) -> Vec<String> {
+    let without_comments = |html: &str| {
+        let mut out = String::new();
+        let mut left = html;
+        while let Some(at) = left.find("<!--") {
+            out.push_str(&left[..at]);
+            left = left[at..]
+                .find("-->")
+                .map_or("", |end| &left[at + end + 3..]);
+        }
+        out + left
+    };
+    let (mut out, mut now, mut html, mut code) = (Vec::new(), String::new(), String::new(), false);
+    for event in read(text) {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) => code = true,
+            Event::End(TagEnd::CodeBlock) => code = false,
+            Event::Text(_) if code => {}
+            Event::Text(t) => now.push_str(&t),
+            Event::Code(_) => now.push('\u{fffc}'),
+            Event::SoftBreak | Event::HardBreak => now.push('\n'),
+            Event::InlineHtml(t) => now.push_str(&without_comments(&t)),
+            Event::Html(t) => html.push_str(&t),
+            Event::End(
+                TagEnd::Emphasis
+                | TagEnd::Strong
+                | TagEnd::Strikethrough
+                | TagEnd::Link
+                | TagEnd::Image,
+            ) => {}
+            Event::End(_) => {
+                out.push(std::mem::take(&mut now));
+                out.push(without_comments(&std::mem::take(&mut html)));
             }
+            _ => {}
         }
-        let mut left = line;
-        while let Some(at) = left.find('`') {
-            let ticks = left[at..].len() - left[at..].trim_start_matches('`').len();
-            let after = &left[at + ticks..];
-            let Some(end) = after.find(&left[at..at + ticks]) else {
-                break;
-            };
-            let whole = at + ticks + end + ticks;
-            out.push((false, &left[..at]));
-            out.push((true, &left[at..whole]));
-            left = &left[whole..];
-        }
-        out.push((false, left));
     }
+    out.push(now);
+    out.retain(|t| !t.is_empty());
     out
 }
 
@@ -199,19 +216,48 @@ fn names(text: &str) -> Vec<(usize, usize)> {
 }
 
 /// The words that an agent wrote, with each name marked as code: GitHub then tells nobody, and starts nothing. The person
-/// may take the marks off.
-fn names_marked(text: &str) -> String {
-    let mut out = String::new();
-    for (code, piece) in pieces(text) {
-        let mut from = 0;
-        for (start, end) in if code { Vec::new() } else { names(piece) } {
-            out.push_str(&piece[from..start]);
-            out.push_str(&format!("`{}`", &piece[start..end]));
-            from = end;
+/// may take the marks off. An error where a name is written so that marks do not make it code.
+fn names_marked(text: &str) -> Result<String, String> {
+    let mut at = Vec::new();
+    let mut code = false;
+    for (event, range) in read(text).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) => code = true,
+            Event::End(TagEnd::CodeBlock) => code = false,
+            Event::Text(t) if !code && text[range.clone()] == *t => at.extend(
+                names(&t)
+                    .into_iter()
+                    .map(|(a, b)| (range.start + a, range.start + b)),
+            ),
+            _ => {}
         }
-        out.push_str(&piece[from..]);
     }
-    out
+    let (mut out, mut from) = (String::new(), 0);
+    for (start, end) in at {
+        // `\@ann` is a name too, and `\`` is no mark.
+        let before = &text[from..start];
+        out.push_str(before.strip_suffix('\\').unwrap_or(before));
+        out.push_str(&format!("`{}`", &text[start..end]));
+        from = end;
+    }
+    out.push_str(&text[from..]);
+    match told(&out).first() {
+        None => Ok(out),
+        Some(name) => Err(format!(
+            "{name} would tell somebody online: write the name without its @, or leave it out"
+        )),
+    }
+}
+
+/// The names that a text tells of it.
+fn told(text: &str) -> Vec<String> {
+    let of = |t: &String| -> Vec<String> {
+        names(t)
+            .into_iter()
+            .map(|(a, b)| t[a..b].to_string())
+            .collect()
+    };
+    seen(text).iter().flat_map(of).collect()
 }
 
 /// What a piece of text closes when it is merged: `#12`, `acme/other#5`, or the address of one.
@@ -221,9 +267,17 @@ fn closes(text: &str) -> Vec<String> {
         let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
         let there = word.rsplit_once('#').is_some_and(|(repo, n)| {
             number(n) && (repo.is_empty() || repo.split('/').count() == 2)
-        });
+        }) || word
+            .get(..3)
+            .is_some_and(|gh| gh.eq_ignore_ascii_case("gh-"))
+            && number(&word[3..]);
         let address = word.starts_with("https://github.com/")
-            && word.rsplit_once("/issues/").is_some_and(|(_, n)| number(n));
+            && word
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .rsplit_once("/issues/")
+                .is_some_and(|(_, n)| number(n));
         (there || address).then(|| word.to_string())
     };
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -244,17 +298,13 @@ fn closes(text: &str) -> Vec<String> {
 
 /// What these words do online besides being read, each as a sentence.
 pub(super) fn does(words: &Words) -> Vec<String> {
-    let (mut shut, mut told) = (Vec::new(), Vec::new());
-    for whole in [&words.title, &words.text] {
-        for (_, piece) in pieces(whole).into_iter().filter(|(code, _)| !code) {
-            shut.extend(closes(piece));
-            told.extend(
-                names(piece)
-                    .into_iter()
-                    .map(|(a, b)| piece[a..b].to_string()),
-            );
-        }
-    }
+    let both = [&words.title, &words.text];
+    let shut: Vec<String> = both
+        .iter()
+        .flat_map(|w| seen(w))
+        .flat_map(|t| closes(&t))
+        .collect();
+    let told: Vec<String> = both.iter().flat_map(|w| told(w)).collect();
     let once = |all: Vec<String>| {
         let mut seen = HashSet::new();
         let all: Vec<String> = all.into_iter().filter(|w| seen.insert(w.clone())).collect();
@@ -274,6 +324,12 @@ pub(super) fn does(words: &Words) -> Vec<String> {
         0 => {}
         1 => out.push("Has a comment that GitHub does not show.".into()),
         n => out.push(format!("Has {n} comments that GitHub does not show.")),
+    }
+    // Harmless here, but a repository may take this text into what a merge says, and GitHub goes by that.
+    if let Some(skip) = skips(&words.text) {
+        out.push(format!(
+            "Has {skip}: where a merge takes this text along, no checks run for it."
+        ));
     }
     out
 }
@@ -458,7 +514,8 @@ impl Engine {
             return Ok("The person wrote the title and the text themselves, so they stay as they are. If your work makes them wrong, say in your last message what should change.".into());
         }
         let of = |key: &str| args[key].as_str().unwrap_or("");
-        let words = may_say(&names_marked(of("title")), &names_marked(of("text")))
+        let words = names_marked(of("title"))
+            .and_then(|title| may_say(&title, &names_marked(of("text"))?))
             .map_err(|why| no(400, format!("Not kept: {why}.")))?;
         self.pull_draft_keep(task_id, &words, "agent", turn_id)?;
         Ok("Kept as a draft. The person sees it when they press Finish, and may change it. Nothing was sent.".into())
