@@ -123,6 +123,9 @@ try {
 
   // ---------------------------------------------------------------------------------------- with the keyboard, and back
   await w.open("needs"); await b.wait(card(answer), 20000);
+  // Told from here on: the page was open as the three first came to wait, and may have told of those.
+  const notes = () => b.evaluate("window.__notes.splice(0)");
+  await notes();
   await b.evaluate(`document.querySelector(${literal(`${card(answer)} .need-aside`)}).focus()`);
   await b.key("Enter"); await b.wait(LATER, 5000);
   await b.key("Enter"); await b.gone(card(answer), 10000);
@@ -137,7 +140,6 @@ try {
   await b.gone("#needs-aside", 5000);
   ok(!(await kept(ready)), "Bring back now brings it back, and the line goes with the last one");
   await w.shot("put-aside-back.png");
-  const notes = () => b.evaluate("window.__notes.splice(0)");
   const told = await notes();
   ok(told.filter((n) => /is back/.test(n)).join() === "Why so slow is back. You had put it aside until now." && !told.some((n) => /Price list/.test(n)),
     "with notifications on, the browser tells of the one whose time came, and not of one brought back by hand", JSON.stringify(told));
