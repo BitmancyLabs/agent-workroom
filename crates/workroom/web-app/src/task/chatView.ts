@@ -44,11 +44,18 @@ function asItsOwn(task: any): any {
   const report = own.runs_program === task.runs_program ? task.agent_report : "";
   return { ...task, kind: own.kind, runs_as_name: null, model: own.model ?? "", effort: own.effort ?? "", mode: own.mode || task.mode, agent_report: report };
 }
-const stepsAgent = (task: any): string => (task.agent_on ? task.agent_on.name || task.agent_on.agent || "The step's agent" : "");
+const nameOn = (task: any): string => (task.agent_on ? task.agent_on.name || task.agent_on.agent || "The step's agent" : "");
+// The step's agent that takes the next message, with what it runs with, as the server says it; null for the item's own.
+const stepReplies = (v: any) => (v.workflow?.reply_to?.of === "step" && v.workflow.reply_to.mode ? v.workflow.reply_to : null);
+// A choice as it shows at once, before the server has it: on the item's own agent, as the server keeps it.
+export function withChoice(task: any, body: Record<string, string>): any {
+  if (!task.agent_on) return { ...task, ...body };
+  try { return { ...task, own_agent: JSON.stringify({ ...JSON.parse(task.own_agent), ...body }) }; } catch { return task; }
+}
 // The model of the item, and beside it that of the step's agent that worked last.
 export function modelOfItem(task: any): string {
   const said = (model: unknown) => String(model || "agent's default");
-  return task.agent_on ? `${said(asItsOwn(task).model)} (${stepsAgent(task)}: ${said(task.model)})` : said(task.model);
+  return task.agent_on ? `${said(asItsOwn(task).model)} (${nameOn(task)}: ${said(task.model)})` : said(task.model);
 }
 const modelName = (report: any, value: string) => modelsOf(report).find((m: any) => m.value === value)?.name ?? capital(value);
 export function effortsOf(report: any, model: string) {
@@ -191,7 +198,7 @@ function modelMenu(report: any, task: any, agent: string, levels: Levels, steps:
       ...modelsOf(report).map((m: any) => ({ value: m.value, name: m.name ?? m.value, sub: m.description ?? "", on: task.model === m.value, inUse: !steps && report.model_now === m.value }))],
     note: report ? "" : "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn.",
     efforts: effortChoices(report, task, levels),
-    foot: [...(steps ? [`This is for the item's own agent. ${steps} worked last, and keeps the model its own page names.`] : []), "A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."],
+    foot: [...(steps ? [`This is for the item's own agent. ${steps} keeps the model its own page names.`] : []), "A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."],
   };
 }
 
@@ -283,8 +290,12 @@ export function chatView(st: any, v: any, textBack: View["textBack"], agentPick:
   const now = standingOf(st, v);
   const report = reportOf(st, task);
   const rules: Rules = projectAgent(st, task.project_id).rules ?? st?.agent?.rules ?? {};
-  const own = asItsOwn(task), steps = stepsAgent(task);
-  const offers = steps ? reportOf(st, own) : report;
+  // What is chosen in the menus is for the item's own agent. The buttons say what the next message meets: that agent, or
+  // the one its step names, which goes by its own page.
+  const own = asItsOwn(task), step = stepReplies(v), steps = step ? step.name || step.agent : nameOn(task);
+  const next = step ? { ...task, model: step.model, effort: step.effort, mode: step.mode } : own;
+  const byItsPage = step ? { title: `What ${steps} works with in this step, by its own page` } : {};
+  const offers = task.agent_on ? reportOf(st, own) : report;
   const agent = taskAgentName(st, own);
   const levels: Levels = effortsOf(offers, own.model);
   const cannotWrite = now.closed || now.state === "new";
@@ -294,11 +305,12 @@ export function chatView(st: any, v: any, textBack: View["textBack"], agentPick:
     disabled: cannotWrite, plusDisabled: cannotWrite, closed: now.closed, running: now.running, steers: now.steers,
     placeholder: placeholderOf(st, v, now),
     sendTitle: sendTitleOf(now),
-    mode: modeButton(rules, own.mode),
+    mode: { ...modeButton(rules, next.mode), ...byItsPage },
     modeMenu: modeMenu(rules, own.mode, steps && "the item's own agent"),
     agent: agentPick,
-    model: modelButton(offers, own, levels),
-    effort: effortButton(offers, own, levels),
+    model: { ...modelButton(step ? report : offers, next, levels), ...byItsPage },
+    effort: effortButton(offers, next, levels),
+    when: steps ? "for the item's own agent, from its next turn" : "from the next turn",
     modelMenu: modelMenu(offers, own, agent ?? "the agent", levels, steps),
     ctx: contextRing(report, now.closed),
     plus: { attachSub: attachWords(readsPictures) },

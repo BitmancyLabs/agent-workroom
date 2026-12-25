@@ -341,6 +341,11 @@ impl Engine {
         if task.mode != "plan" {
             return Ok(());
         }
+        let row = self.row("tasks", task_id)?;
+        let who = match row["agent_name"].as_str() {
+            Some(name) if who_runs::another_is_on(&row) && !name.is_empty() => name,
+            _ => "the task",
+        };
         self.put_out_of_plan(task_id)?;
         self.happened(
             "person",
@@ -352,7 +357,7 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": "You approved the plan, so the task left plan mode: the mode is now asks before edits, and each change follows your rules for edits.",
+            json!({"text": format!("You approved the plan, so {who} left plan mode: the mode is now asks before edits, and each change follows your rules for edits."),
                 "config": true}),
         );
         Ok(())

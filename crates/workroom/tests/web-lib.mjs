@@ -1203,8 +1203,17 @@ try {
       own_agent: JSON.stringify({ kind: "", runs_program: program, model: "small", effort: "", mode: "plan" }) });
     const same = kept("claude"), items = same.modelMenu.items.map((m) => [m.value, m.on, !!m.inUse]);
     assert.deepEqual([same.model.main, same.mode.words, items], ["Small", "Plan first", [["", false, false], ["small", true, false], ["big", false, false]]]);
-    assert.match(same.modelMenu.foot[0], /the item's own agent\. Reader worked last/);
+    assert.match(same.modelMenu.foot[0], /the item's own agent\. Reader keeps/);
     assert.match(same.modeMenu.head, /the item's own agent/);
+    assert.equal(same.when, "for the item's own agent, from its next turn");
+    // Where the step's agent takes the next message, the buttons say what that one works with, and the menus still the item's.
+    const step = box({ ...on, report: models, runs_program: "claude", model: "big", mode: "accept-edits", own_agent: JSON.stringify({ runs_program: "claude", model: "small", mode: "ask" }) },
+      { workflow: { reply_to: { of: "step", name: "Reader", agent: "reader", model: "big", effort: "", mode: "accept-edits" } } });
+    assert.deepEqual([step.model.main, step.mode.words, step.modeMenu.items.find((m) => m.on).value, step.modelMenu.items.find((m) => m.on).value], ["Big", "Edits go ahead", "ask", "small"]);
+    assert.match(step.mode.title, /Reader works with in this step, by its own page/);
+    // Shown at once where the server keeps it.
+    assert.deepEqual(JSON.parse(reply.withChoice({ ...on, model: "big", own_agent: '{"model":"small","mode":"ask"}' }, { model: "x" }).own_agent), { model: "x", mode: "ask" });
+    assert.equal(reply.withChoice({ model: "big" }, { model: "x" }).model, "x");
     assert.equal(kept("codex").modelMenu.items.length, 1, "the models of the step's agent, another program, are not offered for it");
     const alone = box({ report: models, model: "big" });
     assert.deepEqual([alone.model.main, alone.modelMenu.foot.length, alone.modelMenu.items[2].inUse], ["Big", 1, true]);

@@ -50,10 +50,7 @@ impl Engine {
             if text("own_agent").is_empty() {
                 self.keep_own_agent(task).map_err(|r| r.text)?;
             }
-            let own_mode = serde_json::from_str::<Value>(&text("own_agent"))
-                .ok()
-                .and_then(|v| v["mode"].as_str().map(str::to_string))
-                .unwrap_or_else(|| text("mode"));
+            let own_mode = who_runs::mode_for_a_step(task);
             now_is = BTreeMap::from([
                 ("kind", kind),
                 ("named_agent", a.id.clone()),
@@ -315,7 +312,7 @@ impl Engine {
 
     /// Who a message a person writes to the item now would go to, for the item's view: the agent (`agent` is a
     /// named agent's id, empty for the project's own), the account it runs with, whether it is the step's agent
-    /// or the item's own (`of`), and whether its turn may change the work (`access`). The same rule as
+    /// or the item's own (`of`), what a step's agent runs with (`model`, `effort`, `mode`), and whether its turn may change the work (`access`). The same rule as
     /// `put_step_agent`, asked without changing anything.
     pub(in crate::engine) fn reply_to(&self, task: &Value) -> Value {
         let task_id = task["id"].as_i64().unwrap_or(0);
@@ -363,8 +360,13 @@ impl Engine {
             None => item(access, step["id"].clone()),
             Some(id) => match agents_page::named_agent(&self.org_of_task(task_id), id) {
                 Ok(a) => {
+                    let mode = if a.mode.is_empty() {
+                        who_runs::mode_for_a_step(task)
+                    } else {
+                        a.mode.clone()
+                    };
                     json!({"agent": a.id, "name": a.name, "account": account(a.runs_as()), "of": "step",
-                    "access": access, "step": step["id"]})
+                    "access": access, "step": step["id"], "model": a.model, "effort": a.effort, "mode": mode})
                 }
                 Err(r) => {
                     json!({"agent": id, "name": id, "account": null, "of": "step", "access": access,
