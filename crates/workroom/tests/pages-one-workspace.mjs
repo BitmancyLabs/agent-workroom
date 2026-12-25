@@ -34,7 +34,7 @@ const menu = async (css) => {
 const rows = () => b.evaluate("[...document.querySelectorAll('#task-table tr[data-task]')].map((e) => Number(e.dataset.task)).sort((a, z) => a - z).join()");
 const list = (...ids) => ids.sort((a, z) => a - z).join();
 const boardShows = (name) => b.until(`(document.querySelector('#board-bar')?.innerText ?? '').replace(/\\s+/g, ' ').includes(${q(`Project ${name}`)})`, `the board of ${name}`, 10000);
-const turnsShown = (n) => b.until(`[...document.querySelectorAll('#view-usage .wb-num')].some((e) => e.innerText.trim() === ${q(String(n))})`, `Usage to count ${n} turns`, 10000);
+const turnsShown = (n) => waitFor(async () => (await b.evaluate("[...document.querySelectorAll('#view-usage .wb-num')].map((e) => e.innerText.trim())")).includes(String(n)), `Usage to count ${n} turns`, 10000);
 
 try {
   // The built-in organization of a tea company: three projects and a chat. One task of the plans waits for the person.
@@ -183,7 +183,7 @@ try {
         await b.evaluate(`location.hash = ${q(`${view}?workspace=${long}`)}`);
         if (!i) await b.reload();
         await b.wait(drawn(view), 20000); await becomes(view, long); await b.settle();
-        const out = await b.evaluate(`(() => { const e = document.querySelector(${q(`${control(view)} button`)}).getBoundingClientRect(); return e.left < 0 || e.right > innerWidth; })()`);
+        const button = await b.evaluate(`document.querySelector(${q(`${control(view)} button`)}).getBoundingClientRect().toJSON()`), out = button.left < 0 || button.right > width;
         ok(await fits() && !out, `twelve workspaces and a long name fit on ${view} at ${width}, ${theme}`);
         await w.shot(`one-${view}-${width}-${theme}.png`);
       }
