@@ -21,7 +21,10 @@ const lastPrompt = async (id) => (await get(`/api/tasks/${id}`)).events.filter((
 const row = (code) => `[...document.querySelectorAll("#diff [data-line]")].find((r) => r.querySelector(".code").textContent === ${literal(code)})`;
 const middle = (code, part) => b.evaluate(`(() => { const r = ${row(code)}; r.scrollIntoView({ block: "center" }); const e = r.querySelector(${literal(part)}).getBoundingClientRect(); return { x: e.left + Math.min(e.width / 2, 60), y: e.top + e.height / 2 }; })()`);
 const mouse = (type, { x, y }, more = {}) => b.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...more });
-const number = async (code, modifiers = 0) => { const at = await middle(code, ".ln:nth-child(2)"); await mouse("mousePressed", at, { modifiers }); await mouse("mouseReleased", at, { modifiers }); await b.settle(); };
+// A note at the foot of the page goes by itself after a while, and what is above it moves: a press aimed at the button just
+// then lands on a line, which takes the marking away. So the note of the step before is put away first.
+const noNote = async () => { await b.evaluate("document.querySelector('#toast').hidden = true"); await b.settle(); };
+const number = async (code, modifiers = 0) => { await noNote(); const at = await middle(code, ".ln:nth-child(2)"); await mouse("mousePressed", at, { modifiers }); await mouse("mouseReleased", at, { modifiers }); await b.settle(); };
 const over = async (from, to) => {
   await middle(from, ".code"); await b.settle();
   const a = await middle(from, ".code"), z = await b.evaluate(`(() => { const e = ${row(to)}.querySelector(".code").getBoundingClientRect(); return { x: e.left + 70, y: e.top + e.height / 2 }; })()`);

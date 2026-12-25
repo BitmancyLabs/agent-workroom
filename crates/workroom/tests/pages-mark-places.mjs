@@ -173,7 +173,8 @@ try {
   ok(/These words are not in the file any more/.test(await b.text("body")) && await b.text("#rv-file") === "plan.md", "words that are gone are not shown elsewhere");
 
   // --------------------------------------------------------------------------------------------- a phone's size, by touch
-  await b.viewport(390, 844); await b.settle();
+  // The note of the step before is put away: going by itself, it moves what is above it from under a finger.
+  await b.evaluate("document.querySelector('#toast').hidden = true"); await b.viewport(390, 844); await b.settle();
   await b.evaluate(quote(3)); await b.until("!!document.querySelector('.info-open #preview table[data-grid=May] .picked')", "the cells over the conversation", 10000); await b.settle();
   const touch = (enabled) => b.send("Emulation.setTouchEmulationEnabled", { enabled });
   await b.finger(cellSel("A2", "May")); await touch(true); await b.settle();
