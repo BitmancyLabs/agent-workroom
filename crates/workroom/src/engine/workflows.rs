@@ -946,11 +946,10 @@ impl Engine {
         } else {
             format!("moved the item from {:?} to {:?}", name(&from), name(&to))
         };
-        self.flow_keep(
-            task_id,
-            "choice",
-            &if message.is_empty() {
-                json!({})
+        self.choice_made(
+            &task,
+            if message.is_empty() {
+                Value::Null
             } else {
                 json!({"moved": how, "message": message, "from": from, "to": to, "ts": now()})
             },

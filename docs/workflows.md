@@ -380,6 +380,10 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   While the command waits for room on this machine nothing holds the item: a stop, a move, an outcome or a message of
   yours takes the command's place, and it does not run. A message says so in the conversation, and what you had said before
   that no agent was told yet (with an outcome, or in an earlier message, with its files) goes to the agent with it. After a
+  stop it is kept with the item, and goes once to the agent that starts next, however it starts; closing the item drops it.
+  Words of an outcome and of a message stand in the order you said them, the newest last.
+  A move or another outcome takes the words of the one before it along: they come first, and `workflow.choice` has them as
+  `earlier`, beside the newest in `message`. After a
   new commit on the item's branch the command does not start either: the item then waits for you, and a notification says so.
 - `run_again_after_restart: true` in a `run_command` says that the command is safe to run again from the start when
   Workroom restarts in the middle of it (in the step's panel: "Safe to run again if Workroom restarts in the middle").
