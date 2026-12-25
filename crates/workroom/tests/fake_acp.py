@@ -15,6 +15,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   writenow PATH TEXT       write the file without asking (as an agent in an "accept edits" mode would)
   bash COMMAND             ask to execute, and run it if allowed
   read PATH                ask to read, and say the first line if allowed
+  getweb URL               get a page of the web without asking: a call of the kind `fetch`; `getwebno URL` fails to
   pibash COMMAND           run COMMAND without asking, sent as Pi's adapter (pi-acp 0.0.36) sends it: the call first
                            named `bash` with no input and a terminal, the command only in its title in later updates,
                            and what it printed only in the updates' `_meta.terminal_output`, ending with no text
@@ -613,6 +614,10 @@ def run_prompt(msg):
             except OSError as e:
                 done(sid, tid, str(e), True); last = f"could not read: {e}"
             say(sid, last)
+        elif verb in ("getweb", "getwebno"):
+            tid = "call_" + uuid.uuid4().hex[:10]
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": f"Fetching {rest}", "kind": "fetch", "status": "pending", "rawInput": {"url": rest}})
+            done(sid, tid, "what the page says" if verb == "getweb" else "no network", verb == "getwebno")
         elif verb == "cutoff":
             once, _, text = rest.partition(" ")
             conversation["cutting"] = "once" if once == "once" else "always"

@@ -536,6 +536,12 @@ impl Engine {
         Ok(placing.of_task(task) == Some(placing.of_org(org)))
     }
 
+    /// Whether a task is where this project is now. One that is not there any more is not.
+    pub(super) fn task_is_with_project(&self, task: i64, project: i64) -> bool {
+        self.at(&Thing::Task(task))
+            .is_some_and(|at| self.at(&Thing::Project(project)) == Some(at))
+    }
+
     /// Whether two tasks are in one organization, as the lists have it.
     pub(super) fn same_org(&self, a: i64, b: i64) -> R<bool> {
         let placing = self.placed()?;

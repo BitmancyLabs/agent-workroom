@@ -5,11 +5,12 @@ import concurrent.futures
 import json
 import pathlib
 import re
+import sqlite3
 import subprocess
 import threading
 import urllib.request
 from flow_agent_notes import Agents
-from flowlib import check, idle, new_repo, Workroom
+from flowlib import check, idle, new_repo, says, Workroom
 
 
 # seconds: 8
@@ -95,8 +96,25 @@ def places(base, others):
     _, n, _ = new(lambda: [h.call("GET", p, headers={"workroom-org": "press"}) for p in ("/api/state", "/api/accounts", "/api/doctor", "/api/orgs")])
     check(n == 0, "a list that is asked for with an organization, and what is this computer's, fit", str(counted()))
 
-    # What a request names beside its path counts too.
+    # A note of a project's memory names the task its agent was on. The title of one that is in another organization by
+    # now is told to nobody there, on the page or by the tools; the project's own tasks move along with it.
+    writer = h.new_task(pa, "wr memory_write " + json.dumps({"name": "moved.md", "text": "x"}), start=True, title="Quiet words")
+    h.wait(writer, idle)
+    def named_by():
+        origin = h.ok("GET", f"/api/projects/{pa}/memory")["files"][0]["origin"]
+        t = h.new_task(pa, 'wr memory_list {}\nwr memory_read {"name": "moved.md"}\nargv', start=True, title="Reads")
+        return origin, "\n".join(says(h.wait(t, idle)))
     h.ok("POST", f"/api/projects/{pa}/settings", {"key": "org", "unset": True})
+    origin, heard = named_by()
+    check(origin["title"] == "Quiet words" and heard.count('"Quiet words"') == 2, "a note names its task where the project moved with it", json.dumps(origin) + heard[:900])
+    db = sqlite3.connect(h.home / "workroom.db", timeout=20)
+    db.execute("UPDATE tasks SET project_id = ? WHERE id = ?", (pb, writer)); db.commit()
+    origin, heard = named_by()
+    check(origin["task"] == writer and origin["title"] is None and f"written by the agent on task {writer}, " in heard and "Quiet words" not in heard,
+          "the title of a task that is in another organization by now is not told, on the page or to agents", json.dumps(origin) + heard[:900])
+    db.execute("UPDATE tasks SET project_id = ? WHERE id = ?", (pa, writer)); db.commit(); db.close()
+
+    # What a request names beside its path counts too.
     mine = int(asks["default"][0][1].rsplit("/", 1)[1])
     def judged(what, method, path, body, org, fits, query=""):
         _, n, _ = new(lambda: h.call(method, path + query, body, headers={"workroom-org": org}))

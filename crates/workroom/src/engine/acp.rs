@@ -1425,6 +1425,14 @@ impl Engine {
             return;
         }
         end.parts.saw("tool_use");
+        // The protocol's word for a call that gets something from outside. A web search that a program calls a plain
+        // `search`, as it calls one through files, cannot be told apart.
+        if call["kind"] == "fetch" {
+            let of = |key: &str| call["rawInput"][key].as_str();
+            let place = of("url").or(of("query")).or(call["title"].as_str());
+            end.own_web
+                .insert(id.to_string(), place.unwrap_or("").to_string());
+        }
         let input = if call["rawInput"].is_null() {
             let mut shown = json!({"title": call["title"], "locations": call["locations"]});
             if call["kind"] == "execute" && call["title"].is_string() {
@@ -1462,6 +1470,10 @@ impl Engine {
     fn acp_tool_done(&self, ctx: &TurnCtx, end: &mut TurnEnd, u: &Value) {
         let id = u["toolCallId"].as_str().unwrap_or("");
         let printed = end.acp.printed.remove(id).unwrap_or_default();
+        let asked = end.own_web.remove(id);
+        if let Some(place) = asked.filter(|_| u["status"] == "completed") {
+            self.outside_came(ctx.task_id, note_origins::Outside::Web, &place);
+        }
         let mut text = text_of(&u["content"]);
         if text.is_empty() && !printed.trim().is_empty() {
             // A command's answer is what it printed: the end of it, where its errors and its summary are.

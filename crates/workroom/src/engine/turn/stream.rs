@@ -77,7 +77,7 @@ impl Engine {
             // account allowed again, or going on on paid overage) is no limit of the turn.
             "rate_limit_event" => end.limit = super::rest::limit_of(&v),
             "assistant" => self.on_assistant(ctx, &v, end),
-            "user" => self.on_tool_results(live, ctx, &v),
+            "user" => self.on_tool_results(live, ctx, &v, end),
             "control_request" => self.on_control(live, ctx, &v),
             "control_response" if v["response"]["request_id"] == OFFER_REQUEST => {
                 self.on_offer(ctx, &v)
@@ -222,6 +222,11 @@ impl Engine {
                 }
             }
             "tool_use" => {
+                let name = block["name"].as_str().unwrap_or("");
+                if let Some(place) = web::own_place(name, &block["input"]) {
+                    let id = block["id"].as_str().unwrap_or("");
+                    end.own_web.insert(id.to_string(), place);
+                }
                 self.emit(
                     task_id,
                     sid,
@@ -234,8 +239,14 @@ impl Engine {
     }
 
     /// What tool calls gave back.
-    fn on_tool_results(&self, live: &Arc<Live>, ctx: &TurnCtx, v: &Value) {
+    fn on_tool_results(&self, live: &Arc<Live>, ctx: &TurnCtx, v: &Value, end: &mut TurnEnd) {
         for block in blocks_of(v).filter(|b| b["type"] == "tool_result") {
+            let asked = end
+                .own_web
+                .remove(block["tool_use_id"].as_str().unwrap_or(""));
+            if let Some(place) = asked.filter(|_| block["is_error"] != true) {
+                self.outside_came(ctx.task_id, note_origins::Outside::Web, &place);
+            }
             let text = tool_result_text(&block["content"]);
             self.emit(
                 ctx.task_id,

@@ -20,7 +20,8 @@ def tool(name, says, **more):
 class Service:
     """One of them. `tools` is what it lists; a call answers "HOST TOOL: TEXT". `speaks` is "now" for one that knows only
     the protocol of 2026-07-28 and "before" for one that knows only 2025-06-18, with a session it wants to hear in every
-    request. Set `status` for one that answers everything with that, `leads_to` for a redirect. A call whose text begins
+    request. Set `status` for one that answers everything with that, `leads_to` for a redirect, `refuses[METHOD]` for
+    the words it refuses that method with. A call whose text begins
     with `hold` is answered once `let_go()` was called. `wants` is the header and the value it must have in every request,
     for one that wants a key: without it the answer is 401 and says what it got. A call of its tool `repeat` answers with
     all the headers of the request, as they came and in base64. `sign_in` is the `SignIn` where one signs in to it; `rights`
@@ -29,7 +30,7 @@ class Service:
     def __init__(self, host, speaks="now", tools=None):
         self.host, self.speaks, self.status, self.leads_to, self.wants = host, speaks, None, None, None
         self.tools = tools if tools is not None else [tool("find", "Finds things.", annotations={"readOnlyHint": True}), tool("send", "Sends a thing.")]
-        self.asked, self.sessions, self.gate = [], 0, threading.Event()
+        self.asked, self.sessions, self.gate, self.refuses = [], 0, threading.Event(), {}
         self.sign_in, self.rights, self.needs, self.resource, self.metadata = None, ["notes:read"], {}, None, None
 
     url = property(lambda self: f"https://{self.host}/mcp")
@@ -75,6 +76,8 @@ class Service:
             return 400, {}, None
         elif "id" not in said:
             return 202, {}, None
+        if method in self.refuses:
+            return refuse(200, -32000, self.refuses[method])
         if method == "tools/list":
             return give({"tools": self.tools, "resultType": "complete"})
         if method != "tools/call":

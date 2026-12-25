@@ -55,6 +55,8 @@ pub struct Trouble {
     pub details: String,
     /// It refused before it did anything, because the tool is not as it was when it was listed.
     pub stale: bool,
+    /// The details are Workroom's own words alone, with none of a service's in them.
+    ours: bool,
 }
 
 impl Trouble {
@@ -63,7 +65,21 @@ impl Trouble {
             why: why.into(),
             details: details.into(),
             stale: false,
+            ours: false,
         }
+    }
+
+    /// One whose details nobody but Workroom chose the words of.
+    pub fn ours(why: impl Into<String>, details: impl Into<String>) -> Trouble {
+        Trouble {
+            ours: true,
+            ..Trouble::new(why, details)
+        }
+    }
+
+    /// Whoever is told of it reads words from outside. Where it is not known whose they are, they count as that.
+    pub fn has_words_of_its_own(&self) -> bool {
+        !self.ours && !self.details.is_empty()
     }
 }
 
@@ -725,7 +741,7 @@ impl Service {
             })
             .map_err(|why| {
                 let late = way.until <= Instant::now();
-                Trouble::new(
+                Trouble::ours(
                     if late {
                         "it did not answer in time"
                     } else {
@@ -845,7 +861,7 @@ fn refused(code: i64, error: &Value, with: With) -> Trouble {
 
 /// It does not let this program in.
 fn shut(status: u64, with: With, wanted: Option<&str>) -> Trouble {
-    Trouble::new(
+    Trouble::ours(
         match (with, status, wanted) {
             (With::Nothing, 401, Some(wanted)) | (With::SignIn, 403, Some(wanted)) => wanted,
             (With::Nothing, ..) => {
@@ -865,12 +881,13 @@ fn no_answer(answer: &WebAnswer, with: With) -> Trouble {
     let status = answer.status;
     let body = String::from_utf8_lossy(&answer.body[..answer.body.len().min(2000)]).into_owned();
     let (said, _) = (start_of(seen(&body).trim(), 300).0.to_string(), ());
-    let details = if said.is_empty() {
+    let nothing_said = said.is_empty();
+    let details = if nothing_said {
         format!("it answered {status}")
     } else {
         format!("it answered {status}: {said}")
     };
-    match status {
+    let trouble = match status {
         401 | 403 => shut(status.into(), with, wanted_by(answer)),
         429 => Trouble::new("it takes no more requests from here for now", details),
         300..=399 => Trouble::new(
@@ -880,11 +897,16 @@ fn no_answer(answer: &WebAnswer, with: With) -> Trouble {
             }),
         ),
         500..=599 => Trouble::new("it has a fault of its own", details),
-        200..=299 if answer.cut => Trouble::new(
+        200..=299 if answer.cut => Trouble::ours(
             "its answer is larger than Workroom takes",
             format!("more than {} MB", proxy::MAX_ANSWER >> 20),
         ),
         _ => Trouble::new("what answers there is no tool service", details),
+    };
+    let leads_on = (300..=399).contains(&status) && answer.header("location").is_some();
+    Trouble {
+        ours: trouble.ours || nothing_said && !leads_on,
+        ..trouble
     }
 }
 

@@ -79,6 +79,10 @@ pub mod tries;
 /// by what its entry there is known: random, since a number is given again where an older copy is put back).
 /// `person_id` is who decided the suggestion (empty while it waits), and whose change it is.
 /// Neither gives an agent anything: what an agent is told is read from its files.
+/// `memory_notes` holds, for a note of a project's memory, who last changed it (`by`: `person`, or an agent's name in the
+/// record, on `task_id`; empty for not known), the SHA-256 of what it said then, when the person said it is still true, and
+/// what had come in from `outside` before an agent wrote it (kinds with their addresses, as JSON). `outside_text` holds
+/// what each task was given of the web and of remote tools (`engine::note_origins`).
 /// `people` holds the people of this Workroom (`crate::people`, which makes the table).
 ///
 /// `projects` stands here as the first version of the database had it. The second takes what is about its folder out of it,
@@ -245,6 +249,12 @@ CREATE INDEX IF NOT EXISTS shares_project ON shares (project_id);
 CREATE TABLE IF NOT EXISTS project_files (project_id INTEGER NOT NULL, name TEXT NOT NULL, bytes INTEGER NOT NULL,
   sha256 TEXT NOT NULL, by TEXT NOT NULL, task_id INTEGER NOT NULL DEFAULT 0, text INTEGER NOT NULL DEFAULT 0,
   ts INTEGER NOT NULL, PRIMARY KEY (project_id, name));
+-- where the notes of a project's memory came from, and what came into a task from outside (`engine/note_origins.rs`)
+CREATE TABLE IF NOT EXISTS memory_notes (project_id INTEGER NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL,
+  by TEXT NOT NULL, task_id INTEGER NOT NULL DEFAULT 0, person_id TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL,
+  confirmed_ts INTEGER NOT NULL DEFAULT 0, outside TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (project_id, name));
+CREATE TABLE IF NOT EXISTS outside_text (task_id INTEGER NOT NULL, kind TEXT NOT NULL, place TEXT NOT NULL,
+  ts INTEGER NOT NULL, PRIMARY KEY (task_id, kind, place));
 CREATE TABLE IF NOT EXISTS drivers (name TEXT PRIMARY KEY, seen_ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS same_work (base TEXT NOT NULL, head TEXT NOT NULL, same INTEGER NOT NULL,
   PRIMARY KEY (base, head)) WITHOUT ROWID;
@@ -790,6 +800,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("links", "starts", "INTEGER NOT NULL DEFAULT 0"),
         // 1 while it is said that two open tasks of the project have changed the same file (`engine/same_files.rs`)
         ("projects", "same_files", "INTEGER NOT NULL DEFAULT 1"),
+        // after how many days a note of the project's memory that no person wrote or confirmed may be out of date; 0 for
+        // never (`engine/note_origins.rs`)
+        ("projects", "memory_days", "INTEGER NOT NULL DEFAULT 90"),
         // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
         // the project's coordinator: 1 while it is on; its conversation (a quick chat whose `lead_of` is the

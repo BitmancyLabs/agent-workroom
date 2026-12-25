@@ -21,6 +21,10 @@ Each agent at work on an item gets three tools from a server named `workroom`, w
 | `send_message` | `to` (an item's number), `text`, and optionally `needs_reply` (you want an answer), `reply_to` (the id of the message this answers) and `wait_seconds` (wait for the answer, below) |
 | `read_messages` | The messages sent to its item that it has not been given yet |
 
+The words of `send_message` ask the agent to say what it saw itself and where, apart from what it was told or concluded.
+A note of the project's memory that an agent writes after it was given a message from another project's item says so
+([memory.md](memory.md#written-after-reading-something-from-outside)).
+
 The same server gives three tools that only read the other items' sessions, with their own setting: see
 [Reading other sessions](#reading-other-sessions).
 

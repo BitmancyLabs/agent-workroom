@@ -253,7 +253,7 @@ fn ended(details: impl Into<String>) -> Trouble {
 
 /// The sign-in when it is for `want` and has not ended.
 fn open(home: &Path, id: &str, want: &Bound) -> Result<SignIn, Trouble> {
-    let none = |why: String| Trouble::new("there is no sign-in to it that Workroom may use", why);
+    let none = |why: String| Trouble::ours("there is no sign-in to it that Workroom may use", why);
     let one = read(home, id)
         .map_err(none)?
         .ok_or_else(|| none(String::new()))?;
@@ -319,7 +319,7 @@ fn renew(
     web: &dyn Fn() -> proxy::Web,
 ) -> Result<SignIn, Trouble> {
     let not_kept = |why: String| {
-        Trouble::new(
+        Trouble::ours(
             "your sign-in there could not be renewed, because this computer could not keep the new one",
             why,
         )
@@ -331,7 +331,7 @@ fn renew(
     }
     let Some(refresh) = one.refresh.clone() else {
         close(home, id, one, &held);
-        return Err(ended("it cannot be renewed"));
+        return Err(Trouble::ours(HAS_ENDED, "it cannot be renewed"));
     };
     write(home, id, &one, &held).map_err(not_kept)?;
     let web = web();
@@ -393,5 +393,60 @@ pub fn wants_more(home: &Path, id: &str, rights: &str) {
             one.more = more.trim().to_string();
             let _ = write(home, id, &one, &held);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_that_has_nothing_to_be_renewed_with_ends_in_workrooms_own_words() {
+        let home = testdir::TestDir::new("wr", "sign-in-no-renewal");
+        let at = || "https://notes.example/mcp".to_string();
+        let bound = Bound {
+            host: "notes.example".into(),
+            port: 443,
+            url: at(),
+            header: "authorization".into(),
+            own_server: false,
+        };
+        let client = Client {
+            service: at(),
+            resource: at(),
+            issuer: "https://door.example".into(),
+            token: "https://door.example/token".into(),
+            revoke: None,
+            id: "program".into(),
+            secret: None,
+            proof: Proof::Nothing,
+        };
+        let given_once = Given {
+            access: "made-up".into(),
+            refresh: None,
+            lasts: Some(0),
+            rights: None,
+        };
+        let one = SignIn::new(
+            bound.clone(),
+            client,
+            given_once,
+            "",
+            crate::clock::now() - 5,
+        );
+        let held = Lock::of(&home, "notes").unwrap();
+        write(&home, "notes", &one, &held).unwrap();
+        drop(held);
+        let nobody = || -> proxy::Web { panic!("nobody is asked") };
+        let Err(why) = given(&home, "notes", &bound, &nobody) else {
+            panic!("it has ended");
+        };
+        assert_eq!(
+            (&*why.why, &*why.details),
+            (HAS_ENDED, "it cannot be renewed")
+        );
+        assert!(!why.has_words_of_its_own());
+        // What the place one signs in to says of it stays the place's.
+        assert!(ended("words of its own").has_words_of_its_own());
     }
 }

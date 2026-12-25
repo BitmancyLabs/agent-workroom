@@ -662,6 +662,14 @@ pub const ACTIONS: &[Action] = &[
     a("project.describe", "named project {project} {name}"),
     a("memory.write", "saved {name} in the memory of project {project}"),
     a("memory.remove", "took {name} out of the memory of project {project}"),
+    a(
+        "memory.confirm",
+        "said that {name} in the memory of project {project} is still true",
+    ),
+    a(
+        "project.memory_days",
+        "set after how many days an unchanged note of project {project} may be out of date: {days}",
+    ),
     // What a whole project's new tasks run as, and pausing or archiving it (engine/project_controls.rs).
     a("project.new_tasks", "set what new tasks of project {project} run as"),
     a("project.pause", "paused project {name}"),
