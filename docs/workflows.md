@@ -262,7 +262,7 @@ A step's keys:
 | `conversation` | | `own` or `new`: whether an agent that comes back to an item it wrote goes on in its own conversation about it. `own` when not said. See [An agent that comes back](#an-agent-that-comes-back) |
 | `stall_after` | | the longest an item may stay in this step with nothing running: a whole number of minutes, hours or days, `45m`, `2h`, `3d`, from 1m to 30d. Goes with `on_stall`. See [A step's time limit](#a-steps-time-limit) |
 | `on_stall` | | the step an item goes to when it has stayed here longer than `stall_after`. Not the step itself, and not on a final step |
-| `show` | | a list of `diff`, `last_message`, `command_output`, `check` and `notes`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
+| `show` | | a list of `diff`, `last_message`, `command_output`, `check`, `notes` and `since_last`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
 | `beside` | | `[run_check]`: the project's check runs at the same time as the step's agent, which only reads. Nothing when not said. See [The check beside a reader](#the-check-beside-a-reader) |
 | `stop_rest_on` | | a list of this step's outcomes, only with `beside`: whichever of the two says one of them first, the other is stopped. Nothing is stopped when not said. See [Stop the rest](#stop-the-rest) |
 | `independent_of` | | a list of steps of this workflow whose agent may not take a turn here, not the step itself. See [A step someone else must do](#a-step-someone-else-must-do) |
@@ -554,7 +554,9 @@ It starts a new conversation, and is told the item from the beginning, where
 - it runs with another account or another program now, or that conversation is gone. Where its account rests and the work
   was written on the next one of `agent.fallback`, it goes on there, in that conversation;
 - the step only reads (`access: read`) or tries things (`access: try`): its agent looks at the work afresh each time
-  another agent worked in between;
+  another agent worked in between. With `show: [since_last]` it is told what the step's last turn on the item said and
+  what changed since; like all of `show`, that is added when the step's agent is started, not to a message of yours that
+  starts a turn there;
 - the step says `conversation: new`. Then every start of its agent is a new conversation, also when the same agent worked
   in the step before. For a step that should judge or write without what came earlier.
 
@@ -603,6 +605,7 @@ work goes on in its old one), and knows only what it is told and what it reads.
 | `command_output` | the end (4 KB each) of what the last `run_command` on this item wrote, with its result and the commit it ran on, also when the command ran in an earlier step. When that step ran several commands one after another on the same commit (the tests, then a linter), each one's is told, in order. A command that led straight to this step is told once, with or without this |
 | `check` | how the project's check stands for the item's work as it is now: it passed, it failed (with the tests it named and the end of what it wrote), it could not run, it runs right now, or it has not run on this work. An agent never has to take another agent's word for it. A check that led straight to this step is told once, with or without this |
 | `notes` | the last note kept in each step the item has been in, oldest first, each with its step and agent: what the planner, the builder and the checker each said last, for a step that comes after all of them. The note `last_message` tells in the same start is not told twice. At most 48 KB in all: the oldest are left out first, and it says how many |
+| `since_last` | what the last turn of this same step on the item said, with its agent and when, and what changed in the item's work since the commit that turn ended on, as a patch with the limit of `diff`; where it was cut, the files that changed are named too, at most 200. Nothing when no turn has ended in this step yet. Newer work of the project that came in meanwhile is left out file by file, and it says that it came in: a file only the project changed is not shown, one that both changed is shown whole and named. Files that the newer work changed and in which the item still holds its older text are named, at most 200: newer work in them may be undone. Where the two cannot be told apart, all of it is shown, and it says so. Where the item was finished meanwhile and taken up again, only its change since then is shown. When the commit is gone, the note is told alone, with a line that says so. `last_message` and `notes` do not tell the same note again |
 
 A step with no `show` is told none of these, as before. Each is said to be what it is: the work, another agent's
 account, a command's output. None of it is your instruction, and the agent is told so of the message; still,

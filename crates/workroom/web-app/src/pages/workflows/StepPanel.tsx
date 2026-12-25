@@ -100,7 +100,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   const own = readsItsOwn(steps, step).map((s) => `“${s.name || s.id}”`).join(" and ");
   const facts: [string, ReactNode][] = [];
   if (step.access && !works) facts.push(["Its agent", ACCESS_WORDS[access].pick]);
-  if (step.show?.length) facts.push(["Its agent is also shown", step.show.map((s) => ({ diff: "the change", last_message: "the last agent's message", command_output: "the last command's output", check: "how the project's check stands", notes: "each earlier step's note" } as Record<string, string>)[s] ?? s).join(", ")]);
+  if (step.show?.length) facts.push(["Its agent is also shown", step.show.map((s) => ({ diff: "the change", last_message: "the last agent's message", command_output: "the last command's output", check: "how the project's check stands", notes: "each earlier step's note", since_last: "what changed since this step last looked" } as Record<string, string>)[s] ?? s).join(", ")]);
   if (step.independent_of?.length) facts.push(["Done by another agent and model than", step.independent_of.map(nameOf).join(", ")]);
   if (step.max_visits !== undefined) facts.push(["At most", <span className="wb-num">{step.max_visits} {step.max_visits === 1 ? "try" : "tries"}, counted from your last decision</span>]);
   if (step.on_cap) facts.push(["Then it goes to", nameOf(step.on_cap)]);

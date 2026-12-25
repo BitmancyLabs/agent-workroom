@@ -73,6 +73,13 @@ try {
   await choices("try-step-panel-phone.png");
   await b.viewport(1280, 860); await b.settle();
 
+  // What a step's agent is shown besides is said in plain words, not in the file's.
+  await post("/api/orgs/default/workflows", { text: TEXT.replace("id: letters", "id: again").replace("name: Letters", "name: Again").replace("    access: read\n", "    access: read\n    show: [notes, since_last]\n") });
+  await b.goto(`${w.url}#workflows/default/again?step=look`);
+  await b.until("/Its agent is also shown/.test(document.querySelector('[data-panel=step]')?.innerText ?? '')", "what the agent is also shown", 20000);
+  const panel = await b.text("[data-panel=step]");
+  ok(panel.includes("each earlier step's note, what changed since this step last looked") && !panel.includes("since_last"), "the panel says in plain words that a step shows what changed since it last looked", panel);
+
   // A copy made on the page has the choice too.
   await b.goto(`${w.url}#workflows/default`);
   await b.wait("#wf-new", 20000);
