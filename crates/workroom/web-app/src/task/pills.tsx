@@ -1,7 +1,7 @@
 // Where a task stands and how its check went, as the short pills its head, the details and the lists show.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { hasAnswer, isMakers, moveOf } from "../lib/move";
-import { atRest, atRestWords, CHAT_IDLE, CHECK_WAIT, CHECK_WORDS, choiceWaits, choiceWords, finishBack, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, waitsForCommand, COMMAND_WAIT, finishCombined } from "../lib/words";
+import { atRest, atRestWords, CHAT_IDLE, CHECK_WAIT, CHECK_WORDS, choiceWaits, choiceWords, finishBack, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, QUICK_WORDS, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, waitsForCommand, COMMAND_WAIT, finishCombined } from "../lib/words";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
@@ -30,6 +30,13 @@ export function StatePill({ task, id }: { task: any; id?: string }) {
     : hasAnswer(task) ? ["answer ready to read", "info"]
     : STATE_WORDS[task.state as TaskState] ?? [task.state, ""];
   return <span id={id} className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
+}
+/** What only the quick check has said of a task's work: the server sends it where no check has looked at that work, and
+ *  its title says when the check does. It is never green, whatever it found. */
+export function QuickPill({ q }: { q: any }) {
+  if (!q) return null;
+  const [text, cls] = QUICK_WORDS[q.state] ?? ["quick check", ""];
+  return <span className={`pill quick ${q.current ? cls : ""}`} title={q.words}>{q.current ? text : `${text} (earlier work)`}</span>;
 }
 /** `finished`: the task is, and what it made was put together with newer work at Finish. That its check ran before
  *  that is as it should be, and no news to act on. */

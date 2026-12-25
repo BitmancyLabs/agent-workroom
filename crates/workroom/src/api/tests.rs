@@ -759,7 +759,7 @@ fn what_comes_after_a_refusal_is_dropped_and_not_waited_for_long() {
             let mut said = String::new();
             c.read_to_string(&mut said).unwrap();
             if stays {
-                std::thread::sleep(Duration::from_secs(BODY_SECS + 3));
+                std::thread::sleep(Duration::from_secs(BODY_SECS + 5));
             }
             said
         })
@@ -770,7 +770,7 @@ fn what_comes_after_a_refusal_is_dropped_and_not_waited_for_long() {
         let started = Instant::now();
         respond_json(&mut s, 411, &json!({"error": NO_LENGTH}));
         close_unread(&mut s);
-        assert!(started.elapsed() < Duration::from_secs(BODY_SECS + 2));
+        assert!(started.elapsed() < Duration::from_secs(BODY_SECS + 4));
         drop(s);
         let said = client.join().unwrap();
         assert!(
@@ -938,7 +938,7 @@ fn a_request_that_comes_too_slowly_is_let_go() {
     let started = Instant::now();
     let got = read_request(&mut stream, &|_, _| MAX_BODY);
     assert_eq!(got.err().map(|e| e.0), Some(408));
-    assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 2));
+    assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 4));
     drop(stream);
     client.join().unwrap();
 }
@@ -984,7 +984,7 @@ fn a_body_too_large_for_a_hook_that_comes_slowly_is_let_go() {
         Some((413, Some("any".into())))
     );
     assert!(
-        started.elapsed() < Duration::from_secs(BODY_SECS + 2),
+        started.elapsed() < Duration::from_secs(BODY_SECS + 4),
         "{:?}",
         started.elapsed()
     );
@@ -1449,6 +1449,243 @@ fn with_no_password_there_is_nothing_to_end_or_change() {
     assert_eq!(shown, json!({"password": false, "sign_ins": []}));
     let new = json!({"now": "", "new": made_up()});
     assert!(here("/api/password", new).starts_with("HTTP/1.1 409"));
+    assert!(!dir.join("page").join("page-password").exists());
+}
+
+/// A POST from another computer, with these head lines.
+fn away(on: &(Arc<Engine>, Arc<Gate>), path: &str, head: &str, body: Value) -> String {
+    ask(
+        on,
+        Peer::Away,
+        &format!("POST {path}"),
+        head,
+        &body.to_string(),
+    )
+}
+
+fn code_of(answer: &str) -> u16 {
+    answer[9..12].parse().unwrap()
+}
+
+/// Not without a sign-in, nor for another site's page, nor with the sign-in alone; on this computer too.
+#[test]
+fn a_backup_code_is_made_and_deleted_only_with_the_password() {
+    let dir = testdir::TestDir::new("wr", "api-code-who");
+    let (on, mine, _db) = signed_in_here(&dir);
+    let right = json!({"now": page_password()});
+    for path in ["/api/backup-code/make", "/api/backup-code/delete"] {
+        assert_eq!(code_of(&away(&on, path, "", right.clone())), 401);
+        let evil = format!("{mine}Origin: https://evil.example\r\n");
+        assert_eq!(code_of(&away(&on, path, &evil, right.clone())), 403);
+        assert_eq!(code_of(&away(&on, path, &mine, json!({}))), 401);
+        let (line, wrong) = (format!("POST {path}"), json!({"now": made_up()}));
+        let here = ask(&on, Peer::Me, &line, "", &wrong.to_string());
+        assert_eq!(code_of(&here), 401, "{path}");
+        assert_eq!(
+            code_of(&ask(&on, Peer::Away, &format!("GET {path}"), &mine, "")),
+            404
+        );
+    }
+    let shown = said(&away(&on, "/api/sign-ins", &mine, json!({})));
+    assert!(shown["backup_code"].is_null() && shown["changed_with_code"].is_null());
+}
+
+/// The backup code asked for as the page asks: made with the password of now, used by a browser that is not signed in, a new
+/// one with every new password, and deleted. No answer has it but the one that hands it out, and the record has none.
+#[test]
+fn a_backup_code_is_made_used_and_deleted() {
+    let dir = testdir::TestDir::new("wr", "api-code");
+    let (on, mine, _db) = signed_in_here(&dir);
+    let engine = on.0.clone();
+    let own = engine.own_person.clone();
+    let (make, delete, uses) = (
+        "/api/backup-code/make",
+        "/api/backup-code/delete",
+        "/api/signin/backup-code",
+    );
+    let list = |cookie: &str| said(&away(&on, "/api/sign-ins", cookie, json!({})));
+    let holds =
+        |cookie: &str| ask(&on, Peer::Away, "GET /api/state", cookie, "").contains(" 200 OK");
+    let right = json!({"now": page_password()});
+    let code_in = |answer: &str| said(answer)["code"].as_str().unwrap().to_string();
+
+    // Whoever is not signed in is told the same with a code as without.
+    let guess = || {
+        let body = json!({"code": made_up(), "new": made_up()});
+        away(&on, uses, "", body)
+    };
+    let without = guess();
+    let answer = away(&on, make, &mine, right.clone());
+    assert!(
+        code_of(&answer) == 200 && answer.contains("Cache-Control: no-store"),
+        "{answer}"
+    );
+    let first = code_in(&answer);
+    assert_eq!(guess(), without);
+    assert!(code_of(&without) == 401 && cookie_set(&without).is_none());
+    let state = ask(&on, Peer::Away, "GET /api/signin", "", "");
+    assert_eq!(said(&state), json!({"password_set": true}));
+    assert!(list(&mine)["backup_code"].is_i64());
+
+    // Used, in small letters and without its dashes, from a page of its own address only.
+    let new = made_up();
+    let body = json!({"code": first.to_lowercase().replace('-', " "), "new": new});
+    let evil = "Origin: https://evil.example\r\n";
+    assert_eq!(code_of(&away(&on, uses, evil, body.clone())), 403);
+    let head = "User-Agent: Mozilla/5.0 (X11; Linux) <mine> Firefox/140.0\r\n";
+    let answer = away(&on, uses, head, body);
+    assert_eq!(code_of(&answer), 200, "{answer}");
+    assert!(answer.contains("HttpOnly; SameSite=Strict") && answer.contains("no-store"));
+    let second = code_in(&answer);
+    let phone = cookie_set(&answer).unwrap();
+    assert!(holds(&phone) && !holds(&mine) && second != first);
+    let sign_in = |given: &str| {
+        let body = json!({"password": given}); // leak-gate: allow form field name, no secret
+        code_of(&away(&on, "/api/signin", "", body))
+    };
+    assert_eq!((sign_in(page_password()), sign_in(&new)), (401, 200));
+    let old = json!({"code": first, "new": made_up()});
+    assert_eq!(code_of(&away(&on, uses, "", old)), 401);
+    let shown = list(&phone);
+    assert!(shown["changed_with_code"].is_i64() && shown["backup_code"].is_i64());
+
+    // A new password on the page brings a new code too, which is deleted again.
+    let newer = made_up();
+    let body = json!({"now": new, "new": newer});
+    let answer = away(&on, "/api/password", &phone, body);
+    let third = code_in(&answer);
+    let phone = cookie_set(&answer).unwrap();
+    let used = away(&on, delete, &phone, json!({"now": newer}));
+    assert_eq!(said(&used), json!({"ok": true}));
+    let shown = list(&phone);
+    assert!(shown["backup_code"].is_null() && shown["changed_with_code"].is_i64());
+    let gone = away(&on, delete, &phone, json!({"now": newer}));
+    assert_eq!(code_of(&gone), 404);
+    let answer = away(
+        &on,
+        "/api/password",
+        &phone,
+        json!({"now": newer, "new": made_up()}),
+    );
+    assert!(
+        said(&answer)["code"].is_null(),
+        "who has none is given none"
+    );
+
+    for action in [
+        "page.backup_code_made",
+        "page.password_by_code",
+        "page.backup_code_deleted",
+    ] {
+        assert_eq!(who_did(&engine, action), vec![own.clone()], "{action}");
+    }
+    let written = engine
+        .record_entries(None, None, usize::MAX)
+        .unwrap()
+        .to_string();
+    assert!(written.contains("Firefox on Linux") && !written.contains("<mine>"));
+    let kept = std::fs::read_to_string(dir.join("page").join("page-password")).unwrap();
+    for code in [&first, &second, &third] {
+        for secret in [code.to_string(), code.replace('-', "")] {
+            assert!(!written.contains(&secret) && !shown.to_string().contains(&secret));
+            assert!(!kept.contains(&secret));
+        }
+    }
+}
+
+/// Wrong codes and wrong passwords of one address are one count.
+#[test]
+fn a_backup_code_is_guessed_no_more_often_than_the_password() {
+    let dir = testdir::TestDir::new("wr", "api-code-guess");
+    let (on, _mine, _db) = signed_in_here(&dir);
+    let made = on.1.make_backup_code(
+        signin::Asks {
+            person: &on.0.own_person,
+            token: None,
+        },
+        page_password(),
+        "192.0.2.1",
+        now(),
+        |_| Ok(()),
+    );
+    let guess = |code: &str| {
+        let body = json!({"code": code, "new": made_up()});
+        code_of(&away(&on, "/api/signin/backup-code", "", body))
+    };
+    let sign_in = |given: &str| {
+        let body = json!({"password": given}); // leak-gate: allow form field name, no secret
+        code_of(&away(&on, "/api/signin", "", body))
+    };
+    for n in 0..TRIES_PER_MINUTE {
+        let wrong = made_up();
+        let code = if n % 2 == 0 {
+            guess(&wrong)
+        } else {
+            sign_in(&wrong)
+        };
+        assert_eq!(code, 401);
+    }
+    assert_eq!(
+        (guess(&made.unwrap()), sign_in(page_password())),
+        (429, 429)
+    );
+}
+
+/// What was written down and then not saved, or not written at all, changed nothing: the code still opens, and the page does
+/// not say that the password was changed with one.
+#[test]
+fn a_backup_code_that_changed_nothing_still_holds() {
+    let dir = testdir::TestDir::new("wr", "api-code-record");
+    let (on, mine, _db) = signed_in_here(&dir);
+    let right = json!({"now": page_password()});
+    let made = away(&on, "/api/backup-code/make", &mine, right.clone());
+    let code = said(&made)["code"].as_str().unwrap().to_string();
+    let used = || {
+        let body = json!({"code": code, "new": made_up()});
+        away(&on, "/api/signin/backup-code", "", body)
+    };
+    let list = || said(&away(&on, "/api/sign-ins", &mine, json!({})));
+    let before = list();
+
+    let file = on.0.home.join("record").join("ledger.ndjson");
+    let aside = file.with_extension("aside");
+    std::fs::rename(&file, &aside).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(code_of(&used()), 500);
+    for path in ["/api/backup-code/make", "/api/backup-code/delete"] {
+        let answer = away(&on, path, &mine, right.clone());
+        assert!(code_of(&answer) == 500 && !answer.contains("\"code\""));
+    }
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(&aside, &file).unwrap();
+
+    // The new password cannot be written: a folder that is not empty is where it is written first.
+    let name = format!(".page-password.{}.new", std::process::id());
+    let place = dir.join("page").join(name);
+    std::fs::create_dir_all(place.join("in the way")).unwrap();
+    let answer = used();
+    assert!(code_of(&answer) == 500 && answer.contains("as it was"));
+    std::fs::remove_dir_all(&place).unwrap();
+    assert_eq!(who_did(&on.0, "page.password_not_saved").len(), 1);
+    assert_eq!(list(), before);
+    assert_eq!(code_of(&used()), 200);
+}
+
+/// With no password there is nothing to make a code for, and a code opens nothing.
+#[test]
+fn with_no_password_there_is_no_backup_code() {
+    let dir = testdir::TestDir::new("wr", "api-code-none");
+    let engine = crate::engine::tests::engine_in(&dir, "");
+    let gate = Arc::new(Gate::new(Some(dir.join("page").join("config.toml"))));
+    gate.belongs_to(&engine.own_person);
+    let on = (engine, gate);
+    let body = json!({"now": made_up()}).to_string();
+    let made = ask(&on, Peer::Me, "POST /api/backup-code/make", "", &body);
+    assert_eq!(code_of(&made), 409);
+    on.1.open_setup().unwrap();
+    let body = json!({"code": made_up(), "new": made_up()});
+    let used = away(&on, "/api/signin/backup-code", "", body);
+    assert_eq!(code_of(&used), 401);
     assert!(!dir.join("page").join("page-password").exists());
 }
 

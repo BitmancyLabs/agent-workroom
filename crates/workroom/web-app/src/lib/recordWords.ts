@@ -69,7 +69,7 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "project.ready_build": (d) => (d.command ? `set the build made ready for new tasks to ${d.command}` : "took the build made ready for new tasks away"),
   "project.ready_made": (d) => (d.state === "made" ? "built the project ahead of its tasks" : d.state === "damaged" ? `gave up the build it had ready for new tasks: ${d.why}` : `could not build the project ahead of its tasks: ${d.why}`),
   "check.quick": (d) => `ran the project's quick check: ${d.state === "nothing" ? "it found nothing in what it looked at" : d.state === "found" ? "it found something" : d.state === "unsure" ? "not known whether it looked at everything" : "it could not run to its end"}`,
-  "project.check_when": (d) => (d.when === "asked" ? "let the check run only when asked" : "let the check run after each turn"),
+  "project.check_when": (d) => (d.when === "asked" ? "let the check run only when asked" : d.when === "finish" ? "let the quick check run after each turn, and the check when the work is finished" : "let the check run after each turn"),
   "project.check_carry": (d) => (d.carry ? `let the check carry in ${String(d.carry).split(",").join(", ")}` : "let the check carry nothing in"),
   "project.clone": (d) => `cloned ${d.url ?? "a repository"}`, "project.new_folder": (d) => `made a new folder ${folderName(d.path ?? d.folder)}`,
   "project.org": (d) => `put ${folderName(d.project)} in the organization ${d.org ?? ""}`,

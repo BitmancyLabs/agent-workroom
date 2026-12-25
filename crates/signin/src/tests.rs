@@ -15,6 +15,8 @@ use crate::password::{
 };
 use crate::*;
 
+mod backup_code;
+
 const DAY: i64 = 24 * 3600;
 const T0: i64 = 1_000_000;
 const HERE: &str = "192.0.2.1";
@@ -736,7 +738,11 @@ fn a_changed_password_signs_out_everybody_but_who_changed_it() {
         Ok(())
     };
     let next = s.change(ada(&mine), to(right(), &new), at, write).unwrap();
-    let next = next.expect("a new sign-in for this browser");
+    assert!(
+        next.code.is_none(),
+        "there was none before, and none is pushed on anybody"
+    );
+    let next = next.token.expect("a new sign-in for this browser");
     assert_eq!(*steps.borrow(), [Step::Changed]);
     let changed = s.account().unwrap().unwrap();
     assert_eq!(changed.person, ADA);
@@ -755,7 +761,7 @@ fn a_changed_password_signs_out_everybody_but_who_changed_it() {
     // At the computer itself no sign-in is made, and all end.
     let newer = made_up();
     let none = s.change(AT_HOME, to(&new, &newer), at, ok_step).unwrap();
-    assert!(none.is_none() && s.shown(AT_HOME, at).unwrap().is_empty());
+    assert!(none.token.is_none() && s.shown(AT_HOME, at).unwrap().is_empty());
     assert!(!s.holds(&next, &s.account().unwrap().unwrap(), at));
 }
 
@@ -878,7 +884,7 @@ fn of_two_changes_at_once_one_wins_and_the_other_is_told() {
     let (code, why) = answers[1 - won].as_ref().unwrap_err();
     assert!(*code == 409 && why.contains("changed meanwhile"), "{why}");
     assert_eq!(written.into_inner(), 1, "only one is written down");
-    let token = answers[won].as_ref().unwrap().as_ref().unwrap();
+    let token = answers[won].as_ref().unwrap().token.as_ref().unwrap();
     let set = s.account().unwrap().unwrap();
     assert!(crate::password::verify(&new[won], &set.hash));
     assert!(s.holds(token, &set, at));

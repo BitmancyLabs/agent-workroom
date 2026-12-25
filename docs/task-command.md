@@ -62,8 +62,11 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   one request that waits at that moment, and `answer` says what that was. Several at once need the number.
 - **`finish` with others ahead**, or while the task's check runs, puts the task in the project's line of finished work
   and ends with 0: it goes in by itself. `wait` then returns when the work is in, or with 3 when it was sent back
-  ([architecture.md](architecture.md#the-path-of-a-task)).
-- **`finish` refuses** a task that is not ready, such as one whose check failed. `--anyway` finishes it as it is.
+  ([architecture.md](architecture.md#the-path-of-a-task)). So it does where the project's check runs at Finish and has not
+  run on this work: `finish` starts it ([quick-check.md](quick-check.md#after-each-turn-with-the-check-at-finish)).
+- **`finish` refuses** a task that is not ready, such as one whose check failed or whose quick check found something. `--anyway` finishes it as it is.
+  A check that fails while the task stands in line is not looked past, by a second `finish` or by `--anyway`: the task
+  leaves the line first, with the reason. `finish` ends with 1 where the check it needs could not be started.
   `--head COMMIT` finishes it only if its branch is still at the commit you looked at.
 - **`finish` and `update` may wait** until the machine has room to run the project's command that writes files again
   ([agents.md](agents.md#heavy-commands-wait-for-each-other)). They say so on standard error, and go on by themselves.
@@ -105,7 +108,7 @@ any program that runs as you can give any name.
 | Exit code | Meaning |
 |---|---|
 | 0 | It was done. For `wait`: the work is there (ready to finish, an answer to read, finished, or closed with nothing to bring in) |
-| 1 | It could not be done. For `wait`: the task went wrong (a failed or stopped turn, a failed check or command after Finish, discarded) |
+| 1 | It could not be done. For `wait`: the task went wrong (a failed or stopped turn, a failed check, a quick check that found something, a failed command after Finish, discarded) |
 | 2 | The command was called wrongly |
 | 3 | `wait` only: the task needs an answer or a decision, or was never started |
 | 4 | `wait` only: the time is up and the task still works |
@@ -144,6 +147,7 @@ For one task also:
 | `clashes` | With `show` only: whether the project has anything the task does not have yet (`newer`), how many of the task's files clash with it (`count`), the first of them (`files`), and whether there were too many to look at them all (`more`) |
 | `restart` | With `show` only, while a restart of Workroom waits and would cut something of this task: `until` when at the latest (and `usual`, the time that was set, which is sooner where the restart waits longer for a command like one an earlier restart cut; `cut_before`: it is this task's), whether the restart waits for this task (`waited`: it does for a check or long command that runs, not for a turn), that command in words once it runs (`runs`), whether what is cut begins again by itself (`again`: false for a workflow's command whose step does not let it run again), and how often its turn was cut before (`cuts`). `null` otherwise |
 | `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed or is not known to have passed. `null` when none ran |
+| `quick_check` | Only where the project's check runs at Finish and has not run on the work as it is now: what the quick check after a turn said. `state` (`running`, `waiting`, `nothing`, `found`, `unsure`, `error`), `current`, `command`, `exit_code`, `why`, `output`, and `words`, which also say what one that is `waiting` waits for, and when the full check comes. It is never a check that passed. `null` otherwise. `list` has `state`, `current` and `words` |
 | `command_waits` | The command of the task that waits for room on the machine: `words`, `why`. `null` when none does |
 | `errors` | What went wrong since the last message: `ts`, `text` |
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
@@ -159,7 +163,7 @@ The words of `standing`:
 | goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_tasks` (it starts once other tasks are finished), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
 | ends with 0 | `ready`, `answer` (it changed no file: read `last_reply`), `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished`, `done` (closed, with nothing to bring in) |
 | ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in, or its agent combined it with newer work and you have not seen that yet), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
-| ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `discarded` |
+| ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `quick_check_found` (the quick check after its last turn found something, and the agent is sent it no more), `discarded` |
 
 ## Who may use it
 

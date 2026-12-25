@@ -11,7 +11,7 @@ each command exactly once.
 
 usage: side_by_side.py [--jobs N] [--shard K/N] COMMAND...
 """
-import concurrent.futures, re, shlex, subprocess, sys, threading, time
+import concurrent.futures, os, re, shlex, subprocess, sys, threading, time
 
 SECONDS = re.compile(r"^(?:#|//) seconds: (\d+)$", re.M)
 # The time a test that does not say one counts as.
@@ -47,8 +47,11 @@ def seconds_of(path):
 
 
 def command_weight(command):
-    """A command's seconds: those of the first test file among its words."""
-    return next((seconds_of(w) for w in shlex.split(command) if w.endswith((".mjs", ".py"))), UNLISTED)
+    """A command's seconds: those of the first test file among its words. unittest's `discover -s FOLDER -p FILE` names
+    its file by the folder it is in."""
+    words = shlex.split(command)
+    folder = words[words.index("-s") + 1] if "discover" in words and "-s" in words else ""
+    return next((seconds_of(os.path.join(folder, w)) for w in words if w.endswith((".mjs", ".py"))), UNLISTED)
 
 
 def main(argv):

@@ -20,7 +20,7 @@ static NONE: Value = Value::Null;
 /// The rows of every task, or of one ([`Engine::at_once`]), by the task's id.
 #[derive(Default)]
 pub(super) struct AtOnce {
-    /// Those with a turn, what follows one, a check, or a workflow acting on them.
+    /// Those with a turn, what follows one, a check, a quick check after a turn, or a workflow acting on them.
     busy: HashSet<i64>,
     /// No moment was found in which no workflow's run began or ended, so of one task all counts as busy, and of many
     /// each is to be read by itself.
@@ -33,6 +33,8 @@ pub(super) struct AtOnce {
     pub(super) asked: HashSet<i64>,
     /// Their latest check: `state` and the commit it ran on (`head`).
     pub(super) checks: HashMap<i64, Value>,
+    /// Their latest quick check after a turn, with what of its project says when the check of all the work comes.
+    pub(super) quick: HashMap<i64, Value>,
     /// Their own agent's last turn, when that has ended.
     pub(super) ended: HashMap<i64, Value>,
     /// What starts by itself (`reading::to_start`).
@@ -109,6 +111,14 @@ impl AtOnce {
              WHERE id IN (SELECT MAX(id) FROM checks WHERE {} GROUP BY task_id)",
             of("task_id")
         ))?;
+        let quick = rows(format!(
+            "SELECT q.task_id, q.state, q.head, p.check_when, p.check_command, p.quick_check, p.history \
+             FROM quick_checks q JOIN tasks t ON t.id = q.task_id JOIN {} p ON p.id = t.project_id \
+             WHERE t.state NOT IN ('merged', 'discarded') AND q.id IN (SELECT MAX(id) FROM quick_checks \
+             WHERE state NOT IN ('dropped', 'cut') AND {} GROUP BY task_id)",
+            project_folder::ROWS,
+            of("task_id")
+        ))?;
         let ended = rows(format!(
             "SELECT s.task_id, t.state, t.outcome, t.ended_ts, t.cut_why FROM turns t JOIN sessions s ON s.id = t.session_id \
              WHERE t.id IN (SELECT MAX(t2.id) FROM turns t2 JOIN sessions s2 ON s2.id = t2.session_id \
@@ -173,6 +183,7 @@ impl AtOnce {
                 .collect(),
             asked: ids(asked),
             checks: by_task(checks),
+            quick: by_task(quick),
             ended: by_task(ended),
             to_start: by_task(reading::to_start(c, only.unwrap_or(0))?),
             in_line: ids(in_line),
@@ -210,6 +221,19 @@ impl AtOnce {
     /// The task's place in the line of finished work, or null.
     pub(super) fn finish(&self, task_id: i64) -> &Value {
         self.finish.get(&task_id).unwrap_or(&NONE)
+    }
+
+    /// What the quick check said of the task's work, and whether of the work as it is now: only where the check of all
+    /// the work waits for Finish and has not looked at that work (as `Engine::quick_standing` says it).
+    pub(super) fn quick_of(&self, task: &Value) -> Option<(&Value, bool)> {
+        let id = task["id"].as_i64()?;
+        let current = |row: &Value| row["head"] != "" && row["head"] == task["head_sha"];
+        let checked = self
+            .checks
+            .get(&id)
+            .is_some_and(|c| current(c) && c["state"] != check::NOT_NEEDED);
+        let quick = self.quick.get(&id)?;
+        (!checked && check::check_when(quick) == check::AT_FINISH).then(|| (quick, current(quick)))
     }
 
     /// How its own agent's last turn ended, or null.
@@ -287,6 +311,7 @@ impl Engine {
         // waits as a message, and is taken by a turn: asked in this order, none of it is missed.
         let mut busy: HashSet<i64> = lock(&self.following).keys().copied().collect();
         busy.extend(lock(&self.checking).keys());
+        busy.extend(lock(&self.quick_after).keys());
         let settling = lock(&self.lead_settling).clone();
         // A run of a workflow's actions writes the row more than once, so one that begins meanwhile leaves a row of its
         // middle, which reads as a task at rest: whether one holds a task is read with the rows, as one moment.

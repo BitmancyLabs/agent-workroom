@@ -529,6 +529,236 @@ fn a_check_that_fails_while_the_line_is_looked_at_keeps_the_work_out() {
     }
 }
 
+/// Where the project's check waits for Finish, only a check of the very commit that was finished lets it in: no quick
+/// check does, whatever it said, and no check of earlier work.
+#[test]
+fn where_the_check_waits_for_finish_work_goes_in_only_with_a_check_of_its_very_commit() {
+    let p = place("fl-check-at-finish", false);
+    let when = |when: &str| {
+        p.set(
+            &project_folder::set(
+                &format!("check_command = 'x', quick_check = 'q', check_when = '{when}'"),
+                1,
+            ),
+            p.project,
+        );
+    };
+    let t = p.task("a.txt", "2\n");
+    let wt = p.dir.join(format!("home/worktrees/t{t}"));
+    // Each time it goes into the line anew.
+    let stands = || {
+        let head = worktree::head(&wt).unwrap();
+        p.e.finish_put_back(t);
+        let project = p.e.row("projects", p.project).unwrap();
+        p.e.finish_put(t, &project, &head, None).unwrap();
+        p.e.finish_check(&p.e.finish_row(t).unwrap())
+    };
+    let quick = |state: &str| {
+        let head = worktree::head(&wt).unwrap();
+        p.e.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO quick_checks (task_id, head, command, state, started_ts) VALUES (?1, ?2, 'q', ?3, 1)",
+                params![t, head, state],
+            )
+        })
+        .unwrap();
+    };
+    let _alone = p.alone();
+    // As ever for the other two: work that no check has seen goes in.
+    for other in ["", "turn", "asked"] {
+        when(other);
+        assert_eq!(stands(), Check::Fine, "{other}");
+    }
+    when("finish");
+    assert_eq!(stands(), Check::Needed);
+    for state in ["running", "nothing", "found"] {
+        quick(state);
+        assert_eq!(stands(), Check::Needed, "a quick check: {state}");
+    }
+    assert_eq!(
+        p.e.finish_held(&p.e.finish_row(t).unwrap()),
+        Some("waits for its check")
+    );
+    p.check(t, "passed");
+    assert_eq!(stands(), Check::Fine);
+    assert!(
+        p.e.quick_standing(t).is_null(),
+        "all of it is checked: that is what is told"
+    );
+    p.works(t, "a.txt", "3\n");
+    assert_eq!(stands(), Check::Needed, "a new commit needs another");
+    // One that was ended before it said anything is none. One that failed is the person's to look past.
+    p.check(t, "error");
+    assert_eq!(stands(), Check::Needed);
+    p.set(
+        "UPDATE checks SET why = 'a person stopped it' WHERE task_id = ?1",
+        t,
+    );
+    assert_eq!(stands(), Check::Needed);
+    // Nor is one that its step stopped: what the quick check said is still what is told.
+    p.check(t, "stopped");
+    assert_eq!(stands(), Check::Needed);
+    assert!(!p.e.quick_standing(t).is_null());
+    p.check(t, "failed");
+    assert_eq!(stands(), Check::Fine);
+    // The project has another check now.
+    p.set("UPDATE checks SET command = 'old' WHERE task_id = ?1", t);
+    assert_eq!(stands(), Check::Needed);
+    // Its quick check goes, with the task that made it say: the check is asked for all the same.
+    p.set(&project_folder::set("quick_check = ''", 1), p.project);
+    assert_eq!(stands(), Check::Needed);
+    let head = worktree::head(&wt).unwrap();
+    let project = p.e.row("projects", p.project).unwrap();
+    assert!(p.e.finish_checks_first(t, &project, &head));
+    // What cannot be read, or is worked at, is not known: that is not "nothing to check".
+    p.set("UPDATE tasks SET state = 'working' WHERE id = ?1", t);
+    assert_eq!(
+        p.e.finish_check(&p.e.finish_row(t).unwrap()),
+        Check::Unknown
+    );
+    p.set("UPDATE tasks SET state = 'idle' WHERE id = ?1", t);
+    let (link, aside) = (wt.join(".git"), wt.join("git-aside"));
+    std::fs::rename(&link, &aside).unwrap();
+    std::fs::write(&link, "gitdir: /nowhere\n").unwrap();
+    let row = p.e.finish_row(t).unwrap();
+    assert_eq!(p.e.finish_check(&row), Check::Unknown);
+    p.e.finish_walk(p.project);
+    assert_eq!(p.view(t)["state"], "waits", "{}", p.view(t));
+    assert!(text(&p.view(t), "words").contains("cannot be read now"));
+    std::fs::rename(&aside, &link).unwrap();
+    assert_eq!(p.e.finish_check(&row), Check::Needed);
+    // Work that changes nothing has nothing to check.
+    p.works(t, "a.txt", "one\n");
+    assert_eq!(stands(), Check::Fine);
+}
+
+/// Finish pressed again after the check failed and before the line looked: nobody has been told of the failure, so it is
+/// not looked past. Whatever says when the project's check runs.
+#[test]
+fn a_failure_is_known_only_once_the_task_has_left_the_line() {
+    for when in ["turn", "asked", "finish"] {
+        let p = place(&format!("fl-twice-{when}"), false);
+        p.set(
+            &project_folder::set(
+                &format!("check_command = 'x', quick_check = 'q', check_when = '{when}'"),
+                1,
+            ),
+            p.project,
+        );
+        let t = p.task("a.txt", "2\n");
+        p.check(t, "running");
+        p.held(|| {
+            assert_eq!(p.finish(t).unwrap()["in_line"], true);
+            p.set("UPDATE checks SET state = 'failed' WHERE task_id = ?1", t);
+            for _ in 0..2 {
+                assert_eq!(p.finish(t).unwrap()["in_line"], true, "{when}");
+            }
+        });
+        // And with nobody at the line, where a Finish goes in at once.
+        assert!(p.finish(t).unwrap()["merge_commit"].is_null(), "{when}");
+        p.wait("it left", || p.view(t)["state"] == "left");
+        assert_eq!(p.went_in(t), 0, "{when}");
+        p.finish_at_once(t);
+    }
+}
+
+/// What the quick check found can be sent to the agent beside a full check of the same work that was stopped, as its step
+/// had no need of it: that one says nothing. One that came to an end is what counts.
+#[test]
+fn what_a_quick_check_found_is_sent_beside_a_check_that_was_stopped() {
+    for (state, refused) in [("passed", true), ("stopped", false)] {
+        let p = place(&format!("fl-send-{state}"), false);
+        let t = p.task("a.txt", "2\n");
+        let head = worktree::head(&p.dir.join(format!("home/worktrees/t{t}"))).unwrap();
+        p.e.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO quick_checks (task_id, head, command, state, started_ts) VALUES (?1, ?2, 'q', 'found', 1)",
+                params![t, head],
+            )
+        })
+        .unwrap();
+        p.check(t, state);
+        let said = p.e.send_check_to_agent(t).err().map(|e| e.text);
+        let no_failure = said.as_deref() == Some("the task's last check did not fail");
+        assert_eq!(no_failure, refused, "{state}: {said:?}");
+    }
+}
+
+/// A work copy that cannot be read keeps its task's place for a while, as that may be over soon, and not for good.
+#[test]
+fn a_work_copy_that_cannot_be_read_for_good_leaves_the_line_and_says_what() {
+    let p = place("fl-unread", false);
+    p.set(
+        &project_folder::set(
+            "check_command = 'x', quick_check = 'q', check_when = 'finish'",
+            1,
+        ),
+        p.project,
+    );
+    let t = p.task("a.txt", "2\n");
+    let wt = p.dir.join(format!("home/worktrees/t{t}"));
+    let (link, aside) = (wt.join(".git"), wt.join("git-aside"));
+    let holds = |d| *lock(&p.e.finish_line.unread_holds) = Some(d);
+    p.held(|| {
+        let project = p.e.row("projects", p.project).unwrap();
+        let head = worktree::head(&wt).unwrap();
+        p.e.finish_put(t, &project, &head, None).unwrap();
+        std::fs::rename(&link, &aside).unwrap();
+        std::fs::write(&link, "gitdir: /nowhere\n").unwrap();
+        for _ in 0..2 {
+            p.e.finish_walk(p.project);
+            assert_eq!(p.view(t)["state"], "waits", "{}", p.view(t));
+        }
+        // Another cause for not knowing begins the count anew.
+        p.set("UPDATE tasks SET state = 'working' WHERE id = ?1", t);
+        p.e.finish_walk(p.project);
+        assert!(lock(&p.e.finish_line.unread).is_empty());
+        p.set("UPDATE tasks SET state = 'idle' WHERE id = ?1", t);
+        holds(Duration::ZERO);
+        p.e.finish_walk(p.project);
+    });
+    let words = text(&p.view(t), "words").to_string();
+    assert_eq!(p.view(t)["state"], "left", "{words}");
+    assert!(
+        // What git says after that is its own, and not the same in every version of it.
+        words.starts_with(
+            "Left the line: its work copy could not be read for 5 minutes: git rev-parse failed: "
+        ),
+        "{words}"
+    );
+    assert_eq!(p.went_in(t), 0);
+}
+
+/// A check that cannot be started: the answer to Finish says that the work was sent back, and not that it waits.
+#[test]
+fn a_finish_whose_check_cannot_be_started_says_only_that_it_left() {
+    let p = place("fl-no-start", false);
+    p.set(
+        &project_folder::set(
+            "check_command = 'x', quick_check = 'q', check_when = 'finish'",
+            1,
+        ),
+        p.project,
+    );
+    let t = p.task("a.txt", "2\n");
+    // Its agent is offered no more, and no other one's sandbox takes the check.
+    p.set("UPDATE tasks SET kind = 'gone' WHERE id = ?1", t);
+    p.until_free();
+    let said = p.finish(t).unwrap();
+    let words = text(&said["finish_line"], "words");
+    assert!(
+        said["in_line"] == false
+            && words.starts_with("Left the line: its check could not run: ")
+            && !words.contains("waits"),
+        "{said}"
+    );
+    assert_eq!(p.went_in(t), 0);
+    // Known by now, it is the person's to finish all the same.
+    p.finish_at_once(t);
+}
+
 #[test]
 fn a_check_a_restart_cut_is_no_failed_check() {
     let p = place("fl-check-cut", false);

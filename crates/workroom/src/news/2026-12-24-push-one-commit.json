@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "19:32",
+  "kind": "fixed",
+  "title": "Push branch sends only the work as it is now",
+  "body": "Push branch and Open draft PR sent every step the agent took, so a file it wrote and later removed, such as one with a password in it, went online too. Now the work goes out as one commit, and the window says what is sent.",
+  "open": "",
+  "moved": []
+}

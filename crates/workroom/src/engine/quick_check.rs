@@ -19,10 +19,13 @@
 //! ends with 0 when it found nothing, and with another number when it found something. Every part of the command counts
 //! (`parts/`): in `look | tail` the end of `look` too. Where that cannot be known, its end is `unsure`.
 //!
-//! It is never the project's check. Nothing here writes to `checks`, which is what says how a task stands
+//! It is never the project's check. Nothing here writes to `checks`, which is what says whether a task's check passed
 //! (`standing.rs`), and its ends have words of their own: nothing found, something found, could not run. The record
 //! keeps each run (`check.quick`) with the task's commit and base, so that runs that found nothing can be laid beside
 //! the checks that follow them.
+//!
+//! Where the person chose so, Workroom also runs it by itself after each turn (`quick_after.rs`), through the same line
+//! and with the same things given to it.
 
 use super::*;
 use check::CheckEnd;
@@ -382,11 +385,12 @@ impl Engine {
     /// The project's quick check for the agent of `task` in its turn `turn_id`, on the work copy `work` as it is now:
     /// what the agent is told, and how it ended (`nothing`, `found` or `error`). It is run `n` of the task's line, and
     /// its turn there has come, and it has its `place` on the machine (`check_line.rs`), so its time begins here.
-    /// `no_copy`: why it has no copy of the ready-made build ([`Engine::copy_for_run`]). `tries`: the turn only tries
+    /// `no_copy`: why it has no copy of the ready-made build ([`Engine::copy_for_run`]). `after`: Workroom runs it itself
+    /// after a turn, with this row of `quick_checks`, and no agent waits for it. `tries`: the turn only tries
     /// things, so nothing the run keeps is there for a later one, nor what an earlier one kept for it.
     pub(super) fn quick_check_call<'a>(
         &self,
-        (task, project): (&Value, &Value),
+        (task, project, after): (&Value, &Value, Option<i64>),
         (turn_id, n, place, tries): (i64, i64, check_line::Place<'_>, bool),
         command: &str,
         (work, repo, head): (&Path, &Path, &str),
@@ -426,6 +430,8 @@ impl Engine {
             may_run: Box::new(|work| self.own_words_may_run(task_id, repo, work)),
         };
         let limit: check::Limits<'a> = limit.into();
+        let itself = after.is_some();
+        let who = if itself { "Workroom" } else { "The agent" };
         // The end of the turn drops it from the line while it waits, and sets its flag while it goes.
         let dropped = || matches!(self.check_line.seen(task_id, n), check_line::Seen::Ended(_));
         let gone = || given.stop.load(Ordering::SeqCst) || dropped();
@@ -437,7 +443,7 @@ impl Engine {
                     0,
                     "note",
                     json!({"text": format!("The project's quick check, `{command}`, needs more memory than it was started with. It begins again once this machine has room."),
-                        "check_quick": "room", "run": n, "command": command}),
+                        "check_quick": "room", "run": n, "command": command, "after_turn": itself}),
                 );
             }
         };
@@ -453,8 +459,8 @@ impl Engine {
                 task_id,
                 0,
                 "note",
-                json!({"text": format!("The agent runs the project's quick check on {}: `{command}`", if tries { "what it tries in its copy" } else { "what this task has changed so far" }),
-                    "check_quick": "running", "run": n, "command": command, "tried": tries}),
+                json!({"text": format!("{who} runs the project's quick check on {}: `{command}`", if tries { "what it tries in its copy" } else { "what this task has changed so far" }),
+                    "check_quick": "running", "run": n, "command": command, "after_turn": itself, "tried": tries}),
             );
             clock = std::time::Instant::now();
             let mut builds = (!tries).then(|| self.kept_for_runs(task_id, project, no_copy));
@@ -492,16 +498,30 @@ impl Engine {
             output: String::new(),
             why: ENDED_WITH_TURN.into(),
         });
-        self.say_what_is_big(task_id, &mut end, (repo, work));
+        // One of Workroom's own that was ended says nothing of the work: newer work came, or a check of all of it.
+        if itself && end.state == "error" && given.stop.load(Ordering::SeqCst) {
+            self.quick_after_not_made(task_id, n, command);
+            return Ok(check_line::End {
+                text: String::new(),
+                state: "dropped",
+            });
+        }
+        if !itself {
+            self.say_what_is_big(task_id, &mut end, (repo, work));
+        }
         let ms = clock.elapsed().as_millis() as i64;
         let output = check::tail(&redact(&end.output), check_fix::RUN_CHECK_OUTPUT);
         let counts = *lock(&given.counts);
         let ended = ended_words(&end);
+        // Kept before it is told: whoever acts on the event finds it.
+        if let Some(row) = after {
+            self.quick_after_kept(row, &end, &output, ms);
+        }
         self.note(
             task_id,
-            "agent",
+            if itself { "workroom" } else { "agent" },
             "check.quick",
-            json!({"turn": turn_id, "command": command, "no_sandbox": open.is_some(), "state": end.state, "exit_code": end.exit_code,
+            json!({"turn": (!itself).then_some(turn_id), "after_turn": itself,"command": command, "no_sandbox": open.is_some(), "state": end.state, "exit_code": end.exit_code,
                 "duration_ms": ms, "why": clip(&end.why, 600), "head": head, "base": given.base,
                 "changed": counts.0, "removed": counts.1, "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
@@ -511,7 +531,7 @@ impl Engine {
             "note",
             json!({"text": format!("The quick check {}{ended}", if tries { "of what the agent tried in its copy " } else { "" }),
                 "check_quick": end.state, "run": n, "why": end.why, "tried": tries,
-                "output": check::tail(&output, SHOWN), "command": command, "duration_ms": ms}),
+                "output": check::tail(&output, SHOWN), "command": command, "duration_ms": ms, "after_turn": itself}),
         );
         let printed = if output.trim().is_empty() {
             "It printed nothing.".to_string()

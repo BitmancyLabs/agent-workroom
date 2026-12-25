@@ -97,7 +97,15 @@ class SharesTest(unittest.TestCase):
             for name, text, seconds in (("a.mjs", "// seconds: 62\n// What it holds.\n", 62), ("b.mjs", "// It takes long.\n", side_by_side.UNLISTED)):
                 (pathlib.Path(d) / name).write_text(text)
                 self.assertEqual(side_by_side.command_weight(f"node {d}/{name} target/debug/workroom"), seconds)
+            (pathlib.Path(d) / "test_c.py").write_text("# seconds: 7\n")
+            self.assertEqual(side_by_side.command_weight(f"python3 -m unittest discover -s {d} -p test_c.py"), 7)
         self.assertEqual(side_by_side.command_weight("sh no-test"), side_by_side.UNLISTED)
+
+    def test_every_file_of_the_checks_own_tests_runs_once(self):
+        r = subprocess.run(["make", "-n", "--no-print-directory", "test-checks"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(re.findall(r"-s tests/checks -p (\S+)\"", r.stdout)),
+                         sorted(p.name for p in (ROOT / "tests/checks").glob("test_*.py")))
 
     def test_a_shard_is_one_of_n(self):
         self.assertEqual(side_by_side.parse_shard("2/2"), (2, 2))
@@ -164,10 +172,25 @@ class FullRunTest(unittest.TestCase):
         self.assertIn("\n          FULL: ${{ " + self.FULL + " }}\n", self.jobs["checks"])
         said = lambda job: any("CI_PULL_REQUESTS" in line for line in job.splitlines() if not line.lstrip().startswith("#"))
         conditional = [n for n, job in self.jobs.items() if said(job)]
-        self.assertEqual(conditional, self.LONG + ["checks"])
+        self.assertEqual(conditional, ["lint"] + self.LONG + ["checks"])
 
     def test_lint_runs_every_time(self):
         self.assertNotRegex(self.jobs["lint"], r"(?m)^    (if|needs):")
+
+    def test_lint_leaves_its_steps_out_only_on_main_after_the_queue(self):
+        steps = {re.search(r"- (?:name|uses): (.*)", s).group(1): re.findall(r"(?m)^        if: (.*)$", s)
+                 for s in SecretJobsRunNoChangeCodeTest.steps(self.jobs["lint"])}
+        look = [name for name, conditions in steps.items() if any("refs/heads/main" in c for c in conditions)]
+        self.assertEqual(len(look), 1, look)
+        condition = steps.pop(look[0])
+        self.assertEqual(condition, ["github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CI_PULL_REQUESTS != 'full'"])
+        # It alone has the name `kept`. Where it does not run it gives no `cache-hit`, so the others run.
+        self.assertEqual(self.text.count("        id: kept\n"), 1)
+        self.assertIn("        id: kept\n        if: " + condition[0] + "\n", self.jobs["lint"])
+        said = {c for conditions in steps.values() for c in conditions}
+        self.assertEqual(said, {"github.event_name == 'pull_request'", "steps.kept.outputs.cache-hit != 'true'"})
+        self.assertEqual(steps["make hooks public design test-checks test-web rust test-fence test-install licences"],
+                         ["steps.kept.outputs.cache-hit != 'true'"])
 
     def test_the_required_check_waits_for_every_job(self):
         checks = self.jobs["checks"]

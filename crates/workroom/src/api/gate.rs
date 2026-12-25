@@ -211,11 +211,64 @@ pub(super) fn signed_out(
                 });
             answer_sign_in(req, stream, signed_in)
         }
+        ("POST", "/api/signin/backup-code") => {
+            if let Err((status, why)) = admit(req) {
+                return respond_json(stream, status, &json!({"error": why}));
+            }
+            answer_own(req, stream, with_code(engine, gate, req, account, from))
+        }
         (_, path) if path.starts_with("/api/") => {
             respond_json(stream, 401, &json!({"error": "sign in first"}))
         }
         _ => respond(stream, 401, "text/plain; charset=utf-8", b"sign in first\n"),
     }
+}
+
+/// `POST /api/signin/backup-code` with `{"code", "new"}`, of who has forgotten the password: a new one is chosen, the code is
+/// used up and this browser is signed in. The answer has the next code, this once.
+fn with_code(engine: &Engine, gate: &Gate, req: &Request, account: &Account, from: &str) -> Own {
+    let given: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+    let device = device_of(req);
+    let asked = Change {
+        now: given["code"].as_str().unwrap_or_default(),
+        new: given["new"].as_str().unwrap_or_default(),
+        from,
+        device,
+    };
+    let person = &account.person;
+    let changed = gate.change_with_code(account, asked, now(), |step| {
+        let detail = json!({"from": from, "device": device.to_string()});
+        match step {
+            Step::Changed => let_in(engine, person, "page.password_by_code", detail),
+            Step::NotSaved => {
+                crate::people::by(person, || {
+                    engine.happened("person", "page.password_not_saved", "page", detail)
+                });
+                Ok(())
+            }
+        }
+    })?;
+    let said = json!({"ok": true, "signed_in": true, "code": changed.code});
+    Ok((said, changed.token))
+}
+
+/// When this person's password was last changed with a backup code, by the record: whoever has the code and not the
+/// password cannot take it out of there. None when it never was, or the record cannot be read now.
+fn last_changed_with_code(engine: &Engine, person: &str) -> Option<i64> {
+    let all = engine.record_entries(None, Some("page.password_"), usize::MAX);
+    let (mut before, mut last) = (None, None);
+    // Oldest first. One that was written down and then not saved has that said right after it.
+    for e in all.ok()?["entries"].as_array()? {
+        match e["action"].as_str() {
+            Some("page.password_by_code") if e["detail"][crate::people::FIELD] == person => {
+                before = last;
+                last = e["ts"].as_i64();
+            }
+            Some("page.password_not_saved") => last = before,
+            _ => before = last,
+        }
+    }
+    last
 }
 
 /// Answer a sign-in: with the cookie of the one that began, or why there is none.
@@ -295,7 +348,10 @@ type Own = Result<(Value, Option<String>), (u16, String)>;
 /// - `POST /api/sign-ins`: where they are signed in.
 /// - `POST /api/sign-ins/end` with `{"id"}`: that one ends.
 /// - `POST /api/sign-ins/end-others`: all but this browser's end.
-/// - `POST /api/password` with `{"now", "new"}`: the password is changed, and every other sign-in ends.
+/// - `POST /api/password` with `{"now", "new"}`: the password is changed, and every other sign-in ends. Who had a backup
+///   code gets a new one in the answer, as `code`.
+/// - `POST /api/backup-code/make` with `{"now"}`, the password of now: a new backup code, `code` in the answer, this once.
+/// - `POST /api/backup-code/delete` with `{"now"}`: there is none any more.
 pub(super) fn own_sign_ins(
     engine: &Engine,
     gate: &Gate,
@@ -347,7 +403,7 @@ pub(super) fn own_sign_ins(
                 from,
                 device: device_of(req),
             };
-            let token = gate.change(who, change, now(), |step| {
+            let changed = gate.change(who, change, now(), |step| {
                 let detail = json!({"from": from});
                 written(match step {
                     Step::Changed => engine.rec("person", "page.password_changed", "page", detail),
@@ -357,10 +413,41 @@ pub(super) fn own_sign_ins(
                     }
                 })
             })?;
-            Ok((json!({"ok": true, "signed_in": by_sign_in}), token))
+            let said = json!({"ok": true, "signed_in": by_sign_in, "code": changed.code});
+            Ok((said, changed.token))
+        }),
+        "/api/backup-code/make" => asked(req).and_then(|body| {
+            let given = body["now"].as_str().unwrap_or_default();
+            let code = gate.make_backup_code(who, given, from, now(), |step| {
+                let detail = json!({"from": from});
+                written(match step {
+                    Step::Changed => engine.rec("person", "page.backup_code_made", "page", detail),
+                    Step::NotSaved => code_not_saved(engine, detail),
+                })
+            })?;
+            Ok((json!({"ok": true, "code": code}), None))
+        }),
+        "/api/backup-code/delete" => asked(req).and_then(|body| {
+            let given = body["now"].as_str().unwrap_or_default();
+            gate.delete_backup_code(who, given, from, now(), |step| {
+                let detail = json!({"from": from});
+                written(match step {
+                    Step::Changed => {
+                        engine.rec("person", "page.backup_code_deleted", "page", detail)
+                    }
+                    Step::NotSaved => code_not_saved(engine, detail),
+                })
+            })?;
+            Ok((json!({"ok": true}), None))
         }),
         _ => return None,
     })
+}
+
+/// The step before this one, of the backup code, was written down and then came to nothing.
+fn code_not_saved(engine: &Engine, detail: Value) -> Result<(), String> {
+    engine.happened("person", "page.backup_code_not_saved", "page", detail);
+    Ok(())
 }
 
 /// What a request's body says.
@@ -369,21 +456,26 @@ fn asked(req: &Request) -> Result<Value, (u16, String)> {
 }
 
 /// `password`: is one set? `why`: what keeps the list from being shown, in words for the person. `sign_ins`: where they
-/// are signed in, `device` null where it was not kept.
+/// are signed in, `device` null where it was not kept. `backup_code`: when the one there is was made, null for none.
+/// `changed_with_code`: when the password was last changed with one, null for never.
 fn where_signed_in(engine: &Engine, gate: &Gate, who: Asks) -> Value {
     let shown = match account_here(engine, gate) {
         Ok(None) => return json!({"password": false, "sign_ins": []}),
-        Ok(Some(_)) => gate.shown(who, now()).map_err(|(_, why)| why),
+        Ok(Some(account)) => gate
+            .shown(who, now())
+            .map(|all| (all, account))
+            .map_err(|(_, why)| why),
         Err(why) => Err(why),
     };
     match shown {
-        Ok(all) => {
+        Ok((all, account)) => {
             let line = |s: signin::Shown| {
                 json!({"id": s.id, "device": s.device.map(|d| d.to_string()), "made": s.made, "used": s.used,
                     "this": s.this})
             };
             let all: Vec<Value> = all.into_iter().map(line).collect();
-            json!({"password": true, "sign_ins": all})
+            json!({"password": true, "sign_ins": all, "backup_code": gate.backup_code_made(&account),
+                "changed_with_code": last_changed_with_code(engine, &account.person)})
         }
         Err(why) => json!({"password": true, "why": why, "sign_ins": []}),
     }

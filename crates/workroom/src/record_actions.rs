@@ -108,6 +108,19 @@ pub const ACTIONS: &[Action] = &[
         "page.password_not_saved",
         "could not save the new page password, so the old one stays",
     ),
+    a(
+        "page.password_by_code",
+        "changed the page password with the backup code, on {device}",
+    ),
+    a("page.backup_code_made", "made a backup code for the page password"),
+    a(
+        "page.backup_code_deleted",
+        "deleted the backup code for the page password",
+    ),
+    a(
+        "page.backup_code_not_saved",
+        "could not save that change of the backup code, so it is as it was",
+    ),
     a("page.sign_in_ended", "ended a sign-in to the page: {device}"),
     a(
         "page.other_sign_ins_ended",

@@ -84,6 +84,16 @@ const WORKFLOW_RUNS_JQ: &str = r#".workflow_runs[] | select((.head_branch // "")
 const STOP_LOOKS: u32 = 4;
 const SUITES_JQ: &str = r#".check_suites[] | select(.latest_check_runs_count > 0) | .status"#;
 
+/// What a check in the project's CI tells whoever runs it, as it learns it.
+pub(super) enum CiTold {
+    /// The commit is on the remote: pushed by this check (None), or left there by an earlier check, whose runs this
+    /// one reads on. Then: when that check made the commit, in seconds since 1970 (0 where git does not say).
+    ReadsOn(Option<i64>),
+    /// When the CI's verdict was there, in seconds since 1970: the end of the last of the commit's runs where every
+    /// one of them has ended, or of the last failed one where a failure decided while others still ran.
+    RunsEnded(i64),
+}
+
 /// Does the project run its check in its CI?
 pub(super) fn in_ci(project: &Value) -> bool {
     project["check_ci"].as_str() == Some("github")
@@ -97,21 +107,21 @@ fn again_once(project: &Value) -> bool {
 /// A GitHub repository's owner and name from a remote's address (`https://github.com/o/r.git`, or an ssh one, scp-like
 /// or `ssh://`); None for any other host, or a name gh could take for something else.
 pub(super) fn github_repo(url: &str) -> Option<(String, String)> {
-    let path = if let Some(i) = url.find("://") {
+    let (host, owner, repo) = hosted_repo(url)?;
+    let host = host.split(':').next()?;
+    host.eq_ignore_ascii_case("github.com")
+        .then_some((owner, repo))
+}
+
+/// The host (with a port that is written), owner and name in a remote's address, whoever hosts it.
+pub(super) fn hosted_repo(url: &str) -> Option<(String, String, String)> {
+    let (host, path) = if let Some(i) = url.find("://") {
         let rest = &url[i + 3..];
         let end = rest.find('/')?;
-        let host = rest[..end].rsplit('@').next()?;
-        let host = host.split(':').next()?;
-        if !host.eq_ignore_ascii_case("github.com") {
-            return None;
-        }
-        &rest[end + 1..]
+        (rest[..end].rsplit('@').next()?, &rest[end + 1..])
     } else {
         let (who, path) = url.split_once(':')?;
-        if !who.rsplit('@').next()?.eq_ignore_ascii_case("github.com") {
-            return None;
-        }
-        path
+        (who.rsplit('@').next()?, path)
     };
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
@@ -122,7 +132,7 @@ pub(super) fn github_repo(url: &str) -> Option<(String, String)> {
             && n.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
     };
-    (fine(owner) && fine(repo)).then(|| (owner.to_string(), repo.to_string()))
+    (fine(owner) && fine(repo)).then(|| (host.to_string(), owner.to_string(), repo.to_string()))
 }
 
 /// Why the push of the commit to check did not go, in one plain line: GitHub's own refusal of access, or the person's
@@ -619,13 +629,14 @@ impl Engine {
     }
 
     /// The check of `head` (task `key`, such as `t7`) in the project's CI, until it ends or is to `stop`. See the
-    /// module's words.
+    /// module's words. `told` hears what the check learns on its way ([`CiTold`]).
     pub(super) fn check_in_ci(
         &self,
         project: &Value,
         head: &str,
         key: &str,
         stop: &AtomicBool,
+        told: &dyn Fn(CiTold),
     ) -> CheckEnd {
         let error = |why: String| CheckEnd {
             state: "error",
@@ -753,6 +764,7 @@ impl Engine {
             Some(_) => None,
             None => self.ci_push(&dir, &remote, &format!("{commit}:{there}")),
         };
+        let reads_on = goes_on.is_some();
         let commit = goes_on.unwrap_or(commit);
         if let Some(said) = refused {
             // One line for the person; all of what git and the hooks said below it.
@@ -769,13 +781,25 @@ impl Engine {
             .then(|| git(&["diff", "--name-only", &format!("{commit}^"), &commit]).ok())
             .flatten()
             .map(|names| names.lines().map(str::to_string).collect());
+        let made = |c: &str| {
+            let at = git(&["show", "-s", "--format=%ct", c]).ok();
+            at.and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+        };
+        told(CiTold::ReadsOn(reads_on.then(|| made(&commit))));
+        // Left there by a check that Workroom's end cut off, as a rule; also by one whose branch could not be taken
+        // away. Which it was is not known here.
+        let by = if reads_on {
+            " by an earlier check of the same files; this check reads on what the CI runs of them, and pushed nothing"
+        } else {
+            ""
+        };
         let mut end = self.ci_read(
             &dir,
             (&owner, &repo),
             &commit,
-            &format!("to {branch} on {remote} ({url})"),
+            &format!("to {branch} on {remote} ({url}){by}"),
             changed.as_deref(),
-            stop,
+            (stop, told),
         );
         // GitHub runs the workflows of the pushed commit itself: a task branched before its base's CI ran on these
         // branches has workflows that do not, and only bringing the base in (Update) changes that.
@@ -835,7 +859,7 @@ impl Engine {
         commit: &str,
         pushed: &str,
         again: Option<&[String]>,
-        stop: &AtomicBool,
+        (stop, told): (&AtomicBool, &dyn Fn(CiTold)),
     ) -> CheckEnd {
         let mut said = format!(
             "[Workroom] The check runs in the project's CI: the commit's files were pushed as {} {pushed}.\n",
@@ -1073,6 +1097,15 @@ impl Engine {
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
+        // For the time of a check that read on what an earlier one began: Workroom may have been away for longer
+        // than the runs took, so the time it reads them at says nothing.
+        let all_ended = runs.iter().all(|r| r.2);
+        let decided = |r: &&Run| all_ended || (r.2 && FAILED.contains(&r.3.as_str()));
+        if let Some(at) = runs.iter().filter(decided).map(|r| r.5 .1).max() {
+            if at > 0 {
+                told(CiTold::RunsEnded(at));
+            }
+        }
         let (state, why) = verdict(&runs);
         let (own, echoes) = failed_apart(&runs);
         // Said in the check's reason, so a test that fails now and then stays in sight. A reading that began after
@@ -1191,7 +1224,7 @@ mod tests {
         );
         assert!(words.starts_with(SAID) && !words.contains("/usr/bin/git"));
         assert!(words.ends_with(&format!("closing part 40\n{EXIT}")));
-        let sent = check_fix::fix_prompt("make test", "it failed", &words, 1, 2);
+        let sent = check_fix::fix_prompt("make test", ("it failed", false), &words, 1, 2);
         assert!(sent.contains(TRACEBACK), "{sent}");
         // Of many failures every line is there, and the lines around add at most half (two headings aside).
         let many = failed_job(&format!("{TRACEBACK}\n").repeat(60), 40);

@@ -709,8 +709,10 @@ fn finish(client: &Client, given: &Given) -> Done {
     // The page shows these before it asks; here nobody is asked, so they stop it unless the caller says so.
     // Work that is done and whose check still runs waits for that in the line, as on the page; so does what was sent back
     // once it is finished again.
+    // A quick check that runs then gives way to the check that Finish starts.
     let checks = text(&now, "state") == "idle"
-        && now["check"]["state"] == "running"
+        && (now["check"]["state"] == "running"
+            || ["running", "waiting"].contains(&text(&now["quick_check"], "state")))
         && now["last_turn"]["state"] == "done";
     // One that changed no file has nothing to bring in: its Finish closes it.
     let ready = checks
@@ -725,6 +727,13 @@ fn finish(client: &Client, given: &Given) -> Done {
     let diff = client.get(&format!("/api/tasks/{id}/diff"))?;
     let head = given.value("--head").unwrap_or(text(&diff, "head"));
     let merged = post_in_line(client, given, id, "merge", &json!({ "head": head }))?;
+    // Its check could not be started: it was sent back at once, and stands in no line.
+    if merged["finish_line"]["state"] == "left" {
+        return Err(Fault::Failed(format!(
+            "not finished: {}. See `workroom task show {id}`; --anyway finishes it as it is",
+            text(&merged["finish_line"], "words")
+        )));
+    }
     let mut status = status(client, id)?;
     status["merge_commit"] = merged["merge_commit"].clone();
     print(given, &status, || {

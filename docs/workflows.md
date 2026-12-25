@@ -415,7 +415,7 @@ machine or in the project's CI), so the command stands in one place:
 
 - **It is about the work the last step left**: the item's last commit. A check that runs on that commit already is
   waited for, and one that ran on it before with the same command is used and not run again. Otherwise it starts now,
-  also in a project whose check runs only when you ask. When the work changes meanwhile, the old result moves nothing
+  also in a project whose check runs only when you ask or at Finish: what a quick check said is no result here. When the work changes meanwhile, the old result moves nothing
   and the changed work is checked. Run this step again uses no result that was there before.
 - **What it said goes to the next step's agent**, as a command's output does: that it passed, or the tests that failed
   and the end of what it wrote. `show: [check]` tells it to any other step's agent, a reviewer say.
@@ -857,7 +857,7 @@ the commit, the base branch, and how many commits and files it brings.
 workflow is doing on an item is written to the item before it starts. A command that only waited for its place on this
 machine had not begun: it goes on waiting, runs once, and its list goes on after it, with what the commands before it said.
 A Workroom that starts and finds an item whose command was cut in the middle leaves it in its step, waiting for you, and says
-so, unless the action has `run_again_after_restart: true`: then it runs again from the start, on the same commit. An item that waits for the project's check goes on waiting, and a check the restart cut runs again. An
+so, unless the action has `run_again_after_restart: true`: then it runs again from the start, on the same commit. An item that waits for the project's check goes on waiting, and a check the restart cut runs again (one that runs in the project's CI is read on from where it is). An
 agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does,
 and what follows its end (`use_outcome`, say) follows as if it had not been cut; only the third cut in a row of one
 conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just

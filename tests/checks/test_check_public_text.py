@@ -1,3 +1,4 @@
+# seconds: 15
 """Tests for scripts/check_public_text.py: each rule refuses a planted example, and clean text passes."""
 import importlib.util
 import os

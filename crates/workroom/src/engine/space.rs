@@ -241,6 +241,7 @@ impl Engine {
     /// Nothing runs that would write, and nothing was said for a while.
     fn quiet(&self, now: i64) -> bool {
         let nothing_runs = lock(&self.checking).is_empty()
+            && lock(&self.quick_after).is_empty()
             && lock(&self.commands).is_empty()
             && lock(&self.flowing).is_empty();
         nothing_runs

@@ -50,8 +50,6 @@ c1280b0d015ea47764c0cd27819459ab9d7f17e08c06d79f44e492e3a26293eb crates/workroom
 1668e150237779e09376ce8760b39111f8a1738c59d314c56b3023071de3fb6b crates/signin/src/sign_ins.rs [credential] a comment that names a function, no secret
 74acb7fbeecc0326fe1eabf1a20448c60a7f8e6fd84f5a650987d38023cd3463 crates/workroom/src/api/tests.rs [credential] a call that takes a fingerprint in a test, no secret
 1a0c1f564ff67bcdc30fbff1593cac1324ae54f3994f3ceb7cdccba8f4f6674d crates/workroom/src/backup.rs [credential] a code name, no secret
-2c141f81f89cf1bcce05b63d5f23248db21338c964f24224c64fc0006bc29bdb crates/workroom/src/backup/secrets.rs [credential] a code name of the files a backup leaves out, no secret
-50a9adf5348011989370ea533c553d43da2cf40cc538da8478cebcc905ebeb66 crates/workroom/src/backup/secrets.rs [credential] a code name of the files a backup leaves out, no secret
 28ee5e49d56eba9a1bed82ff131a5ba10d0f773d6e8fbdfac3f063facb1ca96f crates/workroom/src/engine/plan_usage/antigravity.rs [credential] a made-up token in a test, no secret
 a74d5c3a6709f591708bea6572319d0c1987b9eb7e536563960d9259f3989933 crates/workroom/src/service.rs [user-at-host] systemd's own name for a user's service manager in a test, no address
 839076e6e42dc78bad367346bca5f45710fcb222132775d3c471c5963e4574b0 crates/workroom/tests/flow_backups.py [credential] a made-up word a test looks for in a backup, no secret
@@ -59,7 +57,7 @@ e727a277929e3a85e220e43feeb582be999dd132e13fb355f0eb10a53e858950 crates/workroom
 36ae067b5d2942d8daba5e92ca8ca9c528f4f376668c51cccdf8de09a399f85a crates/workroom/tests/flow_pi_flow.py [credential] a placeholder key a local model server ignores, no secret
 9bcd1769bfb79745f10892de3941b4e6d50da62d340af8744dc1b2b697cad588 crates/workroom/tests/pages-first-install.mjs [credential] a made-up sign-in in a test, no secret
 e6483f6d04866f335bef6c86a5e2a1e674860a783547b33b8c87d3cf69a69a33 crates/workroom/tests/pages-first-install.mjs [credential] a made-up sign-in in a test, no secret
-6a553ef5ca35ccd77a6f767d2c76a9d9b269896b5dc09b544b06719ff2f3dd28 crates/workroom/tests/pages-task.mjs [user-at-host] a made-up address under example.invalid in a test
+13f534477d848ce65d6bd8c9fc6b57ee4b31cd63ec9472941d0dbd207f0b0e8c crates/workroom/tests/pages-task.mjs [user-at-host] a made-up address under example.invalid in a test
 e39ea6d245711bbe1f7f4a2af6fd3c6ef4070db677e7f1fcdc0b7d8198414782 crates/workroom/web-app/src/lib/signin.ts [credential] a type's field, no secret
 2e0d5ba43d4000c58382e82a3a557a54d3f94e2a753755210f21d874102e7928 crates/worktree/src/tests/aside.rs [user-at-host] a made-up git identity in a test, no address
 95c2397d67eb344a0d6a67119f7db595f9e185d23aaab2fe161a0b3d364489ac crates/proxy/src/tests/web.rs [user-at-host] a made-up mailto link a test expects to be refused, no address
