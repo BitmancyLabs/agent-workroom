@@ -15,7 +15,7 @@ import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { logAction } from "@/components/workbench/log";
 import { addBelow, keepWords, readDraft } from "../chat/drafts";
-import { act, api, send } from "../lib/api";
+import { act, api, send, takenOut } from "../lib/api";
 import { bringBack, openBeside, putAside } from "../lib/beside";
 import { cost, dollars, whole } from "../lib/figures";
 import { taskTitle, useHere } from "../lib/here";
@@ -141,7 +141,7 @@ function Ask({ box, path, words, does, asked }: { box: number; path: string; wor
     logAction("side.ask", { chars: text.length });
     const { r, error } = await send<{ side: number; said?: string }>(path, { text }, [["sides"], ["side"]], null);
     setBusy(false);
-    if (r) { write(""); asked(r.side); } else setRefused(error);
+    if (r) { write(""); asked(r.side); } else { write(takenOut()(readDraft(box).text)); setRefused(error); }
   };
   return (
     <form id="side-ask" className="flex flex-none flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void ask(); }}>

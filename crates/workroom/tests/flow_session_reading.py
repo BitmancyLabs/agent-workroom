@@ -38,7 +38,8 @@ def session_reading(base, others):
         return next((x[len(prefix):] for x in reversed(says(view)) if x.startswith(prefix)), "")
 
     token = "sk-ant-api03-" + "Zz9_Yy8-Xx" * 4
-    reviewed = started(pa, "Bug reviewer", f"say Found it: the parser drops the last line.\nsay the key was {token}")
+    # Sent all the same: Workroom asks before a key is sent.
+    reviewed = started(pa, "Bug reviewer", f"say Found it: the parser drops the last line.\nsay the key was {token}", key_anyway=True)
     dropped = started(pa, "Dropped idea", "say nothing to see")
     h.ok("POST", f"/api/tasks/{dropped}/discard")
     goal_mate = started(pb, "Parser tests", "say tests for the parser", goal="parser-work")

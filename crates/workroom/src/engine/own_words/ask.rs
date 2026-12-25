@@ -10,7 +10,15 @@ const MAX_SENTENCE: usize = 300;
 fn sentences_of(text: &str) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     for line in text.lines() {
-        let line = plain(line.trim().trim_start_matches(['-', '*', '•']));
+        let line = line.trim();
+        // The dashes a private key opens and closes with are no mark of a list: the record knows the key by them
+        // (`agent::keys`). A line of dashes alone is a divider, and nothing is left of it.
+        let edge = ["-----BEGIN ", "-----END "];
+        let line = plain(if edge.iter().any(|e| line.starts_with(e)) {
+            line
+        } else {
+            line.trim_start_matches(['-', '*', '•'])
+        });
         if line.is_empty() || out.contains(&line) {
             continue;
         }
@@ -99,13 +107,15 @@ impl Engine {
             let _one = lock(&CHANGES);
             // The check that is in use stays in use until the new one takes its place.
             let used = kept_in(&self.row("projects", project_id)?)["used"].take();
+            // For the record as one text: a private key goes over several lines, which are no key one by one.
+            let clean = agent::keys::redact(&sentences.join("\n")).into_owned();
             let kept = json!({"sentences": sentences, "asked": id, "task": id, "shown": null, "yes": "", "used": used});
             self.save_project_setting(
                 project_id,
                 "UPDATE projects SET own_words = ?1 WHERE id = ?2",
                 params![kept.to_string(), project_id],
                 "project.own_words",
-                json!({"project": project_id, "task": id, "count": sentences.len(), "sentences": sentences}),
+                json!({"project": project_id, "task": id, "count": sentences.len(), "sentences": clean.lines().collect::<Vec<_>>()}),
             )?;
         }
         // On a workflow of the person's own its first step says what starts.
@@ -141,5 +151,24 @@ mod tests {
         assert!(sentences_of(&"é".repeat(MAX_SENTENCE + 1)).is_err());
         let many: String = (0..=MAX_SENTENCES).map(|n| format!("s{n}\n")).collect();
         assert!(sentences_of(&many).is_err());
+    }
+
+    #[test]
+    fn only_the_edges_of_a_private_key_keep_their_dashes() {
+        // Put together here, so that no scan of this repository stops on it.
+        let edge = |word: &str| format!("-----{word} {}-----", "PRIVATE KEY");
+        let (opens, closes) = (edge("BEGIN"), edge("END"));
+        let text = format!("No banned words\n-----\n----------\n-----It is short\n- {opens}\nq7Zk2Xw9Lm4R\n{closes}");
+        assert_eq!(
+            sentences_of(&text).unwrap(),
+            [
+                "No banned words",
+                "It is short",
+                &*opens,
+                "q7Zk2Xw9Lm4R",
+                &*closes
+            ]
+        );
+        assert!(sentences_of("-----\n---").is_err());
     }
 }

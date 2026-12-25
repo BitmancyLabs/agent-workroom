@@ -278,7 +278,7 @@ impl Engine {
         let recorded = json!({"session": sid, "step": task["step"], "agent": put.now_is.get("named_agent"), "name": name,
             "runs": self.agent_id(task_id), "of": of,
             // What it is told before the message, in full: its conversation is new.
-            "new_conversation": true, "told": clip(&told, 6000)});
+            "new_conversation": true, "told": clip_clean(&told, 6000)});
         let who = if name.is_empty() {
             "The item's agent".to_string()
         } else {

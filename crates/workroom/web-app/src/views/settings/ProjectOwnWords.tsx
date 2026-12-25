@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "../../lib/api";
 import { loadState } from "../../lib/appState";
+import { takenOut } from "../../lib/keyNotice";
 import { openTask } from "../../lib/openTask";
 import { hide } from "../../lib/overlay";
 import { ownWordsOf, ownWordsUsed, READS } from "../../lib/ownWords";
@@ -29,7 +30,7 @@ export function ProjectOwnWords({ p, st }: { p: any; st: any }) {
       const made: any = await api("POST", `/api/projects/${p.id}/own-words`, { text });
       await loadState().catch(() => {});
       show(made.task);
-    } catch (e) { setWhy((e as Error).message); }
+    } catch (e) { setText(takenOut()); setWhy((e as Error).message); }
     setBusy(false);
   };
   const shown = own?.shown?.state, changed = !!own?.shown?.changed && !used;

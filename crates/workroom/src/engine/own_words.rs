@@ -98,7 +98,10 @@ fn judged(asked: &[String], rows: Vec<Value>) -> Judged {
     for row in &rows {
         let s = of(row);
         if !asked.contains(&s) {
-            wrong.push(format!("“{}” is none of the sentences", clip(&s, 200)));
+            wrong.push(format!(
+                "“{}” is none of the sentences",
+                clip_clean(&s, 200)
+            ));
         } else if row["slow"] == true {
             let why = word(row, "problem");
             match slow.iter_mut().find(|(w, _)| *w == why) {
@@ -527,7 +530,7 @@ impl Engine {
             task_id,
             "workroom",
             "check.shown",
-            json!({"project": project_id, "head": head, "tree": tree, "state": judged.state, "why": clip(&judged.why, 600), "duration_ms": ms}),
+            json!({"project": project_id, "head": head, "tree": tree, "state": judged.state, "why": clip_clean(&judged.why, 600), "duration_ms": ms}),
         );
         let words = match judged.state {
             "ready" if changed => "The rules of the quick check changed since you said yes, so agents do not use the new ones. Workroom tried them: see below what they let through and what they catch, and say yes again if that is right.".to_string(),

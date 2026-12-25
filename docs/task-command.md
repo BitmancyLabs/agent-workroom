@@ -68,6 +68,8 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 - **`finish` and `update` may wait** until the machine has room to run the project's command that writes files again
   ([agents.md](agents.md#heavy-commands-wait-for-each-other)). They say so on standard error, and go on by themselves.
   With `--json` they say nothing meanwhile; `command_waits` of the task's status does.
+- **A key in the text** of `start`, `send`, `answer` or `hand-over` stops it: nothing is sent, and it ends with 1 and says
+  so. Take the key out, or add `--anyway` to send it as it is ([agents.md](agents.md#a-key-in-a-message)).
 - **`done` refuses** a task that changed a file, one that still works or asks something, one that a message from
   another agent waits for, and one with a file in its folder that is not committed.
 - **`finish` on a task that changed no file** closes it at once, as `done` does: it takes no place in the line, and

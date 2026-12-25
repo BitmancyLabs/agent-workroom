@@ -17,6 +17,7 @@ import { taskChanged, tasksNamingChanged } from "./lib/queries";
 import { getBeside, getRoute } from "./lib/route";
 import { setTheme, themeChoice } from "./lib/theme";
 import { toast } from "./lib/toast";
+import { KeyNotice } from "./shell/KeyNotice";
 import { SignInAgain } from "./shell/SignIn";
 import { startViewport } from "./shell/viewport";
 import { firstRun, openSetup } from "./lib/openSetup";
@@ -33,7 +34,7 @@ startViewport();
 pagesFrom(() => import("./pages/registry"));
 
 // A render error anywhere in the page shows a panel with Try again and Reload instead of an empty page.
-createRoot(document.getElementById("app")!).render(<ErrorBoundary name="page"><QueryClientProvider client={queryClient}><Shell /><SignInAgain /></QueryClientProvider></ErrorBoundary>);
+createRoot(document.getElementById("app")!).render(<ErrorBoundary name="page"><QueryClientProvider client={queryClient}><Shell /><KeyNotice /><SignInAgain /></QueryClientProvider></ErrorBoundary>);
 
 // What the live connection says that changes the page's state. The open task follows the connection itself.
 function onEvent(e: LiveEvent) {

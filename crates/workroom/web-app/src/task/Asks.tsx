@@ -4,7 +4,7 @@ import { CHAT_WORDS } from "../lib/chats";
 import { writtenBy } from "../lib/commandWrites";
 import { Markdown } from "../lib/Markdown";
 import { useEffect, useRef, useState } from "react";
-import { act, api } from "../lib/api";
+import { act, api, takenOut } from "../lib/api";
 import { agentName, capital, finishWaits, local, ordinal } from "../lib/words";
 import { ago, useNow } from "../lib/time";
 import { saidPlain, sentWords, ServiceAsk } from "./ServiceAsk";
@@ -14,18 +14,24 @@ const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const COMMAND_TOOLS = ["Bash", "acp:execute"];
 const CHANGE_TOOLS = [...EDIT_TOOLS, "acp:edit", "acp:delete", "acp:move"];
 
-// One answer a request: a second tap while the first is on its way sends nothing.
+// One answer a request: a second tap while the first is on its way sends nothing. False when it was not sent.
 const answering = new Set<string | number>();
-export async function answer(id: string | number, body: Record<string, unknown>) {
-  if (answering.has(id)) return;
+export async function answer(id: string | number, body: Record<string, unknown>): Promise<boolean> {
+  if (answering.has(id)) return true;
   answering.add(id);
-  try { await act(() => api("POST", `/api/permissions/${id}/answer`, body)); } finally { setTimeout(() => answering.delete(id), 3000); }
+  const sent = !!(await act(() => api("POST", `/api/permissions/${id}/answer`, body)));
+  if (sent) setTimeout(() => answering.delete(id), 3000); else answering.delete(id);
+  return sent;
 }
 
-// The answer a card sends; its buttons are off while it is on its way, and until the card goes.
-export function useAnswer(id: string | number): [boolean, (body: Record<string, unknown>) => void] {
+// The answer a card sends; its buttons are off while it is on its way, and until the card goes. One that was not sent
+// can be sent again at once; `mend` then takes out of the card's own words what the person chose to (lib/keyNotice.ts).
+export function useAnswer(id: string | number, mend?: (out: (words: string) => string) => void): [boolean, (body: Record<string, unknown>) => void] {
   const [busy, setBusy] = useState(false);
-  return [busy, (body) => { setBusy(true); void answer(id, body).finally(() => setTimeout(() => setBusy(false), 3000)); }];
+  return [busy, (body) => {
+    setBusy(true);
+    void answer(id, body).then((sent) => { if (sent) setTimeout(() => setBusy(false), 3000); else { setBusy(false); mend?.(takenOut()); } });
+  }];
 }
 
 // What the agent wants, in a few words: the card's title, and what "always allow" lets it do.
@@ -157,7 +163,7 @@ export function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body:
 export function PermissionCard({ p, projectName, speaker, place }: { p: any; projectName: string; speaker?: string | null; place: Place }) {
   const [open, setOpen] = useState<"" | "always" | "deny">("");
   const [note, setNote] = useState("");
-  const [busy, ans] = useAnswer(p.id);
+  const [busy, ans] = useAnswer(p.id, setNote);
   // How long it has waited counts on while the card is up: nothing else redraws it while the turn waits on the person.
   useNow(1000);
   const noteRef = useRef<HTMLInputElement>(null);
@@ -259,7 +265,7 @@ const KEEP_PLANNING = "The person wants you to keep planning: change nothing yet
 export function PlanCard({ p, place, reads = false }: { p: any; place: Place; reads?: boolean }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
-  const [busy, ans] = useAnswer(p.id);
+  const [busy, ans] = useAnswer(p.id, setNote);
   const noteRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (open) noteRef.current?.focus(); }, [open]);
   const plan = planOf(p);
@@ -293,7 +299,7 @@ export function QuestionCard({ p }: { p: any }) {
   const oneClick = questions.length === 1 && !questions[0].multiSelect;
   const [chosen, setChosen] = useState<Record<number, string[]>>({});
   const [own, setOwn] = useState<Record<number, string>>({});
-  const [busy, ans] = useAnswer(p.id);
+  const [busy, ans] = useAnswer(p.id, (out) => setOwn((now) => Object.fromEntries(Object.entries(now).map(([i, a]) => [i, out(a)]))));
   // Sent with a question still open: each such question says so where it stands, until it has an answer.
   const [tried, setTried] = useState(false);
   const card = useRef<HTMLDivElement>(null);

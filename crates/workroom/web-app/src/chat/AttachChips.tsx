@@ -6,7 +6,7 @@ import { useState, type ClipboardEvent, type DragEvent } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { newId } from "@/components/workbench/id";
 import { toast } from "../lib/toast";
-import { chipLetters, filesIn, MAX_ATTACH, readAttachment, wireOf, type Picked } from "./attach";
+import { chipLetters, filesIn, MAX_ATTACH, mended, readAttachment, wireOf, type Picked } from "./attach";
 import { takeScreenshot } from "./screenshot";
 
 export type Held = { key: string; p: Picked };
@@ -30,6 +30,7 @@ export function useHeld(what = "A message") {
     take,
     remove: (key: string) => setFiles((now) => now.filter((f) => f.key !== key)),
     clear: () => setFiles([]),
+    mend: (out: (words: string) => string) => setFiles((now) => now.map((f) => ({ ...f, p: mended(f.p, out) }))),
     // What the prompt routes take.
     wire: () => files.map((f) => wireOf(f.p)),
     // A paste that holds files (a screenshot, a copied picture) attaches them; one of words alone is left to the box.
