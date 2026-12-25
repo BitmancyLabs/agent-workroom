@@ -145,7 +145,13 @@ impl Engine {
             }
             match self.start_task(task) {
                 Ok(_) => begun += 1,
-                Err(e) => refused.push((task, e)),
+                Err(e) => {
+                    // One whose turn was refused has told of it (`start_failed`); one that came to none has not.
+                    if e.text.starts_with(attempts::NOT_STARTED) {
+                        self.notice_not_started(task, &e.text);
+                    }
+                    refused.push((task, e));
+                }
             }
         }
         if begun == 0 && !refused.is_empty() {
@@ -381,6 +387,7 @@ impl Engine {
                 };
                 self.tell(*task, 0, &text);
             }
+            self.read_choice_notices(id);
             self.emit(0, 0, "state", json!({ "project": int("project_id") }));
         }
         for a in &attempts {

@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { actionWords, detailWords, happenedAt, lateWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { showConsent, useConsent } from "../lib/consent";
+import { titleIn } from "../lib/attempts";
 import { openOrgOf, useHere } from "../lib/here";
 import { ScopeLine, useScope } from "@/components/app/scope";
 import { CHOICE_WORDS, RULE_WORDS, useSettingWords } from "../lib/settingWords";
@@ -29,7 +30,7 @@ export function RecordTable({ entries }: { entries: any[] }) {
   useSettingWords();
   useRecordActions();
   const st = useAppState();
-  const titleOf = (id: string) => st?.tasks?.find((t: any) => String(t.id) === id)?.title ?? "a side question, or a task no longer listed";
+  const titleOf = (id: string) => titleIn(st, Number(id)) || "a side question, or a task no longer listed";
   return (
     <table className="record">
       <thead><tr>{["#", "time", "who", "what"].map((x) => <th key={x}>{x}</th>)}</tr></thead>

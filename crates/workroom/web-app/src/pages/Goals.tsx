@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { placeName } from "../lib/chats";
+import { tryWords } from "../lib/attempts";
 import { projectsIn } from "../lib/here";
 import { againGoals, goalsPath, rollUp, STATUS_WORDS, tasksOfGoal, useAllGoals, useGoalsLive, useOrgGoals, type Goal } from "../lib/goals";
 import { useOrgPlace } from "../lib/org";
@@ -95,7 +96,7 @@ function GoalCard({ g, org, st, delay, onEdit, onRemove }: { g: Goal; org: strin
                   className="flex w-full min-w-0 items-center gap-3 px-3 py-2 text-left text-sm hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{t.title}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{placeName(st, t.project_id)}</span>
+                    <span className="block truncate text-xs text-muted-foreground" title={tryWords(t) || undefined}>{[placeName(st, t.project_id), tryWords(t)].filter(Boolean).join(" · ")}</span>
                   </span>
                   <Pill tone={tone}>{w}</Pill>
                 </button>

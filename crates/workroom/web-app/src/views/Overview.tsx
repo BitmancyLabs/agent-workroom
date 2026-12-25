@@ -15,6 +15,7 @@ const useOpens = () => {
   const { go } = useNav();
   return (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
 };
+import { attemptOf, atWork, canChoose, couldNotStart, isOpenAttempt, rowsFor, titleIn, tryWords } from "../lib/attempts";
 import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishCombined, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, isClosed, lineOf, local, notStarted, restWhy, restWords, STATE_WORDS, type TaskState, stageOf, turnCut, turnFailed } from "../lib/words";
 import { moveOf, othersOf, yoursOf } from "../lib/move";
 import { MoveLine } from "../task/MoveLine";
@@ -56,8 +57,8 @@ const LEVEL: Record<string, number> = { stops: 0, turn: 1, read: 2 };
 const ORDER: Record<string, number> = { asks: 0, held: 1, failed: 2, yours: 3, finish: 4 };
 const baseOf = (st: any, projectId: number): string => st?.projects?.find((p: any) => p.id === projectId)?.base_branch ?? "";
 const projectNameOf = placeName;
-// A task is called by its title; a discarded one is not in the list any more.
-const taskTitleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title ?? "";
+// A task is called by its title, an attempt by its number too; a discarded one is not in the list any more.
+const taskTitleOf = titleIn;
 
 // What waits on the person, as the server says (lib/move.ts): what stops work first, then their turn, then answers to
 // read; oldest wait first in each.
@@ -123,8 +124,12 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
   const here = useHere();
   const openTask = useOpenTask();
   // What every card of this task says: the task, its project and since when.
-  const at = { "data-task": t.id, project: here?.nameOf(t.project_id) ?? projectNameOf(st, t.project_id), ts: t.state_ts, title: t.title };
+  const project = here?.nameOf(t.project_id) ?? projectNameOf(st, t.project_id);
+  // One of several attempts at the same work says which it is.
+  const at = { "data-task": t.id, project: attemptOf(t) ? `${project} · ${attemptOf(t)!.words}` : project, ts: t.state_ts, title: t.title };
   const open = (label: string, main = false, tab?: "changes") => <CardButton main={main} className="need-open" onClick={() => openTask(t.id, tab)}>{label}</CardButton>;
+  if (canChoose(t)) return <WaitCard {...at} data-choose tone="amber" icon={ListChecks} kind="You can choose now" actions={open("Open", true)}><What>{`${tryWords(t)}.`}</What></WaitCard>;
+  if (couldNotStart(t)) return <WaitCard {...at} tone="red" icon={CircleAlert} kind="Could not start" actions={open("Open")}><What>{capital(t.note)}</What></WaitCard>;
   if (stage === "asks") {
     const p = v?.permissions?.[0];
     if (!p) return <WaitCard {...at} tone="amber" icon={Hand} kind="Asks you" actions={open("Answer", true)} />;
@@ -141,7 +146,7 @@ function NeedCard({ t, st, v }: { t: Task; st: any; v?: any }) {
   if (stage === "failed") {
     return (
       <WaitCard {...at} tone="red" icon={CircleAlert} kind="Turn failed"
-        actions={<><CardButton main className="need-retry" onClick={() => void retryTurn(t.id)}>Retry the turn</CardButton>{open("Open")}</>}>
+        actions={<>{isOpenAttempt(t) ? null : <CardButton main className="need-retry" onClick={() => void retryTurn(t.id)}>Retry the turn</CardButton>}{open("Open")}</>}>
         <What>{plainWhy(failWords(t.last_turn)).head}</What>
         <MoveLine task={t} />
       </WaitCard>
@@ -370,7 +375,9 @@ export function Overview({ el }: { el: HTMLElement }) {
   const col: Record<string, Task[]> = {
     // One that waits in line for room, or whose first turn waits for something else, has not started its turn either,
     // and its card says so.
-    new: tasks.filter((t) => notStarted(t) || stageOf(t) === "line"), needs,
+    new: tasks.filter((t) => notStarted(t) || stageOf(t) === "line"),
+    // One card for all attempts at the same work, also where two of them ask.
+    needs: rowsFor(own, needs),
     // Finished, with its work on its way into the project by itself: it is under way too, and its card says so.
     running: tasks.filter((t) => ["running", "finishing"].includes(stageOf(t))),
     finished: tasks.filter((t) => isClosed(t) && (t.state_ts ?? 0) >= today),
@@ -378,7 +385,7 @@ export function Overview({ el }: { el: HTMLElement }) {
   const name = (id: number) => projectNameOf(st, id);
   const waits = waitsOn(st);
   // Where a running item runs and as what: its project, its agent and its model, on one line.
-  const sub = (t: Task) => [name(t.project_id), t.kind ? taskAgentName(st, t) : "", t.model].filter(Boolean).join(" · ");
+  const sub = (t: Task) => [name(t.project_id), ...(t.try ? [tryWords(t)] : [t.kind ? taskAgentName(st, t) : "", t.model])].filter(Boolean).join(" · ");
   return (
     <>
       <div className="view-head">
@@ -422,8 +429,8 @@ export function Overview({ el }: { el: HTMLElement }) {
             <div id="running">{running.length ? running.map((t) => (
               <div key={t.id} className="run" data-task={t.id} {...opens(t.id)}>
                 <div><div className="t" title={t.title}>{t.title}</div><div className="sub" title={sub(t)}>{sub(t)}</div></div>
-                <div className="act">{activityWords(t.activity) || "starting…"}</div>
-                <div className="el">{ago(t.state_ts)}</div>
+                <div className="act">{activityWords(atWork(own, t).activity) || "starting…"}</div>
+                <div className="el">{ago(atWork(own, t).state_ts)}</div>
               </div>
             )) : <Empty text="No agent is working." />}</div>
           </div>
@@ -440,7 +447,7 @@ export function Overview({ el }: { el: HTMLElement }) {
             <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
             {col[key].length ? col[key].map((t) => (
               <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? plainWhy(failWords(t.last_turn)).head : undefined} {...opens(t.id)}>
-                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.line ? ` · ${t.line.words}` : ""}${stageOf(t) === "resting" ? ` · ${restWords(t)}` : ""}${t.finish_line ? ` · ${t.finish_line.words}` : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}${isClosed(t) ? ` · ${STATE_WORDS[t.state as TaskState][0]}` : ""}`}</span>{t.title}
+                <span className="k">{t.try ? `${name(t.project_id)} · ${tryWords(t)}` : `${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.line ? ` · ${t.line.words}` : ""}${stageOf(t) === "resting" ? ` · ${restWords(t)}` : ""}${t.finish_line ? ` · ${t.finish_line.words}` : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}${isClosed(t) ? ` · ${STATE_WORDS[t.state as TaskState][0]}` : ""}`}</span>{t.title}
               </div>
             )) : <div className="col-empty">Nothing here</div>}
           </div>
@@ -511,8 +518,8 @@ export function NeedsView() {
               className="flex min-h-12 min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
               <span className="wb-live size-2 flex-none rounded-full bg-wb-bright" aria-hidden />
               <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium" title={t.title}>{t.title}</span>
-                <span className="block truncate text-xs text-muted-foreground">{here?.nameOf(t.project_id) ?? projectNameOf(st, t.project_id)}</span></span>
-              <span className="wb-num flex-none text-xs text-muted-foreground">{ago(t.state_ts)}</span>
+                <span className={cn("block text-xs text-muted-foreground", !t.try && "truncate")}>{[here?.nameOf(t.project_id) ?? projectNameOf(st, t.project_id), tryWords(t)].filter(Boolean).join(" · ")}</span></span>
+              <span className="wb-num flex-none text-xs text-muted-foreground">{ago(atWork(own, t).state_ts)}</span>
             </button>
           )) : <p className="px-2 py-2 text-sm text-muted-foreground">No agent is working.</p>}</div>
         </aside>
@@ -524,7 +531,7 @@ export function NeedsView() {
 // The list in the parts `workroom task list` has too: the person's, somebody else's, and those that wait for nobody.
 // `own` is the open organization's part of the state: what waits in another one is not in this list.
 function taskParts(own: any): [string, string, Task[]][] {
-  const tasks: Task[] = own?.tasks ?? [], mine = needsOf(own), others = othersOf(own);
+  const tasks: Task[] = own?.tasks ?? [], mine = rowsFor(own, needsOf(own)), others = othersOf(own);
   const rest = tasks.filter((t) => !mine.includes(t) && !others.includes(t));
   const parts: [string, string, Task[]][] = [["you", "Waiting for you", mine], ["others", "Waiting for someone else", others], ["nobody", "Waiting for nobody", rest]];
   return parts.filter(([, , part]) => part.length);

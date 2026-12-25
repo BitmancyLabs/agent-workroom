@@ -5,8 +5,9 @@
 //! until it is the one that was kept stands here, asked in one line at each place where a task is finished, sent on,
 //! written to or moved. Making a try, choosing and discarding are in `tries.rs`.
 //!
-//! **Which tasks a list shows** is said here once, by [`UNDER_A_TRY`]: every list of tasks a person or a program is
-//! shown is to read it from here, and none works it out again.
+//! **Which tasks a list shows** is said here once, by [`UNDER_A_TRY`]: every list of tasks a person is shown reads it from
+//! here ([`tried_rows`], [`counts_as_work`]), and none works it out again. The one row that stands for the attempts, and
+//! its words, are made in `attempts_row.rs`. A test holds every file that reads tasks to it (`attempts_row_tests.rs`).
 //!
 //! Attempts work apart: none is told of the others, by Workroom's tools or its words, and while the choice is open
 //! nobody's git shows an attempt's branch but its own ([`Engine::branches_apart`], `git_view.rs`). What is left is the
@@ -24,6 +25,63 @@ use super::*;
 pub(super) const UNDER_A_TRY: &str =
     "SELECT a.task_id FROM attempts a JOIN tries t ON t.id = a.try_id \
      WHERE t.state != 'kept' OR t.kept_task != a.task_id";
+
+/// The attempt that stands for its piece of work where open work is only counted: the first that was not discarded.
+const STANDS_FOR_A_TRY: &str =
+    "SELECT a.task_id FROM attempts a JOIN tries t ON t.id = a.try_id WHERE t.state = 'open' \
+     AND a.place = (SELECT MIN(b.place) FROM attempts b JOIN tasks k ON k.id = b.task_id \
+       WHERE b.try_id = t.id AND k.state != 'discarded')";
+
+/// What of the tasks counts as a piece of work (SQL, for a query with the task's number in the column `id`): each with a
+/// row of its own, and one for all attempts at the same work.
+pub(super) fn counts_as_work(id: &str) -> String {
+    format!("({id} NOT IN ({UNDER_A_TRY}) OR {id} IN ({STANDS_FOR_A_TRY}))")
+}
+
+/// Every attempt that has no row of its own ([`UNDER_A_TRY`]), by its piece of work and its number there (`place`), with
+/// how the choice stands (`try_state`, `kept_task`, `kept_place`). `only`: those of that task's piece of work, 0 for all.
+pub(super) fn tried_rows(c: &Connection, only: i64) -> Result<Vec<Value>, String> {
+    db::rows(
+        c,
+        &format!(
+            "SELECT a.task_id, a.try_id, a.place, t.title, t.state AS try_state, t.kept_task, k.state AS task_state, k.note, \
+               k.archived_ts, k.project_id, \
+               (SELECT e.ts FROM events e WHERE e.task_id = k.id AND e.kind = 'state' ORDER BY e.id DESC LIMIT 1) AS state_ts, \
+               (SELECT MAX(u.id) FROM turns u JOIN sessions s ON s.id = u.session_id WHERE s.task_id = k.id) AS last_turn, \
+               (SELECT COUNT(*) FROM attempts b WHERE b.try_id = t.id) AS count, \
+               (SELECT b.place FROM attempts b WHERE b.task_id = t.kept_task) AS kept_place \
+             FROM attempts a JOIN tries t ON t.id = a.try_id JOIN tasks k ON k.id = a.task_id \
+             WHERE a.task_id IN ({UNDER_A_TRY}) \
+               AND (?1 = 0 OR a.try_id = (SELECT o.try_id FROM attempts o WHERE o.task_id = ?1)) \
+             ORDER BY a.try_id, a.place"
+        ),
+        params![only],
+    )
+}
+
+/// An attempt whose choice is open, of those of [`tried_rows`], by the name of the piece of work and its number there: for
+/// where one line has to say which it is. None for any other task.
+pub(super) fn name_in(tried: &[Value], task_id: i64) -> Option<String> {
+    let a = tried
+        .iter()
+        .find(|a| a["task_id"].as_i64() == Some(task_id) && a["try_state"] == "open")?;
+    let title = a["title"].as_str().unwrap_or("");
+    Some(format!(
+        "{title} (attempt {} of {})",
+        a["place"], a["count"]
+    ))
+}
+
+/// Whether the task's row says that its start failed and nothing goes on by itself (`Engine::start_failed`,
+/// `Engine::starts_from`).
+pub(super) fn could_not_start(state: &Value, note: &Value) -> bool {
+    let note = note.as_str().unwrap_or("");
+    *state == TaskState::New
+        && (note.starts_with("the start failed: ") || note.starts_with(NOT_STARTED))
+}
+
+/// How [`Engine::starts_from`] begins its refusal.
+pub(super) const NOT_STARTED: &str = "Not started: ";
 
 /// Tools of Workroom's that change what others read or do: an attempt gets none of them before it is kept. (The message
 /// tools and `bring_in_newest` are not given to it either: `messaging_for`, `newest_for`.)
@@ -100,6 +158,12 @@ impl Engine {
     /// asked for then is refused rather than let through.
     pub(super) fn is_unkept_attempt(&self, task_id: i64) -> bool {
         self.not_an_attempt(task_id, "").is_err()
+    }
+
+    /// What a task is called where one line says which it is, `title` for any other than an attempt still to be chosen from.
+    pub(super) fn title_with_attempt(&self, task_id: i64, title: &str) -> String {
+        let tried = self.db(|c| tried_rows(c, task_id)).unwrap_or_default();
+        name_in(&tried, task_id).unwrap_or_else(|| title.to_string())
     }
 
     /// The attempts of work whose choice is still to be made: agents of other tasks see none of them, nor they each other.
@@ -221,7 +285,7 @@ impl Engine {
         }
         if worktree::rev_parse(repo, &noted).is_err() {
             let why = format!(
-                "Not started: all attempts at this work start from the same version of the project ({}), and the project \
+                "{NOT_STARTED}all attempts at this work start from the same version of the project ({}), and the project \
                  does not have it any more. Discard this attempt, or make a new task.",
                 &noted[..noted.len().min(10)]
             );

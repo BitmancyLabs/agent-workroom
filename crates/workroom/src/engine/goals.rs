@@ -62,7 +62,11 @@ impl Engine {
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT goal, state FROM seen_tasks WHERE goal != '' AND (org = ?1 OR (?1 = 'default' AND org = ''))",
+                &format!(
+                    "SELECT goal, state FROM seen_tasks WHERE goal != '' AND (org = ?1 OR (?1 = 'default' AND org = '')) \
+                     AND {}",
+                    attempts::counts_as_work("id")
+                ),
                 params![org],
             )
         })?;

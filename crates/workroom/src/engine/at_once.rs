@@ -55,6 +55,8 @@ pub(super) struct AtOnce {
     drivers: HashMap<String, i64>,
     /// The news of each coordinator.
     news: HashMap<i64, News>,
+    /// The attempts that have no row of their own (`attempts::tried_rows`).
+    pub(super) tried: Vec<Value>,
     /// The workflow versions read so far.
     pub(super) versions: RefCell<HashMap<String, Option<Value>>>,
 }
@@ -204,6 +206,7 @@ impl AtOnce {
                 .filter_map(|d| Some((d["name"].as_str()?.to_string(), d["seen_ts"].as_i64()?)))
                 .collect(),
             news,
+            tried: attempts::tried_rows(c, only.unwrap_or(0))?,
             ..AtOnce::default()
         })
     }
@@ -216,6 +219,13 @@ impl AtOnce {
     /// Whether something went on with the task as its rows were read.
     pub(super) fn is_busy(&self, task_id: i64) -> bool {
         self.unsteady || self.busy.contains(&task_id)
+    }
+
+    /// The task's row of `tried`: none for a task with a row of its own.
+    pub(super) fn attempt(&self, task_id: i64) -> Option<&Value> {
+        self.tried
+            .iter()
+            .find(|a| a["task_id"].as_i64() == Some(task_id))
     }
 
     /// The task's place in the line of finished work, or null.
