@@ -857,7 +857,7 @@ the commit, the base branch, and how many commits and files it brings.
 workflow is doing on an item is written to the item before it starts. A command that only waited for its place on this
 machine had not begun: it goes on waiting, runs once, and its list goes on after it, with what the commands before it said.
 A Workroom that starts and finds an item whose command was cut in the middle leaves it in its step, waiting for you, and says
-so, unless the action has `run_again_after_restart: true`: then it runs again from the start, on the same commit. An item that waits for the project's check goes on waiting, and a check the restart cut runs again. An
+so, unless the action has `run_again_after_restart: true`: then it runs again from the start, on the same commit. An item that waits for the project's check goes on waiting, and a check the restart cut runs again (one that runs in the project's CI is read on from where it is). An
 agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does,
 and what follows its end (`use_outcome`, say) follows as if it had not been cut; only the third cut in a row of one
 conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
