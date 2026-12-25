@@ -347,12 +347,13 @@ fn held_words(hops: bool, pair: bool, from: i64, to: i64) -> Option<(String, Str
 
 impl Engine {
     /// Does an agent at work on this task get the message tools? Only when `messages.reach` is not `off`, and never
-    /// in a quick chat.
+    /// in a quick chat or a side question.
     pub(super) fn messaging_for(&self, task_id: i64) -> bool {
         self.messages_reach_of(task_id) != "off"
             && (!self.is_chat(task_id) || self.is_lead(task_id))
             && self.may(task_id) != (false, false)
             && !self.is_unkept_attempt(task_id)
+            && !self.is_side(task_id)
     }
 
     /// The word of a task's named agent for messages (`messages`), as the task keeps it; empty is `both`.

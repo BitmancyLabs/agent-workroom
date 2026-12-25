@@ -100,9 +100,10 @@ fn told(handed: &Value) -> String {
 
 impl Engine {
     /// Is the agent at work on this task given `ask_user`? Any agent but Claude Code, which has a question tool of its
-    /// own.
+    /// own; never a side question's, which asks for nothing.
     pub(super) fn asks_here(&self, task_id: i64) -> bool {
         matches!(self.agent_of_task(task_id), Ok(agent) if agent.kind != AgentKind::Claude)
+            && !self.is_side(task_id)
     }
 
     /// `ask_user`: the question goes to the person as Claude Code's does, and the call waits for the answer. What the

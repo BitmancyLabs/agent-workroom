@@ -397,7 +397,7 @@ def save_state(state):
     # for a side question. Here each line is the whole state, and how long the provider keeps what it read: an hour, as
     # with a subscription.
     os.makedirs(os.path.dirname(conversation(state["id"])), exist_ok=True)
-    kept = {"cache_creation": {"ephemeral_1h_input_tokens": 500, "ephemeral_5m_input_tokens": 0}}
+    kept = {"cache_creation_input_tokens": 500, "cache_creation": {"ephemeral_1h_input_tokens": 500, "ephemeral_5m_input_tokens": 0}}
     with open(conversation(state["id"]), "a") as f:
         f.write(json.dumps({**state, "message": {"usage": kept}}) + "\n")
 
