@@ -31,6 +31,7 @@ import { ownWordsOf } from "../../lib/ownWords";
 import { ProjectPackages } from "./ProjectPackages";
 import { ProjectWorkspace } from "./ProjectWorkspace";
 import { ProjectSameFiles } from "./ProjectSameFiles";
+import { ProjectTogether } from "./ProjectTogether";
 
 // ------------------------------------------------------------------ a project's own settings
 
@@ -61,7 +62,7 @@ export function ProjectSettingsDialog() {
     workspace: !!here?.workspaces.length && partFound("workspace", ...here.workspaces.map((w) => w.name ?? "")),
     instructions: !!project && partFound("instructions"), "new-tasks": !!project && partFound("new-tasks"), coordinator: !!project && partFound("coordinator"),
     setup: !!project && partFound("setup"), packages: !!project && !!pk.data?.lists?.length && partFound("packages"), check: !!project && partFound("check"),
-    shares: partFound("shares"), after: !!project && partFound("after"), combine: !!project && partFound("combine"), intake: partFound("intake", "Schedules timers items hooks intake"),
+    together: !!project?.together && partFound("together"), shares: partFound("shares"), after: !!project && partFound("after"), combine: !!project && partFound("combine"), intake: partFound("intake", "Schedules timers items hooks intake"),
     made: !!project && partFound("made"), "same-files": !!project && partFound("same-files"), "own-words": !!project && partFound("own-words"),
     pause: !!project && partFound("pause"), allowed: partFound("allowed", "Always allowed in this project permissions take back"),
   };
@@ -119,6 +120,7 @@ export function ProjectSettingsDialog() {
         {project ? <div hidden={!parts["own-words"]}><ProjectOwnWords key={`own:${project.id}\n${ownWordsOf(project)?.task ?? ""}`} p={project} st={st} /></div> : null}
         {project ? <div hidden={!parts.made}><ProjectMadeFiles key={`made:${project.id}\n${project.made_files ?? ""}\n${project.made_command ?? ""}`} p={project} found={finding && parts.made} /></div> : null}
         {project ? <div hidden={!parts["same-files"]}><ProjectSameFiles key={`same:${project.id}\n${project.same_files}`} p={project} /></div> : null}
+        {project?.together ? <div hidden={!parts.together}><ProjectTogether key={`together:${project.id}\n${project.together}`} p={project} /></div> : null}
         <section className="settings-sec" data-section="shares" id="ps-shares" hidden={!parts.shares}><h3 className="text-balance">Shared folders</h3>
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />

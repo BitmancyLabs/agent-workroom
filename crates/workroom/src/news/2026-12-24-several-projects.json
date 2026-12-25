@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-24",
+  "time": "21:40",
+  "kind": "new",
+  "highlight": true,
+  "title": "One task can change several projects",
+  "body": "Some work belongs in two places, such as an app and the login it uses. In a project's settings, under Projects changed together, choose which others go with it. New task then has Also changes. One Finish puts the work into all of them, or into none where something doesn't fit.",
+  "open": "",
+  "moved": []
+}

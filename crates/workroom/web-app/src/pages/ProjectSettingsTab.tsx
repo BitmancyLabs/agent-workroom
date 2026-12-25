@@ -17,9 +17,9 @@ export function ProjectSettingsTab({ p }: { p: any }) {
   const q = useQuery({ queryKey: ["project-settings", p.id], queryFn: () => api("GET", `/api/projects/${p.id}/settings`) });
   // Python packages is a part only for a project that lists some, as its window shows it only then.
   const pk = useQuery({ queryKey: ["project-packages", p.id], queryFn: () => api("GET", `/api/projects/${p.id}/packages`) });
-  // A workspace is one only where the organization has some.
+  // A workspace is one only where the organization has some, and projects changed together only where there are some to choose.
   const here = useHere();
-  const parts = PROJECT_PARTS.filter(([id]) => (id === "packages" ? pk.data?.lists?.length : id !== "workspace" || here?.workspaces.length));
+  const parts = PROJECT_PARTS.filter(([id]) => id === "packages" ? pk.data?.lists?.length : id === "workspace" ? here?.workspaces.length : id !== "together" || p.together);
   return (
     <div id="pp-settings-tab" className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">

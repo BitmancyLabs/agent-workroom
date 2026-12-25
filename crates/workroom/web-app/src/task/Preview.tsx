@@ -44,14 +44,16 @@ export function parseTable(text: string, sep = ","): string[][] {
 const ROWS = 500;
 
 /** Whose files they are: a task's (a quick chat's too), or a team chat's. */
-export type Whose = { task: number } | { room: number };
+export type Whose = { task: number; project?: number } | { room: number };
 export const filePlace = (of: Whose) => ("room" in of ? `/api/rooms/${of.room}/file` : `/api/tasks/${of.task}/file`);
+/** For a file of a task that changes several projects: the other project it is in. */
+export const inProject = (of: Whose) => ("task" in of && of.project ? `&project=${of.project}` : "");
 
 /** A file on a project's Files tab, by where the server has it: `/api/projects/3/folder-files/plan.docx`. */
 export type OnTab = { file: string };
 
 function useSide(of: Whose | OnTab, path: string, side: "old" | "new", head: string) {
-  const at = "file" in of ? `${of.file}/shown` : `${filePlace(of)}?path=${encodeURIComponent(path)}${"room" in of ? `&at=${head}` : `&side=${side}`}`;
+  const at = "file" in of ? `${of.file}/shown` : `${filePlace(of)}?path=${encodeURIComponent(path)}${"room" in of ? `&at=${head}` : `&side=${side}${inProject(of)}`}`;
   return useQuery({ queryKey: ["task-file", at, side, head], queryFn: () => api("GET", at), enabled: side === "new" || "task" in of });
 }
 

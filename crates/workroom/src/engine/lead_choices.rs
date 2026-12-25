@@ -205,11 +205,15 @@ impl Engine {
     }
 
     /// A task of the project the coordinator coordinates, by its number; another project's is not there for it, nor
-    /// is a side question.
+    /// is a side question or a task's part.
     pub(super) fn lead_task(&self, project_id: i64, id: i64) -> R<Value> {
         self.row("tasks", id)
             .ok()
-            .filter(|t| t["project_id"].as_i64() == Some(project_id) && t["side_of"] == 0)
+            .filter(|t| {
+                t["project_id"].as_i64() == Some(project_id)
+                    && t["side_of"] == 0
+                    && t["part_of"] == 0
+            })
             .ok_or_else(|| no(404, format!("there is no task {id} in the project")))
     }
 

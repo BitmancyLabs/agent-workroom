@@ -2,14 +2,14 @@
 // of them) in the middle, the check and the record on the right, and a bar whose Finish takes the commit
 // read here: a finish of any other commit is refused.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { local } from "../lib/words";
 import { actionWords, useRecordActions } from "../lib/recordWords";
 import { Markdown } from "../lib/Markdown";
 import { useVerified } from "../lib/record";
-import { Diff, filesWord, type DiffFile, type Size } from "./Diff";
+import { countOfWork, Diff, filesWord, partsOf, shownPath, type DiffFile, type Size } from "./Diff";
 import { FilePreview, previewOf } from "./Preview";
 import { saveWhole } from "./ChatFiles";
 import { FinishBar, stillThere, type Offered } from "./FinishBar";
@@ -23,12 +23,12 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   // The one file read, by its path; null for all of them.
   const [picked, setFile] = useState<string | null>(null);
   // The one file of a quick chat is open from the start: it has files to read, and nothing to compare or finish.
-  const file = picked ?? (v.chat && files.length === 1 ? files[0].path : null);
+  const file = picked ?? (v.chat && files.length === 1 ? files[0].id : null);
   // What the person reads is what Finish takes.
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
-  useEffect(() => { if (picked && !files.some((f) => f.path === picked)) setFile(null); }, [files, picked]);
+  useEffect(() => { if (picked && !files.some((f) => f.id === picked)) setFile(null); }, [files, picked]);
   const size: Size = {
-    files: diff?.files?.length ?? 0,
+    files: countOfWork(diff),
     add: files.reduce((n, f) => n + f.add, 0),
     del: files.reduce((n, f) => n + f.del, 0),
   };
@@ -40,7 +40,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
       </div>
       <FinishBar id={id} v={v} diff={diff} diffError={diffError} size={size} looked={looked} cut={cut} offered={{ show, words, actions }} />
       <div className="rv-grid">
-        <FileList files={files} count={size.files} file={file} setFile={setFile} />
+        <FileList own={v.project.name} files={files} count={size.files} file={file} setFile={setFile} />
         <ShownChange id={id} diff={diff} files={files} file={file} chat={!!v.chat} />
         <div className="box rv-review">
           {/* A quick chat has files to read, and no check of them. */}
@@ -70,11 +70,11 @@ function Summary({ v, ready }: { v: any; ready: boolean }) {
 
 /** The size of the change, and the names of its first two files. */
 function Edited({ files, size, ready }: { files: DiffFile[]; size: Size; ready: boolean }) {
-  const line = (f: DiffFile) => (f.binary ? f.path : `${f.path} +${f.add}${f.del ? ` −${f.del}` : ""}`);
+  const line = (f: DiffFile) => (f.binary ? shownPath(f) : `${shownPath(f)} +${f.add}${f.del ? ` −${f.del}` : ""}`);
   return (
     <div className="box rv-edited">
       <div><b id="rv-count">{ready ? `Edited ${filesWord(size.files)}` : ""}</b> <span id="rv-lines" className="mono small">{ready ? <Lines add={size.add} del={size.del} spaced /> : null}</span></div>
-      <div id="rv-short" className="mono small">{files.slice(0, 2).map((f) => <div key={f.path}>{line(f)}</div>)}{files.length > 2 ? <div className="dim">{`+${files.length - 2} more`}</div> : null}</div>
+      <div id="rv-short" className="mono small">{files.slice(0, 2).map((f) => <div key={f.id}>{line(f)}</div>)}{files.length > 2 ? <div className="dim">{`+${files.length - 2} more`}</div> : null}</div>
     </div>
   );
 }
@@ -83,16 +83,20 @@ function Lines({ add, del, spaced = false }: { add: number; del: number; spaced?
   return <><span className="add">{`+${add}`}</span>{spaced ? " " : null}<span className="del">{`−${del}`}</span></>;
 }
 
-function FileList({ files, count, file, setFile }: { files: DiffFile[]; count: number; file: string | null; setFile: (path: string | null) => void }) {
+function FileList({ own, files, count, file, setFile }: { own: string; files: DiffFile[]; count: number; file: string | null; setFile: (path: string | null) => void }) {
   return (
     <div className="box rv-files">
       <h4 className="sec">Changes · <span id="rv-n">{String(count)}</span></h4>
       <div id="rv-files">
         <button className={`rf ${file ? "" : "on"}`} type="button" onClick={() => setFile(null)}><span className="p">All files</span></button>
-        {files.map((f) => (
-          <button key={f.path} className={`rf ${file === f.path ? "on" : ""}`} type="button" title={f.path} data-file={f.path} onClick={() => setFile(f.path)}>
-            <span className="p">{f.path}</span>{f.binary ? null : <Lines add={f.add} del={f.del} />}
-          </button>
+        {files.map((f, i) => (
+          <Fragment key={f.id}>
+            {/* Of a task that changes several projects: whose files come now. */}
+            {files.some((x) => x.of) && (!i || files[i - 1].of?.id !== f.of?.id) ? <div className="rv-of dim small" data-project={f.of?.id ?? "own"}>{f.of?.name ?? own}</div> : null}
+            <button className={`rf ${file === f.id ? "on" : ""}`} type="button" title={shownPath(f)} data-file={f.id} onClick={() => setFile(f.id)}>
+              <span className="p">{f.path}</span>{f.binary ? null : <Lines add={f.add} del={f.del} />}
+            </button>
+          </Fragment>
         ))}
       </div>
     </div>
@@ -103,16 +107,20 @@ function FileList({ files, count, file, setFile }: { files: DiffFile[]; count: n
  *  away. Every file of a quick chat (`chat`) does. One that is there still can be saved. */
 function ShownChange({ id, diff, files, file, chat }: { id: number; diff: any; files: DiffFile[]; file: string | null; chat: boolean }) {
   const [raw, setRaw] = useState(false);
-  const previewed = file && (chat || previewOf(file)) && diff?.head ? file : null;
-  const saved = file && diff?.head && stillThere(diff).includes(file) ? file : null;
+  const one = file ? files.find((f) => f.id === file) : undefined;
+  // The diff of the project it is in: the task's own, or another that the task changes too.
+  const its = one?.of ? partsOf(diff).find((p) => p.project_id === one.of?.id) : diff;
+  const of = { task: id, project: one?.of?.id };
+  const previewed = one && (chat || previewOf(one.path)) && its?.head ? one.path : null;
+  const saved = one && its?.head && stillThere(its).includes(one.path) ? one.path : null;
   return (
     <div className="box rv-diff">
-      <div className="rv-diff-head"><span id="rv-file" className="mono">{diff?.patch ? file ?? filesWord(files.length) : ""}</span>
+      <div className="rv-diff-head"><span id="rv-file" className="mono">{files.length ? (one ? shownPath(one) : filesWord(files.length)) : ""}</span>
         {previewed ? <PreviewOrDiff raw={raw} setRaw={setRaw} /> : null}
-        {saved ? <button id="rv-save" type="button" title="Save this file on the device you are at" onClick={() => void saveWhole({ task: id }, saved, diff.head)}>Save</button> : null}
-        <span id="rv-cut" className="dim small">{diff?.cut ? "the patch is cut for length" : ""}</span></div>
-      {previewed && !raw ? <FilePreview of={{ task: id }} path={previewed} head={diff.head} />
-        : diff ? <Diff files={files} file={file} patch={diff.patch} />
+        {saved ? <button id="rv-save" type="button" title="Save this file on the device you are at" onClick={() => void saveWhole(of, saved, its.head)}>Save</button> : null}
+        <span id="rv-cut" className="dim small">{[diff, ...partsOf(diff)].some((d) => d?.cut) ? "the patch is cut for length" : ""}</span></div>
+      {previewed && !raw ? <FilePreview of={of} path={previewed} head={its.head} />
+        : diff ? <Diff files={files} file={file} />
         : <div id="diff" className="diff numbered" />}
     </div>
   );

@@ -50,6 +50,8 @@ struct Asked<'a> {
     after: &'a Value,
     /// The files and folders it is expected to change (`same_files.rs`); null for none.
     changes: &'a Value,
+    /// The other projects it changes too, by number (`task_parts.rs`); null for none.
+    also: &'a Value,
     /// Not with `"start": false`: those tasks then only block it, and it waits for the person's Start.
     by_itself: bool,
 }
@@ -81,6 +83,7 @@ impl<'a> Asked<'a> {
             step: said("step"),
             after: &body["after"],
             changes: &body["changes"],
+            also: &body["also"],
             by_itself: body["start"] != json!(false),
         })
     }
@@ -125,6 +128,8 @@ struct NewTask<'a> {
     by_itself: bool,
     /// The files and folders it is expected to change.
     changes: Vec<String>,
+    /// The other projects it changes too.
+    also: Vec<i64>,
 }
 
 impl Engine {
@@ -148,6 +153,7 @@ impl Engine {
         let not_yet = self.after_claim(id);
         let waits = new.by_itself && !new.after.is_empty();
         self.links_of_new_task(id, &new.after, waits, actor)
+            .and_then(|()| self.make_parts(id, &new.also))
             .and_then(|()| self.record_new_task(id, &new, actor, made))
             .inspect_err(|_| self.unmake_new_task(id))?;
         self.emit(id, 0, "state", json!({"state": TaskState::New.as_str()}));
@@ -242,6 +248,7 @@ impl Engine {
         }
         let after = self.after_of_new_task(asked.project_id, asked.after)?;
         let changes = named_files::expected(asked.changes)?;
+        let also = self.also_of_new_task(asked.project_id, asked.also, &agent, made.is_none())?;
         // The workflow the task is on: the one it names, else its project's, as the file is now. The task keeps
         // that version; it starts in the workflow's first step.
         let placed = self.place_new_task(
@@ -268,6 +275,7 @@ impl Engine {
             after,
             by_itself: asked.by_itself,
             changes,
+            also,
         })
     }
 
@@ -598,6 +606,9 @@ impl Engine {
         }
         if !new.changes.is_empty() {
             detail["changes"] = json!(new.changes);
+        }
+        if !new.also.is_empty() {
+            detail["also"] = json!(new.also);
         }
         if !new.after.is_empty() {
             let how = if new.by_itself { "after" } else { "blocked_by" };

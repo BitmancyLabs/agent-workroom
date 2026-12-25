@@ -143,16 +143,46 @@ impl Engine {
     }
 
     /// Before the agent's program starts in a sandbox that has not been set up yet: run the project's setup on its
-    /// work copy, when the project has one. On the turn's own thread, so the turn shows as running meanwhile and a
-    /// stop asked for ends the setup too.
+    /// work copy, when the project has one, and the setup of each other project the task changes on the copy of that. On
+    /// the turn's own thread, so the turn shows as running meanwhile and a stop asked for ends the setup too.
     pub(super) fn set_up_sandbox(&self, live: &Live, ctx: &TurnCtx) {
-        let project = self
-            .row("tasks", ctx.task_id)
-            .ok()
-            .and_then(|t| t["project_id"].as_i64())
-            .and_then(|p| self.row("projects", p).ok());
-        let Some(project) = project else {
-            return;
+        let work = lock(&live.fence).work_copy().to_path_buf();
+        let mut copies = vec![(ctx.task_id, String::new(), Some(work))];
+        for part in lock(&live.parts).iter() {
+            let copy = lock(&live.fence).more_copy(&part.name);
+            copies.push((part.id, part.project.clone(), copy));
+        }
+        let mut well = true;
+        for (row, name, work) in copies {
+            let project = self
+                .row("tasks", row)
+                .ok()
+                .and_then(|t| t["project_id"].as_i64())
+                .and_then(|p| self.row("projects", p).ok());
+            let (Some(project), Some(work)) = (project, work) else {
+                well = false;
+                continue;
+            };
+            well &= self.set_up_copy(live, ctx, &project, &name, &work);
+        }
+        if well {
+            live.set_up.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The setup of one project, on the copy `work` of it. `name`: of a project the task changes beside its own. Whether
+    /// it need not run again.
+    fn set_up_copy(
+        &self,
+        live: &Live,
+        ctx: &TurnCtx,
+        project: &Value,
+        name: &str,
+        work: &Path,
+    ) -> bool {
+        let the_setup = match name {
+            "" => "The project's setup".to_string(),
+            name => format!("The setup of {name}"),
         };
         let command = project["task_setup"]
             .as_str()
@@ -160,30 +190,28 @@ impl Engine {
             .trim()
             .to_string();
         if command.is_empty() {
-            live.set_up.store(true, Ordering::SeqCst);
-            return;
+            return true;
         }
-        let agent = self.project_agent(&project);
-        let work = lock(&live.fence).work_copy().to_path_buf();
+        let agent = self.project_agent(project);
         // A place on this machine, waited for before its time begins. A turn that is stopped meanwhile needs none.
         let gone = || live.stop_asked.load(Ordering::SeqCst);
         // It is the same command each time, so one that took little the last times waits for little.
         let whose = (project["id"].as_i64().unwrap_or(0), "The project's setup");
         let Some(place) = self.heavy_place_of(ctx.task_id, whose, &command, &gone) else {
-            return;
+            return false;
         };
         self.emit(
             ctx.task_id,
             ctx.sid,
             "note",
-            json!({"text": format!("Running the project's setup before the agent starts, {}: {command}", if live.open.is_some() { "with no sandbox" } else { "in a sandbox of its own with no network" }),
+            json!({"text": format!("Running {} before the agent starts, {}: {command}", the_setup.replacen('T', "t", 1), if live.open.is_some() { "with no sandbox" } else { "in a sandbox of its own with no network" }),
                 "setup": "started"}),
         );
         let started = Instant::now();
         let end = self.setup_in_sandbox(
             ctx.task_id,
             &agent,
-            &work,
+            work,
             &command,
             &live.stop_asked,
             live.open.as_ref().map(|open| &open.by),
@@ -197,12 +225,11 @@ impl Engine {
             ctx.task_id,
             "workroom",
             "task.setup",
-            json!({"session": ctx.sid, "turn": ctx.turn_id, "command": command, "ok": end.ok,
+            json!({"session": ctx.sid, "turn": ctx.turn_id, "of_project": project["id"], "command": command, "ok": end.ok,
                 "exit_code": end.exit_code, "duration_ms": ms, "why": clip(&end.why, 600), "output": output}),
         );
         let secs = format!("{:.1} s", ms as f64 / 1000.0);
         if end.ok {
-            live.set_up.store(true, Ordering::SeqCst);
             let (state, how) = if end.why.is_empty() {
                 ("passed", format!("ended with 0 in {secs}"))
             } else {
@@ -215,7 +242,7 @@ impl Engine {
                 ctx.task_id,
                 ctx.sid,
                 "note",
-                json!({"text": format!("The project's setup {how}; what it wrote is in the agent's work copy."),
+                json!({"text": format!("{the_setup} {how}; what it wrote is in the agent's work copy."),
                     "setup": state, "output": output}),
             );
         } else if end.stopped {
@@ -223,7 +250,7 @@ impl Engine {
                 ctx.task_id,
                 ctx.sid,
                 "note",
-                json!({"text": format!("The project's setup was stopped after {secs}, and nothing it wrote is kept. It runs again before the next turn."),
+                json!({"text": format!("{the_setup} was stopped after {secs}, and nothing it wrote is kept. It runs again before the next turn."),
                     "setup": "stopped", "output": output}),
             );
         } else {
@@ -231,10 +258,11 @@ impl Engine {
                 ctx.task_id,
                 ctx.sid,
                 "note",
-                json!({"text": format!("The project's setup did not end well ({}), after {secs}. The agent starts without it, and it runs again before the next turn. What it printed last:\n{output}", end.why),
+                json!({"text": format!("{the_setup} did not end well ({}), after {secs}. The agent starts without it, and it runs again before the next turn. What it printed last:\n{output}", end.why),
                     "setup": "failed", "error": true, "output": output}),
             );
         }
+        end.ok
     }
 
     /// Run `command` on the folder `work` (the agent's work copy, which nothing runs in now) in a sandbox made for

@@ -19,6 +19,7 @@ New here? Start with [install.md](install.md), [first-run.md](first-run.md) and 
 - [notices.md](notices.md): the notifications behind the bell, and What's new
 - [keyboard.md](keyboard.md): the page's keys
 - [task-command.md](task-command.md): `workroom task`, tasks from a terminal or a script
+- [together.md](together.md): one task that changes several projects, with one check and one Finish
 
 ## Your agents
 

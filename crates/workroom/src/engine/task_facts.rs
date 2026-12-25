@@ -86,13 +86,18 @@ impl Engine {
         self.side_of(task_id) != 0
     }
 
-    /// A request that names a side question where a task belongs (`/api/tasks/N/...`, or a number in its body or query)
-    /// is about nothing that is there.
+    /// A request that names a side question, or a task's part in another project, where a task belongs
+    /// (`/api/tasks/N/...`, or a number in its body or query) is about nothing that is there.
     pub fn no_side_as_task(&self, id: &str) -> R<()> {
         match id.parse::<i64>() {
-            Ok(id) if self.is_side(id) => Err(not_found("task", id)),
+            Ok(id) if self.is_side(id) || self.is_part(id) => Err(not_found("task", id)),
             _ => Ok(()),
         }
+    }
+
+    /// Is this a task's part in another project (`task_parts.rs`), and no task a person sees?
+    pub(super) fn is_part(&self, task_id: i64) -> bool {
+        self.task(task_id).is_ok_and(|t| t.part_of != 0)
     }
 
     /// The row whose budgets, meter and notices a turn of `task` counts on: the task itself, and for a side question

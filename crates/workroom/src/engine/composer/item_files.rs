@@ -9,7 +9,7 @@
 //! No agent reaches the database, and only the item's own turns are given its files. They go in the step that ends the
 //! item (`task_state` in `engine/mod.rs`).
 
-use super::attachments::{names_for, put_new, saved_dir};
+use super::attachments::{names_for, put_new};
 use super::*;
 
 /// At most this many files are named to an agent; of more, it is told how many.

@@ -3,6 +3,7 @@
 //! turn, step by step, `spawn` starts the program, `stream` reads what it says, `keep_work` brings the work back and
 //! commits it, `finish` says how the turn went and what follows it, and `after`, the turn's thread, begins that.
 
+use super::not_kept::{Tree, TOKENS_NOT_KEPT};
 use super::*;
 use std::sync::atomic::AtomicU64;
 
@@ -10,6 +11,7 @@ mod after;
 mod begin;
 mod count;
 mod finish;
+mod keep_parts;
 mod keep_work;
 mod spawn;
 mod stream;
@@ -45,9 +47,6 @@ impl Watching {
         self.wake.notify_all();
     }
 }
-
-/// How a turn's outcome names the files that were put back for holding something shaped like a sign-in token.
-const TOKENS_NOT_KEPT: &str = "these files hold what looks like a sign-in token and were not kept";
 
 /// The id of Workroom's `initialize` control request to Claude Code, which it answers with its models and commands.
 const OFFER_REQUEST: &str = "workroom-offer";

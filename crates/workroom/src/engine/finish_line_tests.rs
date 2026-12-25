@@ -577,7 +577,7 @@ fn where_the_check_waits_for_finish_work_goes_in_only_with_a_check_of_its_very_c
         assert_eq!(stands(), Check::Needed, "a quick check: {state}");
     }
     assert_eq!(
-        p.e.finish_held(&p.e.finish_row(t).unwrap()),
+        p.e.finish_held(&p.e.finish_row(t).unwrap()).as_deref(),
         Some("waits for its check")
     );
     p.check(t, "passed");
