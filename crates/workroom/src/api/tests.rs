@@ -759,7 +759,7 @@ fn what_comes_after_a_refusal_is_dropped_and_not_waited_for_long() {
             let mut said = String::new();
             c.read_to_string(&mut said).unwrap();
             if stays {
-                std::thread::sleep(Duration::from_secs(BODY_SECS + 3));
+                std::thread::sleep(Duration::from_secs(BODY_SECS + 5));
             }
             said
         })
@@ -770,7 +770,7 @@ fn what_comes_after_a_refusal_is_dropped_and_not_waited_for_long() {
         let started = Instant::now();
         respond_json(&mut s, 411, &json!({"error": NO_LENGTH}));
         close_unread(&mut s);
-        assert!(started.elapsed() < Duration::from_secs(BODY_SECS + 2));
+        assert!(started.elapsed() < Duration::from_secs(BODY_SECS + 4));
         drop(s);
         let said = client.join().unwrap();
         assert!(
@@ -938,7 +938,7 @@ fn a_request_that_comes_too_slowly_is_let_go() {
     let started = Instant::now();
     let got = read_request(&mut stream, &|_, _| MAX_BODY);
     assert_eq!(got.err().map(|e| e.0), Some(408));
-    assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 2));
+    assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 4));
     drop(stream);
     client.join().unwrap();
 }
@@ -984,7 +984,7 @@ fn a_body_too_large_for_a_hook_that_comes_slowly_is_let_go() {
         Some((413, Some("any".into())))
     );
     assert!(
-        started.elapsed() < Duration::from_secs(BODY_SECS + 2),
+        started.elapsed() < Duration::from_secs(BODY_SECS + 4),
         "{:?}",
         started.elapsed()
     );

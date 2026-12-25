@@ -105,8 +105,10 @@ These cannot be set from a file, so a maintainer sets them once:
   that tests a change in full; a pull request's own run is the quick part of CI. A copy owned by a personal
   account drops the `merge_queue` rule and sets `strict_required_status_checks_policy` back to true, and, having no
   queue to run the long checks, adds the Actions variable `CI_PULL_REQUESTS` with the value `full` (Settings, Secrets
-  and variables, Actions, Variables): its pull requests then run every job. The same variable turns full pull request
-  runs back on here, without a change to the workflow.
+  and variables, Actions, Variables): its pull requests then run every job, and so does the lint job on
+  `main` after each merge. Without the variable that job takes it that the queue has tested what is on `main`, and runs only
+  to fill the cache of built crates. The same variable turns full pull request runs back on here, without a change to the
+  workflow.
 - Turn on "Allow auto-merge" under Settings, General. Contributors turn it on for a ready pull request, and the
   queue merges it once it passes (AGENTS.md, Merging). No workflow adds pull requests to the queue: an entry added
   with a workflow's own token starts no CI run, because GitHub does not start workflows for what that token does,
