@@ -38,7 +38,7 @@ impl Kept for OfTool {
             hide: Vec::new(),
         })
         .map_err(|why| {
-            Trouble::new(
+            Trouble::ours(
                 "it wants a key, and there is none Workroom may give it",
                 why,
             )

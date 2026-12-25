@@ -46,6 +46,8 @@ pub struct Failed {
     pub why: String,
     /// What more there is to know: which request it was, or a service's own words. Empty when there is nothing.
     pub details: String,
+    /// `why` has a service's own words in it, so whoever is told it reads text from outside.
+    pub words_of_its_own: bool,
     /// No answer came in time.
     stalled: bool,
 }
@@ -178,21 +180,34 @@ fn listed(list: &[Value], most: usize, date: &str) -> String {
         .join("\n\n---\n\n")
 }
 
-/// The words of a tool's result.
-fn words_of(result: &Value) -> String {
+/// The words of a tool's result; none when the service gave none.
+fn said_in(result: &Value) -> Option<String> {
     let parts: Vec<&str> = result["content"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|part| part["text"].as_str())
         .collect();
-    if parts.is_empty() && !result["structuredContent"].is_null() {
-        return result["structuredContent"].to_string();
-    }
     if parts.is_empty() {
-        return "No results.".into();
+        let other = &result["structuredContent"];
+        return (!other.is_null()).then(|| other.to_string());
     }
-    parts.join("\n")
+    Some(parts.join("\n"))
+}
+
+fn words_of(result: &Value) -> String {
+    said_in(result).unwrap_or_else(|| "No results.".into())
+}
+
+/// Why a search gave nothing, when the service's result says that it is an error.
+fn error_of(service: &Service, result: &Value) -> Failed {
+    let words = words_of(result);
+    let (why, _) = super::start_of(&words, 600);
+    Failed {
+        why: format!("{} refused the search: {why}", service.said()),
+        words_of_its_own: said_in(result).is_some_and(|words| !words.trim().is_empty()),
+        ..Failed::default()
+    }
 }
 
 /// One tool call on a service's MCP server.
@@ -239,6 +254,7 @@ fn call(
                     took.as_secs_f32()
                 ),
                 why,
+                words_of_its_own: false,
                 stalled: took >= time,
             }
         })
@@ -267,9 +283,7 @@ fn call(
         "params": {"name": tool, "arguments": args}});
     let (result, _) = result_of(post(ask, session.as_deref(), times.call)?)?;
     if result["isError"] == true {
-        let words = words_of(&result);
-        let (why, _) = super::start_of(&words, 600);
-        return Err(format!("{} refused the search: {why}", service.said()).into());
+        return Err(error_of(service, &result));
     }
     Ok(result)
 }
@@ -323,9 +337,10 @@ fn refused(service: &Service, answer: &WebAnswer) -> Failed {
             details: words.map_or(String::new(), |words| {
                 format!("It says: {}", super::start_of(&words, 600).0)
             }),
-            stalled: false,
+            ..Failed::default()
         };
     }
+    let words_of_its_own = words.as_ref().is_some_and(|words| !words.trim().is_empty());
     let mut out = format!("{} refused the search", service.said());
     if answer.status == 429 {
         out.push_str(": it takes no more searches from here for now (429)");
@@ -338,7 +353,11 @@ fn refused(service: &Service, answer: &WebAnswer) -> Failed {
     if let Some(wait) = wait {
         out.push_str(&format!(" (try again in {})", in_words(wait)));
     }
-    out.into()
+    Failed {
+        why: out,
+        words_of_its_own,
+        ..Failed::default()
+    }
 }
 
 fn in_words(seconds: u64) -> String {
@@ -403,7 +422,41 @@ mod tests {
             );
             assert_eq!(failed.details, "It says: Free limit reached.");
             assert!(!failed.stalled);
+            assert!(!failed.words_of_its_own, "its words are in the details");
         }
+    }
+
+    #[test]
+    fn only_a_refusal_with_the_services_words_in_it_is_said_to_have_them() {
+        let refusal = |status, body: &str| {
+            refused(
+                &Service::Parallel,
+                &WebAnswer {
+                    status,
+                    body: body.into(),
+                    ..used_up(None)
+                },
+            )
+        };
+        assert!(refusal(429, r#"{"error":{"message":"Free limit reached."}}"#).words_of_its_own);
+        assert!(refusal(200, r#"{"id":2,"error":{"message":"No."}}"#).words_of_its_own);
+        for bare in [
+            "",
+            "a page",
+            r#"{"error":{"code":-32000}}"#,
+            r#"{"detail":" "}"#,
+        ] {
+            assert!(!refusal(500, bare).words_of_its_own, "{bare}");
+        }
+
+        let result = |v: Value| error_of(&Service::Exa, &v);
+        let said = result(json!({"isError": true, "content": [{"type": "text", "text": "No."}]}));
+        assert!(said.words_of_its_own && said.why.ends_with("refused the search: No."));
+        assert!(result(json!({"structuredContent": {"why": "no"}})).words_of_its_own);
+        // "No results." is Workroom's own.
+        assert!(!result(json!({"isError": true})).words_of_its_own);
+        assert!(!result(json!({"content": [{"text": ""}]})).words_of_its_own);
+        assert!(!Failed::from("it did not answer".to_string()).words_of_its_own);
     }
 
     #[test]

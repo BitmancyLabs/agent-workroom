@@ -20,6 +20,7 @@
 
 use super::allowed::{Called, Wish};
 use super::gate::Looked;
+use super::note_origins::Outside;
 use super::*;
 use crate::web::Service;
 use proxy::WebAddress;
@@ -268,6 +269,18 @@ fn own_tools(kind: AgentKind, server: Option<&str>, reaches: &[String]) -> Own {
     }
 }
 
+/// What a call of Claude Code's own web tools asks for, in words; none for a call of anything else.
+pub(super) fn own_place(tool: &str, input: &Value) -> Option<String> {
+    match tool {
+        SEARCH => Some(format!(
+            "search for: {}",
+            input["query"].as_str().unwrap_or("")
+        )),
+        READ => Some(input["url"].as_str().unwrap_or("").to_string()),
+        _ => None,
+    }
+}
+
 /// [`own_tools`] of an agent as the settings have it.
 pub(super) fn own_tools_of(agent: &agent::entry::AgentEntry) -> Own {
     let server = agent.server.as_ref().map(|s| s.host.as_str());
@@ -329,7 +342,12 @@ impl Engine {
             !live.stop_asked.load(Ordering::SeqCst)
                 && self.running_turn(sid).is_ok_and(|now| now == turn_id)
         };
-        wanted.done(&web(), &mark, &go_on).map_err(|failed| {
+        let done = wanted.done(&web(), &mark, &go_on);
+        // A refusal in the service's own words is text from outside too: the agent is told them.
+        if done.as_ref().map_or_else(|f| f.words_of_its_own, |_| true) {
+            self.outside_came(task_id, Outside::Web, &wanted.what());
+        }
+        done.map_err(|failed| {
                 let why = failed.why;
                 if !go_on() {
                     return no(409, format!("{why}. Your turn was stopped."));

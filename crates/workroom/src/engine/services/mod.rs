@@ -21,6 +21,7 @@
 
 use super::allowed::{Called, Wish};
 use super::gate::Looked;
+use super::note_origins::Outside;
 use super::*;
 use crate::web::{handed, Keyed, ToolService, Trouble, Way};
 use agent::mcp::{McpServer, Transport};
@@ -85,6 +86,8 @@ struct Going {
     number: i64,
     turn_id: i64,
     what: String,
+    /// The service answered: the result has words of its own in it, not only Workroom's.
+    answered: AtomicBool,
     result: Mutex<Option<Value>>,
     ended: Condvar,
 }
@@ -328,11 +331,7 @@ impl Engine {
         let trouble = match looked {
             Ok(Ok(())) => None,
             Ok(Err(trouble)) => Some(trouble),
-            Err(e) => Some(Trouble {
-                why: e.text,
-                details: String::new(),
-                stale: false,
-            }),
+            Err(e) => Some(Trouble::new(e.text, "")),
         };
         if let Some(trouble) = trouble.filter(|_| seen.said_in != turn_id) {
             seen.said_in = turn_id;
@@ -365,6 +364,10 @@ impl Engine {
         wanted: &dyn Fn() -> bool,
     ) -> R<Kept> {
         self.refresh(at, fresh(), wanted)?.map_err(|t| {
+            if t.has_words_of_its_own() {
+                let what = format!("{name} of {}", at.said());
+                self.outside_came(at.task_id, Outside::Tool, &what);
+            }
             no(
                 502,
                 format!("Nothing was sent. {}: {}. {}", at.said(), t.why, t.details),
@@ -458,7 +461,8 @@ impl Engine {
             let (engine, going) = (self.clone(), going.clone());
             let (at, name) = (at.clone(), name.to_string());
             move || {
-                let result = engine.send_call(&at, &name, &tool, &args, &goes_on);
+                let (answered, result) = engine.send_call(&at, &name, &tool, &args, &goes_on);
+                going.answered.store(answered, Ordering::SeqCst);
                 *lock(&going.result) = Some(result);
                 going.ended.notify_all();
             }
@@ -469,6 +473,7 @@ impl Engine {
             .map_err(|e| no(500, format!("Nothing was sent: {e}")))?;
         if let Some(result) = going.wait(held_for(), &|| called.caller.waits()) {
             self.close_call(&at.live, going.number);
+            self.answer_came(at.task_id, &going);
             return Ok(result);
         }
         Ok(mcp_server::said(
@@ -502,6 +507,7 @@ impl Engine {
             number,
             turn_id,
             what: format!("{name} of {}", at.said()),
+            answered: AtomicBool::new(false),
             result: Mutex::default(),
             ended: Condvar::new(),
         });
@@ -513,7 +519,15 @@ impl Engine {
         lock(&live.services.calls).retain(|c| c.number != number);
     }
 
-    /// Send the call, write down that it was, and give what came back, for the agent.
+    /// The agent of a task is given the result of a call: a service's own answer is text from outside.
+    fn answer_came(&self, task_id: i64, going: &Going) {
+        if going.answered.load(Ordering::SeqCst) {
+            self.outside_came(task_id, Outside::Tool, &going.what);
+        }
+    }
+
+    /// Send the call, write down that it was, and give what came back, for the agent, and whether the service has words in it:
+    /// its answer, or its refusal.
     fn send_call(
         &self,
         at: &At,
@@ -521,9 +535,10 @@ impl Engine {
         tool: &Kept,
         args: &Value,
         goes_on: &dyn Fn() -> bool,
-    ) -> Value {
+    ) -> (bool, Value) {
         let started = Instant::now();
         let web = web::web();
+        let mut answered = false;
         let gave = at.spoken().map_err(|e| e.text).and_then(|spoken| {
             let gave = spoken.service.call(
                 &Way {
@@ -538,6 +553,9 @@ impl Engine {
             if matches!(&gave, Err(t) if t.stale) {
                 lock(&spoken.seen).at = None;
             }
+            answered = gave
+                .as_ref()
+                .map_or_else(Trouble::has_words_of_its_own, |_| true);
             gave.map_err(|t| format!("{}: {}. {}", at.said(), t.why, t.details))
         });
         let (ok, result) = match gave {
@@ -571,7 +589,7 @@ impl Engine {
             json!({"session": at.sid, "service": at.id, "tool": name, "place": at.host, "ok": ok,
                 "ms": started.elapsed().as_millis() as u64}),
         );
-        result
+        (answered, result)
     }
 
     /// The result of call `n` of the turn, for `wait_for`: waited for at most `most`. None when it is not there yet.
@@ -600,6 +618,7 @@ impl Engine {
         let result = going.wait(most, &|| caller.waits());
         if result.is_some() {
             self.close_call(&live, n);
+            self.answer_came(self.task_of_session(sid), &going);
         }
         Ok((going.what.clone(), result))
     }

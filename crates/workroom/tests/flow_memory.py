@@ -42,7 +42,7 @@ def memory(base, others):
     told = " ".join(says(answer_all(h, later)))
     other = h.new_task(pb, "argv", start=True, title="Elsewhere")
     elsewhere = " ".join(says(answer_all(h, other)))
-    check("Release steps](release-steps.md)" in told and "Its other files: release-steps.md." in told
+    check("Release steps](release-steps.md)" in told and "Its other files: by agents: release-steps.md." in told
           and "the person's words win" in told and "Release steps" not in elsewhere and "Tag first" not in told,
           "every later task of the project is told the index and the other files' names, no other project anything",
           json.dumps([told[-700:], elsewhere[-300:]])[:1500])

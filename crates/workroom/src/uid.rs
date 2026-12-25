@@ -280,6 +280,11 @@ mod tests {
         ("service_looks", "how the last look at a tool server went"),
         ("hook_seen", "a mark that a webhook was taken in"),
         ("project_files", "of a project, by name"),
+        ("memory_notes", "of a project's memory, by name"),
+        (
+            "outside_text",
+            "a mark that a task was given text of a place",
+        ),
         ("database_log", "what was done to this database"),
         ("upkeep", "how far the care of this database is"),
         ("said_words", "an index of words, made from the events"),

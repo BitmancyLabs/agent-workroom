@@ -322,6 +322,8 @@ prints it as it is. Another document that names an action names one of these.
 | `project.describe` | named project {project} {name} | Workroom |
 | `memory.write` | saved {name} in the memory of project {project} | Workroom |
 | `memory.remove` | took {name} out of the memory of project {project} | Workroom |
+| `memory.confirm` | said that {name} in the memory of project {project} is still true | Workroom |
+| `project.memory_days` | set after how many days an unchanged note of project {project} may be out of date: {days} | Workroom |
 | `project.new_tasks` | set what new tasks of project {project} run as | Workroom |
 | `project.pause` | paused project {name} | Workroom |
 | `project.resume` | resumed project {name} | Workroom |
