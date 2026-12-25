@@ -12,24 +12,39 @@ pub fn user_home() -> Option<PathBuf> {
 }
 
 /// The folder or file a variable of the environment names, where Workroom finds what is the person's: `HOME`, the
-/// `XDG_*_HOME` and `WORKROOM_CONFIG`. An empty one is none. Read here and nowhere else (`tests/checks/test_real_folders.py`),
+/// `XDG_*_HOME`, `WORKROOM_HOME` and `WORKROOM_CONFIG`. An empty one is none. Read here and nowhere else (`tests/checks/test_real_folders.py`),
 /// so that no unit test gets the real ones: see [`in_a_unit_test`].
 pub fn folder_var(name: &str) -> Option<PathBuf> {
-    let said = std::env::var_os(name)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
     #[cfg(debug_assertions)]
-    if unit::runs() && !said.as_deref().is_some_and(unit::is_for_tests) {
+    if kept_from_tests(name) {
         return (name == "HOME").then(unit::home);
     }
-    said
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Whether this is a unit test, and the variable names no folder made for tests: then it is as if it were not set.
+/// Never so in the program.
+pub fn kept_from_tests(name: &str) -> bool {
+    #[cfg(debug_assertions)]
+    let kept = unit::runs() && {
+        let said = std::env::var_os(name);
+        !said.is_some_and(|v| unit::is_for_tests(Path::new(&v)))
+    };
+    #[cfg(not(debug_assertions))]
+    let kept = {
+        let _ = name;
+        false
+    };
+    kept
 }
 
 /// Before Workroom's settings, database or record is opened by a path: a unit test that gives the real one ends here,
 /// with why. The program itself passes, and none of this is in a release build.
 pub fn in_a_unit_test(path: &Path) {
     #[cfg(debug_assertions)]
-    if unit::runs() {
+    if unit::runs() && !unit::is_for_tests(path) {
         if let Some(real) = unit::real_folders().iter().find(|r| path.starts_with(r)) {
             panic!(
                 "a unit test wanted {}, which is in this computer's real Workroom folder {}: give it a folder of its own \
@@ -61,7 +76,8 @@ mod unit {
 
     /// A folder that a test gave the program it starts, or whoever runs the tests: one for things that go again.
     pub fn is_for_tests(path: &Path) -> bool {
-        path.starts_with(std::env::temp_dir())
+        let temp = std::env::temp_dir();
+        temp.is_absolute() && path.starts_with(&temp)
             || path.starts_with("/tmp")
             || path.starts_with("/var/tmp")
     }
@@ -93,7 +109,8 @@ mod unit {
             .collect();
             all.extend(var("WORKROOM_HOME"));
             all.extend(var("WORKROOM_CONFIG").and_then(|f| Some(f.parent()?.to_path_buf())));
-            all.retain(|d| !is_for_tests(d));
+            // One that is not a whole path would hold every path, or be another in each folder.
+            all.retain(|d| d.is_absolute() && !is_for_tests(d));
             all
         })
     }
@@ -105,11 +122,13 @@ fn home_from(var: Option<std::ffi::OsString>) -> Option<PathBuf> {
 
 /// The record of a data folder.
 pub fn record_file(home: &Path) -> PathBuf {
+    in_a_unit_test(home);
     home.join("record").join("ledger.ndjson")
 }
 
 /// The database of a data folder, which also holds the record's anchor copy.
 pub fn db_file(home: &Path) -> PathBuf {
+    in_a_unit_test(home);
     home.join("workroom.db")
 }
 
@@ -152,54 +171,104 @@ mod tests {
         );
     }
 
+    /// The variables that name such a folder, and what a computer with a Workroom of its own may have in them.
+    #[cfg(debug_assertions)]
+    const REAL: [(&str, &str); 6] = [
+        ("HOME", "/srv/pat"),
+        ("XDG_CONFIG_HOME", "/srv/conf"),
+        ("XDG_DATA_HOME", "/srv/data"),
+        ("XDG_STATE_HOME", "/srv/state"),
+        ("WORKROOM_HOME", "/srv/elsewhere"),
+        ("WORKROOM_CONFIG", "/srv/named/w.toml"),
+    ];
+
+    /// This test program once more, for the test `name` alone, with these variables and no others.
+    #[cfg(debug_assertions)]
+    fn again(name: &str, vars: &[(&str, &str)]) -> (bool, String) {
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("paths::tests::{name}"), "--nocapture"])
+            .env_clear()
+            .env("WORKROOM_TEST_AGAIN", "1")
+            .envs(vars.iter().copied())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        (ran.status.success(), said)
+    }
+
     /// Whatever the shell that runs the tests says, a unit test is given a home with nothing in it, and no other of
-    /// these folders. The real ones are read here straight from the environment, to know that they are other ones.
+    /// these folders; one made for tests it does get.
+    #[cfg(debug_assertions)]
     #[test]
     fn a_unit_test_gets_no_real_folder() {
+        const NAME: &str = "a_unit_test_gets_no_real_folder";
         assert!(unit::runs(), "this is one");
-        let real = std::env::var_os("HOME").map(PathBuf::from);
-        let given = user_home().unwrap();
-        assert!(unit::is_for_tests(&given) && !given.exists() || Some(&given) == real.as_ref());
-        for name in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "WORKROOM_CONFIG"] {
-            assert!(
-                folder_var(name).is_none_or(|f| unit::is_for_tests(&f)),
-                "{name}"
-            );
+        if std::env::var_os("WORKROOM_TEST_AGAIN").is_none() {
+            let (well, said) = again(NAME, &REAL);
+            assert!(well, "{said}");
+            let made = REAL.map(|(name, _)| (name, "/tmp/made-for-tests"));
+            let (well, said) = again(NAME, &made);
+            assert!(well, "{said}");
+            return;
+        }
+        for (name, real) in REAL {
+            let given = folder_var(name);
+            if std::env::var_os(name).unwrap() != real {
+                assert_eq!(given, Some("/tmp/made-for-tests".into()), "{name}");
+            } else if name == "HOME" {
+                let home = given.unwrap();
+                assert!(unit::is_for_tests(&home) && !home.exists(), "{home:?}");
+            } else {
+                assert_eq!(given, None, "{name}");
+            }
         }
     }
 
-    /// In a process of its own, whose home folder is said to be a real one: nothing of it is made or read.
+    /// In a process of its own, whose folders are said to be real ones: nothing of them is made or read.
+    #[cfg(debug_assertions)]
     #[test]
     fn one_that_opens_a_real_folder_by_its_path_fails_with_why() {
-        const NAME: &str = "paths::tests::one_that_opens_a_real_folder_by_its_path_fails_with_why";
-        let Some(path) = std::env::var_os("WORKROOM_TEST_OPENS") else {
-            for (path, fails) in [
-                ("/srv/pat/.config/workroom/config.toml", true),
-                ("/srv/pat/.local/share/workroom/workroom.db", true),
-                ("/srv/pat/.local/state/workroom/x", true),
-                ("/srv/elsewhere/workroom.db", true),
-                ("/srv/pat/.config/workroom-of-another/x", false),
-                ("/tmp/test/.config/workroom/config.toml", false),
-            ] {
-                let ran = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", NAME, "--nocapture"])
-                    .env_clear()
-                    .env("HOME", "/srv/pat")
-                    .env("WORKROOM_HOME", "/srv/elsewhere")
-                    .env("WORKROOM_TEST_OPENS", path)
-                    .output()
-                    .unwrap();
-                let said = String::from_utf8_lossy(&ran.stderr);
-                assert_eq!(!ran.status.success(), fails, "{path}: {said}");
-                assert_eq!(
-                    said.contains("real Workroom folder"),
-                    fails,
-                    "{path}: {said}"
-                );
-            }
-            return;
-        };
-        assert_ne!(user_home(), Some("/srv/pat".into()));
-        in_a_unit_test(Path::new(&path));
+        const NAME: &str = "one_that_opens_a_real_folder_by_its_path_fails_with_why";
+        if let Some(path) = std::env::var_os("WORKROOM_TEST_OPENS") {
+            return in_a_unit_test(Path::new(&path));
+        }
+        let of_the_home = [("HOME", "/srv/pat")];
+        let not_whole = [("HOME", "/srv/pat"), ("WORKROOM_CONFIG", "w.toml")];
+        for (vars, path, fails) in [
+            (
+                &of_the_home[..],
+                "/srv/pat/.config/workroom/config.toml",
+                true,
+            ),
+            (
+                &of_the_home,
+                "/srv/pat/.local/share/workroom/workroom.db",
+                true,
+            ),
+            (&of_the_home, "/srv/pat/.local/state/workroom/x", true),
+            (
+                &of_the_home,
+                "/srv/pat/.config/workroom-of-another/x",
+                false,
+            ),
+            (&REAL, "/srv/pat/.local/share/workroom/workroom.db", true),
+            (&REAL, "/srv/conf/workroom/config.toml", true),
+            (&REAL, "/srv/data/workroom/workroom.db", true),
+            (&REAL, "/srv/state/workroom/x", true),
+            (&REAL, "/srv/elsewhere/workroom.db", true),
+            (&REAL, "/srv/named/w.toml", true),
+            (&REAL, "/tmp/test/.config/workroom/config.toml", false),
+            (&not_whole, "/srv/other/workroom.db", false),
+        ] {
+            let mut vars = vars.to_vec();
+            vars.push(("WORKROOM_TEST_OPENS", path));
+            let (well, said) = again(NAME, &vars);
+            assert_eq!(!well, fails, "{path}: {said}");
+            assert_eq!(
+                said.contains("real Workroom folder"),
+                fails,
+                "{path}: {said}"
+            );
+        }
     }
 }

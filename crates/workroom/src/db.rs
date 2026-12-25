@@ -1092,6 +1092,48 @@ mod tests {
     use super::*;
     use rusqlite::params;
 
+    /// Every way in to the settings, the database and the record says so when a unit test gives it the real folder. In
+    /// a process of its own, whose folders are said to be real ones.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_unit_test_opens_nothing_of_the_real_workroom() {
+        const HOME: &str = "/srv/elsewhere";
+        if std::env::var_os("WORKROOM_TEST_AGAIN").is_none() {
+            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--nocapture", "--exact"])
+                .arg("db::tests::a_unit_test_opens_nothing_of_the_real_workroom")
+                .env_clear()
+                .env("HOME", "/srv/pat")
+                .env("WORKROOM_HOME", HOME)
+                .env("WORKROOM_TEST_AGAIN", "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&ran.stderr);
+            assert!(ran.status.success(), "{said}");
+            return;
+        }
+        let home = Path::new(HOME);
+        let file = home.join("workroom.db");
+        let ways: [(&str, &dyn Fn()); 5] = [
+            ("open", &|| drop(open(&file))),
+            ("open to read", &|| drop(open_to_read(&file))),
+            ("the database", &|| drop(crate::paths::db_file(home))),
+            ("the record", &|| drop(crate::paths::record_file(home))),
+            ("the settings", &|| {
+                drop(settings::Settings::load_from(Some(
+                    "/srv/pat/.config/workroom/config.toml".into(),
+                )))
+            }),
+        ];
+        for (name, way) in ways {
+            let why = std::panic::catch_unwind(std::panic::AssertUnwindSafe(way)).expect_err(name);
+            let why = why.downcast_ref::<String>().expect(name);
+            assert!(why.contains("real Workroom folder"), "{name}: {why}");
+        }
+        let given = settings::home_folder(None, &settings::Settings::load_from(None).unwrap());
+        assert!(given.is_none_or(|h| !h.starts_with(home)));
+    }
+
     /// Every open reads the tables' columns and then writes (the retired states, the workflow rows). In a deferred
     /// transaction the write after the read is refused at once, with "database is locked" and no wait, when another
     /// connection wrote in between (the page's server, while a `workroom` command opens the same file). So the open

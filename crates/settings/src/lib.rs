@@ -115,6 +115,7 @@ use agent::accounts::Account;
 use agent::entry::AgentEntry;
 use agent::kinds::AgentKind;
 use agent::mcp::McpServer;
+use basics::paths::folder_var;
 use budget_table::{Budget, BudgetText, BUDGETS, BUDGET_KEYS};
 
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
@@ -367,6 +368,9 @@ pub const EVERY_AGENT: &str = "every";
 const MAX_MCP_NAME: usize = 60;
 
 fn env(name: &str) -> Option<String> {
+    if name == "WORKROOM_HOME" && basics::paths::kept_from_tests(name) {
+        return None;
+    }
     std::env::var(name).ok()
 }
 
@@ -380,10 +384,23 @@ pub fn env_of_key(key: &str) -> Option<&'static str> {
 
 /// Where the settings file is.
 pub fn file_path() -> Option<PathBuf> {
-    let set = basics::paths::folder_var;
-    set("WORKROOM_CONFIG")
-        .or_else(|| set("XDG_CONFIG_HOME").map(|d| d.join("workroom/config.toml")))
-        .or_else(|| set("HOME").map(|h| h.join(".config/workroom/config.toml")))
+    let text = |p: &PathBuf| p.to_str().is_some();
+    folder_var("WORKROOM_CONFIG")
+        .filter(text)
+        .or_else(|| {
+            Some(
+                folder_var("XDG_CONFIG_HOME")
+                    .filter(text)?
+                    .join("workroom/config.toml"),
+            )
+        })
+        .or_else(|| {
+            Some(
+                folder_var("HOME")
+                    .filter(text)?
+                    .join(".config/workroom/config.toml"),
+            )
+        })
 }
 
 /// Where a value came from.
@@ -756,7 +773,7 @@ impl Settings {
 /// The data folder: the folder named with `--home`, else the setting `home`, else `$XDG_DATA_HOME/workroom`, else
 /// `~/.local/share/workroom`.
 pub fn home_folder(given: Option<String>, settings: &Settings) -> Option<PathBuf> {
-    let set = basics::paths::folder_var;
+    let text = |p: &PathBuf| p.to_str().is_some();
     given
         .or_else(|| {
             settings
@@ -765,8 +782,14 @@ pub fn home_folder(given: Option<String>, settings: &Settings) -> Option<PathBuf
                 .filter(|s| !s.is_empty())
         })
         .map(PathBuf::from)
-        .or_else(|| set("XDG_DATA_HOME").map(|d| d.join("workroom")))
-        .or_else(|| set("HOME").map(|h| h.join(".local/share/workroom")))
+        .or_else(|| Some(folder_var("XDG_DATA_HOME").filter(text)?.join("workroom")))
+        .or_else(|| {
+            Some(
+                folder_var("HOME")
+                    .filter(text)?
+                    .join(".local/share/workroom"),
+            )
+        })
 }
 
 /// The data folder as `start` uses it: the one `given` or the settings name ([`home_folder`]), made when it
