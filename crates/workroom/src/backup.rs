@@ -381,9 +381,9 @@ settings folder (~/.config/workroom), and start Workroom again.\n\n\
 Keys, passwords and sign-ins are left out of every backup on purpose, so that a copy of it gives nobody access.\n\
 Copying settings/ over the settings folder does not remove those still there: they go on working. If they were\n\
 lost too:\n\n\
-- The page's password (page-password), whose it is (page-account) and who was signed in (page-sessions): choose a\n\
-\x20 password again with `workroom password set`, then sign in again in each browser. It is the password of the person\n\
-\x20 who runs the computer.\n\
+- The page's password (page-password), whose it is (page-account), who was signed in (page-sessions) and its backup\n\
+\x20 code (page-backup-code): choose a password again with `workroom password set`, then sign in again in each browser\n\
+\x20 and make a new backup code if you want one. It is the password of the person who runs the computer.\n\
 - Workroom's own https certificates (the https folder): nothing to do on this machine. Workroom makes new ones by\n\
 \x20 itself at the next start that serves https. Each phone or computer that trusted the old one must trust the new\n\
 \x20 one: open /https on it and follow the steps there.\n\
@@ -879,7 +879,9 @@ mod tests {
             ("page-password", "secret"),
             ("page-account", "secret"),
             ("page-sessions", "secret"),
+            ("page-backup-code", "secret"),
             (".page-password.12.new", "secret"),
+            (".page-backup-code.12.new", "secret"),
             ("own/cert.crt", "public"),
             ("own/plain", "secret"),
             ("own/plain.old", old_key.as_str()),
@@ -918,12 +920,14 @@ mod tests {
             ];
             assert_eq!(got, kept, "{place}");
             let never = [
+                "settings/.page-backup-code.12.new",
                 "settings/.page-password.12.new",
                 "settings/https",
                 "settings/login",
                 "settings/own/plain",
                 "settings/own/plain.old",
                 "settings/page-account",
+                "settings/page-backup-code",
                 "settings/page-password",
                 "settings/page-sessions",
                 "settings/prompts/.credentials.json",
@@ -937,6 +941,7 @@ mod tests {
         let never = [
             "settings/https",
             "settings/page-account",
+            "settings/page-backup-code",
             "settings/page-password",
             "settings/page-sessions",
             "settings/prompts/.credentials.json",
@@ -985,6 +990,29 @@ mod tests {
             "https.key",
         ] {
             assert!(README.contains(words), "{words}");
+        }
+        // Every file the sign-in keeps, also one that is added later.
+        for name in signin::FILES {
+            assert!(README.contains(&format!("({name})")), "{name}");
+        }
+    }
+
+    /// `signin::FILES` is all that crate keeps (its own test says so): none of them is ever in a backup, where they are kept,
+    /// moved to another folder of the settings, or half written.
+    #[test]
+    fn every_file_of_the_sign_in_is_known_for_a_secret() {
+        let t = testdir::TestDir::new("wr-backup", "sign-in-files");
+        let settings = t.path().join("config.toml");
+        let secrets = secrets::Secrets::of(&settings, None, None);
+        for name in signin::FILES {
+            assert!(secrets::beside(&settings).contains(&t.path().join(name)));
+            for at in [
+                name.to_string(),
+                format!("old/{name}"),
+                format!(".{name}.7.new"),
+            ] {
+                assert!(secrets.is_at(&t.path().join(&at), false), "{at}");
+            }
         }
     }
 

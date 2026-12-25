@@ -50,8 +50,6 @@ c1280b0d015ea47764c0cd27819459ab9d7f17e08c06d79f44e492e3a26293eb crates/workroom
 1668e150237779e09376ce8760b39111f8a1738c59d314c56b3023071de3fb6b crates/signin/src/sign_ins.rs [credential] a comment that names a function, no secret
 74acb7fbeecc0326fe1eabf1a20448c60a7f8e6fd84f5a650987d38023cd3463 crates/workroom/src/api/tests.rs [credential] a call that takes a fingerprint in a test, no secret
 1a0c1f564ff67bcdc30fbff1593cac1324ae54f3994f3ceb7cdccba8f4f6674d crates/workroom/src/backup.rs [credential] a code name, no secret
-2c141f81f89cf1bcce05b63d5f23248db21338c964f24224c64fc0006bc29bdb crates/workroom/src/backup/secrets.rs [credential] a code name of the files a backup leaves out, no secret
-50a9adf5348011989370ea533c553d43da2cf40cc538da8478cebcc905ebeb66 crates/workroom/src/backup/secrets.rs [credential] a code name of the files a backup leaves out, no secret
 28ee5e49d56eba9a1bed82ff131a5ba10d0f773d6e8fbdfac3f063facb1ca96f crates/workroom/src/engine/plan_usage/antigravity.rs [credential] a made-up token in a test, no secret
 a74d5c3a6709f591708bea6572319d0c1987b9eb7e536563960d9259f3989933 crates/workroom/src/service.rs [user-at-host] systemd's own name for a user's service manager in a test, no address
 839076e6e42dc78bad367346bca5f45710fcb222132775d3c471c5963e4574b0 crates/workroom/tests/flow_backups.py [credential] a made-up word a test looks for in a backup, no secret

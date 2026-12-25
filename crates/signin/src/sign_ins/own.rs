@@ -3,9 +3,10 @@
 //! Each is asked with [`Asks`], and looks once more, when its turn has come, at whether who asks is still signed in: of two
 //! browsers that end each other at the same moment, the one that is out by then ends nothing.
 
+use super::backup_code::{self, Kept};
 use super::*;
 
-type Refused = (u16, String);
+pub(super) type Refused = (u16, String);
 
 /// Who asks: the person, and the token their browser came with. None for this user's own browser on this machine, which
 /// needs no sign-in and has none.
@@ -30,7 +31,7 @@ pub struct Shown {
 
 /// A change of the password, as it was asked for.
 pub struct Change<'a> {
-    /// The password of now, as it was typed.
+    /// The password of now, or the backup code in its place ([`SignIns::change_with_code`]), as it was typed.
     pub now: &'a str,
     pub new: &'a str,
     /// The address it comes from, under which a wrong one is counted.
@@ -39,7 +40,16 @@ pub struct Change<'a> {
     pub device: Device,
 }
 
-/// What a change of the password has written down.
+/// What came of a changed password.
+#[derive(Debug)]
+pub struct Changed {
+    /// The token of the new sign-in of the browser that asked. None for one that needs none.
+    pub token: Option<String>,
+    /// The new backup code, to be shown once. None when there was none before.
+    pub code: Option<String>,
+}
+
+/// What a change of the password, or of the backup code, has written down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     /// It is about to be changed. Refused: it is not.
@@ -50,7 +60,7 @@ pub enum Step {
 
 const MEANWHILE: &str =
     "the page password was changed meanwhile, by another browser or on the computer that runs \
-     Workroom: yours was not saved";
+     Workroom: nothing of yours was saved";
 const STILL_IN_THE_FILE: &str = "signed out, but that could not be saved to the disk: if Workroom starts again before it \
      can be, that sign-in may be back. Look here again once the disk takes files, or change the password";
 
@@ -62,7 +72,7 @@ fn shown_as(key: &[u8; 32]) -> String {
 
 impl SignIns {
     /// The account whose sign-ins these are, once it is sure that they are of who asks, and that they are still signed in.
-    fn account_of(&self, who: &Asks, at: i64) -> Result<Account, Refused> {
+    pub(super) fn account_of(&self, who: &Asks, at: i64) -> Result<Account, Refused> {
         let account = self.account().map_err(|why| (403, why))?;
         let account = account.ok_or((409, "no page password is set".to_string()))?;
         if account.person != who.person {
@@ -158,63 +168,112 @@ impl SignIns {
     }
 
     /// Change the password. The one of now is checked as at a sign-in ([`SignIns::check`]): the same limits and the same
-    /// count, one at a time. `record` writes the step down or refuses it. Then every sign-in ends; the browser that asked
-    /// gets a new one in place of its own, whose token this returns. None for one that needs none.
-    ///
-    /// All that can fail comes before the new password is in place, so an error means that nothing changed.
+    /// count, one at a time. The rest is as [`SignIns::replace`] says; a browser that came with a sign-in gets a new one in
+    /// its place.
     pub fn change(
         &self,
         who: Asks,
         asked: Change,
         at: i64,
         record: impl Fn(Step) -> Result<(), Refused>,
-    ) -> Result<Option<String>, Refused> {
+    ) -> Result<Changed, Refused> {
         let fits = password::acceptable(asked.new); // leak-gate: allow password module call, no secret
         fits.map_err(|why| (400, why))?;
+        let account = self.account_of(&who, at)?;
+        self.check(asked.now, &account, asked.from, at)?;
+        let signs_in = who.token.map(|_| asked.device);
+        // Signed out while the password was checked: by another browser, say.
+        let still = |_: Option<&Kept>| self.account_of(&who, at).map(|_| ());
+        self.replace(&account, asked.new, signs_in, at, still, record)
+    }
+
+    /// Put a new password in the place of this account's, for who has shown that they may: with the one of now, or with the
+    /// backup code. `still` looks once more, its turn come, at whether they may, given the backup code there is then. `record`
+    /// writes the step down or refuses it. Then every sign-in ends, a new one begins for the browser that asked when it
+    /// `signs_in`, and a new backup code takes the place of one that held.
+    ///
+    /// All that can fail comes before the new password is in place, so an error means that nothing changed.
+    pub(super) fn replace(
+        &self,
+        account: &Account,
+        new: &str,
+        signs_in: Option<Device>,
+        at: i64,
+        still: impl FnOnce(Option<&Kept>) -> Result<(), Refused>,
+        record: impl Fn(Step) -> Result<(), Refused>,
+    ) -> Result<Changed, Refused> {
         let settings = self.settings_file.as_deref();
         let place = password::file_for(settings); // leak-gate: allow password module call, no secret
         let place = place.ok_or((500, "no place for the password".to_string()))?;
-        let account = self.account_of(&who, at)?;
-        self.check(asked.now, &account, asked.from, at)?;
         let hashed = {
             // It takes as much memory as a check does.
             let _one = lock(&self.checking);
-            password::hash(asked.new) // leak-gate: allow password module call, no secret
+            password::hash(new) // leak-gate: allow password module call, no secret
         };
-        let hash = hashed.map_err(|why| (500, why))?;
-        let token = who.token.map(|_| new_token()).transpose()?;
+        let next = Account {
+            person: account.person.clone(),
+            hash: hashed.map_err(|why| (500, why))?,
+        };
+        let token = signs_in.map(|_| new_token()).transpose()?;
+        let code = backup_code::new_code()?;
 
+        self.in_turn(account, || {
+            let old = backup_code::holding(settings, account);
+            still(old.as_ref())?;
+            let new = old.as_ref().map(|_| Kept::of(&code, &next, at));
+            let both: Vec<&Kept> = old.iter().chain(&new).collect();
+            record(Step::Changed)?;
+            let saved = match both[..] {
+                [] => Ok(()),
+                // The new one holds only once the new password is in place, and the old one until then.
+                _ => backup_code::save(settings, &both),
+            };
+            if let Err(why) = saved.and_then(|()| password::save(&place, &next.hash)) {
+                // The old ones stay whatever comes of this.
+                if let Some(old) = &old {
+                    let _ = backup_code::save(settings, &[old]);
+                }
+                let _ = record(Step::NotSaved);
+                let kept = "the page password is as it was, and nobody was signed out";
+                return Err((500, format!("{kept}: {why}")));
+            }
+            if let Some(new) = &new {
+                let _ = backup_code::save(settings, &[new]);
+            }
+            let mut sessions = lock(&self.sessions);
+            // None of them holds any more: each was made under the password before.
+            sessions.clear();
+            if let (Some(token), Some(device)) = (&token, signs_in) {
+                let session = Session::new(Right::to(&next), device, at);
+                sessions.insert(session_key(token), session);
+            }
+            self.keep(&mut sessions);
+            Ok(new.is_some())
+        })
+        .map(|has_code| Changed {
+            token,
+            code: has_code.then_some(code),
+        })
+    }
+
+    /// Do what changes the password or the backup code, after a check that was passed for this account: one at a time, also
+    /// beside the terminal, and only while the account is still as it was checked.
+    pub(super) fn in_turn<T>(
+        &self,
+        account: &Account,
+        then: impl FnOnce() -> Result<T, Refused>,
+    ) -> Result<T, Refused> {
         #[cfg(test)]
         self.checked
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
         let _one = lock(&self.changing);
-        let _alone = password::alone(settings); // leak-gate: allow password module call, no secret
-        let still = self.account().map_err(|why| (403, why))?;
-        if !still.is_some_and(|a| a.hash == account.hash && a.person == account.person) {
+        let _alone = password::alone(self.settings_file.as_deref()); // leak-gate: allow password module call, no secret
+        let now = self.account().map_err(|why| (403, why))?;
+        if !now.is_some_and(|a| a.hash == account.hash && a.person == account.person) {
             return Err((409, MEANWHILE.into()));
         }
-        // Signed out while the password was checked: by another browser, say.
-        self.account_of(&who, at)?;
-        record(Step::Changed)?;
-        if let Err(why) = password::save(&place, &hash) {
-            // The old one stays whatever comes of this.
-            let _ = record(Step::NotSaved);
-            let kept = "the page password is as it was, and nobody was signed out";
-            return Err((500, format!("{kept}: {why}")));
-        }
-        let right = Right::to(&Account {
-            person: account.person,
-            hash,
-        });
-        let mut sessions = lock(&self.sessions);
-        // None of them holds any more: each was made under the password before.
-        sessions.clear();
-        if let Some(token) = &token {
-            sessions.insert(session_key(token), Session::new(right, asked.device, at));
-        }
-        self.keep(&mut sessions);
-        Ok(token)
+        then()
     }
 
     /// Whoever ends a sign-in or changes the password waits for as long as the test keeps this.
