@@ -67,6 +67,7 @@ try {
 
   // ----------------------------------------------------------------------------------------------- over their text
   await over(" bread,2", "-cake,5");
+  await b.wait(BUTTON, 5000).catch(() => {});
   ok(await b.visible(BUTTON), "marking over the text brings the button too");
   await b.tap(BUTTON); await b.wait(BOX, 5000);
   ok((await picked()).join() === "bread,2,-cake,5", "whole lines are taken, also where a part was marked, and stay shown", (await picked()).join());
