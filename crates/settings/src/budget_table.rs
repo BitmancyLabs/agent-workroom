@@ -77,7 +77,11 @@ impl Scope {
             Some(("workflow", both)) => in_org(both).map(|(org, id)| Scope::Workflow { org, id }),
             Some(("workspace", both)) => in_org(both).map(|(org, id)| Scope::Workspace { org, id }),
             Some(("project", folder)) if folder.starts_with('/') => {
-                Ok(Scope::Project(folder.to_string()))
+                // Projects are named without a slash at the end.
+                let named = folder.trim_end_matches('/');
+                Ok(Scope::Project(
+                    if named.is_empty() { "/" } else { named }.into(),
+                ))
             }
             _ => Err(bad()),
         }

@@ -290,13 +290,15 @@ impl Engine {
         }
     }
 
-    /// The same with where the task's project is now, a coordinator's the one it coordinates, for the budgets that ask.
-    fn budget_turn_placed(&self, task: &Value, agent: &AgentEntry) -> R<Turn> {
-        let number = |key: &str| task[key].as_i64().unwrap_or(0);
-        let project = Some(number("lead_of")).filter(|p| *p != 0);
-        let project = self.row("projects", project.unwrap_or_else(|| number("project_id")))?;
+    /// The same with where the task's project is now, for the budgets that ask.
+    fn budget_turn_placed(
+        &self,
+        task: &Value,
+        agent: &AgentEntry,
+        agents: &settings::Agents,
+    ) -> R<Turn> {
+        let project = self.row("projects", turns_project(task))?;
         let folder = project.folder().to_string();
-        let agents = self.agents();
         Ok(Turn {
             project_org: agents.org_of(&folder).to_string(),
             workspace: agents.workspaces.get(&folder).cloned().unwrap_or_default(),
@@ -342,7 +344,7 @@ impl Engine {
             return Ok(pass);
         }
         if all.iter().any(|b| asks_where(&b.scope)) {
-            turn = self.budget_turn_placed(&task_now, agent)?;
+            turn = self.budget_turn_placed(&task_now, agent, &agents)?;
         }
         let places = places_of(&agents);
         let now = now();
@@ -588,7 +590,7 @@ impl Engine {
                 c,
                 turn_id,
                 &turn,
-                task["project_id"].as_i64().unwrap_or(0),
+                turns_project(task),
                 agent.kind.word(),
                 task["step"].as_str().unwrap_or(""),
                 by,
@@ -623,8 +625,13 @@ impl Engine {
         let places = places_of(&agents);
         for b in agents.budgets.iter().filter(|b| counts_here(b)) {
             let mut v = self.db(|c| budgets::view(c, b, now, &places))?;
-            if let Some(why) = self.counts_nothing(&b.scope)? {
-                v["problem"] = json!(why);
+            match &b.scope {
+                budgets::Scope::Workspace { org, id } if !is_workspace(org, id) => {
+                    v["problem"] = json!(budgets::no_workspace(org, id));
+                }
+                // Where it is changed: a folder names no organization.
+                budgets::Scope::Project(folder) => v["org"] = json!(agents.org_of(folder)),
+                _ => {}
             }
             // An account's budget whose program is not expected to report its measure says so before any turn.
             if let budgets::Scope::Account(id) = &b.scope {
@@ -773,22 +780,6 @@ impl Engine {
             )),
             None => Ok(()),
         }
-    }
-
-    /// Why a budget of a workspace or of a project counts nothing now: what it names is not there.
-    fn counts_nothing(&self, scope: &budgets::Scope) -> R<Option<String>> {
-        Ok(match scope {
-            budgets::Scope::Workspace { org, id } => {
-                let listed = crate::orgs::root().map(|root| crate::workspaces::list(&root, org));
-                let there = listed.is_some_and(|all| all.iter().any(|w| w.id == *id));
-                (!there).then(|| format!("there is no workspace {id} in the organization {org}"))
-            }
-            budgets::Scope::Project(folder) => self
-                .db(|c| project_folder::at(c, folder))?
-                .is_none()
-                .then(|| format!("there is no project in {folder}: this budget counts nothing")),
-            _ => None,
-        })
     }
 
     fn save_budgets(
@@ -945,6 +936,20 @@ impl Engine {
             "said": allowed_words(left, id, b.period != budgets::Period::Total, s.over(b)),
         }))
     }
+}
+
+/// The project a turn of this task is for: a coordinator's the one it coordinates, though it talks in a quick chat.
+fn turns_project(task: &Value) -> i64 {
+    let number = |key: &str| task[key].as_i64().unwrap_or(0);
+    match number("lead_of") {
+        0 => number("project_id"),
+        led => led,
+    }
+}
+
+/// Whether an organization has a workspace of this id, also one whose file cannot be used.
+fn is_workspace(org: &str, id: &str) -> bool {
+    crate::orgs::root().is_some_and(|root| crate::workspaces::is_there(&root, org, id))
 }
 
 /// Whether a budget of this scope asks where a task's project is now.

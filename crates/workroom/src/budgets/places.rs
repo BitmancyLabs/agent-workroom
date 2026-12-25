@@ -33,3 +33,15 @@ impl Places<'_> {
         Ok(its.filter_map(|p| p["id"].as_i64()).collect())
     }
 }
+
+/// What is said of a budget that names a workspace its organization does not have.
+pub fn no_workspace(org: &str, id: &str) -> String {
+    format!("there is no workspace {id} in the organization {org}")
+}
+
+/// And of one that names a folder no project is in. A link to the folder, or another spelling of it, is not the project's.
+pub fn no_project(folder: &str) -> String {
+    format!(
+        "there is no project in {folder}, so this budget counts nothing: name the folder as the project's page does"
+    )
+}

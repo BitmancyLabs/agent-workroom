@@ -76,10 +76,10 @@ pub fn counts(scope: &Scope, turn: &Turn) -> bool {
 /// The same as a condition on the meter's rows. `item` is the one item an `item` budget is asked about, `projects` the
 /// projects a scope that asks for some is about now ([`Places::projects`]).
 fn condition(scope: &Scope, item: Option<i64>, projects: &[i64]) -> (String, Vec<Sql>) {
-    // A coordinator's conversation is its project's, though its row stands with the quick chats.
-    const THEIRS: &str =
-        "task_id IN (SELECT id FROM seen_tasks WHERE project_id IN (SELECT value FROM json_each(?)) \
-                          OR lead_of IN (SELECT value FROM json_each(?)))";
+    // The project a turn was for is in its row. One of a coordinator from before that was so has the quick chats' project
+    // there: its conversation says whose it is.
+    const THEIRS: &str = "(project_id IN (SELECT value FROM json_each(?)) OR task_id IN \
+                          (SELECT id FROM seen_tasks WHERE lead_of IN (SELECT value FROM json_each(?))))";
     let theirs = || vec![Sql::Text(json!(projects).to_string()); 2];
     match scope {
         Scope::Account(id) => ("account = ?".into(), vec![Sql::Text(id.clone())]),

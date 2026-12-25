@@ -329,8 +329,8 @@ fn a_workspaces_budget_counts_its_projects_as_they_are_now_and_a_projects_its_ow
     for (id, folder) in [(1, "/srv/letters"), (2, "/srv/lab"), (3, "/srv/other")] {
         assert_eq!(for_a_test(&conn, "p", folder).unwrap(), id);
     }
-    // Task 4 is the coordinator of Letters, whose row stands with another project; 5 is the lab's.
-    for (task, project, lead_of) in [(1, 1, 0), (2, 2, 0), (3, 3, 0), (4, 3, 1), (5, 2, 0)] {
+    // Task 4 is the coordinator of Letters, whose row stands with another project; 5 was it before, and is a quick chat now.
+    for (task, project, lead_of) in [(1, 1, 0), (2, 2, 0), (3, 3, 0), (4, 3, 1), (5, 3, 0)] {
         db::exec(
             &conn,
             "INSERT INTO tasks (id, project_id, title, prompt, state, created_ts, lead_of) \
@@ -339,12 +339,14 @@ fn a_workspaces_budget_counts_its_projects_as_they_are_now_and_a_projects_its_ow
         )
         .unwrap();
     }
-    for (turn, task, org, cost) in [
-        (1, 1, "acme", 1.0),
-        (2, 2, "acme", 2.0),
-        (3, 3, "other", 4.0),
-        (4, 4, "acme", 8.0),
-        (5, 5, "acme", 16.0),
+    // Each turn's row has the project it was for; that of task 4 is from before a coordinator's had.
+    for (turn, task, project, org, cost) in [
+        (1, 1, 1, "acme", 1.0),
+        (2, 2, 2, "acme", 2.0),
+        (3, 3, 3, "other", 4.0),
+        (4, 4, 3, "acme", 8.0),
+        (5, 5, 1, "acme", 16.0),
+        (6, 5, 3, "acme", 32.0),
     ] {
         ran(
             &conn,
@@ -357,6 +359,8 @@ fn a_workspaces_budget_counts_its_projects_as_they_are_now_and_a_projects_its_ow
             Some(cost),
             None,
         );
+        let set = "UPDATE meter SET project_id = ?1 WHERE turn_id = ?2";
+        db::exec(&conn, set, params![project, turn]).unwrap();
     }
     let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
         let owned = |(a, b): &(&str, &str)| (a.to_string(), b.to_string());
@@ -377,14 +381,16 @@ fn a_workspaces_budget_counts_its_projects_as_they_are_now_and_a_projects_its_ow
         status(&conn, &b, None, now, &places).unwrap().spent
     };
     let first = [("/srv/letters", "marketing"), ("/srv/other", "marketing")];
-    assert_eq!(spent("workspace:acme/marketing", &first), 9.0);
+    assert_eq!(spent("workspace:acme/marketing", &first), 25.0);
     assert_eq!(spent("workspace:other/marketing", &first), 4.0);
     assert_eq!(spent("workspace:acme/lab", &first), 0.0);
     // The lab's project is put in it: what it used this month goes with it, as the Usage page shows it.
     let both = [("/srv/letters", "marketing"), ("/srv/lab", "marketing")];
     assert_eq!(spent("workspace:acme/marketing", &both), 27.0);
-    assert_eq!(spent("project:/srv/letters", &first), 9.0);
-    assert_eq!(spent("project:/srv/lab", &[]), 18.0);
+    assert_eq!(spent("project:/srv/letters", &first), 25.0);
+    assert_eq!(spent("project:/srv/lab", &[]), 2.0);
+    // A slash at the end is no other folder.
+    assert_eq!(spent("project:/srv/lab/", &[]), 2.0);
     assert_eq!(spent("project:/srv", &first), 0.0);
 }
 
@@ -827,10 +833,22 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
         let of = |r: &Value| (r["item"].as_i64().unwrap(), r["turns"].as_i64().unwrap());
         (rows.iter().map(of).collect::<Vec<_>>(), why.len())
     };
-    assert_eq!(part(Only::These(vec![1])), (vec![(1, 2)], 2));
-    assert_eq!(part(Only::AllBut(vec![1])), (vec![(2, 1)], 0));
-    assert_eq!(part(Only::These(vec![])), (vec![], 0));
-    assert_eq!(part(Only::AllBut(vec![])).0.len(), 2);
+    let some = |tasks: &[i64], projects: &[i64], but| {
+        part(Only {
+            tasks: tasks.to_vec(),
+            projects: projects.to_vec(),
+            but,
+        })
+    };
+    assert_eq!(some(&[1], &[], false), (vec![(1, 2)], 2));
+    assert_eq!(some(&[1], &[], true), (vec![(2, 1)], 0));
+    assert_eq!(some(&[], &[], false), (vec![], 0));
+    assert_eq!(some(&[], &[], true).0.len(), 2);
+    // And the turns that were for some projects, whatever their tasks are now.
+    let set = "UPDATE meter SET project_id = 7 WHERE task_id = 2";
+    db::exec(&conn, set, []).unwrap();
+    assert_eq!(some(&[], &[7], false), (vec![(2, 1)], 0));
+    assert_eq!(some(&[], &[7], true), (vec![(1, 2)], 2));
     assert!(usage(&conn, "project", 0, &utc, None, None)
         .unwrap_err()
         .contains("by is"));

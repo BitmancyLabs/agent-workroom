@@ -138,13 +138,17 @@ number, a scope that is none of these) is refused as a whole, as with any other 
 no limit. A running Workroom that finds its file in that state keeps the budgets it had and says so.
 
 **A workspace's budget counts its projects as they are now**, as the Usage page does when it shows one workspace: a
-project you put in brings what it has used in this period, and one you take out takes it along. The turns of a project's
-coordinator are the project's; quick chats are nobody's. A workspace whose file is wrong is still counted. Every budget that
-counts a turn is asked, so a workspace's never makes room beyond its organization's: whichever is used up first stops the
-turn. One that names a workspace or a project that is not there says so on the Usage page and in `workroom doctor`.
+project you put in brings what it has used in this period, and one you take out takes it along. A project's coordinator
+counts with its project, also after you gave the project a new one; quick chats are nobody's. A task that changes several
+projects counts for its own. A task stays with the organization it was made in: when its project moves to another, that one's
+workspace does not count it, and the project's own budget goes on doing so. A workspace whose file is wrong is still counted.
 
-**So far these two are only read.** The page and the API show a budget of a workspace or a project, change its other values,
-let turns past it and remove it, but do not add one: a Workroom from before does not know the two words, refuses the whole
+Every budget that counts a turn is asked, so a workspace's never makes room beyond its organization's: whichever is used up
+first stops the turn. One that names a workspace or a folder with no project says so on the Usage page, in `workroom usage`
+(the folder) and in `workroom doctor`. The folder is the project's as its page shows it: a link to it is not found.
+
+**So far these two are only read.** The page shows a budget of a workspace or a project, lets turns past it and removes it;
+the API changes its other values too. Neither adds one: a Workroom from before does not know the two words, refuses the whole
 settings file and does not start. If you write one into the file by hand, take it out before you go back to such a version.
 
 A budget in `usd` for an account that runs Claude Code on a model server of your own or with an API key is refused when it is added or

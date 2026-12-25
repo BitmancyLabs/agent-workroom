@@ -40,10 +40,10 @@ const BY: PickOption[] = [
 ];
 const BY_HEAD: Record<By, string> = { account: "Account", org: "Organization", model: "Last model", item: "Work item", day: "Day" };
 const KEYS = [["budgets"], ["usage"]];
-// Where a budget is changed: in the organization it counts; one of an account, or of each item, is this computer's.
-const orgOfScope = (scope = "") => /^(?:org|workflow):([^/]+)/.exec(scope)?.[1];
-const placeOf = (b: { id: string; scope: string }, what = "", counts = "") => {
-  const org = orgOfScope(b.scope) ?? orgOfScope(counts), path = `/api/budgets/${encodeURIComponent(b.id)}${what}`;
+// Where a budget is changed: in the organization it counts, a project's as the server says it; one of an account, or of each item, is this computer's.
+const orgOfScope = (scope = "") => /^(?:org|workflow|workspace):([^/]+)/.exec(scope)?.[1];
+const placeOf = (b: { id: string; scope: string; org?: string }, what = "", counts = "") => {
+  const org = b.org ?? orgOfScope(b.scope) ?? orgOfScope(counts), path = `/api/budgets/${encodeURIComponent(b.id)}${what}`;
   return org ? at(org, path) : path;
 };
 

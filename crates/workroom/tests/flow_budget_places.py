@@ -61,6 +61,30 @@ def budget_places(base, others):
     check(say(a)[0] == 200 and say(b)[0] == 200, "a raised limit and a turn that a person allowed let the next turns start")
     h.wait(a, idle); h.wait(b, idle)
 
+    # A project's coordinator talks in a quick chat and counts with its project, also the one it had before; a side question is
+    # its task's. What the Usage page has for the workspace is the same number.
+    desk = new_repo(base / "bp-desk")
+    third = h.ok("POST", "/api/projects", {"path": str(desk)})["id"]
+    h.ok("POST", "/api/orgs/default/workspaces", {"name": "Desk"}); place(third, "desk")
+    with cfg.open("a") as f:
+        f.write(table("desk", "workspace:default/desk", 3) + table("own", f"project:{desk}/", 3))
+    lead = h.ok("POST", f"/api/projects/{third}/coordinator", {"on": True})["task"]; h.wait(lead, idle)
+    used = lambda: (listed()["desk"]["spent"], listed()["own"]["spent"],
+                    sum(r["turns"] for r in h.ok("GET", "/api/usage?by=account&org=default&workspace=desk")["usage"]))
+    one = used(); anew = h.ok("POST", f"/api/projects/{third}/coordinator", {"on": True, "new": True})["task"]; h.wait(anew, idle)
+    two = used()
+    check(anew != lead and one[0] >= 1 and len(set(one)) == 1 and two[0] > one[0] and len(set(two)) == 1,
+          "a coordinator counts with its project, and a new one does not begin the budget anew", str((one, two)))
+    c = h.new_task(third, "say one", title="A desk", start=two[0] < 3)
+    while listed()["desk"]["spent"] < 3:
+        h.wait(c, idle)
+        if listed()["desk"]["spent"] < 3: say(c)
+    h.wait(c, idle) if two[0] < 3 else None
+    refused = [h.call("POST", f"/api/tasks/{t}/prompt", {"text": "say more"}) for t in (anew, c)]
+    side = h.call("POST", f"/api/tasks/{a}/sides", {"text": "what is this?"})
+    check(all(st == 409 and "the budget desk" in x["error"] and "the budget own" in x["error"] for st, x in refused), "past them neither the coordinator nor a task starts", str(refused))
+    check(side[0] == 200, "and a task of another workspace can still be asked beside", str(side))
+
     # Seen from one organization: its own. And on the command line.
     h.ok("POST", "/api/orgs", {"name": "The press"})
     check(not {"team", "lab"} & set(listed("?org=the-press")) and {"team", "lab"} <= set(listed("?org=default")),
@@ -69,5 +93,6 @@ def budget_places(base, others):
     usage, doctor = run("usage"), run("doctor")
     line = next((l for l in usage.splitlines() if l.strip().startswith("team:")), "")
     check("the workspace marketing of default" in line and "% used" in line, "`workroom usage` counts them too", usage)
-    check("there is no workspace nowhere" in doctor and f"the project in {lab}" in doctor, "and the doctor names them", doctor[-1500:])
+    check("there is no workspace nowhere" in doctor and doctor.count("there is no project in /srv/not-there") == 1 and f"there is no project in {lab}" not in doctor
+          and "there is no project in /srv/not-there" in usage, "and one of what is not there is named by it and by the doctor", doctor[-1500:])
     check(h.ok("GET", "/api/record/verify?fresh=1")["ok"], "the record verifies after it")

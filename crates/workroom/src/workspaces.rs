@@ -188,6 +188,11 @@ pub fn may_not_limit(org: &orgs::Org, key: &str, word: &str) -> Option<String> {
     })
 }
 
+/// Whether an organization has a workspace of this id, also one whose file cannot be used.
+pub fn is_there(root: &Path, org: &str, id: &str) -> bool {
+    list(root, org).iter().any(|w| w.id == id)
+}
+
 /// Write a workspace's file, in place of the one it has, and make its folder. Written whole, then moved into place.
 pub fn save(root: &Path, org: &str, workspace: &Workspace) -> Result<PathBuf, String> {
     workspace.check()?;

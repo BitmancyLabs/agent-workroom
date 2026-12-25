@@ -330,9 +330,10 @@ impl Engine {
             })
             .map(|t| number(t, "id"))
             .collect();
-        Ok(match id {
-            IN_NONE => budgets::Only::AllBut(its),
-            _ => budgets::Only::These(its),
+        Ok(budgets::Only {
+            tasks: its,
+            projects: sorted.into_iter().collect(),
+            but: id == IN_NONE,
         })
     }
 

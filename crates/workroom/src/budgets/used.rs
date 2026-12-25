@@ -192,6 +192,11 @@ pub fn view(conn: &Connection, b: &Budget, now: i64, places: &Places) -> Result<
         out["items"] = json!(items(conn, b, now, places)?);
         return Ok(out);
     }
+    if let Scope::Project(folder) = &b.scope {
+        if places.projects(conn, &b.scope)?.is_empty() {
+            out["problem"] = json!(no_project(folder));
+        }
+    }
     let s = status(conn, b, None, now, places)?;
     if let (Some(o), Value::Object(more)) = (out.as_object_mut(), status_json(b, &s, &tz)) {
         o.extend(more);
