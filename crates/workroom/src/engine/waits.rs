@@ -190,7 +190,7 @@ impl Engine {
         }
         let restart = all.restart(self);
         // The line's own word for a restart is `held` too: it is told from the rest by what is asked here.
-        let its_own = ["held", "server"].contains(&line["for"].as_str().unwrap_or(""))
+        let its_own = ["held", "server", "kept"].contains(&line["for"].as_str().unwrap_or(""))
             && (restart.is_none()
                 || self.task_held(task_id).is_some()
                 || self.rests_until(task_id).is_some());

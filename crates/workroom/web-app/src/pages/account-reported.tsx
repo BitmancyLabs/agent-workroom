@@ -1,4 +1,9 @@
 // "What it reports" of a row of Accounts: how much of a plan is used, how a model server answers, or why nothing is known.
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { send } from "@/lib/api";
+import { KEYS } from "./account-dialog";
 import { modelNotListed, roomTooSmall, servingWords, type Account, type Quota, type Way } from "@/lib/accounts";
 import { whole } from "@/lib/figures";
 import { resetWords, restEnds } from "@/lib/time";
@@ -10,7 +15,51 @@ export function Reported({ a, way }: { a: Account; way: Way }) {
       <span className="font-medium text-foreground @min-[62rem]/main:hidden">Reports: </span>
       {a.usage.quotas?.length ? <PlanReport a={a} quotas={a.usage.quotas} /> : way === "key" ? <KeyReport a={a} />
         : way === "server" ? <ServerReport a={a} /> : <SignInReport a={a} />}
+      {a.keep && (way === "signin" || a.keep.percent !== null) ? <Keep a={a} keep={a.keep} /> : null}
     </div>
+  );
+}
+
+/** The last percent of each limit of the plan that the person keeps for themselves (agent.keep_for_me): past it, work they did
+ *  not ask for waits. A key or a model server says nothing of a plan, so it is offered for a sign-in alone. */
+function Keep({ a, keep }: { a: Account; keep: { percent: number | null; reports: boolean } }) {
+  const [value, setValue] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = `account-keep-${a.id}`;
+  const silent = keep.reports ? null : <p className="mt-1 text-wb-s-amber" data-keep-silent>It doesn’t say now how much is used: until it does, nothing new is held back.</p>;
+  const save = async (percent: number | null) => {
+    if (percent !== null && !(Number.isInteger(percent) && percent >= 1 && percent <= 99)) return setError("A whole number from 1 to 99.");
+    setBusy(true);
+    const { error } = await send(`/api/accounts/${encodeURIComponent(a.id)}/keep`, { percent }, KEYS);
+    setBusy(false);
+    setError(error);
+    if (!error) setValue(null);
+  };
+  if (value === null) {
+    return (
+      <div className="mt-1.5" data-keep={keep.percent ?? "none"}>
+        {keep.percent !== null && <>You keep the last <span className="wb-num text-foreground">{keep.percent}%</span> for yourself. </>}
+        <button type="button" id={id} className="text-primary underline-offset-2 hover:underline"
+          onClick={() => { setError(null); setValue(String(keep.percent ?? "")); }}>{keep.percent !== null ? "Change" : "Keep part of it for me"}</button>
+        {keep.percent !== null && silent}
+      </div>
+    );
+  }
+  return (
+    <form className="mt-2" data-keep-form onSubmit={(e) => { e.preventDefault(); void save(Number(value)); }}>
+      <label htmlFor={`${id}-percent`} className="flex items-center gap-1.5 text-foreground">Keep the last
+        <Input id={`${id}-percent`} autoFocus inputMode="numeric" autoComplete="off" placeholder="20" value={value} aria-invalid={!!error}
+          aria-describedby={`${id}-about`} className="wb-num w-14 text-center" onChange={(e) => { setValue(e.target.value); setError(null); }} />% for me</label>
+      <p id={`${id}-about`} className="mt-1">Once more than that is used, work you didn’t ask for (a workflow, a schedule, another agent) waits until the limit resets. What you write or start goes ahead.</p>
+      {silent}
+      {error && <p role="alert" className="mt-1 text-destructive">{error}</p>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button type="submit" size="sm" disabled={busy}>Save</Button>
+        {keep.percent !== null && <Button type="button" size="sm" variant="outline" disabled={busy} data-keep-clear onClick={() => void save(null)}>Keep nothing</Button>}
+        <Button type="button" size="sm" variant="ghost" onClick={() => setValue(null)}>Cancel</Button>
+      </div>
+    </form>
   );
 }
 

@@ -133,6 +133,7 @@ impl Engine {
         if extra.ask == writer::Ask::Nothing {
             extra.ask = ctx.extra.ask;
             extra.not_writer = ctx.extra.not_writer;
+            extra.for_person = ctx.extra.for_person;
         }
         let start = || self.begin_turn_with(ctx.sid, prompt, by, extra);
         let started = people::by(&ctx.person, || match &ctx.principal {

@@ -32,10 +32,14 @@ pub mod tries;
 /// `account_rest` holds each account that reached its usage limit and until when it rests; `resume_after_limit` the
 /// turn that limit cut, to start again once it resets (`engine::rest`), or that a restart of Workroom cut, to start
 /// again at once (`engine::recover`).
+/// `account_use` holds each limit of an account's plan as its program last said it (`engine::kept_for_me`): how many
+/// percent are `used`, the `model` whose turns alone draw on it (empty: all), when it resets (0: not said), and when that
+/// was `seen`.
 /// `turn_line` holds the turn of each task that waits in line for room (`engine::turn_line`), lowest `pos` first: what
 /// it is started with (`how`: a person's `message`, which is in `queued`; a `wake` by another agent's message, which is
 /// in `messages`; or any other `turn`, kept here), the account and whether it only reads, for what it waits for, and
-/// `now` when the person said to start it without waiting for room.
+/// `now`: 1 when the person said to start it without waiting for room, 2 when they only let it use the part of a plan
+/// they keep for themselves.
 /// `finish_line` holds each task whose finished work waits to go into its project (`engine::finish_line`), lowest `pos`
 /// first: its place (`state`: `waits`, `going`, `in`, `left`), the `run` of the line it belongs to, the commit the person
 /// read (`seen`), the versions they chose (`choices`), the last check that had ended then (`checked`), the project's
@@ -200,6 +204,8 @@ CREATE TABLE IF NOT EXISTS budget_allowed (id INTEGER PRIMARY KEY, budget TEXT N
   item INTEGER NOT NULL DEFAULT 0, turns INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS account_rest (account TEXT PRIMARY KEY, until INTEGER NOT NULL, kind TEXT NOT NULL,
   since INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS account_use (account TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL,
+  used REAL NOT NULL, resets INTEGER NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (account, name));
 CREATE TABLE IF NOT EXISTS resume_after_limit (session_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL,
   at INTEGER NOT NULL, since INTEGER NOT NULL, prompt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS turn_line (task_id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, pos INTEGER NOT NULL,

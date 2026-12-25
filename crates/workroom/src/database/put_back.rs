@@ -768,6 +768,8 @@ fn cut_finishes(conn: &Connection, then: &str) -> Result<(), String> {
 const STOPPED: &[(&str, &[&str], &str)] = &[
     ("resume_after_limit", &[], "DELETE FROM {t}"),
     ("turn_line", &[], "DELETE FROM {t}"),
+    // What an account had used of its plan then says nothing of now: it is asked again.
+    ("account_use", &[], "DELETE FROM {t}"),
     // Finished work goes in when the person presses Finish again. One that was sent back waits for them already.
     (
         "finish_line",

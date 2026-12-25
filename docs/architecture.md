@@ -2291,9 +2291,18 @@ server answers `GET /v1/models` within three seconds, and whether the list it an
 sign-in, is sent one question and no prompt, and may renew that sign-in as any session of the person's does; Claude
 Code runs with no hooks, plugins, MCP servers or tools. Of an account with an API key nothing is asked: no request
 says what is left of a key without spending from it, and the key is sent only with a task's own requests. Each is
-asked when the list is asked for, as the Agents page asks. The answers are kept in memory only, a plan's last good
-numbers for up to a day when it cannot be asked again. Workroom reads no sign-in file or token for it, and nothing acts on it: Workroom does not move a
-task to another account because one is used up.
+asked when the list is asked for, as the Agents page asks. The answers are kept in memory, a plan's last good
+numbers for up to a day when it cannot be asked again. Workroom reads no sign-in file or token for it, and does not move
+a task to another account because one is used up.
+
+One thing acts on it: the part of a plan the person keeps for themselves (`agent.keep_for_me`,
+`engine/kept_for_me.rs`). For that alone, how much of each limit was used last is kept in the database too
+(`account_use`: the limit's name, the model it is for, its share, its reset time and when it was seen), until a newer answer,
+its reset or a new sign-in; and a program is asked again before a turn that may be held, when its last answer is more than
+five minutes old. Held turns wait in the line that is there for room (`engine/turn_line.rs`). Whether the person asked for
+a turn is decided where it starts, and kept with a turn that waits, so neither a restart nor a wait makes a schedule's or
+another agent's turn theirs. It is a courtesy between the person's own turns and not a limit of what an agent can spend:
+a turn that runs is never cut for it.
 
 The form that adds a model server asks two things more, each only when the person presses its button, from this
 machine and outside any sandbox, with the placeholder for a token: which servers answer at five fixed addresses of

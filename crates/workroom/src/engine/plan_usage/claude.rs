@@ -27,12 +27,12 @@ const ARGS: [&str; 14] = [
 ];
 
 /// The windows shown, in their order. Others it may name are for its maker's other products, or not a plan's: a limit
-/// of the plan that is not here is in the list.
-const WINDOWS: [(&str, &str); 4] = [
-    ("five_hour", "5-hour limit"),
-    ("seven_day", "Weekly limit"),
-    ("seven_day_opus", "Weekly limit, Opus"),
-    ("seven_day_sonnet", "Weekly limit, Sonnet"),
+/// of the plan that is not here is in the list. The last word is the one model a window is for.
+const WINDOWS: [(&str, &str, &str); 4] = [
+    ("five_hour", "5-hour limit", ""),
+    ("seven_day", "Weekly limit", ""),
+    ("seven_day_opus", "Weekly limit, Opus", "Opus"),
+    ("seven_day_sonnet", "Weekly limit, Sonnet", "Sonnet"),
 ];
 
 pub(super) fn ask(program: &Path, env: &[(&str, String)]) -> Plan {
@@ -88,10 +88,15 @@ fn answer(v: &Value) -> Option<Plan> {
     let limits = &answer["rate_limits"];
     let mut quotas: Vec<Value> = WINDOWS
         .iter()
-        .filter_map(|(key, name)| {
+        .filter_map(|(key, name, model)| {
             let window = &limits[*key];
             let used = amount(&window["utilization"])?;
-            Some(quota(name, Used::Percent(used), &window["resets_at"]))
+            let row = quota(name, Used::Percent(used), &window["resets_at"]);
+            Some(if model.is_empty() {
+                row
+            } else {
+                only_for(row, Some(model))
+            })
         })
         .collect();
     let windows = quotas.len();
@@ -133,12 +138,24 @@ fn listed(row: &Value) -> Option<Value> {
         .map(|k| field(row, k))
         .find(|v| v.is_string())
         .unwrap_or(&Value::Null);
-    Some(quota(&row_name(row), Used::Percent(used), resets))
+    let (name, all) = row_name(row);
+    let quota = quota(&name, Used::Percent(used), resets);
+    if all {
+        return Some(quota);
+    }
+    // One model's own only where the row says so in the field for it: what else it may be for is not known.
+    let scope = field(row, "scope");
+    let model = [field(scope, "model"), field(row, "model")]
+        .into_iter()
+        .find_map(label)
+        .filter(|_| label(field(scope, "surface")).is_none());
+    Some(only_for(quota, model.as_deref()))
 }
 
 /// A row's name, in the words of [`WINDOWS`] where its kind (else its group) names a period: "Weekly limit, Fable".
-/// A kind not known here is put in words: `burst_pool` is "Burst pool limit".
-fn row_name(row: &Value) -> String {
+/// A kind not known here is put in words: `burst_pool` is "Burst pool limit". And whether it is the plan's limit for
+/// everything in that period.
+fn row_name(row: &Value) -> (String, bool) {
     let first = |keys: &[&str]| keys.iter().find_map(|k| label(field(row, k)));
     let shown = first(&["displayname", "label", "title", "name"]);
     let kind = first(&["kind", "type", "window", "key", "id"]);
@@ -171,7 +188,8 @@ fn row_name(row: &Value) -> String {
         }
     }
     let what = what.join(", ");
-    match period {
+    let all = period.is_some() && what.is_empty() && !scoped;
+    let name = match period {
         // Not the limit for everything, though it does not say what it is for.
         Some(period) if what.is_empty() && scoped => format!("{period}, one part of the plan"),
         Some(period) if what.is_empty() => period.into(),
@@ -179,7 +197,8 @@ fn row_name(row: &Value) -> String {
         None if what.is_empty() => "Another limit".into(),
         None if what.to_lowercase().contains("limit") => what,
         None => format!("{what} limit"),
-    }
+    };
+    (name, all)
 }
 
 /// The short text of a field, or of the object it holds. One that could be an address is not taken.
@@ -282,7 +301,7 @@ pub(super) mod tests {
             Some(Plan::Quotas(vec![
                 json!({"name": "5-hour limit", "used_percent": 37.0, "resets": "2031-01-01T05:00:00.123456+00:00"}),
                 json!({"name": "Weekly limit", "used_percent": 62.5, "resets": "2031-01-08T00:00:00Z"}),
-                json!({"name": "Weekly limit, Sonnet", "used_percent": 0.0}),
+                json!({"name": "Weekly limit, Sonnet", "used_percent": 0.0, "for": {"model": "Sonnet"}}),
             ]))
         );
         // Another message of the program is not the answer.
@@ -314,9 +333,9 @@ pub(super) mod tests {
             Some(Plan::Quotas(vec![
                 json!({"name": "5-hour limit", "used_percent": 37.0, "resets": "2031-01-01T05:00:00Z"}),
                 json!({"name": "Weekly limit", "used_percent": 75.0, "resets": week}),
-                json!({"name": "Weekly limit, Opus", "used_percent": 0.0}),
-                json!({"name": "Weekly limit, Fable", "used_percent": 3.0, "resets": week}),
-                json!({"name": "Burst pool limit", "used_percent": 9.0}),
+                json!({"name": "Weekly limit, Opus", "used_percent": 0.0, "for": {"model": "Opus"}}),
+                json!({"name": "Weekly limit, Fable", "used_percent": 3.0, "resets": week, "for": {"model": "Fable"}}),
+                json!({"name": "Burst pool limit", "used_percent": 9.0, "for": "none"}),
             ]))
         );
         // The list alone is enough, and one that is no list changes nothing.
@@ -373,7 +392,28 @@ pub(super) mod tests {
             (json!({"kind": "someone@example.com"}), "Another limit"),
             (json!({}), "Another limit"),
         ] {
-            assert_eq!(row_name(&row), name, "{row}");
+            assert_eq!(row_name(&row).0, name, "{row}");
+        }
+    }
+
+    #[test]
+    fn a_limit_says_whose_turns_draw_on_it_only_where_its_row_does() {
+        for (row, of) in [
+            (json!({"kind": "weekly_all"}), Value::Null),
+            (
+                json!({"kind": "weekly_scoped", "scope": {"model": {"display_name": "Fable"}, "surface": null}}),
+                json!({"model": "Fable"}),
+            ),
+            (
+                json!({"kind": "weekly_scoped", "scope": {"surface": {"id": "code_review"}}}),
+                json!("none"),
+            ),
+            (json!({"kind": "weekly_scoped"}), json!("none")),
+            (json!({"kind": "burst_pool"}), json!("none")),
+        ] {
+            let mut said = row.clone();
+            said["percent"] = json!(1);
+            assert_eq!(listed(&said).unwrap()["for"], of, "{row}");
         }
     }
 

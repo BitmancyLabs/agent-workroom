@@ -109,6 +109,7 @@ RULES = [
     (ENGINE + "acp_used.rs", "flow:acp_use flow:pi_flow"),
     (ENGINE + "account*", "flow:accounts flow:account_fallback flow:account_limits flow:api_keys flow:server_password page:accounts"),
     (ENGINE + "plan_usage/*", "flow:account_limits flow:accounts page:accounts"),
+    (ENGINE + "kept_for_me.rs", "flow:kept_for_me flow:kept_over_restart flow:kept_limits flow:turn_line page:kept-for-me"),
     (ENGINE + "copilot_login.rs", "flow:accounts"),
     (ENGINE + "program_runs.rs", "page:accounts page:setup"),
     (ENGINE + "probe.rs", "flow:local_models flow:accounts page:local-models page:switch-agent"),

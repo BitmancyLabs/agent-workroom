@@ -1175,7 +1175,8 @@ aside. A program asks for that with `{"here": true}` in `POST /api/tasks/N/start
 `POST /api/tasks/N/move {"step": "ID"}` moves a task to a step of its own workflow, as dragging its card on a board
 will. It is the person's move: the record gets `task.move` with the step it left, the step it came to, the workflow
 and its hash, and the organization. The task's count of visits to the new step goes up by one, a wait is over, and
-the step's `enter` list runs.
+the step's `enter` list runs. A turn that the step it left had waiting in line does not start any more, and neither does
+it after an outcome you choose; a message that waits stays, for the agent the task has then.
 
 Refused:
 

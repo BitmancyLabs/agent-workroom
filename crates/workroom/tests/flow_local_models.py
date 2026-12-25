@@ -90,11 +90,12 @@ def local_models(base, others):
         check(rows["claude"]["usage"] == {"known": True, "source": "claude auth status", "signed_in": True, "method": "claude.ai", "expires": "2031-01-01T00:00:00Z",
                                             "quotas": [{"name": "5-hour limit", "used_percent": 37.0, "resets": "2031-01-01T05:00:00Z"},
                                                        {"name": "Weekly limit", "used_percent": 85.0, "resets": "2031-01-08T00:00:00Z"},
-                                                       {"name": "Weekly limit, Fable", "used_percent": 3.0, "resets": "2031-01-08T00:00:00Z"}]},
+                                                       {"name": "Weekly limit, Fable", "used_percent": 3.0, "resets": "2031-01-08T00:00:00Z", "for": {"model": "Fable"}}]},
               "Claude Code's usage is what it says of its sign-in (signed in, how and until when) and how much of its plan is used, each limit once", json.dumps(rows["claude"]["usage"]))
         check(rows["antigravity"]["usage"] == {"known": True, "source": "agy usage --json", "quotas": [
-                  {"name": "Gemini, 5-hour", "used_percent": 25.0, "resets": "2031-01-01T00:00:00Z"},
-                  {"name": "Gemini, weekly", "used_percent": 60.0}, {"name": "Claude/GPT, weekly", "used_percent": 0.0}]},
+                  {"name": "Gemini, 5-hour", "used_percent": 25.0, "resets": "2031-01-01T00:00:00Z", "for": {"model": "Gemini"}},
+                  {"name": "Gemini, weekly", "used_percent": 60.0, "for": {"model": "Gemini"}},
+                  {"name": "Claude/GPT, weekly", "used_percent": 0.0, "for": {"model": "Claude/GPT"}}]},
               "Antigravity CLI's usage is its plan's quotas, each named by its group of models and its window,", json.dumps(rows["antigravity"]["usage"]))
         check(rows["copilot"]["usage"]["known"] is False and rows["copilot"]["usage"].get("why"),
               "a program that cannot say its usage is shown as unknown, with why", json.dumps(rows["copilot"]["usage"]))

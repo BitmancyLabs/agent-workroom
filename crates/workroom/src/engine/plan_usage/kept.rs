@@ -10,7 +10,8 @@
 //! - One account is asked by one program at a time: whoever else wants the answer waits for that one.
 //!
 //! The key of an answer names the program and the sign-in file's time (`super::usage`), so numbers of one sign-in are
-//! never shown for another. Nothing is kept on disk.
+//! never shown for another. Nothing is kept on disk here: how much of each limit is used is, for the part of a plan the
+//! person keeps for themselves (`kept_for_me.rs`).
 
 use std::collections::HashMap;
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
@@ -52,6 +53,8 @@ pub(super) struct Told {
     pub why: Option<String>,
     /// It is being asked again: a newer answer comes soon.
     pub asking: bool,
+    /// Its last answer was that there is nothing to tell, which is no failure.
+    pub none: bool,
 }
 
 #[derive(Default)]
@@ -70,8 +73,11 @@ struct Kept {
 impl Kept {
     fn due(&self, now: i64) -> bool {
         let wait = (AGE << self.fails.saturating_sub(1).min(8)).min(LONGEST_WAIT);
-        // A clock set back is no reason to wait longer.
-        self.tried.is_none_or(|t| now < t || now - t >= wait)
+        // A clock set back is no reason to wait longer, and a window that has started again since is asked about at once.
+        self.tried.is_none_or(|t| {
+            let again = |(_, all): &(i64, Vec<Value>)| all.iter().any(|q| started_again(q, t, now));
+            now < t || now - t >= wait || self.last.as_ref().is_some_and(again)
+        })
     }
 
     fn told(&self, now: i64) -> Told {
@@ -81,6 +87,7 @@ impl Kept {
             ..Told::default()
         };
         let Some((at, quotas)) = &self.last else {
+            told.none = self.tried.is_some() && self.fails == 0;
             return told;
         };
         if now - at < KEEP {
@@ -129,6 +136,11 @@ pub(super) static SHELF: LazyLock<Shelf> = LazyLock::new(Shelf::default);
 impl Shelf {
     fn lock(&self) -> MutexGuard<'_, All> {
         self.all.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Whether what is kept under `key` is too old to go by, and may be asked again.
+    pub(super) fn due(&self, key: &str, now: i64) -> bool {
+        self.lock().by_key.get(key).is_none_or(|k| k.due(now))
     }
 
     /// What is told under `key` at `now`. The program is asked with `ask` when it is due: in the background when
@@ -326,18 +338,21 @@ mod tests {
             json!({"name": "Weekly limit", "resets": T + 90_000}),
         ];
         s.told("k", T, true, move || Plan::Quotas(both));
+        // Asked about again as soon as a window has started again, once.
+        assert!(s.due("other", T) && !s.due("k", T + 99) && s.due("k", T + 100));
         let failed = || Plan::Failed("down".into());
         assert_eq!(s.told("k", T + 99, true, failed).quotas.len(), 2);
         let after = s.told("k", T + 100, true, failed);
         assert_eq!(after.quotas.len(), 1, "a window that started again");
+        assert!(!s.due("k", T + 101) && !after.none);
         let day = s.told("k", T + KEEP, true, failed);
         assert!(day.quotas.is_empty() && day.as_of.is_none() && day.why.is_some());
         // An answer that there is nothing to tell takes older numbers away.
         s.told("n", T, true, || quotas(1));
         let none = s.told("n", T + 1, true, || Plan::Nothing("no plan".into()));
         assert_eq!(
-            (none.quotas.len(), none.why.as_deref()),
-            (0, Some("no plan"))
+            (none.quotas.len(), none.why.as_deref(), none.none),
+            (0, Some("no plan"), true)
         );
     }
 

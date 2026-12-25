@@ -82,6 +82,10 @@ pub(super) struct Extra {
     pub from_line: bool,
     /// The turn goes on with one that just ended, started again by Workroom: it waits in front of the others.
     pub front: bool,
+    /// It was that when it began to wait in line, and still goes on with a turn that was cut.
+    pub goes_on: bool,
+    /// What Workroom asks for with the turn comes of what the person pressed (Update, Finish): it is a turn they asked for.
+    pub for_person: bool,
     /// The text files are summaries the project's coordinator handed on with a task it made (`lead_choices.rs`): the
     /// agent is not told that the person attached them.
     pub by_lead: bool,
@@ -464,6 +468,7 @@ impl Engine {
             json!({"queued": self.queued(task_id)?}),
         );
         self.note_referred(task_id, "person", referred);
+        self.let_go_for_person(task_id);
         // The turn may have ended while this was stored.
         self.send_queued(task_id);
         let mut view = self.task_view(task_id)?;

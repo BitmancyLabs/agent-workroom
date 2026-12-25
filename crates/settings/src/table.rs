@@ -28,8 +28,8 @@ pub enum Shape {
     },
     /// The ids of accounts, in order ([`fallback_ok`]).
     Accounts,
-    /// Accounts, each with a number: `ID=N`, split at commas ([`turns_words`]).
-    AccountTurns,
+    /// Accounts, each with a number: `ID=N`, split at commas ([`numbered_words`]).
+    AccountNumbers(Numbered),
     /// A list, its items joined by this mark.
     List(&'static str),
     /// A word or a path, checked where it is used.
@@ -385,7 +385,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 8] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and docs/settings.md show them.
-pub const SETTINGS: [Setting; 45] = [
+pub const SETTINGS: [Setting; 46] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -655,13 +655,24 @@ pub const SETTINGS: [Setting; 45] = [
     Setting::new(
         TURNS_AT_ONCE,
         "WORKROOM_AGENT_TURNS_AT_ONCE",
-        Shape::AccountTurns,
-        "how many turns may run at once on an account or model server, each as ID=N, split at commas (qwen=1,claude=3); more wait in line, oldest first. Accounts on one model server of your own share its smallest number; turns that only read count, quick chats never wait (default none: no limit)",
+        Shape::AccountNumbers(TURNS),
+        "how many turns may run at once on an account or model server, each as ID=N, split at commas (qwen=1,claude=3); more wait in line, oldest first. Accounts on one model server of your own share its smallest number; turns that only read count, quick chats never wait for it (default none: no limit)",
     )
     .page(
         "agent",
         "Turns at once on an account",
-        "How many turns may run at once on an account or model server: its id, =, and the number, such as qwen=1. More wait in line and start by themselves, oldest first. Turns that only read count too; quick chats and coordinators never wait. An account not named has no limit.",
+        "How many turns may run at once on an account or model server: its id, =, and the number, such as qwen=1. More wait in line and start by themselves, oldest first. Turns that only read count too; quick chats and coordinators never wait for it. An account not named has no limit.",
+    ),
+    Setting::new(
+        KEEP_FOR_ME,
+        "WORKROOM_AGENT_KEEP_FOR_ME",
+        Shape::AccountNumbers(PERCENT),
+        "the last percent of each limit of an account's plan that you keep for yourself, each as ID=N, split at commas (claude=20): past it, turns you did not ask for wait in line until the limit resets. An account whose program does not say how much is used holds nothing back (default none)",
+    )
+    .page(
+        "agent",
+        "Kept for you",
+        "The last percent of each limit of an account's plan that you keep for yourself: its id, =, and the number, such as claude=20. Past it, turns you did not ask for (a workflow's step, a schedule, another agent's message) wait in line until the limit resets; what you write or start goes ahead. Accounts shows it too, and which accounts say how much is used: the others hold nothing back.",
     ),
     Setting::new(
         MACHINE_TURNS,
@@ -1103,7 +1114,7 @@ pub(super) fn check_value(s: &Setting, v: &str) -> Result<(), String> {
             .map(|_| ())
             .map_err(|_| format!("{key} is not a port number: {v}")),
         Shape::Accounts => fallback_ok(v).map_err(|why| format!("{key}: {why}")),
-        Shape::AccountTurns => turns_words(v)
+        Shape::AccountNumbers(of) => numbered_words(v, of)
             .map(|_| ())
             .map_err(|why| format!("{key}: {why}")),
         Shape::Count { most, unit, zero } => v

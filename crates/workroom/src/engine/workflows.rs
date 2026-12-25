@@ -953,6 +953,9 @@ impl Engine {
                 format!("the move could not be written to the record ({e}), so the task was not moved"),
             )
         })?;
+        if from != to {
+            self.turn_stays_behind(task_id, step)?;
+        }
         self.db(|c| {
             db::exec(
                 c,
@@ -1005,6 +1008,61 @@ impl Engine {
             json!({"ok": true, "step": to, "from": from, "again": again, "visits": count, "message": message,
                 "task": self.row("tasks", task_id)?}),
         )
+    }
+
+    /// The person moves an item by hand into another step, `to`: the turn its agent waited in line for (`turn_line.rs`)
+    /// is of the step it leaves, and does not start any more. Where `to` starts its agent first of all, that turn takes the
+    /// place over instead. What Workroom itself asks for stays, also where it was joined to that turn, and so does a
+    /// message: one of the person's that waited behind the turn has its place now, or else one of another agent's that
+    /// starts the item's agent, and goes to the agent the item has then. The caller holds `starting`.
+    pub(super) fn turn_stays_behind(&self, task_id: i64, to: &Value) -> R<()> {
+        if to["on"]["enter"][0] == "start_agent" {
+            return Ok(());
+        }
+        let sql = "SELECT prompt, extra, (SELECT id FROM queued WHERE task_id = ?1 AND held = 0 \
+                   ORDER BY now DESC, pos, id LIMIT 1) AS message FROM turn_line WHERE task_id = ?1 AND how = 'turn'";
+        let asks = |extra: &Value| composer::Extra::from_stored(extra).ask != writer::Ask::Nothing;
+        let Some(row) = self.db(|c| db::one(c, sql, params![task_id]))? else {
+            return Ok(());
+        };
+        let text = |key: &str| row[key].as_str().unwrap_or("");
+        let extra: Value = serde_json::from_str(text("extra")).unwrap_or_default();
+        if asks(&extra) {
+            return Ok(());
+        }
+        let first = text("prompt").split_once(turn_line::THEN);
+        let on_enter = to["on"]["enter"].as_array();
+        let waits_for_person =
+            on_enter.is_some_and(|does| does.contains(&json!("wait_for_person")));
+        let (how, prompt, extra) = match first.filter(|_| asks(&extra["first"])) {
+            Some((asked, _)) => ("turn", asked, extra["first"].to_string()),
+            None if row["message"].is_i64() => ("message", "", String::new()),
+            // An ended item takes none, and one that waits for the person is given it once they have chosen: with a place
+            // in the line it would not be among what needs them.
+            None if to["final"] != json!(true)
+                && !waits_for_person
+                && self.message_wakes(task_id) =>
+            {
+                ("wake", "", String::new())
+            }
+            None => ("", "", String::new()),
+        };
+        self.db(|c| {
+            if how.is_empty() {
+                let sql = "DELETE FROM turn_line WHERE task_id = ?1";
+                return db::exec(c, sql, params![task_id]);
+            }
+            // Workroom's from here on; and that the person let the old turn go is not said of another agent's message.
+            db::exec(
+                c,
+                "UPDATE turn_line SET how = ?2, prompt = ?3, extra = ?4, queued = ?5, preface = '', request = '', again = '', \
+                 by = 'workroom', principal = '', now = CASE ?2 WHEN 'wake' THEN 0 ELSE now END WHERE task_id = ?1",
+                params![task_id, how, prompt, extra, row["message"].as_i64().unwrap_or(0)],
+            )
+        })?;
+        self.does_not_go_on(task_id);
+        self.line_changed();
+        Ok(())
     }
 
     /// The moves an item made, oldest first, as its conversation says each: `from`, `to` and `by`.

@@ -27,6 +27,9 @@ impl Extra {
         if self.server_cuts > 0 {
             v["server_cuts"] = json!(self.server_cuts);
         }
+        if self.front || self.goes_on {
+            v["goes_on"] = json!(true);
+        }
         self.ask_stored(&mut v);
         v
     }
@@ -36,6 +39,7 @@ impl Extra {
         if self.ask != super::writer::Ask::Nothing {
             v["ask"] = json!(self.ask.word());
             v["not_writer"] = json!(self.not_writer);
+            v["for_person"] = json!(self.for_person);
         }
     }
 
@@ -137,6 +141,8 @@ impl Extra {
             message: false,
             from_line: false,
             front: false,
+            goes_on: v["goes_on"] == json!(true),
+            for_person: v["for_person"] == json!(true),
             by_lead: v["by_lead"] == json!(true),
             ask: super::writer::Ask::of(v["ask"].as_str().unwrap_or("")),
             not_writer: v["not_writer"] == json!(true),

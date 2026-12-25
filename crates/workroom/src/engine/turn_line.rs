@@ -13,7 +13,7 @@
 //!   files are copied. The place is taken there and kept until the turn is written or its start fails, so two starts
 //!   never get the same one. A start that has to wait is no error: it gives [`IN_LINE`] for the turn's id.
 //! - **A side question never stands in line** (`aside.rs`): with no room it is refused, and says so.
-//! - **Quick chats and a project's coordinator never wait**; an answer to an agent's question goes into the turn that
+//! - **Quick chats and a project's coordinator never wait for room**; an answer to an agent's question goes into the turn that
 //!   asked and starts none. They count on their account and not on the machine, as a turn that only reads does.
 //! - **The next one starts** when a turn ends, when the person changes the line, and with the schedules' look every
 //!   few seconds, which sees a changed limit and memory that came free (`Engine::line_soon`).
@@ -26,6 +26,10 @@
 //!   keeps its tasks' places without holding up those behind them. For its server a quick chat waits here too, and for
 //!   nothing else. Whatever else refuses a start (a budget, say) is asked when the turn's time comes; the task
 //!   then leaves the line and says why.
+//! - **A turn the person did not ask for** waits here too while they keep the rest of its account's plan for themselves
+//!   (`kept_for_me.rs`), and holds up nobody behind it: a coordinator's own turn as well, and with no limit set. Who asked
+//!   is decided where the turn starts and kept in its row, so a restart makes nobody's turn the person's. They can let
+//!   one go, and what they write to its task does.
 //! - While Workroom waits to restart (`restart.rs`) the line starts nothing, and every task keeps its place. What was to
 //!   start meanwhile and is kept for after the restart never began: it takes no room, and asks here behind the line.
 
@@ -250,7 +254,10 @@ struct Entry {
     task_id: i64,
     account: String,
     access: Access,
+    /// The person said to start it without waiting for room.
     now: bool,
+    /// They let it use the part of its account's plan they keep for themselves, with that or by writing to its task.
+    let_go: bool,
     row: Value,
 }
 
@@ -261,6 +268,7 @@ impl Entry {
             account: row["account"].as_str().unwrap_or("").to_string(),
             access: Access::of_row(&row),
             now: row["now"] == json!(1),
+            let_go: row["now"] != json!(0),
             row,
         }
     }
@@ -272,7 +280,8 @@ impl Entry {
 
 /// What else than room keeps a turn of the line from starting.
 struct Held {
-    /// The word of it: `server` for a model server that is off, `held` for anything else.
+    /// The word of it: `server` for a model server that is off, `kept` for a plan whose rest the person keeps for
+    /// themselves, `held` for anything else.
     what: &'static str,
     why: String,
 }
@@ -478,14 +487,86 @@ impl Engine {
             return Some("its workflow is acting on it".into());
         }
         // Another agent's message starts nothing while the item waits for the person, or for room in its workflow.
-        let task = self
+        let woken = self
             .row("tasks", e.task_id)
             .ok()
-            .filter(|_| e.text("how") == "wake")?;
-        if !actions::Flow::of(&task).waiting_for_person().is_empty() {
-            return Some("its workflow waits for you first".into());
+            .filter(|_| e.text("how") == "wake");
+        if let Some(task) = woken {
+            if !actions::Flow::of(&task).waiting_for_person().is_empty() {
+                return Some("its workflow waits for you first".into());
+            }
+            if task_facts::waits_for_room(&task) {
+                return Some("its workflow waits for room first".into());
+            }
         }
-        task_facts::waits_for_room(&task).then(|| "its workflow waits for room first".into())
+        // Last, as the one of these that the person can let go.
+        self.plan_holds(e)
+            .map(|(_, why)| Held { what: "kept", why })
+    }
+
+    /// The account whose rest the person keeps for themselves, and why that holds this turn of the line now.
+    fn plan_holds(&self, e: &Entry) -> Option<(String, String)> {
+        // As its start will read them.
+        let anew = writer::put_anew(e.text("by"), !e.text("again").is_empty());
+        let kept = (!e.let_go && !kept_for_me::row_of_person(&e.row))
+            .then(|| self.runs_next(e.task_id, &composer::Extra::stored_in(&e.row), anew))
+            .flatten()
+            .and_then(|(account, model)| Some((self.kept_back(&account, &model)?, account)));
+        self.kept_found(e.task_id, kept.as_ref().map(|(k, _)| k));
+        let (kept, account) = kept?;
+        let why = kept.why(&self.account_name(&account));
+        Some((account, why))
+    }
+
+    /// Whether the person asked for a turn that is to start, or let it go: the part of a plan they keep for themselves
+    /// is for it too. So is it for one that goes on where it was cut.
+    pub(super) fn asked_for(&self, task_id: i64, by: &str, extra: &composer::Extra) -> bool {
+        if extra.from_line {
+            return self
+                .line_entry(task_id)
+                .is_none_or(|e| e.let_go || kept_for_me::row_of_person(&e.row));
+        }
+        let goes_on = extra.front || extra.goes_on;
+        goes_on
+            || extra.message
+            || extra.queued.is_some()
+            || extra.for_person
+            || kept_for_me::asked_by_person(by, &acting::acting_for().unwrap_or_default())
+    }
+
+    /// The person asked something of a task whose turn waits for the part of a plan they keep for themselves: that turn
+    /// comes first, so it starts now, and uses that part. Room it still waits for.
+    pub(super) fn let_go_for_person(&self, task_id: i64) {
+        let Some(e) = self.line_entry(task_id) else {
+            return;
+        };
+        let Some((account, _)) = self.plan_holds(&e) else {
+            return;
+        };
+        let let_go = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE turn_line SET now = 2 WHERE task_id = ?1 AND now = 0",
+                params![task_id],
+            )
+        });
+        if let_go.is_ok_and(|n| n > 0) {
+            let words = format!(
+                "You asked for something here, so the turn that waited goes first and does not wait any more: it uses the part of {} \
+                 you keep for yourself.",
+                self.account_name(&account)
+            );
+            self.tell(task_id, e.row["session_id"].as_i64().unwrap_or(0), &words);
+            self.line_changed();
+            self.line_soon();
+        }
+    }
+
+    /// While the rest of a plan is kept and turns wait for it: whether its limit has reset, or less of it is used.
+    pub(super) fn plans_look(self: &Arc<Self>) {
+        let line = self.line_entries().unwrap_or_default();
+        let holding = line.iter().filter_map(|e| self.plan_holds(e));
+        self.plans_tick(holding.map(|(account, _)| account).collect());
     }
 
     /// The line, walked. A `coming` turn is walked with it, behind it or in front of it, and its verdict is given
@@ -651,6 +732,12 @@ impl Engine {
                 || w.prompt.to_string(),
                 |e| format!("{}{THEN}{}", w.prompt, e.text("prompt")),
             );
+            // With what is asked first, which stays where the turn's step is left by hand (`turn_stays_behind`).
+            let extra = joined.map_or(stored.clone(), |e| {
+                let mut its: Value = serde_json::from_str(e.text("extra")).unwrap_or_default();
+                its["first"] = w.extra.stored_whole();
+                its.to_string()
+            });
             let old = |key: &str, new: &str| {
                 joined.map_or_else(|| new.to_string(), |e| e.text(key).to_string())
             };
@@ -678,7 +765,7 @@ impl Engine {
                         w.task_id, w.sid, w.extra.front, now(), how, w.account, w.access.keeps_nothing(), queued,
                         if how == "turn" { prompt.as_str() } else { "" },
                         old("preface", w.preface), old("request", &w.extra.request), old("by", w.by),
-                        old("principal", &principal), old("extra", &stored), again, cut.chain, cut.hop,
+                        old("principal", &principal), extra, again, cut.chain, cut.hop,
                         old(people::FIELD, &person), w.access.tries()
                     ],
                 )
@@ -728,16 +815,19 @@ impl Engine {
                 w.task_id,
                 w.sid,
                 &format!(
-                    "{}: {}. It starts by itself {}.",
+                    "{}: {}{}",
                     said["words"].as_str().unwrap_or("Waiting for room"),
                     said["why"].as_str().unwrap_or(""),
-                    if said["for"] == "server" {
-                        "once the server answers"
-                    } else {
-                        "when there is room"
+                    match said["for"].as_str() {
+                        // Its reason says when.
+                        Some("kept") => ".",
+                        Some("server") => ". It starts by itself once the server answers.",
+                        _ => ". It starts by itself when there is room.",
                     }
                 ),
             );
+        } else if message || w.extra.for_person {
+            self.let_go_for_person(w.task_id);
         }
         self.line_changed();
         Ok(())
@@ -995,10 +1085,11 @@ impl Engine {
         self.line_acted(task_id)
     }
 
-    /// The person starts one now, whatever the limits say. What else holds it still does.
+    /// The person starts one now, whatever the limits say and whatever they keep of a plan. What else holds it still
+    /// does.
     pub fn line_now(&self, task_id: i64) -> R<Value> {
         let e = self.waits_or_not_found(task_id)?;
-        if let Some(held) = self.line_held(&e) {
+        if let Some(held) = self.line_held(&e).filter(|h| h.what != "kept") {
             return Err(conflict(format!("it cannot start now: {}", held.why)));
         }
         self.db(|c| {
@@ -1068,7 +1159,8 @@ impl Engine {
     // ------------------------------------------------------------------ how it reads
 
     /// Every task that waits in line, with what is shown of it: `ahead` (how many before it wait for the same),
-    /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server` or `held`), and both in words.
+    /// `for` (`account`, `turns`, `memory`, or, for something else than room, `server`, `kept` or `held`), and both in
+    /// words.
     pub(super) fn line_view(&self) -> HashMap<i64, Value> {
         let room = lock(&self.room);
         if self.line_entries().map_or(true, |l| l.is_empty()) {
@@ -1099,6 +1191,7 @@ impl Engine {
                 };
                 let words = match v {
                     Verdict::Held if what == "server" => "Waiting for its model server".to_string(),
+                    Verdict::Held if what == "kept" => "Waiting for a limit to reset".to_string(),
                     Verdict::Held => "Waiting in line".to_string(),
                     _ => format!("Waiting for room: {}", task_facts::place_words(ahead)),
                 };
@@ -1609,6 +1702,146 @@ mod tests {
         // Closed, it is out of the line.
         e.set_task(a.0, TaskState::Discarded, "");
         assert_eq!(order(&e), [cut.0, b.0]);
+    }
+
+    #[test]
+    fn what_the_person_keeps_of_a_plan_holds_only_the_turns_they_did_not_ask_for() {
+        let (_dir, e) = engine("turn-line-kept", "keep_for_me = \"claude=20\"\n");
+        let plain = composer::Extra::default;
+        let tells = |quotas: Value| {
+            let usage = json!({ "quotas": quotas });
+            e.plan_told("claude", &json!({}), &usage, e.plans_void());
+        };
+        let reads = |t: (i64, i64), key: &str| {
+            let said = e.line_view().remove(&t.0).unwrap();
+            said[key].as_str().unwrap().to_string()
+        };
+        tells(json!([
+            {"name": "5-hour limit", "used_percent": 37.0, "resets": "2099-01-01T00:00:00Z"},
+            {"name": "Weekly limit", "used_percent": 85.0, "resets": "2099-01-08T00:00:00Z"}]));
+        let (step, wake, theirs, cut) = (task(&e), task(&e), task(&e), task(&e));
+        line_up(&e, step, "work", "workflow:o/w", plain());
+        acting::with_principal("message:3", || {
+            line_up(&e, wake, "answer", "workroom", plain())
+        });
+        acting::with_principal("person", || {
+            line_up(&e, theirs, "work", "workflow:o/w", plain())
+        });
+        let goes_on = composer::Extra {
+            front: true,
+            ..plain()
+        };
+        line_up(&e, cut, "go on", "workflow:o/w", goes_on);
+        assert_eq!(
+            [step, wake, theirs, cut].map(|t| reads(t, "for")),
+            ["kept", "kept", "", ""]
+        );
+        let why = reads(step, "why");
+        assert!(
+            why.contains("the last 20% of")
+                && why.contains("“Weekly limit” is 85% used")
+                && why.contains("when the limit resets, "),
+            "{why}"
+        );
+        // Another agent that asks it is told until when, and by the row alone.
+        assert!(e.kept_in_line(wake.0).is_some() && e.kept_in_line(theirs.0).is_none());
+        // One model's own limit holds the turns on it, and those whose model is not known.
+        tells(
+            json!([{"name": "Weekly limit, Opus", "used_percent": 85.0, "for": {"model": "Opus"}}]),
+        );
+        let on = |t: (i64, i64), model: &str| {
+            let sql = "UPDATE tasks SET model = ?1 WHERE id = ?2";
+            e.db(|c| db::exec(c, sql, params![model, t.0])).unwrap();
+        };
+        on(step, "sonnet");
+        assert_eq!([step, wake].map(|t| reads(t, "for")), ["", "kept"]);
+        on(step, "claude-opus-5-6");
+        assert_eq!(reads(step, "for"), "kept");
+        // What the person asks of a held task lets its turn go, and so does "Start it now anyway"; nothing else does.
+        e.let_go_for_person(step.0);
+        e.line_now(wake.0).unwrap();
+        assert_eq!([step, wake].map(|t| reads(t, "for")), ["", ""]);
+        assert_eq!(
+            [step, wake].map(|t| e.line_entry(t.0).unwrap().now),
+            [false, true]
+        );
+        // What Workroom asks for before it, for something the person pressed, does too.
+        let combine = |t: (i64, i64), for_person: bool| {
+            let extra = composer::Extra {
+                ask: writer::Ask::Combine,
+                for_person,
+                ..plain()
+            };
+            line_up(&e, t, "Combine these.", "workroom", extra);
+        };
+        let (agents, pressed) = (task(&e), task(&e));
+        for t in [agents, pressed] {
+            line_up(&e, t, "work", "workflow:o/w", plain());
+        }
+        combine(agents, false);
+        combine(pressed, true);
+        assert_eq!([agents, pressed].map(|t| reads(t, "for")), ["kept", ""]);
+        let new = task(&e);
+        combine(new, true);
+        assert_eq!(reads(new, "for"), "");
+    }
+
+    /// A move by hand takes the old step's turn out of the line, and nothing else.
+    #[test]
+    fn a_step_that_is_left_by_hand_leaves_its_messages_and_not_its_turn() {
+        let (_dir, e) = engine("turn-line-left", "[machine]\nturns = \"1\"\n");
+        let plain = composer::Extra::default;
+        let (silent, starts) = (json!({}), json!({"on": {"enter": ["start_agent"]}}));
+        let how = |t: (i64, i64)| e.line_entry(t.0).map(|x| x.text("how").to_string());
+        let [turn, over, behind, wake, combine] = [(); 5].map(|()| task(&e));
+        for t in [turn, over, behind] {
+            line_up(&e, t, "the old step's words", "workflow:o/w", plain());
+        }
+        let message = composer::Extra {
+            message: true,
+            ..plain()
+        };
+        line_up(&e, behind, "for whoever is next", "person", message);
+        let ask = composer::Extra {
+            ask: writer::Ask::Combine,
+            ..plain()
+        };
+        line_up(&e, combine, "Combine these.", "workroom", ask);
+        line_up(&e, wake, "answer", "workroom", plain());
+        let sql = "UPDATE turn_line SET how = 'wake' WHERE task_id = ?1";
+        e.db(|c| db::exec(c, sql, params![wake.0])).unwrap();
+        for t in [turn, behind, wake, combine] {
+            e.turn_stays_behind(t.0, &silent).unwrap();
+        }
+        e.turn_stays_behind(over.0, &starts).unwrap();
+        assert_eq!(how(turn), None);
+        assert_eq!(
+            [over, behind, wake, combine].map(|t| how(t).unwrap()),
+            ["turn", "message", "wake", "turn"]
+        );
+        let its = e.line_entry(behind.0).unwrap();
+        assert_eq!(its.row["queued"], e.queued(behind.0).unwrap()[0]["id"]);
+        assert_eq!(its.text("prompt"), "");
+        // What an Update asks was joined to the turn that waited: it stays alone, as the person's.
+        let update = task(&e);
+        line_up(&e, update, "the step's words", "workflow:o/w", plain());
+        let ask = composer::Extra {
+            ask: writer::Ask::Combine,
+            for_person: true,
+            ..plain()
+        };
+        line_up(&e, update, "Combine these.", "workroom", ask);
+        e.turn_stays_behind(update.0, &silent).unwrap();
+        let its = e.line_entry(update.0).unwrap();
+        assert_eq!(
+            (its.text("prompt"), its.text("by")),
+            ("Combine these.", "workroom")
+        );
+        assert_eq!(
+            composer::Extra::stored_in(&its.row).ask,
+            writer::Ask::Combine
+        );
+        assert!(kept_for_me::row_of_person(&its.row));
     }
 
     #[test]

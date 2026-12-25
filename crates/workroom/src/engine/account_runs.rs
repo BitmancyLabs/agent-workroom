@@ -115,6 +115,10 @@ impl Engine {
                 // What the program says of itself may have changed: every kept answer is asked again.
                 said::forget();
                 plan_usage::forget();
+                // A new sign-in may be another plan: what the one before had used holds nothing any more.
+                if run.what == What::SignIn && code == Some(0) {
+                    me.plan_void(&run.account);
+                }
                 let detail =
                     json!({"account": run.account, "what": run.what.word(), "exit_code": code});
                 me.happened(

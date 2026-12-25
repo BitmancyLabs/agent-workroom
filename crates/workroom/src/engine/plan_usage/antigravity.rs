@@ -26,7 +26,7 @@ pub(super) fn ask(program: &Path, version_line: Option<&str>) -> Plan {
             ))
         }
         None => {
-            return Plan::Nothing(format!(
+            return Plan::Failed(format!(
                 "its version is not known; `agy usage --json` is there from {a}.{b}.{c}"
             ))
         }
@@ -57,7 +57,8 @@ fn parse(text: &str) -> Plan {
     let quotas = grouped(&v).unwrap_or_else(|| {
         let mut found = Vec::new();
         walk(&v, None, 0, &mut found);
-        found
+        // What such a number is for is not known.
+        found.into_iter().map(|q| only_for(q, None)).collect()
     });
     quotas_or(
         quotas.into_iter().take(MAX_QUOTAS).collect(),
@@ -111,7 +112,9 @@ fn grouped(v: &Value) -> Option<Vec<Value>> {
                 (of, window) => window.or(of.clone()).unwrap_or_else(|| "Quota".into()),
             };
             let used = Used::Percent((1.0 - left) * 100.0);
-            quotas.push(quota(&name, used, field(bucket, "resettime")));
+            // The group's own models draw on it; those of a group without a name are not known.
+            let row = quota(&name, used, field(bucket, "resettime"));
+            quotas.push(only_for(row, of.as_deref()));
         }
     }
     Some(quotas)
@@ -263,10 +266,10 @@ mod tests {
         assert_eq!(
             quotas(answer),
             [
-                json!({"name": "Gemini, 5-hour", "used_percent": 37.0, "resets": "2031-01-01T05:00:00Z"}),
-                json!({"name": "Gemini, weekly", "used_percent": 85.0}),
-                json!({"name": "Claude/GPT, weekly", "used_percent": 0.0}),
-                json!({"name": "Claude/GPT, Burst", "used_percent": 100.0}),
+                json!({"name": "Gemini, 5-hour", "used_percent": 37.0, "resets": "2031-01-01T05:00:00Z", "for": {"model": "Gemini"}}),
+                json!({"name": "Gemini, weekly", "used_percent": 85.0, "for": {"model": "Gemini"}}),
+                json!({"name": "Claude/GPT, weekly", "used_percent": 0.0, "for": {"model": "Claude/GPT"}}),
+                json!({"name": "Claude/GPT, Burst", "used_percent": 100.0, "for": {"model": "Claude/GPT"}}),
             ]
         );
         // The same under other places and spellings; names that may be an address are not shown.
@@ -274,7 +277,7 @@ mod tests {
             "buckets": [{"bucketId": "b", "window": "weekly", "remainingFraction": 0.5}]}]}}"#;
         assert_eq!(
             quotas(camel),
-            [json!({"name": "weekly", "used_percent": 50.0})]
+            [json!({"name": "weekly", "used_percent": 50.0, "for": "none"})]
         );
         // Groups that say nothing of what is left are no numbers.
         let empty = r#"{"groups": [{"name": "Gemini", "buckets": [{"bucket_id": "b"}]}]}"#;
@@ -298,8 +301,8 @@ mod tests {
             kept,
             [
                 json!({"name": "gemini-3-pro", "used": 120.0, "limit": 500.0, "remaining": 380.0,
-                 "resets": "2031-01-01T00:00:00Z"}),
-                json!({"name": "quotas", "remaining_fraction": 0.25, "resets": 1924992000}),
+                 "resets": "2031-01-01T00:00:00Z", "for": "none"}),
+                json!({"name": "quotas", "remaining_fraction": 0.25, "resets": 1924992000, "for": "none"}),
             ]
         );
         let text = json!(kept).to_string();
@@ -313,8 +316,8 @@ mod tests {
                               "daily": {"Used": 3, "Max": 10}}}"#,
             ),
             [
-                json!({"name": "daily", "used": 3.0, "limit": 10.0}),
-                json!({"name": "weekly", "used_percent": 40.0, "resets": "2031-01-08 00:00"}),
+                json!({"name": "daily", "used": 3.0, "limit": 10.0, "for": "none"}),
+                json!({"name": "weekly", "used_percent": 40.0, "resets": "2031-01-08 00:00", "for": "none"}),
             ]
         );
     }
@@ -349,7 +352,8 @@ mod tests {
         assert!(
             matches!(ask(none, Some("1.5.21")), Plan::Nothing(why) if why.contains("from 1.5.22"))
         );
-        assert!(matches!(ask(none, None), Plan::Nothing(_)));
+        // Not knowing it is no answer: older numbers may still be true.
+        assert!(matches!(ask(none, None), Plan::Failed(_)));
         assert!(
             matches!(ask(none, Some("1.5.22")), Plan::Failed(why) if why.contains("could not be asked"))
         );

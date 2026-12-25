@@ -228,11 +228,17 @@ impl Engine {
         self.finish_leaves(row, &format!("{}. {why}", text(row, "why")), &kind);
     }
 
+    /// Whether the task waits in line for room. A turn held for the part of a plan the person keeps is none of its
+    /// combining, which they asked for: another agent wrote to it, say, and that may wait for days (`kept_for_me.rs`).
+    fn combines_when_room(&self, task_id: i64) -> bool {
+        self.in_line(task_id) && self.kept_in_line(task_id).is_none()
+    }
+
     /// Whether something of the task still runs, or waits to: its combining is not over.
     fn finish_at_work(&self, task_id: i64) -> bool {
         lock(&self.finish_line.combining).get(&task_id) == Some(&true)
             || self.finish_busy(task_id).is_some()
-            || self.in_line(task_id)
+            || self.combines_when_room(task_id)
             || self.turn_held(task_id)
             || !matches!(
                 self.db(|c| {
@@ -518,7 +524,7 @@ impl Engine {
             None if self.quick_after_runs(task_id) => {
                 format!("combined with {}, waits for its quick check", newer)
             }
-            _ if self.in_line(task_id) => {
+            _ if self.combines_when_room(task_id) => {
                 format!("its agent combines it with {} when there is room", newer)
             }
             _ => format!("its agent combines it with {}", newer),

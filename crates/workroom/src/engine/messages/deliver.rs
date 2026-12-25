@@ -58,6 +58,13 @@ impl Engine {
             return format!("item {to}'s agent is given your message at its next turn, or when it reads its messages");
         }
         let in_line = || {
+            if let Some(kept) = self.kept_in_line(to) {
+                return format!(
+                    "item {to} waits in line: the person keeps the rest of its account's plan for themselves; its agent \
+                     starts by itself {}, and is given your message then. That is no error: do not send it again",
+                    kept.starts()
+                );
+            }
             format!(
                 "item {to} waits in line for room on its account or on the machine; its agent starts by itself when \
                  there is room, and is given your message then. That is no error: do not send it again"
