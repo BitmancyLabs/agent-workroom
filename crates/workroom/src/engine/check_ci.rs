@@ -84,6 +84,16 @@ const WORKFLOW_RUNS_JQ: &str = r#".workflow_runs[] | select((.head_branch // "")
 const STOP_LOOKS: u32 = 4;
 const SUITES_JQ: &str = r#".check_suites[] | select(.latest_check_runs_count > 0) | .status"#;
 
+/// What a check in the project's CI tells whoever runs it, as it learns it.
+pub(super) enum CiTold {
+    /// The commit is on the remote: pushed by this check (None), or left there by an earlier check, whose runs this
+    /// one reads on. Then: when that check made the commit, in seconds since 1970 (0 where git does not say).
+    ReadsOn(Option<i64>),
+    /// When the CI's verdict was there, in seconds since 1970: the end of the last of the commit's runs where every
+    /// one of them has ended, or of the last failed one where a failure decided while others still ran.
+    RunsEnded(i64),
+}
+
 /// Does the project run its check in its CI?
 pub(super) fn in_ci(project: &Value) -> bool {
     project["check_ci"].as_str() == Some("github")
@@ -619,13 +629,14 @@ impl Engine {
     }
 
     /// The check of `head` (task `key`, such as `t7`) in the project's CI, until it ends or is to `stop`. See the
-    /// module's words.
+    /// module's words. `told` hears what the check learns on its way ([`CiTold`]).
     pub(super) fn check_in_ci(
         &self,
         project: &Value,
         head: &str,
         key: &str,
         stop: &AtomicBool,
+        told: &dyn Fn(CiTold),
     ) -> CheckEnd {
         let error = |why: String| CheckEnd {
             state: "error",
@@ -753,6 +764,7 @@ impl Engine {
             Some(_) => None,
             None => self.ci_push(&dir, &remote, &format!("{commit}:{there}")),
         };
+        let reads_on = goes_on.is_some();
         let commit = goes_on.unwrap_or(commit);
         if let Some(said) = refused {
             // One line for the person; all of what git and the hooks said below it.
@@ -769,13 +781,25 @@ impl Engine {
             .then(|| git(&["diff", "--name-only", &format!("{commit}^"), &commit]).ok())
             .flatten()
             .map(|names| names.lines().map(str::to_string).collect());
+        let made = |c: &str| {
+            let at = git(&["show", "-s", "--format=%ct", c]).ok();
+            at.and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+        };
+        told(CiTold::ReadsOn(reads_on.then(|| made(&commit))));
+        // Left there by a check that Workroom's end cut off, as a rule; also by one whose branch could not be taken
+        // away. Which it was is not known here.
+        let by = if reads_on {
+            " by an earlier check of the same files; this check reads on what the CI runs of them, and pushed nothing"
+        } else {
+            ""
+        };
         let mut end = self.ci_read(
             &dir,
             (&owner, &repo),
             &commit,
-            &format!("to {branch} on {remote} ({url})"),
+            &format!("to {branch} on {remote} ({url}){by}"),
             changed.as_deref(),
-            stop,
+            (stop, told),
         );
         // GitHub runs the workflows of the pushed commit itself: a task branched before its base's CI ran on these
         // branches has workflows that do not, and only bringing the base in (Update) changes that.
@@ -835,7 +859,7 @@ impl Engine {
         commit: &str,
         pushed: &str,
         again: Option<&[String]>,
-        stop: &AtomicBool,
+        (stop, told): (&AtomicBool, &dyn Fn(CiTold)),
     ) -> CheckEnd {
         let mut said = format!(
             "[Workroom] The check runs in the project's CI: the commit's files were pushed as {} {pushed}.\n",
@@ -1073,6 +1097,15 @@ impl Engine {
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
+        // For the time of a check that read on what an earlier one began: Workroom may have been away for longer
+        // than the runs took, so the time it reads them at says nothing.
+        let all_ended = runs.iter().all(|r| r.2);
+        let decided = |r: &&Run| all_ended || (r.2 && FAILED.contains(&r.3.as_str()));
+        if let Some(at) = runs.iter().filter(decided).map(|r| r.5 .1).max() {
+            if at > 0 {
+                told(CiTold::RunsEnded(at));
+            }
+        }
         let (state, why) = verdict(&runs);
         let (own, echoes) = failed_apart(&runs);
         // Said in the check's reason, so a test that fails now and then stays in sight. A reading that began after

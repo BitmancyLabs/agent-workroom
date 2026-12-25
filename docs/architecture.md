@@ -1550,7 +1550,12 @@ it was before. What is promised of them:
   command that takes long (none that goes through that line, also one known to be small): a turn that asks for one
   stands in line and is told why; what an agent runs itself in its sandbox, such as git or reading files, goes on. A
   check that runs in the project's CI is not waited for: its runs go on there while Workroom restarts, and the check
-  that begins again afterwards reads them, so a cut costs it nothing. A
+  that begins again afterwards reads them, so a cut costs it nothing. Where the task has that one check, it says
+  then that Workroom reads on and does not start the check a second time, and the time it shows for the check is the
+  whole run's where the runs came to an end: from when the commit was made for the push to when the CI's runs ended
+  (the record keeps what the check that read on itself took). Where the pushed commit is gone from the remote, or the
+  task's work has changed, the check runs again and its task says so. A task that changes several projects still says
+  "it runs again" after a restart, whatever its checks do. A
   workflow's command that comes due during the wait is held back too, and starts after the restart, or once it is called
   off. One that is cut in the end is run again only where its step allows that; where it does not, its task says so
   (`GET /api/restart` marks it `again: false`).
