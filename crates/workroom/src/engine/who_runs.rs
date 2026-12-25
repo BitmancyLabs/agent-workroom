@@ -130,6 +130,35 @@ pub(super) fn forget_file_version(c: &Connection, after: i64, to: i64) -> rusqli
     .map(|_| ())
 }
 
+/// Give the task `other`, made a moment after `first` and not started yet, all that `first` was made with: who runs it, and
+/// the notes of its organization and goal (`trials.rs`).
+pub(super) fn made_as(c: &Connection, first: i64, other: i64) -> Result<(), String> {
+    let all = WHO.join(", ") + ", org_name, org_notes, goal_name, goal_notes";
+    db::exec(
+        c,
+        &format!(
+            "UPDATE tasks SET ({all}) = (SELECT {all} FROM tasks WHERE id = ?1) WHERE id = ?2"
+        ),
+        params![first, other],
+    )
+    .map(|_| ())
+}
+
+/// What an attempt of a trial (`trials.rs`) is told of its agent's notes and skills, in place of what the agent has.
+pub(super) fn tell_for_trial(
+    c: &Connection,
+    task_id: i64,
+    notes: &str,
+    skills: &str,
+) -> Result<(), String> {
+    db::exec(
+        c,
+        "UPDATE tasks SET agent_learned = ?1, agent_skills = ?2 WHERE id = ?3",
+        params![notes, skills, task_id],
+    )
+    .map(|_| ())
+}
+
 impl Engine {
     fn dir_of_row(&self, row: &Value) -> R<String> {
         let project = self.project(row["project_id"].as_i64().unwrap_or(0))?;

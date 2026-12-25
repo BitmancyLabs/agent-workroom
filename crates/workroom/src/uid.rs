@@ -217,6 +217,10 @@ mod tests {
             "attempts",
             "says which piece of work a task is an attempt of",
         ),
+        (
+            "trials",
+            "says which suggestion a piece of work of `tries` is a trial of",
+        ),
         ("same_files", "says which files two tasks both changed"),
         ("rules", "said of a task, asked again where the task goes"),
         (

@@ -12,6 +12,8 @@
 //!   the record, the discards) is found from what is written ([`Engine::settle_tries`]), so a restart in between, or a
 //!   turn that still has to end, only puts it off: every look at the clock goes on with it.
 //!
+//! A trial of a suggestion for an agent is two attempts made and ended by the same code; what is its own is in `trials.rs`.
+//!
 //! Area: Team.
 
 use super::*;
@@ -24,7 +26,7 @@ const MOST: usize = 3;
 static SETTLING: Mutex<()> = Mutex::new(());
 
 /// Refuse a key that is not one of `known`: nobody is to think that it did something.
-fn only_keys(of: &Value, known: &[&str], what: &str) -> R<()> {
+pub(super) fn only_keys(of: &Value, known: &[&str], what: &str) -> R<()> {
     let keys = of
         .as_object()
         .ok_or_else(|| no(400, format!("{what} is an object")))?;
@@ -74,9 +76,30 @@ impl Engine {
             }
             bodies.push(task);
         }
+        let (id, made) = self.make_attempts(&bodies, |_, _, _| Ok(()))?;
+        self.happened(
+            "person",
+            "try.make",
+            &format!("project/{project_id}"),
+            json!({"try": id, "count": made.len(), "tasks": made, "tried": self.tried(id)?}),
+        );
+        self.emit(0, 0, "state", json!({ "project": project_id }));
+        self.try_said(project_id, id)
+    }
+
+    /// Make a task of each of `bodies`, and the piece of work they are attempts at. `more` is written with that, in the
+    /// same step; it is given the number of the work and of its tasks.
+    pub(super) fn make_attempts(
+        &self,
+        bodies: &[Value],
+        more: impl FnOnce(&Connection, i64, &[i64]) -> Result<(), String>,
+    ) -> R<(i64, Vec<i64>)> {
         let mut made: Vec<i64> = Vec::new();
         let done = (|| {
-            for task in &bodies {
+            for task in bodies {
+                if !made.is_empty() {
+                    crate::test_hooks::wait(test_hook!("WORKROOM_TEST_BETWEEN_ATTEMPTS"));
+                }
                 made.push(self.create_task(task)?["id"].as_i64().unwrap_or(0));
             }
             self.db(|c| {
@@ -94,28 +117,21 @@ impl Engine {
                         params![task, id, place],
                     )?;
                 }
+                more(&tx, id, &made)?;
                 tx.commit().map_err(|e| format!("database: {e}"))?;
                 Ok(id)
             })
         })();
-        let id = match done {
-            Ok(id) => id,
+        match done {
+            Ok(id) => Ok((id, made)),
             // Never one attempt alone, or tasks that know nothing of each other.
             Err(e) => {
                 for task in made {
                     let _ = self.discard(task);
                 }
-                return Err(e);
+                Err(e)
             }
-        };
-        self.happened(
-            "person",
-            "try.make",
-            &format!("project/{project_id}"),
-            json!({"try": id, "count": made.len(), "tasks": made, "tried": self.tried(id)?}),
-        );
-        self.emit(0, 0, "state", json!({ "project": project_id }));
-        self.try_said(project_id, id)
+        }
     }
 
     /// `POST /api/projects/N/tries/ID/start`: start every attempt that has not begun, one after the other. The answer says
@@ -169,6 +185,7 @@ impl Engine {
         let Some(a) = attempts.iter().find(|a| a["task"] == json!(task)) else {
             return Err(no(404, format!("task {task} is not one of these attempts")));
         };
+        self.not_of_a_trial(task)?;
         // Once the choice is made, that is what is said (`choose`), and not how this attempt ended by it.
         if open && a["state"] == TaskState::Discarded.as_str() {
             return Err(no(
@@ -194,7 +211,7 @@ impl Engine {
     /// Write the choice, which can be made once: of two at the same moment one wins, and the other is told so. An attempt
     /// that was discarded in that moment is not chosen. Nor is anything beside one that an earlier Workroom finished: that
     /// one is the choice, also where the clock has not looked since.
-    fn choose(&self, project_id: i64, id: i64, task: i64) -> R<Value> {
+    pub(super) fn choose(&self, project_id: i64, id: i64, task: i64) -> R<Value> {
         let chosen = self.db(|c| {
             db::exec(
                 c,
@@ -237,7 +254,7 @@ impl Engine {
     }
 
     /// The piece of work `id` of this project; another project's is not there for it.
-    fn try_row(&self, project_id: i64, id: i64) -> R<Value> {
+    pub(super) fn try_row(&self, project_id: i64, id: i64) -> R<Value> {
         self.row("tries", id)
             .ok()
             .filter(|t| t["project_id"].as_i64() == Some(project_id))
@@ -288,9 +305,10 @@ impl Engine {
     ///
     /// It also takes in what was done to the attempts without a choice. Each can be discarded by itself: with the last of
     /// them the work is over. And an earlier Workroom, which knows nothing of attempts, may have finished one: that one is
-    /// the one that was kept.
-    pub(super) fn settle_tries(&self) {
+    /// the one that was kept. And a trial is over once the person has decided its suggestion ([`Engine::end_trials`]).
+    pub fn settle_tries(&self) {
         let _one = lock(&SETTLING);
+        self.end_trials();
         const MERGED: &str = "SELECT MIN(k.id) FROM attempts a JOIN tasks k ON k.id = a.task_id \
              WHERE a.try_id = t.id AND (k.state = 'merged' OR k.merge_sha != '')";
         const LEFT: &str =
@@ -355,10 +373,18 @@ impl Engine {
         let attempts = self.attempts_in(id).unwrap_or_default();
         let tasks: Vec<i64> = attempts.iter().filter_map(|a| a["task"].as_i64()).collect();
         if int("recorded") == 0 {
+            // Not known for sure: a later look tells it, rather than in the words of other work now.
+            let Ok(trial) = self.trial_row(id) else {
+                return;
+            };
             let actor = if by_person { "person" } else { "workroom" };
             let tried = self.tried(id).unwrap_or_default();
-            let detail = json!({"try": id, "count": tasks.len(), "tasks": tasks, "tried": tried, "kept": kept});
-            if kept != 0 {
+            let mut detail = json!({"try": id, "count": tasks.len(), "tasks": tasks, "tried": tried, "kept": kept});
+            if let Some(trial) = &trial {
+                detail = trials::in_record(trial, id, &tasks);
+                detail["tried"] = json!(tried);
+                self.happened(actor, "suggestion.try_end", trials::SUBJECT, detail);
+            } else if kept != 0 {
                 self.happened(actor, "try.keep", &subject(kept), detail);
             } else {
                 let project = format!("project/{}", int("project_id"));
@@ -374,6 +400,9 @@ impl Engine {
             });
             for task in &tasks {
                 let text = match kept {
+                    0 if trial.is_some() => {
+                        "The trial is over. This attempt is discarded, and can still be looked at.".to_string()
+                    }
                     0 => "None of the attempts at this work was kept.".to_string(),
                     k if k == *task => {
                         "This attempt was kept. It goes on as a task like any other.".to_string()

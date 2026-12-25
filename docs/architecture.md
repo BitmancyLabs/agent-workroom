@@ -844,6 +844,14 @@ project's commits lie in its one object folder, which every sandbox is shown, so
 And a project's own folder that the person shares with an agent (`engine/shares.rs`) is shown with its git as it is.
 Agents that run with the sandbox off are not kept from each other's attempts: they can read whatever the person can.
 
+A suggestion for an agent that the person [tries first](agents.md#try-it-first) is such a task with two attempts, and a
+row of `trials` beside its row of `tries` (`engine/trials.rs`, `engine/trials_view.rs`). None of the two is ever kept: what
+an open attempt may not do holds for both always, also after the trial. To an earlier Workroom, which knows no trials,
+triggers on `finish_line` and `tries` refuse to finish or keep one. Only that: a Workroom from before there were attempts
+shows the two as ordinary tasks, and there the person can write to them and push their branches ("Push branch", "Open draft
+PR"), as a push waits for no write that the database could refuse. The person's decision on the
+suggestion ends the trial, found from what is written, so also after a restart.
+
 Every row that is a thing of its own (a project, a folder, a task, a conversation, a turn, a message between agents, a
 request and its answer, a proposal, a shared folder, a team chat and its lines, a check, one task for several agents, a
 suggestion for an agent, a change of its notes) has two ids. Its number (`id`) counts
@@ -1952,7 +1960,9 @@ every session has that server, for `read_web_page` ([below](#web-search-and-web-
   has moved to another organization than the one it was made in reads no skill and suggests nothing until it is back
   (`flow_places.py`). The card shows every word as plain text above its buttons, and a text with characters nobody sees is refused. What was
   approved is what is written, and a note that says something else by then than the card showed is not written over. The
-  words of a suggestion that waits or was dismissed are told to no later task by themselves; an agent that looks into
+  words of a suggestion that waits or was dismissed are told to no later task by themselves, with one exception: the one attempt
+  that the person started, on the page, to [try it](agents.md#try-it-first). The other attempt is not told them, and no agent's
+  tool reads either of the two (`flow_trials.py`, `flow_trials_refused.py`). An agent that looks into
   another task's work ([messages.md](messages.md)) can read there what was suggested in it (its record leaves that out
   once its project is in another organization than the agent it was for). No note is read or written through a link.
   What is to change is kept in the database before the file is written, so an approval cut by a stop is

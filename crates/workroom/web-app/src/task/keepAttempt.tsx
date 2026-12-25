@@ -32,7 +32,8 @@ export function keepThis(keep: ReturnType<typeof useKeep>[1], st: any, task: any
   return keep({ project: task.project_id, id: at.try }, { n: at.n, task: task.id, state: task.state }, others);
 }
 
-export function useKeep():[ReactNode, (work: Work, one: One, others: One[]) => Promise<boolean>, (work: Work, all: One[]) => Promise<boolean>] {
+/** `none`: keep none of them; for a trial, of which nothing is ever kept, stop it. */
+export function useKeep():[ReactNode, (work: Work, one: One, others: One[]) => Promise<boolean>, (work: Work, all: One[], trial?: boolean) => Promise<boolean>] {
   const [dialog, confirm] = useConfirm();
   const choose = async (work: Work, what: string, body: unknown) => {
     const done = await act(() => api("POST", `/api/projects/${work.project}/tries/${work.id}/${what}`, body), null);
@@ -43,8 +44,9 @@ export function useKeep():[ReactNode, (work: Work, one: One, others: One[]) => P
   const keep = async (work: Work, one: One, others: One[]) =>
     (await confirm({ name: "attempt-keep", yes: "Keep this one", no: "Not now", title: `Keep attempt ${one.n}?`,
       body: `Attempt ${one.n} goes on as a task like any other. ${goes(others)}${STAY}` })) && choose(work, "keep", { task: one.task });
-  const none = async (work: Work, all: One[]) =>
-    (await confirm({ name: "attempt-none", danger: true, yes: "Keep none", no: "Not now", title: "Keep none of them?",
+  const none = async (work: Work, all: One[], trial = false) =>
+    (await confirm(trial ? { name: "trial-stop", danger: true, yes: "Stop the trial", no: "Not now", title: "Stop the trial?",
+      body: `What still works is stopped, and both attempts are discarded. The suggestion goes on waiting for you. ${STAY}` } : { name: "attempt-none", danger: true, yes: "Keep none", no: "Not now", title: "Keep none of them?",
       body: `Nothing of this work goes into your project. ${goes(all)}${STAY}` })) && choose(work, "none", {});
   return [dialog, keep, none];
 }

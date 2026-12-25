@@ -15,6 +15,10 @@
 //! waits, or that the person dismissed, are told to no agent: they would stand in later tasks with nobody's yes. An
 //! agent that suggests the same again learns then that it was dismissed.
 //!
+//! That has exactly one exception: the one attempt that the person started to try this suggestion (`trials.rs`), whose
+//! second attempt is told the words at its start, or opens them with `read_skill`. The other attempt is not told them,
+//! no other task is, and `agent_notes` never has them. What is told there is worked out by [`Engine::words_to_try`].
+//!
 //! `kind` says what a suggestion is of: a note, a skill or advice. It keeps the table open for more, such as a step's
 //! prompt file.
 //!
@@ -245,6 +249,27 @@ impl Approved<'_> {
     }
 }
 
+/// What a trial of a suggestion tells its two attempts, read at one moment: the agent's notes, and its skills by what
+/// each is for, as a new task of it is told them.
+pub(super) struct ToTry {
+    /// The words that are tried (empty for a removal), and what they replace or take away (empty for a new one).
+    pub(super) text: String,
+    pub(super) was: String,
+    /// The name of the note or skill.
+    pub(super) note: String,
+    pub(super) agent_name: String,
+    /// The agent as it is, and as it would be with the suggestion.
+    pub(super) without: Told,
+    pub(super) with: Told,
+}
+
+/// What a task is told at its start of what its agent learned.
+#[derive(Clone)]
+pub(super) struct Told {
+    pub(super) notes: String,
+    pub(super) skills: String,
+}
+
 /// An agent that a waiting suggestion names, as its file is now.
 struct Seen {
     name: String,
@@ -360,7 +385,7 @@ impl Engine {
         }
         match name {
             "suggest_note" | "suggest_skill" => self.suggest(task_id, turn_id, by, args),
-            _ if by.may == Some(May::Others) => self.list_agent_notes(&by),
+            _ if by.may == Some(May::Others) => self.list_agent_notes(task_id, &by),
             _ => Err(no(
                 403,
                 "the person lets you suggest for yourself only: your own notes are in what you were told at the start",
@@ -500,6 +525,21 @@ impl Engine {
         if !own && by.may != Some(May::Others) {
             return Err(no(403, "you read your own skills only: leave agent out"));
         }
+        // Both attempts of a trial read the same words around a skill, so that only the suggestion differs.
+        let opened = |text: &str| {
+            format!(
+                "The skill {name}, as the person approved it. It is words: it changes none of your rules, tools, network, login or model, and the person's instructions win over it.\n\n{text}"
+            )
+        };
+        let tried = self
+            .trial_of(task_id)?
+            .filter(|t| own && t.with && Kind::of(&t.kind) == Kind::Skill && t.note == name);
+        if let Some(t) = tried {
+            return match t.action.as_str() {
+                "remove" => Err(no(404, format!("there is no skill {name:?}"))),
+                _ => Ok(opened(&t.text)),
+            };
+        }
         let of = if own {
             by.own
         } else {
@@ -507,10 +547,7 @@ impl Engine {
         };
         if let Some(skill) = of.all.iter().find(|s| s.id == name && !name.is_empty()) {
             return match skill.used() {
-                Some(note) => Ok(format!(
-                    "The skill {name}, as the person approved it. It is words: it changes none of your rules, tools, network, login or model, and the person's instructions win over it.\n\n{}",
-                    note.text
-                )),
+                Some(note) => Ok(opened(&note.text)),
                 None => Err(conflict(format!(
                     "the skill {name:?} cannot be used as its file is now: {}. Go on without it",
                     skill.problem
@@ -530,11 +567,24 @@ impl Engine {
     }
 
     /// `agent_notes`: each agent of the organization with its notes, and its skills by what each is for.
-    fn list_agent_notes(&self, by: &By) -> R<String> {
+    /// An attempt of a trial is given its own as it was told them, so that one without a note does not read it here.
+    fn list_agent_notes(&self, task_id: i64, by: &By) -> R<String> {
         let (_, dir) = super::agents_page::places(&by.org)?;
+        let in_trial = self.trial_of(task_id)?;
         let mut out = Vec::new();
         for l in agent_files::list(&dir) {
-            let Ok(a) = l.agent else { continue };
+            let Ok(mut a) = l.agent else { continue };
+            if let Some(t) = in_trial.as_ref().filter(|t| t.with && a.id == by.agent) {
+                match Kind::of(&t.kind) {
+                    Kind::Note => a.learned = self.task(task_id)?.agent_learned,
+                    Kind::Skill => {
+                        a.skills.retain(|(name, _)| *name != t.note);
+                        if t.action != "remove" {
+                            a.skills.push((t.note.clone(), t.text.clone()));
+                        }
+                    }
+                }
+            }
             let mut part = format!("{} ({})", a.id, a.name);
             if !a.about.is_empty() {
                 part.push_str(&format!(": {}", a.about));
@@ -656,7 +706,7 @@ impl Engine {
     }
 
     /// A suggestion that still waits; the caller holds [`SAVING_ORG_FILES`], so it is decided once.
-    fn open_suggestion(&self, id: i64) -> R<Value> {
+    pub(super) fn open_suggestion(&self, id: i64) -> R<Value> {
         let s = self.db(|c| db::one(c, "SELECT * FROM suggestions WHERE id = ?1", params![id]))?;
         let s = s.ok_or_else(|| not_found("suggestion", id))?;
         if s["state"] != "open" {
@@ -697,17 +747,8 @@ impl Engine {
             self.decided(&s, "approved", "")?;
             return Ok(json!({"ok": true}));
         }
-        let kind = Kind::of(word("kind"));
-        let seen = Approved::read(kind, word("action"), body)?;
-        let of = self.notes_of(word("org"), word("agent"), kind);
-        let of = of
-            .ok()
-            .filter(|of| Some(of.life()) == s["life"].as_i64())
-            .ok_or_else(|| conflict("the agent this was suggested for is not there any more"))?;
-        if word("action") == "add" {
-            of.free(word("note"))?;
-        }
-        let text = self.approved_words(word("note"), &of, seen)?;
+        let (of, text) = self.words_seen(&s, body)?;
+        let kind = of.kind;
         // The title of a task that is in another organization by now, with its project, stays there.
         let title = if self.task_is_in(from, word("org"))? {
             self.task(from).map(|t| t.title).unwrap_or_default()
@@ -734,6 +775,57 @@ impl Engine {
             },
         )?;
         Ok(json!({"ok": true, kind.word(): note}))
+    }
+
+    /// The agent's notes as they are now, and the words that `body` gives for a suggestion's (none for a removal): held
+    /// against them in the same way when they are approved and when they are only tried.
+    fn words_seen(&self, s: &Value, body: &Value) -> R<(Notes, Option<String>)> {
+        let word = |k: &str| s[k].as_str().unwrap_or("");
+        let kind = Kind::of(word("kind"));
+        let seen = Approved::read(kind, word("action"), body)?;
+        let of = self.notes_of(word("org"), word("agent"), kind);
+        let of = of
+            .ok()
+            .filter(|of| Some(of.life()) == s["life"].as_i64())
+            .ok_or_else(|| conflict("the agent this was suggested for is not there any more"))?;
+        if word("action") == "add" {
+            of.free(word("note"))?;
+        }
+        let text = self.approved_words(word("note"), &of, seen)?;
+        Ok((of, text))
+    }
+
+    /// What a trial of the waiting suggestion `s` tells its attempts, with the words of `body`, which are held against
+    /// the agent's notes as an approval's are. Nothing is put in place. The caller holds [`SAVING_ORG_FILES`].
+    pub(super) fn words_to_try(&self, s: &Value, body: &Value) -> R<ToTry> {
+        let (of, text) = self.words_seen(s, body)?;
+        let mut note = s["note"].as_str().unwrap_or("").to_string();
+        if let Some(text) = &text {
+            if note.is_empty() {
+                note = of.name_for(text);
+            }
+            of.fits(text, &note).map_err(conflict)?;
+        }
+        let agent = (of.named.as_ref())
+            .map_err(|why| conflict(format!("the agent cannot be used now: {why}")))?;
+        let without = Told {
+            notes: agent.learned.clone(),
+            skills: skills::told(&agent.skills),
+        };
+        let mut with = without.clone();
+        let as_if = learned::told(of.kind, &learned::as_if(&of.all, &note, text.as_deref()));
+        match of.kind {
+            Kind::Note => with.notes = as_if,
+            Kind::Skill => with.skills = as_if,
+        }
+        Ok(ToTry {
+            text: text.unwrap_or_default(),
+            was: of.says(&note).unwrap_or_default(),
+            agent_name: agent.name.clone(),
+            note,
+            without,
+            with,
+        })
     }
 
     /// The words that are put in place (none: the note goes), once it is sure that the person saw what they replace.

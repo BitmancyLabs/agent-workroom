@@ -10,7 +10,7 @@
 //!
 //! Area: Turns.
 
-use super::attempts::{could_not_start, tried_rows};
+use super::attempts::{could_not_start, lower_first, name_in_trial, tried_rows};
 use super::notices::Notice;
 use super::*;
 
@@ -126,6 +126,11 @@ pub(super) struct Piece {
     title: String,
     /// How it stands, for example "3 attempts: 1 working, 2 done".
     words: String,
+    /// It tries a suggestion for an agent (`trials.rs`): there is nothing to choose, and the suggestion's card, not this
+    /// row, waits for the person.
+    trial: bool,
+    /// Something of it still goes on, or will once the person has answered.
+    pub(super) runs: bool,
     /// Nothing of it goes on any more: the person can choose.
     choose: bool,
     /// The person archived every attempt, and nothing has happened on them since: it waits for nobody.
@@ -164,12 +169,13 @@ pub(super) fn pieces(tried: &[Value], at: impl Fn(i64) -> (String, String)) -> V
                 let stands = Stands::of(&word, a);
                 attempts.push(json!({
                     "task": task, "n": a["place"], "state": a["task_state"], "stands": word,
-                    "says": stands.words()[0], "waits": waits,
+                    "says": stands.words()[0], "waits": waits, "name": name_in_trial(a),
                 }));
                 stand.push((stands, a));
             }
-            let choose =
-                stand.iter().any(|(s, _)| s.has_ended()) && !stand.iter().any(|(s, _)| s.goes_on());
+            let trial = name_in_trial(&of[0]).is_some();
+            let runs = stand.iter().any(|(s, _)| s.goes_on());
+            let choose = stand.iter().any(|(s, _)| s.has_ended()) && !runs;
             let put_away = stand.iter().all(|(s, a)| {
                 let away = a["archived_ts"].as_i64().unwrap_or(0);
                 *s == Discarded || away > 0 && a["state_ts"].as_i64().unwrap_or(0) <= away
@@ -190,11 +196,21 @@ pub(super) fn pieces(tried: &[Value], at: impl Fn(i64) -> (String, String)) -> V
                 .map(|k| format!("{} {}", k.len(), k[0].words()[usize::from(k.len() > 1)]))
                 .collect();
             let may = if choose { "; you can choose now" } else { "" };
+            let words = if trial {
+                let each = stand
+                    .iter()
+                    .filter_map(|(s, a)| Some(format!("{}: {}", name_in_trial(a)?, s.words()[0])));
+                each.collect::<Vec<_>>().join(" · ")
+            } else {
+                format!("{} attempts: {}{may}", of.len(), counted.join(", "))
+            };
             Some(Piece {
                 try_id: of[0]["try_id"].as_i64().unwrap_or(0),
                 title: of[0]["title"].as_str().unwrap_or("").to_string(),
-                words: format!("{} attempts: {}{may}", of.len(), counted.join(", ")),
-                choose,
+                words,
+                trial,
+                runs,
+                choose: choose && !trial,
                 put_away,
                 last_turn: turns.max().unwrap_or(0),
                 lead: lead.1["task_id"].as_i64().unwrap_or(0),
@@ -215,7 +231,16 @@ fn page_of_row(a: &Value) -> String {
 /// Which attempt a task is, and what became of the choice.
 fn attempt_said(a: &Value) -> Value {
     let mut words = format!("Attempt {} of {}", a["place"], a["count"]);
-    match a["try_state"].as_str() {
+    let name = name_in_trial(a);
+    if let Some(name) = name {
+        let what = a["trial_kind"].as_str().unwrap_or("note");
+        let over = match a["try_state"] == "open" {
+            true => "",
+            false => ", which is over",
+        };
+        words = format!("Trial of a {what}{over}: {}.", lower_first(name));
+    }
+    match a["try_state"].as_str().filter(|_| name.is_none()) {
         Some("kept") => words.push_str(&format!(
             " at this work. Attempt {} was kept, task {}.",
             a["kept_place"], a["kept_task"]
@@ -225,14 +250,20 @@ fn attempt_said(a: &Value) -> Value {
     }
     json!({
         "try": a["try_id"], "n": a["place"], "of": a["count"], "state": a["try_state"], "kept": a["kept_task"],
-        "kept_n": a["kept_place"], "words": words, "page": page_of_row(a),
+        "kept_n": a["kept_place"], "words": words, "page": page_of_row(a), "trial": name.is_some(), "name": name,
     })
 }
 
 /// When the choice is open to the person, it is what one task waits for, and no attempt by itself. Not when the person has
-/// archived all attempts: like any archived task, they wait for nobody.
+/// archived all attempts: like any archived task, they wait for nobody. Nor do those of a trial that have ended: what
+/// waits is the suggestion.
 pub(super) fn say_choice(pieces: &[Piece], task_id: i64, said: &mut Value) {
     let of = |p: &&Piece| p.attempts.iter().any(|a| a["task"] == json!(task_id));
+    if pieces.iter().find(of).is_some_and(|p| p.trial && !p.runs) {
+        said["who"] = json!("");
+        said["level"] = json!("");
+        return;
+    }
     let open = pieces.iter().find(of).filter(|p| p.is_the_persons());
     let Some(piece) = open else {
         return;
@@ -296,8 +327,13 @@ impl Piece {
     pub(super) fn said(&self) -> Value {
         json!({
             "id": self.try_id, "title": self.title, "words": self.words, "choose": self.choose, "works": self.works,
-            "page": self.page,
+            "page": self.page, "trial": self.trial,
         })
+    }
+
+    /// Its number, and how it stands in words.
+    pub(super) fn stands(&self) -> (i64, &str) {
+        (self.try_id, &self.words)
     }
 
     /// The choice waits for the person.

@@ -10,7 +10,7 @@ import { send } from "@/lib/api";
 import { useNav } from "@/lib/route";
 import { hm } from "@/lib/time";
 import { isClosed } from "@/lib/words";
-import { isOpenAttempt } from "@/lib/attempts";
+import { isOpenAttempt, isTrial } from "@/lib/attempts";
 import { CHAT } from "@/lib/newTask";
 import { newTaskAgentOptions, ownKindOf } from "@/views/agentChoice";
 import type { View } from "../chat/Composer";
@@ -71,8 +71,8 @@ export function RunAsPick({ id, options, taskId, goOn, running, label, after }: 
   );
 }
 
-/** In the place of that picker for one of several attempts: it stays with its agent until it is kept. */
-export const ONCE_KEPT = "Another agent can take it over once you have kept it.";
+/** In the place of that picker for one of several attempts: it stays with its agent until it is kept, and one of a trial always. */
+export const onceKept = (task: any) => (isTrial(task) ? "It tries a suggestion for this agent, so no other agent takes it over." : "Another agent can take it over once you have kept it.");
 
 export type AccountStopFacts = { why: "limit" | "sign_in" | "server"; account: string; name: string; until?: number | null };
 
@@ -88,7 +88,7 @@ export function AccountStop({ stop, st, task, fixed }: { stop: AccountStopFacts;
       <p><b>{waits ? `The model server of ${stop.name} doesn’t answer, so this task waits.` : server ? `The model server of ${stop.name} stopped answering, so this task stopped.` : limit ? `${stop.name} has reached its usage limit, so this task stopped.` : `${stop.name} is not signed in, so this task stopped.`}</b>{" "}
         {waits ? "It goes on by itself once the server answers, or now with another agent or account." : task.resumes_at ? `It goes on by itself at ${hm(task.resumes_at)}, or sooner with another agent or account.` : ""}</p>
       {fixed ? <p>This step has its own agent. Pick what that agent runs as on the Agents page.</p>
-        : isOpenAttempt(task) ? <p>{ONCE_KEPT}</p>
+        : isOpenAttempt(task) ? <p>{onceKept(task)}</p>
         : options.length ? <RunAsPick id="account-stop" options={options} taskId={task.id} goOn running={task.state === "working"} label="Switch and go on"
           after="It takes over the same work and your request." />
         : <p id="account-stop-none">No other agent is offered here. Add an account, or turn one on, then switch to it here.</p>}

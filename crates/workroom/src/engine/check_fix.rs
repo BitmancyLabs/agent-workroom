@@ -1673,7 +1673,9 @@ impl Engine {
         }
         // What the person can do now. An attempt takes no message and no other agent before it is kept.
         let can = |of_its_own: &'static str| {
-            if self.is_unkept_attempt(task_id) {
+            if matches!(self.trial_of(task_id), Ok(Some(_))) {
+                "In a trial you cannot send it either."
+            } else if self.is_unkept_attempt(task_id) {
                 "You can send it to the agent once you have kept this attempt."
             } else {
                 of_its_own

@@ -31,6 +31,20 @@ export type Suggestion = {
   from_task: number; from_title: string | null; ts: number;
   /** The agent it is for is not there any more. */
   gone: boolean;
+  /** The last trial of it ("Try it first"), where there was one. */
+  trial?: Trial;
+};
+/** A trial as its card knows it: what each attempt did is in the answer of their page (`engine/attempts_view.rs`). */
+export type Trial = {
+  /** Its project is in another organization now, and nothing more is said here. */
+  moved?: boolean;
+  try: number; project_id: number; page: string;
+  /** It is not over; and something of it still goes on. */
+  open: boolean; runs: boolean;
+  /** How the two stand, "Without the note: working · With the note: done", while it is open. */
+  words: string;
+  /** The task that was done again, and what was tried in place of what. */
+  task: { id: number; title: string | null }; text: string; was: string; stepless: boolean; names: string[];
 };
 export const suggestionsOf = (st: any): Suggestion[] => st?.suggestions ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
 

@@ -12,11 +12,12 @@ import { lineDiff } from "../lib/compare";
 import { ELSEWHERE, useHere } from "../lib/here";
 import { place, useNav } from "../lib/route";
 import { SkillFields } from "../pages/AgentNotes";
+import { TrialSaid, TryFirst } from "./TrySuggestion";
 import { CardButton, FromTask, WaitCard } from "./WaitCard";
 
 const MOST = 600;
 
-function Words({ name, label, quiet, children }: { name: string; label: string; quiet?: boolean; children: string }) {
+export function Words({ name, label, quiet, children }: { name: string; label: string; quiet?: boolean; children: string }) {
   return (
     <div data-words={name} className="min-w-0">
       <p className="mb-1 text-xs font-semibold text-muted-foreground">{label}</p>
@@ -31,7 +32,7 @@ function Careful({ children }: { children: ReactNode }) {
 }
 
 /** What a skill says: what it is for, and its whole text. */
-function SkillWords({ says, label }: { says: string; label: string }) {
+export function SkillWords({ says, label }: { says: string; label: string }) {
   const p = skillParts(says);
   return <>
     {p ? <Words name="about" label="What it is for">{p.about}</Words> : null}
@@ -40,7 +41,7 @@ function SkillWords({ says, label }: { says: string; label: string }) {
 }
 
 /** The lines of a skill that would go and come, each marked; lines that stay are left out, since the whole text is below. */
-function Differences({ was, now }: { was: string; now: string }) {
+export function Differences({ was, now }: { was: string; now: string }) {
   const lines = lineDiff(was.split("\n"), now.split("\n")).filter((l) => l.was !== "same" && l.text.trim());
   return (
     <div data-words="differences" className="min-w-0">
@@ -79,7 +80,10 @@ export function SuggestionCard({ s }: { s: Suggestion }) {
     if (rest !== words) setMine(rest);
   };
   // What the card says the note says now goes along: where the file says something else by then, nothing is written.
-  const approve = () => send("approve", { ...(s.action === "remove" ? {} : { text: mine ?? s.text }), ...(s.now === null ? {} : { was: s.now }) },
+  const shown = { ...(s.action === "remove" ? {} : { text: mine ?? s.text }), ...(s.now === null ? {} : { was: s.now }) };
+  const [trying, setTrying] = useState(false);
+  const tryable = !lost && s.action !== "advice" && !s.trial?.runs;
+  const approve = () => send("approve", shown,
     s.action === "remove" ? `Removed. ${s.agent_name} is not told ${skill ? "of it" : "it"} in new tasks.` : `Approved. ${s.agent_name} is told ${skill ? "of it" : "it"} from its next task on.`);
   // A task it came from may have moved to another organization with its project: its title stays there.
   const nameOf = (id: number, name: string | null | undefined) => (here && !here.holdsTask(id) ? `a task in ${ELSEWHERE}` : name || undefined);
@@ -100,6 +104,7 @@ export function SuggestionCard({ s }: { s: Suggestion }) {
           {s.action === "remove" ? null : <CardButton className="suggestion-edit" disabled={busy} onClick={() => setMine(mine === null ? s.text : null)}>{mine === null ? "Edit" : "Back to its words"}</CardButton>}
         </>}
         <CardButton className="suggestion-dismiss" disabled={busy} onClick={() => void send("dismiss", {}, "Dismissed. The same suggestion is not shown again.")}>Dismiss</CardButton>
+        {tryable && !trying ? <CardButton quiet className="suggestion-try" disabled={busy} onClick={() => setTrying(true)}>{s.trial ? "Try it again" : "Try it first"}</CardButton> : null}
       </>}>
       {s.gone ? <Careful>{`${s.agent_name} is not here any more, so there is nothing to change.`}</Careful>
         : taken ? <Careful>{`${s.agent_name} has a skill of this name by now, so this one cannot be added.`}</Careful>
@@ -122,6 +127,8 @@ export function SuggestionCard({ s }: { s: Suggestion }) {
       <Words quiet name="why" label="Why">{s.why}</Words>
       <Words quiet name="happened" label="What happened">{s.happened}</Words>
       {s.action === "advice" ? <p className="text-xs text-muted-foreground">This is only advice. Nothing changes unless you change it on the agent’s page.</p> : null}
+      {s.trial ? <TrialSaid s={s} trial={s.trial} words={s.action === "remove" ? null : mine ?? s.text} /> : null}
+      {tryable && trying ? <TryFirst s={s} body={shown} close={() => setTrying(false)} onWords={setMine} /> : null}
     </WaitCard>
   );
 }

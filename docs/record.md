@@ -189,6 +189,8 @@ prints it as it is. Another document that names an action names one of these.
 | `agent_skill.not_done` | did not make a change of the skill {note} of the agent {agent} after all ({change}) | Workroom |
 | `suggestion.make` | suggested something for the agent {agent} ({action}) | Workroom |
 | `suggestion.approve` | approved suggestion #{suggestion} for the agent {agent} ({action} {note}) | Workroom |
+| `suggestion.try` | started a trial of suggestion #{suggestion} for the agent {agent} on task {task} | Workroom |
+| `suggestion.try_end` | the trial of suggestion #{suggestion} for the agent {agent} on task {task} is over | Workroom |
 | `suggestion.done` | marked suggestion #{suggestion} for the agent {agent} as done | Workroom |
 | `suggestion.dismiss` | dismissed suggestion #{suggestion} for the agent {agent} ({action}) | Workroom |
 | `goal.add` | added the goal {name} | Workroom |

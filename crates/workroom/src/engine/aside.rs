@@ -230,6 +230,12 @@ impl Engine {
         if self.is_chat(id) {
             return Some("side questions are for tasks, not for chats".into());
         }
+        // The conversation it would go on in has the words of a suggestion that is not approved.
+        if !matches!(self.trial_of(id), Ok(None)) {
+            return Some(
+                "this task was made for a trial, and nothing else reads what it was told".into(),
+            );
+        }
         match TaskState::of(task) {
             Some(TaskState::Merged | TaskState::Done) => {
                 return Some("this task is finished: its side questions stay here to read".into())

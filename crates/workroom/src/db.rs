@@ -326,7 +326,16 @@ const STEPS: &[Step] = &[
 /// Finish of it writes a row here first, and what the database refuses it cannot do. It can finish one attempt of each
 /// piece of work, since it has no other way to choose, and shows these words for a second one. A choice made before holds
 /// there too. What a person merges by hand, outside any Workroom, nothing here sees.
+///
+/// Of a trial (`trials`) none ever does. That has triggers of its own, since a database may have the first one already: no
+/// Finish of either attempt, and no choice of one to keep, which an earlier Workroom that knows attempts would offer.
 const ONE_FINISH: &str = "
+CREATE TRIGGER IF NOT EXISTS trials_never_finish BEFORE INSERT ON finish_line
+WHEN EXISTS (SELECT 1 FROM attempts a JOIN trials r ON r.try_id = a.try_id WHERE a.task_id = NEW.task_id)
+BEGIN SELECT RAISE(ABORT, 'this task was made to try a suggestion, and nothing of it goes into the project'); END;
+CREATE TRIGGER IF NOT EXISTS trials_never_kept BEFORE UPDATE OF state ON tries
+WHEN NEW.state = 'kept' AND EXISTS (SELECT 1 FROM trials r WHERE r.try_id = NEW.id)
+BEGIN SELECT RAISE(ABORT, 'these tasks were made to try a suggestion, and none of them is kept'); END;
 CREATE TRIGGER IF NOT EXISTS attempts_one_finish BEFORE INSERT ON finish_line
 WHEN EXISTS (SELECT 1 FROM attempts a JOIN tries t ON t.id = a.try_id WHERE a.task_id = NEW.task_id AND (
   t.state = 'none' OR (t.state = 'kept' AND t.kept_task != a.task_id)
