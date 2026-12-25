@@ -17,6 +17,7 @@ import { useAllGoals } from "../lib/goals";
 import { useHere } from "../lib/here";
 import { agentsPath } from "../lib/queries";
 import { openProjectDialog } from "./AddProject";
+import { AlsoChange, alsoOf } from "./AlsoChange";
 import { noProjectYet } from "./Projects";
 import { modelsOf } from "../task/chatView";
 import { attachWords } from "../chat/attach";
@@ -192,6 +193,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [mode, setMode] = useState("");
   const [named, setNamed] = useState("");
   const [goal, setGoal] = useState("");
+  const [also, setAlso] = useState<number[]>([]);
   const [carry, setCarry] = useState<Carry | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const [noProject, setNoProject] = useState(false);
@@ -206,6 +208,9 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const options: Option[] = unsaid ? [["", "Choose one"], ...listed] : listed;
   const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
   const chat = chosen === CHAT;
+  // Other projects it changes too: only of those that this one's tasks may.
+  const others = alsoOf(projects, projects.find((p) => String(p.id) === chosen));
+  const alsoNow = others.map((p) => p.id).filter((x) => also.includes(x));
   // Until then the form shows the agent the chat ran as, as a project that offers it does.
   const like = unsaid ? String((projects.find((p) => kindsOf(st, String(p.id)).some((k) => k.word === kind)) ?? projects[0]).id) : chosen;
   // Another project may be in another organization, with other named agents.
@@ -270,7 +275,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const take = () => {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
-        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); setNoProject(false); setPending(asked.carry?.agent ?? ""); held.clear();
+        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setAlso([]); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); setNoProject(false); setPending(asked.carry?.agent ?? ""); held.clear();
         if (!asked.project) setProject(asked.carry?.from ? "" : stood.current);
         mine.current = false;
         if (before.current) { now.current = { ...now.current, ...before.current }; setKind(before.current.kind); setModel(before.current.model); before.current = null; }
@@ -309,7 +314,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     if (unsaid) { byId("task-project")?.querySelector("button")?.focus(); return; }
     // A quick chat is no project's, so it says which organization it is begun in: its notes, limits and list are that one's.
     const body = chat ? { title: title.trim(), prompt, ...(here ? { org: here.id } : {}), ...agentModelBody(st, chosen, kind, model), mode: modeNow, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}) }
-      : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), mode: modeNow, from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}) };
+      : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), mode: modeNow, from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}), ...(alsoNow.length ? { also: alsoNow } : {}) };
     const attachments = held.files.length ? { attachments: held.wire() } : {};
     const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", { ...body, ...attachments }), null);
     if (!t) { const out = takenOut(); setPrompt(out); setTitle(out); held.mend(out); return; }
@@ -347,6 +352,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
         <label className="field">{chat ? "Title (optional)" : "Title"}<input id="task-title" type="text" placeholder="A few words for the list" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row chips">
           <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={pickProject} options={options} />
+          {others.length && !chat ? <AlsoChange others={others} picked={alsoNow} onPick={setAlso} /> : null}
           {goals.length && !chat ? <Choose id="task-goal" name="task-goal" label="Goal" icon={Target} value={goalNow} onChange={setGoal} options={goals}
             title="A goal from the Goals page: the task counts toward it, and its agent is told the goal's notes" /> : null}
           {agents.length ? <Choose id="task-named" name="task-named" label="As" icon={Users} value={namedNow ? named : ""} onChange={(id) => { setPending(""); pickNamed(id); }} options={namedOptions(agents)}

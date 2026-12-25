@@ -507,7 +507,7 @@ impl Engine {
                 }
                 let mut vars = match of {
                     For::Task(id, branch) => vec![
-                        ("WORKROOM_TASK", id.to_string()),
+                        ("WORKROOM_TASK", self.told_in(*id).to_string()),
                         ("WORKROOM_BRANCH", branch.to_string()),
                     ],
                     For::Group(ids) => {
@@ -640,7 +640,22 @@ impl Engine {
             note["group"] = json!(tasks);
         }
         for task in tasks {
-            self.emit(*task, 0, "note", note.clone());
+            let told_in = self.told_in(*task);
+            let mut note = note.clone();
+            if told_in != *task {
+                // Several projects have such a step: whose this is is said.
+                let name = self
+                    .row("tasks", *task)
+                    .and_then(|t| self.project(t["project_id"].as_i64().unwrap_or(0)))
+                    .map(|p| p.name)
+                    .unwrap_or_default();
+                for key in ["text", "summary"] {
+                    if let Some(said) = note[key].as_str() {
+                        note[key] = json!(format!("In the project {name}: {said}"));
+                    }
+                }
+            }
+            self.emit(told_in, 0, "note", note);
         }
     }
 

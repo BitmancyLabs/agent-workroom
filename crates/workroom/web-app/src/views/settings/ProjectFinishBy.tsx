@@ -26,7 +26,7 @@ export function ProjectFinishBy({ p, by }: { p: any; by: FinishBy }) {
         ? `This project has a copy online: ${by.repo}. If others look at work there before it counts, Finish can send yours there.`
         : "This project has a copy online, but not on github.com. Sending finished work there as a pull request works only with GitHub so far."}</p>
       <CardRow name="finish_by" label="When you press Finish" htmlFor="ps-by-online"
-        help="Into the project: the work goes into the project folder at once. Online as a pull request: you see where it goes and send it, somebody merges it there, and only then does it come into the project folder and the task is finished. Workroom never merges it. A command after Finish runs once it is merged.">
+        help="Into the project: the work goes into the project folder at once. Online as a pull request: you see where it goes and send it, somebody merges it there, and only then does it come into the project folder and the task is finished. Workroom never merges it. A command after Finish runs once it is merged. A task that changed several projects cannot go in this way yet.">
         <select id="ps-by-online" value={online ? "online" : ""} disabled={cannot} onChange={(e) => { setOnline(e.target.value === "online"); edited(); }}>
           <option value="">It goes into the project</option>
           <option value="online">It goes online as a pull request</option>

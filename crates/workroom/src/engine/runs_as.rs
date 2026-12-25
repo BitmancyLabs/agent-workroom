@@ -148,6 +148,7 @@ impl Engine {
             ));
         };
         self.chat_may_use(&task, &agent.id)?;
+        self.parts_allow(task_id, &agent)?;
         // The project's own agent is kept as empty, as a new task keeps it: the task runs whatever the project runs.
         let kind = if agent.id == self.agent_for(&dir).id {
             String::new()

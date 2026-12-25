@@ -54,11 +54,6 @@ fn goes_in(project: &Value) -> bool {
         && !finish_pull::goes_online(project)
 }
 
-/// The newer work, as the person knows it.
-fn newer(project: &Value) -> String {
-    format!("newer work in {}", finish_line::into_words(project))
-}
-
 impl Engine {
     /// `POST /api/projects/ID/after-combine` with `{"goes_in": true}` or false: whether work that its agent combined in
     /// the line of finished work goes in by itself, or is shown to the person first.
@@ -340,6 +335,11 @@ impl Engine {
             }
             return;
         }
+        if self.parts_in_two(task_id).is_some() {
+            let why = format!("{}. {NOT_COMBINED}", text(row, "why"));
+            self.finish_leaves(row, &why, "clash");
+            return;
+        }
         let head = worktree::head(wt).unwrap_or_default();
         if head.is_empty() {
             return;
@@ -349,7 +349,9 @@ impl Engine {
             Ok(own) => own,
             Err(_) => return,
         };
-        if !own.iter().any(|(_, joined)| *joined) {
+        if !own.iter().any(|(_, joined)| *joined)
+            && !self.parts_were_combined(task_id, wt, text(row, "seen"))
+        {
             if lock(&self.finish_line.combining).contains_key(&task_id) {
                 self.finish_not_combined(row, NOT_COMBINED);
             } else if !self.starts_no_turns() && int(project, "paused_ts") == 0 {
@@ -378,12 +380,14 @@ impl Engine {
         }
         let alone = self.combined_goes_in(task_id, project)
             && self.only_combined(row, &own)
-            && !self.asks_the_person(task_id);
+            && !self.asks_the_person(task_id)
+            // Of several projects somebody looks at the whole.
+            && matches!(self.parts_of(task_id), Ok(parts) if parts.is_empty());
         // Work that nobody looks at goes in only checked, also where the project's check runs only when asked for.
         let unchecked = !checked
             || text(&last, "state") == check::NOT_NEEDED
             || text(&last, "why") == check::CUT_BY_A_STOP;
-        if unchecked && alone && !text(project, "check_command").is_empty() {
+        if unchecked && alone && !self.check_words_of(&task).is_empty() {
             if let Err(e) = self.finish_check_again(task_id) {
                 let why = format!("combined, but its check could not run: {}", e.text);
                 self.finish_leaves(row, &why, "check");
@@ -436,7 +440,7 @@ impl Engine {
                 "finish.line.combined",
                 json!({"head": head, "goes_in": true}),
             );
-            let newer = newer(project);
+            let newer = self.newer(task_id, project);
             self.tell(
                 task_id,
                 0,
@@ -466,7 +470,7 @@ impl Engine {
             "finish.line.combined",
             json!({"goes_in": false}),
         );
-        let words = self.finish_combined_words(project);
+        let words = self.finish_combined_words(task_id, project);
         self.tell(task_id, 0, &format!("{words}."));
         let task = self.row("tasks", task_id).unwrap_or(Value::Null);
         self.notice(notices::Notice {
@@ -484,39 +488,40 @@ impl Engine {
         self.line_changed();
     }
 
-    fn finish_combined_words(&self, project: &Value) -> String {
-        format!(
-            "Combined with {}: look at it, then finish it",
-            newer(project)
-        )
+    /// The newer work, as the person knows it.
+    fn newer(&self, task_id: i64, project: &Value) -> String {
+        match self.parts_of(task_id) {
+            Ok(parts) if !parts.is_empty() => "newer work in its projects".into(),
+            _ => format!("newer work in {}", finish_line::into_words(project)),
+        }
+    }
+
+    fn finish_combined_words(&self, task_id: i64, project: &Value) -> String {
+        let newer = self.newer(task_id, project);
+        format!("Combined with {newer}: look at it, then finish it")
     }
 
     /// The place of a row at `combines`, or of one that is shown, in words, and what comes after.
     pub(super) fn finish_combine_place(&self, row: &Value, project: &Value) -> (String, String) {
+        let task_id = int(row, "task_id");
         if text(row, "state") != "combines" {
             return (
-                self.finish_combined_words(project),
+                self.finish_combined_words(task_id, project),
                 "Nothing of it went in yet. It keeps its place in line".into(),
             );
         }
-        let task_id = int(row, "task_id");
+        let newer = self.newer(task_id, project);
         let at = match self.finish_busy(task_id) {
             None if lock(&self.checking).contains_key(&task_id) => {
-                format!("combined with {}, waits for its check", newer(project))
+                format!("combined with {}, waits for its check", newer)
             }
             None if self.quick_after_runs(task_id) => {
-                format!(
-                    "combined with {}, waits for its quick check",
-                    newer(project)
-                )
+                format!("combined with {}, waits for its quick check", newer)
             }
             _ if self.in_line(task_id) => {
-                format!(
-                    "its agent combines it with {} when there is room",
-                    newer(project)
-                )
+                format!("its agent combines it with {} when there is room", newer)
             }
-            _ => format!("its agent combines it with {}", newer(project)),
+            _ => format!("its agent combines it with {}", newer),
         };
         (
             format!("In line to finish: {at}"),

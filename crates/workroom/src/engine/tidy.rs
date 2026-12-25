@@ -378,6 +378,7 @@ impl Engine {
             let Some(sid) = dir
                 .file_name()
                 .and_then(|n| n.to_str())
+                .map(|n| n.strip_prefix("parts-").unwrap_or(n))
                 .and_then(|n| n.strip_prefix('s'))
                 .and_then(|n| n.parse::<i64>().ok())
             else {

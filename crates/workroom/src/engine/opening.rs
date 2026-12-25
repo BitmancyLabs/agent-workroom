@@ -105,6 +105,7 @@ impl Engine {
             offered: Mutex::default(),
             offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),
+            taking_back: taking_back::TakingBack::default(),
             flowing: Mutex::new(HashSet::new()),
             flow_changes: AtomicUsize::new(0),
             step_room: Mutex::new(()),

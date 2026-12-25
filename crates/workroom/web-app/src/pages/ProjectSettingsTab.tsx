@@ -20,9 +20,9 @@ export function ProjectSettingsTab({ p }: { p: any }) {
   const pk = useQuery({ queryKey: ["project-packages", p.id], queryFn: () => api("GET", `/api/projects/${p.id}/packages`) });
   // How finished work goes in is a choice only where the project has a copy online.
   const by = useFinishBy(p.id);
-  // A workspace is one only where the organization has some.
+  // A workspace is one only where the organization has some, and projects changed together only where there are some to choose.
   const here = useHere();
-  const parts = PROJECT_PARTS.filter(([id]) => (id === "packages" ? pk.data?.lists?.length : id === "finish-by" ? finishByShown(by.data) : id !== "workspace" || here?.workspaces.length));
+  const parts = PROJECT_PARTS.filter(([id]) => id === "packages" ? pk.data?.lists?.length : id === "finish-by" ? finishByShown(by.data) : id === "workspace" ? here?.workspaces.length : id !== "together" || p.together);
   return (
     <div id="pp-settings-tab" className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">

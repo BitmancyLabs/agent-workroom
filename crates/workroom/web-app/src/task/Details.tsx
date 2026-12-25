@@ -9,7 +9,7 @@ import { costWords, taskCost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName } from "../lib/runsAs";
 import { taskAgentName } from "./chatView";
-import type { DiffFile } from "./Diff";
+import { shownPath, type DiffFile } from "./Diff";
 import { spentWords, timeSpent } from "../lib/time";
 import { CopyText } from "@/components/app/copy";
 import { ClashingFiles, clashesInShort, useClashes } from "./ClashCount";
@@ -102,9 +102,9 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const place = finishPlace(task);
   const standing: Record<string, string> = { asks: "Waiting for your answer", held: "Waiting to be let in", failed: "The last turn failed",
     resting: task.waits?.for === "limit" ? `Its account is ${restWords(task)}` : task.waits?.why, line: ["consent", "restart"].includes(task.line?.for) ? task.line.why : task.line?.for === "after" ? "Waiting for other tasks" : ["server", "step", "start"].includes(task.line?.for) ? task.line.words : "Waiting in line to start", finishing: finishPlace(task)?.words ?? "In line to finish", online: finishPlace(task)?.words ?? "Waits online", running: "Working on it", checking: "Waiting for its check", command: "Waiting for its command", yours: chat ? "Answered, your turn" : finishCombined(task) ? "Combined with newer work: look at it, then finish it" : place?.state === "online" && !place.newer ? place.words : finishBack(task) ? "Left the line without going in" : finishPlace(task)?.still ? "In line to finish, and the line stands still" : "Waiting for you to look it over",
-    finish: "Done in its workflow", ended: "Done in its workflow", finished: "Its work is in the project", closed: "Closed: it changed no file, so there was nothing to bring in",
+    finish: "Done in its workflow", ended: "Done in its workflow", finished: `Its work is in ${task.several ? "its projects" : "the project"}`, closed: "Closed: it changed no file, so there was nothing to bring in",
     answer: "Its answer is ready to read; it changed no file", maker: "Waiting for whoever started it", busy: "Finishing up", rest: capital(atRestWords(task)), chat: "Answered", new: "Not started yet", other: task.state };
-  const checkWords = !project.check_command ? "none set (the project's settings)" : !c ? "not run yet"
+  const checkWords = !project.check_command && !c ? "none set (the project's settings)" : !c ? "not run yet"
     : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : task.state === "merged" ? " (before Finish)" : " (earlier work)"}`;
   const checkTone = !c ? "" : c.state === "passed" && (c.current || task.state === "merged") ? "ok" : c.state === "running" || c.state === "stopped" ? "" : c.state === "passed" || c.state === "unsure" ? "warn" : "bad";
   const showWork = !chat && task.worktree && !isClosed(task);
@@ -136,10 +136,10 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           // Named by whoever made the task: a word to the others, not a limit.
           task.changes?.length ? ["Is to change", <span id="d-will-change">{task.changes.join(", ")}</span>] : null]} />
         {files.length ? <div id="d-files" className="files mono small">
-          {files.slice(0, 8).map((f) => <div key={f.path} className="f"><span className="p" title={f.path}>{f.path}</span><span className="add">{`+${f.add}`}</span>{f.del ? <span className="del">{`−${f.del}`}</span> : null}</div>)}
+          {files.slice(0, 8).map((f) => <div key={f.id} className="f"><span className="p" title={shownPath(f)}>{shownPath(f)}</span><span className="add">{`+${f.add}`}</span>{f.del ? <span className="del">{`−${f.del}`}</span> : null}</div>)}
           {files.length > 8 ? <div className="dim">{`and ${files.length - 8} more`}</div> : null}
         </div> : <div id="d-files" hidden />}
-        <ClashingFiles id="d-clashes" clashes={showWork ? clashes : null} project={project} className="text-xs text-muted-foreground" />
+        <ClashingFiles id="d-clashes" clashes={showWork ? clashes : null} project={project} several={!!task.also?.length} className="text-xs text-muted-foreground" />
         {/* Other unfinished tasks that changed the same files: known before one of them is finished. */}
         {task.same_files?.length ? <ul id="d-same" className="mt-2 grid list-none gap-1 p-0 text-xs text-muted-foreground" aria-label="Also changed by other tasks">
           {task.same_files.map((s: any) => <li key={s.task} className="wrap-anywhere">
@@ -153,6 +153,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
         <KV id="d-facts" className="kv" pairs={[
           // A coordinator's conversation is a quick chat of its own, about one project: that project is named.
           ["Project", task.lead_of ? `${CHAT_WORDS}, coordinator of ${st?.projects?.find((p: any) => p.id === Number(task.lead_of))?.name ?? "a project"}` : chat ? CHAT_WORDS : project.name],
+          task.also?.length ? ["Also changes", <span id="d-also">{task.also.map((x: any) => x.project || "a project of another organization").join(", ")}</span>] : null,
           // The goal it counts toward, as it was when the task was put in it.
           !chat && task.goal ? ["Goal", <span id="d-goal">{task.goal_name || task.goal}</span>] : null,
           ["Agent", `${taskAgentName(st, task) ?? "the project's"}${v.agent_off ? (v.agent_off.elsewhere ? " (for other organizations only)" : " (turned off in Settings)") : task.kind ? " (chosen for this task)" : ""}`],

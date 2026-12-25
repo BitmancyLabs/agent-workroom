@@ -189,7 +189,7 @@ function FinishCard({ t, st, at, open }: { t: Task; st: any; at: At; open: Open 
   const base = baseOf(st, t.project_id), online = goesOnline(st?.projects?.find((p: any) => p.id === t.project_id), t);
   return (
     <WaitCard {...at} data-finish-left="" tone="green" icon={CircleCheck} kind="Ready to finish"
-      actions={<><CardButton main className="need-finish" onClick={() => void finish(t.id, base)}>{finishLabel(base, online)}</CardButton>{open("Review", false, "changes")}</>}>
+      actions={<><CardButton main className="need-finish" onClick={() => void finish(t.id, base)}>{finishLabel(base, online, t.several)}</CardButton>{open("Review", false, "changes")}</>}>
       {dialog}
       <What>{finishWords(t, base)}</What>
       <MoveLine task={t} />

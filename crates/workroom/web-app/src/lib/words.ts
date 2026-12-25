@@ -166,10 +166,12 @@ export const finishWords = (t: any, base?: string) =>
 // what came since of a `task` that has one open, also when the project's setting was turned off.
 export const goesOnline = (project: any, task?: any): boolean =>
   project?.finish_by === "pull_request" || (finishPlace(task)?.state === "online" && !pullOver(finishPlace(task)));
-export const finishLabel = (base: string, online = false) => (online ? "Finish: send online" : `Finish: add to ${base}`);
-export const finishTitle = (base: string, online = false) => (online
+// `several`: the task changes other projects too, and goes into all of them or into none.
+export const finishLabel = (base: string, online = false, several = false) => (online ? "Finish: send online" : several ? "Finish: add to its projects" : `Finish: add to ${base}`);
+export const finishTitle = (base: string, online = false, several = false) => online
   ? "Sends the task's work online as a pull request, which somebody merges there. Your project folder stays as it is until then; you are asked first."
-  : `Adds the task's work to ${base} in your project folder. In git words: merges the task's branch into ${base}; you are asked first.`);
+  : several ? "Puts the work into each project it changes. Nothing goes in unless all of it fits; you are asked first."
+  : `Adds the task's work to ${base} in your project folder. In git words: merges the task's branch into ${base}; you are asked first.`;
 export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
   if (isHeld(t)) return "held";

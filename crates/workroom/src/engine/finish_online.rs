@@ -209,6 +209,8 @@ impl Engine {
     /// the page of the one whose agent can combine the two. On a thread of its own, as every look online.
     pub(super) fn look_online_after(&self, tasks: Vec<i64>) {
         let me = self.me.get().and_then(std::sync::Weak::upgrade);
+        // A task's work in another project is not taken up again by itself.
+        let tasks: Vec<i64> = tasks.into_iter().filter(|t| !self.is_part(*t)).collect();
         let (Some(me), Some(first)) = (me, tasks.first()) else {
             return;
         };

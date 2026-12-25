@@ -242,6 +242,7 @@ impl Engine {
             system.push_str(&text);
         }
         system.push_str(&self.project_notes(ctx));
+        system.push_str(&self.parts_note(ctx));
         add(&["--append-system-prompt", &ctx.words(&system)]);
         // The folders the person shared are read-only binds below /opt/ref: the program's file tools refuse a path
         // outside its working folders (`blockReadsOutsideWorkingDirectories`, the wall), so the place is named as one
@@ -253,6 +254,10 @@ impl Engine {
             for (folder, _) in agent.extra_ro.iter().filter(|_| ctx.open.is_some()) {
                 add(&[folder]);
             }
+        }
+        // The other projects' copies are working folders of the turn as well: its file tools refuse a path outside them.
+        for part in &ctx.parts {
+            add(&["--add-dir", &part.here()]);
         }
         // Settings files in the work copy (the project's, or ones an agent wrote there) are not loaded: what a
         // tool may do is decided in Workroom's page and nowhere else.
@@ -337,7 +342,7 @@ impl Engine {
     /// agent that changed the work could otherwise write the instructions of the agent that judges it. So does an agent of a team chat, whose
     /// folder holds what its teammates wrote.
     pub(in crate::engine) fn project_notes(&self, ctx: &TurnCtx) -> String {
-        let base = if ctx.access.keeps_nothing() || self.in_a_team(ctx.task_id) {
+        let base = if self.notes_from_base(ctx) {
             let Some(base) = self
                 .task(ctx.task_id)
                 .ok()
@@ -351,25 +356,19 @@ impl Engine {
             None
         };
         let mut left = MAX_PROJECT_NOTES;
-        let mut out = String::new();
-        for name in PROJECT_NOTE_FILES {
-            if left == 0 {
-                break;
-            }
-            let text = match &base {
-                Some(base) => worktree::file_at(&ctx.worktree, base, name, left),
-                None => plain_file_text(&ctx.worktree.join(name), left),
-            };
-            let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
-                continue;
-            };
-            left = left.saturating_sub(text.len());
-            out.push_str(&format!(
-                "\n\nThe project's own instructions (its {name}), which you follow:\n\n{}",
-                text.trim()
-            ));
-        }
-        out
+        notes_in(&ctx.worktree, base.as_deref(), &mut left)
+            .iter()
+            .map(|(name, text)| {
+                format!(
+                    "\n\nThe project's own instructions (its {name}), which you follow:\n\n{text}"
+                )
+            })
+            .collect()
+    }
+
+    /// Is the agent given a project's instructions as they were where the task began, and not as the work has them?
+    pub(super) fn notes_from_base(&self, ctx: &TurnCtx) -> bool {
+        ctx.access.keeps_nothing() || self.in_a_team(ctx.task_id)
     }
 
     /// Start the program behind the fence and read what it sends until it ends. With `key` (`agent.warm_minutes`),
@@ -971,6 +970,30 @@ impl Engine {
         scratch::clear_later(program.run, program.scratch);
         end
     }
+}
+
+/// The instructions a project has for its agent in the worktree `wt`, or in its commit `base`: each of
+/// [`PROJECT_NOTE_FILES`] that is there, with its name, together no longer than `left`, which is made smaller by them.
+pub(super) fn notes_in(
+    wt: &Path,
+    base: Option<&str>,
+    left: &mut usize,
+) -> Vec<(&'static str, String)> {
+    let mut found = Vec::new();
+    for name in PROJECT_NOTE_FILES {
+        if *left == 0 {
+            break;
+        }
+        let text = match base {
+            Some(base) => worktree::file_at(wt, base, name, *left),
+            None => plain_file_text(&wt.join(name), *left),
+        };
+        if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
+            *left = left.saturating_sub(text.len());
+            found.push((name, text.trim().to_string()));
+        }
+    }
+    found
 }
 
 /// The text of the plain file at `path`, at most `max` bytes of it. A link there is not followed, and anything else

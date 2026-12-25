@@ -93,6 +93,7 @@ row_struct! {
         driver_ts: i64,
         lead_of: i64,
         side_of: i64,
+        part_of: i64,
         archived_ts: i64,
         step_ts: i64,
         agent_file: String,

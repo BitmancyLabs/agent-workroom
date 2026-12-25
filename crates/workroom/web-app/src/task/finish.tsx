@@ -9,10 +9,13 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
-import { combiner, doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
+import { capital, combiner, doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
 import { CLOSE_TITLE, CLOSED } from "./done";
 import { StatePill } from "./pills";
+import { partsOf } from "./Diff";
 import { keepChoice, letAgentCombine, useChooseVersions, type Pick, type Versions } from "./versions";
+
+const CLOSE_ASK = { title: "Close this task?", body: CLOSE_TITLE, yes: "Close it" };
 
 // The project's own commands that run once the work is in, for the task and once for all that are finished together.
 const commandsAfter = (diff: any, folder: string) =>
@@ -23,11 +26,38 @@ const commandsAfter = (diff: any, folder: string) =>
 const checkFirst = (diff: any) =>
   (diff?.check_first ? " First the project's full check runs on exactly this work, and the task waits in line for it. Once it has passed, the work goes in by itself; if it fails, nothing goes in." : "");
 
+/** The projects a task's work goes into: how many files change in each, and where they go there. */
+export const changesByProject = (diff: any, base: string): { name: string; count: number; where: string }[] =>
+  [{ name: diff?.project ?? "", base, d: diff }, ...partsOf(diff).map((p) => ({ name: p.project, base: p.into, d: p }))]
+    .map(({ name: n, base: b, d }) => ({ name: n, count: d?.files?.length ?? 0, where: d?.kept ? "its folder" : b }))
+    .filter((x) => x.count > 0);
+
+function finishSeveralAsk(diff: any, base: string): { title: string; body: string; yes: string } {
+  const all = changesByProject(diff, base);
+  const left = [diff, ...partsOf(diff)].reduce((n, d) => n + (d?.uncommitted ?? 0), 0);
+  if (diff?.files && !all.length && !left) return CLOSE_ASK;
+  // Work in the others alone: the task's own project under git still gets the commit that every finished task has there.
+  const marked = !diff?.kept && all.length > 0 && !diff?.files?.length;
+  const commands = [{ name: diff.project, d: diff }, ...partsOf(diff).map((p) => ({ name: p.project, d: p }))].filter(({ d }) => d?.after_finish || d?.after_group).map(({ name }) => name);
+  return {
+    title: all.length > 1 ? `Add this task's work to ${all.length} projects?` : `Add this task's work to ${all[0]?.name ?? diff.project}?`,
+    body: `The task's work as you read it goes into ${all.map((x) => `${x.name} (${x.where}, ${plural(x.count, "file")})`).join(", ") || diff.project}. `
+      + "Workroom tries all of it first: where one of them has newer work that doesn't fit, nothing goes in anywhere."
+      + checkFirst(diff)
+      + (marked ? ` No file of ${diff.project} changed: it gets a commit without files, which says that the task is finished.` : "")
+      + (left ? ` ${plural(left, "file")} in the work copies ${left === 1 ? "is" : "are"} not committed and not part of this: send a follow-up first, or they stay behind.` : "")
+      + (commands.length ? ` Then Workroom runs the commands for after Finish of ${commands.join(" and ")}, outside the sandbox.` : ""),
+    yes: all.length > 1 ? "Add to all of them" : "Add the work",
+  };
+}
+
 // What the confirm says a Finish does, from the task's diff: the branch at the commit read, into the base branch.
 export function finishAsk(diff: any, base: string): { title: string; body: string; yes: string } {
+  // Of several projects where only this one changed, the work goes where this one's does.
+  if (partsOf(diff).length && !diff.online) return finishSeveralAsk(diff, base);
   const files = diff?.files?.length ?? 0;
   // Finish of a task that changed no file closes it: nothing goes into the project, and nothing waits in line.
-  if (diff?.files && !files && !diff.uncommitted) return { title: "Close this task?", body: CLOSE_TITLE, yes: "Close it" };
+  if (diff?.files && !files && !diff.uncommitted) return CLOSE_ASK;
   // A plain folder Workroom keeps the history of: said without git, to someone who need not know it is there.
   if (diff?.kept) {
     return {
@@ -72,8 +102,10 @@ function onlineAsk(diff: any, left: string): { title: string; body: string; yes:
 
 /** Finish refused for newer work in the base on the same files (the answer's `api.combine`): what the page asks then,
  *  so that one press goes on, where the person was before told to find another button. */
-export type Combine = { base: string; files: string[]; under_way: boolean; why?: string; who?: string; by?: string | null };
-export function combineAsk({ base, files, under_way, why, who, by }: Combine): { title: string; body: string; yes: string } {
+export type Combine = { base: string; in?: string; files: string[]; under_way: boolean; why?: string; who?: string; by?: string | null };
+export function combineAsk({ base: branch, in: other, files, under_way, why, who, by }: Combine): { title: string; body: string; yes: string } {
+  // `in`: the project it is in, of a task that changes several. Nothing went into any of them, then.
+  const base = other ? "any of its projects" : branch;
   // `by`: the agent that wrote the work, where the task goes through several.
   const agent = by || "The agent", it = combiner(by);
   // The project's command that writes some of these files did not work: that is why they are the agent's to combine.
@@ -82,12 +114,12 @@ export function combineAsk({ base, files, under_way, why, who, by }: Combine): {
   const which = files.length ? ` (${some})` : "";
   return under_way ? {
     title: "The two versions are not combined yet",
-    body: `${agent} has not finished combining this task with the newer work in ${base}${which}. Nothing was added to ${base}. It can go on with it now; you finish when it is done.`,
+    body: `${agent} has not finished combining this task with the newer work in ${other ? `the project ${other}` : base}${which}. Nothing was added to ${base}. It can go on with it now; you finish when it is done.`,
     yes: `Let ${it} go on`,
   } : {
     title: `Newer work changed the same ${files.length === 1 ? "file" : "files"}`,
     // `who`: the server's sentence that names the other task, or the person, where that is known.
-    body: `${who || `Since this task started, ${base} got other work that changed ${files.length === 1 ? "a file" : files.length ? `${files.length} files` : "files"} this task changed too${which}`}. Nothing was added to ${base}. `
+    body: `${other ? `In the project ${other}: ` : ""}${who || `${other ? "since" : "Since"} this task started, ${other ? "it" : base} got other work that changed ${files.length === 1 ? "a file" : files.length ? `${files.length} files` : "files"} this task changed too${which}`}. Nothing was added to ${base}. `
       + `${agent} can combine the two so that both are kept; you finish when it is done.`,
     yes: `Let ${it} combine them`,
   };
@@ -102,11 +134,13 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
   const finish = useCallback(async (id: number, base: string, head?: string | null) => {
     let diff: any;
     try { diff = await api("GET", `/api/tasks/${id}/diff`); } catch (e) { toast((e as Error).message, true); return false; }
+    // It can't go in so: said at once, before anything is asked.
+    if (diff?.online?.why) { toast(capital(diff.online.why), true); return false; }
     // What is named in the confirm is what is merged: the commit read, else the one the diff shows now.
     const at = head || diff?.head;
     if (!at) { toast("The task has no work to merge yet.", true); return false; }
     if (!(await confirm({ name: "task-finish", ...finishAsk({ ...diff, head: at }, base), no: "Not yet" }))) return false;
-    const ok = diff?.kept ? "Kept in your folder." : `Added to ${base}.`;
+    const ok = partsOf(diff).length ? "Added to its projects." : diff?.kept ? "Kept in your folder." : `Added to ${base}.`;
     const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, choices, online: diff?.online?.repo });
     // Some files have two versions: the answer names them, and the person chooses before anything changes.
     const asked: { versions?: Versions; combine?: Combine } = {};

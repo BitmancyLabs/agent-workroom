@@ -417,6 +417,10 @@ impl Engine {
             }
         } else if author {
             commit = self.recover_work(sid, task_id).unwrap_or_default();
+            self.recover_parts(sid, task_id);
+            if let Some(named) = self.name_recovered(task_id) {
+                commit = named;
+            }
         }
         let _ = self.db(|c| {
             db::exec(
@@ -580,26 +584,17 @@ impl Engine {
         .is_ok()
     }
 
-    /// What an interrupted author turn left in its work copy comes back through the fence's own copy-out command,
-    /// by the list written at hand-in, and is committed. Returns the commit, if there was anything.
-    pub(super) fn recover_work(&self, sid: i64, task_id: i64) -> Option<String> {
-        let task = self.task(task_id).ok()?;
-        let worktree = PathBuf::from(Some(task.worktree).filter(|w| !w.is_empty())?);
-        let dir = self.home.join("sessions").join(format!("s{sid}"));
-        let (work, list) = (dir.join("work"), dir.join("hand-in.list"));
-        if !work.is_dir() || !list.is_file() || !worktree.is_dir() {
-            return None;
-        }
-        let gone = wall::drop_placeholders(&work, &worktree);
-        self.say_placeholders(task_id, sid, gone);
+    /// Copy what a session wrote in its work copy `work` to `worktree`, with the fence's own command, by the `list` written
+    /// at hand-in.
+    pub(super) fn copy_out(&self, work: &Path, list: &Path, worktree: &Path) -> Result<(), String> {
         let mut copy = Command::new(&self.cfg.fence_bin);
         copy.arg("copy-out")
             .arg("--from")
-            .arg(&work)
+            .arg(work)
             .arg("--to")
-            .arg(&worktree)
+            .arg(worktree)
             .arg("--list")
-            .arg(&list)
+            .arg(list)
             .stdin(Stdio::null());
         // SAFETY: the closure runs in the child between fork and exec and makes one system call (prctl), which is
         // async-signal-safe; it touches no memory of the parent's. The copy ends when Workroom does, a restart from
@@ -613,15 +608,30 @@ impl Engine {
                 Ok(())
             });
         }
-        let done = copy.output().ok()?;
-        if !done.status.success() {
+        let done = copy.output().map_err(|e| e.to_string())?;
+        if done.status.success() {
+            return Ok(());
+        }
+        Err(clip(String::from_utf8_lossy(&done.stderr).trim(), 600))
+    }
+
+    /// What an interrupted author turn left in its work copy comes back through the fence's own copy-out command,
+    /// by the list written at hand-in, and is committed. Returns the commit, if there was anything.
+    pub(super) fn recover_work(&self, sid: i64, task_id: i64) -> Option<String> {
+        let task = self.task(task_id).ok()?;
+        let worktree = PathBuf::from(Some(task.worktree).filter(|w| !w.is_empty())?);
+        let dir = self.home.join("sessions").join(format!("s{sid}"));
+        let (work, list) = (dir.join("work"), dir.join("hand-in.list"));
+        if !work.is_dir() || !list.is_file() || !worktree.is_dir() {
+            return None;
+        }
+        let gone = wall::drop_placeholders(&work, &worktree);
+        self.say_placeholders(task_id, sid, gone);
+        if let Err(why) = self.copy_out(&work, &list, &worktree) {
             self.tell_failed(
                 task_id,
                 sid,
-                &format!(
-                    "What the interrupted turn wrote could not be brought back: {}",
-                    clip(String::from_utf8_lossy(&done.stderr).trim(), 600)
-                ),
+                &format!("What the interrupted turn wrote could not be brought back: {why}"),
             );
             return None;
         }

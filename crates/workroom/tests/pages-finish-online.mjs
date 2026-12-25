@@ -145,6 +145,25 @@ try {
   ok(fs.existsSync(path.join(repo, "letter.txt")) && fs.existsSync(path.join(repo, "second.txt")), "merged there, the work is in the project's folder and the task is finished by itself");
   await w.shot("finish-online-in.png");
 
+  // A task that changed another project too can't go in so: its page says why, and what to do, before anything is asked.
+  const docs = path.join(side, "docs");
+  fs.mkdirSync(docs); fs.writeFileSync(path.join(docs, "guide.txt"), "one\n");
+  const inDocs = (...args) => execFileSync("git", ["-C", docs, "-c", "user.name=Pat", "-c", "user.email=pat@example.invalid", ...args]);
+  inDocs("init", "-q", "-b", "main"); inDocs("add", "-A"); inDocs("commit", "-q", "-m", "first");
+  const other = (await post("/api/projects", { path: docs, name: "Docs" })).id;
+  await post(`/api/projects/${pid}/together`, { projects: [other] });
+  const two = (await post("/api/tasks", { project_id: pid, title: "Change both", mode: "accept-edits", also: [other], prompt: "writenow ../more/docs/guide.txt two" })).id;
+  await post(`/api/tasks/${two}/start`);
+  await waitFor(async () => { const v = await get(`/api/tasks/${two}`); return v.task.state === "idle" && v.turns.length; }, "the task in both to be done");
+  await openTask(two);
+  await b.click("[data-tab=\"changes\"]"); await b.wait("#fin-not-online", 10000);
+  const told = await b.text("#fin-not-online"), before = pulls().length;
+  ok(/^This task also changed the project "Docs"/.test(told) && /choose "It goes into the project"/.test(told), "of a task that changed two projects its page says why it can't go in as a pull request, and the way on", told);
+  await b.click("#act-merge");
+  await b.until("/several projects can't go in/.test(document.body.innerText) && !document.querySelector('[data-slot=alert-dialog-content]')", "Finish to say the same, and ask nothing", 10000);
+  ok(pulls().length === before && (await view(two)).state === "idle" && fs.readFileSync(path.join(docs, "guide.txt"), "utf8") === "one\n", "nothing was sent, and nothing went into either project");
+  await w.shot("finish-online-several.png");
+
   // Turned off with one open: more of it goes to the same pull request, and only another task goes into the project.
   const plan = await make("Write the plan", "plan.txt", "one");
   await post(`/api/tasks/${plan}/merge`, { head: (await view(plan)).head_sha, online: "acme/widget" });

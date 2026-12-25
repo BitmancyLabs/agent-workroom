@@ -1014,3 +1014,129 @@ fn where_the_check_waits_for_finish_only_work_that_passed_it_is_sent() {
     o.p.wait("the other left", || o.p.view(two)["state"] == "left");
     assert_eq!(o.pulls().len(), 1);
 }
+
+impl Online {
+    /// Another project, a repository of its own without a copy online, which tasks of this one may change too.
+    fn beside(&self, name: &str) -> i64 {
+        let folder = self.p.dir.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"]] {
+            git(&folder, args);
+        }
+        git(&folder, &["commit", "-q", "-m", "first"]);
+        let id = self
+            .p
+            .e
+            .db(|c| project_folder::for_a_test(c, name, &folder.to_string_lossy()))
+            .unwrap();
+        let also = json!({ "projects": [id] });
+        self.p.e.set_together(self.p.project, &also).unwrap();
+        id
+    }
+
+    /// The task `id` works there too from now on: its copy of that project.
+    fn also_works_in(&self, id: i64, other: i64) -> PathBuf {
+        self.p.e.make_parts(id, &[other]).unwrap();
+        self.p.e.parts_worktrees(id, "person").unwrap();
+        let part = self.p.e.parts_of(id).unwrap().remove(0);
+        PathBuf::from(text(&part, "worktree"))
+    }
+
+    /// What it changed there, as the end of its turn keeps it.
+    fn changes_there(&self, id: i64, there: &Path) {
+        std::fs::write(there.join("d.txt"), "new\n").unwrap();
+        worktree::commit_all(there, "there", "test").unwrap();
+        self.p.e.name_parts(id, &self.wt(id)).unwrap();
+    }
+
+    /// Why its Finish cannot go in, as its confirm would say it.
+    fn why_not(&self, id: i64) -> String {
+        text(&self.p.e.diff_to_finish(id).unwrap()["online"], "why").to_string()
+    }
+}
+
+#[test]
+fn work_in_several_projects_goes_in_nowhere_while_one_of_them_sends_its_work_online() {
+    let o = Online::on("fp-several");
+    let docs = o.beside("docs");
+    let by = |project: i64, how: &str| {
+        let sql = &project_folder::set("finish_by = ?1", 2);
+        o.p.e
+            .db(|c| db::exec(c, sql, params![how, project]))
+            .unwrap()
+    };
+    let t = o.p.task("a.txt", "two\n");
+    let there = o.also_works_in(t, docs);
+    // It may change the other one, and did not: its work is of this project alone.
+    assert_eq!(o.why_not(t), "");
+    assert!(o
+        .p
+        .e
+        .finish_shown(t, &json!({"online": "acme/widget"}))
+        .is_ok());
+
+    o.changes_there(t, &there);
+    let why = o.why_not(t);
+    assert!(
+        why.contains("also changed the project \"docs\"")
+            && why.contains("It goes into the project")
+    );
+    let before = o.tip();
+    let refused = |what: &str| {
+        let shown = o.p.e.finish_shown(t, &Value::Null).unwrap_err();
+        assert!(shown.text.contains(what), "shown, without {what:?}");
+        let no = o.p.finish(t).unwrap_err();
+        assert!(
+            no.status == 409 && no.text.contains(what),
+            "finished, without {what:?}"
+        );
+        assert!(o.p.e.finish_row(t).is_none(), "it stands in no line");
+        assert!(!o.p.dir.join("docs/d.txt").exists() && o.tip() == before);
+    };
+    refused("several projects can't go in through a pull request");
+    // The other project's choice counts as much, and is the one that is named.
+    by(o.p.project, "");
+    by(docs, "pull_request");
+    refused("In the settings of \"docs\"");
+
+    // Chosen while the task waits: its turn sends it back, with nothing in anywhere.
+    by(docs, "");
+    let line = o.p.e.finish_begin(o.p.project).unwrap();
+    assert_eq!(o.p.finish(t).unwrap()["in_line"], true);
+    by(docs, "pull_request");
+    drop(line);
+    o.p.e.finish_soon();
+    o.p.wait("it left the line", || o.p.e.left_finish_line(t));
+    o.p.wait("the conversation says why", || {
+        o.said(t).contains("In the settings of")
+    });
+    assert!(!o.p.dir.join("docs/d.txt").exists() && o.tip() == before);
+
+    by(docs, "");
+    o.p.finish(t).unwrap();
+    o.p.wait("it is in both", || o.p.state(t) == "merged");
+    assert!(o.p.dir.join("docs/d.txt").exists() && o.folder().join("a.txt").exists());
+    assert!(o.pulls().is_empty());
+}
+
+#[test]
+fn one_that_changed_another_project_after_it_went_online_is_taken_back_first() {
+    let o = Online::on("fp-several-open");
+    let docs = o.beside("docs");
+    let t = o.p.task("a.txt", "two\n");
+    let there = o.also_works_in(t, docs);
+    // Only this project's work so far: it goes online like any other.
+    o.finish(t);
+    assert_eq!(o.row(t)["state"], "open");
+    o.p.e
+        .set_finish_by(o.p.project, &json!({"online": false}))
+        .unwrap();
+    o.changes_there(t, &there);
+    assert!(o.why_not(t).contains("Take its pull request back"));
+    o.p.e.pull_take_back(t).unwrap();
+    assert_eq!(o.why_not(t), "");
+    o.p.finish(t).unwrap();
+    o.p.wait("it is in both", || o.p.state(t) == "merged");
+    assert!(o.p.dir.join("docs/d.txt").exists());
+}

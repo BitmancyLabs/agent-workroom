@@ -103,6 +103,7 @@ mod finish_combine;
 mod finish_command;
 mod finish_line;
 mod finish_online;
+mod finish_parts;
 mod finish_pull;
 mod gate;
 mod git_view;
@@ -136,6 +137,7 @@ mod named_files;
 mod new_task;
 mod news;
 mod no_sandbox;
+mod not_kept;
 mod notices;
 mod offers;
 mod office;
@@ -149,7 +151,12 @@ mod own_lists;
 mod own_servers;
 mod own_words;
 mod packages;
+mod part_copies;
+mod part_lines;
 mod parts;
+mod parts_heads;
+mod parts_update;
+mod parts_worktrees;
 mod per_turn;
 mod pi_thinking;
 mod placing;
@@ -201,11 +208,13 @@ mod starting;
 mod starts_after;
 mod stopping;
 mod suggestions;
+mod taking_back;
 mod task_agent;
 mod task_facts;
 use access::Access;
 use no_sandbox::{may_do, reads_only, where_it_runs};
 use task_agent::*;
+mod task_parts;
 mod tasks;
 mod tidy;
 pub mod together;
@@ -224,6 +233,7 @@ mod waits;
 mod warm;
 mod web;
 mod who_runs;
+mod whole_check;
 pub mod whose_move;
 mod work_file;
 mod workflows;
@@ -839,6 +849,9 @@ pub struct Live {
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
     /// since is made anew before the next turn.
     handed_from: Mutex<String>,
+    /// The copies of the other projects the task changes too (`turn/keep_parts.rs`), each with the commit it holds, as
+    /// `handed_from` says it of the work copy.
+    parts: Mutex<Vec<part_copies::PartCopy>>,
     /// The next turn gets a new sandbox: this one's work copy holds a file a turn was refused for (`own_lists.rs`),
     /// which the person puts right in the task's worktree.
     remake: AtomicBool,
@@ -899,6 +912,8 @@ struct TurnCtx {
     open: Option<no_sandbox::Open>,
     /// The person's folders the turn's sandbox shows (`Live::shares`).
     shares: Vec<Value>,
+    /// The other projects' copies the turn can change (`Live::parts`).
+    parts: Vec<part_copies::PartCopy>,
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
     /// program never starts.
     allowed: Vec<i64>,
@@ -940,6 +955,7 @@ impl TurnCtx {
             extra: composer::Extra::default(),
             open: None,
             shares: Vec::new(),
+            parts: Vec::new(),
             allowed: Vec::new(),
             switch_told: String::new(),
             by: "person".into(),
@@ -1137,6 +1153,8 @@ pub struct Engine {
     /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
     /// now could not be used, when it could not (the agents before it stay).
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
+    /// Held while what a changed settings file no longer allows is taken back ([`Engine::agents`]).
+    taking_back: taking_back::TakingBack,
     /// Tasks whose workflow is acting now (`actions/`): one chain of actions at a time for each.
     flowing: Mutex<HashSet<i64>>,
     /// How often a task was put into `flowing` or taken out of it, counted while `flowing` is held: a read that

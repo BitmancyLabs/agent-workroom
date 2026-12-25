@@ -106,13 +106,6 @@ fn answer(
     {
         return Err(crate::engine::tries::not_yet());
     }
-    // Nor one that changes several projects.
-    if parts.get(1) == Some(&"projects")
-        && parts.get(3) == Some(&"together")
-        && !crate::engine::together::in_use()
-    {
-        return Err(crate::engine::together::not_yet());
-    }
     match (req.method.as_str(), parts) {
         // Side questions (`engine::aside`): asked beside a task, which never sees them.
         ("GET", ["api", "tasks", id, "sides"]) => reading(|| engine.sides_view(id_of(id)?)),
@@ -304,13 +297,13 @@ fn answer(
         ("GET", ["api", "tasks", id, "clashes"]) => engine.clash_count(id_of(id)?),
         // One changed file as it was and as it is, for the Changes view's previews.
         ("GET", ["api", "tasks", id, "file"]) => engine.task_file(
-            id_of(id)?,
+            engine.work_there(id_of(id)?, req.query.get("project").map(|q| q.as_str()))?,
             req.query.get("path").map_or("", |q| q.as_str()),
             req.query.get("side").map_or("", |q| q.as_str()),
         ),
         // The same file whole, for the person to save.
         ("GET", ["api", "tasks", id, "file", "whole"]) => engine.task_file_whole(
-            id_of(id)?,
+            engine.work_there(id_of(id)?, req.query.get("project").map(|q| q.as_str()))?,
             req.query.get("path").map_or("", |q| q.as_str()),
             req.query.get("at").map_or("", |q| q.as_str()),
         ),

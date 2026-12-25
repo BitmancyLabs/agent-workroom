@@ -463,6 +463,10 @@ impl Engine {
 
     /// What a Finish of the task does online, for its confirm: null where it goes into the project here.
     pub(super) fn finish_online_ask(&self, task: &Value, project: &Value) -> Value {
+        // One that cannot be read is refused by the Finish itself.
+        if let Ok(Some(why)) = self.parts_not_online(int(task, "id"), project) {
+            return json!({"repo": "", "why": why});
+        }
         if !self.pull_goes(int(task, "id"), project) {
             return Value::Null;
         }
