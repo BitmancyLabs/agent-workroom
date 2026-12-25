@@ -13,7 +13,7 @@ import { api } from "../../lib/api";
 import { loadState, useAppState } from "../../lib/appState";
 import { openOrgOf, useHere } from "../../lib/here";
 import { ScopeLine, useScope } from "@/components/app/scope";
-import { hide } from "../../lib/overlay";
+import { byId, hide, onShown } from "../../lib/overlay";
 import { go } from "../../lib/route";
 import { GONE_WORDS, restartWorkroom } from "../../lib/restart";
 import { CHOICE_WORDS, RULE_WORDS } from "../../lib/settingWords";
@@ -30,7 +30,7 @@ import { defaultOf, SettingRow, useSaver, type Scope } from "./controls";
 import { COPIES_WORDS, DatabaseCopies } from "./DatabaseCopies";
 import { KEYBOARD, KeyboardRows, keysFound } from "./Keyboard";
 import { NAME_WORDS, NameRow } from "./NameRow";
-import { SIGNING_IN, SIGNING_IN_WORDS, SigningIn } from "./SigningIn";
+import { putCodeAway, SIGNING_IN, SIGNING_IN_WORDS, SigningIn, useNewCode } from "./SigningIn";
 import { REACH_WORDS, reachLines, ReachRows } from "./Reach";
 
 // Start Workroom again from the page. While an agent or a check is at work the restart waits for them, and the line
@@ -149,6 +149,12 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const [section, setSection] = useState(queueSection);
   const [n, setN] = useState(settingsN);
   const [typed, setTyped] = useState("");
+  // A new backup code shows wherever the person is in here by then, also when Settings is opened once more meanwhile (`n`).
+  // Once they go on, close Settings or pick another section, it is gone.
+  const newCode = useNewCode();
+  useEffect(() => { if (newCode) { setTyped(""); setSection(SIGNING_IN[0]); } }, [newCode, n]);
+  useEffect(() => onShown(byId("settings"), () => { if (byId("settings")?.hidden) putCodeAway(); }), []);
+  const toSection = (k: string) => { if (k !== SIGNING_IN[0]) putCodeAway(); setTyped(""); setSection(k); };
   const { marks, save } = useSaver();
   const st = useAppState();
   useEffect(() => {
@@ -210,12 +216,12 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
         <details><summary className="cursor-pointer">How levels work</summary><div className="mt-2"><LevelsPicture here="computer" id="settings-levels-picture" /></div></details>
       </div>
       <Unusable problem={v.problem} />
-      <p className="dim small settings-scope" hidden={finding}>These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
+      <p className="dim small settings-scope" hidden={finding}>These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => toSection("advanced")}>see each project</button>.</p>
       <div className="settings-grid">
         <nav id="settings-nav" className="settings-nav" aria-label="Sections of the settings">
           {sections.map(([k, title]) => {
             const count = k === "advanced" ? advanced.length : 0;
-            return <button key={k} type="button" data-section={k} aria-current={String(!finding && section === k) as "true" | "false"} className={!finding && section === k ? "on" : undefined} onClick={() => { setTyped(""); setSection(k); }}>
+            return <button key={k} type="button" data-section={k} aria-current={String(!finding && section === k) as "true" | "false"} className={!finding && section === k ? "on" : undefined} onClick={() => toSection(k)}>
               {title}{waiting.some((r: any) => r.section === k) ? <span className="dot info" title="a change here waits for a restart"></span> : null}
               {count ? <span className="count" title="settings decided by the environment">{String(count)}</span> : null}</button>;
           })}

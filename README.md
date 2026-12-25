@@ -222,11 +222,18 @@ page that is open when its sign-in ends asks for the password again and then goe
 Settings, **Signing in** shows where you are signed in, and signs out any one of these browsers or all but the one you are
 looking from. You change the password there too, from any browser that is signed in and on the machine itself: it asks for
 the one of now, also on the machine. Every other browser is then signed out, and the one you changed it in stays signed in.
-Who has forgotten the password chooses a new one in the terminal, with `workroom password set`.
+
+Who has forgotten the password chooses a new one in the terminal, with `workroom password set`, or from any browser that
+reaches the page, with a backup code. You make that code beforehand in Settings, Signing in, with the password of now: 25
+letters and digits, shown once, to write down or keep in a password manager. "Use a backup code" on the sign-in page takes the
+code and a new password; every other browser is signed out, and you get a new code. There is one code at a time, and it
+holds only for the password it was made under: a password changed on the page brings a new code, one set or cleared in the
+terminal ends it. `workroom password status` says whether there is one. A hash of it alone is kept, in `page-backup-code`
+beside the password.
 
 Wrong passwords are counted for each address they come from: five in a minute or 30 in an hour, and that address
 waits; 300 an hour from all addresses together, and every sign-in waits. The password of now, asked for when you change it,
-is counted with them. Until a browser has signed in, a request may
+and a backup code are counted with them. Until a browser has signed in, a request may
 carry at most 16 KB, and the page serves at most 256 connections at once. Behind a proxy every browser comes from the
 proxy's address, so they share one count.
 
@@ -241,8 +248,10 @@ on every pull request (`crates/workroom/tests/sign_in_rules.rs`). What differs f
 - A signed-in person's request may carry 12 MB, because people attach files. The rules say 2 MB (SI-12).
 - A change sent with `Sec-Fetch-Site: none` is taken, and so is one from the page's own address over plain HTTP when the
   page is served over HTTPS. The rules refuse both (SI-12).
-- A wrong password or setup code is not written to the record. The rules want failures there too (SI-22).
-- Left out for now: roles (SI-21), backup codes (SI-19), and deleting an account or exporting a person's data from the
+- A wrong password, setup code or backup code is not written to the record. The rules want failures there too (SI-22).
+- There is one backup code at a time. The rules speak of several (SI-19); using one means choosing a new password, which
+  replaces the code anyway.
+- Left out for now: roles (SI-21), and deleting an account or exporting a person's data from the
   page (SI-23). A person marked as removed is let in no more, and their sign-ins end.
 
 **HTTPS, served by Workroom itself.** A page that listens beyond this machine is served over HTTPS on the same port

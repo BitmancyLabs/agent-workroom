@@ -57,10 +57,14 @@ function signedInAgain() {
   uncover();
 }
 
+// The backup code is on its way, or the new one it brought is shown: this browser is signed in already then, but the page
+// stays covered until the person goes on, or they would never see the new code.
+let withCode = false;
+
 /** While covered: ask again, for a sign-in in another tab or a password set or cleared meanwhile. */
 export async function lookAgain() {
   const said = await ask();
-  if (!ended || !said) return;
+  if (!ended || !said || withCode) return;
   if (said === "in") signedInAgain();
   else if (said.password !== ended.password || said.why !== ended.why) set(said);
 }
@@ -82,10 +86,30 @@ export async function signInAgain(typed: string): Promise<string> {
   return ended ? d.error || `failed (${r.status})` : "";
 }
 
-let changing: Promise<unknown> | null = null;
-/** What came of a change: nothing wrong, and whether this browser came with a sign-in; or what is wrong, and with which
+/** What came of a backup code: the next one, to be shown before the page goes on (`goOn`); or what is wrong, and with which
  *  field, if it is one's. */
-export type Changed = { ok: true; signedIn: boolean } | { ok: false; error: string; field: "now" | "new" | null };
+export type WithCode = { ok: true; code: string } | { ok: false; error: string; field: "code" | "new" | null };
+
+/** Choose a new password with the backup code, from the cover. This browser is signed in then, and every other one is out. */
+export async function newPasswordWithCode(typedCode: string, typedNew: string): Promise<WithCode> {
+  withCode = true;
+  const refused = async (error: string, field: "code" | "new" | null): Promise<WithCode> => { withCode = false; await lookAgain(); return { ok: false, error, field }; };
+  let r: Response;
+  try {
+    r = await fetch("/api/signin/backup-code", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: typedCode, new: typedNew }) });
+  } catch { return refused("No answer came from Workroom, so the password may have changed or not. Try to sign in with the new one first.", null); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || typeof d.code !== "string") return refused(d.error || `failed (${r.status})`, r.status === 400 ? "new" : [401, 409, 429].includes(r.status) ? "code" : null);
+  try { localStorage.setItem(SIGNED_IN, "1"); } catch { /* private mode: no Sign out offered */ }
+  return { ok: true, code: d.code };
+}
+/** The new code was seen: the page goes on. */
+export function goOn() { withCode = false; signedInAgain(); }
+
+let changing: Promise<unknown> | null = null;
+/** What came of a change: nothing wrong, whether this browser came with a sign-in, and the new backup code when there was
+ *  one before; or what is wrong, and with which field, if it is one's. */
+export type Changed = { ok: true; signedIn: boolean; code: string | null } | { ok: false; error: string; field: "now" | "new" | null };
 
 /** Change the page password. This browser stays signed in, with a new sign-in; every other one ends. */
 export async function changePassword(typedNow: string, typedNew: string): Promise<Changed> {
@@ -98,7 +122,7 @@ export async function changePassword(typedNow: string, typedNew: string): Promis
     return { ok: false, error: "No answer came from Workroom, so the password may have changed or not. If this page asks for it, try the new one first.", field: null };
   }
   const d = await r.json().catch(() => ({}));
-  if (r.ok) return { ok: true, signedIn: d.signed_in === true };
+  if (r.ok) return { ok: true, signedIn: d.signed_in === true, code: typeof d.code === "string" ? d.code : null };
   if (r.status === 401 && await signInEnded()) return { ok: false, error: "Not done: your sign-in had ended. Do it again now that you are signed in.", field: null };
   const field = r.status === 401 || r.status === 429 ? "now" : r.status === 400 ? "new" : null;
   return { ok: false, error: d.error || `failed (${r.status})`, field };

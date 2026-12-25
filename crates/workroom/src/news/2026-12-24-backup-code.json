@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "20:20",
+  "kind": "new",
+  "title": "A backup code for a forgotten password",
+  "body": "Settings, Signing in can now make a backup code. Write it down or keep it in your password manager: if you forget the page password, press \"Use a backup code\" where the page asks for it and choose a new one with the code, from any browser that reaches the page.",
+  "open": "settings",
+  "moved": []
+}
