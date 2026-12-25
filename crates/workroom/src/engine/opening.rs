@@ -189,6 +189,7 @@ impl Engine {
             .partition(|(task_id, _)| engine.bringing_back(*task_id));
         engine.checks_after_restart(others);
         engine.quick_checks_after_restart(&|task_id| !engine.bringing_back(task_id));
+        engine.finish_failures_again(None);
         engine.check_waits_again(None);
         engine.bring_back(cut_turns, theirs);
         // What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).

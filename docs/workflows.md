@@ -436,7 +436,12 @@ machine or in the project's CI), so the command stands in one place:
   work and goes where that leads: the agent there gets what failed, and the steps after it, a review say, look at what it
   mends before you finish again. Its conversation says so, and `max_visits` holds as for any step. Workroom then does
   not send the failure to the agent itself. A step without `failed` changes nothing: the item stays in it
-  ([quick-check.md](quick-check.md) says what its agent gets then).
+  ([quick-check.md](quick-check.md) says what its agent gets then). Where Workroom ends just after such a check failed,
+  the next start does what was still to come, once. A failure that cannot be sent to the agent then, as the project is
+  paused, is not sent later by itself: the conversation says so, once, and why. Where the workflow is busy with the
+  item for so long that the item cannot be moved, the conversation says so and names the step: move the item there
+  yourself, with a note that the check failed (its card on the Board, Move it), or leave it as it is, and Workroom
+  follows the failure at its next start.
 - **While it waits it holds no agent**, and nothing but the check takes room on the machine. The item can be moved,
   written to or stopped (Stop waiting): the check then ends by itself and moves nothing. The wait survives a restart of
   Workroom, which runs a cut check again, and in a paused project the item goes on when the project does.

@@ -645,7 +645,8 @@ impl Engine {
     }
 
     pub(super) fn flow_claim_wait(&self, task_id: i64) -> Option<Claim> {
-        let until = std::time::Instant::now() + CLAIM_WAIT;
+        let shorter = crate::test_hooks::number(test_hook!("WORKROOM_TEST_CLAIM_WAIT_MS"));
+        let until = std::time::Instant::now() + shorter.map_or(CLAIM_WAIT, Duration::from_millis);
         loop {
             if let Some(claim) = self.flow_try_claim(task_id) {
                 return Some(claim);
