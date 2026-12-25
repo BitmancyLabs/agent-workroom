@@ -2,6 +2,7 @@
 
 use super::super::warm::{self, Program};
 use super::*;
+use std::os::unix::process::ExitStatusExt;
 use std::time::Instant;
 
 fn has_ended(child: &Mutex<Child>) -> bool {
@@ -908,6 +909,9 @@ impl Engine {
                 Err(_) => break None,
             }
         };
+        if let (Some(unit), Some(_)) = (&program.unit, status.and_then(|s| s.signal())) {
+            end_killed_unit(unit);
+        }
         if live.open.is_some() {
             lock(&live.fence).end_left();
         }
