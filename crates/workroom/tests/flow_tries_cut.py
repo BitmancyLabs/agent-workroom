@@ -11,7 +11,7 @@ def tries_cut(base, others):
     the discards, the choice stands, the other one starts nothing more and is discarded, and the record says it once."""
     choice, clock, ending = base / "trc-choice", base / "trc-clock", base / "trc-ending"
     clock.write_text("0\n")  # its clock is looked at every second
-    h = Workroom(base / "h-trc", {"WORKROOM_TEST_TRIES": "1", "WORKROOM_TEST_AFTER_CHOICE": str(choice), "WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_TEST_KEEP_HOLD": str(ending)}).start(); others.append(h)
+    h = Workroom(base / "h-trc", {"WORKROOM_TEST_AFTER_CHOICE": str(choice), "WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_TEST_KEEP_HOLD": str(ending)}).start(); others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-trc"))})["id"]
     at = f"/api/projects/{p}/tries"
     made = h.ok("POST", at, {"title": "Same work", "prompt": "say on it\nwaitfor go\nwritenow a.txt x", "mode": "accept-edits", "attempts": [{}, {}]})

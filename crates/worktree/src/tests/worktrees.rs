@@ -35,6 +35,11 @@ fn a_branch_is_deleted_only_when_the_base_holds_it_and_no_worktree_has_it() {
         vec![("A".to_string(), "b.txt".to_string())],
         "the change is still read in the project folder"
     );
+    assert_eq!(
+        lines_to(&dir, &parent(&dir, &tip).unwrap(), &tip).unwrap(),
+        vec![("b.txt".to_string(), Some((1, 0)))],
+        "with how many lines of each file"
+    );
     assert!(
         keep_finished(&dir, "../heads/main", &tip).is_err(),
         "a kept name is one plain word"

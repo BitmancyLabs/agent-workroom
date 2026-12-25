@@ -151,6 +151,7 @@ impl Engine {
                  for this request, which may itself bring the server down, so Workroom does not start it again. Look at \
                  the server, then send a message to go on, or give the task another account."
             );
+            let said = self.once_kept(task_id, &said);
             self.tell_failed(task_id, sid, &said);
             self.set_task_for_sure(task_id, TaskState::Idle, &clip_ends(&said, 300));
             return TurnAfter::Done;

@@ -22,7 +22,7 @@ import { listenReread } from "../lib/soon";
 import { api } from "../lib/api";
 import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
-import { go, useRoute } from "../lib/route";
+import { addressOf, go, useRoute } from "../lib/route";
 import { ago } from "../lib/time";
 import { toast } from "../lib/toast";
 import type { Notice } from "../lib/notices";
@@ -77,7 +77,7 @@ const useSheet = () => useSyncExternalStore((fn) => { sheetFns.add(fn); return (
 function useReadWhatIsOpen(list: Notice[] | undefined) {
   const route = useRoute();
   const org = useHere()?.id;
-  const here = route.view === "task" ? `task-${route.task}` : route.view === "team" && route.path[0] ? `team/${route.path[0]}` : null;
+  const here = route.view === "task" || (["team", "attempts"].includes(route.view) && route.path[0]) ? addressOf(route) : null;
   useEffect(() => {
     if (!here || !org || !list || document.hidden) return;
     const ids = list.filter((n) => !n.read && n.open === here).map((n) => n.id);

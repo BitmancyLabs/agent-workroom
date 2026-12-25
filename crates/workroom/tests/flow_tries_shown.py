@@ -13,7 +13,7 @@ def tries_shown(base, others):
     others say what they were where discarded tasks show. A search says which attempt said a word. Another organization
     is told nothing of it."""
     cfg = base / "ts-settings" / "config.toml"; cfg.parent.mkdir(parents=True)
-    h = Workroom(base / "h-tries-shown", {"WORKROOM_TEST_TRIES": "1", "WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+    h = Workroom(base / "h-tries-shown", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
     repo = new_repo(base / "repo-tries-shown")
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     env = {**h.env, "WORKROOM_PORT": h.url.rsplit(":", 1)[1], "PATH": f"{pathlib.Path(WORKROOM).parent}:{h.env['PATH']}"}

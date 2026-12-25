@@ -5,8 +5,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useQuery } from "@tanstack/react-query";
 import { ChatBox, type Bridge, type View } from "../chat/Composer";
 import { AgentOff } from "./AgentOff";
-import { AttemptLine } from "./AttemptLine";
-import { taskIn } from "../lib/attempts";
+import { AttemptLine, WriteOnceKept } from "./AttemptLine";
+import { KEEP_ONE_TITLE, keepThis, useKeep } from "./keepAttempt";
+import { isOpenAttempt, taskIn } from "../lib/attempts";
 import { AccountStop, agentMenu, moveAsk, moveTask } from "./RunsAs";
 import { act, api } from "../lib/api";
 import { plainWhy } from "../lib/plain";
@@ -277,6 +278,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const [confirmDialog, confirm] = useConfirm();
   // Finish asks first too, naming the branch, the commit, the base branch and what it brings.
   const [finishDialog, finish] = useFinish();
+  const [keepDialog, keepOne] = useKeep();
   const taskAct = useCallback((path: string, body?: unknown, ok?: string | null) => act(() => api("POST", `/api/tasks/${id}/${path}`, body ?? {}), ok), [id]);
   // A note that says something is under way (a start, a check) goes once the task shows it began and ended: its work
   // was seen busy, and is not any more. It goes after its 4 seconds anyway, and when the person goes to another page.
@@ -340,6 +342,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     archive: !chat && task.state !== "discarded",
     // A plain folder's kept work can be taken back out again.
     unkeep: !!project.history && !several && task.state === "merged" && !!task.merge_sha,
+    // One of several attempts: the choice stands in Finish's place.
+    keep: isOpenAttempt(task) && !["new", "discarded"].includes(task.state),
   };
   // What only a task of its own can do is not offered for one of several attempts before it is kept, nor for one that
   // was not (the server's `not_an_attempt`).
@@ -353,6 +357,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     update: !running ? updateWords
       : task.update_after ? `${updateWords} waits for this turn` : `${updateWords} after this turn`,
     carry: "Make it a task",
+    keep: "Keep this one",
   };
   // The commit the person read in Review & finish goes along, or the one this page knows of when they did not look: a merge of
   // anything else is refused.
@@ -367,6 +372,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     start: () => begin(taskAct("start", {}, null), v.no_sandbox ? "The agent is starting." : "The agent is starting in its sandbox.", turnBusy),
     here: () => begin(taskAct("start", { here: true }, null), v.no_sandbox ? "The agent is starting, outside the workflow's steps." : "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
     stop: () => taskAct("stop", {}, "Stopped."),
+    keep: () => keepThis(keepOne, st, task),
     retry, merge, done: () => closeTask(id),
     combine: () => letAgentCombine(id, combines?.name).then(readAgain),
     check: () => begin(taskAct("check", {}, null), "The check runs.", (x) => x.check?.state === "running"),
@@ -403,7 +409,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // The button that takes the task further is in the details, and Finish and Make it a task under Changes too. Out of
   // sight (a narrow page, a page beside, hidden by the person, another tab), it stands in the head, or on a phone on the
   // line under it, with its words. Not while the task goes on by itself, nor where the page says already what comes next.
-  const step = (["start", "retry", "merge", "carry"] as const).find((k) => show[k]);
+  const step = (["start", "keep", "retry", "merge", "carry"] as const).find((k) => show[k]);
   const inPanel = detailsShown && (tab === "session" || (tab === "changes" && (step === "merge" || step === "carry")));
   const goesOn = running || !!line || !!place || isResting(task) || !!v.account_stop;
   // Two versions of a file: the conversation asks which one to keep.
@@ -418,10 +424,11 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const NEXT = {
     start: ["Start the agent", "Start the agent on this task's text"],
     retry: ["Retry the turn", RETRY_TITLE],
+    keep: [words.keep, KEEP_ONE_TITLE],
     merge: [words.merge, cut ? CUT_FINISH : kept && !several ? KEEP_TITLE : finishTitle(project.base_branch, goesOnline(project, task), several)],
     carry: [words.carry, CARRY_TITLE],
   };
-  const nextStep = next ? <Button id="t-next" data-next={next} size="sm" variant={next === "carry" || (next === "merge" && (cut || show.combine)) ? "outline" : "default"}
+  const nextStep = next ? <Button id="t-next" data-next={next} size="sm" variant={next === "carry" || next === "keep" || (next === "merge" && (cut || show.combine)) ? "outline" : "default"}
     className="wb-press ml-auto h-8 max-w-64 flex-none rounded-full" title={NEXT[next][1]} onClick={() => void actions[next]()}><span className="truncate">{NEXT[next][0]}</span></Button> : null;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? restWhy(task)
@@ -511,6 +518,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     <>
       {confirmDialog}
       {finishDialog}
+      {keepDialog}
       <div className="task-main">
         <div className="task-head">
           <div className="crumbs"><button className="link" data-view="overview" type="button" aria-label="Overview" onClick={() => go("overview")}><span className="l-wide">Overview</span><span className="l-phone" aria-hidden="true">‹</span></button><span className="l-wide"> / </span><span id="t-key" data-id={task.id}>{projectName}</span></div>
@@ -557,6 +565,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
           {button("done", "", CLOSE_WORDS, CLOSE_TITLE)}
           {button("combine", "primary", `Let ${combiner(combines?.name)} combine them`, `Brings the newer work into the task, and ${combines?.name ?? "its agent"} brings the two together. Finish it again after that.`)}
+          {button("keep", "", words.keep, KEEP_ONE_TITLE)}
           {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept && !several ? KEEP_TITLE : finishTitle(project.base_branch, goesOnline(project, task), several))}
           {button("retry", "primary", "Retry the turn", RETRY_TITLE)}
           {button("stop", "", "Stop")}
@@ -739,8 +748,8 @@ function SessionPane({ hidden, v, st, events, blocks, early, place, doing, proje
       {v.agent_off ? <AgentOff off={v.agent_off} st={st} task={task} />
         : v.account_stop ? <AccountStop stop={v.account_stop} st={st} task={task} fixed={!!v.step_agent} /> : null}
       {inBeside ? null : <AsideButton />}
-      <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
-      <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files and tasks</span>
+      <div className="composer" id="composer">{isOpenAttempt(task) ? <WriteOnceKept page={task.attempt.page} /> : <ChatBox key={task.id} view={view} bridge={bridge} />}</div>
+      <div className="cm-hint dim small" hidden={isOpenAttempt(task)}><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files and tasks</span>
         <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>
     </section>
   );

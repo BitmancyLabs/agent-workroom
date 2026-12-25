@@ -1,7 +1,7 @@
 """The flow check's `tries` part, in a Workroom of its own: `flow.py WORKROOM --only tries` runs it alone.
 What the parts share is in flowlib.py."""
-import base64, hashlib, hmac, http.client, json, os, pathlib, signal, time
-from flowlib import answer_all, check, git, idle, new_repo, processes_of, says, step_yaml, until, workflow_yaml, Workroom
+import base64, hashlib, hmac, http.client, json, os, pathlib, signal, subprocess, time
+from flowlib import answer_all, check, git, idle, new_repo, processes_of, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
 
 
 # fits: crates/worktree/src/view.rs crates/workroom/src/engine/git_view.rs crates/workroom/src/engine/tries.rs crates/workroom/src/engine/attempts.rs crates/workroom/src/db/tries.rs
@@ -10,13 +10,13 @@ def tries(base, others):
     """One task given to several agents: each works on it as a task of its own, with its own account and from the same
     commit, one is kept, and only that one can be finished. Only a person gives one so: an agent, a coordinator, a
     schedule and a hook are refused, or make one task. A budget can let one start and not the other. It works in a
-    folder of plain documents too. Without the test's switch every request answers that it can't be used yet."""
+    folder of plain documents too."""
     me = base / "tr-home"
     for file, text in ((me / ".claude" / ".credentials.json", "default sign-in\n"), (me / "logins" / "b" / ".credentials.json", "sign-in of b\n")):
         file.parent.mkdir(parents=True); file.write_text(text)
     cfg = base / "tr-settings" / "config.toml"
     cfg.parent.mkdir(parents=True)
-    h = Workroom(base / "h-tries", {"WORKROOM_TEST_TRIES": "1", "WORKROOM_CONFIG": str(cfg), "HOME": str(me), "WORKROOM_TEST_LEAD_SETTLE_MS": "200"})
+    h = Workroom(base / "h-tries", {"WORKROOM_CONFIG": str(cfg), "HOME": str(me), "WORKROOM_TEST_LEAD_SETTLE_MS": "200"})
     h.env.pop("WORKROOM_AGENT_LOGIN_FILE")
     h.start(); others.append(h)
     h.ok("POST", "/api/accounts", {"id": "b", "kind": "claude", "label": "Second plan", "login_dir": "~/logins/b", "offer": True})
@@ -133,6 +133,9 @@ def tries(base, others):
     timed = workflow_yaml("timed", "todo", steps) + '\nschedules:\n  - id: two\n    cron: "0 0 1 1 *"\n    title: Two\n    project: here\n    attempts: 2\n'
     s, said = h.call("POST", "/api/orgs/default/workflows", {"text": timed})
     check(s == 400 and "attempts" in said["error"], "a schedule that names attempts is not taken", str(said))
+    said = subprocess.run([WORKROOM, "task", "start", "--project", str(p), "--attempts", "2", "say no"], capture_output=True, text=True,
+                          env={**h.env, "WORKROOM_PORT": h.url.rsplit(":", 1)[1]})
+    check(said.returncode != 0 and "--attempts" in said.stderr and len(tasks()) == before, "the task command has no way to ask for attempts", said.stderr)
     h.ok("POST", "/api/hooks", {"id": "inbox", "project_id": p})
     secret = h.ok("POST", "/api/hooks/inbox/secret")["secret"]
     body, ts = json.dumps({"attempts": [{"kind": "claude"}, {"kind": "b"}]}).encode(), int(time.time())
@@ -207,10 +210,3 @@ def tries(base, others):
     s, said = h.finish(t[1])
     until(lambda: state(t[1]) == "merged" and state(t[0]) == "discarded", "the kept letter to go in")
     check(s == 200 and (family / "letter.txt").read_text().strip() == "Dear friends" and (family / "own.txt").is_file(), "the kept one's letter goes into the folder, beside what the person wrote meanwhile", str(said))
-
-    # As every person has it now: nothing of this can be used.
-    off = Workroom(base / "h-tries-off").start(); others.append(off)
-    q = off.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-tries-off"))})["id"]
-    asked = [off.call("POST", at(q), {"title": "x", "prompt": "say x", "attempts": [{}, {}]}), off.call("GET", f"{at(q)}/1"), off.call("POST", f"{at(q)}/1/keep", {"task": 1})]
-    check(all(s == 409 and "can't be used yet" in x["error"] for s, x in asked) and off.ok("GET", "/api/state")["tasks"] == [],
-          "without the test's switch every such request says that it can't be used yet, and makes nothing", str(asked))

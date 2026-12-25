@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 
@@ -12,7 +12,7 @@ export type Option = [value: string, label: string, help?: string];
 type IconT = ComponentType<{ className?: string }>;
 
 export function Choose({ id, name, label, options, value, onChange, disabled, icon, title, variant = "chip", search, className }: {
-  id?: string; name: string; label: string; options: Option[]; value: string; onChange: (value: string) => void;
+  id?: string; name: string; label: ReactNode; options: Option[]; value: string; onChange: (value: string) => void;
   disabled?: boolean; icon?: IconT; title?: string; variant?: "chip" | "field"; search?: boolean; className?: string;
 }) {
   const cur = options.find(([v]) => v === value);

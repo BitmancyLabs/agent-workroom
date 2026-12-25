@@ -85,7 +85,12 @@ impl Client {
 
     /// Where the page shows a task.
     pub fn page_of(&self, task: i64) -> String {
-        format!("http://{}/#task-{task}", self.at)
+        self.page_at(&format!("task-{task}"))
+    }
+
+    /// The page at one of its own places, such as `task-7`.
+    pub fn page_at(&self, place: &str) -> String {
+        format!("http://{}/#{place}", self.at)
     }
 
     pub fn get(&self, path: &str) -> Result<Value, Refused> {

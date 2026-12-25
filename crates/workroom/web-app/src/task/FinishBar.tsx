@@ -2,6 +2,7 @@
 // (branches and commits), for a plain folder Workroom keeps the history of (neither), and for a quick chat (nothing to finish).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState, type ReactNode } from "react";
+import { isOpenAttempt } from "../lib/attempts";
 import { capital, CUT_FINISH, goesOnline, short } from "../lib/words";
 import { PutInProject } from "./ChatFiles";
 import { ClashingFiles, useClashes } from "./ClashCount";
@@ -23,6 +24,16 @@ export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }
   const several: any[] = v.task.also ?? [];
   const online = goesOnline(v.project, v.task);
   const head = short(looked ?? "").slice(0, 7);
+  // One of several attempts: the choice stands where Finish does for any other task.
+  if (isOpenAttempt(v.task)) return (
+    <div className="box finish-bar">
+      <div className="fb-text">
+        <div>{`This is one of several attempts. Keep it, and you can ${kept ? "put its work into your folder" : "finish it"} then.`}</div>
+        <div id="diff-head" className="small dim">{headLine(diff, diffError, () => `${filesWord(size.files)} changed`, "It has not begun yet.")}</div>
+      </div>
+      <div className="row"><ActionButton name="keep" offered={offered}>{words.keep}</ActionButton></div>
+    </div>
+  );
   return (
     <div className="box finish-bar">
       <div className="fb-text">

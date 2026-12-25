@@ -48,6 +48,15 @@ export function giveBack(task: number, back: Draft) {
   keepWords(task, [back.text, newer.text].filter((t) => t.trim()).join("\n")); keepFiles(task, [...back.files, ...newer.files]);
 }
 
+/** What stands in the New task form and was not sent yet, for a load of the page. Null puts it away. */
+const NEW = `${KEY}new`;
+export function keepNew(form: object | null) {
+  try { if (form) sessionStorage.setItem(NEW, JSON.stringify(form)); else sessionStorage.removeItem(NEW); } catch { /* the form itself still has it */ }
+}
+export function readNew<T extends object>(): Partial<T> {
+  try { return JSON.parse(sessionStorage.getItem(NEW) ?? "{}") ?? {}; } catch { return {}; }
+}
+
 /** Words put in a task's box for the person, below what is typed there. They are the person's from then on. */
 export const below = (typed: string, more: string) => (typed.trim() ? `${typed.trimEnd()}\n\n${more}` : more);
 export function addBelow(task: number, more: string) {

@@ -2,14 +2,17 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { chipLetters } from "../chat/attach";
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { hm, spentWords } from "../lib/time";
 import { agentName } from "../lib/words";
 import { NOTE_MAX, stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
 import { act, api } from "../lib/api";
+import { attemptOf } from "../lib/attempts";
 import { useKeptWords } from "../lib/keyNotice";
 import { openProjectSettings } from "../lib/openSettings";
 import { OWN_COMMAND } from "../lib/ownWords";
+import { readTask } from "../lib/queries";
 import { toast } from "../lib/toast";
 import { Said } from "@/components/app/said";
 import { useConfirm, type ConfirmAsk } from "@/components/workbench/confirm";
@@ -177,7 +180,10 @@ function deleteAsk(x: Big): ConfirmAsk {
 }
 
 // Sends the agent what the newest check or quick check of its work found: the server knows which of the two that is.
+// `may`: of several attempts only to the one that was kept, as no other takes a message. The task's own view says that (the
+// one TaskView reads; nothing is read here): the page's list of tasks may not have an attempt that was just made.
 function useSendToAgent(task: number) {
+  const { data: may = false } = useQuery({ queryKey: ["task", task], queryFn: () => readTask(task), enabled: false, select: (v) => !!v?.task && (attemptOf(v.task)?.kept ?? task) === task });
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const send = async () => {
@@ -186,20 +192,20 @@ function useSendToAgent(task: number) {
     setBusy(false);
     setSent(true);
   };
-  return { busy, sent, send };
+  return { may, busy, sent, send };
 }
 
 // How the project's check ended: the tests it named as failed, a button that sends it to the agent to fix (when
 // Workroom has not sent it already), where the check is set, and the end of what it printed, folded.
 function CheckEnd({ b, inner }: { b: Block & { t: "check" }; inner?: boolean }) {
-  const { busy, sent, send } = useSendToAgent(b.task);
+  const { may, busy, sent, send } = useSendToAgent(b.task);
   return <div className={`event check ${b.passed ? "ok" : b.unsure ? "ask" : b.stopped ? "" : "bad"}${inner ? " inner" : ""}`} data-kind="check">
     <span>{b.words}</span>
     {b.failing.length ? <ul className="check-failing small">{b.failing.map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
     {b.passed ? null : <div className="check-who small">{sent ? "The agent has it: you sent it to fix." : b.who}</div>}
     {b.unsure ? <div className="check-do small">What you can do: look at what it printed, under Details, and finish anyway if it is fine. To have it say passed or failed the next time, put its lines into a script in the project that begins with <span className="mono">set -euo pipefail</span>, and make that script the check: it then answers with one end of its own.</div> : null}
     {b.passed ? null : <div className="row">
-      {b.sent || sent || !b.task ? null : <button type="button" className="link check-send" disabled={busy} onClick={() => void send()}
+      {b.sent || sent || !may ? null : <button type="button" className="link check-send" disabled={busy} onClick={() => void send()}
         title="Sends the agent the tests that failed and the end of the check's output, to fix">{busy ? "Sending…" : "Send it to the agent to fix"}</button>}
       {b.project ? <button type="button" className="link check-settings" onClick={() => void openProjectSettings(b.project, "check")}>Where the check is set</button> : null}
     </div>}
@@ -301,7 +307,7 @@ function Tried({ b }: { b: Block & { t: "tried" } }) {
 function Quick({ b }: { b: Block & { t: "quick" } }) {
   // One made from the person's own sentences reads as a note from a colleague: no command, and no number it ended with.
   const own = b.command === OWN_COMMAND;
-  const { busy, sent, send } = useSendToAgent(b.task);
+  const { may, busy, sent, send } = useSendToAgent(b.task);
   const what = b.after ? "Quick check after this turn" : "Quick check";
   const how = b.state === "waiting" ? `${what}: it waits until the run before it is done`
     : b.state === "room" ? `${what}: it waits for ${b.copy ? "this task’s copy of the ready-made build" : "room on this machine"}`
@@ -320,7 +326,7 @@ function Quick({ b }: { b: Block & { t: "quick" } }) {
     {own ? <p className="own-said small whitespace-pre-wrap wrap-anywhere">{b.output}</p>
       : <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>}
     {sent || b.who ? <p className="quick-who small dim">{sent ? "The agent has it: you sent it to put right." : b.who}</p> : null}
-    {b.sent || sent || !b.task ? null : <button type="button" className="link quick-send" disabled={busy} onClick={() => void send()}
+    {b.sent || sent || !may ? null : <button type="button" className="link quick-send" disabled={busy} onClick={() => void send()}
       title="Sends the agent what the quick check found, to put right">{busy ? "Sending…" : "Send it to the agent"}</button>}
   </details>;
 }

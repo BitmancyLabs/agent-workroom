@@ -56,6 +56,129 @@ fn refused<T>(said: R<T>, with: &str) {
     }
 }
 
+#[test]
+fn the_page_of_the_work_gets_all_of_each_attempt_with_long_ones_cut() {
+    let p = place("tries-page", false);
+    let (id, t) = attempts(&p, 2);
+    p.works(t[1], "big.txt", &"a line of the letter\n".repeat(5_000));
+    p.e.db(|c| {
+        let session = db::insert(
+            c,
+            "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (?1, 'author', 'claude', 'idle', 1)",
+            params![t[1]],
+        )?;
+        db::insert(
+            c,
+            "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (1, ?1, ?2, 'say', ?3)",
+            params![t[1], session, json!({"text": "é".repeat(5_000)}).to_string()],
+        )?;
+        db::insert(
+            c,
+            "INSERT INTO meter (turn_id, task_id, started_ts, state, account, kind, model, cost_usd, no_cost) \
+             VALUES (77, ?1, 1, 'done', 'claude', 'claude', 'one', 0.5, '')",
+            params![t[1]],
+        )
+    })
+    .unwrap();
+    let view = p.e.try_view(p.project, id).unwrap();
+    let (short, long) = (&view["attempts"][0], &view["attempts"][1]);
+    assert_eq!(view["prompt"], "p");
+    assert_eq!(short["changes"]["files"][0]["path"], "a.txt");
+    assert_eq!(short["changes"]["files"][0]["add"], 1);
+    assert_eq!(short["changes"]["files"][0]["del"], 1);
+    assert_eq!(short["said"], "");
+    assert!(
+        short["used"]["cost_usd"].is_null() && short["used"]["tokens"].is_null(),
+        "what is not known is no 0"
+    );
+    assert_eq!(long["said"].as_str().unwrap().chars().count(), 4_000);
+    assert_eq!(long["said_cut"], true);
+    assert_eq!(long["changes"]["cut"], true);
+    assert!(long["changes"]["patch"].as_str().unwrap().len() <= 61_000);
+    assert_eq!(long["changes"]["add"], 5_001, "all of it is counted");
+    assert_eq!(long["used"]["cost_usd"], 0.5);
+    assert_eq!(
+        p.e.try_view(p.project + 1, id).err().map(|e| e.status),
+        Some(404),
+        "not by the address of another project"
+    );
+}
+
+/// What the person is told under a failed check names only what they can do: before the choice nothing is sent to the
+/// attempt's agent, and it is not given to another.
+#[test]
+fn a_failed_check_of_an_attempt_says_that_it_can_be_sent_once_it_is_kept() {
+    let p = place("tries-check-said", false);
+    let own = p.task("b.txt", "of its own\n");
+    let (_, t) = attempts(&p, 2);
+    // The last thing said, after a check of Workroom's own failed.
+    let said = |task: i64| {
+        let at = p.e.row("tasks", task).unwrap()["worktree"].clone();
+        let head = worktree::head(Path::new(at.as_str().unwrap())).unwrap();
+        p.e.after_failed_check(
+            (task, check_fix::Which::Full),
+            ("workroom", &head),
+            ("failed", "it ended with 1"),
+            "make test",
+            "",
+        );
+        let last =
+            p.e.db(|c| {
+                db::one(
+                    c,
+                    "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' ORDER BY id DESC LIMIT 1",
+                    params![task],
+                )
+            });
+        last.unwrap().unwrap()["data"].as_str().unwrap().to_string()
+    };
+    let once = "You can send it to the agent once you have kept this attempt.";
+    let no_way = |s: &str| s.contains("Switch this task") || s.contains("press Send it");
+    for task in [own, t[0]] {
+        p.e.db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO turns (session_id, prompt, state, outcome, started_ts) \
+                 SELECT id, 'p', 'failed', 'You are not logged in. Please run /login', 1 FROM sessions WHERE task_id = ?1",
+                params![task],
+            )
+        })
+        .unwrap();
+        let account = said(task);
+        assert!(account.contains("is not signed in"), "{account}");
+        assert_eq!(
+            (account.contains(once), no_way(&account)),
+            (task != own, task == own),
+            "{account}"
+        );
+        // Its turn ended well after all, and the check failed as often as the project sends it back.
+        p.e.db(|c| {
+            db::exec(
+                c,
+                "UPDATE turns SET state = 'done', outcome = '' WHERE session_id IN (SELECT id FROM sessions WHERE task_id = ?1)",
+                params![task],
+            )?;
+            for n in 1..=2 {
+                let sent = json!({"by": "workroom", "text": format!("{} {n}", check_fix::FIX_OPENING)});
+                db::insert(
+                    c,
+                    "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (1, ?1, 0, 'prompt', ?2)",
+                    params![task, sent.to_string()],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let rounds = said(task);
+        assert!(rounds.contains("2 times in a row"), "{rounds}");
+        assert_eq!(
+            (rounds.contains(once), no_way(&rounds)),
+            (task != own, task == own),
+            "{rounds}"
+        );
+    }
+}
+
 /// How often the record's writer was given this action.
 fn recorded(p: &Place, id: i64) -> i64 {
     p.e.row("tries", id).unwrap()["recorded"].as_i64().unwrap()
@@ -377,6 +500,13 @@ fn a_request_for_one_task_cannot_ask_for_attempts() {
     for tool in ["start_task", "propose_task"] {
         refused(p.e.call_for_attempts(1, tool, &body), "only a person");
     }
+    // Nor do the person's own attempts change several projects.
+    let several =
+        json!({"title": "t", "prompt": "p", "also": [p.project + 1], "attempts": [{}, {}]});
+    refused(
+        p.e.create_try(p.project, &several),
+        "A task that changes several projects can't be given to several agents yet.",
+    );
     assert!(p
         .e
         .db(|c| db::rows(c, "SELECT id FROM tasks", []))
@@ -419,12 +549,6 @@ fn an_attempt_has_no_tool_that_writes_for_others_before_it_is_kept() {
     assert_eq!(p.e.tools_for_attempt(t[0], all()).len(), all().len());
     p.e.call_for_attempts(t[0], "memory_write", &json!({}))
         .unwrap();
-}
-
-#[test]
-fn a_release_answers_that_it_cannot_be_used_yet() {
-    assert!(not_yet().text.contains("can't be used yet"));
-    assert_eq!(not_yet().status, 409);
 }
 
 /// A Finish as an earlier Workroom, which knows no attempts, left it: its place in the line.
