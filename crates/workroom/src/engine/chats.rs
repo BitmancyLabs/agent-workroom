@@ -170,7 +170,7 @@ impl Engine {
             return Err(no(400, "only a quick chat is carried into a task"));
         }
         let task = self.task(task_id)?;
-        let (kept, whole) = self.newest_said(task_id)?;
+        let (kept, whole) = self.newest_said(task_id, None)?;
         let mut prompt = format!(
             "This task carries on from a quick chat, \"{}\". What was said there:\n\n",
             task.title
@@ -199,14 +199,16 @@ impl Engine {
     }
 
     /// What was said in a task's conversation, as text for an agent that has not read it: the newest messages, as many
-    /// as [`MAX_CARRY`] holds, in their order; and whether that is all of them.
-    pub(super) fn newest_said(&self, task_id: i64) -> R<(Vec<String>, bool)> {
+    /// as [`MAX_CARRY`] holds, in their order; and whether that is all of them. `before`: only what was said before that
+    /// event of the conversation.
+    pub(super) fn newest_said(&self, task_id: i64, before: Option<i64>) -> R<(Vec<String>, bool)> {
         let events = self.db(|c| {
             db::rows(
                 c,
                 "SELECT e.kind, e.data FROM events e LEFT JOIN sessions s ON s.id = e.session_id \
-                 WHERE e.task_id = ?1 AND e.kind IN ('prompt', 'say', 'ask', 'answer') AND (s.role IS NULL OR s.role = 'author') ORDER BY e.id",
-                params![task_id],
+                 WHERE e.task_id = ?1 AND e.kind IN ('prompt', 'say', 'ask', 'answer') AND (s.role IS NULL OR s.role = 'author') \
+                 AND (?2 IS NULL OR e.id < ?2) ORDER BY e.id",
+                params![task_id, before],
             )
         })?;
         let mut said: Vec<Said> = Vec::new();

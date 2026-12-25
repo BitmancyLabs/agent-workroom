@@ -145,9 +145,10 @@ impl Engine {
         }
         let made = MadeFiles::of(&project).map_or(Vec::new(), |m| m.files);
         let work = self.open_work(&project);
-        let Some((_, mine)) = work.iter().find(|(t, _)| t["id"] == json!(task_id)) else {
+        let Some((me, mine)) = work.iter().find(|(t, _)| t["id"] == json!(task_id)) else {
             return Vec::new();
         };
+        let head_of = |t: &Value| t["head_sha"].as_str().unwrap_or("").to_string();
         let mine: HashSet<&String> = mine
             .iter()
             .filter(|f| !worktree::is_made(&made, f))
@@ -155,12 +156,19 @@ impl Engine {
         work.iter()
             .filter(|(t, _)| t["id"] != json!(task_id))
             .filter_map(|(t, theirs)| {
-                let files: Vec<String> = theirs
+                let mut files: Vec<String> = theirs
                     .iter()
                     .filter(|f| mine.contains(f))
                     .take(MAX_SHARED)
                     .cloned()
                     .collect();
+                if !files.is_empty() && self.began_alike(task_id, t["id"].as_i64().unwrap_or(0)) {
+                    // They have a beginning in common, which goes in once: only what each changed after it counts.
+                    let repo = Path::new(project.folder());
+                    if let Ok(since) = worktree::changed_on_both(repo, &head_of(me), &head_of(t)) {
+                        files.retain(|f| since.contains(f));
+                    }
+                }
                 (!files.is_empty()).then(|| Same {
                     task: t["id"].as_i64().unwrap_or(0),
                     title: t["title"].as_str().unwrap_or("").to_string(),

@@ -2509,6 +2509,36 @@ as it was at its first question; a new one knows it as it is now.
 - There are none in quick chats and team chats, and none in a project whose agents work without a sandbox: nothing would
   hold the side agent to reading there.
 
+## Starting a new task from an earlier message
+
+When an agent went wrong some messages ago, you can go back to that point and say it another way. Point at your message,
+or reach it with the keyboard, and press **Start a new task from here**; on a phone the button is always there. New task
+opens with that message's words and files, to be changed as you like. The first message has the button too: that is the
+same task begun anew.
+
+- **The task it comes from stays as it is.** Nothing in it is taken back, hidden or deleted. Each of the two says in its
+  conversation and under Links where the other is, and the new one offers to archive the first.
+- **The files are as they were** when that message came. A message that was sent into a running turn has no such moment of
+  its own: the new task begins before that turn, and the form says before which words.
+- **What was done outside the task stays done**: a message that was sent, a page that was published.
+- **What its agent knows.** Claude Code, with the same account and as the same named agent, goes on in a copy of the
+  conversation that ends before that message. It knows all that was said until then and nothing after. It reads that
+  first, so its first answer costs more than the next ones; the form says how much of it is cheap to read again. Any other
+  agent, and an agent of a later step of the workflow, is given the newest part of the conversation up to there as text, up
+  to 16,000 characters. So is Claude Code where its file of the conversation is gone, and for turns from before this version
+  of Workroom. The form says which of the two it is, also when you choose another agent there.
+- **It is a task like any other**: in the same project, at the first step of its workflow, with a folder of its own. What
+  you allowed always in the first task alone does not hold in the new one.
+- **Both can be finished.** Changes shows what each made since the project, so each has the common beginning in it. Once
+  one is finished, the other counts from where the two parted, and says so. That holds while the finished work is in the
+  project: once you undo its keep, or its commit leaves the base branch, the beginning is one of the other's changes again.
+  Finishing the second may ask you to combine files where the two changed the same file after they parted, and where the
+  second took in newer work of the project (**Update**) before the first was finished.
+  A task that took in your folder's newest files after the first was kept does not get the beginning back when that keep is
+  undone: it says so, and its agent can write it again.
+- There is no such button in quick chats, team chats and side questions, in the attempts of a task you gave to several
+  agents, and in a task that changes several projects.
+
 ## What is different from Claude Code
 
 - **A different wall.** Claude Code's managed settings keep its tools away from its sign-in file while it is there. The

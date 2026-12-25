@@ -26,9 +26,10 @@ export function firstTwo(st: any, projectId: string, one: Pick): Pick[] {
 }
 
 /** Why this task can go to one agent only, or "" where it can go to several. */
-export function useOnlyOne(org: string | undefined, project: { id: number; name: string } | undefined, open: boolean, chat: boolean, carried: boolean, also: boolean): string {
+export function useOnlyOne(org: string | undefined, project: { id: number; name: string } | undefined, open: boolean, chat: boolean, carried: boolean, also: boolean, from: boolean): string {
   const now = useProjectWorkflows(org ?? "", open && project ? [project] : []).data?.[0]?.now;
   return chat ? "A quick chat is with one agent. For a try with several, choose a project."
+    : from ? "A task that goes on from an earlier message goes to one agent."
     : carried ? "A task made from a chat goes to one agent."
     : also ? "A task that changes several projects goes to one agent."
     : now && now !== "simple" ? "New tasks of this project follow a workflow of your own, and its steps choose the agent: a task here goes to one."

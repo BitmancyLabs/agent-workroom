@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn no_other_file_writes_who_runs_a_task() {
         // A new row, and the program that runs telling its own conversation's id and cost.
-        let allowed: [(&str, &str, &[&str]); 8] = [
+        let allowed: [(&str, &str, &[&str]); 9] = [
             ("engine/new_task.rs", "tasks", &WHO),
             // A side question's row, as its task runs, and its conversation, which begins as a copy of the task's.
             ("engine/aside.rs", "tasks", &WHO),
@@ -640,6 +640,11 @@ mod tests {
                 "engine/aside.rs",
                 "sessions",
                 &["agent", "agent_session", "agent_cost"],
+            ),
+            (
+                "engine/from_message.rs",
+                "sessions",
+                &["agent_session", "agent_cost"],
             ),
             ("engine/tasks.rs", "sessions", &["agent"]),
             ("engine/acp.rs", "sessions", &["agent_session"]),

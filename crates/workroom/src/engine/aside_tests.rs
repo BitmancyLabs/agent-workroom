@@ -3,7 +3,6 @@
 //! A side question is no task a person sees (`aside.rs`): not in any list, search or count, while what it costs is
 //! counted, once. And what is copied of a task's conversation.
 
-use super::aside::{copy_conversation, last_read, LastRead};
 use super::finish_line::tests::{place, Place};
 use super::*;
 use crate::test_script::{name_in_source, sources};
@@ -414,64 +413,4 @@ fn discarding_it_leaves_its_tasks_worktree() {
     p.e.discard(task).unwrap();
     assert!(!worktree.exists());
     assert_eq!(p.state(side), "discarded");
-}
-
-#[test]
-fn a_conversation_is_copied_up_to_its_last_whole_line_and_no_link_is_followed() {
-    let dir = testdir::TestDir::new("wr", "side-copy");
-    let (from, to) = (dir.join("from"), dir.join("to"));
-    let projects = from.join("projects/-work");
-    std::fs::create_dir_all(&projects).unwrap();
-    std::fs::create_dir_all(&to).unwrap();
-    let copied = to.join("projects/-work/a-1.jsonl");
-    assert!(!copy_conversation(&from, &to, "a-1").unwrap());
-    std::fs::write(projects.join("a-1.jsonl"), "{\"n\":1}\n{\"n\":2}\n{\"n\":").unwrap();
-    assert!(copy_conversation(&from, &to, "a-1").unwrap());
-    assert_eq!(
-        std::fs::read_to_string(&copied).unwrap(),
-        "{\"n\":1}\n{\"n\":2}\n"
-    );
-    // Copied anew, over what a first try left.
-    std::fs::write(projects.join("a-1.jsonl"), "{\"n\":3}\n").unwrap();
-    assert!(copy_conversation(&from, &to, "a-1").unwrap());
-    assert_eq!(std::fs::read_to_string(&copied).unwrap(), "{\"n\":3}\n");
-    // Whether what was read is kept for an hour, by the last answer that says so.
-    let kept = |hour: u64, minutes: u64| {
-        let line = json!({"message": {"usage": {"cache_creation":
-            {"ephemeral_1h_input_tokens": hour, "ephemeral_5m_input_tokens": minutes}}}});
-        format!("{line}\n")
-    };
-    for (lines, hour) in [
-        (String::new(), false),
-        (kept(9, 0), true),
-        (kept(0, 9) + &kept(9, 0) + &kept(0, 0) + "{\"n\":", true),
-        (kept(9, 0) + &kept(0, 9), false),
-        ("x".repeat(3 << 20) + "\n" + &kept(9, 0), true),
-    ] {
-        std::fs::write(projects.join("a-1.jsonl"), lines).unwrap();
-        assert_eq!(last_read(&from, "a-1").unwrap().hour, hour);
-    }
-    // How much there is to read, by the last answer of the task's own agent.
-    let read = |new: u64, again: u64, kept: u64, beside: bool| {
-        let line = json!({"isSidechain": beside, "message": {"usage": {"input_tokens": new,
-            "cache_read_input_tokens": again, "cache_creation_input_tokens": kept}}});
-        format!("{line}\n")
-    };
-    let lines = read(9, 9, 9, false) + &read(2, 300, 40, false) + &read(1, 1, 1, true);
-    std::fs::write(projects.join("a-1.jsonl"), lines + "{\"n\":1}\n").unwrap();
-    let last = LastRead {
-        hour: false,
-        tokens: Some(342),
-    };
-    assert_eq!(last_read(&from, "a-1").unwrap(), last);
-    assert_eq!(last_read(&from, "c-1").unwrap(), LastRead::default());
-    // A name that is no name of a conversation, and links the agent put there: to a file, and to a folder.
-    let secret = dir.join("secret");
-    std::fs::create_dir(&secret).unwrap();
-    std::fs::write(secret.join("b-1.jsonl"), "a key\n").unwrap();
-    assert!(!copy_conversation(&from, &to, "../../secret/b-1").unwrap());
-    std::os::unix::fs::symlink(secret.join("b-1.jsonl"), projects.join("b-1.jsonl")).unwrap();
-    std::os::unix::fs::symlink(&secret, from.join("projects/-other")).unwrap();
-    assert!(!copy_conversation(&from, &to, "b-1").unwrap());
-    assert!(!to.join("projects/-work/b-1.jsonl").exists());
 }

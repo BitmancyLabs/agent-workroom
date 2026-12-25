@@ -30,7 +30,7 @@ impl Engine {
         }
         let folder = PathBuf::from(project.folder());
         // Where a task had nothing new for the folder, the commit it was finished at is somebody else's.
-        let kept = worktree::kept_at(&folder, &keep)
+        let mut kept = worktree::kept_at(&folder, &keep)
             .filter(|k| k.message.starts_with(&format!("Merge task T{task_id}:")))
             .ok_or_else(|| {
                 no(
@@ -38,10 +38,13 @@ impl Engine {
                     "nothing of this task's work was new for your folder, so there is nothing to undo",
                 )
             })?;
+        self.beginning_can_go_out(&keep)?;
         self.save_kept(
             &project,
             &format!("the keep of task {task_id}'s work was undone"),
         )?;
+        // What it has in common with a task whose keep was undone before this one is its own again.
+        kept.was = self.counted_from(task_id, &kept.was, &project);
         let undone = worktree::undo_keep(
             &folder,
             &keep,
@@ -111,6 +114,7 @@ impl Engine {
         };
         self.emit(task_id, 0, "note", json!({"text": text, "unkept": true}));
         self.own_words_went_out(&task, &undone);
+        self.beginning_went_out(&keep, &project, &undone);
         let (state, note) = if copy.is_ok() {
             (TaskState::Idle, "the keep was undone")
         } else {
@@ -121,5 +125,116 @@ impl Engine {
         };
         self.set_task(task_id, state, note);
         Ok(json!({"ok": true, "commit": undone, "copy_back": copy.is_ok()}))
+    }
+
+    /// The open tasks that are counted from a commit of the work that the keep `keep` brought into a plain folder.
+    fn counted_since(&self, keep: &str) -> R<Vec<Value>> {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT t.*, w.was FROM common_work w JOIN seen_tasks t ON t.id = w.task_id AND t.base_sha = w.parted \
+                 WHERE w.went_in = ?1 AND t.state NOT IN ('merged', 'done', 'discarded') ORDER BY t.id",
+                params![keep],
+            )
+        })
+    }
+
+    /// Refuse to undo the keep `keep` while the work copy of a task that gets its beginning back with it
+    /// ([`Engine::beginning_went_out`]) can't be changed. The caller holds `starting`, so nothing begins there meanwhile.
+    fn beginning_can_go_out(&self, keep: &str) -> R<()> {
+        for task in self.counted_since(keep)? {
+            let id = task["id"].as_i64().unwrap_or(0);
+            let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+            let why = if self.finish_busy(id).is_some() || self.is_making(id) {
+                "is at work. Wait for it, or stop it first"
+            } else if self.in_finish_line(id) {
+                "waits in line to be finished. Wait for that, or take it out of the line first"
+            } else if worktree::merge_head(wt).is_some() {
+                "is combining two versions of the files. Let that end first"
+            } else {
+                continue;
+            };
+            return Err(no(
+                409,
+                format!(
+                    "Not undone: “{}”, which has a part of this work in common with this task, {why}.",
+                    task["title"].as_str().unwrap_or("")
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The keep `keep` was undone by the commit `undone`, and what others have in common with that work left the folder
+    /// with it. Each of those gets it back as its own, as the task itself does (`worktree::work_back`): in the folder's
+    /// history it stands as taken out, and git would leave it out of every later keep.
+    fn beginning_went_out(&self, keep: &str, project: &Value, undone: &str) {
+        let (folder, base) = (Path::new(project.folder()), project.base_branch());
+        for task in self.counted_since(keep).unwrap_or_default() {
+            let text = |key: &str| task[key].as_str().unwrap_or("");
+            let (id, was) = (task["id"].as_i64().unwrap_or(0), text("was"));
+            let wt = Path::new(text("worktree"));
+            self.drop_task_lives(id);
+            let given = worktree::head(wt).and_then(|work| {
+                let its = worktree::Kept {
+                    was: was.to_string(),
+                    work,
+                    message: String::new(),
+                };
+                let own = worktree::work_back(folder, wt, text("branch"), base, &its, undone)?;
+                self.db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE tasks SET base_sha = ?1, head_sha = ?2 WHERE id = ?3",
+                        params![was, own, id],
+                    )?;
+                    // The same files: what a check said of them holds.
+                    for checks in ["checks", "quick_checks"] {
+                        db::exec(
+                            c,
+                            &format!(
+                                "UPDATE {checks} SET head = ?1 WHERE task_id = ?2 AND head = ?3"
+                            ),
+                            params![own, id, its.work],
+                        )?;
+                    }
+                    Ok(())
+                })
+                .map_err(|e| e.text)
+            });
+            let note = match given {
+                Ok(()) => {
+                    json!({"text": "Work that this task has in common with another was taken back out of your folder. It is part of the changes shown here again."})
+                }
+                Err(e) => {
+                    json!({"text": format!("Work that this task has in common with another was taken back out of your folder, and could not be made part of this task's changes again: {e}"), "warn": true})
+                }
+            };
+            self.emit(id, 0, "note", note);
+        }
+        // One that took in the folder's newest files since, or parted from a later task, has it as the folder's, not as its own.
+        let others = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT t.id FROM common_work w JOIN seen_tasks t ON t.id = w.task_id AND t.base_sha != w.parted \
+                 WHERE w.went_in = ?1 AND t.base_sha != w.was AND t.state NOT IN ('merged', 'done', 'discarded') ORDER BY t.id",
+                params![keep],
+            )
+        });
+        for other in others.unwrap_or_default() {
+            self.emit(
+                other["id"].as_i64().unwrap_or(0),
+                0,
+                "note",
+                json!({"text": "Work that this task was begun on was taken back out of your folder. It is not part of this task's changes: ask its agent for it if you still need it.", "warn": true}),
+            );
+        }
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE common_work SET went_in = '' WHERE went_in = ?1",
+                params![keep],
+            )
+        });
     }
 }

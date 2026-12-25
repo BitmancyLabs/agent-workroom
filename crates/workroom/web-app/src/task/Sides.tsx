@@ -26,6 +26,7 @@ import { ago } from "../lib/time";
 import { toast } from "../lib/toast";
 import { useAppState } from "../lib/appState";
 import { BlockView } from "./Conversation";
+import { FromTask } from "./startFrom";
 import { buildConversation, nowDoing, type Block, type Ev } from "./conversation";
 
 type Turn = { id: number; session_id: number; prompt: string; state: string; outcome: string; cost_usd: number | null; no_cost?: string; started_ts: number; ended_ts: number | null };
@@ -280,7 +281,7 @@ function OneSide({ task, side }: { task: number; side: number }) {
       </div>
       <div id="side-stream" ref={list} className="legacy min-h-0 flex-1 overflow-y-auto pr-1 [overflow-wrap:anywhere]" aria-live="polite" tabIndex={-1}
         onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
-        {parts.map(({ turn, blocks }, i) => {
+        <FromTask value={null}>{parts.map(({ turn, blocks }, i) => {
           const answer = turn && turn.state !== "running" ? answerOf(blocks) : "";
           return (
             <div key={turn?.id ?? `p${i}`} data-turn={turn?.id}>
@@ -297,7 +298,7 @@ function OneSide({ task, side }: { task: number; side: number }) {
               ) : null}
             </div>
           );
-        })}
+        })}</FromTask>
       </div>
       {s.running ? (
         <div id="side-working" role="status" className="flex flex-none items-center gap-2 px-1 text-sm text-muted-foreground">

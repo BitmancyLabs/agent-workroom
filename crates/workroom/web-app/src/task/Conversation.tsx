@@ -19,6 +19,7 @@ import { toast } from "../lib/toast";
 import { Said } from "@/components/app/said";
 import { useConfirm, type ConfirmAsk } from "@/components/workbench/confirm";
 import { plainWhy } from "../lib/plain";
+import { Begun, StartFrom } from "./StartFrom";
 import { AskVersions, GetVersions } from "./versions";
 import { Behind } from "./Newest";
 
@@ -74,6 +75,7 @@ function ItemView({ item }: { item: Item }) {
         ...item.attachments.map((a: any, i: number) => <AttachedChip key={`a-${i}-${a.name}`} a={a} />),
         ...item.mentions.map((m) => <Chip key={`m-${m}`} ic="@" name={m} title="Pointed at in the work copy" />)];
       return <div data-kind="prompt" data-entry={entry}>
+        {item.from != null ? <StartFrom message={item.from} /> : null}
         {sent.length ? <div className="sent-with">{sent}</div> : null}
         <SaidMarks marks={item.marks} />
         {item.marks?.length && item.text === ONLY_MARKS ? null : <div className="say">{item.text}</div>}
@@ -361,6 +363,7 @@ export function BlockView({ b }: { b: Block }) {
     case "behind": return <Behind b={b} />;
     case "askVersions": return <AskVersions b={b} />;
     case "versions": return <GetVersions b={b} />;
+    case "begun": return <Begun b={b} />;
     case "tooBig": return <TooBig b={b} />;
     case "setAside": return <SetAside b={b} />;
     case "diskShort": return <DiskShort b={b} />;

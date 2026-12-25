@@ -4,7 +4,8 @@
 The model's cache goes by the start of a request: the tools, then the system prompt, then the messages. This starts the
 real Claude Code against a stand-in for the model on 127.0.0.1, as Workroom starts it, and holds the last request of a
 conversation beside the first one of its copy (`--resume ID --fork-session`), part by part. The original has Workroom's
-own tools and a tool server; the copy is given neither (`engine/aside.rs`).
+own tools and a tool server; the copy is given neither (`engine/aside.rs`). A task begun from an earlier message goes on
+in such a copy too, cut where that message's turn began (`engine/from_message.rs`), and has Workroom's tools.
 
 No account, no network and no real question is needed. It needs the program itself: the one in WORKROOM_REAL_CLAUDE, the
 one a Workroom sandbox shows, or `claude` on the PATH. Without one every test here says that it was skipped.
@@ -227,15 +228,15 @@ class TheCopysRequestBeginsAsTheOriginals(unittest.TestCase):
     def file_of(self, conversation):
         return Path(glob.glob(f"{self.folder}/task/login/projects/*/{conversation}.jsonl")[0])
 
-    def copy(self, conversation, search=True):
-        """Copy the conversation's file and ask in the copy. Gives the copy's request."""
+    def copy(self, conversation, search=True, upto=None, tools=False):
+        """Copy the conversation's file, all of it or its first `upto` bytes, and ask in the copy. Gives the copy's request."""
         file = self.file_of(conversation)
         text = file.read_bytes()
         to = self.folder / "side/login/projects" / file.parent.name
         to.mkdir(parents=True)
-        (to / file.name).write_bytes(text[:text.rindex(b"\n") + 1])
+        (to / file.name).write_bytes(text[:upto or text.rindex(b"\n") + 1])
         since = len(self.stand.asked)
-        side = self.turn("side", SIDE, resume=conversation, copy=True, tools=False, search=search).end()
+        side = self.turn("side", SIDE, resume=conversation, copy=True, tools=tools, search=search).end()
         self.assertNotEqual(side.id, conversation)
         self.assertEqual(file.read_bytes(), text, "the original's file changed")
         return self.last(since)
@@ -275,6 +276,25 @@ class TheCopysRequestBeginsAsTheOriginals(unittest.TestCase):
         first = self.last()
         self.assertNotIn("second words", json.dumps(first["messages"][-1]))
         self.assertEqual(differs(first, self.copy(conversation)), [])
+
+    def test_cut_where_a_later_turn_began(self):
+        """What `conversation_file.rs` goes by: the file only grows, a turn's first line says that a message came in, and a
+        copy that ends before that line knows all that was said until then and nothing after."""
+        conversation = self.original()
+        first, file = self.last(), self.file_of(conversation)
+        before = file.read_bytes()
+        for words in ("third words", "fourth words"):
+            self.turn("task", words, resume=conversation).end()
+        after = file.read_bytes()
+        self.assertTrue(before.endswith(b"\n") and after.startswith(before), "the file only grew, by whole lines")
+        came = json.loads(after[len(before):].splitlines()[0])
+        self.assertEqual((came["type"], came.get("operation")), ("queue-operation", "enqueue"))
+        second = self.copy(conversation, upto=len(before), tools=True)
+        self.assertEqual(differs(first, second), [])
+        said = json.dumps(second["messages"])
+        self.assertTrue("second words" in said and "answer" in said)
+        self.assertNotIn("third words", said)
+        self.assertNotIn("fourth words", said)
 
     def test_without_tool_search_the_tools_differ(self):
         """Then the whole conversation is read anew: the page does not say that it is cheap (`cheap_again`, aside.rs)."""

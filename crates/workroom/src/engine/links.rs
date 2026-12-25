@@ -1,4 +1,5 @@
 //! Links between tasks, in any projects: one task `blocks` another, `relates` to it, or `uses` what it makes.
+//! One more is made with a task and by nobody: a task has `begun` from an earlier message of another (`begun_from.rs`).
 //!
 //! A link is a record the program keeps, not an agent's words: the page and the API show it, and a task's workflow
 //! can hang a list on `unblocked`, which runs once every task that blocks it has ended (`actions::blocked`). Only
@@ -36,6 +37,8 @@ fn seen_from(kind: &str, from_here: bool) -> &'static str {
         ("blocks", false) => "blocked_by",
         ("uses", true) => "uses",
         ("uses", false) => "used_by",
+        ("begun", true) => "gone_on_in",
+        ("begun", false) => "goes_on",
         _ => "relates",
     }
 }

@@ -237,6 +237,20 @@ CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY, from_task INTEGER NOT 
   kind TEXT NOT NULL, by TEXT NOT NULL, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS links_from ON links (from_task);
 CREATE INDEX IF NOT EXISTS links_to ON links (to_task);
+-- a task begun from an earlier message of another (`engine/begun_from.rs`): that task and message, the turn the message
+-- went into, where the turn began in the conversation (the event of its prompt), the commit it began at, and the name of
+-- the conversation the new task's agent went on in a copy of, empty where it did not; and whether an agent was told so
+CREATE TABLE IF NOT EXISTS begun_from (task_id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, message INTEGER NOT NULL,
+  turn_id INTEGER NOT NULL, before INTEGER NOT NULL, commit_sha TEXT NOT NULL, conversation TEXT NOT NULL DEFAULT '',
+  told INTEGER NOT NULL DEFAULT 0);
+-- a task whose change is counted from `parted`, a commit it has in common with a finished task, instead of from `was`
+-- (`engine/begun_from.rs`): `went_in` is the commit that brought what both have into the project, empty once that was undone
+CREATE TABLE IF NOT EXISTS common_work (task_id INTEGER NOT NULL, parted TEXT NOT NULL, was TEXT NOT NULL,
+  went_in TEXT NOT NULL, PRIMARY KEY (task_id, parted));
+-- where a conversation that can be continued in a copy stood as a turn began (`engine/from_message.rs`): the account it is
+-- kept by, the named agent it is held with, its name, how many bytes its file had, and its total (`sessions.agent_cost`)
+CREATE TABLE IF NOT EXISTS cut_points (turn_id INTEGER PRIMARY KEY, account TEXT NOT NULL, named_agent TEXT NOT NULL,
+  conversation TEXT NOT NULL, length INTEGER NOT NULL, total TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS same_files (task INTEGER NOT NULL, other INTEGER NOT NULL, path TEXT NOT NULL,
   told INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL, PRIMARY KEY (task, other, path)) WITHOUT ROWID;
 -- the files the person does not want to hear of that finished tasks keep clashing in (`engine/clashing_files.rs`)

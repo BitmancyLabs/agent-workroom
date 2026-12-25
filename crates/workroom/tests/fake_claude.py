@@ -405,7 +405,15 @@ def save_state(state):
     os.makedirs(os.path.dirname(conversation(state["id"])), exist_ok=True)
     kept = {"cache_creation_input_tokens": 500, "cache_creation": {"ephemeral_1h_input_tokens": 500, "ephemeral_5m_input_tokens": 0}}
     with open(conversation(state["id"]), "a") as f:
-        f.write(json.dumps({**state, "message": {"usage": kept}}) + "\n")
+        f.write(json.dumps({**state, "counted": total, "message": {"usage": kept}}) + "\n")
+
+
+def turn_begins():
+    """The real program writes down that a message came in before anything else of the turn: where a copy that ends before
+    the turn is cut."""
+    os.makedirs(os.path.dirname(conversation(sid)), exist_ok=True)
+    with open(conversation(sid), "a") as f:
+        f.write(json.dumps({"type": "queue-operation", "operation": "enqueue", "sessionId": sid}) + "\n")
 
 
 def conversation(sid):
@@ -416,8 +424,8 @@ def copied(sid):
     """The state in a conversation's file that was put here from elsewhere, in the folder of any working folder, as the
     real program finds it (2.1.356). None without one."""
     found = glob.glob(os.path.join(os.path.dirname(store), "projects", "*", glob.escape(sid) + ".jsonl"))
-    lines = open(found[0]).read().splitlines() if found else []
-    return json.loads(lines[-1]) if lines else None
+    lines = [json.loads(line) for line in open(found[0])] if found else []
+    return next((line for line in reversed(lines) if "turns" in line), None)
 
 resume = opt("--resume")
 if resume:
@@ -609,6 +617,7 @@ while True:
             first = None
     content = first["message"]["content"]
     prompt = "".join(part.get("text", "") for part in content if part.get("type") == "text")
+    turn_begins()
     state["turns"] += 1
     save_state(state)
     out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid, "tools": ["Read", "Write", "Bash", "AskUserQuestion"],

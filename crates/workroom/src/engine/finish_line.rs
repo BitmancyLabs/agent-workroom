@@ -692,6 +692,7 @@ impl Engine {
         let Ok(task) = self.row("tasks", int(row, "task_id")) else {
             return Work::Unknown;
         };
+        let task = self.counted(task);
         // One that is finished or given up has its work in, or none that goes in.
         if TaskState::is_closed(&task) {
             return Work::None;
@@ -1194,7 +1195,7 @@ impl Engine {
         let own = if kept::is_kept(project) {
             worktree::takes_a_keep(folder, base, seen, GOES_ON).err()
         } else {
-            let task = self.row("tasks", task_id)?;
+            let task = self.counted(self.row("tasks", task_id)?);
             match worktree::takes_a_finish(folder, base, text(&task, "base_sha"), seen, GOES_ON) {
                 Err(worktree::NotMerged::Other(why)) => Some(why),
                 // A clash is the task's to settle, not the folder's.

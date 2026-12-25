@@ -120,6 +120,7 @@ impl Engine {
             .row("tasks", task_id)
             .map_err(|e| e.text)
             .and_then(|t| {
+                let t = self.counted(t);
                 let of = |key: &str| t[key].as_str().unwrap_or("").to_string();
                 let head = worktree::head(Path::new(&of("worktree")))?;
                 worktree::files_between(Path::new(project.folder()), &of("base_sha"), &head)

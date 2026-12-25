@@ -620,6 +620,7 @@ impl Engine {
         if TaskState::is_closed(&task) {
             return;
         }
+        let task = self.counted(task);
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .unwrap_or(Value::Null);

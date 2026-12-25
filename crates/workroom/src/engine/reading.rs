@@ -734,7 +734,7 @@ impl Engine {
 
     /// The task's change as `diff` gives it, with its patch cut at `max_patch` bytes: 0 for the list of files alone.
     pub(crate) fn diff_cut(&self, task_id: i64, max_patch: usize) -> R<Value> {
-        let task = self.row("tasks", task_id)?;
+        let task = self.counted(self.row("tasks", task_id)?);
         let (worktree, base) = (
             task["worktree"].as_str().unwrap_or(""),
             task["base_sha"].as_str().unwrap_or(""),
@@ -812,7 +812,7 @@ impl Engine {
     /// or WebP, by its name and its first bytes) up to 5 MB as base64. Read from the same commits as the diff, never
     /// from the files on disk; `kind` is `missing` where that side has no such file (a new one, a removed one).
     pub fn task_file(&self, task_id: i64, path: &str, side: &str) -> R<Value> {
-        let task = self.row("tasks", task_id)?;
+        let task = self.counted(self.row("tasks", task_id)?);
         let (dir, head) = self.where_work_is(&task)?;
         let commit = match side {
             "old" => task["base_sha"].as_str().unwrap_or("").to_string(),
