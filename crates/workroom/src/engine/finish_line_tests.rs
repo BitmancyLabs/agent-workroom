@@ -1616,6 +1616,9 @@ fn a_coordinator_closes_its_unchanged_task_and_never_one_that_holds_work() {
         assert_eq!(p.view(known)["state"], "waits");
         let no = end(known).unwrap_err();
         assert!(no.text.contains("take it out of the line"));
+        // Finish had the line looked at, in a thread of its own: a look that is late would find the check passed, and
+        // let the task in.
+        p.until_free();
         p.set(
             "UPDATE checks SET state = 'passed' WHERE task_id = ?1",
             known,
