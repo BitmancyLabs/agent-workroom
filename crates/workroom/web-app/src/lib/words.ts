@@ -68,7 +68,8 @@ export type Waits = { for: "limit" | "consent" | "restart" | "refused"; words: s
 export const isResting = (t: any) => ["idle", "new"].includes(t.state) && !!t.waits;
 // A task whose next turn waits in line for room on its account or on the machine (the server's turn_line.rs): how many
 // are ahead of it, what it waits for (`for`: `held`, `server`, `consent` or `restart` for something else than room), and both in
-// words. It starts by itself, so nothing waits on the person. One that starts once other tasks are finished
+// words. One that leaves the rest of a plan to the person (`kept`, the server's kept_for_me.rs) is theirs to start now, as one
+// that waits for room is. It starts by itself, so nothing waits on the person. One that starts once other tasks are finished
 // (starts_after.rs) is said the same way, with `for` of `after`; so is one its workflow has no room for (actions/room.rs):
 // `step`, a full step, or `start`, nothing new starts now. `begins`: it has not begun.
 export type TaskLine = { ahead: number; for: string; words: string; why: string; since: number; begins?: boolean };

@@ -118,6 +118,7 @@ mod how_runs;
 mod instructions;
 mod intake;
 mod kept;
+mod kept_for_me;
 mod kept_places;
 mod key_sent;
 mod lapses;
@@ -1111,6 +1112,7 @@ struct TurnEnd {
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
 ///   `backup_next`, `changed_files`, `clash_counts`, `restarting`, `servers_off`, `tidied`, `lead_settling`, those in
 ///   `disk_room` and in `moves`, and the marks in `starting` are leaf locks.
+/// - `plan_looks` acquires `db` and nothing else. The line takes it under `room` (`kept_found`).
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -1145,6 +1147,8 @@ pub struct Engine {
     room: Mutex<turn_line::Room>,
     /// The model servers of the person's own that were found off (`own_servers.rs`).
     servers_off: own_servers::ServersOff,
+    /// When the accounts were asked how much of their plan is used, for the turns that wait for it (`kept_for_me.rs`).
+    plan_looks: Mutex<kept_for_me::Looks>,
     /// The order in which finished work goes into its project (`finish_line.rs`).
     finish_line: finish_line::Line,
     /// The pull requests that finished work went online in (`pull_follow.rs`).

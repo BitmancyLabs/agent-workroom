@@ -108,6 +108,10 @@ fn used_when(key: &str) -> (&'static str, &'static str) {
             "It is used from now on: what waits in line and has room now starts within a few seconds. A turn that runs is not stopped.",
             "used from now on",
         ),
+        settings::KEEP_FOR_ME => (
+            "It is used from now on: what waits for it and may go now starts within a few seconds. A turn that runs is not stopped.",
+            "used from now on",
+        ),
         settings::MACHINE_COMMANDS | settings::MACHINE_COMMAND_MEMORY => (
             "It is used from now on: a command that waits and has room now starts at once. One that runs is not stopped.",
             "used from now on",

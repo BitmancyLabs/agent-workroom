@@ -239,6 +239,8 @@ if args[:1] == ["sandboxed"]:
     sys.exit(run_command(["/bin/sh", "-c", args[1]]).returncode)
 if args[:1] == ["--version"]:
     print("9.9.9 (stand-in for Claude Code)"); sys.exit(0)
+if args[:2] == ["auth", "login"]:
+    print("Login successful."); sys.exit(0)
 if args[:2] == ["auth", "status"]:
     folder = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
     there = os.path.exists(os.path.join(folder, ".credentials.json"))
@@ -581,6 +583,20 @@ while True:
         elif first.get("type") == "control_request" and first["request"].get("subtype") == "get_usage":
             folder = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
             plan = os.path.exists(os.path.join(folder, ".credentials.json"))
+            # A test may say what is used now: rate_limits as the program gives them, or "fails", an answer that never
+            # comes; and "slow", the seconds it takes. Each ask is written down beside it.
+            made_up = os.path.join(folder, "plan-usage.json")
+            if plan and os.path.exists(made_up):
+                now_used = json.load(open(made_up))
+                with open(os.path.join(folder, "plan-asked"), "a") as asked:
+                    asked.write("asked\n")
+                time.sleep(now_used.get("slow", 0))
+                if now_used.get("fails"):
+                    sys.exit(1)
+                out({"type": "control_response", "response": {"subtype": "success", "request_id": first["request_id"], "response": {
+                     "rate_limits_available": True, "rate_limits": now_used["rate_limits"]}}})
+                first = None
+                continue
             out({"type": "control_response", "response": {"subtype": "success", "request_id": first["request_id"], "response": {
                  "session": {"total_cost_usd": 0}, "subscription_type": "max" if plan else None, "rate_limits_available": plan,
                  "rate_limits": {"five_hour": {"utilization": 37, "resets_at": "2031-01-01T05:00:00Z"},

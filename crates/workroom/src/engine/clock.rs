@@ -49,6 +49,9 @@ impl Engine {
                     // Turns with no sandbox where that is no longer let through.
                     engine.open_tick();
                     seen.stamp(now());
+                    // How much is used of the plans whose rest the person keeps, while turns wait for that, on threads of
+                    // their own.
+                    engine.plans_look();
                     // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
                     engine.line_soon();
                     // Tasks that start after others: what held one back may be over, or Workroom has just started.

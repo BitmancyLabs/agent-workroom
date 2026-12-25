@@ -200,7 +200,7 @@ impl Engine {
 
     /// Whether an item that runs as `now` (a kind or an account) where its agent runs as `kind` got there by
     /// `agent.fallback`: two accounts, both of the list. Only the fallback moves an item between them.
-    fn moved_by_fallback(&self, dir: &str, now: &str, kind: &str) -> bool {
+    pub(in crate::engine) fn moved_by_fallback(&self, dir: &str, now: &str, kind: &str) -> bool {
         if now == kind {
             return false;
         }
@@ -657,7 +657,7 @@ impl Engine {
                     &format!(
                         "{} {}",
                         match turn {
-                            turn_line::IN_LINE => "waits in line for room to start",
+                            turn_line::IN_LINE => "waits in line to start",
                             restart::HELD => "starts, once Workroom has restarted,",
                             _ => "started",
                         },

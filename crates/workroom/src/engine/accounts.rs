@@ -74,7 +74,7 @@ pub(super) struct Row {
     pub(super) default: bool,
     pub(super) program: Option<PathBuf>,
     login_dir: Option<PathBuf>,
-    login_file: Option<PathBuf>,
+    pub(super) login_file: Option<PathBuf>,
     /// The variable that names the account's folder for one run of the program.
     pub(super) env: Vec<(&'static str, String)>,
     sign_in_command: Option<String>,
@@ -90,7 +90,7 @@ pub(super) struct Row {
     /// The person's own model server, for a local-model account: it has no sign-in to ask about.
     pub(super) server: Option<agent::server::ModelServer>,
     /// How its program is asked about its sign-in.
-    sign_in: SignIn,
+    pub(super) sign_in: SignIn,
     /// What an open ACP agent's account names of its own: its words and network list.
     acp: agent::accounts::AcpOwn,
 }
@@ -99,6 +99,8 @@ pub(super) struct Row {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Afresh {
     Nothing,
+    /// How much of a plan is used, where the last answer is too old to go by (`kept_for_me.rs`).
+    Due,
     /// The agent programs: the page asks this by itself once a program's sign-in, update or install has ended. It says
     /// nothing of a model server, so none is asked as if a person did.
     Programs,
@@ -139,7 +141,7 @@ pub(super) fn server_usage(server: &agent::server::ModelServer, afresh: Afresh) 
 
 /// What the account says of its own use: asked of its program (`plan_usage/`) or of the person's own server
 /// (`model_server.rs`), never read from a sign-in. Both keep an answer a while and ask again in the background.
-fn usage_of(row: &Row, version: Option<&str>, status: &Value, afresh: Afresh) -> Value {
+pub(super) fn usage_of(row: &Row, version: Option<&str>, status: &Value, afresh: Afresh) -> Value {
     if let Some(server) = &row.server {
         if server.key.is_some() {
             return model_server::key_usage(server);
@@ -156,7 +158,7 @@ fn usage_of(row: &Row, version: Option<&str>, status: &Value, afresh: Afresh) ->
         env: &row.env,
         login_file: row.login_file.as_deref(),
     };
-    plan_usage::usage(&login, status, afresh != Afresh::Nothing)
+    plan_usage::usage(&login, status, afresh)
 }
 
 use crate::paths::user_home;
@@ -360,6 +362,7 @@ impl Engine {
             w if w.is_empty() => now.every.id.clone(),
             w => w,
         };
+        let void = self.plans_void();
         let mut out = Vec::new();
         std::thread::scope(|scope| {
             let asked: Vec<_> = rows
@@ -382,6 +385,7 @@ impl Engine {
                         let key = key_told(&self.home, row);
                         let usage =
                             usage_of(row, said.as_ref().ok().map(String::as_str), &status, afresh);
+                        self.plan_told(&row.id, &status, &usage, void);
                         let at = |p: &Option<PathBuf>| p.as_ref().map(|p| from_home(p, home.as_deref()));
                         json!({
                             "id": row.id,
@@ -454,6 +458,10 @@ impl Engine {
             let rest = self.resting(row["id"].as_str().unwrap_or(""));
             row["resting_until"] = json!(rest.as_ref().map(|r| r.0));
             row["resting_kind"] = json!(rest.map(|r| r.1));
+            // The last percent of its limits the person keeps for themselves, and whether it says of any limit how much is
+            // used: where it does not, nothing is held back (`kept_for_me.rs`).
+            row["keep"] = json!({"percent": self.keeps(row["id"].as_str().unwrap_or("")),
+                "reports": kept_for_me::can_be_kept(&row["usage"])});
             // Its program only starts another one, which could not connect (`launchers.rs`); null when it does not.
             row["launcher"] = json!(self.launcher_of(row["id"].as_str().unwrap_or("")));
         }
@@ -717,6 +725,10 @@ impl Engine {
             other_program,
         )?;
         drop(one);
+        // Another login: what the one before had used holds nothing.
+        if was.kind != text.kind || was.login_dir != text.login_dir {
+            self.plan_void(id);
+        }
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
         self.agents_of_other_program(&fresh_agents)?;
         if !fresh_items.is_empty() {
@@ -865,6 +877,44 @@ impl Engine {
         Ok(v)
     }
 
+    /// Keep the last percent of each limit of an account's plan for the person, or no more: `{"percent": 1 to 99 or
+    /// null}`, as the setting `agent.keep_for_me` is changed on the page (`kept_for_me.rs`).
+    pub fn keep_account(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+        let percent = match body.get("percent") {
+            Some(Value::Null) => None,
+            n => Some(
+                n.and_then(Value::as_u64)
+                    .filter(|n| (1..100).contains(n))
+                    .ok_or_else(|| no(400, "send {\"percent\": N}, from 1 to 99, or null"))?,
+            ),
+        };
+        let agents = self.agents();
+        if !self.account_rows(&agents, None).iter().any(|r| r.id == id) {
+            return Err(not_found("account", id));
+        }
+        // Read and written under the one lock of the settings file, as in `offer_account`.
+        let changed = self.change_setting_from(settings::KEEP_FOR_ME, |s| {
+            // One that is no account any more (the file was changed by hand) would have every change refused.
+            let there = s.account_ids();
+            let mut kept = s.keep_for_me_in_file();
+            kept.retain(|(of, _)| {
+                of != id && (there.contains(of) || AgentKind::parse(Some(of)).is_ok())
+            });
+            kept.extend(percent.map(|n| (id.to_string(), n)));
+            Ok(Some(kept_words(&kept)))
+        })?;
+        let mut v = changed.unwrap_or_default();
+        // What the environment sets wins over the file: the answer then says so itself.
+        if self.keeps(id) == percent {
+            let name = self.account_name(id);
+            v["said"] = json!(match percent {
+                Some(n) => format!("You keep the last {n}% of {name} for yourself."),
+                None => format!("Agents may use all of {name}."),
+            });
+        }
+        Ok(v)
+    }
+
     /// What uses the account `id` now: each named agent whose file names it, and each open item that runs as it.
     pub fn account_users_view(&self, id: &str, open: Option<&str>) -> R<Value> {
         let s = Settings::load().map_err(unusable)?;
@@ -882,7 +932,7 @@ impl Engine {
         }))
     }
 
-    /// An account taken out of the file, and out of `agent.kinds` there. Its login folder and the sign-in in it are
+    /// An account taken out of the file, and out of `agent.kinds` and `agent.keep_for_me` there. Its login folder and the sign-in in it are
     /// not touched. With `{"move_to": LOGIN}` (an account's id, or a program's word for its own login), every named
     /// agent and open item that runs as it is first moved to that login, so nothing is left that cannot run. Without
     /// it, a task made to run as it no longer runs: it is not given another login. Either way a turn running as it
@@ -938,6 +988,12 @@ impl Engine {
                 after.put("agent.kinds", (!left.is_empty()).then_some(rest.as_str()));
             }
         }
+        // And out of what is kept of its plan. Named there by the environment it counts for nothing, and refuses nothing.
+        let mut kept = before.keep_for_me_in_file();
+        if kept.iter().any(|(of, _)| of == id) {
+            kept.retain(|(of, _)| of != id);
+            after.put(settings::KEEP_FOR_ME, kept_words(&kept).as_deref());
+        }
         let detail = json!({
             "id": id, "kind": was.kind, "label": was.label, "login_dir": was.login_dir, "program": was.program,
             "base_url": was.base_url, "model": was.model, "api": was.api, "key_header": was.key_header,
@@ -945,6 +1001,7 @@ impl Engine {
         });
         let file =
             self.save_accounts(&before, &after, "settings.account.remove", detail, Some(id))?;
+        self.plan_void(id);
         let stopped = self.stop_working(&users);
         // A key goes with its account: one left behind would be given to an account of the same name made later.
         let word = if was.wants_password.is_empty() {
@@ -1099,6 +1156,12 @@ fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
             None => pick("orgs", was.map(|w| &w.orgs)),
         },
     }
+}
+
+/// The list of `agent.keep_for_me` as the file has it; none where nothing is kept.
+fn kept_words(kept: &[(String, u64)]) -> Option<String> {
+    let words: Vec<String> = kept.iter().map(|(of, n)| format!("{of}={n}")).collect();
+    (!words.is_empty()).then(|| words.join(","))
 }
 
 /// Refused when agent.kinds comes from the environment (WORKROOM_AGENT_KINDS): the file's list, the one the page

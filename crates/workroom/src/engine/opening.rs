@@ -83,6 +83,7 @@ impl Engine {
             pulls: finish_pull::Pulls::default(),
             restarting: Mutex::new(restart::Restarting::default()),
             servers_off: own_servers::ServersOff::default(),
+            plan_looks: Mutex::default(),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
             cut_off_told: Mutex::new(HashMap::new()),

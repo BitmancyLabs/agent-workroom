@@ -58,7 +58,13 @@ fn answer(v: &Value) -> Option<Plan> {
         .iter()
         .filter_map(|(key, name)| {
             let q = &v["result"]["quotaSnapshots"][*key];
-            Some(quota(name, used(q)?, &q["resetDate"]))
+            let row = quota(name, used(q)?, &q["resetDate"]);
+            // Those are an editor's suggestions while a person types: no agent's turn uses one.
+            Some(if *key == "completions" {
+                only_for(row, None)
+            } else {
+                row
+            })
         })
         .collect();
     Some(quotas_or(
@@ -96,7 +102,7 @@ mod tests {
             Some(Plan::Quotas(vec![
                 json!({"name": "Monthly allowance", "used_percent": 40.0, "resets": "2031-01-01T00:00:00Z"}),
                 json!({"name": "Chat", "unlimited": true}),
-                json!({"name": "Completions", "used_percent": 10.0}),
+                json!({"name": "Completions", "used_percent": 10.0, "for": "none"}),
             ]))
         );
     }

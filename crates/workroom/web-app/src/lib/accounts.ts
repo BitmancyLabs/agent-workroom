@@ -79,6 +79,9 @@ export type Account = {
   can_sign_in?: boolean; can_update?: boolean; install_line?: string | null; install_docs?: string | null;
   /** Until when it rests after reaching its usage limit (Unix seconds), and the limit's window; null when it does not. */
   resting_until?: number | null; resting_kind?: string | null;
+  /** The last percent of each limit of its plan that the person keeps for themselves (agent.keep_for_me), and whether it
+   *  says of any limit how much is used: where it does not, nothing is held back. */
+  keep?: { percent: number | null; reports: boolean };
   /** Its program only starts another one, which Workroom would not let connect: which one, and what to change. */
   launcher?: string | null;
 };

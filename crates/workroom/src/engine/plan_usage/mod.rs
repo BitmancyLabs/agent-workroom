@@ -9,8 +9,10 @@
 //! with the account's own folder. It reads its own sign-in and asks its maker's server; like any other session of the
 //! person it may renew the sign-in, which a running turn is shown (`agent.sign_in_renewed`). Workroom reads no sign-in
 //! for it. Only quota numbers, reset times and short names are kept. The shapes are from the programs' own
-//! descriptions of them and from signed-out answers; anything else is "unknown". Nothing acts on the answer: no task
-//! is moved to another account because one is used up.
+//! descriptions of them and from signed-out answers; anything else is "unknown".
+//!
+//! Each file says for its limits whose turns draw on them ([`only_for`]). One thing acts on the answer: the part of a
+//! plan the person keeps for themselves (`kept_for_me.rs`). No task is moved to another account because one is used up.
 
 mod antigravity;
 mod claude;
@@ -38,7 +40,7 @@ pub(super) struct Login<'a> {
 
 /// The login's `usage`: how much of its plan is used, and for Claude Code also what it said of its sign-in
 /// (`status`). A program known to be signed out is not asked.
-pub(super) fn usage(login: &Login, status: &Value, fresh: bool) -> Value {
+pub(super) fn usage(login: &Login, status: &Value, afresh: Afresh) -> Value {
     let signed_in = status["signed_in"].as_bool();
     let (source, ask): (&str, Box<dyn FnOnce() -> Plan + Send>) = {
         let (program, env) = (login.program.to_path_buf(), login.env.to_vec());
@@ -82,7 +84,13 @@ pub(super) fn usage(login: &Login, status: &Value, fresh: bool) -> Value {
         login.env,
         said::stamp(login.login_file)
     );
-    let told = SHELF.told(&key, now(), fresh, ask);
+    let now = crate::clock::clock();
+    let fresh = match afresh {
+        Afresh::Nothing => false,
+        Afresh::Due => SHELF.due(&key, now),
+        Afresh::Programs | Afresh::Everything => true,
+    };
+    let told = SHELF.told(&key, now, fresh, ask);
     let sign_in = (login.kind == AgentKind::Claude).then(|| claude::sign_in(status));
     in_json(source, told, sign_in)
 }
@@ -114,6 +122,9 @@ fn in_json(source: &str, told: Told, sign_in: Option<Value>) -> Value {
     }
     if told.asking {
         usage["asking"] = json!(true);
+    }
+    if told.none {
+        usage["no_limits"] = json!(true);
     }
     usage
 }
@@ -186,6 +197,13 @@ fn quota(name: &str, used: Used, resets: &Value) -> Value {
     row
 }
 
+/// A quota that not every turn of an agent draws on, which says so in `for`: only the turns on this model (as its maker
+/// calls it, or a group of models), or none, where it is for something else or nobody said for what.
+fn only_for(mut quota: Value, model: Option<&str>) -> Value {
+    quota["for"] = model.map_or(json!("none"), |m| json!({ "model": m }));
+    quota
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,16 +239,16 @@ cat >/dev/null"#,
         };
         let yes = json!({"known": true, "signed_in": true, "method": "claude.ai", "until": null});
         assert_eq!(
-            usage(&login(AgentKind::Claude, &work), &yes, false),
+            usage(&login(AgentKind::Claude, &work), &yes, Afresh::Nothing),
             json!({"known": true, "source": "claude auth status", "signed_in": true, "method": "claude.ai",
                    "expires": null, "quotas": [{"name": "5-hour limit", "used_percent": 4.0}]})
         );
         assert_eq!(
-            usage(&login(AgentKind::Copilot, &work), &yes, false),
+            usage(&login(AgentKind::Copilot, &work), &yes, Afresh::Nothing),
             json!({"known": true, "source": "account.getQuota", "quotas": [{"name": "Chat", "used_percent": 10.0}]})
         );
         // Another folder is another login, whose program fails here: its sign-in is still told.
-        let other = usage(&login(AgentKind::Claude, &[]), &yes, false);
+        let other = usage(&login(AgentKind::Claude, &[]), &yes, Afresh::Nothing);
         assert!(
             other["known"] == true
                 && other.get("quotas").is_none()
@@ -251,7 +269,7 @@ cat >/dev/null"#,
                 program: Path::new("/nonexistent"),
                 ..login(kind, &work)
             };
-            let said = usage(&gone, &no, true);
+            let said = usage(&gone, &no, Afresh::Everything);
             assert!(
                 said.get("quotas").is_none() && said.get("plan_why").is_none(),
                 "{said}"
@@ -267,6 +285,7 @@ cat >/dev/null"#,
             as_of: Some(7),
             why: Some("no network".into()),
             asking: true,
+            none: false,
         };
         assert_eq!(
             in_json("x", old, None),

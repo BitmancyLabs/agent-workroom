@@ -160,6 +160,10 @@ pub const TURNS_AT_ONCE: &str = "agent.turns_at_once";
 pub const MACHINE_TURNS: &str = "machine.turns";
 pub const MACHINE_FREE_MEMORY: &str = "machine.free_memory";
 
+/// The last percent of each limit of an account's plan that the person keeps for themselves ([`Settings::keep_for_me`],
+/// `engine::kept_for_me`): past it, turns they did not ask for wait in line. None by default.
+pub const KEEP_FOR_ME: &str = "agent.keep_for_me";
+
 /// How many heavy commands may go at once on this machine, and how much of its memory must be free for one to start
 /// beside another (`engine::check_line`). 0, the default of the first: no limit. The second is worked out from the
 /// machine when nothing sets it.
@@ -301,9 +305,14 @@ fn fallback_ok(v: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The words of [`TURNS_AT_ONCE`]: each account's id or kind word with its number, `ID=N`, none twice and none 0 (an
-/// account nothing may run on is one to take out of `agent.kinds`, not a line that never moves).
-fn turns_words(v: &str) -> Result<Vec<(String, u64)>, String> {
+/// What the number of each account is, and the most it may be: in [`TURNS_AT_ONCE`] and in [`KEEP_FOR_ME`].
+pub(crate) type Numbered = (&'static str, u64);
+const TURNS: Numbered = ("the number of turns", 1000);
+const PERCENT: Numbered = ("the percent kept", 99);
+
+/// The words of [`TURNS_AT_ONCE`] or [`KEEP_FOR_ME`]: each account's id or kind word with its number, `ID=N`, none
+/// twice and none 0 (an account nothing may run on is one to take out of `agent.kinds`, not a line that never moves).
+fn numbered_words(v: &str, (what, most): Numbered) -> Result<Vec<(String, u64)>, String> {
     let mut out: Vec<(String, u64)> = Vec::new();
     for word in fallback_words(v) {
         let (id, n) = word
@@ -313,8 +322,8 @@ fn turns_words(v: &str) -> Result<Vec<(String, u64)>, String> {
         let n = n
             .parse::<u64>()
             .ok()
-            .filter(|n| (1..=1000).contains(n))
-            .ok_or_else(|| format!("{word:?}: the number of turns is from 1 to 1000"))?;
+            .filter(|n| (1..=most).contains(n))
+            .ok_or_else(|| format!("{word:?}: {what} is from 1 to {most}"))?;
         fallback_ok(id)?;
         if id.is_empty() || out.iter().any(|(known, _)| known == id) {
             return Err(format!("{word:?} names no account, or one named already"));
@@ -527,7 +536,22 @@ impl Settings {
     /// refuse reads as none.
     pub fn turns_at_once(&self) -> Vec<(String, u64)> {
         self.get(TURNS_AT_ONCE)
-            .and_then(|(v, _)| turns_words(&v).ok())
+            .and_then(|(v, _)| numbered_words(&v, TURNS).ok())
+            .unwrap_or_default()
+    }
+
+    /// The last percent of each limit of an account's plan that the person keeps for themselves ([`KEEP_FOR_ME`]). A
+    /// list the file check would refuse reads as none.
+    pub fn keep_for_me(&self) -> Vec<(String, u64)> {
+        self.get(KEEP_FOR_ME)
+            .and_then(|(v, _)| numbered_words(&v, PERCENT).ok())
+            .unwrap_or_default()
+    }
+
+    /// The same as the file has it, whatever the environment says: the list a change of the file starts from.
+    pub fn keep_for_me_in_file(&self) -> Vec<(String, u64)> {
+        self.file_value(KEEP_FOR_ME)
+            .and_then(|v| numbered_words(&v, PERCENT).ok())
             .unwrap_or_default()
     }
 
@@ -895,11 +919,14 @@ pub fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(), Stri
     let accounts = accounts_of(settings, user_home.as_deref(), &home, &[])?;
     // Only where it is being set: an account taken out later leaves a number nothing counts against, which refuses
     // no other save.
-    if file_key == Some(TURNS_AT_ONCE) {
-        for (id, _) in turns_words(&pick(TURNS_AT_ONCE).unwrap_or_default())? {
+    for (key, numbered) in [(TURNS_AT_ONCE, TURNS), (KEEP_FOR_ME, PERCENT)] {
+        if file_key != Some(key) {
+            continue;
+        }
+        for (id, _) in numbered_words(&pick(key).unwrap_or_default(), numbered)? {
             if AgentKind::parse(Some(&id)).is_err() && !accounts.iter().any(|a| a.id == id) {
                 return Err(format!(
-                    "{TURNS_AT_ONCE}: there is no account {id:?} (Accounts shows each one's id)"
+                    "{key}: there is no account {id:?} (Accounts shows each one's id)"
                 ));
             }
         }

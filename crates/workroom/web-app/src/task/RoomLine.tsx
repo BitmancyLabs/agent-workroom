@@ -1,4 +1,5 @@
-// A task that waits in line for room on its account or on the machine: its place, the person's three acts on it, and,
+// A task that waits in line for room on its account or on the machine, or for the reset of a limit whose rest the person keeps
+// for themselves: its place, the person's three acts on it, and,
 // where it waits for memory, the way to that setting. One that waits for other tasks to be finished is shown the same way:
 // all there is to do about it is to start it now (its links, in the Details, say what it waits for).
 import { Button } from "@/components/ui/button";

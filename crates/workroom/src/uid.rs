@@ -265,6 +265,7 @@ mod tests {
         ("agent_versions", "named by the agent and its count"),
         ("agent_offers", "what a program of this computer offers"),
         ("account_rest", "of an account"),
+        ("account_use", "of an account"),
         ("budget_marks", "a mark that a budget was told of"),
         (
             "budget_allowed",

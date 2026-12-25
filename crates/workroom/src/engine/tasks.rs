@@ -1265,7 +1265,9 @@ impl Engine {
         let agent = self
             .who_combines(&self.row("tasks", task_id)?, None)
             .map_or_else(|| "The agent".to_string(), |c| c.name);
-        let started = self.ask_writer(task_id, &text, writer::Ask::Combine);
+        // An Update they pressed, or work of theirs that goes in with Finish: not what an agent or a workflow asked for.
+        let for_person = by == "person" || by == finish_combine::FOR_THE_LINE;
+        let started = self.ask_writer(task_id, &text, writer::Ask::Combine, for_person);
         let whose: Vec<String> = parts.clashes.iter().map(|c| c.who.clone()).collect();
         let who = match (files.is_empty(), whose.is_empty()) {
             (_, true) => who,
@@ -1292,7 +1294,7 @@ impl Engine {
         };
         let then = match &started {
             Ok(turn_line::IN_LINE) => Some(format!(
-                "{agent} waits in line for room, and {does} when its turn comes."
+                "{agent} waits in line, and {does} when its turn comes."
             )),
             Ok(restart::HELD) => Some(format!("{agent} {does} once Workroom has restarted.")),
             // The note on the command said already that the agent is asked.

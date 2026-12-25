@@ -592,9 +592,10 @@ impl Engine {
         self.emit(lead, 0, "note", json!({"text": said, "task": id}));
         Ok(match started {
             Ok(view) if view["task"]["line"].is_object() => format!(
-                "Made task {id} \u{201c}{title}\u{201d}. {}: {}. That is no error: it starts by itself when there is room, so do not start it again. You hear when its turn ends.",
+                "Made task {id} \u{201c}{title}\u{201d}. {}: {}. That is no error: it starts by itself {}, so do not start it again. You hear when its turn ends.",
                 view["task"]["line"]["words"].as_str().unwrap_or(""),
-                view["task"]["line"]["why"].as_str().unwrap_or("").trim_end_matches('.')
+                view["task"]["line"]["why"].as_str().unwrap_or("").trim_end_matches('.'),
+                if view["task"]["line"]["for"] == "kept" { "then" } else { "when there is room" }
             ),
             Ok(view) if view["task"]["starts_after_restart"] == true => format!(
                 "Made task {id} \u{201c}{title}\u{201d}. Workroom waits to restart: the task starts by itself once it has, so do not start it again. You hear when its turn ends."

@@ -141,8 +141,17 @@ impl Engine {
         // A model server of the person's own that is off: the turn then waits in line for it, or goes on elsewhere.
         // What it says counts until the turn has its place or stands in line.
         let server_known = self.servers_off.about_to_start();
+        // A turn the person did not ask for leaves the part of a plan they keep for themselves (`kept_for_me.rs`): how much
+        // is used is looked at again first. Theirs never waits for that.
+        let asked_for = self.asked_for(task_id, by, &extra);
         start.apart(|| {
             self.ask_its_server(task_id, &extra);
+            if let Some((account, model)) = (!asked_for)
+                .then(|| self.runs_next(task_id, &extra, asked.steps_agent_takes_it(&extra)))
+                .flatten()
+            {
+                self.look_at_plan(&account, &model);
+            }
             crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SERVER_HOLD"));
         });
 
@@ -161,14 +170,20 @@ impl Engine {
 
         // Its place on the account and the machine, kept until the turn is there, and asked for before the files are
         // copied: a turn there is no room for waits in line, and what was put on the item for it is given back.
-        let place = self
-            .place(
+        // One that leaves the rest of a plan to the person takes none.
+        let model = chosen.task["model"].as_str().unwrap_or("");
+        let kept = !asked_for && self.kept_back(&chosen.agent.id, model).is_some();
+        let place = if kept {
+            None
+        } else {
+            self.place(
                 task_id,
                 &chosen.agent.id,
                 !chosen.access.read_only(),
                 &extra,
             )
-            .map_err(|e| put_on.give_back(e))?;
+            .map_err(|e| put_on.give_back(e))?
+        };
         let Some(_place) = place else {
             put_on.give_back(no(409, ""));
             self.side_never_waits(task_id, aside::SERVER_OFF)?;
@@ -776,10 +791,8 @@ impl Asked<'_> {
     /// not take it, and does not go on in its conversation. Nor does one that combined the item's work while a turn of
     /// the step waited to start again.
     fn steps_agent_takes_it(&self, extra: &composer::Extra) -> bool {
-        self.by == "person"
-            || self.by == "workroom"
-            || extra.after_limit.is_some()
-            || extra.after_restart.is_some()
+        let cut = extra.after_limit.is_some() || extra.after_restart.is_some();
+        writer::put_anew(self.by, cut)
     }
 }
 

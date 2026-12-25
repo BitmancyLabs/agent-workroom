@@ -622,6 +622,7 @@ fn answer(
         ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id, &body, org),
         ("GET", ["api", "accounts", id, "users"]) => engine.account_users_view(id, org),
         ("POST", ["api", "accounts", id, "offer"]) => engine.offer_account(id, &body),
+        ("POST", ["api", "accounts", id, "keep"]) => engine.keep_account(id, &body),
         // For the form that adds a model server of the person's own: the ones on this machine, and one short question.
         ("POST", ["api", "model-servers", "find"]) => engine.find_model_servers(&body),
         ("POST", ["api", "model-servers", "try"]) => engine.try_model_server(&body, gone),

@@ -292,7 +292,7 @@ def turn_line_held(base, others):
         h.prompt(a, "sleep 60"); h.wait(a, running)
         v = h.ok("POST", f"/api/tasks/{e}/update")
         notes = lambda t: [x["data"]["text"] for x in h.task(t)["events"] if x["kind"] == "note" and x["data"].get("combine")]
-        check(v["task"]["line"] and len(notes(e)) == 1 and "waits in line for room" in notes(e)[0] and "is combining" not in notes(e)[0],
+        check(v["task"]["line"] and len(notes(e)) == 1 and "waits in line, and" in notes(e)[0] and "is combining" not in notes(e)[0],
               "the note of an update whose turn waits says that it waits", str(notes(e)))
 
         # While Workroom waits to restart the line starts nothing, though there is room; called off, it goes on. A

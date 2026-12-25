@@ -107,6 +107,13 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or("")
 }
 
+/// Whether the start of a turn puts the agent of the item's step on it, or the item's own where the step names none: when
+/// no step's action starts it (a person's message, Workroom's own request), or it was `cut` and starts again. A step's
+/// own turn has its agent on the item since the step started it.
+pub(super) fn put_anew(by: &str, cut: bool) -> bool {
+    by == "person" || by == "workroom" || cut
+}
+
 /// The columns of `resume_after_limit`: all of a turn that is to start again.
 const AGAIN: &str = "session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, held, extra, person_id";
 
@@ -122,11 +129,18 @@ fn ask_and_behind(row: &Value) -> (bool, Value) {
 
 impl Engine {
     /// Ask for something of Workroom's own, in the item's one session, as a turn like any other. Whoever wrote the work
-    /// takes it ([`Engine::who_combines`]).
-    pub(super) fn ask_writer(self: &Arc<Self>, task_id: i64, words: &str, ask: Ask) -> R<i64> {
+    /// takes it ([`Engine::who_combines`]). `for_person`: it comes of what the person pressed.
+    pub(super) fn ask_writer(
+        self: &Arc<Self>,
+        task_id: i64,
+        words: &str,
+        ask: Ask,
+        for_person: bool,
+    ) -> R<i64> {
         let session = self.author_session(task_id)?;
         let extra = composer::Extra {
             ask,
+            for_person,
             ..Default::default()
         };
         self.begin_turn_with(
@@ -213,37 +227,85 @@ impl Engine {
 
     /// The account a turn of the item would run on now, before any other takes over for it.
     pub(super) fn account_for(&self, task_id: i64, extra: &composer::Extra) -> Option<String> {
-        let task = self.row("tasks", task_id).ok()?;
-        let next = self.next_account(&task, extra);
-        Some(next.unwrap_or_else(|| self.agent_id(task_id)))
+        self.agent_next(task_id, extra, false)
+            .map(|(account, _)| account)
     }
 
-    /// The account of the agent that takes the item's next turn, where that is another agent than it has on it now.
-    fn next_account(&self, task: &Value, extra: &composer::Extra) -> Option<String> {
+    /// The account and the model a turn of the item would run on now, with the account that takes over where the first
+    /// can run nothing. The model is empty where it is not known. `anew`: its start puts its agent on the item again
+    /// ([`put_anew`]).
+    pub(super) fn runs_next(
+        &self,
+        task_id: i64,
+        extra: &composer::Extra,
+        anew: bool,
+    ) -> Option<(String, String)> {
+        let (account, model) = self.agent_next(task_id, extra, anew)?;
+        if self.can_run(&account) {
+            return Some((account, model));
+        }
+        Some(match self.fallback_from(&account, task_id) {
+            Some(other) => (other, String::new()),
+            None => (account, model),
+        })
+    }
+
+    fn agent_next(
+        &self,
+        task_id: i64,
+        extra: &composer::Extra,
+        anew: bool,
+    ) -> Option<(String, String)> {
+        let task = self.row("tasks", task_id).ok()?;
+        let next = self.next_agent(&task, extra, anew);
+        Some(next.unwrap_or_else(|| (self.agent_id(task_id), text(&task, "model").to_string())))
+    }
+
+    /// The account and the model of the agent that takes the item's next turn, where the start does not take them as the
+    /// item has them now: that is another agent, or with `anew` the same one, read from its file (`put_step_agent`).
+    fn next_agent(
+        &self,
+        task: &Value,
+        extra: &composer::Extra,
+        anew: bool,
+    ) -> Option<(String, String)> {
         if !Self::on_own_workflow(task) {
             return None;
         }
         let own = actions::own_agent_of(task);
-        let next = if extra.ask == Ask::Nothing {
-            match text(&self.step_now(task), "agent") {
-                "" => text(&own, "named_agent").to_string(),
-                id => id.to_string(),
-            }
+        let named = if extra.ask == Ask::Nothing {
+            text(&self.step_now(task), "agent").to_string()
         } else {
             self.who_combines(task, extra.not_writer.then_some(SIGNED_OUT))?
                 .agent
         };
-        if next == text(task, "named_agent") {
+        // The item's own agent, where the step names none, stays as the item keeps it.
+        let anew = anew && !named.is_empty();
+        let next = if named.is_empty() {
+            text(&own, "named_agent").to_string()
+        } else {
+            named
+        };
+        let same = next == text(task, "named_agent");
+        if same && !anew {
             return None;
         }
-        let kind = if next.is_empty() {
-            text(&own, "kind").to_string()
+        let (kind, model) = if next.is_empty() {
+            (text(&own, "kind").to_string(), text(&own, "model").into())
         } else {
             let org = self.org_of_task(task["id"].as_i64().unwrap_or(0));
             let agent = agents_page::named_agent(&org, &next).ok()?;
-            agent.runs_as().to_string()
+            (agent.runs_as().to_string(), agent.model)
         };
-        self.agent_of_kind(&self.dir_of(task), &kind).map(|a| a.id)
+        let dir = self.dir_of(task);
+        let agent = self.agent_of_kind(&dir, &kind)?;
+        // It stays on the account `agent.fallback` moved it to, and in another program with the model it has there.
+        if same && self.moved_by_fallback(&dir, text(task, "kind"), &kind) {
+            let on = self.agent_of_kind(&dir, text(task, "kind"))?;
+            return (who_runs::program_of(&on) == who_runs::program_of(&agent))
+                .then_some((on.id, model));
+        }
+        Some((agent.id, model))
     }
 
     /// What a person calls the agent `id`: its name as its file has it now, else as it was, else its account's.

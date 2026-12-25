@@ -1738,7 +1738,7 @@ impl Engine {
             Ok(turn) => {
                 let sent = match turn {
                     turn_line::IN_LINE => {
-                        format!("sends {what} to the agent to fix once there is room for its turn")
+                        format!("sends {what} to the agent to fix once its turn in the line comes")
                     }
                     restart::HELD => {
                         format!("sends {what} to the agent to fix once Workroom has restarted")

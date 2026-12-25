@@ -403,6 +403,33 @@ fn the_limits_turns_wait_in_line_for_are_off_and_name_accounts_that_are_there() 
     }
 }
 
+#[test]
+fn the_part_of_a_plan_kept_for_the_person_is_off_and_a_percent_of_an_account_that_is_there() {
+    if std::env::var_os("WORKROOM_AGENT_KEEP_FOR_ME").is_some() {
+        return;
+    }
+    assert!(from("").unwrap().keep_for_me().is_empty());
+    let set = from("[agent]\nkeep_for_me = \"claude=20\"\n").unwrap();
+    assert_eq!(set.keep_for_me(), [("claude".to_string(), 20)]);
+    let t = AccountCli::new();
+    let save = |v: &str| {
+        let mut s = t.settings();
+        s.put(KEEP_FOR_ME, Some(v));
+        check_all(&s, Some(KEEP_FOR_ME))
+    };
+    save("claude=20").unwrap();
+    for (bad, why) in [
+        ("claude=0", "the percent kept is from 1 to 99"),
+        ("claude=100", "the percent kept is from 1 to 99"),
+        ("claude=half", "the percent kept is from 1 to 99"),
+        ("claude=20,claude=30", "named already"),
+        ("nobody-here=20", "there is no account"),
+    ] {
+        let said = save(bad).unwrap_err();
+        assert!(said.contains(KEEP_FOR_ME) && said.contains(why), "{said}");
+    }
+}
+
 /// The table in docs/settings.md, made from [`SETTINGS`].
 fn docs_table() -> String {
     let mut out = String::from(

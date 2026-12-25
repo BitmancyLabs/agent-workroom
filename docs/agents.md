@@ -546,9 +546,49 @@ after its usage limit, keeps its tasks' places and holds up nobody behind them; 
 its account rests. A turn that waits for your answer still runs, and keeps its room until you answer or stop it. A budget is asked when the task's turn
 comes, and refuses it then as it would any start.
 
-Quick chats, team chats and a project's coordinator never wait for room, and do not count on the machine. An answer to an
+Quick chats, team chats and a project's coordinator never wait for room (a turn of the coordinator's own may wait for [the
+part of a plan you keep](#keep-part-of-a-plan-for-yourself)), and do not count on the machine. An answer to an
 agent's question goes into the turn that asked, which has its place already. A task's helpers (subagents) and the
 project's check are not turns, and are not counted.
+
+### Keep part of a plan for yourself
+
+Agents that work in the background can use a subscription up before you sit down to use it. "Keep part of it for me" on
+an account's row on the Accounts page (`agent.keep_for_me`, such as `claude=20`; off until you set it) keeps the last
+percent of its plan for you. It holds for each limit the program tells of by itself: five hours, a week, a month. Once
+one of them is used that far, turns you did not ask for wait in the line above, also where no other limit is set, and
+start by themselves when it resets. The task says so, with the account, the limit and when it resets.
+
+| Waits | Goes ahead |
+|---|---|
+| a workflow's step that follows another turn, a schedule, a webhook | what you write in a task, a chat or a team chat |
+| another agent's message, a coordinator's own turn and the tasks it starts | what you start or move by hand, with the first turn that sets off |
+| a failed check sent back to its agent | a side question; a task you gave to two or three agents |
+| a task you set to start once others are finished | an Update you press, and what its agent combines after you pressed Finish |
+
+A task made and started through the API or with `workroom task` counts as yours, whoever runs that script. A turn that
+runs is never cut, and one that a restart cut goes on. One that the account's usage limit cut is looked at anew when it is
+to start again.
+
+You can let a held turn go with "Start it now anyway". A message you write to a task whose own turn is held lets that turn
+go too: it comes first, then your message, and both use the part you kept. An agent that writes to a held one is told
+until when it waits.
+
+- **A limit holds only the turns that draw on it.** One model's own limit holds the turns on that model, and those of an
+  agent whose model Workroom does not know (it runs its program's default). Copilot's completions, and a limit that
+  does not say what it is for, hold nothing.
+- **It needs the program to say how much is used**: [Claude Code, Copilot CLI and Antigravity CLI](#api-keys)
+  do. For an API key, a model server of your own, or a program that was asked and has not answered yet, nothing is held
+  back; the Accounts page says so beside the number.
+- **It is not exact.** Before a turn that may be held, the program is asked again when its last answer is more than five
+  minutes old; your own turns never wait for that. Between two answers several turns can start, and those that run go
+  past the mark. While a limit holds turns the program is asked once an hour at most, and again when it has reset.
+- **What was said last holds until the limit resets**, over a restart and while the program cannot be asked; a limit
+  that gives no reset time holds for a day at most. After the reset the program is asked once more, and where that fails
+  nothing is held. A changed number counts at once. A sign-in made on the Accounts page, another login folder and a
+  sign-out end what the account held. A sign-in you make in a terminal is seen when the program next answers.
+- **`agent.fallback` changes nothing here**: held turns wait for their own account, also where you listed others. An item
+  that was moved because its account rests is held by the part you keep of the new one.
 
 ### Heavy commands wait for each other
 
@@ -789,7 +829,7 @@ Accounts are listed and changed over the API, and each change is in the record, 
 | `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url`, `model` and `context_tokens` (a number, or null when not set) of a local-model account, `wants_password` (true or false), `api` and `key_header`, `key` (what is told of the key, or of a local-model account's password, never the key itself) of an account with an API key or a password, `args` and `egress` of a named ACP profile (its sign-in file is `sign_in_file`), `usage` (below), whether it is a kind's default, and whether a task can choose it now. Beside them, `kinds`: what Workroom knows of each kind, as `GET /api/agent-programs` gives it too: `ways` (`signin`, `key`, `server`), `movable_login` with `login_dir_variable` and the usual `login_dir`, `needs_model_server`, and `program`, its usual name (null for `acp`) |
 | `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "wants_password", "api", "key_header", "context_tokens", "args", "egress", "login_file"}`, `context_tokens` a number. A `key` sent here is not taken. With no `id`, one is made from the label, with a number at its end when that is taken; an `id` you give that is taken is refused. An id that a removed account left in use (an item not merged or discarded, or a named agent, names it) is refused, whatever the kind: a new account under it could resume the old program's conversations |
 | `POST /api/accounts/ID` | Change one; a key left out stays as it is. A change of its `kind` (or an `acp` account's `program`) while an item not merged or discarded runs as it or has a conversation of it, or a named agent names it, is answered 409 with what uses it and `api.switch` (`users`, `from`, `to`): the new program cannot pick up the old one's conversations. Sent again with `"fresh": true` it is made, unless one of those items is working: each item forgets its conversations of the account and its next turn starts a new one (`session.started_afresh` in the record, and a note on the item). The page offers that as Switch anyway, or a new account for the other program beside this one |
-| `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed. Refused while the environment's `WORKROOM_AGENT_KINDS` names it, which Workroom does not change |
+| `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` and `agent.keep_for_me` there. The login folder is not touched; a key kept for it is removed. Refused while the environment's `WORKROOM_AGENT_KINDS` names it, which Workroom does not change |
 | `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key. Also for the password of a local-model account with `wants_password`: its server is asked at once, and `usage` and `said` say whether it accepts it |
 | `POST /api/accounts/ID/key/remove` | Take the key away |
 | `POST /api/model-servers/find` | Look for [model servers](#local-models) on this machine: `servers`, each with `base_url`, `program` (null when it does not say), `password` and `loading` (true or false), `models` (`name`, `context`, a number or null, `said_once_loaded`, true when it says the size only once the model is loaded, and `cloud`), `total`, how many there are to pick from (`models` holds at most 500), and how many are left out: `unnameable` (a name no account can hold) and `embeddings` (they only help a search). With `{"base_url", "password"}`, or `"account"` for the password kept for it, that one server is asked alone. Nothing is saved |
@@ -806,7 +846,11 @@ project's own settings run the login (its `agent.kind`, or its own `agent.kinds`
 `agent.kinds` names it, which is what the switch shows and changes, and `offer_switch` whether there is a switch at all
 (not for the agent every project runs, nor for an ACP agent's login, which the switch cannot name).
 
-`usage` is what the account says of its own use, asked when the list is asked for and not stored. It always has
+`POST /api/accounts/ID/keep` with `{"percent": 20}` keeps the last percent (1 to 99) of each limit of the account's plan
+[for you](#keep-part-of-a-plan-for-yourself), and with `{"percent": null}` nothing: a change of `agent.keep_for_me`. The
+list has it as `keep`: `percent`, and `reports`, whether the account says now how much of a limit is used.
+
+`usage` is what the account says of its own use, asked when the list is asked for. It always has
 `known`; when that is false, `why` says so in words, and nothing is guessed.
 
 | Account | Asked | Kept |
@@ -824,15 +868,19 @@ MCP servers or tools. Like any session of yours, the program may renew its sign-
 Code is shown the new one. The shapes of their answers are from the programs' own descriptions; a signed-in answer was
 not seen from a real program yet, and one Workroom cannot read is shown as not known.
 
-A program is asked how much of its plan is used at most every five minutes, and only while the list is asked for. When
+A quota that not every turn of an agent draws on says so in `for`: `{"model": "Opus"}`, or `"none"` where no turn does or
+the answer does not say. `no_limits` is true when the program answered that there is nothing to tell.
+
+A program is asked how much of its plan is used at most every five minutes, and only while the list is asked for or a
+turn may be held for [the part you keep](#keep-part-of-a-plan-for-yourself). When
 it cannot be asked, its last numbers stay for up to a day, without those of a window that has started again since:
 `as_of` says when they are from (Unix seconds) and `plan_why` why there are none newer. After each failure in a row the
 next ask waits twice as long, up to an hour. `asking` is true while it is being asked again. "Check again" on the page
 (`?fresh=1`) asks at once, and so does the page by itself when a program's sign-in, update or install there has ended:
 of the programs only (`?fresh=programs`), not of your model servers.
 
-Workroom reads no sign-in file or token for this, and Workroom does nothing with it by itself: a task stays on its account
-when a quota is used up.
+Workroom reads no sign-in file or token for this. How much of each limit was used last is kept in the database, for one
+thing: the part of a plan you keep for yourself. No task leaves its account because a quota is used up.
 
 The same list is asked for when a local-model account is added, or its server or model is changed. A model the server
 does not list is said then, with the models it does list (`model_check` in the answer: `{"model", "listed": false,

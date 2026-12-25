@@ -207,6 +207,9 @@ impl Engine {
                     format!("the choice could not be written to the record ({e}), so the task was not moved"),
                 )
             })?;
+            if from != to {
+                self.turn_stays_behind(task_id, target)?;
+            }
             self.db(|c| {
                 db::exec(
                     c,
