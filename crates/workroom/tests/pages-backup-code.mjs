@@ -47,6 +47,7 @@ const stateIs = (on, words) => on.until(`document.querySelector('#backup-code-st
 const shown = async (on) => { await on.until("!!document.querySelector('#new-backup-code')?.textContent", "the new code", 15000); return on.text("#new-backup-code"); };
 const covered = (on, why) => on.wait("#signed-out[open]", 8000).then(() => ok(true, why), (e) => ok(false, why, e.message));
 const useOnPage = async (on, code, next, twice = next) => { await on.type("#backup-code", code); await on.type("#code-password", next); await on.type("#code-again", twice); await on.click("#with-code button"); };
+const focus = (on) => on.evaluate("document.activeElement?.id");
 const said = (on, css, words) => on.until(`document.querySelector(${JSON.stringify(css)})?.textContent.includes(${JSON.stringify(words)})`, words, 10000).then(() => true, () => false);
 // All of `css` that can be seen is inside the window and inside `box`.
 const inside = (on, box, css) => on.evaluate(`(() => {
@@ -85,6 +86,7 @@ try {
   await b.type("#backup-code-now", madeUp());
   await b.click("#backup-code-make");
   ok(await said(b, "#backup-code-now-err", "not the page password") && await state(b) === "You have none.", "a wrong one makes none");
+  ok(await focus(b) === "backup-code-now", "and the focus is in its field");
   await b.type("#backup-code-now", first);
   await b.click("#backup-code-make");
   codes.push(await shown(b));
@@ -164,6 +166,7 @@ try {
   await everySize(second, "the form over a page", "#signed-out", ":is(h2, p, input, button, label)", "#signed-out-with-code");
   await useOnCover(codes[1], third);
   ok(await said(second, "#signed-out-code-err", "not the backup code"), "and so is the code that was used");
+  ok(await focus(second) === "signed-out-code", "the focus is in the field of the code");
   await second.evaluate("window.__open = true");
   await useOnCover(codes[2], third);
   codes.push(await shown(second));
