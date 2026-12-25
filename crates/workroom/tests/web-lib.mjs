@@ -69,6 +69,18 @@ try {
     assert.equal(withoutMarks(given("cut").slice(0, -20)).startsWith("cut"), true);
     assert.equal(withoutMarks("no such file"), "no such file");
   });
+  const none = (...names) => names.map((n) => `export const ${n} = () => null;`).join("\n");
+  const { actionWords } = await load("recordWords", { "@tanstack/react-query": none("useQuery"), "./api": none("api"), "./time": none("clockTime"),
+    "./query": "export const queryClient = {};", "./settingWords": `${none("choiceLabel", "settingWords")}\nexport const AUTONOMY_WORDS = {}, CHOICE_WORDS = {};`,
+    "./words": none("agentName", "allowedWords", "capital", "local", "short"), "./appState": none("getAppState"), "./me": none("otherName"), "./runsAs": none("runsAsName") });
+  check("the record's sentence for work that went in says that its check had not passed on it, and nothing where it had", () => {
+    const says = (check) => actionWords({ action: "task.merge", detail: { into: "main", check } });
+    assert.equal(says(undefined), "finished into main");
+    assert.equal(says({ id: 3, state: "failed", current: true }), "finished into main, with its check failed");
+    assert.equal(says({ id: 3, state: "error", current: true }), "finished into main, with its check not able to run");
+    assert.equal(says({ id: 3, state: "unsure", current: true }), "finished into main, with its check not known to have passed");
+    for (const state of ["failed", "passed"]) assert.equal(says({ id: 3, state, current: false }), "finished into main, with its check not run on this version");
+  });
   const { drawAgain, drawArrows, wordBox, LANE } = await load("arrows", {}, "src/pages/workflows");
   // What is wrong with a drawn graph: two arrows on one line, an arrow through a box, a word on a word or on a box.
   const faults = (boxes, arrows, drawn = drawArrows(boxes, arrows).arrows) => {

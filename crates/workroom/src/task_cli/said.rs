@@ -74,8 +74,20 @@ pub fn standing(status: &Value) -> String {
         "answer" => "its answer is ready to read, no file changed",
         "ended" => "at the end of its workflow, with nothing to bring in",
         "answered" => "answered",
-        "finishing" => "its work is in the project; the project's command after Finish runs",
-        "finished" => "finished: its work is in the project",
+        at @ ("finishing" | "finished") => {
+            // Work that went in although its check had not passed on it says so.
+            let check = match text(&status["went_in_check"], "words") {
+                "" => String::new(),
+                words => format!(", although its check {words}"),
+            };
+            return if at == "finished" {
+                format!("finished: its work is in the project{check}")
+            } else {
+                format!(
+                    "its work is in the project{check}; the project's command after Finish runs"
+                )
+            };
+        }
         "done" => "closed: there was nothing to bring in",
         "discarded" => "discarded",
         other => other,
@@ -743,6 +755,25 @@ mod tests {
         assert_eq!(
             standing(&json!({"standing": "ready"})),
             "ready for you to finish"
+        );
+    }
+
+    #[test]
+    fn work_that_went_in_although_its_check_had_not_passed_says_so() {
+        let said =
+            |at: &str, check: Value| standing(&json!({"standing": at, "went_in_check": check}));
+        let failed = json!({"words": "failed"});
+        assert_eq!(
+            said("finished", failed.clone()),
+            "finished: its work is in the project, although its check failed"
+        );
+        assert_eq!(
+            said("finishing", failed),
+            "its work is in the project, although its check failed; the project's command after Finish runs"
+        );
+        assert_eq!(
+            said("finished", Value::Null),
+            "finished: its work is in the project"
         );
     }
 

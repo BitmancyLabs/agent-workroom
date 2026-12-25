@@ -41,6 +41,17 @@ pub(super) const STOPPED: &str = "a person stopped it";
 pub(super) const NOT_NEEDED: &str = "stopped";
 const WHY_NOT_NEEDED: &str = "the step's agent had already said where the item goes";
 
+/// How a check ended, by its state, in words that follow "its check".
+pub(super) fn ended(state: &str) -> &'static str {
+    match state {
+        "passed" => "passed",
+        "failed" => "failed",
+        "unsure" => "is not known to have passed",
+        NOT_NEEDED => "was stopped before its end",
+        _ => "could not run",
+    }
+}
+
 /// The way to end a check that runs: the flag it looks at, and whether only its step has no need of it any more. A
 /// person's stop goes before the step's.
 #[derive(Clone, Default)]
@@ -1833,7 +1844,18 @@ impl Engine {
         let _ = std::fs::remove_file(&index);
     }
 
+    /// The task's last check; `current`, whether it ran on the work as its copy has it now.
     pub(super) fn last_check(&self, task_id: i64) -> Value {
+        let head = self
+            .row("tasks", task_id)
+            .ok()
+            .and_then(|t| worktree::head(Path::new(t["worktree"].as_str().unwrap_or(""))).ok())
+            .unwrap_or_default();
+        self.last_check_for(task_id, &head)
+    }
+
+    /// The same for the work at `head`: a finished task has no copy any more.
+    fn last_check_for(&self, task_id: i64, head: &str) -> Value {
         let row = self
             .db(|c| {
                 db::one(
@@ -1847,13 +1869,35 @@ impl Engine {
         let Some(mut row) = row else {
             return Value::Null;
         };
-        let head = self
-            .row("tasks", task_id)
-            .ok()
-            .and_then(|t| worktree::head(Path::new(t["worktree"].as_str().unwrap_or(""))).ok())
-            .unwrap_or_default();
-        row["current"] = json!(!head.is_empty() && row["head"].as_str() == Some(head.as_str()));
+        row["current"] = json!(!head.is_empty() && row["head"].as_str() == Some(head));
         row
+    }
+
+    /// What Finish says of a check that did not pass on the work at `head`, which goes in all the same: which check, how
+    /// it ended, whether it ran on this version, and that in words that follow "its check". Null where it passed on this
+    /// version, and where the task had no check.
+    pub(super) fn not_passed(&self, task_id: i64, head: &str) -> Value {
+        let check = self.last_check_for(task_id, head);
+        let state = match check["state"].as_str().unwrap_or("") {
+            // One that a person ended did run.
+            "error" if check["why"] == STOPPED => NOT_NEEDED,
+            state => state,
+        };
+        let current = check["current"] == json!(true);
+        if check.is_null() || current && state == "passed" {
+            return Value::Null;
+        }
+        let words = match state {
+            // A pull request can be merged online while the check still runs.
+            "running" if current => ended("unsure").to_string(),
+            "running" => "has not run on this version".to_string(),
+            _ if current => ended(state).to_string(),
+            _ => format!(
+                "has not run since an earlier version, where it {}",
+                ended(state)
+            ),
+        };
+        json!({"id": check["id"], "state": state, "current": current, "words": words})
     }
 
     /// Workroom once ran the check on a project's base branch too. What that left is removed at a start: its results

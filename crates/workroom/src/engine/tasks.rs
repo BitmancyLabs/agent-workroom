@@ -825,6 +825,8 @@ impl Engine {
                 !branch.is_empty() && worktree::head_of(folder, branch).is_err();
         }
         self.finish_cut_here("tidied");
+        // Its check did not pass on what went in: the record and the conversation say so.
+        let check = self.not_passed(task_id, head);
         if again.is_none() || !self.merge_is_recorded(task_id, sha)? {
             let mut detail = json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
                 "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed});
@@ -833,6 +835,9 @@ impl Engine {
             }
             if part {
                 detail["part_of"] = json!(told_in);
+            }
+            if !check.is_null() {
+                detail["check"] = json!({"id": check["id"], "state": check["state"], "current": check["current"]});
             }
             self.happened("person", "task.merge", &subject(task_id), detail);
         }
@@ -849,11 +854,16 @@ impl Engine {
         if task["state"] != TaskState::Merged {
             // Written for certain first: a task that is not marked would look as if its work were still to go in.
             self.db(|c| task_state(c, task_id, TaskState::Merged, "merged"))?;
+            // The page shows a note with `went_in_check` in sight, not in a folded group.
+            let although = match check["words"].as_str() {
+                Some(words) => format!(" It was finished although its check {words}."),
+                None => String::new(),
+            };
             self.emit(
                 told_in,
                 0,
                 "note",
-                json!({"text": if part && plain {
+                json!({"went_in_check": check["id"], "text": if part && plain {
                     format!("The task's work in {name} is in its folder now.")
                 } else if part {
                     format!("Merged {branch} into {base} of {name}: {}.{}", &sha[..sha.len().min(10)], tidied.words(branch, base))
@@ -867,7 +877,7 @@ impl Engine {
                     format!("{merged} The project here has it: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
                 } else {
                     format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
-                }}),
+                } + &although}),
             );
             self.set_task(task_id, TaskState::Merged, "merged");
         }

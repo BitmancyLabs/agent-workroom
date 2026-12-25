@@ -28,6 +28,10 @@ const commandsAfter = (diff: any, folder: string) =>
 const checkFirst = (diff: any) =>
   (diff?.check_first ? " First the project's full check runs on exactly this work, and the task waits in line for it. Once it has passed, the work goes in by itself; if it fails, nothing goes in." : "");
 
+// Work whose check did not pass on it goes in all the same when the person says so: named before anything else.
+const checkStands = (diff: any, whose = "The project's check", goes = "takes the work in") =>
+  (diff?.not_passed ? `${whose} ${diff.not_passed.words}${diff.not_passed.current ? " on this version" : ""}. Finish ${goes} all the same. ` : "");
+
 /** The projects a task's work goes into: how many files change in each, and where they go there. */
 export const changesByProject = (diff: any, base: string): { name: string; count: number; where: string }[] =>
   [{ name: diff?.project ?? "", base, d: diff }, ...partsOf(diff).map((p) => ({ name: p.project, base: p.into, d: p }))]
@@ -43,7 +47,7 @@ function finishSeveralAsk(diff: any, base: string): { title: string; body: strin
   const commands = [{ name: diff.project, d: diff }, ...partsOf(diff).map((p) => ({ name: p.project, d: p }))].filter(({ d }) => d?.after_finish || d?.after_group).map(({ name }) => name);
   return {
     title: all.length > 1 ? `Add this task's work to ${all.length} projects?` : `Add this task's work to ${all[0]?.name ?? diff.project}?`,
-    body: `The task's work as you read it goes into ${all.map((x) => `${x.name} (${x.where}, ${plural(x.count, "file")})`).join(", ") || diff.project}. `
+    body: checkStands(diff, "The check of this task's work") + `The task's work as you read it goes into ${all.map((x) => `${x.name} (${x.where}, ${plural(x.count, "file")})`).join(", ") || diff.project}. `
       + "Workroom tries all of it first: where one of them has newer work that doesn't fit, nothing goes in anywhere."
       + checkFirst(diff)
       + (marked ? ` No file of ${diff.project} changed: it gets a commit without files, which says that the task is finished.` : "")
@@ -64,7 +68,7 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
   if (diff?.kept) {
     return {
       title: "Keep this task's work?",
-      body: `The agent's work as you read it goes into your folder: ${plural(files, "file")} changed. Files you changed meanwhile stay as you left them.`
+      body: checkStands(diff) + `The agent's work as you read it goes into your folder: ${plural(files, "file")} changed. Files you changed meanwhile stay as you left them.`
         + checkFirst(diff) + commandsAfter(diff, "your folder"),
       yes: "Keep the work",
     };
@@ -75,7 +79,7 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
   const commits = typeof diff?.commits === "number" ? `${plural(diff.commits, "commit")}, ` : "";
   return {
     title: `Add this task's work to ${base}?`,
-    body: `The task's work as you read it (${diff?.branch || "its branch"} at ${short(diff?.head).slice(0, 7)}) goes into ${base} in the project folder: ${plural(files, "file")} changed. `
+    body: checkStands(diff) + `The task's work as you read it (${diff?.branch || "its branch"} at ${short(diff?.head).slice(0, 7)}) goes into ${base} in the project folder: ${plural(files, "file")} changed. `
       + `In git words: ${commits}a merge of the branch with a merge commit on ${base}. Workroom does not take it back; git can revert it.`
       // Edited in the work copy by hand since the agent's last turn: not in any commit, so not in the finish.
       + left
@@ -95,7 +99,7 @@ function onlineAsk(diff: any, left: string): { title: string; body: string; yes:
   const then = (held ? ` It changes ${held}, which a person merges in this project.` : "") + (rules ? " GitHub merges it by itself once the rules of the repository are met, or at once where it has none. Your project folder stays as it is until then." : " Your project folder stays as it is until somebody merges it there.") + " Then the work comes into the project and this task is finished by itself.";
   return {
     title: number ? `Add this to pull request #${number}?` : `Send this task's work to ${repo}?`,
-    body: (number ? `What the task did goes to pull request #${number} on ${repo}: ${change}. Its title and text stay as they are${url ? `; you can change them there: ${url}` : ""}.`
+    body: checkStands(diff, undefined, "sends the work") + (number ? `What the task did goes to pull request #${number} on ${repo}: ${change}. Its title and text stay as they are${url ? `; you can change them there: ${url}` : ""}.`
       : `A pull request into ${base} is opened on ${repo}: ${change}. Whoever can read ${repo} can read it.`)
       + then + left + (diff.check_first ? " First the project's full check runs on exactly this work. Once it has passed, the work is sent by itself; if it fails, nothing is sent." : "")
       + (diff.after_finish || diff.after_group ? " The project's command for after Finish runs then, and not before." : ""),

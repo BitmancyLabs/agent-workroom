@@ -1,7 +1,7 @@
 """The flow check's `check_at_finish` part, in a Workroom of its own: `flow.py WORKROOM --only check_at_finish` runs it
 alone. What the parts share is in flowlib.py."""
 import json, pathlib, subprocess
-from flowlib import at_gate, check, GATE, idle, new_repo, open_gate, until, Workroom, WORKROOM
+from flowlib import at_gate, check, GATE, idle, new_repo, open_gate, open_gates_until, until, Workroom, WORKROOM
 
 # The check of all the work, at a gate: it fails where a file says so.
 ALL = GATE + "\n! grep -rqs --include='*.txt' wrong ."
@@ -13,7 +13,8 @@ def check_at_finish(base, others):
     """The line of finished work in a project whose check waits for Finish. Two that no check has looked at each get
     their own. A restart in the middle of a check has it run again. Work that clashes is combined first and checked once,
     shown or not. The quick check taken away changes nothing of what goes in. On the command line a second `finish` does
-    not look past a check that failed meanwhile, and `--anyway` does once the task has left."""
+    not look past a check that failed meanwhile, and `--anyway` does once the task has left. Work that went in although
+    its check had not passed on it says so."""
     h = Workroom(base / "h-at-finish").start(); others.append(h)
     port = lambda: h.url.rsplit(":", 1)[1]
 
@@ -115,3 +116,39 @@ def check_at_finish(base, others):
     check(code == 1 and "its check did not pass" in said and state(a) == "idle", "with the reason known, finish refuses it", f"{code} {said}")
     code, said = cli("finish", a, "--anyway")
     check(code == 0 and state(a) == "merged" and ran(a) == ["failed"], "and --anyway finishes it, with no other check", f"{code} {said} {ran(a)}")
+    note = lambda t: [e["data"]["text"] for e in h.task(t)["events"] if e["kind"] == "note" and "Merged " in e["data"].get("text", "")][-1]
+    went = lambda t: h.entries("task.merge", task=t)[-1]["detail"].get("check")
+    check("its work is in the project, although its check failed." in said, "the command says that it went in although its check failed", said)
+    check(went(a) == {"id": h.task(a)["check"]["id"], "state": "failed", "current": True} and note(a).endswith("It was finished although its check failed."),
+          "so do the record and the conversation", json.dumps([went(a), note(a)]))
+    check(went(b) is None and "check" not in note(b) and "although" not in cli("show", b)[1], "of work whose check passed on it nothing is said", json.dumps([went(b), note(b)]))
+
+    # Finished with the page's own route: a check that failed on this version, and one that failed on an earlier one.
+    h.ok("POST", f"/api/projects/{p}/check-command", {"command": "exit 1", "quick": "", "when": "asked", "fix_rounds": 0})
+    for more, words in ((False, "failed"), (True, "has not run since an earlier version, where it failed")):
+        c = h.new_task(p, f"writenow c{more}.txt one", title="Page", mode="accept-edits", start=True)
+        h.wait(c, idle)
+        never = h.ok("GET", f"/api/tasks/{c}/diff").get("not_passed")
+        h.ok("POST", f"/api/tasks/{c}/check")
+        h.wait(c, lambda v: idle(v) and (v["check"] or {}).get("state") == "failed")
+        if more:
+            h.prompt(c, f"writenow c{more}.txt two")
+            h.wait(c, lambda v: idle(v) and len(v["turns"]) == 2)
+        asked = h.ok("GET", f"/api/tasks/{c}/diff")["not_passed"]
+        code, _ = h.finish(c); merged(c)
+        check(never is None and code == 200 and asked["words"] == words and note(c).endswith(f"It was finished although its check {words}.")
+              and (went(c)["state"], went(c)["current"]) == ("failed", not more), f"finished on the page, it says that its check {words}", json.dumps([never, asked, note(c), went(c)]))
+
+    # A check of the version before still runs, and one of this version comes after it: Finish waits for that, and it can
+    # still keep the work out. So the question does not say that the work goes in all the same.
+    h.ok("POST", f"/api/projects/{p}/check-command", {"command": GATE + "\nexit 1", "quick": "", "when": "turn", "fix_rounds": 0})
+    c = h.new_task(p, "writenow queued.txt one", title="Page", mode="accept-edits", start=True)
+    at_gate(h, "c*")
+    h.prompt(c, "writenow queued.txt two")
+    v = h.wait(c, lambda v: idle(v) and len(v["turns"]) == 2)
+    asked = h.ok("GET", f"/api/tasks/{c}/diff")
+    _, said = h.finish(c)
+    open_gates_until(h, lambda: (line(c) or {}).get("state") == "left", "the check of this version to send the work back")
+    check((v["check"]["state"], v["check"]["current"]) == ("running", False) and asked.get("not_passed") is None and said.get("in_line")
+          and not (repo / "queued.txt").exists(), "while a check of this version is still to come, the question does not say that the work goes in all the same",
+          json.dumps([v["check"], asked.get("not_passed"), said])[:600])

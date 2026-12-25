@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-25",
+  "time": "23:11",
+  "kind": "improved",
+  "title": "Finish names a check that did not pass",
+  "body": "When you press Finish on work whose check failed, could not run or has not run on this version, the question says so first. If you finish it all the same, the task's conversation and the record say so too.",
+  "open": "",
+  "moved": []
+}
