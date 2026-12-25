@@ -15,7 +15,7 @@ This repository is public from the first push, and it is being filled piece by p
   and the long checks of what you changed: its flow parts and page test files, and `make test-web` after a change to
   the page. Then push. On the pull request CI runs the quick part (the text and secret checks, lint, the unit tests,
   licences: one job, about three minutes). The merge queue runs every target of `make ci` once, on the pull request
-  merged with `main`, in jobs side by side on GitHub's hosted runners (flow in three shares, page in four, about four
+  merged with `main`, in jobs side by side on GitHub's hosted runners (flow in two shares, page in four, about eight
   minutes in all), so the long checks you did not run yourself fail there, not on the pull request. To see them on a
   branch that is not ready for the queue, start a full run by hand: `gh workflow run ci.yml --ref BRANCH` (or
   `gh api -X POST repos/OWNER/REPO/actions/workflows/ci.yml/dispatches -f ref=BRANCH`, or "Run workflow" under
