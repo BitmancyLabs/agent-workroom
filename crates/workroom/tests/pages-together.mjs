@@ -60,6 +60,7 @@ try {
   await openTask(id);
   await b.until("document.querySelector('#d-files')?.innerText.includes('Help pages')", "the files", 10000);
   ok((await said("#d-also")).trim() === "Login, Help pages", "the Details say which projects it changes too", await said("#d-also"));
+  await b.until("/passed/.test(document.querySelector('#d-status')?.innerText ?? '')", "the check in the details", 10000).catch(() => {});
   ok(/passed/.test(await said("#d-status")), "and that the check passed, though the task's own project has none", await said("#d-status"));
   ok(/Login: src\/session\.txt/.test(await said("#d-files")), "a file there is named with its project", await said("#d-files"));
   await w.shot("together-task.png");
@@ -116,6 +117,7 @@ try {
   const none = (await post("/api/tasks", { project_id: app, title: "Only asked", mode: "accept-edits", also: [login], prompt: "hello" })).id;
   await post(`/api/tasks/${none}/start`); await waitFor(async () => (await task(none)).task.state === "idle", "its turn", 40000);
   await openTask(none); await b.wait("#details", 10000);
+  await b.until("/Close/.test(document.body.innerText)", "the page to offer it", 10000).catch(() => {});
   ok((await task(none)).task.move.why === "answer" && /Close/.test(await said("body")), "one that changed nothing in any project is offered to be closed", JSON.stringify((await task(none)).task.move));
 } catch (e) { await w.done(e); }
 await w.done();
