@@ -341,7 +341,8 @@ function BudgetRow({ b, scope, onEdit, onAllow, onRemove }: { b: Budget; scope: 
         {stopped && <Button variant="outline" className="wb-press h-10 rounded-full" onClick={onAllow} id={`budget-allow-${b.id}`}><Unlock className="size-4" /> Allow more turns</Button>}
         <div className="absolute right-3 top-3 @min-[46rem]/main:static">
           <RowMenu label={`More for the budget ${b.id}`} actions={[
-            { label: "Edit", icon: Pencil, run: onEdit, id: `budget-edit-${b.id}` },
+            // The form does not know a workspace's or a project's yet: saving it would say it counts something else.
+            ...(/^(workspace|project):/.test(b.scope) ? [] : [{ label: "Edit", icon: Pencil, run: onEdit, id: `budget-edit-${b.id}` }]),
             // A budget of each item lets turns past it for one item: with no item counted yet, there is none to choose.
             ...(!stopped && !(b.items && !b.items.length) ? [{ label: "Allow more turns", icon: Unlock, run: onAllow, id: `budget-allow-menu-${b.id}` }] : []),
             { label: "Remove", icon: Trash2, run: onRemove, danger: true, id: `budget-remove-${b.id}` },

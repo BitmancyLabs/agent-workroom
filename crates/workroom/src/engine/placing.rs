@@ -46,12 +46,17 @@ fn thing_of(entry: &Value) -> Option<String> {
     }
 }
 
-/// The organization a budget counts; none for an account's and for the one of each item.
+/// The organization a budget's scope names; none for an account's, for a project's and for the one of each item.
 pub(crate) fn of_scope(scope: &str) -> Option<&str> {
-    let named = scope
-        .strip_prefix("org:")
-        .or_else(|| scope.strip_prefix("workflow:"))?;
+    let named = ["org:", "workflow:", "workspace:"]
+        .iter()
+        .find_map(|kind| scope.strip_prefix(kind))?;
     named.split('/').next()
+}
+
+/// The folder of the project a budget's scope names.
+pub(crate) fn folder_of_scope(scope: &str) -> Option<&str> {
+    scope.strip_prefix("project:")
 }
 
 /// A thing that is in one organization, as a request names it.
@@ -161,8 +166,9 @@ impl Placing {
             .or_else(|| detail["scope"].as_str().and_then(of_scope))
             // A folder made, copied or tracked before it was a project.
             .or_else(|| {
+                let of_budget = detail["scope"].as_str().and_then(folder_of_scope);
                 self.folders
-                    .get(detail["path"].as_str()?)
+                    .get(of_budget.or(detail["path"].as_str())?)
                     .map(String::as_str)
             });
         let of_some = ["task/", "project/", "room/"];
@@ -541,6 +547,9 @@ impl Engine {
             Thing::Budget(id) => {
                 let agents = self.agents();
                 let budget = agents.budgets.iter().find(|b| b.id == *id)?;
+                if let budgets::Scope::Project(folder) = &budget.scope {
+                    return org(agents.org_of(folder));
+                }
                 Some(of_scope(&budget.scope.text()).map_or(At::Computer, |o| At::Org(listed(o))))
             }
             // Asked for by [`Engine::is_open_in`]: a link has two ends, a folder may hold several projects.
@@ -656,6 +665,17 @@ mod tests {
             at(json!({"subject": "task/99", "detail": {}})),
             (there, there)
         );
+        // A budget by what it counts: an organization, a part of one, or a project; an account's is the computer's.
+        for (scope, place) in [
+            ("org:press", (there, here)),
+            ("workspace:press/weekly", (there, here)),
+            ("project:/srv/press", (there, here)),
+            ("workspace:default/weekly", (here, there)),
+            ("account:claude", (computer, computer)),
+        ] {
+            let e = json!({"action": "settings.budget.add", "subject": "settings", "detail": {"id": "b", "scope": scope}});
+            assert_eq!(at(e), place, "{scope}");
+        }
         // But the workspace a project was put in is the organization's it was in then, wherever the project is now.
         assert_eq!(
             at(

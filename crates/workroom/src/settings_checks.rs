@@ -341,6 +341,17 @@ fn budget_checks(settings: &Settings, user_home: Option<&Path>, data: &Path) -> 
         .map(|b| {
             let name = "budget";
             let words = format!("{}: {}", b.id, b.in_words());
+            if let Scope::Workspace { org, id } = &b.scope {
+                let listed = crate::orgs::root().map(|root| crate::workspaces::list(&root, org));
+                if !listed.is_some_and(|all| all.iter().any(|w| w.id == *id)) {
+                    return check(
+                        name,
+                        Status::Warn,
+                        format!("{words}: there is no workspace {id} in the organization {org}"),
+                        vec!["Name one that is there (`workroom config orgs` shows them), or take the budget out.".into()],
+                    );
+                }
+            }
             let Scope::Account(id) = &b.scope else {
                 return check(name, Status::Pass, words, vec![]);
             };

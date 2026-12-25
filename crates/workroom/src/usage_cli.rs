@@ -49,10 +49,16 @@ pub fn main(args: &[String]) -> ExitCode {
         };
         let rows = usage(&conn, &by, since, &tz, None, None)?;
         let not_known = not_known(&conn, since, None, None)?;
-        let budgets = crate::settings::Settings::load()?.budgets()?;
+        let settings = crate::settings::Settings::load()?;
+        let (orgs, workspaces) = (settings.project_orgs(), settings.project_workspaces());
+        let places = Places {
+            orgs: &orgs,
+            workspaces: &workspaces,
+        };
+        let budgets = settings.budgets()?;
         let views = budgets
             .iter()
-            .map(|b| view(&conn, b, now))
+            .map(|b| view(&conn, b, now, &places))
             .collect::<Result<Vec<_>, _>>()?;
         if json_out {
             return Ok(format!(

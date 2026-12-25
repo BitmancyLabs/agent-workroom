@@ -138,17 +138,17 @@ pub(super) fn about(
         (_, ["orgs"]) | ("POST", ["orgs", _] | ["orgs", _, "remove" | "initiative"]) => {
             Some(Computer)
         }
-        // A budget of an organization is that one's; one of an account, or for each item, is the computer's.
-        ("POST", ["budgets"]) => match body["scope"].as_str().and_then(crate::engine::of_scope) {
-            Some(org) => with(Some(Thing::Org(org.into()))),
+        // A budget of an organization, or of a part of it, is that one's; one of an account, or for each item, is the
+        // computer's.
+        ("POST", ["budgets"]) => match counted_by(body) {
+            Some(thing) => with(Some(thing)),
             None => Some(Computer),
         },
         // One that is there, with what it is to count from now on, or the item that turns are let past it for.
         ("POST", ["budgets", id, ..]) => {
-            let counts = body["scope"].as_str().and_then(crate::engine::of_scope);
             let mut things = vec![Thing::Budget((*id).into())];
             things.extend(named_in(body));
-            things.extend(counts.map(|org| Thing::Org(org.into())));
+            things.extend(counted_by(body));
             Some(Things(things))
         }
         // Its agents with their notes and skills and the undo of one, its goals, workflows and prompts.
@@ -225,6 +225,13 @@ impl Counts {
             .collect();
         json!({"fit": fits, "not": rest})
     }
+}
+
+/// What a budget in a request's body counts: an organization, for one of its workspaces and workflows too, or a project.
+fn counted_by(body: &Value) -> Option<Thing> {
+    let scope = body["scope"].as_str()?;
+    let org = crate::engine::of_scope(scope).map(|org| Thing::Org(org.into()));
+    org.or_else(|| crate::engine::folder_of_scope(scope).map(|f| Thing::Folder(f.into())))
 }
 
 /// Who sent a request: Workroom's page, or the program that says its name.

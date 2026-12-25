@@ -286,7 +286,23 @@ impl Engine {
             org: budgets::org_of(task),
             account: agent.id.clone(),
             workflow: task["workflow"].as_str().unwrap_or("").to_string(),
+            ..Turn::default()
         }
+    }
+
+    /// The same with where the task's project is now, a coordinator's the one it coordinates, for the budgets that ask.
+    fn budget_turn_placed(&self, task: &Value, agent: &AgentEntry) -> R<Turn> {
+        let number = |key: &str| task[key].as_i64().unwrap_or(0);
+        let project = Some(number("lead_of")).filter(|p| *p != 0);
+        let project = self.row("projects", project.unwrap_or_else(|| number("project_id")))?;
+        let folder = project.folder().to_string();
+        let agents = self.agents();
+        Ok(Turn {
+            project_org: agents.org_of(&folder).to_string(),
+            workspace: agents.workspaces.get(&folder).cloned().unwrap_or_default(),
+            folder,
+            ..Self::budget_turn(task, agent)
+        })
     }
 
     /// Once in a budget's period (and, for an `item` budget, once for the item): true the first time.
@@ -309,8 +325,10 @@ impl Engine {
     /// the message it was to send has gone), so an allowed turn is used, and `budget.pass`, `budget.warn` and
     /// `budget.unmeasured` are written, by [`Engine::budget_passed`] once the turn is there.
     pub(super) fn budget_gate(&self, task: &Value, agent: &AgentEntry, by: &str) -> R<BudgetPass> {
-        let all = self.agents().budgets.clone();
-        let turn = Self::budget_turn(&self.counted_on(task), agent);
+        let agents = self.agents();
+        let all = &agents.budgets;
+        let task_now = self.counted_on(task);
+        let mut turn = Self::budget_turn(&task_now, agent);
         let task_id = turn.task_id;
         let said_on = task["id"].as_i64().unwrap_or(0);
         let mut pass = BudgetPass {
@@ -323,6 +341,10 @@ impl Engine {
         if all.is_empty() {
             return Ok(pass);
         }
+        if all.iter().any(|b| asks_where(&b.scope)) {
+            turn = self.budget_turn_placed(&task_now, agent)?;
+        }
+        let places = places_of(&agents);
         let now = now();
         let mut stops: Vec<(Budget, budgets::Status)> = Vec::new();
         let BudgetPass {
@@ -333,16 +355,18 @@ impl Engine {
         } = &mut pass;
         for b in all.iter().filter(|b| budgets::counts(&b.scope, &turn)) {
             let item = (b.scope == budgets::Scope::Item).then_some(task_id);
-            let s = self.db(|c| budgets::status(c, b, item, now)).map_err(|e| {
-                // A budget that cannot be worked out stops the turn: it is not passed over as if there were none.
-                no(
-                    409,
-                    format!(
-                        "the budget {} could not be checked, so no turn it counts starts: {}",
-                        b.id, e.text
-                    ),
-                )
-            })?;
+            let s = self
+                .db(|c| budgets::status(c, b, item, now, &places))
+                .map_err(|e| {
+                    // A budget that cannot be worked out stops the turn: it is not passed over as if there were none.
+                    no(
+                        409,
+                        format!(
+                            "the budget {} could not be checked, so no turn it counts starts: {}",
+                            b.id, e.text
+                        ),
+                    )
+                })?;
             if s.over(b) {
                 if s.allowed_left > 0 {
                     lifted.push((b.clone(), s));
@@ -579,9 +603,15 @@ impl Engine {
             (Some(org), budgets::Scope::Org(id)) => id == org,
             (Some(org), budgets::Scope::Workflow { org: of, .. }) => of == org,
             (Some(org), budgets::Scope::Account(id)) => agents.may_use(id, org),
+            (Some(org), budgets::Scope::Workspace { org: of, .. }) => of == org,
+            (Some(org), budgets::Scope::Project(folder)) => agents.org_of(folder) == org,
         };
+        let places = places_of(&agents);
         for b in agents.budgets.iter().filter(|b| counts_here(b)) {
-            let mut v = self.db(|c| budgets::view(c, b, now))?;
+            let mut v = self.db(|c| budgets::view(c, b, now, &places))?;
+            if let Some(why) = self.counts_nothing(&b.scope)? {
+                v["problem"] = json!(why);
+            }
             // An account's budget whose program is not expected to report its measure says so before any turn.
             if let budgets::Scope::Account(id) = &b.scope {
                 let agent = agent_of_account(&agents, id);
@@ -731,6 +761,22 @@ impl Engine {
         }
     }
 
+    /// Why a budget of a workspace or of a project counts nothing now: what it names is not there.
+    fn counts_nothing(&self, scope: &budgets::Scope) -> R<Option<String>> {
+        Ok(match scope {
+            budgets::Scope::Workspace { org, id } => {
+                let listed = crate::orgs::root().map(|root| crate::workspaces::list(&root, org));
+                let there = listed.is_some_and(|all| all.iter().any(|w| w.id == *id));
+                (!there).then(|| format!("there is no workspace {id} in the organization {org}"))
+            }
+            budgets::Scope::Project(folder) => self
+                .db(|c| project_folder::at(c, folder))?
+                .is_none()
+                .then(|| format!("there is no project in {folder}: this budget counts nothing")),
+            _ => None,
+        })
+    }
+
     fn save_budgets(
         self: &Arc<Self>,
         before: &Settings,
@@ -758,6 +804,7 @@ impl Engine {
         let budget =
             Budget::parse(&id, &text).map_err(|why| no(400, format!("not saved: {why}")))?;
         self.measurable(&budget)?;
+        not_yet_set(&budget.scope, None)?;
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         if before.budget_text(&id).is_some() {
@@ -787,6 +834,7 @@ impl Engine {
             return Ok(json!({"ok": true, "same": true, "budget": budget.json()}));
         }
         self.measurable(&budget)?;
+        not_yet_set(&budget.scope, Some(&was.scope))?;
         let mut after = before.clone();
         after.put_budget(id, Some(&text));
         let mut detail = budget.json();
@@ -851,7 +899,9 @@ impl Engine {
             _ => 0,
         };
         let _one = self.starting.any();
-        let s = self.db(|c| budgets::status(c, b, (item > 0).then_some(item), now()))?;
+        let s = self.db(|c| {
+            budgets::status(c, b, (item > 0).then_some(item), now(), &places_of(&agents))
+        })?;
         let detail = json!({"budget": b.id, "scope": b.scope.text(), "measure": b.measure.word(), "limit": b.limit,
             "period": b.period.word(), "period_start": s.start, "period_end": s.end, "spent": s.spent,
             "turns": turns, "item": if item > 0 { json!(item) } else { Value::Null }});
@@ -881,6 +931,32 @@ impl Engine {
             "said": allowed_words(left, id, b.period != budgets::Period::Total, s.over(b)),
         }))
     }
+}
+
+/// Whether a budget of this scope asks where a task's project is now.
+fn asks_where(scope: &budgets::Scope) -> bool {
+    use budgets::Scope::{Project, Workspace};
+    matches!(scope, Project(_) | Workspace { .. })
+}
+
+/// Where each project is, as the agents' settings say it now.
+fn places_of(agents: &settings::Agents) -> budgets::Places<'_> {
+    budgets::Places {
+        orgs: &agents.orgs,
+        workspaces: &agents.workspaces,
+    }
+}
+
+/// The two scopes that only read so far. An earlier Workroom refuses a settings file that names one, and does not start:
+/// they are not written before the version that a person goes back to can read them.
+fn not_yet_set(scope: &budgets::Scope, was: Option<&str>) -> R<()> {
+    if !asks_where(scope) || was == Some(scope.text().as_str()) {
+        return Ok(());
+    }
+    Err(no(
+        400,
+        "not saved: a budget for a workspace or for one project cannot be set here yet",
+    ))
 }
 
 /// A budget's values from the page's JSON: strings or numbers. With `was`, a key the body does not hold keeps

@@ -172,7 +172,7 @@ mod parts_worktrees;
 mod per_turn;
 mod pi_thinking;
 mod placing;
-pub(crate) use placing::{of_scope, Placing, Thing};
+pub(crate) use placing::{folder_of_scope, of_scope, Placing, Thing};
 mod plan_usage;
 mod probe;
 mod program_runs;

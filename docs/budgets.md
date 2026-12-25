@@ -1,7 +1,7 @@
 # Budgets
 
 A budget is a limit you set on what your agents use: dollars, tokens or turns, for an account, an organization, a
-workflow, or each work item. Workroom counts what the agent programs themselves report, checks your budgets before
+workspace, a project, a workflow, or each work item. Workroom counts what the agent programs themselves report, checks your budgets before
 each turn starts, and does nothing else with them: it never picks a cheaper model, never moves work to another
 account, and never ends a turn that is running.
 
@@ -126,7 +126,7 @@ warn_at = 80
 
 | Key | Values |
 |---|---|
-| `scope` | `account:ID`: every turn that ran as that account (an account of the file, or a program's own login by its word: `claude`, `copilot`, `antigravity`). `org:ID`: every turn on an item of that organization (`org:default` is the built-in one). `workflow:ORG/ID`: every turn on an item that is on that workflow. `item`: each work item by itself; the limit holds for every item, and each is counted alone |
+| `scope` | `account:ID`: every turn that ran as that account (an account of the file, or a program's own login by its word: `claude`, `copilot`, `antigravity`). `org:ID`: every turn on an item of that organization (`org:default` is the built-in one). `workspace:ORG/ID`: every turn on an item of a project that is in that [workspace](agents.md#organizations) now. `project:FOLDER`: every turn on an item of the project in that folder, by its whole path. `workflow:ORG/ID`: every turn on an item that is on that workflow. `item`: each work item by itself; the limit holds for every item, and each is counted alone |
 | `measure` | `usd`: the cost the program reported. `tokens`: every token it reported for the turn, in, out, read from the cache and written to it, added up. `turns`: turns of an agent, whatever they used |
 | `limit` | A number above 0; a whole number for `tokens` and `turns` |
 | `period` | `day`, `week`, `month` or `total`. A day starts at midnight, a week on Monday, a month on its first day. `total` has no period: everything since the meter began |
@@ -134,8 +134,18 @@ warn_at = 80
 | `warn_at` | A percent from 1 to 100, 80 when left out. 100 warns of nothing before the limit |
 
 A turn belongs to the period it started in. A file with a budget that cannot be read (a limit that is not a
-number, a scope that is none of the four) is refused as a whole, as with any other setting: a typo is not read as
+number, a scope that is none of these) is refused as a whole, as with any other setting: a typo is not read as
 no limit. A running Workroom that finds its file in that state keeps the budgets it had and says so.
+
+**A workspace's budget counts its projects as they are now**, as the Usage page does when it shows one workspace: a
+project you put in brings what it has used in this period, and one you take out takes it along. The turns of a project's
+coordinator are the project's; quick chats are nobody's. A workspace whose file is wrong is still counted. Every budget that
+counts a turn is asked, so a workspace's never makes room beyond its organization's: whichever is used up first stops the
+turn. One that names a workspace or a project that is not there says so on the Usage page and in `workroom doctor`.
+
+**So far these two are only read.** The page and the API show a budget of a workspace or a project, change its other values,
+let turns past it and remove it, but do not add one: a Workroom from before does not know the two words, refuses the whole
+settings file and does not start. If you write one into the file by hand, take it out before you go back to such a version.
 
 A budget in `usd` for an account that runs Claude Code on a model server of your own or with an API key is refused when it is added or
 changed, on the page and over the API: neither names a price, so no cost is kept for its turns and the budget
