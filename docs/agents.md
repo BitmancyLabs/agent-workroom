@@ -2495,6 +2495,8 @@ same task begun anew.
   project: once you undo its keep, or its commit leaves the base branch, the beginning is one of the other's changes again.
   Finishing the second may ask you to combine files where the two changed the same file after they parted, and where the
   second took in newer work of the project (**Update**) before the first was finished.
+  A task that took in your folder's newest files after the first was kept does not get the beginning back when that keep is
+  undone: it says so, and its agent can write it again.
 - There is no such button in quick chats, team chats and side questions, in the attempts of a task you gave to several
   agents, and in a task that changes several projects.
 

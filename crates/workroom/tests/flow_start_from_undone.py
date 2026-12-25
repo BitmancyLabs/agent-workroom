@@ -1,6 +1,7 @@
 """The flow check's `start_from_undone` part, in a Workroom of its own: `flow.py WORKROOM --only start_from_undone` runs it
 alone. Two tasks with a common beginning, one of which is finished and then taken out of the project again."""
-import subprocess
+import os, subprocess
+from flow_finish_online import STAND_IN
 from flow_start_from import begin, done, messages, then, there
 from flowlib import answer_all, check, git, new_repo, Workroom
 
@@ -45,16 +46,37 @@ def two(h, project, name, after=False):
     return first, other
 
 
-# seconds: 60
+# seconds: 45
 def start_from_undone(base, others):
     """What two tasks began with is counted as in the project only while it is there, and nothing of a turn goes online."""
     h = Workroom(base / "h-start-from-undone").start(); others.append(h)
     pushed(h, base)
     base_set_back(h, base)
+    held_online(base, others)
     folder = base / "start-from-family"
     folder.mkdir()
     (folder / "menu.txt").write_text("soup\n")
     kept_undone(h, folder, h.ok("POST", "/api/projects", {"path": str(folder), "keep_history": True})["id"])
+
+
+def held_online(base, others):
+    """The finished work left main again, and the project's work goes in on GitHub by itself but for some files."""
+    github = base / "start-from-github"; (github / "bin").mkdir(parents=True)
+    gh = github / "bin" / "gh"
+    gh.write_text(f"#!/bin/sh\nexec python3 '{STAND_IN}' '{github}' gh \"$@\"\n"); gh.chmod(0o755)
+    repo, online = with_online(base, "repo-start-from-held")
+    url = "https://github.com/acme/widget.git"
+    git(repo, "remote", "set-url", "origin", url); git(repo, "config", f"url.{online}.insteadOf", url)
+    (github / "online.git").symlink_to(online)
+    h = Workroom(base / "h-start-from-held", {"PATH": f"{github / 'bin'}:{os.environ['PATH']}"}).start(); others.append(h)
+    project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+    first, other = two(h, project, "held")
+    is_in(h, first)
+    git(repo, "reset", "-q", "--hard", "origin/main")
+    (github / "state").write_text("BLOCKED")
+    h.ok("POST", f"/api/projects/{project}/finish-by", {"online": True, "rules": True, "hold": "held-both.txt"})
+    goes = h.ok("GET", f"/api/tasks/{other}/diff")["online"]
+    check(goes["held"] == "held-both.txt" and not goes["rules"], "a file that a person merges is held, also where both tasks began with it", str(goes))
 
 
 def pushed(h, base):
@@ -146,3 +168,12 @@ def kept_undone(h, folder, project):
     check(not [n for n in in_folder(folder) if n.startswith("both-")], "both undone, nothing of them is left", str(in_folder(folder)))
     check(changed(h, other) == ["both-both.txt", "both-other.txt"] and is_in(h, other) and {"both-both.txt", "both-other.txt"} <= set(in_folder(folder)),
           "and the second is kept again with all of it", f"{changed(h, other)} {in_folder(folder)}")
+    # One that took in the folder's newest files meanwhile has the beginning as the folder's, and is told that it went.
+    first, other = two(h, project, "newer")
+    is_in(h, first)
+    (folder / "shop.txt").write_text("milk\n")
+    h.ok("POST", f"/api/tasks/{other}/update")
+    done(h, other)
+    h.ok("POST", f"/api/tasks/{first}/unkeep")
+    notes = [e["data"].get("text", "") for e in h.task(other)["events"] if e["kind"] == "note"]
+    check("was begun on was taken back out of your folder" in notes[-1] and changed(h, other) == ["newer-other.txt"], "one that was brought up to date is told so instead", str(notes[-2:]))

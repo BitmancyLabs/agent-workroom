@@ -212,6 +212,23 @@ impl Engine {
             };
             self.emit(id, 0, "note", note);
         }
+        // One that took in the folder's newest files since, or parted from a later task, has it as the folder's, not as its own.
+        let others = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT t.id FROM common_work w JOIN seen_tasks t ON t.id = w.task_id AND t.base_sha != w.parted \
+                 WHERE w.went_in = ?1 AND t.base_sha != w.was AND t.state NOT IN ('merged', 'done', 'discarded') ORDER BY t.id",
+                params![keep],
+            )
+        });
+        for other in others.unwrap_or_default() {
+            self.emit(
+                other["id"].as_i64().unwrap_or(0),
+                0,
+                "note",
+                json!({"text": "Work that this task was begun on was taken back out of your folder. It is not part of this task's changes: ask its agent for it if you still need it.", "warn": true}),
+            );
+        }
         let _ = self.db(|c| {
             db::exec(
                 c,

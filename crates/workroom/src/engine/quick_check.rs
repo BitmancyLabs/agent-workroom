@@ -420,8 +420,9 @@ impl Engine {
                 engine.emit_passing(task_id, "quick_check", json!({"output": output}));
             }
         });
+        let begun = self.counted(task.clone());
         let given = Given {
-            base: task["base_sha"].as_str().unwrap_or(""),
+            base: begun["base_sha"].as_str().unwrap_or(""),
             kept,
             lists,
             hear: passed_on.hear(),
