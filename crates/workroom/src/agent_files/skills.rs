@@ -70,9 +70,14 @@ pub fn name_ok(name: &str) -> Result<(), String> {
         && !name.starts_with('-')
         && !name.ends_with('-')
         && !name.contains("--");
-    good.then_some(()).ok_or_else(|| {
-        format!("a skill's name is 1 to {MAX_NAME} lower-case letters, digits and single hyphens, with none at an end")
-    })
+    if !good {
+        return Err(format!("a skill's name is 1 to {MAX_NAME} lower-case letters, digits and single hyphens, with none at an end"));
+    }
+    // Every agent it is for is told the name: no key goes there, also not one the person would send in a text.
+    if !agent::keys::find(name).is_empty() {
+        return Err("a skill's name cannot be what looks like a key".into());
+    }
+    Ok(())
 }
 
 /// Words with one space between them, whatever stood there.
@@ -516,6 +521,9 @@ mod tests {
         ] {
             assert!(name_ok(bad).is_err(), "{bad}");
         }
+        // Put together here, so that no scan of this repository stops on it.
+        let key = format!("{}{}", "sk-", "0a1b2c3d4e5f6a7b".repeat(2));
+        assert!(name_ok(&key).unwrap_err().contains("looks like a key"));
     }
 
     #[test]

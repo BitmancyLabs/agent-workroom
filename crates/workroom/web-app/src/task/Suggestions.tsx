@@ -6,7 +6,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { BookMarked, NotebookPen, TriangleAlert } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
-import { api, takenOut } from "../lib/api";
+import { takenOut } from "../lib/api";
 import { noteAct, skillParts, suggestionsOf, type Suggestion } from "../lib/agentNotes";
 import { lineDiff } from "../lib/compare";
 import { ELSEWHERE, useHere } from "../lib/here";
