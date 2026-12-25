@@ -196,8 +196,11 @@ async function openBrowserOnce(profileParent, args) {
       });
     },
     async goto(url) { await send("Page.navigate", { url }); await until("document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load", 60000); },
-    // Loads the page again from the server, at the address it is at; the old document is marked so it is not taken for the new.
-    async reload() { await evaluate("window.__beforeReload = true"); await send("Page.reload", {}); await until("!window.__beforeReload && document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load again", 60000); },
+    // Loads the page again from the server, at the address it is at, until `ready` (an expression) holds in the page that
+    // comes. The old document is marked, as it answers for some ms more: a wait for what it shows too would be over at
+    // once, and the next look finds a page with nothing in it yet. So no test loads a page again by itself
+    // (tests/checks/test_page_reload.py).
+    async reload(ready = "!!document.querySelector('#project-add')", ms = 60000) { await evaluate("window.__beforeReload = true"); await send("Page.reload", {}); await until(`!window.__beforeReload && document.readyState === 'complete' && (${ready})`, "the page to load again", ms); },
     wait: (css, ms) => until(`!!document.querySelector(${q(css)})`, css, ms),
     gone: (css, ms) => until(`!document.querySelector(${q(css)})`, `${css} to go away`, ms),
     visible: (css) => evaluate(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && e.offsetParent !== null; })()`),

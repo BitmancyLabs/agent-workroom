@@ -209,7 +209,7 @@ con.commit()`, `${home}/workroom.db`, String(site)]));
   const twin = await made("Not begun", "say A nightjar calls.\nDescribe the badger sett.", { project_id: letters.id });
   await post(`/api/tasks/${twin}/start`);
   await waitFor(async () => (await get(`/api/tasks/${twin}`)).turns.length > 0, "the other organization's task to start");
-  const open = async (org) => { await b.evaluate(`localStorage.setItem('workroom.org', '${org}')`); await w.open("overview"); await b.evaluate("location.reload()"); await b.wait("#org-switch", 10000); };
+  const open = async (org) => { await b.evaluate(`localStorage.setItem('workroom.org', '${org}')`); await w.open("overview"); await b.reload(); await b.wait("#org-switch", 10000); };
   await open("default");
   got = await search("badger sett");
   ok(got.length === 1 && got[0].task === String(never) && got[0].words.includes(`#${never}`), "what was said in another organization is not found", JSON.stringify(got));

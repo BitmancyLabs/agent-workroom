@@ -408,7 +408,7 @@ RULES = [
     (TESTS + "weblib.py", "flow:same_tools flow:api_keys"),
     (TESTS + "documents.mjs", "page:folders page:versions"),
     (TESTS + "common/*", "unit:workroom"),
-    (TESTS + "browser.mjs", "page:frame page:kit checks:browser_find"),
+    (TESTS + "browser.mjs", "page:frame page:kit checks:browser_find checks:page_reload"),
     (TESTS + "kitpage.mjs", "page:kit page:frame page:live"),
     (TESTS + "workflow_files.mjs", "web-lib.mjs"),
     (TESTS + "overlap.mjs", "page:frame " + LAYOUT),
