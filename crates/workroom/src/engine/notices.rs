@@ -211,6 +211,14 @@ impl Engine {
         });
     }
 
+    /// The page of the piece of work that a notice says can be chosen from; None for any other notice.
+    fn chosen_on(&self, notice: &Value) -> Option<String> {
+        let key = notice["key"].as_str()?.strip_prefix("choose-")?;
+        let id = key.split('-').next()?.parse().ok()?;
+        let project = self.row("tries", id).ok()?["project_id"].as_i64()?;
+        Some(attempts::page_of(project, id))
+    }
+
     /// The choice between the attempts at a piece of work is made: the bell does not ask for it any more.
     pub(super) fn read_choice_notices(&self, try_id: i64) {
         let _ = self.db(|c| {
@@ -359,15 +367,8 @@ impl Engine {
         if !task.room.is_empty() {
             return;
         }
-        // An attempt takes no follow-up before it is kept (`not_an_attempt`).
-        let (title, next) = if self.is_unkept_attempt(task_id) {
-            (
-                self.title_with_attempt(task_id, &task.title),
-                "It can go on once you have kept it.",
-            )
-        } else {
-            (task.title, "Send a follow-up to go on.")
-        };
+        let title = self.title_with_attempt(task_id, &task.title);
+        let next = self.once_kept(task_id, "Send a follow-up to go on.");
         let stopped = if given_up {
             "Workroom stopped at least three times while it worked, and nobody had asked it to."
         } else {
@@ -447,6 +448,8 @@ impl Engine {
                     "news".to_string()
                 } else if room != 0 {
                     format!("team/{room}")
+                } else if let Some(work) = self.chosen_on(&n) {
+                    work
                 } else if task != 0 {
                     format!("task-{task}")
                 } else {

@@ -75,6 +75,7 @@ mod attached;
 mod attached_folder;
 mod attempts;
 mod attempts_row;
+mod attempts_view;
 mod backups;
 mod base_remote;
 mod before_start;
@@ -1465,7 +1466,10 @@ impl Engine {
     }
 
     /// Store an event and send it to every open page.
-    pub fn emit(&self, task_id: i64, session_id: i64, kind: &str, data: Value) -> i64 {
+    pub fn emit(&self, task_id: i64, session_id: i64, kind: &str, mut data: Value) -> i64 {
+        if let ("note", Some(said)) = (kind, data["text"].as_str()) {
+            data["text"] = json!(self.once_kept(task_id, said));
+        }
         let ts = now();
         let text = data.to_string();
         let words = crate::said_index::KINDS

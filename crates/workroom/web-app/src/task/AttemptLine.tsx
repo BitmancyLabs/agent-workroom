@@ -25,7 +25,15 @@ export function AttemptLine({ task, st }: { task: any; st: any }) {
         <button key={a.task} type="button" className={LINK} data-attempt={a.n} data-task={a.task} title={a.waits || undefined} onClick={() => go(`task-${a.task}`)}>
           {`Attempt ${a.n}: ${a.says}`}</button>
       ))}
-      {canChoose(row) ? <span className="text-wb-s-amber">You can choose now</span> : null}
+      <button id="t-choose" type="button" className={`${LINK} font-semibold ${canChoose(row) ? "text-wb-s-amber" : "text-foreground"}`} onClick={() => go(at.page)}>
+        {canChoose(row) ? "You can choose now" : "See them beside each other"}</button>
     </div>
   );
+}
+
+/** In the place of an open attempt's reply box: it takes no message before it is kept. */
+export function WriteOnceKept({ page }: { page: string }) {
+  const { go } = useNav();
+  return <p id="once-kept" className="m-0 py-2 text-sm text-muted-foreground">You can write to it once you have kept it.{" "}
+    <button type="button" className={`${LINK} font-medium text-foreground`} onClick={() => go(page)}>See all attempts</button></p>;
 }

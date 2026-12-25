@@ -12,6 +12,7 @@ import { NothingThere, WorkspaceChoice } from "@/components/app/workspace-choice
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
+import { placeOfRow } from "../lib/attempts";
 import { byWorkspace, isInWorkspace, useLookedAt } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { place, useNav, useRoute } from "../lib/route";
@@ -32,7 +33,7 @@ type Card = {
   id: number; title: string; state: string; step: string; current: boolean; created_ts: number; step_ts?: number; agent_name: string; named_agent: string;
   agent_on?: { name?: string } | null; step_name?: string;
   // The card of all attempts at one piece of work, and one that was not kept (lib/attempts.ts).
-  try?: { words: string; choose: boolean }; attempt?: { words: string };
+  try?: { words: string; choose: boolean; page: string }; attempt?: { words: string };
   status: {
     step: { id: string; name: string; category?: string; final?: boolean }; waiting: boolean; needs_person: boolean; held: boolean; why: string | null; busy: boolean;
     running: { action: string; since: number } | null; offered: { word: string; to: string }[];
@@ -373,8 +374,8 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
       )}
     >
       {/* A link to the item, opened beside the board; with Ctrl, Cmd or the middle button, the whole item as usual. */}
-      {/* The card of several attempts opens the one that needs the person: the panel's message and moves are for one task. */}
-      <a href={`#task-${card.id}`} aria-haspopup={card.try ? undefined : "dialog"} aria-expanded={card.try ? undefined : open} draggable={false}
+      {/* The card of several attempts opens their page: the panel's message and moves are for one task. */}
+      <a href={`#${placeOfRow(card)}`} aria-haspopup={card.try ? undefined : "dialog"} aria-expanded={card.try ? undefined : open} draggable={false}
         onClick={(e) => { if (card.try || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); onOpen(); }}
         className="block w-full rounded-md text-left text-sm font-medium leading-snug text-foreground no-underline [-webkit-touch-callout:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="line-clamp-3 break-words pr-7">{card.title}</span>

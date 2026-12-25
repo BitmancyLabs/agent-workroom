@@ -290,6 +290,7 @@ impl Engine {
             }
         }
         lock(&live.fence).stop();
+        let why = &self.once_kept(ctx.task_id, why);
         let end = |c: &Connection| {
             db::exec(
                 c,

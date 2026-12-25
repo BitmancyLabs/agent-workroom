@@ -13,7 +13,8 @@
 //! nobody's git shows an attempt's branch but its own ([`Engine::branches_apart`], `git_view.rs`). What is left is the
 //! project's one object folder, which every sandbox reads: no branch or name leads to another attempt's commits, but an
 //! agent that lists all objects there could find them. And a project's own folder that the person shares with an agent
-//! (`shares.rs`) has its git in it, with every branch.
+//! (`shares.rs`) has its git in it, with every branch. An agent that runs with the sandbox off is not kept from the other
+//! attempts at all: it can read whatever the person can.
 //!
 //! Area: Base.
 
@@ -59,6 +60,11 @@ pub(super) fn tried_rows(c: &Connection, only: i64) -> Result<Vec<Value>, String
     )
 }
 
+/// Where the page shows a piece of work with its attempts beside each other (`lib/route.ts` there).
+pub(super) fn page_of(project_id: i64, try_id: i64) -> String {
+    format!("attempts/{project_id}/{try_id}")
+}
+
 /// An attempt whose choice is open, of those of [`tried_rows`], by the name of the piece of work and its number there: for
 /// where one line has to say which it is. None for any other task.
 pub(super) fn name_in(tried: &[Value], task_id: i64) -> Option<String> {
@@ -94,6 +100,10 @@ const NOT_YET: [&str; 7] = [
     "suggest_skill",
     "pull_request_text",
 ];
+
+/// What stands in place of "send a follow-up" on an attempt whose choice is open ([`Engine::once_kept`]).
+const ONCE_KEPT: &str = "once you have kept this attempt, write to it";
+const ONCE_KEPT_FIRST: &str = "Once you have kept this attempt, write to it";
 
 /// One start notes the commit of a piece of work, and the others wait for it.
 static NOTING: Mutex<()> = Mutex::new(());
@@ -159,6 +169,28 @@ impl Engine {
     /// asked for then is refused rather than let through.
     pub(super) fn is_unkept_attempt(&self, task_id: i64) -> bool {
         self.not_an_attempt(task_id, "").is_err()
+    }
+
+    /// Workroom's own words on how a task goes on, as they are true for this one: where they ask the person to write to it,
+    /// an attempt whose choice is open says that this comes after the choice, as it takes no message before. Asked where
+    /// such words are kept (a line of the conversation, how a turn ended, a notice), so that whoever writes them need not
+    /// know of attempts.
+    pub(super) fn once_kept(&self, task_id: i64, words: &str) -> String {
+        const ASKS: [(&str, &str); 4] = [
+            ("Send a follow-up", ONCE_KEPT_FIRST),
+            ("Send a message", ONCE_KEPT_FIRST),
+            ("send a follow-up", ONCE_KEPT),
+            ("send a message", ONCE_KEPT),
+        ];
+        if !ASKS.iter().any(|(asks, _)| words.contains(asks))
+            || !matches!(self.attempt_of(task_id), Ok(Some(of)) if of.state == "open")
+        {
+            return words.to_string();
+        }
+        ASKS.iter()
+            .fold(words.to_string(), |said, (asks, instead)| {
+                said.replace(asks, instead)
+            })
     }
 
     /// What a task is called where one line says which it is, `title` for any other than an attempt still to be chosen from.

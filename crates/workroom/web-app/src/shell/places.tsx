@@ -2,9 +2,9 @@
 // added to lib/route.ts without a line here does not build, so a new page is in both or in neither.
 import type { ComponentType } from "react";
 import {
-  Bot, Building2, Columns3, FolderGit2, Gauge, Inbox, KeyRound, LayoutDashboard, ListChecks, MessagesCircle, MessageSquare, ScrollText, ShieldCheck, Target, Timer, Users, Workflow, Wrench,
+  Bot, Building2, Columns3, FolderGit2, Gauge, Inbox, KeyRound, LayoutDashboard, ListChecks, MessagesCircle, MessageSquare, ScrollText, ShieldCheck, SquareSplitHorizontal, Target, Timer, Users, Workflow, Wrench,
 } from "lucide-react";
-import { titleIn } from "../lib/attempts";
+import { titleIn, workOf } from "../lib/attempts";
 import type { Here } from "../lib/here";
 import type { Route, View } from "../lib/route";
 
@@ -13,8 +13,9 @@ export type Icon = ComponentType<{ className?: string }>;
  *  organization switcher, the team chats). */
 type Side = "work" | "org" | "connections" | "corner" | "own";
 export type Page = { icon: Icon; words: string; help: string; side: Side };
-/** The views that are pages: a task and a project are opened by their own names, a task's side questions in the task. */
-export type PageView = Exclude<View, "task" | "project" | "side">;
+/** The views that are pages: a task, a project and the attempts at one task are opened by their own names, a task's side
+ *  questions in the task. */
+export type PageView = Exclude<View, "task" | "project" | "side" | "attempts">;
 
 const PAGES: Record<PageView, Page> = {
   overview: { side: "work", icon: LayoutDashboard, words: "Overview", help: "What runs, what waits, what just happened" },
@@ -38,6 +39,7 @@ const PAGES: Record<PageView, Page> = {
 export function nameOfPlace(route: Route, here: Here | null): { icon: Icon; words: string } {
   if (route.view === "task") return { icon: MessageSquare, words: titleIn(here?.st, route.task!) || `Task ${route.task}` };
   if (route.view === "project") return { icon: FolderGit2, words: here?.nameOf(Number(route.path[0])) || "Project" };
+  if (route.view === "attempts") return { icon: SquareSplitHorizontal, words: workOf(here?.st, Number(route.path[1]))?.title ?? "Several attempts" };
   if (route.view === "side") return { icon: MessagesCircle, words: "Side questions" };
   return PAGES[route.view];
 }

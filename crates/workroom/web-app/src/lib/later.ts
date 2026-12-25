@@ -64,7 +64,7 @@ export function useLater<T>(part: Later<T>) {
 }
 
 /** The pages a visit does not start with, by the address that opens each. */
-export const LATER = ["board", "workflows", "triggers", "accounts", "usage", "tools", "orgs", "agents", "team", "goals"] as const;
+export const LATER = ["board", "workflows", "triggers", "accounts", "usage", "tools", "orgs", "agents", "team", "goals", "attempts"] as const;
 export type LaterPage = (typeof LATER)[number];
 /** What pages/registry.tsx holds: those pages, and the dialogs that are not there at first either. */
 export type Pages = {

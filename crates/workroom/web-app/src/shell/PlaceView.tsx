@@ -21,7 +21,7 @@ export function frameClass(route: Route, narrow: boolean): string {
   return cn((route.view === "task" || route.view === "side" || (narrow && room)) && "full", !narrow && (room || workflow) && "room");
 }
 /** The page an address is on: another one starts at its top, a place inside a page (a tab, an open agent) does not. */
-export const pageOf = (route: Route) => `${route.view}/${route.view === "task" ? route.task : route.view === "project" || route.view === "team" ? route.path[0] ?? "" : ""}`;
+export const pageOf = (route: Route) => `${route.view}/${route.view === "task" ? route.task : route.view === "project" || route.view === "team" ? route.path[0] ?? "" : route.view === "attempts" ? route.path.join("/") : ""}`;
 
 /** What was asked for along with the task a route opens (lib/openTask.ts). */
 export const wantOf = (route: Route) => (want && route.view === "task" && route.task === want.id ? want : undefined);

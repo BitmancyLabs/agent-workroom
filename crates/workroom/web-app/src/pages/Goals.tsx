@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { placeName } from "../lib/chats";
-import { tryWords } from "../lib/attempts";
+import { placeOfRow, tryWords } from "../lib/attempts";
 import { projectsIn } from "../lib/here";
 import { againGoals, goalsPath, rollUp, STATUS_WORDS, tasksOfGoal, useAllGoals, useGoalsLive, useOrgGoals, type Goal } from "../lib/goals";
 import { useOrgPlace } from "../lib/org";
@@ -92,7 +92,7 @@ function GoalCard({ g, org, st, delay, onEdit, onRemove }: { g: Goal; org: strin
             const [w, tone] = STAGE_WORDS[s] ?? [s === "resting" ? restWords(t) : s, "muted" as Tone];
             return (
               <li key={t.id}>
-                <button type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}
+                <button type="button" data-task={t.id} onClick={() => go(placeOfRow(t))}
                   className="flex w-full min-w-0 items-center gap-3 px-3 py-2 text-left text-sm hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{t.title}</span>

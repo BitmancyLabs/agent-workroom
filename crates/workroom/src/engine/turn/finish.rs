@@ -163,6 +163,8 @@ impl Engine {
             }
         }
 
+        let outcome = self.once_kept(task_id, &outcome);
+
         let followed = self.turn_is_followed(task_id, ctx.turn_id);
         let network = network_of(live);
         // A program that never started used nothing, which is known: the turn is not one whose cost is missing.

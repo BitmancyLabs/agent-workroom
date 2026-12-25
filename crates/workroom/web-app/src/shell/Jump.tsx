@@ -21,7 +21,7 @@ import { goOrBeside } from "../lib/beside";
 import { go, place, useRoute } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
 import { dateTime, rel } from "../lib/time";
-import { attemptOf, tryWords } from "../lib/attempts";
+import { attemptOf, placeOfRow, tryWords } from "../lib/attempts";
 import { agentName, isClosed, plural, stageOf } from "../lib/words";
 import { StatePill } from "../task/pills";
 import { openProjectDialog } from "../views/AddProject";
@@ -129,7 +129,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
     const to = (where: string) => goOrBeside(e, where);
     setOpen(false); setText(""); setAt(0); input.current?.blur();
     logAction("jump.run", it.task ? { task: it.task.id } : it.hit ? { task: it.hit.task, entry: it.hit.entry } : { command: it.cmd![1] });
-    if (it.task) return to(`task-${it.task.id}`);
+    if (it.task) return to(placeOfRow(it.task));
     if (it.hit) return openPlace(it.hit.task, { entry: it.hit.entry, words: it.hit.match }, to);
     const does = it.cmd![3];
     if (typeof does === "string") to(does); else does();
@@ -206,7 +206,7 @@ export function PhoneFind({ here }: { here: Here | null }) {
       {q ? <div id="more-found" className="mt-2 flex flex-col gap-0.5">
         {hits.length ? hits.map((t) => (
           <button key={t.id} type="button" data-task={t.id} className="flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-muted"
-            onClick={() => { logAction("find.task", { id: t.id }); close(); go(`task-${t.id}`); }}>
+            onClick={() => { logAction("find.task", { id: t.id }); close(); go(placeOfRow(t)); }}>
             <span className={cn("size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span><span className="min-w-0 flex-1 truncate">{t.title}</span>
             <span className="truncate text-xs text-muted-foreground">{placeOfTask(t, nameOf(t.project_id))}</span>
           </button>
