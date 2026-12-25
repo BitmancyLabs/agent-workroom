@@ -2184,7 +2184,8 @@ stays in plan mode, so the next step that changes the work shows you a plan firs
 agent: a copy of the task's agent, with the same account, model and thinking level, which knows the conversation so far
 and may read the task's files. It changes nothing, and the task never sees the question or the answer. It opens beside
 the conversation, or over it as a sheet on a narrow window or a phone. A task's side questions are listed there and in
-its details; each can be asked further, stopped and discarded.
+its details; each can be asked further, stopped and discarded. One that is asked further knows the task's conversation
+as it was at its first question; a new one knows it as it is now.
 
 - **Add to the task** puts an answer in the task's reply box as a quote, below what is typed there. Nothing is sent until
   you send it.
