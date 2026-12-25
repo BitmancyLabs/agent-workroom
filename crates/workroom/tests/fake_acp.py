@@ -47,6 +47,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            name) and the model, thinking level and mode its conversation is set to
   attached                 say the files and pictures the prompt's text says were attached, and for each saved in the
                            working folder whether it is there and its size
+  itemfiles                say as JSON which of the item's files Workroom's own line named (`told`), and what is in the
+                           folder of attached files, each with its bytes as base64 (`there`)
   cost AMOUNT [UNIT]       this turn costs so much: the report after the prompt (usage_update) then names what the
                            conversation has cost so far, in UNIT (USD when left out). Without it no cost is reported
   used WAY IN OUT READ     one request to its model read IN tokens anew and READ from a cache, and wrote OUT; said as the
@@ -645,6 +647,13 @@ def run_prompt(msg):
                 else:
                     found.append(f"{name} in the message")
             last = "attached: " + ("; ".join(found) or "none"); say(sid, last)
+        elif verb == "itemfiles":
+            import base64, re
+            told = re.findall(r"`\.workroom/attachments/([^`]+)`", "\n".join(l for l in prompt.split("\n") if "Files the person attached to this item" in l))
+            folder = os.path.join(os.getcwd(), ".workroom", "attachments")
+            files = [n for n in (sorted(os.listdir(folder)) if os.path.isdir(folder) else []) if n != ".gitignore" and os.path.isfile(os.path.join(folder, n))]
+            held = {n: base64.b64encode(open(os.path.join(folder, n), "rb").read()).decode() for n in files}
+            last = "item files " + json.dumps({"told": told, "there": held}); say(sid, last)
         elif verb == "mcp":
             last = "mcp servers: " + (", ".join(f"{s.get('name')} ({s.get('type', 'stdio')} {s.get('command') or s.get('url')})" for s in mcp_given) or "none")
             say(sid, last)
