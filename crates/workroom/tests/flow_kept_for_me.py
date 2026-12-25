@@ -46,7 +46,8 @@ class Kept:
                 step_yaml("one", "First", "active", agent="builder", prompt="prompts/one.md",
                           on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "two"}),
                 step_yaml("two", "Second", "active", agent=agent, prompt="prompts/two.md",
-                          on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end", "back": "todo"}),
+                          on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end", "back": "todo", "ask": "asks"}),
+                step_yaml("asks", "Asks you", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"yes": "two"}),
                 step_yaml("end", "End", "done"))})
 
     def used(self, week=85, login="claude", more=None, **how):
@@ -187,18 +188,20 @@ def kept_for_me(base, others):
         h.ok("POST", f"/api/tasks/{on}/outcome", {"word": "done"})
         left = [w.line(t) for t in (aside, on)]
 
-        # Another agent wrote to three such items meanwhile and asks for an answer: its message has the turn's place, but not
-        # in an item that ends.
-        moved, back, ended = w.flow("Asked, then moved"), w.flow("Asked, then sent back"), w.flow("Asked, then ended")
-        for t in (moved, back, ended):
+        # Another agent wrote to four such items meanwhile and asks for an answer: its message has the turn's place, but not
+        # in an item that ends, nor in one that waits for the person: that one is among what needs them.
+        moved, back, ended, asks = four = [w.flow(f"Asked, then {how}") for how in ("moved", "sent back", "ended", "put before the person")]
+        for t in four:
             w.held(t)
-        writer = h.new_task(p, "\n".join(f'wr send_message {{"to": {t}, "text": "say answer-{t}", "needs_reply": true}}' for t in (moved, back, ended)),
-                            title="Asks three", start=True)
-        h.wait(writer, lambda v: idle(v) and " ".join(says(v)).count("waits in line") == 3)
+        writer = h.new_task(p, "\n".join(f'wr send_message {{"to": {t}, "text": "say answer-{t}", "needs_reply": true}}' for t in four),
+                            title="Asks four", start=True)
+        h.wait(writer, lambda v: idle(v) and " ".join(says(v)).count("waits in line") == 4)
         h.move(moved, "todo")
         h.ok("POST", f"/api/tasks/{back}/outcome", {"word": "back"})
         h.move(ended, "end")
-        kept = [w.line(t).get("for") for t in (moved, back, ended)]
+        h.move(asks, "asks")
+        kept = [w.line(t).get("for") for t in four]
+        needs = asks in h.ok("GET", "/api/state")["needs_you"]["tasks"]
 
         # An Update pressed while there is no room was joined to the held turn: its combining stays when that turn goes.
         one = w.cfg.parent / "prompts" / "one.md"
@@ -231,10 +234,13 @@ def kept_for_me(base, others):
         for t in (moved, back):
             w.ran(t, f"answer-{t}")
         v = [h.task(t) for t in (moved, back, ended)]
-        check(kept == ["kept", "kept", None] and [x["task"]["step"] for x in v] == ["todo", "todo", "end"] and not any("second-ran" in says(x) for x in v)
+        check(kept == ["kept", "kept", None, None] and [x["task"]["step"] for x in v] == ["todo", "todo", "end"] and not any("second-ran" in says(x) for x in v)
               and len(v[2]["turns"]) == 1 and f"answer-{ended}" not in says(v[2]),
               "another agent's message starts the item's agent after a move and after an outcome, and nothing in an item that ended",
               json.dumps([kept, [says(x) for x in v]])[:600])
+        h.ok("POST", f"/api/tasks/{asks}/outcome", {"word": "yes"})
+        w.ran(asks, f"answer-{asks}")
+        check(needs, "an item that waits for the person needs them, whoever wrote to it, and its agent is given that message once they have chosen")
 
         # An account that is gone, taken out here or by hand in the file, does not keep the others from being changed.
         setting("b", 30)

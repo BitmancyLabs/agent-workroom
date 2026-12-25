@@ -1031,11 +1031,18 @@ impl Engine {
             return Ok(());
         }
         let first = text("prompt").split_once(turn_line::THEN);
+        let on_enter = to["on"]["enter"].as_array();
+        let waits_for_person =
+            on_enter.is_some_and(|does| does.contains(&json!("wait_for_person")));
         let (how, prompt, extra) = match first.filter(|_| asks(&extra["first"])) {
             Some((asked, _)) => ("turn", asked, extra["first"].to_string()),
             None if row["message"].is_i64() => ("message", "", String::new()),
-            // An ended item takes none.
-            None if to["final"] != json!(true) && self.message_wakes(task_id) => {
+            // An ended item takes none, and one that waits for the person is given it once they have chosen: with a place
+            // in the line it would not be among what needs them.
+            None if to["final"] != json!(true)
+                && !waits_for_person
+                && self.message_wakes(task_id) =>
+            {
                 ("wake", "", String::new())
             }
             None => ("", "", String::new()),
