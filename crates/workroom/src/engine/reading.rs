@@ -273,6 +273,23 @@ fn asked<'a>(task_id: Option<i64>, actions: Option<&'a str>) -> impl FnMut(&Valu
     }
 }
 
+/// Take out of a task what its agent was told of its notes and skills, also of the one it was made to run as
+/// (`own_agent`): that is on the agent's own page, which is its organization's alone.
+fn without_learned(task: &mut Value) {
+    let clear = |who: &mut Value| {
+        if let Some(o) = who.as_object_mut() {
+            o.remove("agent_learned");
+            o.remove("agent_skills");
+        }
+    };
+    clear(task);
+    let own = task["own_agent"].as_str();
+    if let Some(mut own) = own.and_then(|t| serde_json::from_str::<Value>(t).ok()) {
+        clear(&mut own);
+        task["own_agent"] = json!(own.to_string());
+    }
+}
+
 impl Engine {
     // ------------------------------------------------------------------ reading
 
@@ -388,11 +405,10 @@ impl Engine {
             }
             actions::show_own_agent(task);
             task["chat"] = json!(chats_id == Some(&task["project_id"]));
+            without_learned(task);
             // `/api/state` carries the per-agent report map at top level; omit the raw blob from each task row.
-            // The notes its agent was told are on the agent's own page.
             if let Some(o) = task.as_object_mut() {
                 o.remove("agent_report");
-                o.remove("agent_learned");
             }
         }
     }
@@ -464,7 +480,7 @@ impl Engine {
             "held_messages": held,
             // Follow-up tasks agents proposed, waiting for the person to start or dismiss (`proposals.rs`).
             "proposals": proposals,
-            // Changes of an agent's notes that an agent suggested, waiting for the person (`suggestions.rs`).
+            // Changes of an agent's notes and skills that an agent suggested, waiting for the person (`suggestions.rs`).
             "suggestions": self.open_suggestions(),
             // Folders agents asked to read, waiting for the person to pick and allow, or say no (`shares.rs`).
             "shares": shares,
@@ -639,6 +655,7 @@ impl Engine {
         self.say_runs_as(&mut task);
         // The item's agent is the one it was made to run as; the one a step put on it is beside it (`agent_on`).
         actions::show_own_agent(&mut task);
+        without_learned(&mut task);
         Ok(json!({
             "task": task,
             "project": project,

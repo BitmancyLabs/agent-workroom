@@ -182,7 +182,7 @@ impl Seen<'_> {
         self.at_work(state, "/restart/waiting/at_work");
     }
 
-    /// What agents suggest for an agent's notes: it is where that agent is. A task it came from, or goes by, may be in
+    /// What agents suggest for an agent's notes and skills: it is where that agent is. A task it came from, or goes by, may be in
     /// another organization by now, with its project: then its title stays there.
     fn suggestions(&self, state: &mut Value) {
         self.rows(

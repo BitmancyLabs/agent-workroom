@@ -231,15 +231,17 @@ fn abilities(set: &Set) -> Vec<Ability> {
         },
         Ability {
             id: "learn",
-            name: "Suggest notes for itself",
+            name: "Suggest notes and skills for itself",
             short: "What it learned; you approve each one",
-            about: "Suggest a short note it should be told in later tasks. Nothing changes until you approve it.",
+            about: "Suggest a short note it should be told in later tasks, or a skill: a longer how-to that it opens when a task needs it. Nothing changes until you approve it.",
             stands: ("some", "Only your named agents"),
             differs: "What each agent may suggest is set on its page, under Agents.".into(),
             settings: &[],
             calls: &[
                 ("suggest_note", "Suggest a note"),
-                ("agent_notes", "Read the notes of its organization's agents"),
+                ("suggest_skill", "Suggest a skill"),
+                ("read_skill", "Open one of its skills"),
+                ("agent_notes", "See the notes and skills of its organization's agents"),
             ],
         },
         Ability {
@@ -379,6 +381,7 @@ mod tests {
                 own: Own::Nothing,
             }),
             suggests: Some(suggestions::May::Others),
+            skills: Some(suggestions::May::Others),
             services: false,
             wait_most: 300,
         }
@@ -400,6 +403,7 @@ mod tests {
                 own: if claude { Own::Search } else { Own::Nothing },
             }),
             suggests: None,
+            skills: None,
             ..everything()
         }
     }

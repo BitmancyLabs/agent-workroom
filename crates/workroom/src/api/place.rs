@@ -149,7 +149,7 @@ pub(super) fn about(
             things.extend(counts.map(|org| Thing::Org(org.into())));
             Some(Things(things))
         }
-        // Its agents with their notes and the undo of one, its goals, workflows and prompts.
+        // Its agents with their notes and skills and the undo of one, its goals, workflows and prompts.
         (_, ["orgs", org, _, ..]) => with(Some(Thing::Org((*org).into()))),
 
         (

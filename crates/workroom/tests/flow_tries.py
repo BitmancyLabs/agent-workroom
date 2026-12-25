@@ -90,16 +90,19 @@ def tries(base, others):
     check(s == 409 and "made already" in said["error"] and [e["subject"] for e in h.entries("try.none")] == [f"project/{p}"],
           "none is kept: all are discarded, and the choice is not made again", str(said))
 
-    # A named agent in an attempt has no suggest_note before it is kept, and is not told of it.
+    # A named agent in an attempt has no suggest_note and no suggest_skill before it is kept, and is not told of them. It
+    # may open a skill that it has.
     h.ok("POST", "/api/orgs/default/agents", {"name": "Ann", "kind": "claude", "instructions": "Write plainly."})
+    h.ok("POST", "/api/orgs/default/agents/ann/skills", {"name": "letters", "text": "For letters.\n\nBegin with the date."})
     lesson = "wr list\nargv\nwr suggest_note " + json.dumps({"action": "add", "text": "A lesson.", "why": "why", "happened": "it did"})
+    lesson += "\nwr suggest_skill " + json.dumps({"action": "add", "name": "b", "description": "b", "text": "b", "why": "why", "happened": "it did"}) + '\nwr read_skill {"name": "letters"}'
     made = h.ok("POST", at(p), {"title": "Same work", "prompt": lesson, "mode": "accept-edits", "attempts": [{"agent": "ann"}, {"agent": "ann"}]})
     n, t = made["id"], [a["task"] for a in made["attempts"]]
     h.ok("POST", f"{at(p)}/{n}/start")
     said = [" ".join(says(answer_all(h, x))) for x in t]
-    check(all("Write plainly." in x and "With suggest_note" not in x and "suggest_note" not in x.split("tools: ")[1].splitlines()[0]
-              and "there is no tool" in x for x in said) and not h.ok("GET", "/api/state").get("suggestions"),
-          "an attempt of a named agent suggests no note, and is not told that it can", json.dumps(said)[:1500])
+    check(all("Write plainly." in x and "With suggest_note" not in x and "With suggest_skill" not in x and "suggest_" not in x.split("tools: ")[1].splitlines()[0]
+              and x.count("there is no tool") == 2 and "Begin with the date." in x for x in said) and not h.ok("GET", "/api/state").get("suggestions"),
+          "an attempt of a named agent suggests no note and no skill, is not told that it can, and opens a skill it has", json.dumps(said)[:1500])
     h.ok("POST", f"{at(p)}/{n}/none")
     until(lambda: [state(x) for x in t] == ["discarded"] * 2, "those to be discarded")
 

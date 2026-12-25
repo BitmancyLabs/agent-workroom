@@ -110,17 +110,19 @@ summaries it chose ([coordinator.md](coordinator.md#what-it-can-do)): the card s
 them. A summary is of a task of the coordinator's own project, so with one, Start works only there; with an agent, a
 workflow or a goal, in any project of the same organization.
 
-### A note of its own: `suggest_note`
+### Notes and skills of its own: `suggest_note`, `suggest_skill`
 
-A named agent can suggest a change of its own notes, and one you set so, of those of the other agents of its organization
-([agents.md](agents.md#notes)). It waits in Needs you, and nothing changes unless you approve it. Work with no named agent,
-and an agent set to suggest nothing, are not given these tools; one of several attempts at the same work has no
-`suggest_note` before it is kept:
+A named agent can suggest a change of its own [notes](agents.md#notes) and [skills](agents.md#skills), and one you set so,
+of those of the other agents of its organization. It waits in Needs you, and nothing changes unless you approve it. Work
+with no named agent, and an agent set to suggest nothing, are not given the tools that suggest; one of several attempts
+at the same work has none of them before it is kept, and can open the skills it has:
 
 | Tool | What it does |
 |---|---|
 | `suggest_note` | `action` (`add`, `change`, `remove`, or `advice` when something else than a note would help), `text` (the exact words), `why`, `happened`, and for `change` and `remove` the `note`'s name; with `suggests: org` also `agent` and `tasks`, the numbers of those it is based on |
-| `agent_notes` | Only with `suggests: org`: the agents of the organization, with their notes |
+| `suggest_skill` | `action` (`add`, `change`, `remove`), `name`, `description` (what it is for and when to use it), `text` (the steps), `why`, `happened`; with `suggests: org` also `agent` and `tasks` |
+| `read_skill` | The text of a skill, by its `name`, for an agent that was told of one; with `suggests: org` also of another `agent`'s |
+| `agent_notes` | Only with `suggests: org`: the agents of the organization, with their notes, and their skills with what each is for |
 
 ### The newest version: `bring_in_newest`
 

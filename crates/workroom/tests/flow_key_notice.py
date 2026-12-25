@@ -102,7 +102,7 @@ def key_notice(base, others):
           "the sentences of a quick check are held back the same way", str((status, answer.get("error"), none)))
     check((last["subject"], last["detail"]["what"]) == (f"project/{p}", "the sentences of a quick check"), "and sent anyway it is in the record", str(last))
 
-    # A side question, a task for several agents, an agent's note, and why a task is handed over.
+    # A side question, a task for several agents, an agent's note and its skill, and why a task is handed over.
     def held_then_sent(path, what, **body):
         status, said = h.call("POST", path, body)
         done = anyway(path, **body)
@@ -119,15 +119,18 @@ def key_notice(base, others):
     _, told = held_then_sent(f"/api/projects/{p}/tries", "a new task", title="Two ways", prompt=f"say {key}", attempts=[{"kind": "claude"}] * 2)
     check(told == (409, True, f"project/{p}", "a new task"), "so is one task for several agents", str(told))
     h.ok("POST", "/api/orgs/default/agents", {"name": "Ada", "about": "Exports", "kind": "claude", "instructions": "Write plainly."})
-    note, told = held_then_sent("/api/orgs/default/agents/ada/notes", "an agent's note", text=f"{key} is for uploads")
+    note, told = held_then_sent("/api/orgs/default/agents/ada/notes", "an agent's note or skill", text=f"{key} is for uploads")
     org = h.entries("prompt.key_anyway")[-1]["detail"].get("org")
-    check(told == (409, True, "agents", "an agent's note") and org == "default" and "q7zk" not in note["note"],
+    check(told == (409, True, "agents", "an agent's note or skill") and org == "default" and "q7zk" not in note["note"],
           "and an agent's note, whose file is not named after the key", str((told, org, note)))
+    _, told = held_then_sent("/api/orgs/default/agents/ada/skills", "an agent's note or skill", name="upload", text=f"How to upload with {key}.\n\nUse {key}, or this:\n{locked}")
+    says = h.ok("GET", "/api/orgs/default/agents/ada/skills")["skills"][0]["says"]
+    check(told == (409, True, "agents", "an agent's note or skill") and says.count(key) == 2, "and an agent's skill, which holds it once the person chose so", str(told))
     code, _, err = run("hand-over", t, "--why", f"try {key}")
     code2, _, err2 = run("hand-over", t, "--why", f"try {key}", "--anyway")
     check(code == 1 and words in err and "--anyway" in err and code2 == 0, "why a task is handed over is held back on the terminal the same way", err + err2)
 
     record = (base / "h-key" / "record" / "ledger.ndjson").read_text()
-    kept = {action for action in ("prompt.send", "prompt.queue", "prompt.queue.edit", "task.create", "project.own_words", "side.ask", "agent_note.add", "task.hand_over") if f'"{action}"' in record}
-    check(key[:9] not in record and not [n for n in lines if n[:16] in record or n[-16:] in record] and len(kept) == 8,
+    kept = {action for action in ("prompt.send", "prompt.queue", "prompt.queue.edit", "task.create", "project.own_words", "side.ask", "agent_note.add", "agent_skill.add", "task.hand_over") if f'"{action}"' in record}
+    check(key[:9] not in record and not [n for n in lines if n[:16] in record or n[-16:] in record] and len(kept) == 9,
           "neither key is in the record, and no piece of one", str((kept, key[:9] in record, sum(n[:16] in record for n in lines))))

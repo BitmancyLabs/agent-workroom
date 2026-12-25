@@ -21,13 +21,14 @@ use super::*;
 
 /// What of an item's row says which agent runs it and how: what a step of its workflow puts on it, and what
 /// `own_agent` keeps of the agent the item was made to run as.
-pub(super) const WHO: [&str; 12] = [
+pub(super) const WHO: [&str; 13] = [
     "kind",
     "named_agent",
     "agent_file",
     "agent_name",
     "agent_notes",
     "agent_learned",
+    "agent_skills",
     "agent_tools",
     "agent_messages",
     "model",
@@ -770,6 +771,42 @@ mod tests {
             ),
             ("cop", "", "copilot")
         );
+    }
+
+    /// What an agent was told of its notes and skills is on its own page: neither answer of a task holds it, nor
+    /// where a step of its workflow put another agent on it. The rest of the agent it was made to run as stays.
+    #[test]
+    fn no_answer_holds_the_notes_and_skills_an_agent_was_told() {
+        let dir = testdir::TestDir::new("wr", "who-learned");
+        let (eng, project) = engine(&dir);
+        let t = talked(&eng, project, "a", "claude");
+        let learn = |words: &str| {
+            eng.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE tasks SET agent_name = 'Ada', agent_learned = ?1, agent_skills = ?1 WHERE id = ?2",
+                    params![words, t],
+                )
+            })
+            .unwrap()
+        };
+        learn("puffin words");
+        eng.keep_own_agent(&eng.row("tasks", t).unwrap()).unwrap();
+        learn("walrus words");
+        assert!(text(&eng.row("tasks", t).unwrap(), "own_agent").contains("puffin"));
+        let state = eng.state_read().unwrap().0;
+        for task in [&eng.task_view(t).unwrap()["task"], &state["tasks"][0]] {
+            let said = task.to_string();
+            assert!(
+                !said.contains("puffin") && !said.contains("walrus"),
+                "{said}"
+            );
+            let own = own_in(task).unwrap();
+            assert_eq!(
+                (own["agent_name"].as_str(), own["model"].as_str()),
+                ("Ada", "opus")
+            );
+        }
     }
 
     /// A settling works from rows it read a moment ago: a person's move, another settling or a turn that came since

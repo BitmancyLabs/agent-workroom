@@ -63,10 +63,11 @@ fn words_of(parts: &[&str]) -> Option<&'static str> {
         ["api", "projects", _, "tries"] => "a new task",
         ["api", "tasks", _, "sides"] | ["api", "tasks", _, "sides", _, "ask"] => "a side question",
         ["api", "tasks", _, "hand-over"] => "the reason a task is handed over",
-        // An agent's notes are told in every new task of it, also one it suggested and the person approves.
-        ["api", "orgs", _, "agents", _, "notes"]
-        | ["api", "orgs", _, "agents", _, "notes", _]
-        | ["api", "suggestions", _, "approve"] => "an agent's note",
+        // An agent's notes are told in every new task of it, and its skills opened there: also one it suggested and the
+        // person approves.
+        ["api", "orgs", _, "agents", _, "notes" | "skills"]
+        | ["api", "orgs", _, "agents", _, "notes" | "skills", _]
+        | ["api", "suggestions", _, "approve"] => "an agent's note or skill",
         _ => return None,
     })
 }
@@ -86,7 +87,7 @@ fn subject_of(engine: &Engine, parts: &[&str]) -> Option<String> {
     }
 }
 
-/// The organization of an agent's note: its entry names no task or project that would say it.
+/// The organization of an agent's note or skill: its entry names no task or project that would say it.
 fn org_of(engine: &Engine, parts: &[&str]) -> Option<String> {
     match parts {
         ["api", "orgs", org, ..] => Some(org.to_string()),
@@ -269,17 +270,21 @@ mod tests {
     }
 
     #[test]
-    fn an_agents_note_is_looked_at_when_it_is_written_or_approved_and_not_when_it_goes() {
+    fn an_agents_note_or_skill_is_looked_at_when_it_is_written_or_approved_and_not_when_it_goes() {
         let notes = "/api/orgs/default/agents/ada/notes";
+        let skills = "/api/orgs/default/agents/ada/skills";
         for path in [
             notes,
             &format!("{notes}/make-data-first"),
+            skills,
+            &format!("{skills}/clean-stock-list"),
             "/api/suggestions/4/approve",
         ] {
-            assert_eq!(named(path), Some("an agent's note"), "{path}");
+            assert_eq!(named(path), Some("an agent's note or skill"), "{path}");
         }
         for path in [
             &format!("{notes}/make-data-first/remove"),
+            &format!("{skills}/clean-stock-list/remove"),
             "/api/orgs/default/agents/ada/note-changes/2/undo",
             "/api/suggestions/4/dismiss",
         ] {

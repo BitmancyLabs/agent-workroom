@@ -226,7 +226,7 @@ function AskCard({ t, p, v, at, open }: { t: Task; p: any; v: any; at: At; open:
 const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}</div>;
 // Messages between agents held for the person (docs/messages.md), oldest first, each waiting for Release or Drop, and
 // the tasks agents proposed, each waiting for Start or Dismiss, the folders agents asked to read, and what agents
-// suggested for an agent's notes.
+// suggested for an agent's notes and skills.
 function HeldMessages({ st, confirm }: { st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
   const openTask = useOpenTask();
   return <>{(st?.held_messages ?? []).map((m: any) => <HeldCard key={`m${m.id}`} m={m} st={st} confirm={confirm} onOpen={() => openTask(m.to_task, "messages")} />)}</>;

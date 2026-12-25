@@ -1,6 +1,7 @@
 //! The routes of `/api/`, each handed to the engine, the stream of events, and the files of the page by path.
 
 use super::*;
+use crate::agent_files::learned::Kind;
 use crate::engine::whose_move::Driver;
 use crate::page_reads::reading;
 
@@ -209,7 +210,7 @@ fn answer(
         }
         ("POST", ["api", "proposals", id, "accept"]) => engine.accept_proposal(id_of(id)?, &body),
         ("POST", ["api", "proposals", id, "dismiss"]) => engine.dismiss_proposal(id_of(id)?),
-        // What an agent suggested for an agent's notes: only the person decides, here.
+        // What an agent suggested for an agent's notes or skills: only the person decides, here.
         ("POST", ["api", "suggestions", id, "approve"]) => {
             engine.approve_suggestion(id_of(id)?, &body)
         }
@@ -487,15 +488,29 @@ fn answer(
         ("POST", ["api", "orgs", org, "workspaces", id, "remove"]) => {
             engine.remove_workspace(org, &http::percent_decode(id))
         }
-        ("GET", ["api", "orgs", org, "agents", id, "notes"]) => engine.agent_notes_view(org, id),
+        ("GET", ["api", "orgs", org, "agents", id, "notes"]) => {
+            engine.agent_notes_view(org, id, Kind::Note)
+        }
         ("POST", ["api", "orgs", org, "agents", id, "notes"]) => {
-            engine.add_agent_note(org, id, &body)
+            engine.add_agent_note(org, id, Kind::Note, &body)
         }
         ("POST", ["api", "orgs", org, "agents", id, "notes", note]) => {
-            engine.change_agent_note(org, id, note, &body)
+            engine.change_agent_note(org, id, Kind::Note, note, &body)
         }
         ("POST", ["api", "orgs", org, "agents", id, "notes", note, "remove"]) => {
-            engine.remove_agent_note(org, id, note, &body)
+            engine.remove_agent_note(org, id, Kind::Note, note, &body)
+        }
+        ("GET", ["api", "orgs", org, "agents", id, "skills"]) => {
+            engine.agent_notes_view(org, id, Kind::Skill)
+        }
+        ("POST", ["api", "orgs", org, "agents", id, "skills"]) => {
+            engine.add_agent_note(org, id, Kind::Skill, &body)
+        }
+        ("POST", ["api", "orgs", org, "agents", id, "skills", skill]) => {
+            engine.change_agent_note(org, id, Kind::Skill, skill, &body)
+        }
+        ("POST", ["api", "orgs", org, "agents", id, "skills", skill, "remove"]) => {
+            engine.remove_agent_note(org, id, Kind::Skill, skill, &body)
         }
         ("POST", ["api", "orgs", org, "agents", id, "note-changes", change, "undo"]) => {
             engine.undo_agent_note(org, id, id_of(change)?)

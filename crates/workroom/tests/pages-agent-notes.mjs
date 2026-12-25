@@ -102,6 +102,19 @@ try {
   await b.click("#ag-notes .note-undo");
   await b.until(`document.querySelector('${one} .note-says')?.innerText === 'Use the big file.'`, "the change to be undone", 10000);
   ok(true, "a note is changed there, and the change undone");
+  // Another window changes it while one writes, and the panel reads itself again (the latest changes show it).
+  const changes = await b.evaluate("document.querySelectorAll('#ag-notes [data-note-change]').length");
+  await b.click(`${one} .note-change`);
+  await b.type("#ag-notes textarea", "Mine, still being written.");
+  await post(`/api/orgs/default/agents/ada/notes/${note.id}`, { text: "From another window.", was: "Use the big file." });
+  await b.until("/From another window\\./.test(document.querySelector('#ag-notes .note-changes').innerText)", `the panel to read itself again after ${changes} changes`, 20000);
+  await b.click("#ag-notes .note-keep");
+  await b.until("/has changed since/.test(document.body.innerText)", "the page to say that the note changed", 10000);
+  ok((await notes()).find((n) => n.id === note.id).says === "From another window." && (await b.evaluate("document.querySelector('#ag-notes textarea')?.value")) === "Mine, still being written.",
+    "a note changed in another window meanwhile is not written over, and what was typed stays");
+  await b.click("#ag-notes .note-writing button:not(.note-keep)");
+  await b.click("#ag-notes .note-undo");
+  await b.until(`document.querySelector('${one} .note-says')?.innerText === 'Use the big file.'`, "that change to be undone", 10000);
   await b.click("#ag-notes .note-add");
   await b.click("#ag-notes .note-keep");
   ok(/Write the note first/.test(await text("#ag-notes")), "an empty note is not saved, and the page says why");
