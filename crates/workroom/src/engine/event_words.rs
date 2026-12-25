@@ -65,7 +65,7 @@ mod tests {
         let token = format!("sk-ant-api03-{}", "Zz9_Yy8-Xx".repeat(4));
         let moved = json!({"text": "Moved to Print", "moved": {"message": format!("GRÖSSER, with {token}")}});
         let held = to_index("note", &moved);
-        assert!(held.starts_with("moved to print\ngrösser, with [a sign-in token"));
+        assert!(held.starts_with("moved to print\ngrösser, with [a key or sign-in"));
         assert!(!held.contains("zz9_yy8"), "{held}");
         let wrote =
             json!({"text": "You wrote: Shorter", "comment": true, "by": "person", "moved": null});

@@ -2,6 +2,7 @@
 
 use super::commit::build_folder;
 use super::*;
+use std::collections::HashSet;
 use std::ffi::OsString;
 
 /// Whether two commits hold exactly the same files. False when either cannot be read.
@@ -480,9 +481,9 @@ pub fn diff(worktree: &Path, base_sha: &str, max_bytes: usize) -> Result<Diff, S
 /// The change from `base_sha` to `head`, read in `dir`: a task's worktree, or the project folder once a merged task's
 /// worktree is gone (the commits are the project's own then).
 pub fn diff_to(dir: &Path, base_sha: &str, head: &str, max_bytes: usize) -> Result<Diff, String> {
-    let (stat, _) = diff_part(dir, base_sha, head, &["--stat"], 64_000)?;
+    let (stat, _) = diff_part(dir, base_sha, head, &["--stat"], 64_000, &[])?;
     let (files, names_cut) = files_to(dir, base_sha, head)?;
-    let (patch, patch_cut) = diff_part(dir, base_sha, head, &[], max_bytes)?;
+    let (patch, patch_cut) = diff_part(dir, base_sha, head, &[], max_bytes, &[])?;
     Ok(Diff {
         stat,
         files,
@@ -491,13 +492,78 @@ pub fn diff_to(dir: &Path, base_sha: &str, head: &str, max_bytes: usize) -> Resu
     })
 }
 
-/// One reading of the change from `base_sha` to `head`, at most `max` bytes of it, and whether there was more.
+/// Newer work of the project in what [`since`] gives.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Newer {
+    None,
+    /// The files that only the project changed are left out. These the task changed too, so its work may be in them.
+    LeftOut(Vec<String>),
+    /// It could not be told apart: the change has all of it.
+    Within,
+    /// The two have no commit in common, so whether any came in is not known.
+    Unknown,
+}
+
+/// The most bytes of file names given to git on one command line; with more of them the patch has every file.
+const MAX_NAMED: usize = 100_000;
+
+/// What a task changed from `seen`, an earlier commit of its own work, to `head`. `base` is the commit of the base
+/// branch the task holds now. Where it holds more of that than at `seen`, only the files the task itself changed are
+/// in `files` and `patch` (before `seen`, or since against `base`). Last, the files the newer work changed in which the
+/// task holds what it held at `seen` and not what `base` has: the change does not show them.
+pub fn since(
+    dir: &Path,
+    seen: &str,
+    base: &str,
+    head: &str,
+    max: usize,
+) -> Result<(Diff, Newer, Vec<String>), String> {
+    git(dir, &["cat-file", "-e", &format!("{seen}^{{commit}}")])
+        .map_err(|_| "the commit it ended on is not there any more".to_string())?;
+    let mut d = diff_to(dir, seen, head, max)?;
+    let parted = match parted_at(dir, seen, base) {
+        Some(at) if at == base => return Ok((d, Newer::None, vec![])),
+        Some(at) => at,
+        None => return Ok((d, Newer::Unknown, vec![])),
+    };
+    let own = [files_to(dir, &parted, seen)?, files_to(dir, base, head)?];
+    let theirs = files_to(dir, &parted, base)?;
+    let (mut files, cut) = files_to(dir, seen, head)?;
+    let names = |l: &[(String, String)]| l.iter().map(|f| f.1.clone()).collect::<HashSet<_>>();
+    let (before, after, project) = (names(&own[0].0), names(&own[1].0), names(&theirs.0));
+    let changed = names(&files);
+    let mut undone: Vec<String> = after.intersection(&project).cloned().collect();
+    // Of a list that was cut it is not known what is missing from it.
+    undone.retain(|f| !cut && !changed.contains(f));
+    undone.sort();
+    files.retain(|(_, f)| before.contains(f) || after.contains(f));
+    let paths: Vec<&str> = files.iter().map(|f| f.1.as_str()).collect();
+    let long = paths.iter().map(|p| p.len() + 1).sum::<usize>() > MAX_NAMED;
+    // A name that is no text cannot be given to git as it is read here.
+    let odd = paths.iter().any(|p| p.contains('\u{fffd}'));
+    if cut || own[0].1 || own[1].1 || theirs.1 || long || odd {
+        return Ok((d, Newer::Within, undone));
+    }
+    // No name at all would mean every file to git.
+    (d.patch, d.cut) = match paths.is_empty() {
+        true => Default::default(),
+        false => diff_part(dir, seen, head, &[], max, &paths)?,
+    };
+    let both = paths.iter().filter(|p| project.contains(**p));
+    let newer = Newer::LeftOut(both.map(|p| p.to_string()).collect());
+    d.files = files;
+    Ok((d, newer, undone))
+}
+
+/// One reading of the change from `base_sha` to `head`, at most `max` bytes of it, and whether there was more. Only of
+/// the files `paths`, each by its very name (`GIT_LITERAL_PATHSPECS` in [`command`]), or of all where there are none.
 fn diff_part(
     dir: &Path,
     base_sha: &str,
     head: &str,
     how: &[&str],
     max: usize,
+    paths: &[&str],
 ) -> Result<(String, bool), String> {
     let range = format!("{base_sha}..{head}");
     let mut args = vec!["diff"];
@@ -508,7 +574,9 @@ fn diff_part(
         "--no-color",
         "--no-renames",
         &range,
+        "--",
     ]);
+    args.extend(paths);
     git_capped(dir, &args, max)
 }
 
@@ -519,7 +587,7 @@ pub fn files_to(
     base_sha: &str,
     head: &str,
 ) -> Result<(Vec<(String, String)>, bool), String> {
-    let (names, cut) = diff_part(dir, base_sha, head, &["--name-status", "-z"], 1 << 20)?;
+    let (names, cut) = diff_part(dir, base_sha, head, &["--name-status", "-z"], 1 << 20, &[])?;
     // The letter and the name by turns, each ended by a zero byte. What follows the last one is a name that was cut.
     let ended = names.rfind('\0').map_or("", |i| &names[..i]);
     let parts: Vec<&str> = ended.split('\0').collect();

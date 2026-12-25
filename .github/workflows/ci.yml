@@ -81,7 +81,7 @@ jobs:
             printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | check "$GITHUB_WORKSPACE/tree" --text -
           fi
 
-  # `make ci` split in jobs that run at once (flow in three shares, page in four); `checks`, the one the branch rules ask
+  # `make ci` split in jobs that run at once (flow in two shares, page in four); `checks`, the one the branch rules ask
   # for, passes when every job the run owes did. Together they run every target of `make ci`, so a local `make ci`
   # still checks what CI checks.
   #
@@ -149,12 +149,12 @@ jobs:
         run: make hooks public design test-checks test-web rust test-fence test-install licences
 
   flow:
-    name: flow (${{ matrix.share }} of 3)
+    name: flow (${{ matrix.share }} of 2)
     if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/workroom-check/') || (github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full') }}
     strategy:
       fail-fast: false
       matrix:
-        share: [1, 2, 3]
+        share: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -172,8 +172,10 @@ jobs:
           save-if: false
       - name: make test-flow
         env:
-          # A third of the flow's later parts each, split by the time each says in its own file (scripts/flowparts.py).
-          FLOW_SHARD: ${{ matrix.share }}/3
+          # Half of the flow's later parts each, split by the time each says in its own file (scripts/flowparts.py).
+          # Eight at a time: they mostly wait, and four at a time left four cores idle for more than half of it.
+          FLOW_SHARD: ${{ matrix.share }}/2
+          FLOW_JOBS: 8
         run: make test-flow
 
   page:
@@ -202,6 +204,8 @@ jobs:
         env:
           # A quarter of the page files each, two browsers at a time: three at once on a runner's four cores, beside
           # the longest files started together, made menus and drags miss their moment (two checks failed so).
+          # Tried again in December 2026, in three shares: every check held, but each share took a third longer, so nothing
+          # was saved.
           PAGE_SHARD: ${{ matrix.share }}/4
           PAGE_JOBS: 2
         run: make test-page

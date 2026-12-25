@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-24",
+  "time": "21:21",
+  "kind": "new",
+  "title": "A step can show its agent what changed since it last looked",
+  "body": "Write since_last in a workflow step's show list, in the Text tab. When an item comes back to the step, its agent is told what the step said last time and what changed since.",
+  "open": "workflows",
+  "moved": []
+}

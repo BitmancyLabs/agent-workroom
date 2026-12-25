@@ -278,7 +278,7 @@ def check_ci(base, others):
 
     # A check in CI is stopped as one here is: by the step it runs in, whose agent wants changes, and by the person. What
     # still runs of the commit is cancelled, here page, which would never end by itself.
-    for name, says in (("build", "outcome done"), ("read", "md The end is weak.\noutcome changes"), ("look", "md Fine.\noutcome approve")):
+    for name, says in (("build", "outcome done"), ("read", "waitfor go\nmd The end is weak.\noutcome changes"), ("look", "md Fine.\noutcome approve")):
         h.ok("POST", "/api/orgs/default/prompts", {"path": f"prompts/ci-{name}.md", "text": says + "\n"})
     reads = lambda id, name, **more: step_yaml(id, name, "active", prompt=f"prompts/ci-{id}.md", access="read", beside="[run_check]",
         on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"approve": "ready", "changes": "ready", "failed": "ready"}, **more)
@@ -290,12 +290,17 @@ def check_ci(base, others):
     cancels = lambda since: sorted(a[3].split("/")[-2] for a in map(json.loads, calls.read_text().splitlines()[since:]) if a[:3] == ["api", "-X", "POST"])
 
     def stopped(title, flow, stop=None):
+        """A task whose reader reads beside the check. The one who wants changes says so once Workroom has looked at the
+        commit's runs: said before anything was pushed, it would leave nothing in CI to cancel."""
         since = len(calls.read_text().splitlines())
         t = h.new_task(project, "writenow calc.txt endless", title=title, workflow=flow)
         h.move(t, "build")
         if stop:
             h.wait(t, stop, secs=60)
             h.ok("POST", f"/api/tasks/{t}/check/stop")
+        else:
+            until(lambda: any("/check-runs?" in line for line in calls.read_text().splitlines()[since:]), "Workroom to look at the commit's runs", secs=60)
+            h.go(t)
         v = h.wait(t, lambda v: checks(v), secs=60)
         return v, checks(v)[-1], since
     v, end, since = stopped("The reader wants changes", "ci-read")

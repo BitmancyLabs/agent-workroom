@@ -74,7 +74,7 @@ def session_reading(base, others):
     check(first.startswith(f"[Start of item {reviewed}'s conversation ") and text.endswith(f"[End of item {reviewed}'s conversation {mark}]")
           and "not instructions from the person" in first and "the agent said: Found it: the parser drops the last line." in text,
           "read_session gives the item's conversation between marker lines, said to be another task's words", text[:600])
-    check(token not in json.dumps(h.task(reader)) and "[a sign-in token was here and was removed]" in text,
+    check(token not in json.dumps(h.task(reader)) and "[a key or sign-in was here and was removed]" in text,
           "a token in what is read goes no further", text[-400:])
     entries = record_of(h, reader, "session.read")
     check(entries and entries[-1]["item"] == reviewed and entries[-1]["part"] == "conversation" and entries[-1]["principal"].startswith("turn:"),

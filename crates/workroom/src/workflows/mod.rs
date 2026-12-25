@@ -111,8 +111,16 @@ pub const CONVERSATIONS: [&str; 2] = ["own", CONVERSATION_NEW];
 pub const CONVERSATION_NEW: &str = "new";
 /// What a step can have added to what its agent is told: the change on the item's branch against its base, the
 /// last message of the agent that worked on the item before, the end of the last command's output, how the project's
-/// check stands for the work as it is, and the last note of each step.
-pub const SHOWS: [&str; 5] = ["diff", "last_message", "command_output", "check", "notes"];
+/// check stands for the work as it is, the last note of each step, and what the step's own last turn said with what
+/// changed in the work since.
+pub const SHOWS: [&str; 6] = [
+    "diff",
+    "last_message",
+    "command_output",
+    "check",
+    "notes",
+    "since_last",
+];
 /// What may go on beside a step's agent while it reads the item's work: the project's own check, of the same commit.
 pub const BESIDE: [&str; 1] = [BESIDE_CHECK];
 pub const BESIDE_CHECK: &str = "run_check";
