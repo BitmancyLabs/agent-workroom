@@ -145,22 +145,18 @@ try {
     "with notifications on, the browser tells of the one whose time came, and not of one brought back by hand", JSON.stringify(told));
 
   // ------------------------------------------------------------------------------------------------ what comes meanwhile
-  const failed = async (n) => {
-    await post(`/api/tasks/${ready}/check`);
-    await waitFor(async () => { const c = (await get(`/api/tasks/${ready}`)).check; return c?.state === "failed" && c.id !== n && c.id; }, "the check to fail");
-    return (await get(`/api/tasks/${ready}`)).check.id;
-  };
+  const failed = async () => { await post(`/api/tasks/${ready}/check`); await waitFor(async () => (await get(`/api/tasks/${ready}`)).check?.state === "failed", "the check to fail"); };
   await post(`/api/projects/${w.project.id}/check-command`, { command: "exit 1", fix_rounds: 0 });
+  // Given over while its menu is open: the card stays. Beside a check that runs it leaves, and the menu with it.
   await openMenu(ready);
-  const first = await failed(0);
-  await waitFor(async () => (await get("/api/state")).tasks.find((t) => t.id === ready).move.why === "check_failed", "the task to stand at its failed check");
+  await post(`/api/tasks/${ready}/hand-over`, { why: "two orders look wrong" });
   await b.tap(`${LATER} [data-until="something"]`);
   await b.until("/Something new came on this task/.test(document.body.innerText)", "the refusal", 5000).catch(() => {});
   ok((await shows(card(ready))) && !(await kept(ready)), "what came while the menu was open is not put aside unseen: the page says to look again");
   await choose(ready, "something");
   await b.until("document.querySelector('#needs-aside .aside-n')?.textContent === '1'", "it to be put aside", 5000);
   await notes();
-  await failed(first);
+  await failed();
   await b.wait(card(ready), 10000);
   const early = await notes();
   ok(early.length === 1 && /^Price list/.test(early[0]), "what is new on one put aside brings its card back, and the browser tells of it once", JSON.stringify(early));

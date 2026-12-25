@@ -19,7 +19,7 @@ export function ProjectWorkspace({ v, here, onSaved }: { v: any; here: Here; onS
   };
   return (
     <section className="settings-sec" data-section="workspace" id="ps-workspace"><h3 className="text-balance">Workspace</h3>
-      <p className="dim small">The part of {here.many ? here.name : "your work"} this project is listed under. It changes where you find the project, and nothing its agents are told or may do.</p>
+      <p className="dim small">The part of {here.many ? here.name : "your work"} this project is listed under. It changes where you find the project. Limits and notes in the workspace's own file hold for the project's agents too.</p>
       <div className="kit"><Choose id="ps-workspace-pick" name="ps-workspace" variant="field" className="w-full" label="Workspace" options={workspaceOptions(here.workspaces, v.workspace)} value={v.workspace ?? ""} onChange={(id) => void put(id)} /></div>
       {why && <p className="del small" role="alert">{why}</p>}
     </section>

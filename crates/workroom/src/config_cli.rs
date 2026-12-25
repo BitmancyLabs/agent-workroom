@@ -304,7 +304,12 @@ fn change_project_workspace(settings: &mut Settings, dir: &str, new: Option<&str
                     path.display()
                 ),
             }
-            println!("It changes where the page lists the project, and nothing its agents are told or may do.");
+            // What it does to the project's agents (`engine/holds.rs`).
+            let agents = match new {
+                Some(_) => "Limits and notes in the workspace's own file hold for the project's agents too.",
+                None => "If it was in a workspace, that one's limits no longer hold for the project.",
+            };
+            println!("It changes where the page lists the project. {agents}");
             ExitCode::SUCCESS
         }
         Err(why) => {

@@ -3,7 +3,7 @@
 /* eslint-disable react-hooks/exhaustive-deps */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useKeyWords } from "../lib/keys";
-import { newMark, type Lines, type Mark } from "../lib/marks";
+import { newMark, type InFile, type Lines, type Mark } from "../lib/marks";
 import { DiffRows, rowsOf, type DiffFile, type Row } from "./Diff";
 import type { Found } from "./marking";
 import { useSelected } from "./marking";
@@ -39,7 +39,7 @@ function rowOf(rows: Row[], id: string, m: Mark, at: Lines): number {
   const there = rows.findIndex((r) => same(r) && (r.a !== null && r.a === at.old?.[0] || r.b !== null && r.b === at.new?.[0]));
   return there >= 0 ? there : first.slice(1).trim() ? rows.findIndex(same) : -1;
 }
-export const fileIdOf = (at: Lines) => (at.project ? `${at.project}:${at.path}` : at.path);
+export const fileIdOf = (at: InFile) => (at.project ? `${at.project}:${at.path}` : at.path);
 
 /** `replies`: a message can be sent, so lines can be marked. `toLines`: the lines of a mark to bring into view, once. */
 export function MarkLines({ task, files, file, commitOf, replies, toLines, onWent }: {

@@ -16,7 +16,8 @@
 //!
 //! **Who goes** ([`walk`]): what the person let go first, then work already begun, then new items; the one that has
 //! waited longest first in each. One that cannot go now (its project is paused, a turn runs in it) lets those behind it
-//! pass. An item that was in the step before comes back at once, over the limit if need be: the step it was sent back
+//! pass. One that is let go has its place from that moment, though it is in the step only a little later: nobody passes
+//! it in between. An item that was in the step before comes back at once, over the limit if need be: the step it was sent back
 //! from would else fill up behind a full one.
 //!
 //! **Nothing waits for ever** ([`stuck`]): where items that wait for room can only wait for one another (two full steps
@@ -28,6 +29,15 @@ use std::cmp::Reverse;
 
 /// The kind under which a person's message is kept that waits with its item (`workflow_kept`).
 const ROOM_MESSAGE: &str = "room_message";
+
+/// An item that is let go, until it has moved or stays where it is ([`Engine::room_go`]).
+struct Going<'a>(&'a Engine, i64);
+
+impl Drop for Going<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.room_goes).remove(&self.1);
+    }
+}
 
 /// The items of one project on one workflow: the project, the organization and the workflow's id.
 type Group = (i64, String, String);
@@ -371,8 +381,11 @@ impl Engine {
         if self.is_finishing(task_id) {
             return Some("it is in line to finish".into());
         }
-        (!mine && lock(&self.flowing).contains(&task_id))
-            .then(|| "its workflow is acting on it".into())
+        // One that is let go is acted on for that, and nothing else holds it: its place in the step is taken.
+        (!mine
+            && lock(&self.flowing).contains(&task_id)
+            && !lock(&self.room_goes).contains(&task_id))
+        .then(|| "its workflow is acting on it".into())
     }
 
     /// Everything that waits for room, walked, with one that comes now where there is one. `mine`: an item whose
@@ -756,30 +769,35 @@ impl Engine {
 
     /// Let one item go, when there is still room now that nothing else can act on it.
     fn room_go(self: &Arc<Self>, task_id: i64) {
+        // Taken and marked under one lock: who looks at the line finds it waiting still, or on its way.
+        let one = lock(&self.step_room);
         let Some(claim) = self.flow_try_claim(task_id) else {
             return;
         };
-        let (task, wait, over) = {
-            let _one = lock(&self.step_room);
-            let over = match self.room_look(None, task_id).of(task_id) {
-                Some(Verdict::Goes) => false,
-                Some(Verdict::Over) => true,
-                _ => return,
-            };
-            let Ok(task) = self.row("tasks", task_id) else {
-                return;
-            };
-            let wait = task_facts::room_wait(&task);
-            // One that begins is in its step from here on: what comes there next must find its place taken. A move
-            // looks again, in `flow_enter`.
-            if wait["begins"] == json!(true) {
-                self.flow_put(task_id, |f| {
-                    no_room_wait(f);
-                    between::acts(f, "enter");
-                });
-            }
-            (task, wait, over)
+        let over = match self.room_look(None, task_id).of(task_id) {
+            Some(Verdict::Goes) => false,
+            Some(Verdict::Over) => true,
+            _ => return,
         };
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        let wait = task_facts::room_wait(&task);
+        // What comes to the step next must find its place taken. One that begins is in its step from here on. One that
+        // moves is marked until it is there; it looks again, in `flow_enter`.
+        let going = if wait["begins"] == json!(true) {
+            self.flow_put(task_id, |f| {
+                no_room_wait(f);
+                between::acts(f, "enter");
+            });
+            None
+        } else {
+            lock(&self.room_goes).insert(task_id);
+            Some(Going(self, task_id))
+        };
+        drop(one);
+        // A test holds it here, on its way, to see that nobody passes it.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_ROOM_HOLD"));
         // What the person set off goes on as theirs, however long it waited (one from before that was kept says nobody).
         let person = wait[people::FIELD].as_str().unwrap_or("").to_string();
         if wait["begins"] == json!(true) {
@@ -793,6 +811,7 @@ impl Engine {
             return;
         }
         people::by(&person, || self.room_move(&task, &wait, over));
+        drop(going);
         self.flow_done(claim);
         // The turn that brought it here told the person nothing: they hear now, where it has come to them.
         self.notice_after_wait(

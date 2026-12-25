@@ -128,7 +128,7 @@ mod tests {
                 name: e.name.into(),
                 about: e.about.into(),
                 notes: e.notes.into(),
-                limits: vec![],
+                ..crate::orgs::Org::default()
             };
             assert!(org.check().is_ok(), "{}: {:?}", e.id, org.check());
             assert!(!e.workflows.is_empty(), "{}", e.id);

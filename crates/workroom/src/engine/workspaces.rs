@@ -1,7 +1,8 @@
 //! Workspaces, from the page's side: added to an organization, changed and removed, and which one a project is in.
 //!
 //! The files are the workspaces (`crate::workspaces`), and `GET /api/orgs` lists them (`orgs.rs`). A workspace sorts an
-//! organization's projects and does nothing else: no agent is told of it, and nothing an agent may do hangs on it.
+//! organization's projects. Its file may also hold them to limits and tell their agents its notes (`holds.rs`); nothing here
+//! writes those yet, and what a person wrote there by hand stays when the name is changed.
 //!
 //! Area: Project setup.
 
@@ -79,6 +80,7 @@ impl Engine {
             id,
             name: text("name"),
             about: text("about"),
+            ..Workspace::default()
         };
         new.check().map_err(bad_input)?;
         let dir = workspaces::folder_of(&root, org).join(&new.id);
@@ -136,6 +138,7 @@ impl Engine {
             id: was.id.clone(),
             name: pick("name", &was.name),
             about: pick("about", &was.about),
+            ..was.clone()
         };
         new.check().map_err(bad_input)?;
         if new == was {
@@ -213,7 +216,8 @@ impl Engine {
     }
 
     /// Put a project in a workspace of its own organization (`workspace = "ID"` in the project's table of the settings
-    /// file), or in none. It changes nothing its agents run with, so nothing is asked again.
+    /// file), or in none. Its limits hold from the next request on, also of a turn that runs. They only narrow what "Before
+    /// you start" says, so that is not asked again.
     pub(super) fn set_project_workspace(self: &Arc<Self>, project_id: i64, id: &str) -> R<Value> {
         let project = self.project(project_id)?;
         if project.is_chats() {

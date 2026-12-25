@@ -1,7 +1,7 @@
 """The flow check's `step_room_message` part, in a Workroom of its own: `flow.py WORKROOM --only step_room_message` runs it
 alone. What the parts share is in flowlib.py."""
 import json
-from flowlib import check, new_repo, rested, step_yaml, workflow_yaml, Workroom
+from flowlib import check, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
 
 
 # fits: crates/workroom/src/engine/actions/room.rs crates/workroom/src/engine/actions/outcomes.rs
@@ -10,7 +10,8 @@ def step_room_message(base, others):
     """`max_items` and a person's message: the move the message sets off at once is by the person's hand and goes into a
     full step; what the workflow does after it (the next step's `enter` list, the outcome of the turn the message
     started) is the workflow's own move, and waits for room."""
-    h = Workroom(base / "h-room-message").start(); others.append(h)
+    hold = base / "room-hold"
+    h = Workroom(base / "h-room-message", {"WORKROOM_TEST_ROOM_HOLD": str(hold)}).start(); others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-room-message"))})["id"]
     h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("letters", "straight",
         step_yaml("straight", "Straight", "backlog", on={"comment": ["move_to: desk"]}),
@@ -82,8 +83,14 @@ def step_room_message(base, others):
     h.wait(g, lambda v: rested(v) and v["task"]["step"] == "pile" and v["task"]["line"])
     h.move(i, "work"); h.move(i, "sort")
     held(i)
-    for t in (e, f):
-        h.move(t, "end")
+    h.move(e, "end")
+    # The first in line is on its way into the step and not there yet: its place is taken, so the next one is not let go.
+    hold.write_text("")
+    h.move(f, "end")
+    until(lambda: hold.read_text() == "waits", "the first in line to be let go")
+    line = h.task(i)["task"]["line"]
+    check(line["ahead"] == 0 and "soon" not in line["words"], "nobody passes one that is on its way into a step", json.dumps(line))
+    hold.unlink()
     done(g)
     check(told(g, "three fish", "four fish") == [True, True], "of two messages written while it waits the agent is told both", json.dumps(said(g))[:500])
     h.move(g, "end")

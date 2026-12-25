@@ -348,11 +348,9 @@ impl Engine {
         );
         let chosen = project["task_kind"].as_str().unwrap_or("");
         project["kinds"] = json!(kinds_of_project(agents, &dir, chosen));
-        // As its organization holds them: what the project's agents run with.
+        // As its organization and its workspace hold them: what the project's agents run with.
         let a = agents.for_dir(&dir);
-        let rules = a
-            .rules
-            .stricter(&self.org_limits(agents.org_of(&dir)).rules_cap());
+        let rules = self.holds_project(agents, &dir).rules(&a.rules);
         project["agent"] = json!({
             "id": a.id,
             "kind": a.kind.name(),

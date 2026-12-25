@@ -1470,7 +1470,10 @@ machine. (Each entry's own top-level `org`, which the record has had from its fi
 every entry of this machine: it names the installation, not one of the person's organizations.)
 
 A workspace (`workspaces.rs`, [agents.md](agents.md#organizations)) is a part of an organization, for its projects: a folder
-in the organization's `workspaces/` with a header (`schema_version`, `name`, `about`) and nothing else. A project names it by
+in the organization's `workspaces/` with a header (`schema_version`, `name`, `about`, and an organization's limits but
+`sandbox.off`) and standing notes. What holds a project or a task is asked in one place, `engine/holds.rs`: the organization's
+limits and the workspace's together, the stricter of each, read at every request. A workspace that is not there, cannot be
+used or is reached through a link holds as strictly as a limit goes. It is no wall: it hides nothing. A project names it by
 the key `workspace` of its table. The page and `workroom config` write both (`engine/workspaces.rs`), with the record's entry
 beside each. An earlier Workroom does not start with a settings file that holds a word it does not know, so a new word of that
 file is read by one change before a later one writes it, as this one was. A Workroom from before it was read still does not start

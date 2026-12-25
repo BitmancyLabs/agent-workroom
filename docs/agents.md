@@ -1083,6 +1083,11 @@ next step of every task with no restart, and since they only narrow, "Before you
 project's settings, under "Where these settings come from", list what is changed from Workroom's defaults and by whom; opening one shows each level's value and which one holds
 ([settings-levels.md](settings-levels.md)).
 
+A limit may be set for everyone: `rules.commands: only ask`. It holds as `ask` does, and says that no workspace or project
+decides otherwise. A stricter word that one of them has still counts: nothing in a file makes an agent ask less. Every limit
+but `sandbox.off` can be written so. For now it is only read: the page and the API do not write it, and leave it as it is when
+they change something else there. A Workroom from before it was read does not use an `org.md` that has it.
+
 `sandbox.off` is the one limit that reaches past its organization. What runs without a sandbox can read every
 organization's files, so the strictest one on the computer holds for all of them, and an `org.md` that cannot be read
 counts as `never` ([Without a sandbox](#without-a-sandbox)).
@@ -1138,7 +1143,7 @@ take the answers back on the project's page then.
 
 **A workspace is a part of an organization**, such as its marketing or its research, and holds some of its projects. It is a
 folder in the organization's `workspaces/` (for the built-in one, `workspaces/` beside the settings file) with one file,
-`workspace.md`: a header with `schema_version: 1`, `name` and, if you like, `about`. Its projects name it beside their organization:
+`workspace.md`: a header with `schema_version: 1`, `name` and, if you like, `about`, limits and notes (below). Its projects name it beside their organization:
 
 ```
 [projects."/srv/work/letter"]
@@ -1167,14 +1172,48 @@ of the open organization counts as all of them. Needs you, the bell and their co
 and the Overview says how much waits for you outside the workspace on show. A link to a project's board opens that
 project, whatever is chosen. On Usage the figures are the workspace's and the budgets are not split.
 
-A workspace sorts projects and does nothing else. It changes nothing its agents are told or may do, so a file with any
-other key, or with text after the header, is said and not used, and "Before you start" is not asked again. It keeps nothing
-apart either: that is what an organization is for. A project that you move to another organization on the page or with
+**A workspace may ask for more than its organization does.** Its `workspace.md` may have an organization's limits, with the
+same words, and standing notes after the header:
+
+```
+---
+schema_version: 1
+name: Research
+rules.commands: ask
+---
+Name the source of every figure.
+```
+
+- The limits are `rules.edits`, `rules.commands`, `rules.read_commands`, `rules.other_tools`, `messages.reach` and
+  `sessions.reach`. `sandbox.off` is not one of them: it is about the whole computer. A file with any other key is said and
+  not used.
+- A limit only narrows. An agent has what the settings give it (the project's own value, or else this computer's), held to
+  the organization's limit and to the workspace's, whichever is stricter. So an organization can let commands through and one
+  of its workspaces ask before each. "Before you start" is not asked again.
+- It holds from the next request on, also for a turn that runs: when you change the file, and when you put a project in the
+  workspace. A task that changes other projects too is held by each one's workspace, and a project's coordinator by its
+  project's.
+- The author agent of a task is told the workspace's notes right after its organization's. The task keeps the workspace's name
+  and notes as they were when it was made, and `task.create` in the record holds them as `workspace_notes` (for a coordinator,
+  `lead.set` does). An agent of the kind Model only is not told them, as it is not told its organization's: the task keeps
+  them all the same, and "Why it works this way" does not say that its agent is told them.
+- Where a project names a workspace that its organization does not have, or whose file cannot be used, its agents are held as
+  strictly as a limit goes: each of the four rules is at least "Ask", and they reach no other item. As with any "Ask", what
+  you allowed for good and a task set to accept edits still go through, and what your settings refuse stays refused. A file
+  that cannot be read must never let an agent do more. The same goes for a workspace that is reached through a link, since what is behind a link can be a place
+  where an agent writes. The project's settings, and "Why it works this way" on a task, say why. In the lists such a project
+  counts as in none.
+- No agent in a sandbox can write these files: the settings folder is not shown to it.
+
+For now Workroom only reads these limits and notes: you write them in a text editor, and no form or request of the page's sets
+them. A Workroom from before they were read takes such a file for a wrong one, uses nothing of it and lets its projects go on
+with looser rules. So take them out of the file, or set the same rules on each project, before you go back to one.
+
+A workspace keeps nothing apart: that is what an organization is for. A project that you move to another organization on the page or with
 `workroom config` leaves its workspace in the same save. If you change its `org` in the settings file by hand, take its
-`workspace` line out too: Workroom leaves the word there. A project whose workspace is not there or cannot be used counts as
-in none. A workspace is not removed while a project is in it, and a new one takes its id from its name: one that is taken is
+`workspace` line out too: Workroom leaves the word there. A workspace is not removed while a project is in it, and a new one takes its id from its name: one that is taken is
 refused. A folder without a `workspace.md` is no workspace. Where a workspace's folder, or `workspaces` itself, is a link to
-somewhere else, Workroom reads what is there and changes nothing. `GET /api/orgs` and `workroom config orgs` list them.
+somewhere else, Workroom lists what is there and changes nothing. `GET /api/orgs` and `workroom config orgs` list them.
 
 **The notes reach the author.** The author agent of each task made in an organization is told that organization's
 standing notes: with Workroom's own note, before its named agent's instructions and the project's `CLAUDE.md` and
@@ -1212,7 +1251,7 @@ Over the API, each change in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), its `workspaces` (`id`, `name`, `about` and `projects`, or `ok: false` with the `problem`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
+| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), `only` with the keys of those set for everyone, if any, its `workspaces` (`id`, `name`, `about` and `projects`, or `ok: false` with the `problem`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
 | `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits", "accounts"}`. Without an id it is named after its name. `accounts` lists the ids of the accounts it may use: every other account that all organizations may use is then for the ones there are now (its `orgs`), and a picked one that only some may use is for this one too. Without `accounts` it may use every account that names no organization. The computer's own logins are everyone's. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
 | `POST /api/orgs/ID` | Change `name`, `about`, `notes` or `limits`; a key left out stays. In `limits` a key with an empty word (or `null`) takes that limit out, and one not named stays; a key that is not a limit, or a word its setting does not know, is refused (400). For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/initiative` | Setup's question, how much its agents decide on their own: `{"choice": "finish" | "ask" | ""}` writes that answer as the first paragraph of its notes ("How much agents decide on their own: ..."), replacing the one there, or takes it out; the record has it as a change of the notes. `GET /api/orgs` gives each organization's `initiative`: the choice, `own` for a paragraph the person reworded, or empty. Workroom has no answer of its own |
@@ -2348,7 +2387,7 @@ contents.
 
 ### Reply to the exact words
 
-Mark words in an agent's answer, or lines of a task's change under Changes, and press **Reply to this**: say what you
+Mark words in an agent's answer, lines of a task's change under Changes, or a place in a document it wrote, and press **Reply to this**: say what you
 think of them, and press **Add**. They stand above the reply box, in the order of the conversation or the file, until you send
 the message; with nothing else in the box they go alone. **Send** in the small box sends at once. At most 20 places go with one
 message, each with up to 4,000 characters.
@@ -2356,11 +2395,19 @@ message, each with up to 4,000 characters.
 - Lines are marked with the mouse, by a press on a line's number (with Shift, up to that line), or with the arrow keys
   once the lines have the keyboard: Shift takes more along, Enter replies. They always go whole, with lines taken out and
   lines that did not change too. The [key](keyboard.md) Ctrl F2 opens the box for what is marked.
-- A press on a marked place, above the box or in the message you sent, brings its words back into view. Lines the agent has
-  changed since are not there any more, and the page says so.
-- What you marked is kept with the words you have not sent, in this browser's tab.
+- Where a file under Changes is shown as what it is (its Preview), mark the words themselves: in a Markdown file, or a Word
+  document. With the keyboard there, Up and Down mark one paragraph after another, Shift takes more along, Enter replies.
+  The place is the nearest heading and the paragraph's number, or its lines in the file where that is plain text.
+- In a table, a CSV file or a sheet of an Excel workbook, mark one cell or a block of them: with a drag of the mouse, with
+  the arrow keys and Shift, or by touch with a tap and then the handle at the cell's corner. They are named as in a
+  spreadsheet, B4 or B4 to C9, with the sheet; the agent gets their values as a small table. A picture, and a file that can
+  only be saved, have nothing to mark.
+- A press on a marked place, above the box or in the message you sent, brings its words back into view. Where the agent has
+  changed them since, the page says so.
+- What you marked is kept with the words you have not sent, in this browser's tab. When the agent ends a turn while you
+  write about a file, the file is read anew, and what you wrote goes into your reply.
 - Every agent program gets the same text: each place is quoted, with `>` before every line of it, and says where it is from: an
-  answer in this conversation, or the file, its lines and the commit you read them at, and that the file has changed since
+  answer in this conversation, or the file, its lines, paragraph or cells and the commit you read them at, and that the file has changed since
   when it has. Your own remark follows each. Words that came from a file or an agent cannot end their own quotation, so
   they are not taken for yours.
 - The conversation shows what you marked with your message. The record says only how many places went with it.

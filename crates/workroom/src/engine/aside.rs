@@ -358,9 +358,9 @@ impl Engine {
             let id = db::insert(
                 &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, branch, worktree, base_sha, head_sha, kind, runs_program, model, effort, mode, \
-                 named_agent, agent_name, agent_notes, org, org_name, org_notes, workflow, person_id, made_by_id, side_of, source, created_ts) \
+                 named_agent, agent_name, agent_notes, org, org_name, org_notes, workspace_name, workspace_notes, workflow, person_id, made_by_id, side_of, source, created_ts) \
                  SELECT project_id, ?2, ?3, 'idle', branch, worktree, base_sha, head_sha, kind, runs_program, model, effort, 'ask', \
-                 named_agent, agent_name, agent_notes, org, org_name, org_notes, ?4, person_id, made_by_id, id, ?5, ?6 FROM tasks WHERE id = ?1",
+                 named_agent, agent_name, agent_notes, org, org_name, org_notes, workspace_name, workspace_notes, ?4, person_id, made_by_id, id, ?5, ?6 FROM tasks WHERE id = ?1",
                 params![task_id, subject_line(text, 80), text, crate::workflows::BUILTIN, source, now()],
             )?;
             db::insert(

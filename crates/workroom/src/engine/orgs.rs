@@ -91,39 +91,20 @@ fn picked_accounts(asked: &Value) -> R<Option<Vec<String>>> {
 }
 
 impl Engine {
-    /// The limits of an organization, as its `org.md` says now: what its agents' rules and reach are held to. One
-    /// that is not there limits nothing. One whose file cannot be used limits as far as a limit goes (every rule
-    /// asks, no other item is reached), since what it would hold them to cannot be read: nothing of a broken file
-    /// lets an agent do more.
-    pub(super) fn org_limits(&self, org: &str) -> Org {
-        match usable(if org.is_empty() { DEFAULT } else { org }) {
-            Ok(o) => o,
-            Err(e) if e.status == 404 => Org::builtin(),
-            Err(_) => Org {
-                limits: orgs::LIMIT_KEYS
-                    .iter()
-                    .map(|k| (k.to_string(), orgs::strictest(k).to_string()))
-                    .collect(),
-                ..Org::builtin()
-            },
-        }
-    }
-
-    /// A reach of the settings (`messages.reach`, `sessions.reach`) as the organization of a task lets its agent
-    /// have it ([`Org::reach_cap`]).
+    /// A reach of the settings (`messages.reach`, `sessions.reach`) as what holds a task lets its agent have it
+    /// ([`Engine::holds_task`]). None at all where that cannot be read.
     pub(super) fn reach_of_task(&self, task_id: i64, key: &str, settings: &str) -> String {
-        self.org_limits(&self.org_of_task(task_id))
-            .reach_cap(key, settings)
-            .to_string()
+        let holds = self.task(task_id).and_then(|task| self.holds_task(&task));
+        holds.map_or_else(|_| "off".to_string(), |holds| holds.reach(key, settings))
     }
 
-    /// `messages.reach` for the agent at work on a task, as its organization lets it have it.
+    /// `messages.reach` for the agent at work on a task, as its organization and its workspace let it have it.
     pub(super) fn messages_reach_of(&self, task_id: i64) -> String {
         let settings = self.agents().messages_reach;
         self.reach_of_task(task_id, crate::settings::MESSAGES_REACH, settings)
     }
 
-    /// `sessions.reach` for the agent at work on a task, as its organization lets it have it.
+    /// `sessions.reach` for the agent at work on a task, as its organization and its workspace let it have it.
     pub(super) fn sessions_reach_of(&self, task_id: i64) -> String {
         let settings = self.agents().sessions_reach;
         self.reach_of_task(task_id, crate::settings::SESSIONS_REACH, settings)
@@ -260,6 +241,7 @@ impl Engine {
             about: text("about"),
             notes: text("notes").replace("\r\n", "\n"),
             limits: limits_of(&body["limits"], &[])?,
+            only: Vec::new(),
         };
         org.check().map_err(|why| no(400, why))?;
         let picked = picked_accounts(&body["accounts"])?;
@@ -388,12 +370,17 @@ impl Engine {
             Some(v) => v.as_str().unwrap_or("").trim().replace("\r\n", "\n"),
             None => was.to_string(),
         };
+        let limits = limits_of(&body["limits"], &was.limits)?;
+        // What the person wrote there as set for everyone stays so, while there is a limit to be.
+        let mut only = was.only.clone();
+        only.retain(|key| limits.iter().any(|(k, _)| k == key));
         let org = Org {
             id: id.to_string(),
             name: pick("name", &was.name),
             about: pick("about", &was.about),
             notes: pick("notes", &was.notes),
-            limits: limits_of(&body["limits"], &was.limits)?,
+            limits,
+            only,
         };
         org.check().map_err(|why| no(400, why))?;
         if org == was {

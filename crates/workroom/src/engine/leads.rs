@@ -350,12 +350,20 @@ impl Engine {
             task = id;
             started = s;
         }
+        let mut detail = json!({"project": project_id, "name": project["name"], "on": on, "agent": agent, "may": may,
+                   "wakes": wakes, "task": task, "new": make});
+        // What a new one is told of its workspace: its `task.create` was written before it was the project's.
+        if let Some(t) = self.task(task).ok().filter(|_| make) {
+            if !t.workspace_notes.is_empty() {
+                detail["workspace_notes"] =
+                    json!({"name": t.workspace_name, "notes": t.workspace_notes});
+            }
+        }
         self.happened(
             "person",
             "lead.set",
             &format!("project/{project_id}"),
-            json!({"project": project_id, "name": project["name"], "on": on, "agent": agent, "may": may,
-                   "wakes": wakes, "task": task, "new": make}),
+            detail,
         );
         self.emit(0, 0, "state", json!({"project": project_id}));
         Ok(
@@ -381,11 +389,13 @@ impl Engine {
         }
         let made = self.create_task(&body)?;
         let id = made["id"].as_i64().unwrap_or(0);
+        // A quick chat is in no workspace: this one speaks for the project, so it is told what the project's tasks are.
+        let (workspace, notes) = self.workspace_told(project.folder());
         self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET lead_of = ?1 WHERE id = ?2",
-                params![project_id, id],
+                "UPDATE tasks SET lead_of = ?1, workspace_name = ?3, workspace_notes = ?4 WHERE id = ?2",
+                params![project_id, id, workspace, notes],
             )?;
             db::exec(
                 c,

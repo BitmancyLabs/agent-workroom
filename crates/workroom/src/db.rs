@@ -703,6 +703,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // that organization's name and standing notes as they were when the task was made: what its author is told
         ("tasks", "org_name"),
         ("tasks", "org_notes"),
+        // the same of the workspace its project was in then (`engine/holds.rs`); empty is none
+        ("tasks", "workspace_name"),
+        ("tasks", "workspace_notes"),
         // the goal of its organization the task is in, by its file's id (`crate::goals`); empty is none. Its name and
         // notes as they were when the task was put in it: what its agent is told
         ("tasks", "goal"),
