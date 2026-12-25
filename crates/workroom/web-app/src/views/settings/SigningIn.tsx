@@ -2,7 +2,7 @@
 // the password, and its backup code (BackupCode.tsx). On the computer that runs Workroom the page needs no sign-in, and has the same part.
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Field, Refusal, TextInput } from "@/components/app/form";
+import { Field, Refusal, sayWrong, TextInput } from "@/components/app/form";
 import { Button } from "@/components/ui/button";
 import { ShownCode } from "@/components/app/shown-code";
 import { logAction } from "@/components/workbench/log";
@@ -122,10 +122,7 @@ function ChangePassword({ here, hasCode, onCode }: { here: boolean; hasCode: boo
   const form = useRef<HTMLFormElement>(null);
   // Closed, Settings keeps nothing of what was typed.
   useEffect(() => onShown(byId("settings"), () => { if (byId("settings")?.hidden) { setTyped(EMPTY); setSeen(false); setSaid(""); setWrong({}); } }), []);
-  const refuse = (w: typeof wrong) => {
-    setWrong(w);
-    requestAnimationFrame(() => form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
-  };
+  const refuse = (w: typeof wrong) => sayWrong(form, () => setWrong(w));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;

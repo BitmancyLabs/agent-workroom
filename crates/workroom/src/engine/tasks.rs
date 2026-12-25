@@ -1448,6 +1448,14 @@ impl Engine {
         self.happened("person", "task.reopen", &subject(task_id), detail);
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
         if was_merged {
+            let turn = self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT COALESCE(MAX(t.id), 0) AS id FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ?1",
+                    params![task_id],
+                )
+            });
+            let turn = turn.ok().flatten().map_or(Value::Null, |t| t["id"].clone());
             // What comes now is new work on top of what was merged: its commits say what it is, not the old title.
             self.flow_keep(
                 task_id,
@@ -1455,7 +1463,7 @@ impl Engine {
                 &json!({"message": subject_line(
                     message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""),
                     200,
-                ), "ts": now(), "base": base_sha}),
+                ), "ts": now(), "turn": turn, "base": base_sha}),
             );
         }
         let mut preface = preface;

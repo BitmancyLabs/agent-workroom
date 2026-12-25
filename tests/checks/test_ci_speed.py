@@ -290,6 +290,12 @@ class RunNobodyWaitsForTest(unittest.TestCase):
                            "GITHUB_SERVER_URL": "https://example.com", "GITHUB_REPOSITORY": "a/b"}
                     self.assertEqual(subprocess.run(["bash", script], env=env, capture_output=True).returncode, code)
 
+    def test_a_fetch_that_stands_still_is_given_up_and_tried_again(self):
+        text = (ROOT / ".github/workflows/ci.yml").read_text()
+        waits = int(re.search(r"^env:\n(?:  .*\n)*  GIT_HTTP_LOW_SPEED_LIMIT: 1000\n  GIT_HTTP_LOW_SPEED_TIME: (\d+)\n", text, re.M)[1])
+        # Twice in the time of the shortest job, with the checkout action's rest of up to 20 seconds after each.
+        self.assertLess(2 * (waits + 20), 60 * min(map(int, re.findall(r"timeout-minutes: (\d+)", text))) - 60)
+
     def test_the_jobs_that_take_minutes_ask_first(self):
         text = (ROOT / ".github/workflows/ci.yml").read_text()
         for job in ("lint", "flow", "page", "phone", "old-git"):

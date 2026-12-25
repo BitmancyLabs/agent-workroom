@@ -191,8 +191,7 @@ try {
   };
   const stopAnswering = b.listen(answering);
   const errorsBefore = b.errors.length;
-  await b.send("Page.reload", {});
-  await b.until("!!document.querySelector('[data-wb-crash]')", "the crash panel", 20000).catch(() => {});
+  await b.reload("!!document.querySelector('[data-wb-crash]')", 20000).catch(() => {});
   const panel = await b.evaluate("document.querySelector('[data-wb-crash]')?.innerText ?? ''");
   ok(/Something went wrong/.test(panel) && /Try again/.test(panel) && /Reload the page/.test(panel),
     "a part of the page that cannot be drawn shows a panel that says so, with Try again and Reload the page, not an empty page", panel || await b.evaluate("document.querySelector('#app')?.outerHTML.slice(0, 300) ?? ''"));

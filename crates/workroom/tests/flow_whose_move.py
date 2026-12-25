@@ -115,8 +115,9 @@ def whose_move(base, others):
           "the two endings say what became of the work, each in its own words", ends)
     h.prompt(asked, "say Still the disk.")
     v = h.wait(asked, lambda v: idle(v) and "Still the disk." in says(v))
-    check((pathlib.Path(v["task"]["worktree"]) / "price.txt").exists() and asked in state()[0]["tasks"],
-          "a message opens it again, from the project as it is now", json.dumps(v["task"])[:400])
+    # A turn that has ended is followed by a moment in which the task still counts as at work.
+    until(lambda: asked in state()[0]["tasks"], "the task to be the person's again")
+    check((pathlib.Path(v["task"]["worktree"]) / "price.txt").exists(), "a message opens it again, from the project as it is now", json.dumps(v["task"])[:400])
 
     # --------------------------------------------------------------------- Finish, and the line of finished work
     scripts, persons = (start(f"writenow {f} 1", title, driver="review-script") for f, title in (("s.txt", "By script"), ("p.txt", "By person")))

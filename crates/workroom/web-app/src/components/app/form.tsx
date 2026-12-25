@@ -1,7 +1,8 @@
 // The parts every form of the page is drawn with: a dialog that holds one form, a labelled field, a text input sized for
 // it, a short choice drawn as pills, and the server's refusal said inside the form. Built from shadcn/ui; the page's own,
 // not the design source's kit (components/workbench), which is a copy.
-import { useEffect, useId, useRef, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type FormEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -19,6 +20,13 @@ export function Refusal({ text, id }: { text: string | null | undefined; id?: st
       <AlertTriangle className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">{text}</span>
     </p>
   );
+}
+
+/** Draw what is wrong in a form (`say`), and put the focus into the first field it is about. Drawn at once: what the server
+ *  answered is otherwise drawn a moment later, on a slow computer after the next frame, and the focus finds no such field. */
+export function sayWrong(form: RefObject<HTMLFormElement | null>, say: () => void) {
+  flushSync(say);
+  form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
 }
 
 /** A dialog that holds one form: its title, a line of what it does, the fields, then Cancel and the one action, which stay

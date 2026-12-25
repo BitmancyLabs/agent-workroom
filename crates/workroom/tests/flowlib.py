@@ -266,11 +266,11 @@ class Workroom:
         """Finish (merge) a task as the page does: naming the commit its diff shows. Returns (status, answer)."""
         return self.call("POST", f"/api/tasks/{tid}/merge", {"head": self.ok("GET", f"/api/tasks/{tid}/diff")["head"], **more})
 
-    def goes_in(self, tid):
-        """Finish a task the line has just given back to the person, and wait until its work is in. Returns Finish's
+    def goes_in(self, tid, **more):
+        """Finish a task just after the line had to do with it or its project, and wait until its work is in. Returns Finish's
         (status, answer). While the line still ends its look, Finish answers `in_line` and the work goes in a moment
         later: nothing is wrong, and who reads the project's files at once is too early."""
-        status, said = self.finish(tid)
+        status, said = self.finish(tid, **more)
         if status == 200 and said.get("in_line"):
             self.wait(tid, lambda v: v["task"]["state"] == "merged")
         return status, said

@@ -594,12 +594,7 @@ fn summarize(tool: &str, input: &Value) -> String {
 /// first process of a sandbox does not act on, and then waits a minute and a half before it ends them; a stop that
 /// meets a sandbox while it is still being set up would hang that long. This is always called first.
 fn kill_unit(unit: &str) {
-    let _ = Command::new(fence::session::SYSTEMCTL)
-        .args(["--user", "kill", "--signal=SIGKILL", unit])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    systemctl(&["kill", "--signal=SIGKILL", unit]);
 }
 
 /// End the agent's program and everything started under it. The program leads a process group of its own (see
@@ -668,8 +663,28 @@ fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>, max: usize) -> Line {
 /// Take a scope that has ended out of systemd's list. A scope whose program was ended while the scope was still
 /// being made is kept there as "failed" until someone clears it; Workroom clears its own.
 fn forget_unit(unit: &str) {
-    let _ = Command::new(fence::session::SYSTEMCTL)
-        .args(["--user", "reset-failed", unit])
+    systemctl(&["reset-failed", unit]);
+}
+
+/// End what may be left of the scope of a turn's program that was killed, once the program has been waited for.
+///
+/// A stop may kill the program while it still asks systemd for the scope. systemd then puts the dead program, which
+/// nothing had waited for yet, into the scope, never hears that the scope is empty, and keeps it as active for good; the
+/// order to end it that came with the stop was too early to find it. Now that the program has been waited for, nothing can
+/// be put into the scope any more.
+///
+/// Only before the session is said to be idle: the next turn's scope may have the same name.
+fn end_killed_unit(unit: &str) {
+    // Not waited for: a scope with nothing in it ends at once.
+    systemctl(&["stop", "--no-block", unit]);
+}
+
+/// Ask this user's systemd for something. What it says is not read: the scope may be gone already.
+fn systemctl(args: &[&str]) {
+    let program = test_hook!("WORKROOM_TEST_SYSTEMCTL");
+    let _ = Command::new(program.as_deref().unwrap_or(fence::session::SYSTEMCTL))
+        .arg("--user")
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

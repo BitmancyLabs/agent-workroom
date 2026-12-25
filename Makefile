@@ -127,7 +127,7 @@ PAGE_JOBS ?= 3
 PAGE_SHARD ?=
 test-page: page-built
 	cargo build --locked --workspace
-	$(PYTHON) scripts/side_by_side.py --jobs $(PAGE_JOBS) $(if $(PAGE_SHARD),--shard $(PAGE_SHARD)) $(foreach f,crates/workroom/tests/page.mjs $(sort $(wildcard crates/workroom/tests/pages-*.mjs)),"node $(f) target/debug/workroom")
+	$(PYTHON) scripts/side_by_side.py --second-go --jobs $(PAGE_JOBS) $(if $(PAGE_SHARD),--shard $(PAGE_SHARD)) $(foreach f,crates/workroom/tests/page.mjs $(sort $(wildcard crates/workroom/tests/pages-*.mjs)),"node $(f) target/debug/workroom")
 
 # Every tab, button and menu of the page tapped as a finger taps it, on phone sizes, in Chromium and, where it is
 # installed, WebKit (Safari's engine). CI installs WebKit; elsewhere a missing WebKit is said and skipped.
