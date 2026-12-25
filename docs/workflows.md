@@ -588,6 +588,9 @@ is one answer for a step, whoever starts the turn. What follows from it:
 - What the turn may do with the work is the step's `access`, as for every turn that starts in the step. An
   agent that only read in its own step does not get the work to change in the next one, because it is not the
   agent of the next one.
+- The model, the thinking level and the mode you pick in the reply box are for **the item's own agent**, from its next
+  turn, also while a step's agent is on the item. That one goes by its own page. Where its page names no mode, it
+  works in the mode the item was made with, or in a stricter one you picked since: a freer one never reaches it.
 - `GET /api/tasks/N` says who it would be before you write, as `workflow.reply_to`: `agent` (a named agent's id,
   empty for the project's own), `name`, `account`, `of` (`step`, `item`, or `workflow` when the step's `comment`
   list starts no agent), `access` (`write`, `read` or `try`), `step`, and `by` (`comment` when the step's `comment` list

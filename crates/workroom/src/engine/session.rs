@@ -336,12 +336,17 @@ impl Engine {
     /// The person approved the agent's plan: a task in plan mode leaves it, for the mode that asks before edits, as
     /// the agent program itself does. Its next turns start out of plan mode; the turn that runs no longer refuses
     /// changes for it (`Live::plan_approved`), and each goes to the rules and grants.
-    fn leave_plan_mode(&self, task_id: i64) -> R<()> {
+    pub(super) fn leave_plan_mode(&self, task_id: i64) -> R<()> {
         let task = self.task(task_id)?;
         if task.mode != "plan" {
             return Ok(());
         }
-        self.put_choice(task_id, "mode", "ask")?;
+        let row = self.row("tasks", task_id)?;
+        let who = match row["agent_name"].as_str() {
+            Some(name) if who_runs::another_is_on(&row) && !name.is_empty() => name,
+            _ => "the task",
+        };
+        self.put_out_of_plan(task_id)?;
         self.happened(
             "person",
             "task.config",
@@ -352,7 +357,7 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": "You approved the plan, so the task left plan mode: the mode is now asks before edits, and each change follows your rules for edits.",
+            json!({"text": format!("You approved the plan, so {who} left plan mode: the mode is now asks before edits, and each change follows your rules for edits."),
                 "config": true}),
         );
         Ok(())

@@ -32,7 +32,7 @@ import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
 import { AskCard } from "./Asks";
-import { chatView, contextOf, pastTasks, reportOf, steersIn } from "./chatView";
+import { chatView, contextOf, pastTasks, reportOf, steersIn, withChoice } from "./chatView";
 import { AttachedChip, BlockView } from "./Conversation";
 import { buildConversation, nowDoing, STREAM_KINDS, type Block, type Ev, type TurnAccess } from "./conversation";
 import { Details } from "./Details";
@@ -504,10 +504,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     // The model, thinking or mode picked shows at once on its button; a refusal puts the one before back and says why.
     config: async (body, w) => {
       const before: any = queryClient.getQueryData(["task", id]);
-      if (before) queryClient.setQueryData(["task", id], { ...before, task: { ...before.task, ...body } });
+      if (before) queryClient.setQueryData(["task", id], { ...before, task: withChoice(before.task, body) });
       const r: any = await act(() => api("POST", `/api/tasks/${id}/config`, body), w);
       if (r) queryClient.setQueryData(["task", id], (old: any) => (old ? { ...old, ...r } : old));
-      else if (before) queryClient.setQueryData(["task", id], (old: any) => (old ? { ...old, task: { ...old.task, ...Object.fromEntries(Object.keys(body).map((k) => [k, before.task[k]])) } } : old));
+      else if (before) queryClient.setQueryData(["task", id], (old: any) => (old ? { ...old, task: { ...old.task, ...Object.fromEntries([...Object.keys(body), "own_agent"].map((k) => [k, before.task[k]])) } } : old));
     },
     // Another agent or account, asked first: its conversation is a new one. A task its account's limit stopped goes on.
     agent: async (word, name) => { if (await confirm(moveAsk(name, !!v.account_stop))) await moveTask(id, word, !!v.account_stop); },

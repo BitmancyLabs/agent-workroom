@@ -162,15 +162,13 @@ impl Engine {
         if kind == task.kind && from_agent.is_some() {
             return self.task_view(task_id);
         }
-        let mode = if task.mode == "accept-edits" && agent.rules.edits == agent::rules::Answer::Deny
-        {
-            "ask"
-        } else {
-            task.mode.as_str()
-        };
+        // To an agent that may change no file, the task's mode and the one kept of its own agent ask at least.
+        let free = task.mode == "accept-edits"
+            || who_runs::own_in(&row).is_some_and(|own| own["mode"] == "accept-edits");
+        let mode = (free && agent.rules.edits == agent::rules::Answer::Deny).then_some("ask");
         // Its workflow gives it back to the agent the person chose, not to the one before.
         let to = RunsAs::of(&kind, &agent);
-        let other_kind = self.run_task_as(&row, &to, (true, true), Some(mode))?;
+        let other_kind = self.run_task_as(&row, &to, (true, true), mode)?;
         // An agent that is the first to work on the task takes nothing over.
         let begun = self
             .db(|c| {
@@ -197,7 +195,7 @@ impl Engine {
             "task.runs_as",
             &subject(task_id),
             json!({"from": from, "to": agent.id, "kind": kind, "model_reset": other_kind, "goes_on": undone.is_some() || in_line,
-                "mode": if mode != task.mode { json!(mode) } else { Value::Null }}),
+                "mode": mode}),
         );
         let to_name = self.account_name(&agent.id);
         let reset = if other_kind {
@@ -205,7 +203,7 @@ impl Engine {
         } else {
             ""
         };
-        let ask = if mode != task.mode {
+        let ask = if mode.is_some() {
             " Your rules do not let it change files without asking, so it asks first."
         } else {
             ""

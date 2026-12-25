@@ -42,6 +42,7 @@ export type View = {
   placeholder: string; sendTitle: string;
   mode: { ico: string; words: string; short: string; cls: string; title: string };
   modeMenu: { head: string; items: Choice[] };
+  when: string; // when a choice of these menus applies, and to whom where that is not the agent that replies
   // The agent or account the task runs as, and the others it can be switched to.
   agent: { main: string; title: string; items: Choice[]; foot: string };
   model: { main: string; sub: string; short: string; title: string };
@@ -529,7 +530,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
           <Menu kind="mode" open={open} setOpen={setOpen} trigger={
             <DropdownMenuTrigger id="cm-mode" className={`cm-tb ${v.mode.cls}${v.mode.short ? " has-short" : ""}`} disabled={v.closed} title={v.mode.title}><Label ico={v.mode.ico} main={v.mode.words} short={v.mode.short} /></DropdownMenuTrigger>}>
             <Head>{v.modeMenu.head}</Head>
-            {v.modeMenu.items.map((c) => <Opt key={c.value} c={c} attr={{ "data-mode": c.value }} onClick={() => bridge.config({ mode: c.value }, `${c.name}, from the next turn.`)} />)}
+            {v.modeMenu.items.map((c) => <Opt key={c.value} c={c} attr={{ "data-mode": c.value }} onClick={() => bridge.config({ mode: c.value }, `${c.name}, ${v.when}.`)} />)}
           </Menu>
           <span className="grow" />
           {ctx ? (
@@ -556,7 +557,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
             <Head>{v.modelMenu.head}</Head>
             {models.map((c) => <Opt key={c.value || "default"} c={c} attr={{ "data-model": c.value }}
               star={c.value ? <FavStar name={c.name} on={favs.includes(c.value)} toggle={() => toggleFav(c.value)} /> : undefined}
-              onClick={() => bridge.config({ model: c.value }, c.value ? `Model: ${c.name}, from the next turn.` : "Model: the agent's default, from the next turn.")} />)}
+              onClick={() => bridge.config({ model: c.value }, c.value ? `Model: ${c.name}, ${v.when}.` : `Model: the agent's default, ${v.when}.`)} />)}
             {v.modelMenu.note ? <Foot>{v.modelMenu.note}</Foot> : null}
             <DropdownMenuSeparator />
             {v.modelMenu.items.length > 2 ? <Foot>Star a model to keep it at the top of this list.</Foot> : null}
@@ -570,7 +571,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
                 <Brain className="size-3.5 shrink-0" aria-hidden="true" /><Label main={v.effort.main} /></DropdownMenuTrigger>}>
               <Head>Thinking · how hard the model works on each turn</Head>
               {v.modelMenu.efforts.map((e) => <Opt key={e.value || "default"} c={e} attr={{ "data-effort": e.value }}
-                onClick={() => bridge.config({ effort: e.value }, e.value ? `Thinking: ${e.name}, from the next turn.` : "Thinking: the agent's default, from the next turn.")} />)}
+                onClick={() => bridge.config({ effort: e.value }, e.value ? `Thinking: ${e.name}, ${v.when}.` : `Thinking: the agent's default, ${v.when}.`)} />)}
               {v.modelMenu.efforts.length ? <DropdownMenuSeparator /> : null}
               <Foot>{v.effort.why ?? "More thinking is slower and costs more. A change applies from the next turn."}</Foot>
             </Menu>

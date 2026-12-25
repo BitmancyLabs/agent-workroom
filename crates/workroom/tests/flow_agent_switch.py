@@ -12,6 +12,7 @@ def agent_switch(base, others):
         cfg = base / "as-settings" / "config.toml"
         (cfg.parent / "agents").mkdir(parents=True)
         (cfg.parent / "agents" / "helper.md").write_text("---\nname: Helper\nabout: Takes the second step\nkind: claude\nmode: ask\n---\nHelp.\n")
+        (cfg.parent / "agents" / "plain.md").write_text("---\nname: Plain\nabout: Its page names no mode\nkind: claude\n---\nHelp.\n")
         h = Workroom(base / "h-as", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
         project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-as"))})["id"]
         notes = lambda v: [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
@@ -66,5 +67,54 @@ def agent_switch(base, others):
               and sum("takes this turn" in n for n in notes(v)) == 1,
               "the next turn that starts is the step's agent's, in a new conversation, told what it takes over (and not the prompt again, which is its message): the refused one did not use that up",
               json.dumps({"took": [e["detail"] for e in took], "says": says(v)[-2:], "agent_on": v["task"]["agent_on"], "notes": notes(v)[-3:]})[:900])
+
+        # What the person chooses now is the item's: the step's agent does not take it along when the item leaves it.
+        v = h.ok("POST", f"/api/tasks/{b}/config", {"model": "opus"})
+        words = notes(v)[-1]
+        h.move(b, "first")
+        h.wait(b, rested)
+        h.ok("POST", f"/api/tasks/{b}/prompt", {"text": "heard"})
+        v = h.wait(b, lambda v: idle(v) and len(v["turns"]) >= 3)
+        check(words == "You set the model to Opus. It is for the item's own agent, from its next turn. Helper keeps the model and thinking level of its own page."
+              and v["task"]["agent_on"] is None and v["task"]["model"] == "opus",
+              "a model chosen while a step's agent is on the item is the item's own agent's when that one takes over again",
+              json.dumps({"words": words, "agent_on": v["task"]["agent_on"], "model": v["task"]["model"]}))
+
+        # A freer mode is for the item's own agent alone, also where the step's agent names none; a stricter one holds for both.
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("plainly", "work",
+            step_yaml("work", "Work", "active", agent="plain"),
+            step_yaml("own", "Own", "active"))})
+        c = h.new_task(project, "heard", title="Modes", workflow="plainly", mode="ask", start=True)
+        h.wait(c, idle)
+        modes = []
+        for mode in ("accept-edits", "plan"):
+            h.ok("POST", f"/api/tasks/{c}/config", {"mode": mode})
+            n = len(h.task(c)["turns"])
+            h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "heard"})
+            v = h.wait(c, lambda v: idle(v) and len(v["turns"]) > n)
+            modes.append((v["task"]["mode"], v["workflow"]["reply_to"]["mode"]))
+            if mode == "accept-edits":
+                h.move(c, "own")
+                h.wait(c, rested)
+                h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "heard"})
+                v = h.wait(c, lambda v: idle(v) and len(v["turns"]) > n + 1)
+                modes.append((v["task"]["mode"], v["task"]["agent_on"]))
+                h.move(c, "work")
+                h.wait(c, rested)
+        # Chosen before any step put an agent on the item: neither is that the step's agent's.
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("own-first", "own",
+            step_yaml("own", "Own", "active"),
+            step_yaml("work", "Work", "active", agent="plain"))})
+        d = h.new_task(project, "heard", title="Chosen first", workflow="own-first", mode="ask", start=True)
+        h.wait(d, lambda v: idle(v) and len(v["turns"]) == 1)
+        h.move(d, "work")
+        h.wait(d, rested)
+        h.ok("POST", f"/api/tasks/{d}/config", {"mode": "accept-edits"})
+        h.ok("POST", f"/api/tasks/{d}/prompt", {"text": "heard"})
+        v = h.wait(d, lambda v: idle(v) and len(v["turns"]) == 2)
+        check(v["task"]["agent_on"] is not None and v["task"]["mode"] == "ask", "a freer mode chosen before a step's agent ever worked on the item is not that agent's either",
+              json.dumps([v["task"]["agent_on"], v["task"]["mode"]]))
+        check(modes == [("ask", "ask"), ("accept-edits", None), ("plan", "plan")],
+              "a freer mode chosen for the item is its own agent's alone, and a stricter one the step's agent's too", json.dumps(modes))
     except Exception as e:
         check(False, f"the agent_switch part ran to its end ({type(e).__name__}: {e})")
