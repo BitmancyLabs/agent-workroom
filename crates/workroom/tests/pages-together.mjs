@@ -108,6 +108,10 @@ try {
   await b.until("!!document.querySelector('#main #composer [aria-placeholder*=\"Its work is in its projects\"]')", "the box of the finished task", 10000).catch(() => {});
   ok(/Its work is in its projects/.test(await inBox()), "finished, its box says where its work is", await inBox());
 
+  // Its details say the same of it as the box.
+  await b.wait("#d-standing", 10000); await b.until("/Its work is in/.test(document.querySelector('#d-standing').textContent)", "its details to say that it is in", 10000);
+  ok(/^Its work is in its projects$/.test(await said("#d-standing")), "and so do its details", await said("#d-standing"));
+
   // Nothing changed anywhere: it is closed, and that is what the page asks.
   const none = (await post("/api/tasks", { project_id: app, title: "Only asked", mode: "accept-edits", also: [login], prompt: "hello" })).id;
   await post(`/api/tasks/${none}/start`); await waitFor(async () => (await task(none)).task.state === "idle", "its turn", 40000);
