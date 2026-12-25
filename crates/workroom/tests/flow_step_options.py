@@ -121,8 +121,9 @@ def step_options(base, others):
         moves_by = lambda task: [(e["detail"]["from"], e["detail"]["to"]) for e in h.entries("task.move", task=task) if e["actor"] == who]
         running = lambda action: (lambda v: (v["workflow"]["running"] or {}).get("action") == action and v["task"]["worktree"] != "")
         # An agent's turn takes the commit it starts on a moment after the step says it runs the agent: until the
-        # turn is there, a commit by hand is one the agent starts from, not one made under it.
-        started = lambda action: (lambda v: running(action)(v) and (action != "start_agent" or any(t["state"] == "running" for t in v["turns"])))
+        # turn is there, a commit by hand is one the agent starts from, not one made under it. And a command first waits
+        # for its place: one whose branch moves while it waits is not run at all.
+        started = lambda action: (lambda v: running(action)(v) and not v["workflow"]["running"].get("waits") and (action != "start_agent" or any(t["state"] == "running" for t in v["turns"])))
         def by_hand(task, action):
             """Commit on the item's branch by hand while `action` runs on it; the commits before and after."""
             wt = pathlib.Path(h.wait(task, started(action))["task"]["worktree"])

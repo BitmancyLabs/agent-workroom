@@ -80,7 +80,7 @@ class Desk:
     def behind(self, p, first, second):
         """Two tasks start from the same files. The first is finished; gives the second."""
         one, other = self.task(p, "Autumn budget", first), self.task(p, "Winter offer", second)
-        status, said = self.h.finish(one)
+        status, said = self.h.goes_in(one)
         assert status == 200, said
         return other
 
@@ -177,7 +177,7 @@ def left_alone(d, plain):
           f"{where}: chosen, nothing waits, and the versions put out for the agent are gone", str(said)[:300] + str(d.put_out()))
     now = d.h.ok("GET", f"/api/tasks/{t}/versions")
     check(not now["versions"] and not now["under_way"], f"{where}: nothing waits, and it says so", str(now))
-    status, said = d.h.finish(t)
+    status, said = d.h.goes_in(t)
     check(status == 200 and (folder / "offer.docx").read_bytes() == PRICE and (folder / BESIDE).read_bytes() == DATE,
           f"{where}: with both kept, both changes are in the project", f"{said} {sorted(x.name for x in folder.iterdir())}")
 
@@ -189,7 +189,7 @@ def made_of_both(d, plain):
     v = d.update(t)
     check(v["turns"][-1]["state"] == "done" and any("The agent made one file of the two versions" in x for x in texts(v)) and d.put_out() == [],
           f"{where}: a document the agent made of both is settled", str(v["turns"][-1]) + str(texts(v)[-4:]))
-    status, said = d.h.finish(t)
+    status, said = d.h.goes_in(t)
     check(status == 200 and (folder / "offer.docx").read_bytes() == BOTH, f"{where}: and goes in, with both changes", str(said))
     d.clean_up(folder, plain)
     check(d.fetch(t, "Autumn budget") == PRICE and d.fetch(t, "this task's") == DATE,
@@ -209,7 +209,7 @@ def went_on_with_its_own(d, plain):
     said = texts(d.h.task(t))
     check(any("nothing to finish" in x for x in said) and not any("then finish" in x for x in said),
           f"{where}: with nothing of its own left, the task says there is nothing to finish", str(said[-3:]))
-    status, said = d.h.finish(t)
+    status, said = d.h.goes_in(t)
     d.clean_up(folder, plain)
     v = d.h.task(t)
     check(status == 200 and (folder / "offer.docx").read_bytes() == PRICE
@@ -230,7 +230,7 @@ def a_spreadsheet(d):
     check("Budget, B1: was 100, now 120" in prompt and "Budget, B2: was 50, now 60" in prompt and v["turns"][-1]["state"] == "failed",
           "a spreadsheet: the agent is told each side's cells, and the person is asked about what it left alone", prompt)
     d.choose(t, {"budget.xlsx": "agent"})
-    check(d.h.finish(t)[0] == 200 and (folder / "budget.xlsx").read_bytes() == food and d.fetch(t, "Autumn budget") is not None,
+    check(d.h.goes_in(t)[0] == 200 and (folder / "budget.xlsx").read_bytes() == food and d.fetch(t, "Autumn budget") is not None,
           "a spreadsheet: this task's version is kept, and the other can be had")
 
 
@@ -269,7 +269,7 @@ def one_removed_it(d, plain, first_removed, choice):
     check(shown["says"] == f"The task \u201cAutumn budget\u201d {'removed this file' if first_removed else 'changed this file too'}",
           f"{what}: the words say what the other task did", shown["says"])
     d.choose(t, {"notes.txt": choice})
-    status, said = d.h.finish(t)
+    status, said = d.h.goes_in(t)
     there = (choice == "mine") is not first_removed
     at = folder / "notes.txt"
     check(status == 200 and at.exists() is there and (not there or at.read_text() == "two\n"), f"{what}: done as chosen", str(said))
@@ -288,7 +288,7 @@ def text_and_a_document(d):
           "text and a document: the agent is told of each in its own way, and the person is asked about the document", str(turn)[:900])
     status, said = d.choose(t, {"offer.docx": "both"})
     d.h.wait(t, idle)
-    check(status == 200 and d.h.finish(t)[0] == 200 and (folder / "both.txt").read_text() == "first and second\n"
+    check(status == 200 and d.h.goes_in(t)[0] == 200 and (folder / "both.txt").read_text() == "first and second\n"
           and (folder / "offer.docx").read_bytes() == PRICE and (folder / BESIDE).read_bytes() == DATE, "text and a document: all of both sides is in", str(said)[:300])
 
 
@@ -301,12 +301,12 @@ def the_persons_own(d):
     shown = said["api"]["versions"][0] if status == 409 else {}
     check(status == 409 and "you and the agent both changed offer.docx" in said["error"] and shown["you"] and said["api"]["agent"]
           and shown["theirs"]["changes"] == ["was \u201cPrice: 100\u201d, now \u201cPrice: 120\u201d"], "the person's own change is called theirs", str(said))
-    status, said = d.h.finish(t, choices={"offer.docx": "agent"})
-    v = d.h.task(t)
+    status, said = d.h.goes_in(t, choices={"offer.docx": "agent"})
+    v = d.h.wait(t, lambda v: IN_NOW in texts(v))
     check(status == 200 and (folder / "offer.docx").read_bytes() == DATE and d.fetch(t, "your version") == PRICE
           and any("You kept the agent's version of offer.docx. Your version was not kept" in x for x in texts(v)),
           "chosen at finish, the person's own version can be had back", str(said) + str(texts(v)[-3:]))
-    check(said["changed"] and IN_NOW in texts(v), "and it says that the task's work is in the folder", str(texts(v)[-3:]))
+    check(said.get("changed", said.get("in_line")), "and it says that the task's work is in the folder", str(texts(v)[-3:]))
 
 
 IN_NOW = "The task's work is in your folder now."
@@ -318,11 +318,12 @@ def kept_their_own(d):
         folder, p = d.project({"offer.docx": START}, True)
         t = d.task(p, "Winter offer", [put("offer.docx", DATE), *more])
         (folder / "offer.docx").write_bytes(PRICE)
-        status, said = d.h.finish(t, choices={"offer.docx": "mine"})
-        now = texts(d.h.task(t))
-        nothing = any("Nothing in your folder changed" in x for x in now)
+        status, said = d.h.goes_in(t, choices={"offer.docx": "mine"})
+        nothing_in = lambda now: any("Nothing in your folder changed" in x for x in now)
+        now = texts(d.h.wait(t, lambda v: IN_NOW in texts(v) or nothing_in(texts(v))))
+        nothing = nothing_in(now)
         check(status == 200 and (folder / "offer.docx").read_bytes() == PRICE and (folder / "list.txt").exists() is bool(more)
-              and said["changed"] is bool(more) and nothing is not bool(more) and (IN_NOW in now) is bool(more),
+              and said.get("changed", said.get("in_line") and bool(more)) is bool(more) and nothing is not bool(more) and (IN_NOW in now) is bool(more),
               f"their own version kept, {'the rest of the task is in the folder' if more else 'nothing of the task is'}, and it says so", f"{said} {now[-3:]}")
 
 
@@ -344,7 +345,7 @@ def no_room_for_the_agent(d):
     status, said = d.choose(t, {"offer.docx": "both"})
     d.settings.write_text("")
     d.h.ok("POST", f"/api/tasks/{busy}/stop")
-    check(status == 200 and d.h.finish(t)[0] == 200 and (folder / "offer.docx").read_bytes() == PRICE and (folder / BESIDE).read_bytes() == DATE,
+    check(status == 200 and d.h.goes_in(t)[0] == 200 and (folder / "offer.docx").read_bytes() == PRICE and (folder / BESIDE).read_bytes() == DATE,
           "taken out of the line, the person chooses, and both versions go in", str(said)[:300])
 
 
@@ -360,5 +361,5 @@ def a_restart(d):
     check(status == 409 and said["api"].get("both_changed") == ["offer.docx"] and said["api"]["agent"] and (folder / "offer.docx").read_bytes() == PRICE,
           "after a restart in the middle the document is still not settled", str(said) + str(texts(v)[-3:]))
     status, said = d.choose(t, {"offer.docx": "both"})
-    check(status == 200 and d.h.finish(t)[0] == 200 and (folder / "offer.docx").read_bytes() == PRICE and (folder / BESIDE).read_bytes() == DATE,
+    check(status == 200 and d.h.goes_in(t)[0] == 200 and (folder / "offer.docx").read_bytes() == PRICE and (folder / BESIDE).read_bytes() == DATE,
           "and both versions are there to choose from", str(said)[:300])

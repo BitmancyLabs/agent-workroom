@@ -128,9 +128,10 @@ try {
   ok(/not the same/.test(await wrongAt(b, "twice")), "and two that differ");
   await typeAll(b, last, next);
   await b.click("#password-save");
-  // The words are drawn first, and the focus follows in the next frame.
-  const atNow = () => b.until("document.activeElement?.id === 'password-now'", "the focus at the field", 5000).then(() => true, () => false);
-  ok(/not the page password/.test(await wrongAt(b, "now")) && await atNow(), "a wrong password of now is said at its field, which has the focus");
+  // The words and the focus come together.
+  const atNow = () => b.evaluate("document.activeElement?.id");
+  const refused = [await wrongAt(b, "now"), await atNow()];
+  ok(/not the page password/.test(refused[0]) && refused[1] === "password-now", "a wrong password of now is said at its field, which has the focus", refused.join());
   ok(!(await second.visible("#signed-out")) && !(await b.visible("#signed-out")), "and nobody is signed out");
 
   const cookie = async () => (await b.send("Network.getCookies", { urls: [lan] })).cookies.find((c) => c.name === "workroom_session").value;

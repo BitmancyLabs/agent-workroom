@@ -139,7 +139,7 @@ try {
     await b.evaluate(`localStorage.setItem('workroom.org', ${JSON.stringify(org)})`);
     // The same page at every width: a phone is walked where it lays things out anew.
     for (const v of phone ? ["overview", "needs", "tasks", "accounts", "tools"] : [...PAGES, `agents/${org}/${word}-scribe`, `board?project=${project}`, `project/${project}`, `task-${its.letter}`, `task-${its.chat}`, "sandbox"]) {
-      await b.goto(`${w.url}#${v}`); await b.evaluate("location.reload()");
+      await b.goto(`${w.url}#${v}`); await b.reload();
       const css = v.startsWith("task-") ? "#app" : `#view-${v.split(/[?/]/)[0]}`;
       if (v === "sandbox") await b.wait("#view-sandbox .sandbox-project", 15000); else await own(css, v);
       if (v.startsWith("agents/")) { await own("#ag-notes", "an agent's notes"); await own("#ag-skills", "an agent's skills"); }
@@ -167,7 +167,7 @@ try {
 
   // A suggestion of the other counts with what waits there, and nothing here moves when it is decided.
   await b.evaluate("localStorage.setItem('workroom.org', 'default')");
-  await w.open("needs"); await b.evaluate("location.reload()"); await b.wait("#needs-elsewhere", 15000); await b.wait("#view-needs .suggestion", 10000); await b.settle();
+  await w.open("needs"); await b.reload(); await b.wait("#needs-elsewhere", 15000); await b.wait("#view-needs .suggestion", 10000); await b.settle();
   const counts = () => b.evaluate("[document.querySelectorAll('#view-needs .suggestion').length, ...['#needs-count', '#needs-elsewhere .wb-num'].map((c) => Number(document.querySelector(c)?.textContent))]");
   const waited = await counts();
   const theirIdea = (await get(`/api/state?org=${LAB}`)).suggestions.find((s) => s.org === LAB);
@@ -178,7 +178,7 @@ try {
 
   // ------------------------------------------------------------------------------------------------- what is opened
   await b.evaluate("localStorage.setItem('workroom.org', 'default')");
-  await w.open("overview"); await b.evaluate("location.reload()"); await b.wait("#board [data-task], #board a", 15000); await b.settle();
+  await w.open("overview"); await b.reload(); await b.wait("#board [data-task], #board a", 15000); await b.settle();
   const clean = async (where) => { const found = await look("quokka"); ok(!found.length, `${where} names nothing of the other`, found.join(" | ")); };
   await b.type("#jump", "letter"); await b.wait("#jump-menu [data-task]", 5000);
   ok(/Garden letter/.test(await b.text("#jump-menu")), "the search finds the open organization's task", await b.text("#jump-menu")); await clean("the search");
@@ -235,7 +235,7 @@ try {
   };
   // A page about the whole computer says it shows a part, and shows the rest on the person's word, until they switch.
   for (const [v, line] of [["accounts", "#accounts-scope"], ["tools", "#tools-scope"], ["triggers", "#triggers-scope"], ["usage", "#usage-scope"], ["record", "#record-scope"]]) {
-    await w.open(v); await b.evaluate("location.reload()"); await b.wait(line, 15000); await b.settle();
+    await w.open(v); await b.reload(); await b.wait(line, 15000); await b.settle();
     await b.click(line);
     await b.until(`/quokka/i.test(document.querySelector('#view-${v}').innerText)`, `${v} to show all`, 10000).catch(() => {});
     ok(/quokka/i.test(await b.text(`#view-${v}`)), `${v} shows every organization's when asked`);

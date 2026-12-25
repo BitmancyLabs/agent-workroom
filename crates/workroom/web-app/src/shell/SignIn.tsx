@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
-import { Field, Refusal, TextInput } from "@/components/app/form";
+import { Field, Refusal, sayWrong, TextInput } from "@/components/app/form";
 import { pressed, ShownCode } from "@/components/app/shown-code";
 import { COVER, goOn, lookAgain, newPasswordWithCode, signInAgain, useEnded, type Ended } from "../lib/signin";
 
@@ -82,10 +82,7 @@ function WithCode({ onCode, back }: { onCode: (code: string) => void; back: () =
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => { if (matchMedia("(pointer: fine)").matches) form.current?.querySelector("input")?.focus(); }, []);
-  const refuse = (w: typeof wrong) => {
-    setWrong(w);
-    requestAnimationFrame(() => form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
-  };
+  const refuse = (w: typeof wrong) => sayWrong(form, () => setWrong(w));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;

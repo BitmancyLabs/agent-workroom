@@ -196,8 +196,11 @@ async function openBrowserOnce(profileParent, args) {
       });
     },
     async goto(url) { await send("Page.navigate", { url }); await until("document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load", 60000); },
-    // Loads the page again from the server, at the address it is at; the old document is marked so it is not taken for the new.
-    async reload() { await evaluate("window.__beforeReload = true"); await send("Page.reload", {}); await until("!window.__beforeReload && document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load again", 60000); },
+    // Loads the page again from the server, at the address it is at, until `ready` (an expression) holds in the page that
+    // comes. The old document is marked, as it answers for some ms more: a wait for what it shows too would be over at
+    // once, and the next look finds a page with nothing in it yet. So no test loads a page again by itself
+    // (tests/checks/test_page_reload.py).
+    async reload(ready = "!!document.querySelector('#project-add')", ms = 60000) { await evaluate("window.__beforeReload = true"); await send("Page.reload", {}); await until(`!window.__beforeReload && document.readyState === 'complete' && (${ready})`, "the page to load again", ms); },
     wait: (css, ms) => until(`!!document.querySelector(${q(css)})`, css, ms),
     gone: (css, ms) => until(`!document.querySelector(${q(css)})`, `${css} to go away`, ms),
     visible: (css) => evaluate(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && e.offsetParent !== null; })()`),
@@ -240,7 +243,7 @@ async function openBrowserOnce(profileParent, args) {
         from = now;
       }
       if (!from) throw new Error(`page: ${css} went away before it could be dragged`);
-      const end = typeof to === "string" ? await mid(to) : { x: from.x + to.dx, y: from.y + to.dy };
+      let end = typeof to === "string" ? await mid(to) : { x: from.x + to.dx, y: from.y + to.dy };
       if (!end) throw new Error(`page: there is no ${to} to drag to`);
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x, y: from.y, button: "none", buttons: 0 });
       await send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 });
@@ -248,6 +251,16 @@ async function openBrowserOnce(profileParent, args) {
         await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x + ((end.x - from.x) * i) / steps, y: from.y + ((end.y - from.y) * i) / steps, button: "left", buttons: 1 });
         // A frame's time between moves, as a hand moves: a drag that follows the pointer reads it once a frame.
         await sleep(16);
+      }
+      // Let go once it is over what it was dragged to, as a hand does: on the way the page may move that (the board's
+      // folded lanes open under the pointer), and on a slow computer it is back in its place a moment later.
+      for (let over = 0, i = 0; typeof to === "string" && over < 3 && i < 60; i++) {
+        const r = await evaluate(`document.querySelector(${q(to)})?.getBoundingClientRect().toJSON()`);
+        const there = r && end.x > r.left && end.x < r.right && end.y > r.top && end.y < r.bottom;
+        over = there ? over + 1 : 0;
+        if (r && !there) end = await mid(to) ?? end;
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: end.x, y: end.y, button: "left", buttons: 1 });
+        await sleep(40);
       }
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: end.x, y: end.y, button: "left", buttons: 0, clickCount: 1 });
       await settle();

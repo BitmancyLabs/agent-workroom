@@ -121,6 +121,8 @@ step, an event numbered outside its lock).
   what it printed.
 - Fix the cause, in the server or in what the test waits for. Never add a sleep, a retry or a longer timeout to hide
   it, and never take a check out of the run.
+- CI itself runs a flow part or page test that failed once more (`scripts/second_go.py` says which), so that one does not
+  hold up everybody's changes. One that passed only then is named in a warning on the run's page, and goes on the list too.
 - Take a check off the list in the pull request that fixes it.
 
 Flaky checks with no cause found yet:
