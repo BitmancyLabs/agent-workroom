@@ -440,6 +440,7 @@ pub(crate) fn open_by<T>(
     copy: impl FnOnce(&Connection, i64) -> Result<T, Trouble>,
     log: impl FnOnce(&T) -> Value,
 ) -> Result<Connection, Trouble> {
+    crate::paths::in_a_unit_test(path);
     let mut conn = Connection::open(path).map_err(err)?;
     store::giving_way::wait_politely(&mut conn).map_err(err)?;
     let from = version(&conn)?;
@@ -498,6 +499,7 @@ pub fn open(path: &Path) -> Result<Connection, String> {
 pub fn open_to_read(path: &Path) -> Result<Connection, Trouble> {
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    crate::paths::in_a_unit_test(path);
     let conn = Connection::open_with_flags(path, flags).map_err(err)?;
     conn.busy_timeout(store::giving_way::WAIT).map_err(err)?;
     match version(&conn)? {

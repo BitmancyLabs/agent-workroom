@@ -23,10 +23,10 @@ pub fn on_path() -> Option<PathBuf> {
 
 /// The folder of this user's own units: `$XDG_CONFIG_HOME/systemd/user`, else `~/.config/systemd/user`.
 fn unit_dir() -> Option<PathBuf> {
-    let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let set = crate::paths::folder_var;
     set("XDG_CONFIG_HOME")
-        .map(|d| PathBuf::from(d).join("systemd/user"))
-        .or_else(|| set("HOME").map(|h| PathBuf::from(h).join(".config/systemd/user")))
+        .map(|d| d.join("systemd/user"))
+        .or_else(|| set("HOME").map(|h| h.join(".config/systemd/user")))
 }
 
 pub fn unit_file(name: &str) -> Result<PathBuf, String> {

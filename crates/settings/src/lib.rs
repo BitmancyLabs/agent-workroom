@@ -380,11 +380,10 @@ pub fn env_of_key(key: &str) -> Option<&'static str> {
 
 /// Where the settings file is.
 pub fn file_path() -> Option<PathBuf> {
-    let set = |name: &str| env(name).filter(|s| !s.is_empty());
+    let set = basics::paths::folder_var;
     set("WORKROOM_CONFIG")
-        .map(PathBuf::from)
-        .or_else(|| set("XDG_CONFIG_HOME").map(|d| PathBuf::from(d).join("workroom/config.toml")))
-        .or_else(|| set("HOME").map(|h| PathBuf::from(h).join(".config/workroom/config.toml")))
+        .or_else(|| set("XDG_CONFIG_HOME").map(|d| d.join("workroom/config.toml")))
+        .or_else(|| set("HOME").map(|h| h.join(".config/workroom/config.toml")))
 }
 
 /// Where a value came from.
@@ -433,6 +432,7 @@ impl Settings {
     }
 
     pub fn load_from(path: Option<PathBuf>) -> Result<Settings, String> {
+        path.iter().for_each(|p| basics::paths::in_a_unit_test(p));
         let text = match &path {
             Some(p) => match std::fs::read_to_string(p) {
                 Ok(t) => t,
@@ -756,7 +756,7 @@ impl Settings {
 /// The data folder: the folder named with `--home`, else the setting `home`, else `$XDG_DATA_HOME/workroom`, else
 /// `~/.local/share/workroom`.
 pub fn home_folder(given: Option<String>, settings: &Settings) -> Option<PathBuf> {
-    let set = |name: &str| env(name).filter(|s| !s.is_empty());
+    let set = basics::paths::folder_var;
     given
         .or_else(|| {
             settings
@@ -765,8 +765,8 @@ pub fn home_folder(given: Option<String>, settings: &Settings) -> Option<PathBuf
                 .filter(|s| !s.is_empty())
         })
         .map(PathBuf::from)
-        .or_else(|| set("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("workroom")))
-        .or_else(|| set("HOME").map(|h| PathBuf::from(h).join(".local/share/workroom")))
+        .or_else(|| set("XDG_DATA_HOME").map(|d| d.join("workroom")))
+        .or_else(|| set("HOME").map(|h| h.join(".local/share/workroom")))
 }
 
 /// The data folder as `start` uses it: the one `given` or the settings name ([`home_folder`]), made when it
