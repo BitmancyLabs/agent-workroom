@@ -562,6 +562,11 @@ impl Lines {
         lock(&self.lines).contains_key(&task)
     }
 
+    /// The number the newest run of `task` got, 0 when it had none since Workroom started.
+    pub(super) fn last(&self, task: i64) -> i64 {
+        lock(&self.lines).get(&task).map_or(0, |l| l.last)
+    }
+
     /// The next run of `task` gets a number above `last`: the numbers go on where they were before a restart.
     pub(super) fn go_on_after(&self, task: i64, last: i64) {
         let mut lines = lock(&self.lines);
