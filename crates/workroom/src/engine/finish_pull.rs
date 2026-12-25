@@ -636,6 +636,8 @@ impl Engine {
         if let Err(e) = &sent {
             self.pull_not_sent(task_id, before.as_ref())
                 .map_err(|_| no(e.status, e.text.clone()))?;
+            // A look passes over one on its way, and its agent may have been written to since.
+            self.pull_look_now(int(project, "id"));
         }
         sent
     }

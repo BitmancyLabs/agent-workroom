@@ -550,10 +550,16 @@ fn written_to_while_more_of_it_fails_to_go_the_earlier_part_is_held_too() {
     o.p.finish(t).unwrap();
     o.p.wait("it is pushed", || o.p.dir.join("took").exists());
     o.p.e.finish_written_to(t);
+    // The clock looked meanwhile, and would look again much later.
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+    lock(&o.p.e.pulls.next).insert(o.p.project, later);
     go(&o);
     o.p.wait("it left the line", || {
         let row = o.p.e.finish_row(t);
         row.is_none_or(|r| text(&r, "state") == "left")
+    });
+    o.p.wait("the clock looks at once", || {
+        !lock(&o.p.e.pulls.next).contains_key(&o.p.project)
     });
     std::fs::remove_file(&hook).unwrap();
     o.look();
@@ -617,6 +623,10 @@ fn what_github_did_not_answer_is_said_in_plain_words() {
         ),
         ("gh: API rate limit exceeded (HTTP 403)", false),
         ("connection reset by peer", false),
+        (
+            "gh: There are no new commits on the base branch. (HTTP 422)",
+            false,
+        ),
     ] {
         assert_eq!(says_no(why), no, "{why}");
     }

@@ -141,11 +141,11 @@ pub(super) fn words(row: &Value) -> Option<(String, String)> {
 }
 
 /// Whether GitHub refused to bring one up to date, so that asking again changes nothing: not where it could not be asked,
-/// asks for patience, or the branch had moved on meanwhile.
+/// asks for patience, the branch had moved on meanwhile, or it had the newest version already.
 fn says_no(why: &str) -> bool {
     let small = why.to_lowercase();
     small.contains("(http 4")
-        && !["http 429", "rate limit", "expected head"]
+        && !["http 429", "rate limit", "expected head", "no new commits"]
             .iter()
             .any(|w| small.contains(w))
 }
@@ -378,12 +378,15 @@ impl Engine {
                 continue;
             }
             self.pull_armed(row, "");
-            self.happened(
-                "workroom",
-                "task.pull_request_held",
-                &subject(int(row, "task_id")),
-                json!({"number": p.number, "repo": repo.words()}),
-            );
+            // One merged a moment before is not held.
+            if p.is == Is::Open {
+                self.happened(
+                    "workroom",
+                    "task.pull_request_held",
+                    &subject(int(row, "task_id")),
+                    json!({"number": p.number, "repo": repo.words()}),
+                );
+            }
             return Ok(());
         }
         Err("GitHub still merges it by itself".into())
