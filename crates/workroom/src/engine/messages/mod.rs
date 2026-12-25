@@ -193,7 +193,7 @@ pub(super) fn message_tools(send: bool, wait: i64) -> Value {
             "reply_to": {"type": "integer", "description": "the id of the message this answers"},
         });
         let mut description = String::from(
-            "Send a message to the agent of another item (by its number from list_peers). Set needs_reply when you want an answer: an idle agent then starts on your message. Without it the message waits for that agent's next turn. To answer a message, give its id as reply_to.",
+            "Send a message to the agent of another item (by its number from list_peers). Set needs_reply when you want an answer: an idle agent then starts on your message. Without it the message waits for that agent's next turn. To answer a message, give its id as reply_to. Say what you saw yourself and where, apart from what you were told or concluded.",
         );
         if wait > 0 {
             properties["wait_seconds"] = json!({"type": "integer", "minimum": 0, "maximum": wait,

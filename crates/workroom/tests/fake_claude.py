@@ -27,6 +27,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   cat PATH                 read a file with Read, without asking, as `read` does, and say its first line or why it
                            could not be read (a folder shared with the task is read so, at /opt/ref/NAME)
   grep PATTERN             search the work copy with Grep, without asking
+  ownsearch WORDS[|WHY]    search the web with the program's own WebSearch, without asking; with WHY the call fails, saying it
+  ownfetch URL[|WHY]       the same with its own WebFetch and a page
   quiet                    from here on, say nothing after each step (the real program mostly does not)
   ask QUESTION|A|B         ask the person a question with options A and B
   plan TEXT                as in plan mode (Claude Code 2.1.352): write TEXT (each \\n a line break) to the plan file,
@@ -742,6 +744,11 @@ while True:
             tid, _, _ = tool("Grep", {"pattern": rest, "path": os.getcwd()}, ask=False)
             r = subprocess.run(["grep", "-rln", "--", rest, "."], capture_output=True, text=True)
             result_of(tid, r.stdout.strip() or "No files found")
+        elif verb in ("ownsearch", "ownfetch"):
+            what, _, fails = rest.partition("|")
+            name, key = ("WebSearch", "query") if verb == "ownsearch" else ("WebFetch", "url")
+            tid, _, _ = tool(name, {key: what}, ask=False)
+            result_of(tid, fails or f"what the web says of {what}", bool(fails))
         elif verb == "quiet":
             quiet = True
         elif verb == "outcome":

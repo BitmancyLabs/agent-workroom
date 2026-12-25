@@ -1,27 +1,29 @@
 // A project's memory on its page: the notes its agents keep for later tasks (engine/memory.rs), each file with what it
-// says it is and when it changed. The person opens one to read it whole, formatted (a link to another note opens that
-// one), and from there changes it or takes it away; and can write a note of their own. Every agent of the project is told
-// MEMORY.md at the start of each turn.
+// says it is, and who last changed it and when. The person opens one to read it whole, formatted (a link to another note
+// opens that one), and from there says that it is still true, changes it or takes it away; and can write a note of their
+// own. Every agent of the project is told MEMORY.md at the start of each turn.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Brain, Trash2 } from "lucide-react";
+import { Brain, Check, ChevronDown, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { Field, FormDialog, TextInput } from "@/components/app/form";
 import { MarkdownArea } from "@/components/app/markdown-area";
 import { act, api } from "../lib/api";
 import { MarkdownFile } from "../lib/Markdown";
+import { useOpenTask } from "../lib/openTask";
 import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
-import { ago } from "../lib/time";
+import { ago, rel } from "../lib/time";
 
 const INDEX = "MEMORY.md";
 const key = (id: number) => ["memory", id];
 
 /** The note that is open: `made` when the memory has it already, `editing` while its text is being written. */
-type Open = { name: string; text: string; made: boolean; editing: boolean } | null;
+type Open = { name: string; text: string; made: boolean; editing: boolean; sha256?: string; origin?: Origin } | null;
 
 /** The name of the note a link in a note leads to ("pitfalls.md", "./pitfalls.md#deploys"), as the memory names it. */
 function noteIn(href: string): string {
@@ -31,6 +33,42 @@ function noteIn(href: string): string {
 
 // Another note opened by a link in the one shown: the keyboard goes on in the new one.
 const focusIt = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
+
+/** Where a note came from, as Workroom keeps it (engine/note_origins.rs): never from the note's own text. `title` is null
+ *  for a task that is not to be named here; `after` is what its agent had read from outside, in words, or "". */
+type Origin = { by: "agent" | "person" | ""; task: number | null; title: string | null; ts: number; confirmed_ts: number; old: boolean; after: string; places: string[] };
+
+function From({ o, onLeave }: { o: Origin; onLeave?: () => void }) {
+  const openTask = useOpenTask();
+  const when = rel(o.ts);
+  const by = o.by === "person" ? <>Written by you, {when}</>
+    : o.by === "" ? <>Not known who wrote it, last changed {when}</>
+    : o.title === null ? <>Written by the agent on task {o.task}, {when}</>
+    : <>Written by the agent on <button type="button" className="memory-task text-left text-foreground underline decoration-border underline-offset-2 wrap-anywhere focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => { onLeave?.(); openTask(o.task!); }}>“{o.title}”</button>, {when}</>;
+  return (
+    <span className="memory-from min-w-0 text-xs text-muted-foreground wrap-anywhere">{by}
+      {o.after ? <span className="memory-after">{` · ${o.after}`}</span> : null}
+      {o.confirmed_ts ? <span className="memory-confirmed">{` · you said it is still true, ${rel(o.confirmed_ts)}`}</span> : null}
+      {o.old ? <span className="memory-old text-wb-s-amber">{" · may be out of date"}</span> : null}
+    </span>
+  );
+}
+
+/** The addresses and services a note's agent had read before it wrote, closed until they are asked for. */
+function Places({ places }: { places: string[] }) {
+  return (
+    <Collapsible className="min-w-0">
+      <CollapsibleTrigger id="pp-memory-places" className="group flex min-h-10 items-center gap-1 rounded-lg text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        Details<ChevronDown className="size-3.5 transition-transform group-data-[panel-open]:rotate-180" aria-hidden />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <p className="text-xs text-muted-foreground">What its agent had read by then:</p>
+        <ul className="max-h-40 overflow-y-auto text-xs">{places.map((p) => <li key={p} className="wrap-anywhere">{p}</li>)}</ul>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
 
 export function MemoryCard({ projectId }: { projectId: number }) {
   const q = useQuery<any>({ queryKey: key(projectId), queryFn: () => api("GET", `/api/projects/${projectId}/memory`) });
@@ -50,7 +88,17 @@ export function MemoryCard({ projectId }: { projectId: number }) {
   const show = async (name: string) => {
     const mine = ++did.current;
     const f = await act(() => api("GET", `/api/projects/${projectId}/memory/${encodeURIComponent(name)}`), null);
-    if (f && mine === did.current) { setWhy(""); setOpen({ name, text: f.text, made: true, editing: false }); }
+    if (f && mine === did.current) { setWhy(""); setOpen({ name, text: f.text, made: true, editing: false, sha256: f.sha256, origin: f.origin }); }
+  };
+  // The note as it was read: one that an agent changed meanwhile is refused, and the person reads it again.
+  const stillTrue = async () => {
+    if (!open) return;
+    setBusy(true);
+    try {
+      const v = await api("POST", `/api/projects/${projectId}/memory/confirm`, { name: open.name, sha256: open.sha256 });
+      logAction("memory.confirm", { project: projectId });
+      setWhy(""); setOpen({ ...open, origin: v.files.find((f: any) => f.name === open.name)?.origin }); void again();
+    } catch (e) { setWhy((e as Error).message); } finally { setBusy(false); }
   };
   const beside = (href: string) => {
     const name = noteIn(href);
@@ -90,6 +138,7 @@ export function MemoryCard({ projectId }: { projectId: number }) {
                 <span className="flex min-w-0 items-baseline gap-2"><span className="truncate font-mono text-xs font-semibold">{f.name}</span><span className="ml-auto flex-none font-mono text-[11px] text-muted-foreground wb-num">{ago(f.ts)}</span></span>
                 {f.about ? <span className="truncate text-xs text-muted-foreground">{f.about}</span> : null}
               </button>
+              {f.origin ? <div className="px-2 pb-1.5"><From o={f.origin} /></div> : null}
             </li>
           ))}</ul>
         ) : <p className="text-xs text-muted-foreground">Empty. Agents of this project save what a later task should know here (a decision, a pitfall, how you like things done), and every agent is told MEMORY.md each turn. You can write a note too.</p>}
@@ -103,6 +152,15 @@ export function MemoryCard({ projectId }: { projectId: number }) {
           <Field label="File name" hint="Ending in .md, such as release-steps.md" id="pp-memory-name">
             {(p) => <TextInput {...p} mono value={open.name} autoComplete="off" spellCheck={false} onChange={(e) => { setOpen({ ...open, name: e.target.value }); setWhy(""); }} />}
           </Field>
+        ) : null}
+        {open && !open.editing && open.origin ? (
+          <div id="pp-memory-origin" className="flex min-w-0 flex-col gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <div className="min-w-0 flex-1 basis-52"><From o={open.origin} onLeave={() => setOpen(null)} /></div>
+              {open.origin.by !== "person" ? <Button type="button" variant="outline" id="pp-memory-true" className="h-10 flex-none rounded-full px-4" disabled={busy} onClick={() => void stillTrue()}><Check />Still true</Button> : null}
+            </div>
+            {open.origin.places.length ? <Places places={open.origin.places} /> : null}
+          </div>
         ) : null}
         {open && !open.editing ? (
           <div key={open.name} ref={focusIt} id="pp-memory-read" role="region" aria-label={`What ${open.name} says`} tabIndex={0}

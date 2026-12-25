@@ -52,7 +52,9 @@ def slow_calls(base, others):
     # The stand-in gives a call up after 20 s and goes on: an error of the slow call says that it held up the others.
     check(going == ["running"] and not run["error"] and not note["error"],
           "a quick call beside a slow one is answered while the slow one still goes on", json.dumps([going, first])[:900])
-    check("Run 1 is not over yet" in run["text"] and note["text"].startswith("Saved figures.md") and read["text"] == "The sheet is in euros.",
+    # A note is read with Workroom's line about where it came from before it, then its text.
+    check("Run 1 is not over yet" in run["text"] and note["text"].startswith("Saved figures.md")
+          and read["text"].startswith("[Workroom, of figures.md: ") and read["text"].endswith("]\n\nThe sheet is in euros."),
           "each answer goes to the call it belongs to, and the slow one says how to get its result", json.dumps(first)[:900])
     check("passed (it ended with 0)" in wait[0]["text"] and "the summary matches the sheet: 42" in wait[0]["text"],
           "the slow check's result comes when the agent waits for it", json.dumps(wait)[:600])
@@ -79,7 +81,7 @@ def slow_calls(base, others):
     (saved, _), going = turn([["run_check", {"command": GATE}]] + [["memory_write", {"name": "order.md", "text": f"version {n}"}] for n in range(5)]
                              + [["memory_read", {"name": "order.md"}]], 'wrs [["wait_for", {"run": 4, "seconds": 18}]]',
                              meanwhile=lambda: stands(4), let_go=lambda: open_gate(h, slow))
-    check(saved[-1]["text"] == "version 4" and going == ["running"] and not saved[0]["error"],
+    check(saved[-1]["text"].endswith("]\n\nversion 4") and going == ["running"] and not saved[0]["error"],
           "notes of one name are saved in the order they were asked for, the last one stays, and none waits for the check", json.dumps([going, saved])[-500:])
 
     # A turn that ends while a check waits in line: it is not made on work that is handed over, and that is said. The

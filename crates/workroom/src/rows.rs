@@ -150,6 +150,7 @@ row_struct! {
         lead_task: i64,
         lead_wakes: i64,
         same_files: i64,
+        memory_days: i64,
         paused_ts: i64,
         archived_ts: i64,
         main_folder: i64,

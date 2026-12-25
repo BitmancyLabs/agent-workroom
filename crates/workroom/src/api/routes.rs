@@ -187,6 +187,12 @@ fn answer(
         ("POST", ["api", "projects", id, "memory", "remove"]) => {
             engine.remove_memory_by_person(id_of(id)?, &body)
         }
+        ("POST", ["api", "projects", id, "memory", "confirm"]) => {
+            engine.confirm_memory_by_person(id_of(id)?, &body)
+        }
+        ("POST", ["api", "projects", id, "memory", "old"]) => {
+            engine.set_memory_days(id_of(id)?, &body)
+        }
         ("POST", ["api", "projects", id, "rules", rule, "remove"]) => {
             engine.remove_project_rule(id_of(id)?, id_of(rule)?)
         }

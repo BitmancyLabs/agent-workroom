@@ -1874,7 +1874,9 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
 agent of another program than Claude Code, which has no question tool of its own, `ask_user` (`engine/asking.rs`)
 whether messages are on or off, and every agent given the server `propose_task`, `ask_for_folder` and, on a
 project, the memory tools (`engine/memory.rs`, [memory.md](memory.md)), which read and write only that project's
-memory folder in Workroom's data folder, by plain file names it checks, never a path, and never in a sandbox, and
+memory folder in Workroom's data folder, by plain file names it checks, never a path, and never in a sandbox (who last
+changed each note, and what its agent had read from outside by then, is kept in the database from what Workroom saw,
+never from a note's text: `engine/note_origins.rs`; it is told to the reader and holds nothing back), and
 the file tools (`engine/project_files.rs`, [files.md](files.md)), which read that project's folder of files the same
 way and deliver into it only a plain file of the agent's own work copy, judged on the file as opened (no link
 followed at its last part, the kernel's name for it inside the work copy), so no path leads out of the work copy;

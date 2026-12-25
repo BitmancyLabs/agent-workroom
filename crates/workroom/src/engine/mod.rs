@@ -140,6 +140,7 @@ mod new_task;
 mod news;
 mod no_sandbox;
 mod not_kept;
+mod note_origins;
 mod notices;
 mod offers;
 mod office;
@@ -1039,6 +1040,9 @@ struct TurnEnd {
     /// parts held words, thinking and tool calls, and what the last part was (`text`, `blank`, `thinking`,
     /// `tool_use`).
     parts: Parts,
+    /// The calls of the program's own web tools, by their id, each with what it asks for: their answers are text from
+    /// outside (`note_origins.rs`).
+    own_web: HashMap<String, String>,
     init_seen: bool,
     /// The turn went to a program kept ready from the last one: nothing started, so no start is said.
     kept: bool,

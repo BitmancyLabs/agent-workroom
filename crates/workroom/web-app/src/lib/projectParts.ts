@@ -15,6 +15,7 @@ export const PROJECT_PARTS: [id: string, name: string, what: string, more: strin
   ["own-words", "A quick check in your own words", "Say what must always be true of the work; an agent makes a check of it", "sentences rules words documents spreadsheets brand totals dates links"],
   ["made", "Files a command writes", "Written again by Workroom itself when two tasks both changed them", "made generated built build lock file conflict clash combine merge"],
   ["same-files", "Tasks that change the same file", "Said early, to you and to their agents", "overlap both clash conflict together"],
+  ["old-notes", "Notes that may be out of date", "After how many days a note of the project's memory is marked", "memory old stale still true days"],
   ["together", "Projects changed together", "Which other projects one task here may change in the same piece of work", "several more than one both other repository folder also"],
   ["shares", "Shared folders", "Folders every task of this project may read", "share read-only"],
   ["finish-by", "How finished work goes in", "Straight into the project, or online as a pull request that somebody or GitHub merges", "github pull request pr online review merge auto-merge automatic rules finish"],
