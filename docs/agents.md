@@ -2277,7 +2277,8 @@ message, each with up to 4,000 characters.
   only be saved, have nothing to mark.
 - A press on a marked place, above the box or in the message you sent, brings its words back into view. Where the agent has
   changed them since, the page says so.
-- What you marked is kept with the words you have not sent, in this browser's tab.
+- What you marked is kept with the words you have not sent, in this browser's tab. When the agent ends a turn while you
+  write about a file, the file is read anew, and what you wrote goes into your reply.
 - Every agent program gets the same text: each place is quoted, with `>` before every line of it, and says where it is from: an
   answer in this conversation, or the file, its lines, paragraph or cells and the commit you read them at, and that the file has changed since
   when it has. Your own remark follows each. Words that came from a file or an agent cannot end their own quotation, so

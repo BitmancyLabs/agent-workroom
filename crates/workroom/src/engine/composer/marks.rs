@@ -229,7 +229,7 @@ mod tests {
         for part in [
             "Of a table's cells each line is a row, with | between two cells.]",
             "1. From the file “plan.md”, lines 10 to 11, under the heading “Costs\" Now”, read at commit 0123456.\n> ten a tin\n",
-            "2. From the file “a.docx”, paragraph 7 counted from its start, taken out by the change, read at commit 0123456.\n",
+            "2. From the file “a.docx”, paragraph 7 counted from its start (empty ones are not counted; a heading, an item and a table's row are one each), taken out by the change, read at commit 0123456.\n",
             "3. From the file “costs.xlsx”, sheet “May”, cells B4 to AB9, read at commit 0123456.\n> 1 | 2\n> 3 | 4\n",
             "4. From the file “p.csv”, cell B4, read at commit 0123456.\n> 5\n",
         ] {

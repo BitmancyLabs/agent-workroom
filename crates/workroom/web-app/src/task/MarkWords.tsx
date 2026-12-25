@@ -28,10 +28,26 @@ function textsIn(root: HTMLElement, range?: Range): { piece: HTMLElement; text: 
   return out;
 }
 const isHeading = (el: HTMLElement) => /^H\d$/.test(el.nodeName) || el.getAttribute("role") === "heading";
-const spanOf = (pieces: HTMLElement[], of: "lines" | "p"): Span | undefined => {
-  const all = pieces.flatMap((p) => (p.dataset[of] ? p.dataset[of].split("-").map(Number) : []));
+const spanOf = (pieces: HTMLElement[], of: "lines" | "p", part?: Range): Span | undefined => {
+  const all = pieces.flatMap((p) => (part && of === "lines" && p.dataset.first ? linesOfCode(p, part) : p.dataset[of] ? p.dataset[of].split("-").map(Number) : []));
   return all.length ? [Math.min(...all), Math.max(...all)] : undefined;
 };
+
+/** The lines a range takes in of a piece of code, whose own lines are those of the file. */
+function linesOfCode(piece: HTMLElement, part: Range): Span {
+  const line = (node: Node, offset: number) => {
+    const before = document.createRange();
+    before.selectNodeContents(piece); before.setEnd(node, offset);
+    return Number(piece.dataset.first) + before.toString().split("\n").length - 1;
+  };
+  const all = (piece.textContent ?? "").trimEnd().split("\n").length;
+  const from = piece.contains(part.startContainer) ? line(part.startContainer, part.startOffset) : 0;
+  const to = piece.contains(part.endContainer) ? line(part.endContainer, part.endOffset) : Infinity;
+  const first = Math.max(from, Number(piece.dataset.first));
+  // Marked to the very end of a line, its line end may be in it.
+  const over = to > first && part.toString().endsWith("\n") ? 1 : 0;
+  return [first, Math.min(to - over, Number(piece.dataset.first) + all - 1)];
+}
 
 function wordsFound(root: HTMLElement, range: Range, file: InFile): Found | null {
   const part = partIn(root, range), texts = part.collapsed ? [] : textsIn(root, part);
@@ -47,8 +63,9 @@ function wordsFound(root: HTMLElement, range: Range, file: InFile): Found | null
   if (!words.trim()) return null;
   const headings = [...root.querySelectorAll<HTMLElement>(PIECE)].filter((p) => isHeading(p) && !p.matches(GONE));
   const above = isHeading(pieces[0]) ? undefined : headings.filter((h) => h.compareDocumentPosition(pieces[0]) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1);
-  const heading = above?.textContent?.replace(/\s+/g, " ").trim().slice(0, 200), lines = spanOf(pieces, "lines"), paragraphs = spanOf(pieces, "p");
-  const at: Passage = { kind: "passage", ...file, ...(heading ? { heading } : {}), ...(lines ? { lines } : {}), ...(paragraphs ? { paragraphs } : {}), ...(gone ? { gone } : {}) };
+  const heading = above?.textContent?.replace(/\s+/g, " ").trim(), lines = spanOf(pieces, "lines", part), paragraphs = spanOf(pieces, "p");
+  // Cut between two whole characters: half of one is refused by the server, with the message it goes with.
+  const at: Passage = { kind: "passage", ...file, ...(heading ? { heading: [...heading].slice(0, 200).join("") } : {}), ...(lines ? { lines } : {}), ...(paragraphs ? { paragraphs } : {}), ...(gone ? { gone } : {}) };
   return foundIn(root, part, at, words);
 }
 
@@ -57,7 +74,8 @@ const plain = (words: string) => words.replace(/[\s|]+/g, "").toLowerCase();
 function pieceOf(root: HTMLElement, m: Mark, at: Passage): HTMLElement | undefined {
   const first = plain(m.words.split("\n").find((l) => plain(l)) ?? ""), pieces = [...new Set(textsIn(root).map((t) => t.piece))];
   const same = pieces.filter((p) => first && plain(p.textContent ?? "").includes(first));
-  return same.find((p) => spanOf([p], at.lines ? "lines" : "p")?.[0] === (at.lines ?? at.paragraphs)?.[0]) ?? same[0];
+  const stood = (at.lines ?? at.paragraphs)?.[0] ?? 0;
+  return same.find((p) => { const its = spanOf([p], at.lines ? "lines" : "p"); return its && its[0] <= stood && stood <= its[1]; }) ?? same[0];
 }
 
 export function MarkWords({ marks, children }: { marks: Marking; children: ReactNode }) {

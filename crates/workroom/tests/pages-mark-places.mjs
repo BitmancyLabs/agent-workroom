@@ -34,7 +34,7 @@ const words = async (from, to) => { const a = await wordAt(from); await drag(a, 
 const cellSel = (spot, sheet = "") => `#preview table[data-grid="${sheet}"] tr[data-r="${spot.slice(1)}"] > [data-c="${spot.charCodeAt(0) - 64}"]`;
 const cellAt = (spot, sheet) => b.evaluate(`(() => { const e = document.querySelector(${literal(cellSel(spot, sheet))}); e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
 const picked = () => texts("#preview .picked");
-const file = async (name, wait) => { await b.tap(`#rv-files [data-file="${name}"]`); await b.until(`document.querySelector("#rv-file").textContent === ${literal(name)} && !!document.querySelector(${literal(wait)})`, name, 10000); await b.settle(); };
+const file = async (name, wait) => { await b.evaluate("document.querySelector('#rv-files').scrollIntoView({ block: 'center' })"); await b.tap(`#rv-files [data-file="${name}"]`); await b.until(`document.querySelector("#rv-file").textContent === ${literal(name)} && !!document.querySelector(${literal(wait)})`, name, 10000); await b.settle(); };
 const place = async () => { await b.wait(BOX, 20000); return b.text(`${BOX} blockquote + span`); };
 const add = async (remark) => { if (remark) await b.type("#remark-words", remark); await b.tap("#remark-add"); await b.gone(BOX, 5000); };
 const KEYS = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Home: 36, End: 35 };
@@ -51,7 +51,7 @@ try {
   const { id } = await post("/api/tasks", { project_id: w.project.id, title: "Plans", mode: "accept-edits", prompt: "writenow new.txt x\nsay done" });
   await post(`/api/tasks/${id}/start`);
   const copy = (await idle(id)).task.worktree;
-  fs.writeFileSync(`${copy}/plan.md`, "---\nowner: Sam\n---\n# Plan\n\nWe paint the **fence** in May.\n\n## Costs\n\nPaint costs ten a tin,\nand we need two.\n\n- Brushes are there.\n- Rollers are not.\n\n| Item | Cost |\n| --- | --- |\n| Tins | 20 |\n");
+  fs.writeFileSync(`${copy}/plan.md`, "---\nowner: Sam\n---\n# Plan\n\nWe paint the **fence** in May.\n\n## Costs\n\nPaint costs ten a tin,\nand we need two.\n\n- Brushes are there.\n- Rollers are not.\n\n| Item | Cost |\n| --- | --- |\n| Tins | 20 |\n\n```sh\nbake --hot\nwait 30\n```\n\n<p>Stands alone</p>\n\n## " + "a".repeat(199) + "😀 end\n\nUnder a long one.\n");
   fs.writeFileSync(`${copy}/letter.docx`, docx([LETTER[0], LETTER[1], "The fence is yours.", ...LETTER.slice(3)]));
   fs.writeFileSync(`${copy}/prices.csv`, `item,price,due\n"bread, white",2,May\ncake,,June\n${Array.from({ length: 30 }, (_, i) => `line ${i},1,-`).join("\n")}\n`);
   fs.writeFileSync(`${copy}/costs.xlsx`, xlsx([["Item", "Cost"], ["Rent", 1200]], { May: [["Item", "Cost", "Paid"], ["Food", 300, "yes"], ["Power", 90, "no"]] }));
@@ -78,6 +78,15 @@ try {
   await words("Tins", "20");
   await b.tap(BUTTON); ok(await place() === "plan.md, line 18, under “Costs”" && await b.text(`${BOX} blockquote`) === "Tins | 20", "and so has a row of a table, its cells kept apart", `${await place()} ${await b.text(`${BOX} blockquote`)}`);
   await b.key("Escape"); await b.gone(BOX, 5000);
+  const named = async (from, to) => { await words(from, to); await b.tap(BUTTON); const said = `${await place()} | ${await b.text(`${BOX} blockquote`)}`; await b.key("Escape"); await b.gone(BOX, 5000); return said; };
+  const others = [await named("owner", "Sam"), await named("wait", "30"), await named("Stands", "alone")];
+  ok(others.join("\n") === "plan.md, lines 1 to 3 | owner\nSam\nplan.md, line 22, under “Costs” | wait 30\nplan.md, line 25, under “Costs” | Stands alone",
+    "the names above the text, a line of code and HTML that stands by itself have their places too", others.join("\n"));
+  // A heading cut in the middle of a sign of two halves would be refused with the whole message.
+  await words("Under a", "long one"); await b.tap(BUTTON); await b.wait(BOX, 5000); await add("Long heading");
+  const long = JSON.parse(await b.evaluate(`sessionStorage.getItem(${literal(`workroom.draft.marks.${id}`)})`)).at(-1);
+  ok(JSON.stringify(long).includes("a😀\"") , "a long heading is cut between two signs", JSON.stringify(long).slice(0, 400));
+  await b.tap("#cm-chips .cm-chip.mark:last-child button:last-of-type");
   await b.evaluate("getSelection().removeAllRanges()");
 
   // ------------------------------------------------------------------------------------------ a document, the keys alone
@@ -121,10 +130,20 @@ try {
 
   // ----------------------------------------------------------------------------------------------- what the agent is told
   fs.appendFileSync(`${copy}/plan.md`, "\nOne more line.\n");
-  await b.write(ED, "say Seen."); await b.click("#followup-send"); await idle(id, 3);
+  await b.write(ED, "say Seen."); await b.click("#followup-send");
+  const next = (await idle(id, 3)).task.head_sha;
   const sent = (await lastPrompt(id)).marks;
   ok(sent.length === 4 && sent.every((m) => m.at.commit === head) && JSON.stringify(sent.map((m) => m.at.rows ?? m.at.lines ?? m.at.paragraphs)) === "[[10,11],[2,3],[2,3],[2,3]]" && sent[3].at.sheet === "May" && sent[2].at.sheet === undefined,
     "each goes with its place and the version that was read", JSON.stringify(sent.map((m) => m.at)));
+
+  // ----------------------------------------------------------------------- the agent ends a turn while a remark is written
+  await b.until(`document.querySelector("#pane-changes").innerText.includes(${literal(`Finish ${next.slice(0, 7)}`)}) && !!document.querySelector("#preview table[data-grid=May]")`, "the file as it is after that turn", 10000);
+  await b.evaluate("document.querySelector('#preview table[data-grid=May]').focus()"); await key("ArrowDown"); await key("Enter"); await place();
+  await b.send("Input.insertText", { text: "Still writing" });
+  fs.writeFileSync(`${copy}/other.txt`, "x\n"); await post(`/api/tasks/${id}/prompt`, { text: "say other" }); await idle(id, 4);
+  await b.until("document.querySelectorAll('#cm-chips .cm-chip.mark').length === 1", "the remark in the reply", 10000).catch(() => {});
+  ok(/Item\s+Still writing/.test((await texts("#cm-chips .cm-chip.mark .cm-mark")).join()) && /What you were writing/.test(await b.text("body")), "what is being written as the file is read anew goes into the reply, and a note says so", (await texts("#cm-chips .cm-chip.mark .cm-mark")).join());
+  await b.tap("#cm-chips .cm-chip.mark button:last-of-type");
 
   // -------------------------------------------------------------------------------------------------------- the way back
   await b.click('#tabs [data-tab="session"]'); await b.settle();
@@ -141,7 +160,7 @@ try {
 
   // ------------------------------------------------------------------------------------------------- changed since then
   fs.writeFileSync(`${copy}/prices.csv`, "item,price,due\nbread,3,May\ncake,4,June\n"); fs.writeFileSync(`${copy}/plan.md`, "# Plan\n\nNothing of it.\n");
-  await post(`/api/tasks/${id}/prompt`, { text: "say changed" }); await idle(id, 4); await b.settle();
+  await post(`/api/tasks/${id}/prompt`, { text: "say changed" }); await idle(id, 5); await b.settle();
   await b.evaluate(quote(2));
   await b.until("/These cells have changed since/.test(document.body.innerText)", "the note", 10000).catch(() => {});
   ok(/These cells have changed since/.test(await b.text("body")) && (await picked()).join() === "bread,3,May,cake,4,June", "cells that say something else now are shown with a word about it", (await picked()).join());

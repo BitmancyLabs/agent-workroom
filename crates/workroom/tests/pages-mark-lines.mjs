@@ -129,6 +129,13 @@ try {
   await b.until("/not in the change any more/.test(document.body.innerText)", "the note", 5000).catch(() => {});
   ok(/not in the change any more/.test(await b.text("body")) && await b.text("#rv-file") === "prices.csv" && !(await b.evaluate("CSS.highlights.has('found-words')")), "lines that are gone are not shown elsewhere: the page says so", await b.text("#rv-file"));
 
+  // The agent ends a turn while a remark is being written: the lines are drawn anew, and the words are not lost.
+  await number("+cake,6"); await b.tap(BUTTON); await b.wait(BOX, 5000); await b.type("#remark-words", "Still writing");
+  await w.turn(id, "writenow later.txt x");
+  await b.until("document.querySelectorAll('#cm-chips .cm-chip.mark').length === 1", "the remark in the reply", 10000).catch(() => {});
+  ok((await chips()).join() === "+cake,6 | Still writing" && !(await b.evaluate(`!!document.querySelector(${literal(BOX)})`)) && /What you were writing/.test(await b.text("body")), "what is being written as the change is read anew goes into the reply, and a note says so", (await chips()).join());
+  await b.tap("#cm-chips .cm-chip.mark button:last-of-type");
+
   // -------------------------------------------------------------------------------------------------- a phone's size
   await b.viewport(390, 844); await b.settle();
   await b.evaluate(quote(0)); await b.until("!!document.querySelector('.info-open #diff [data-line]')", "the changes over the conversation", 5000); await b.settle();

@@ -8,6 +8,8 @@ import { logAction } from "@/components/workbench/log";
 import { Remark } from "@/components/app/remark";
 import { addMark } from "../chat/drafts";
 import { useKey, useKeyWords, withKeys } from "../lib/keys";
+import type { Mark } from "../lib/marks";
+import { toast } from "../lib/toast";
 import type { Found } from "./marking";
 
 /** `root`: what the words stand in. `open`: opens the box, for a part with keys of its own. `held`: told while words are
@@ -28,6 +30,14 @@ export function ReplyTo({ task, found, root, open, held }: {
   const tell = useRef(held); tell.current = held;
   useEffect(() => { tell.current?.(on); return () => tell.current?.(false); }, [on]);
   useEffect(() => asked?.show(), [asked]);
+  // What the words stand in can go while a remark is written: the agent ends a turn and the file is read anew. The remark
+  // is not lost then: it joins the message with its words, once it is known whether the reply box is still there.
+  const writing = useRef<Mark | null>(null);
+  useEffect(() => { writing.current = null; }, [asked]);
+  useEffect(() => () => {
+    const mark = writing.current;
+    if (mark?.remark) setTimeout(() => { if (addMark(task, mark, false)) toast("What you were writing about those words is in your reply. Nothing is sent until you send it."); });
+  }, [task]);
   const go = (remark: string, send: boolean) => {
     if (!asked) return;
     if (!addMark(task, { ...asked.mark, remark: remark.trim() }, send)) return;
@@ -42,7 +52,7 @@ export function ReplyTo({ task, found, root, open, held }: {
         <Button type="button" id="reply-to" size="sm" className="wb-press h-8 rounded-full px-3 shadow-lg pointer-coarse:h-11 pointer-coarse:px-5" title={label} aria-label={label}
           onPointerDown={(e) => e.preventDefault()} onClick={begin}><Quote aria-hidden />Reply to this</Button>
       </Beside> : null}
-      {asked ? <Remark mark={asked.mark} at={asked.at} onClose={() => setAsked(null)} onAdd={(r) => go(r, false)} onSend={(r) => go(r, true)} /> : null}
+      {asked ? <Remark mark={asked.mark} at={asked.at} onClose={() => setAsked(null)} onRemark={(r) => { writing.current = { ...asked.mark, remark: r.trim() }; }} onAdd={(r) => go(r, false)} onSend={(r) => go(r, true)} /> : null}
     </>
   );
 }

@@ -36,7 +36,7 @@ export function useSelected<T>(root: RefObject<HTMLElement | null>, on: boolean,
   return found;
 }
 
-const BLOCK = "p, li, pre, blockquote, h1, h2, h3, h4, h5, h6, td, th, tr, div";
+const BLOCK = "p, li, pre, blockquote, h1, h2, h3, h4, h5, h6, td, th, tr, dt, dd, div";
 const CELL = /^T[DH]$/;
 /** The words of a range as they are read: a line for each paragraph, list row, row of a table and line of code. What the
  *  page adds to a text is not of it, nor what is in `skip`. */

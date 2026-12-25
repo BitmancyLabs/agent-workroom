@@ -193,7 +193,10 @@ impl Place {
             } => {
                 let mut said = Vec::new();
                 if let Some(n) = paragraphs {
-                    said.push(format!("{} counted from its start", span("paragraph", n)));
+                    said.push(format!(
+                        "{} counted from its start (empty ones are not counted; a heading, an item and a table's row are one each)",
+                        span("paragraph", n)
+                    ));
                 }
                 if let Some(n) = lines {
                     said.push(span("line", n));

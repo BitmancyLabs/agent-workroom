@@ -19,7 +19,7 @@ import remarkGfm from "remark-gfm";
 import { splitHead } from "./frontMatter";
 
 type Node = {
-  type: string; data?: { hProperties?: Record<string, string> }; value?: string; children?: Node[]; url?: string; title?: string | null; alt?: string | null; lang?: string | null; meta?: string | null;
+  type: string; data?: { hName?: string; hProperties?: Record<string, string> }; value?: string; children?: Node[]; url?: string; title?: string | null; alt?: string | null; lang?: string | null; meta?: string | null;
   align?: (string | null)[]; identifier?: string; label?: string | null; position?: { start: { offset?: number; line?: number }; end: { offset?: number; line?: number } };
 };
 
@@ -63,8 +63,15 @@ function lined(before: number) {
   };
   const walk = (n: Node) => {
     if (/^(paragraph|heading|code|tableRow)$/.test(n.type)) say(n);
+    // Of code also the line its first one is on: it has a line of signs above it, or none.
+    if (n.type === "code" && n.position) {
+      const { start, end } = n.position, fenced = (end.line ?? 1) - (start.line ?? 1) >= (n.value ?? "").split("\n").length;
+      n.data!.hProperties!["data-first"] = String((start.line ?? 1) + before + (fenced ? 1 : 0));
+    }
     // A short item is drawn without a paragraph in it.
     else if (n.type === "listItem" && n.children?.[0]?.type === "paragraph") say(n, n.children[0]);
+    // HTML that stands by itself is drawn as its words, in no paragraph: they get a place of their own.
+    n.children = n.children?.map((c) => (c.type === "text" && /^(root|blockquote|listItem)$/.test(n.type) ? { type: "paragraph", position: c.position, data: { hName: "span" }, children: [c] } : c));
     n.children?.forEach(walk);
   };
   return (tree: Node) => walk(tree);

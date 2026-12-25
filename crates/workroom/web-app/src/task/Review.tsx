@@ -31,7 +31,9 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   const file = picked ?? (v.chat && files.length === 1 ? files[0].id : null);
   // What the person reads is what Finish takes.
   useEffect(() => { if (diff) setLooked(diff.head || null); }, [diff, setLooked]);
-  useEffect(() => { if (picked && !files.some((f) => f.id === picked)) setFile(null); }, [files, picked]);
+  // It stays the one read when a turn ends, unless the change does not have it any more: there are no files at all while the
+  // new change is on its way.
+  useEffect(() => { if (picked && diff && !files.some((f) => f.id === picked)) setFile(null); }, [files, picked, diff]);
   useEffect(() => {
     if (!toLines || toLines.at.kind === "answer" || !diff) return;
     const its = fileIdOf(toLines.at);
