@@ -1130,19 +1130,59 @@ impl Engine {
         most: Duration,
         caller: &proxy::Caller,
     ) -> R<(String, &'static str)> {
-        match self
-            .check_line
-            .wait(task_id, n, most, &|| !caller.waits())
-        {
-            Seen::Unknown => self
+        loop {
+            let seen = self.check_line.wait(task_id, n, most, &|| !caller.waits());
+            if seen != Seen::Unknown {
+                return Ok(self.run_words(task_id, n, seen));
+            }
+            if let Some(kept) = self
                 .run_kept(task_id, n)
                 .or_else(|| Some((self.run_cut(task_id, n)?, "dropped")))
-                .ok_or_else(|| no(
-                404,
-                format!("there is no run {n} of yours: it ended long ago, or Workroom was started again before it ended. Ask for the check again with run_check"),
-            )),
-            seen => Ok(self.run_words(task_id, n, seen)),
+            {
+                return Ok(kept);
+            }
+            let newest = self.newest_run(task_id)?;
+            if n > newest {
+                let newest = match newest {
+                    0 => "this task has had none".to_string(),
+                    _ => format!("this task's newest is run {newest}"),
+                };
+                return Err(no(404, format!("There is no run {n} of yours yet: {newest}. A run's number comes with run_check's answer. If you asked for a check in the same moment, wait for that answer and use its number")));
+            }
+            // It may have been given out since the first look: then the wait is for it.
+            if self.check_line.seen(task_id, n) == Seen::Unknown {
+                return Err(no(
+                    404,
+                    format!("there is no run {n} of yours: it ended long ago, or Workroom was started again before it ended. Ask for the check again with run_check"),
+                ));
+            }
         }
+    }
+
+    /// The highest number a run of the task was given, 0 when it had none. The line is asked last: it has a run from the
+    /// moment it is given out, the conversation only a little later.
+    fn newest_run(&self, task_id: i64) -> R<i64> {
+        let kept = if self.check_line.known(task_id) {
+            0
+        } else {
+            self.newest_kept_run(task_id)?
+        };
+        Ok(self.check_line.last(task_id).max(kept))
+    }
+
+    /// The highest number of a run that the task's conversation has, 0 when it has none.
+    fn newest_kept_run(&self, task_id: i64) -> R<i64> {
+        let last = self.db(|c| {
+            db::one(
+                c,
+                "SELECT MAX(CAST(json_extract(data, '$.run') AS INTEGER)) AS n FROM events \
+                 WHERE task_id = ?1 AND kind = 'note' AND json_valid(data) \
+                 AND (json_extract(data, '$.check_try') IS NOT NULL \
+                   OR json_extract(data, '$.check_quick') IS NOT NULL)",
+                params![task_id],
+            )
+        })?;
+        Ok(last.and_then(|r| r["n"].as_i64()).unwrap_or(0))
     }
 
     /// What the conversation kept of run `n`, which the line no longer knows: the line is empty after a restart, and a
@@ -1212,17 +1252,7 @@ impl Engine {
     /// run's end on the line of an old one that a restart cut, and give `wait_for` another run's result.
     pub(super) fn join_run(&self, task_id: i64, command: &str, quick: bool) -> R<i64> {
         if !self.check_line.known(task_id) {
-            let last = self.db(|c| {
-                db::one(
-                    c,
-                    "SELECT MAX(CAST(json_extract(data, '$.run') AS INTEGER)) AS n FROM events \
-                     WHERE task_id = ?1 AND kind = 'note' AND json_valid(data) \
-                     AND (json_extract(data, '$.check_try') IS NOT NULL \
-                       OR json_extract(data, '$.check_quick') IS NOT NULL)",
-                    params![task_id],
-                )
-            })?;
-            let last = last.and_then(|r| r["n"].as_i64()).unwrap_or(0);
+            let last = self.newest_kept_run(task_id)?;
             self.check_line.go_on_after(task_id, last);
         }
         self.check_line
@@ -2247,5 +2277,60 @@ mod tests {
             .unwrap(),
             (Some(0), Some("nested,browsers".to_string()), None, None)
         );
+    }
+
+    /// What a wait of task 7 for run `n` is told, in a word when it is an answer and in full when it is a refusal.
+    fn waited(e: &Engine, n: i64) -> Result<&'static str, String> {
+        let most = Duration::from_millis(20);
+        e.wait_for_run(7, n, most, &proxy::Caller::default())
+            .map(|(_, state)| state)
+            .map_err(|e| e.text)
+    }
+
+    #[test]
+    fn a_wait_for_a_run_not_yet_given_out_says_so_and_names_the_newest() {
+        let dir = testdir::TestDir::new("wr", "run-not-yet");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        let none = waited(&e, 1).unwrap_err();
+        assert!(
+            none.starts_with("There is no run 1 of yours yet: this task has had none."),
+            "{none}"
+        );
+        // Checks and quick checks are numbered together.
+        assert_eq!(e.join_run(7, "make", false).ok(), Some(1));
+        assert_eq!(e.join_run(7, "quick", true).ok(), Some(2));
+        for n in [3, i64::MAX] {
+            let next = waited(&e, n).unwrap_err();
+            assert!(
+                next.starts_with(&format!(
+                    "There is no run {n} of yours yet: this task's newest is run 2."
+                )) && next.contains("wait for that answer and use its number"),
+                "{next}"
+            );
+        }
+        // Once it is given out, the same wait is one for that run.
+        assert_eq!(e.join_run(7, "make", false).ok(), Some(3));
+        assert_eq!(waited(&e, 3), Ok("waiting"));
+    }
+
+    #[test]
+    fn after_a_restart_a_wait_knows_the_next_run_from_a_kept_and_a_gone_one() {
+        let dir = testdir::TestDir::new("wr", "run-gone");
+        let e = crate::engine::tests::engine_in(&dir, "");
+        e.emit(
+            7,
+            0,
+            "note",
+            json!({"check_quick": "nothing", "run": 8, "text": "It found nothing", "output": ""}),
+        );
+        assert_eq!(waited(&e, 8), Ok("nothing"));
+        let next = waited(&e, 9).unwrap_err();
+        assert!(next.contains("this task's newest is run 8."), "{next}");
+        for n in [5, 0, -1] {
+            assert_eq!(
+                waited(&e, n),
+                Err(format!("there is no run {n} of yours: it ended long ago, or Workroom was started again before it ended. Ask for the check again with run_check"))
+            );
+        }
     }
 }
