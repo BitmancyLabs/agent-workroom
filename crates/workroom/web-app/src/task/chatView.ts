@@ -113,7 +113,7 @@ function notStartedWords(workflow: any): string {
 // then named by its account.
 function replyToWords(st: any, v: any): string {
   const to = v.workflow?.reply_to;
-  const own = to?.of === "item" && v.task.agent_on && to.account ? runsAsName(st, v.task.project_id, to.account) : null;
+  const own = to?.of === "item" && v.task.agent_on ? (to.account ? runsAsName(st, v.task.project_id, to.account) : "the item's agent") : null;
   const name = to?.name || agentName("author", own || v.task.speaker);
   return to?.access === "read" ? `${name} (it only reads in this step)` : to?.access === "try" ? `${name} (it only tries things in this step)` : name;
 }

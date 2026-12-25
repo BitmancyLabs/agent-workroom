@@ -1193,6 +1193,7 @@ try {
     const own = { of: "item", name: "", account: "Claude Code" }, on = { agent_on: { agent: "reader", name: "Reader" }, speaker: "Reader" };
     const to = (task) => box(task, { workflow: { reply_to: own } }).placeholder;
     assert.equal(to(on), "Reply to Claude Code, / for commands, @ for files");
+    assert.equal(box(on, { workflow: { reply_to: { ...own, account: null } } }).placeholder, "Reply to the item's agent, / for commands, @ for files", "its account is not offered any more");
     assert.equal(to({}), "Reply to Ann, / for commands, @ for files", "nobody else worked on it: its own agent is who speaks");
     assert.equal(reply.modelOfItem({ ...on, model: "", own_agent: JSON.stringify({ model: "small" }) }), "small (Reader: agent's default)");
     assert.equal(reply.modelOfItem({ ...on, model: "big", own_agent: "" }), "agent's default (Reader: big)");

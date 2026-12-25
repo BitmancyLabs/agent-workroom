@@ -705,7 +705,8 @@ const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
   { is: (d) => Array.isArray(d.cleared), show: showCleared },
   { is: (d) => d.put_back, show: showPutBack },
   { is: (d) => Array.isArray(d.disk_short), show: showDiskShort },
-  // A check sent the item back: said under that check, not folded away with what the next turn starts with.
+  // What failed or was found, mostly by a check, moved the item: said in sight, not folded away with what the next turn
+  // starts with.
   { is: (d) => d.moved?.by === "workflow" && ["found", "failed"].includes(d.moved.word), show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.ended_early, show: (c, e, d) => c.line(e, d.text ?? "") },
   { is: (d) => d.builds_cleared > 0, show: (c, e, d) => c.line(e, d.text ?? "") },
