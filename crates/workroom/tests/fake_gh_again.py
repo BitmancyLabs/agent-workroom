@@ -10,6 +10,8 @@
   beforefailed  failed like flaky, and the run is at its second time already
   gap           asked once more a moment ago (before a restart of Workroom): the run waits to begin, and the list
                 holds only what passed; then it goes as after any ask, and passes
+  held          "page" runs for as long as the file `hold` is in the state folder, then it passes: it ended at the
+                time the file `ended` there holds (seconds since 1970), or just now where there is none
 The second time it fails in another test than the first time.
 After the ask it goes as on GitHub, one step at each look at the commit's checks: first nothing has changed (the old
 list, the run ended at its first time); then the list is empty and the run waits, still at its first time; then the
@@ -17,7 +19,8 @@ run goes on at its second time while the list is the old one once more, as a lis
 is there again under a new number, those that passed as ended from the start (a job that waits on "page" has no check
 yet); then that job, "all", is there and the run has ended.
 
-Used by flow_check_ci_again.py and pages-check-ci-again.mjs, each of which puts it on the PATH as `gh`."""
+Used by flow_check_ci_again.py, flow_check_ci_reads_on.py and pages-check-ci-again.mjs, each of which puts it on the
+PATH as `gh`."""
 import json, os, re, subprocess, sys
 remote, state = os.environ["FAKE_GH_REMOTE"], os.environ["FAKE_GH_STATE"]
 args = sys.argv[1:]
@@ -51,6 +54,16 @@ if m and args[3:4] == ["--jq"]:
         kept("sha-" + sha, run)
     calc, n, i = run["calc"], run["looks"], run["id"] * 100
     page = lambda job: f"https://github.com/acme/widget/actions/runs/{run['id']}/job/{job}"
+    if calc == "held":
+        going = os.path.exists(os.path.join(state, "hold"))
+        if what == "runs":
+            import time
+            ended = kept("ended") or int(time.time())
+            print(f"{i + 1}\tlint\tcompleted\tsuccess\t{page(i + 1)}\t100\t160\t5")
+            print(f"{i + 2}\tpage\t" + ("in_progress\t\t" if going else "completed\tsuccess\t") + f"{page(i + 2)}\t100\t{0 if going else ended}\t5")
+        else:
+            print("in_progress" if going else "completed")
+        sys.exit(0)
     if not run["asked"] or n in (1, 3):
         jobs = [(i + 1, "lint", "success"), (i + 2, "page", "failure")]
     elif n == 2:
