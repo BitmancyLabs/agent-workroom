@@ -160,6 +160,8 @@ struct Run {
     /// quick check is ended so with its turn ([`Lines::stop_quick`]), any run when a person stops the task's work
     /// ([`Lines::stop_every`]).
     stop: Arc<AtomicBool>,
+    /// A step of the task's workflow waits for it, not its agent: the end of a turn and the stop of one pass over it.
+    stays: bool,
 }
 
 #[derive(Debug, Default)]
@@ -540,9 +542,19 @@ impl Lines {
             quick,
             stage: Stage::Waiting,
             stop: Arc::new(AtomicBool::new(false)),
+            stays: false,
         });
         line.next();
         Some(line.last)
+    }
+
+    /// Run `n` goes on when a turn of the task ends or is stopped. [`Self::drop_run`] still ends it.
+    pub(super) fn stays(&self, task: i64, n: i64) {
+        if let Some(l) = lock(&self.lines).get_mut(&task) {
+            for r in l.runs.iter_mut().filter(|r| r.n == n) {
+                r.stays = true;
+            }
+        }
     }
 
     /// Has `task` had a run since Workroom started?
@@ -580,7 +592,7 @@ impl Lines {
     fn stop_going(&self, task: i64, which: impl Fn(&Run) -> bool) {
         if let Some(l) = lock(&self.lines).get(&task) {
             for r in &l.runs {
-                if which(r) && matches!(r.stage, Stage::Going { .. } | Stage::Room) {
+                if which(r) && !r.stays && matches!(r.stage, Stage::Going { .. } | Stage::Room) {
                     r.stop.store(true, Ordering::SeqCst);
                 }
             }
@@ -1088,7 +1100,7 @@ impl Lines {
     pub(super) fn drop_waiting(&self, task: i64) -> Vec<(i64, String)> {
         let mut dropped = Vec::new();
         if let Some(l) = lock(&self.lines).get_mut(&task) {
-            for r in &mut l.runs {
+            for r in l.runs.iter_mut().filter(|r| !r.stays) {
                 if matches!(
                     r.stage,
                     Stage::Waiting | Stage::Room | Stage::Going { placed: false, .. }

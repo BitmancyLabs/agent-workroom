@@ -150,13 +150,16 @@ of the check (`check_when` is `finish`; in a plain folder the button is Keep the
 - **You can ask for the full check at any time**, with Run the check on a task.
 
 While a task goes through a workflow of your own, that says what comes next, and Workroom sends its agent nothing of
-what either check found; the task says so. Once the workflow is over, both go back to the agent as in every other task;
+what either check found; the task says so. For the workflow to act on what the quick check finds, let a step wait for it
+(`run_quick_check`, [workflows.md](workflows.md#the-quick-check-in-a-step)): it takes the run after the turn, and what was
+found goes to the agent of the step that `found` leads to. Once the workflow is over, both go back to the agent as in every other task;
 where its last step means it was stopped, only after you press Finish on it. With either of the two other choices of When
 it runs, what a check finds in a task on a workflow of your own always waits for you.
 
 Everywhere a task is shown, in the lists, to other agents and on the command line, words of their own say which of the two
 it has had: "quick check found nothing; the full check runs when you press Finish". A step of a workflow that waits for
-the check (`run_check`) has the full one run.
+the check (`run_check`) has the full one run, and one that waits for the quick check (`run_quick_check`) never stands for it:
+Finish still needs the full check.
 
 When the quick check is taken away, also by undoing the task that made it from your own sentences, the full check stays
 at Finish: no work goes in without it. Nothing runs after a turn then, and the settings and the project's page say so.

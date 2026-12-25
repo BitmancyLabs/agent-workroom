@@ -46,8 +46,8 @@ impl Engine {
                 self.beside_kept(task_id);
                 continue;
             }
-            // A wait for the project's check is nothing that ran: it goes on (`check_waits_again`).
-            if running["action"] == "run_check" {
+            // A wait for one of the project's checks is nothing that ran: it goes on (`check_waits_again`).
+            if flow.waits_for_check() {
                 self.check_wait_kept(task_id);
                 continue;
             }
@@ -279,8 +279,12 @@ impl Engine {
         // The project's check runs beside the step's agent, or still does after the agent's word, and the person may end
         // it alone (`POST /api/tasks/N/check/stop`).
         let both = v["running"]["beside"].is_object() || v["running"]["said"].is_object();
-        v["can_stop_check"] =
-            json!(both && lock(&self.check_stops).contains_key(&task["id"].as_i64().unwrap_or(0)));
+        let runs = if self.step_waits_for(task_id, true) {
+            self.quick_after_runs(task_id)
+        } else {
+            lock(&self.check_stops).contains_key(&task_id)
+        };
+        v["can_stop_check"] = json!(both && runs);
         v["limits"] = json!({"moves": MAX_AUTO_MOVES, "chain": MAX_CHAIN, "items_per_action": MAX_ITEMS_PER_ACTION,
             "children": MAX_CHILDREN, "item_depth": MAX_ITEM_DEPTH});
         v

@@ -3,6 +3,8 @@
 
 use serde_json::Value;
 
+use crate::workflows::RUN_QUICK_CHECK;
+
 /// What a wait, and nothing else, ends with besides 0 and 1.
 pub const NEEDS_AN_ANSWER: u8 = 3;
 pub const TIME_IS_UP: u8 = 4;
@@ -34,6 +36,9 @@ pub fn standing(status: &Value) -> String {
         }
         "waits_for_room" => "waiting for room in its workflow",
         "not_started" => "not started",
+        "working" if text(status, "step_waits") == RUN_QUICK_CHECK => {
+            "waiting in its step for the project's quick check"
+        }
         "working" => "working",
         "resting" => "resting until its account's usage limit resets",
         "in_line" => "waiting in line for room to start",
@@ -605,6 +610,13 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("Check passed") && !said.contains("passed"));
+        // An item whose step waits for it says so, and one whose step waits for the full check says what it always did.
+        let waits = |what: &str| standing(&json!({"standing": "working", "step_waits": what}));
+        assert_eq!(
+            waits("run_quick_check"),
+            "waiting in its step for the project's quick check"
+        );
+        assert_eq!(waits("run_check"), "working");
         // With no quick check told of, it is as it was.
         assert_eq!(
             standing(&json!({"standing": "ready"})),

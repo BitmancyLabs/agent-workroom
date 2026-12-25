@@ -80,12 +80,12 @@
           "description": "What is added to what the step's agent is told when the step starts it: the change on the item's branch against its base, the last message of the agent that worked on the item before, the end of the last command's output, how the project's check stands for the work as it is now, the last note kept in each step the item has been in, what this step's own last turn on the item said with what changed in the item's work since."
         },
         "beside": {
-          "type": "array", "maxItems": 1, "uniqueItems": true, "items": { "enum": ["run_check"] },
-          "description": "What goes on at the same time as the step's agent, on the same commit: the project's own check. Only with access: read, a start_agent, and use_outcome under turn_end. The item goes on once both have ended: by failed or not-run where the check did not pass, else by the agent's word."
+          "type": "array", "maxItems": 1, "uniqueItems": true, "items": { "enum": ["run_check", "run_quick_check"] },
+          "description": "What goes on at the same time as the step's agent, on the same commit: the project's own check, or its quick check. Only with access: read, a start_agent, and use_outcome under turn_end. The item goes on once both have ended: by failed or not-run where the check did not pass (found or not-run for the quick check), else by the agent's word."
         },
         "stop_rest_on": {
           "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/word" },
-          "description": "Outcomes of this step that settle at once where the item goes: when the project's check beside the agent or the agent itself says one of them, the other is stopped and not waited for. Only with beside. When not said, the item goes on once both have ended."
+          "description": "Outcomes of this step that settle at once where the item goes: when the check beside the agent or the agent itself says one of them, the other is stopped and not waited for. Only with beside. When not said, the item goes on once both have ended."
         },
         "independent_of": {
           "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/word" },
@@ -142,7 +142,7 @@
     "actions": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/action" } },
     "action": {
       "oneOf": [
-        { "enum": ["start_agent", "use_outcome", "wait_for_person", "run_check"] },
+        { "enum": ["start_agent", "use_outcome", "wait_for_person", "run_check", "run_quick_check"] },
         {
           "type": "object",
           "additionalProperties": false,

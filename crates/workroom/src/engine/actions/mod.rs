@@ -48,13 +48,13 @@ use super::*;
 use crate::workflows::{
     commit_of_turn, follow, message_without_outcome, outcome_of_turn, still_at, words_of, Reported,
     COMMAND_FAILED, COMMAND_OK, DEFAULT_ASK_AGAIN, MAX_AUTO_MOVES, MAX_CHAIN, MAX_CHILDREN,
-    MAX_ITEMS_PER_ACTION, MAX_ITEM_DEPTH, OUTCOME_LINE,
+    MAX_ITEMS_PER_ACTION, MAX_ITEM_DEPTH, OUTCOME_LINE, QUICK_FOUND, QUICK_NOTHING,
 };
 
 mod agents;
 mod beside;
 mod between;
-pub(super) use beside::{check_says_it, ENDED_EARLY};
+pub(super) use beside::ENDED_EARLY;
 mod blocked;
 mod children;
 mod closing;
@@ -63,6 +63,7 @@ mod command_wait;
 mod limits;
 mod outcomes;
 mod project_check;
+mod quick_step;
 mod room;
 mod since_last;
 mod stall;
@@ -101,10 +102,11 @@ pub(super) fn person_message(body: &Value, with: &str, shape: &str) -> R<String>
 }
 /// How many of a task's last actions its row keeps for showing.
 const MAX_LAST: usize = 12;
-/// Who looked at the commit an outcome is about ([`Chain::about`]): the agent, a command, or the project's check.
+/// Who looked at the commit an outcome is about ([`Chain::about`]): the agent, a command, or one of the project's checks.
 const BY_AGENT: &str = "the agent";
 const BY_COMMAND: &str = "the command";
 const BY_CHECK: &str = "the project's check";
+const BY_QUICK_CHECK: &str = "the project's quick check";
 /// How long the end of a turn, or of a made item, waits for a list of actions that is still running on the task.
 const CLAIM_WAIT: Duration = Duration::from_secs(60);
 
@@ -1267,7 +1269,7 @@ impl Engine {
                         })
                 });
                 let waits = match &led {
-                    Ok((_, r)) if r.from == "message" && beside::has_check(&at.step) => {
+                    Ok((_, r)) if r.from == "message" && beside::check_of(&at.step).is_some() => {
                         let word = r.word.clone();
                         !self.beside_word_settles(at, chain, &word)
                     }
@@ -1349,7 +1351,7 @@ impl Engine {
                 Ok(()) => Did::Rest,
                 Err(why) => Did::Flag(why),
             },
-            "run_check" => match self.act_run_check(at, chain) {
+            "run_check" | "run_quick_check" => match self.act_run_check(at, chain, name) {
                 Ok(()) => Did::Rest,
                 Err(why) => {
                     self.flow_log(at, chain, name, "not run", &why, json!({"why": why}));

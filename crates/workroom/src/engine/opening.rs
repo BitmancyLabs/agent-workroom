@@ -91,6 +91,7 @@ impl Engine {
             checking: Mutex::new(HashMap::new()),
             check_stops: Mutex::default(),
             quick_after: Mutex::default(),
+            quick_begins: Mutex::default(),
             own_words_trials: Mutex::new(Vec::new()),
             check_line: check_line::Lines::default(),
             memory_watch: Arc::default(),

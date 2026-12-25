@@ -1,6 +1,7 @@
 //! The agent a step names: put on the task, started on its turn, and what its turn's end sets off.
 
 use super::*;
+use crate::workflows::RUN_CHECK;
 
 impl Engine {
     /// Put on the item the agent of the step it is in: the step's `agent`, one of the organization's named agents
@@ -410,7 +411,7 @@ impl Engine {
                     .into(),
             );
         }
-        if beside::has_check(&at.step) {
+        if beside::check_of(&at.step) == Some(RUN_CHECK) {
             self.needs_a_check(task_id)?;
         }
         let org = self.org_of_task(task_id);
@@ -465,8 +466,8 @@ impl Engine {
                     .to_string(),
             );
         }
-        if beside::has_check(&at.step) {
-            parts.push(beside::TOLD.to_string());
+        if let Some(check) = beside::check_of(&at.step) {
+            parts.push(beside::told(check));
         }
         let sid = self
             .worktree_and_session(task_id, &at.actor)
@@ -543,8 +544,13 @@ impl Engine {
                     let (told, kept) = self.check_shown(&now_task);
                     // The check that led here in this same run of actions was told above already. One that begins beside
                     // this agent has nothing to say yet, and that it does is told too.
-                    let begins = beside::has_check(&at.step) && kept["current"] != json!(true);
-                    if !told_check && !begins {
+                    let begins = beside::check_of(&at.step) == Some(RUN_CHECK)
+                        && kept["current"] != json!(true);
+                    // What a quick check said led here: that the check of all the work passed or failed is told beside it.
+                    let other = matches!(kept["state"].as_str(), Some("passed" | "failed"))
+                        && kept["current"] == json!(true)
+                        && !parts.iter().any(|p| p.contains(&told));
+                    if (!told_check || other) && !begins {
                         parts.push(told);
                     }
                     shown.push(kept);
@@ -748,7 +754,7 @@ impl Engine {
         let reported = outcome_of_turn(said, silence);
         // The step's agent has said its word and the item waits for the check beside it (`beside.rs`): a turn that a
         // message of the person's set off meanwhile takes that word back only by another one.
-        let waits = ran["action"] == "run_check" && ran["said"].is_object();
+        let waits = task_facts::is_check(&ran["action"]) && ran["said"].is_object();
         if listens && waits && (state != "done" || reported.is_err()) {
             // The end of the hold on the item looks at the check.
         } else if listens

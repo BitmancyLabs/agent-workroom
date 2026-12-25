@@ -94,9 +94,9 @@ export function nextMoveWords(next: string | undefined | null, agentName?: strin
 type Runs = { running?: { action?: string; waits?: boolean } | null } | null | undefined;
 /** The item's command waits for its place on this machine: it has not begun. */
 export const commandAwaited = (status: Runs): boolean => status?.running?.action === "run_command" && status.running.waits === true;
-/** The item waits in its step for the project's own check, or for its command's place: nothing acts on it meanwhile, no
- *  agent is held, and it goes on by itself. */
-export const awaited = (status: Runs): boolean => status?.running?.action === "run_check" || commandAwaited(status);
+/** The item waits in its step for the project's own check, its quick check, or for its command's place: nothing acts on it
+ *  meanwhile, no agent is held, and it goes on by itself. */
+export const awaited = (status: Runs): boolean => ["run_check", "run_quick_check"].includes(status?.running?.action ?? "") || commandAwaited(status);
 // The dot that says a step's category, in the theme's roles.
 export const CATEGORY_DOT: Record<string, string> = {
   backlog: "bg-muted-foreground", active: "bg-primary", waiting: "bg-wb-s-amber", done: "bg-wb-s-green", stopped: "bg-wb-dim",

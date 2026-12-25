@@ -16,35 +16,41 @@
 //!   works on the item next is told so.
 //! - **Each side ends alone.** A Stop of the agent's turn leaves the check running, and [`Engine::stop_check`] ends the
 //!   check and leaves the agent at work.
+//!
+//! The project's quick check runs beside an agent in the same way (`beside: [run_quick_check]`), with words of its own
+//! (`quick_step.rs`).
 
 use super::project_check::Look;
+use super::quick_step::{action_of, called};
 use super::*;
-use crate::workflows::{BESIDE_CHECK, CHECK_WORDS};
+use crate::workflows::{check_name, check_words, CHECK_ACTIONS, RUN_QUICK_CHECK};
+use task_facts::is_quick;
 
-/// Does the project's check run beside the step's agent?
-pub(super) fn has_check(step: &Value) -> bool {
-    step["beside"]
-        .as_array()
-        .is_some_and(|b| b.iter().any(|w| w == BESIDE_CHECK))
+/// Which of the project's checks runs beside the step's agent, by its action.
+pub(super) fn check_of(step: &Value) -> Option<&'static str> {
+    let beside = step["beside"].as_array()?;
+    CHECK_ACTIONS
+        .into_iter()
+        .find(|check| beside.iter().any(|w| w == check))
 }
 
 /// The words the step's agent may report: all of the step's, but for those the check beside it reports.
 pub(super) fn agents_words(step: &Value) -> Vec<String> {
     let mut words = words_of(step);
-    if has_check(step) {
-        words.retain(|w| !CHECK_WORDS.contains(&w.as_str()));
+    if let Some(check) = check_of(step) {
+        words.retain(|w| !check_words(check).contains(&w.as_str()));
     }
     words
 }
 
 /// Why a word the step's agent reported is none of its own.
 pub(super) fn not_the_agents(step: &Value, word: &str) -> Option<String> {
-    (has_check(step) && CHECK_WORDS.contains(&word)).then(|| {
-        format!(
-            "the outcome {word:?} is what the project's check says here, not the agent (it has {})",
-            agents_words(step).join(", ")
-        )
-    })
+    let check = check_of(step).filter(|check| check_words(check).contains(&word))?;
+    Some(format!(
+        "the outcome {word:?} is what the {} says here, not the agent (it has {})",
+        check_name(check),
+        agents_words(step).join(", ")
+    ))
 }
 
 /// Does this word, from the check or from the agent, settle at once where the item goes from the step?
@@ -57,29 +63,32 @@ fn settles(step: &Value, word: &str) -> bool {
 /// How the outcome of a turn begins that the check beside it ended (`ended_early.rs`).
 pub(in crate::engine) const ENDED_EARLY: &str = "ended early: ";
 
-/// What the check beside the agent says, as words that follow "the project's check".
-pub(in crate::engine) fn check_says_it(word: &str) -> &'static str {
-    if word == COMMAND_FAILED {
-        "had failed already"
-    } else {
+/// What the check beside the agent says, as words that follow its name.
+fn check_says_it(word: &str) -> &'static str {
+    match word {
+        COMMAND_FAILED => "had failed already",
+        QUICK_FOUND => "had found something already",
         // It could not run, or it is not known whether it passed.
-        "gave no result"
+        _ => "gave no result",
     }
 }
 
 /// What the agent is told of the check beside it.
-pub(super) const TOLD: &str = "The project's check looks at this same commit beside you. What it says goes to whoever takes the item next, together with what you say: do not wait for it, and do not judge what only the check can show.";
+pub(super) fn told(check: &str) -> String {
+    format!("The {} looks at this same commit beside you. What it says goes to whoever takes the item next, together with what you say: do not wait for it, and do not judge what only the check can show.", check_name(check))
+}
 
 impl Engine {
     /// What the turn that starts now keeps of the check beside it: which of the item's checks are an answer. Null for a
     /// step with none.
     pub(super) fn beside_begins(&self, at: &At, chain: &Chain) -> Value {
-        if !has_check(&at.step) {
+        let Some(check) = check_of(&at.step) else {
             return Value::Null;
-        }
-        let last = self.last_ended_check(at.task_id, "state != 'running'");
+        };
+        let last =
+            self.last_ended_check(at.task_id, check == RUN_QUICK_CHECK, "state != 'running'");
         // As for a step that only waits for the check (`act_run_check`).
-        json!({"from": if chain.cause.by == "again" { last } else { 0 }, "after": last, "moves": chain.moves,
+        json!({"check": check, "from": if chain.cause.by == "again" { last } else { 0 }, "after": last, "moves": chain.moves,
             "stop_rest_on": at.step["stop_rest_on"]})
     }
 
@@ -95,7 +104,7 @@ impl Engine {
             return;
         }
         if let Look::Start(started) = self.check_says(&task, &beside) {
-            if self.start_check(task_id, "workflow").is_ok() {
+            if self.start_for_step(task_id, &beside).is_ok() {
                 self.flow_put(task_id, |f| {
                     if f["running"]["beside"].is_object() {
                         f["running"]["beside"]["started"] = started;
@@ -110,7 +119,10 @@ impl Engine {
         if !self.check_is_beside(task_id) {
             return;
         }
-        let last = self.last_cut_check(task_id);
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        let last = self.last_cut_check(task_id, &Flow::of(&task).0["running"]["beside"]);
         self.flow_put(task_id, |f| {
             let beside = &mut f["running"]["beside"];
             beside["after"] = json!(beside["after"].as_i64().unwrap_or(0).max(last));
@@ -118,8 +130,9 @@ impl Engine {
         });
     }
 
-    /// The word by which the check beside the item's agent settles where the item goes, while that agent is at work.
-    pub(in crate::engine) fn settled_by_check(&self, task_id: i64) -> Option<&'static str> {
+    /// Whether the check beside the item's agent settles where the item goes, while that agent is at work: which check
+    /// it was and how it ended, as words that follow "The".
+    pub(in crate::engine) fn settled_by_check(&self, task_id: i64) -> Option<String> {
         let task = self.row("tasks", task_id).ok()?;
         let running = Flow::of(&task).0["running"].clone();
         let beside = &running["beside"];
@@ -133,7 +146,11 @@ impl Engine {
             return None;
         }
         match self.check_says(&task, beside) {
-            Look::Said(word, _, _) if settles(beside, word) => Some(word),
+            Look::Said(word, _, _) if settles(beside, word) => Some(format!(
+                "{} {}",
+                check_name(action_of(beside)),
+                check_says_it(word)
+            )),
             _ => None,
         }
     }
@@ -145,7 +162,7 @@ impl Engine {
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("");
             f["why"] = json!("");
-            f["running"] = json!({"action": "run_check", "step": ran["step"], "trigger": "turn_end", "since": now(),
+            f["running"] = json!({"action": action_of(beside), "step": ran["step"], "trigger": "turn_end", "since": now(),
                 "from": beside["from"], "after": beside["after"], "started": beside["started"],
                 "moves": beside["moves"], "cut": true});
         });
@@ -181,7 +198,8 @@ impl Engine {
             "start_agent",
             "not needed",
             &format!(
-                "the project's check of this commit {}, so its agent is not started",
+                "{} of this commit {}, so its agent is not started",
+                called(&beside),
                 check_says_it(word)
             ),
             json!({"word": word}),
@@ -202,9 +220,23 @@ impl Engine {
         if matches!(self.check_says(&task, &chain.beside), Look::Said(..)) {
             return false;
         }
-        self.check_not_needed(&task, word);
+        if is_quick(&chain.beside) {
+            self.happened(
+                "workroom",
+                "check.stop",
+                &subject(at.task_id),
+                json!({"quick": true, "word": word}),
+            );
+            self.drop_quick_because(
+                at.task_id,
+                "the step's agent had already said where the item goes",
+            );
+        } else {
+            self.check_not_needed(&task, word);
+        }
         chain.command = Some(format!(
-            "The project's check had not ended when the agent of the step {:?} reported `{word}`, and was not waited for: what it says of this commit is not known.",
+            "The {} had not ended when the agent of the step {:?} reported `{word}`, and was not waited for: what it says of this commit is not known.",
+            check_name(action_of(&chain.beside)),
             at.step_name()
         ));
         chain.told_check = true;
@@ -238,13 +270,15 @@ impl Engine {
     /// end of this list of actions looks at once (`check_look_after_list`).
     pub(super) fn beside_waits(&self, at: &At, chain: &Chain, word: &str, about: Option<&str>) {
         let beside = &chain.beside;
-        let after = beside["after"]
-            .as_i64()
-            .unwrap_or_else(|| self.last_ended_check(at.task_id, "state != 'running'"));
+        let after = beside["after"].as_i64().unwrap_or_else(|| {
+            let quick = check_of(&at.step) == Some(RUN_QUICK_CHECK);
+            self.last_ended_check(at.task_id, quick, "state != 'running'")
+        });
+        let action = check_of(&at.step).unwrap_or(action_of(beside));
         self.flow_put(at.task_id, |f| {
             f["waiting"] = json!("");
             f["why"] = json!("");
-            f["running"] = json!({"action": "run_check", "step": at.step_id(), "trigger": at.trigger, "since": now(),
+            f["running"] = json!({"action": action, "step": at.step_id(), "trigger": at.trigger, "since": now(),
                 "from": beside["from"].as_i64().unwrap_or(0), "after": after, "started": beside["started"],
                 "moves": chain.moves, "said": {"word": word, "about": about}});
         });
@@ -253,7 +287,10 @@ impl Engine {
             chain,
             "use_outcome",
             "waiting",
-            &format!("the agent reported {word}; the item goes on once the project's check has ended too"),
+            &format!(
+                "the agent reported {word}; the item goes on once {} has ended too",
+                called(&json!({ "action": action }))
+            ),
             json!({"word": word, "from": "message", "about": about}),
         );
         self.flow_state(at.task_id);
@@ -263,6 +300,17 @@ impl Engine {
     /// of the work, as one that could not run.
     pub fn stop_check(&self, task_id: i64) -> R<Value> {
         self.row("tasks", task_id)?;
+        if self.quick_for_a_step(task_id).is_some() {
+            self.rec(
+                "person",
+                "check.stop",
+                &subject(task_id),
+                json!({"quick": true}),
+            )
+            .map_err(|e| no(500, e))?;
+            self.stop_quick_by_person(task_id);
+            return Ok(json!({"ok": true}));
+        }
         let Some(stop) = lock(&self.check_stops).get(&task_id).cloned() else {
             return Err(no(409, "no check runs on this task now"));
         };
@@ -291,5 +339,11 @@ mod tests {
         assert!(settles(&step, "failed") && !settles(&step, "changes"));
         assert!(not_the_agents(&step, "failed")
             .is_some_and(|why| why.contains("(it has approve, changes)")));
+        // The quick check has words of its own, and `failed` is not among them.
+        let quick = json!({"beside": ["run_quick_check"],
+            "outcomes": {"approve": "a", "failed": "b", "found": "b", "not-run": "c"}});
+        assert_eq!(agents_words(&quick), ["approve", "failed"]);
+        assert!(not_the_agents(&quick, "found")
+            .is_some_and(|why| why.contains("what the project's quick check says here")));
     }
 }

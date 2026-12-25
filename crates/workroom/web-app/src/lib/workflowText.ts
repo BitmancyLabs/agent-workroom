@@ -88,8 +88,9 @@ export const wordsGone = (m: Model): Op[] => m.steps.flatMap((s) => {
   return kept.length === words.length ? [] : [{ op: "key", step: s.id, key: "stop_rest_on", value: kept.length ? kept : undefined } as Op];
 });
 
-/** An item waits in this step for the project's own check, alone or beside its agent, and goes on by what it says. */
-export const runsCheck = (s: Step): boolean => !!s.beside?.length || Object.values(s.on ?? {}).some((l) => Array.isArray(l) && l.includes("run_check"));
+/** An item waits in this step for the project's own check or its quick check, alone or beside its agent, and goes on by
+ *  what it says. */
+export const runsCheck = (s: Step): boolean => !!s.beside?.length || Object.values(s.on ?? {}).some((l) => Array.isArray(l) && (l.includes("run_check") || l.includes("run_quick_check")));
 /** One of the step's lists starts its agent. */
 export const startsAgent = (s: Step): boolean => Object.values(s.on ?? {}).some((l) => Array.isArray(l) && l.includes("start_agent"));
 // A step whose agent leaves the item's work as it is: it only reads it, or tries things in a copy.

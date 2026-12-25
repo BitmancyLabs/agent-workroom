@@ -184,8 +184,8 @@ pub(super) fn followed(flow: &mut Value, turn_id: i64) {
 /// Why the item waits for the person, or none where it had come to rest, or its row says what ran or what it waits for.
 fn cut_words(flow: &Flow) -> Option<String> {
     let runs = &flow.0["running"];
-    // A wait for the project's check goes on, with the word its agent said before it.
-    if runs["action"] == "run_check" {
+    // A wait for one of the project's checks goes on, with the word its agent said before it.
+    if task_facts::is_check(&runs["action"]) {
         return None;
     }
     let what = if !flow.0[ENDED].is_null() {
@@ -218,12 +218,12 @@ mod tests {
         // It had come to rest, or its row says what comes.
         assert!(!cut(json!({"acts": acts, "waiting": "asked"})));
         assert!(!cut(json!({"acts": acts, "room": {"to": "test"}})));
-        for action in ["start_agent", "run_command", "run_check"] {
+        for action in ["start_agent", "run_command", "run_check", "run_quick_check"] {
             assert!(!cut(json!({"acts": acts, "running": {"action": action}})));
         }
-        assert!(!cut(
-            json!({"ended": 4, "running": {"action": "run_check"}})
-        ));
+        for action in ["run_check", "run_quick_check"] {
+            assert!(!cut(json!({"ended": 4, "running": {"action": action}})));
+        }
     }
 
     /// An item at rest whose turn 4 has just ended.

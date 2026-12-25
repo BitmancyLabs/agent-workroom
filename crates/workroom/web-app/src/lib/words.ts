@@ -102,6 +102,7 @@ export const combiner = (name?: string | null) => name || "the agent";
 export type CommandWaits = { what: string; ahead: number; words: string; why: string; since: number };
 export const commandWaits = (t: any): CommandWaits | null => t?.command_waits ?? null;
 export const checkWaits = (t: any) => commandWaits(t)?.what === "The project's check";
+export const quickWaits = (t: any) => commandWaits(t)?.what === "The project's quick check";
 // A turn that left two versions of a file for the person to choose from did not fail: the server says it in these words
 // (engine/versions.rs), and no work goes on or in until they chose, unless the agent is to go on with it.
 export const choiceWaits = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && /^Two versions wait for your choice/.test(t.last_turn.outcome ?? "");
@@ -135,10 +136,11 @@ export function flowOf(t: any): { waiting?: string; why?: string; running?: { ac
 }
 // An item that came from outside and waits to be let in: nothing of it runs until the person has read it.
 export const isHeld = (t: any) => t.state === "new" && flowOf(t).waiting === "held";
-// An item that waits in a step of its workflow for the project's own check: it goes on by itself, so nothing waits on
-// the person meanwhile.
-export const waitsForCheck = (t: any) => (t.state === "idle" || t.state === "new") && flowOf(t).running?.action === "run_check";
+// An item that waits in a step of its workflow for the project's own check, or its quick one: it goes on by itself, so
+// nothing waits on the person meanwhile.
+export const waitsForCheck = (t: any) => (t.state === "idle" || t.state === "new") && ["run_check", "run_quick_check"].includes(flowOf(t).running?.action ?? "");
 export const CHECK_WAIT = "waits for its check";
+export const checkWait = (t: any) => (flowOf(t).running?.action === "run_quick_check" ? "waits for its quick check" : CHECK_WAIT);
 // An item whose workflow's command waits for its place on this machine: it goes on by itself too.
 export const COMMAND_WAIT = "waits for its command";
 export const waitsForCommand = (t: any) => (t.state === "idle" || t.state === "new") && flowOf(t).running?.action === "run_command" && flowOf(t).running?.waits === true;

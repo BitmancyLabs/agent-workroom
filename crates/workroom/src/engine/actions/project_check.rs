@@ -12,15 +12,28 @@
 //!   for the person with why; where it does, the step the item goes to counts no try for it.
 //! - **For one failure one of the two acts.** While an item waits here, a failed check is not sent back to its agent
 //!   (`check_fix.rs`): the workflow decides what follows.
+//!
+//! The wait for the project's quick check (`run_quick_check`) is this one too; what is its own is in `quick_step.rs`.
 
+use super::quick_step::{action_of, called, lets_on, quick_said, quick_told};
 use super::*;
 use crate::engine::check_fix::{failures, failures_list, told_end};
-use crate::workflows::CHECK_NOT_RUN;
+use crate::workflows::{CHECK_NOT_RUN, RUN_CHECK};
+use task_facts::is_quick;
 
 impl Flow {
-    /// The item waits for the project's check, and goes on by itself then.
+    /// The item waits for one of the project's checks, and goes on by itself then.
     pub(in crate::engine) fn waits_for_check(&self) -> bool {
-        self.0["running"]["action"] == "run_check"
+        task_facts::is_check(&self.0["running"]["action"])
+    }
+}
+
+/// What the person hears when the check of a wait has ended.
+fn ended_words(waits: &Value) -> &'static str {
+    if is_quick(waits) {
+        "Its quick check has ended."
+    } else {
+        "Its check has ended."
     }
 }
 
@@ -84,20 +97,25 @@ impl Engine {
     }
 
     /// Begin the wait. What the check says is followed later: the list ends here.
-    pub(super) fn act_run_check(&self, at: &At, chain: &Chain) -> Result<(), String> {
+    /// `action`: for which of the project's two.
+    pub(super) fn act_run_check(&self, at: &At, chain: &Chain, action: &str) -> Result<(), String> {
         let task_id = at.task_id;
-        self.needs_a_check(task_id)?;
+        // A project without a quick check has an answer to follow all the same (`quick_step.rs`).
+        if action == RUN_CHECK {
+            self.needs_a_check(task_id)?;
+        }
+        let wait = json!({ "action": action });
         // The check starts by itself, so it waits for the same word an agent waits for.
         self.require_consent().map_err(|r| r.text)?;
         // The item's work is its branch: made now when no agent has worked on it yet.
         self.worktree_and_session(task_id, &at.actor)
             .map_err(|r| r.text)?;
         // The newest check that has ended. One that runs now is an answer still to come.
-        let last = self.last_ended_check(task_id, "state != 'running'");
+        let last = self.last_ended_check(task_id, is_quick(&wait), "state != 'running'");
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("");
             f["why"] = json!("");
-            f["running"] = json!({"action": "run_check", "step": at.step_id(), "trigger": at.trigger, "since": now(),
+            f["running"] = json!({"action": action, "step": at.step_id(), "trigger": at.trigger, "since": now(),
                 // A check of this same work that ended before is used, but where the person runs the step again; one that
                 // could not run is an answer only from here on.
                 "from": if chain.cause.by == "again" { last } else { 0 }, "after": last, "moves": chain.moves});
@@ -105,21 +123,22 @@ impl Engine {
         self.flow_log(
             at,
             chain,
-            "run_check",
+            action,
             "waiting",
-            "waits for the project's check",
+            &format!("waits for {}", called(&wait)),
             json!({}),
         );
         self.flow_state(task_id);
         Ok(())
     }
 
-    /// The item's newest check that ended so (0: none).
-    pub(super) fn last_ended_check(&self, task_id: i64, how: &str) -> i64 {
+    /// The item's newest check that ended so (0: none). `quick`: its newest quick check.
+    pub(super) fn last_ended_check(&self, task_id: i64, quick: bool, how: &str) -> i64 {
+        let table = if quick { "quick_checks" } else { "checks" };
         self.db(|c| {
             db::one(
                 c,
-                &format!("SELECT MAX(id) AS id FROM checks WHERE task_id = ?1 AND {how}"),
+                &format!("SELECT MAX(id) AS id FROM {table} WHERE task_id = ?1 AND {how}"),
                 params![task_id],
             )
         })
@@ -152,8 +171,11 @@ impl Engine {
     }
 
     /// What the project's check says of the item's work as it is now, for a wait that keeps which checks are an answer
-    /// (`from`, `after`) and what it `started`.
+    /// (`from`, `after`) and what it `started`. For a wait for the quick check, what that says.
     pub(super) fn check_says(&self, task: &Value, waits: &Value) -> Look {
+        if is_quick(waits) {
+            return self.quick_says(task, waits);
+        }
         let task_id = task["id"].as_i64().unwrap_or(0);
         let not_run = |check: Value, why: &str| Look::Said(CHECK_NOT_RUN, check, why.to_string());
         let command = self
@@ -213,18 +235,24 @@ impl Engine {
     /// Look at an item that may wait for the project's check: start the check when none has run on its work as it is
     /// now, or follow what it said. Where that ends the wait, the person hears of it when it is their turn.
     pub(in crate::engine) fn flow_check_look(self: &Arc<Self>, task_id: i64) {
-        let since = self.row("tasks", task_id).map_or(0, |t| {
-            Flow::of(&t).0["running"]["since"].as_i64().unwrap_or(0)
-        });
+        let waits = self.waited(task_id);
+        let since = waits["since"].as_i64().unwrap_or(0);
         if self.check_followed(task_id) {
             let key = format!("ready-check-{task_id}-{since}");
-            self.notice_after_wait(task_id, key, "Its check has ended.");
+            self.notice_after_wait(task_id, key, ended_words(&waits));
         }
+    }
+
+    /// What the item's workflow does on it now, as its row keeps it: its wait, where it waits.
+    fn waited(&self, task_id: i64) -> Value {
+        self.row("tasks", task_id)
+            .map_or(Value::Null, |t| Flow::of(&t).0["running"].clone())
     }
 
     /// The same at the end of a list of the item's workflow. A turn that has just ended tells the person itself, so this
     /// tells them as that turn does, and they hear it once.
     pub(super) fn check_look_after_list(self: &Arc<Self>, task_id: i64) {
+        let waits = self.waited(task_id);
         if !self.check_followed(task_id) {
             return;
         }
@@ -240,7 +268,7 @@ impl Engine {
             .flatten()
             .and_then(|r| r["id"].as_i64())
             .unwrap_or(0);
-        self.notice_after_wait(task_id, format!("ready-{turn}"), "Its check has ended.");
+        self.notice_after_wait(task_id, format!("ready-{turn}"), ended_words(&waits));
     }
 
     /// Whether the look ended the wait.
@@ -257,7 +285,7 @@ impl Engine {
             Look::Rest => false,
             Look::Start(started) => {
                 self.flow_put(task_id, |f| f["running"]["started"] = started);
-                match self.start_check(task_id, "workflow") {
+                match self.start_for_step(task_id, &self.waited(task_id)) {
                     Ok(_) => false,
                     Err(refused) => {
                         self.check_said(task_id, CHECK_NOT_RUN, &Value::Null, &refused.text);
@@ -289,7 +317,7 @@ impl Engine {
             .spawn(move || me.flow_check_look(task_id));
     }
 
-    /// Every item that waits for the project's check is looked at, and every one whose command waits for its place asks for
+    /// Every item that waits for one of the project's checks is looked at, and every one whose command waits for its place asks for
     /// it: at a start, when a restart is called off, and when a project goes on after a pause.
     /// With `only`, that one alone, once its cut turn's work is back.
     pub(in crate::engine) fn check_waits_again(&self, only: Option<i64>) {
@@ -297,7 +325,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id FROM seen_tasks WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.running.action') END = 'run_check'",
+                    "SELECT id FROM seen_tasks WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.running.action') END IN ('run_check', 'run_quick_check')",
                     [],
                 )
             })
@@ -311,14 +339,16 @@ impl Engine {
     }
 
     /// The item's newest check that could not run and that no person stopped (0: none): after a restart it is no answer.
-    pub(super) fn last_cut_check(&self, task_id: i64) -> i64 {
+    /// `waits`: which of the project's two is waited for.
+    pub(super) fn last_cut_check(&self, task_id: i64, waits: &Value) -> i64 {
         let stopped = check::STOPPED;
-        self.last_ended_check(task_id, &format!("state = 'error' AND why != '{stopped}'"))
+        let how = format!("state = 'error' AND why != '{stopped}'");
+        self.last_ended_check(task_id, is_quick(waits), &how)
     }
 
     /// After a restart the wait goes on: what a check cut by it left is no answer. One that ended before still is.
     pub(super) fn check_wait_kept(&self, task_id: i64) {
-        let last = self.last_cut_check(task_id);
+        let last = self.last_cut_check(task_id, &self.waited(task_id));
         self.flow_put(task_id, |f| {
             let after = f["running"]["after"].as_i64().unwrap_or(0);
             f["running"]["after"] = json!(after.max(last));
@@ -336,20 +366,20 @@ impl Engine {
         if !self.waits_for_check(task_id) {
             return Ok(false);
         }
-        let said = Flow::of(&self.row("tasks", task_id)?).0["running"]["said"].clone();
+        let waits = Flow::of(&self.row("tasks", task_id)?).0["running"].clone();
         self.rec(
             "person",
             "workflow.stop",
             &subject(task_id),
-            json!({"what": "run_check"}),
+            json!({"what": action_of(&waits)}),
         )
         .map_err(|e| no(500, e))?;
-        let why = "you stopped its wait for the project's check";
+        let why = format!("you stopped its wait for {}", called(&waits));
         self.flow_stuck(
             task_id,
-            &match said["word"].as_str() {
+            &match waits["said"]["word"].as_str() {
                 Some(word) => format!("{why} (its agent reported {word})"),
-                None => why.to_string(),
+                None => why,
             },
         );
         Ok(true)
@@ -368,19 +398,22 @@ impl Engine {
             Err(why) => return self.flow_stuck(task_id, why),
         };
         let id = check["id"].as_i64().unwrap_or(0);
-        let mut chain = Chain::new(Cause::event(format!("check:{id}"), "run_check"));
+        let (quick, action, the) = (is_quick(&waits), action_of(&waits), called(&waits));
+        let event = if quick { "quick-check" } else { "check" };
+        let mut chain = Chain::new(Cause::event(format!("{event}:{id}"), action));
         chain.moves = waits["moves"].as_u64().unwrap_or(0) as usize;
         self.flow_put(task_id, |f| {
             f["running"] = Value::Null;
             between::acts(f, &at.trigger);
         });
         let said = match word {
+            _ if why == check::STOPPED => format!("you stopped {the}"),
+            _ if quick => quick_said(word, &check["state"]).to_string(),
             COMMAND_OK => "the project's check passed".to_string(),
             COMMAND_FAILED => "the project's check failed".to_string(),
             _ if check["state"] == "unsure" => {
                 "it is not known whether the project's check passed".to_string()
             }
-            _ if why == check::STOPPED => "you stopped the project's check".to_string(),
             _ => "the project's check could not run".to_string(),
         };
         let whole = if why.is_empty() || why == check::STOPPED {
@@ -392,22 +425,28 @@ impl Engine {
         self.flow_log(
             &at,
             &chain,
-            "run_check",
+            action,
             word,
             &whole,
-            json!({"check": id, "head": check["head"], "why": clip(why, 600),
+            json!({(if quick { "quick_check" } else { "check" }): id, "head": check["head"], "why": clip(why, 600),
                 "ran_before": id > 0 && id <= waits["after"].as_i64().unwrap_or(0)}),
         );
         // Kept for the reason a person reads when a limit stops the item (`limits.rs`).
         self.flow_keep(
             task_id,
             "check",
-            &json!({"step": at.step_id(), "result": word, "why": why, "output": check["output"], "ts": now()}),
+            &json!({"step": at.step_id(), "result": word, "why": why, "output": check["output"], "ts": now(),
+                "quick": quick.then_some(id)}),
         );
         // Its agent did not get to say a word (`beside.rs`).
         let cut = waits["cut"] == json!(true);
-        if cut && word == COMMAND_OK {
-            return self.flow_flag(&at, &chain, "the work changed after the project's check had ended this step's agent: the check passes now, and the agent has not read it. Run the step again to go on");
+        if cut && lets_on(word) {
+            let now = if quick {
+                "it finds nothing now"
+            } else {
+                "the check passes now"
+            };
+            return self.flow_flag(&at, &chain, &format!("the work changed after {the} had ended this step's agent: {now}, and the agent has not read it. Run the step again to go on"));
         }
         // What the step's agent said, where the check ran beside it: followed where the check passed (`beside.rs`).
         let agent = waits["said"]["word"].as_str();
@@ -417,18 +456,22 @@ impl Engine {
         }) {
             return self.flow_flag(&at, &chain, &why);
         }
-        let leads = agent.filter(|_| word == COMMAND_OK).unwrap_or(word);
+        let leads = agent.filter(|_| lets_on(word)).unwrap_or(word);
         let whole = match agent {
             Some(agent) => format!("{whole} (its agent reported {agent})"),
             None => whole,
         };
         match follow(&at.step, leads) {
             Ok(to) => {
-                let mut told = if check.is_object() {
+                let mut told = if quick && check.is_object() {
+                    let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0));
+                    quick_told(check, &project.unwrap_or(Value::Null))
+                } else if check.is_object() {
                     told_of(check)
                 } else {
                     format!(
-                        "The project's check could not run, which says nothing of the work: {why}."
+                        "{} could not run, which says nothing of the work: {why}.",
+                        the.replacen('t', "T", 1)
                     )
                 };
                 if let Some(agent) = agent {
@@ -459,7 +502,10 @@ impl Engine {
                 chain.about = check["head"]
                     .as_str()
                     .filter(|_| word != CHECK_NOT_RUN)
-                    .map(|head| (head.to_string(), BY_CHECK));
+                    .map(|head| {
+                        let looked = if quick { BY_QUICK_CHECK } else { BY_CHECK };
+                        (head.to_string(), looked)
+                    });
                 match self.flow_enter(&at, &to, leads, &mut chain) {
                     Ok(true) => {
                         chain.about = None;
@@ -508,7 +554,10 @@ impl Engine {
         let quick = self.quick_standing(task_id);
         let told = match quick["words"].as_str() {
             Some(words) => {
-                format!("{told} Of the project's quick check, which is not that check: {words}.")
+                format!(
+                    "{told} Of the project's quick check, which is not that check: {words}.{}",
+                    Self::quick_shown(&quick)
+                )
             }
             None => told,
         };

@@ -121,13 +121,23 @@ pub const SHOWS: [&str; 6] = [
     "notes",
     "since_last",
 ];
-/// What may go on beside a step's agent while it reads the item's work: the project's own check, of the same commit.
-pub const BESIDE: [&str; 1] = [BESIDE_CHECK];
-pub const BESIDE_CHECK: &str = "run_check";
+/// What may go on beside a step's agent while it reads the item's work: the project's own check, of the same commit, or
+/// its quick check of the same work. One of the two.
+pub const BESIDE: [&str; 2] = CHECK_ACTIONS;
+/// The actions by which an item waits in its step for one of the project's two checks.
+pub const CHECK_ACTIONS: [&str; 2] = [RUN_CHECK, RUN_QUICK_CHECK];
+pub const RUN_CHECK: &str = "run_check";
+pub const RUN_QUICK_CHECK: &str = "run_quick_check";
 /// What a step's actions may hang on.
 pub const TRIGGERS: [&str; 5] = ["enter", "turn_end", "comment", "children_done", "unblocked"];
 /// The actions that are one word.
-pub const PLAIN_ACTIONS: [&str; 4] = ["start_agent", "use_outcome", "wait_for_person", "run_check"];
+pub const PLAIN_ACTIONS: [&str; 5] = [
+    "start_agent",
+    "use_outcome",
+    "wait_for_person",
+    RUN_CHECK,
+    RUN_QUICK_CHECK,
+];
 /// The actions that take a value.
 pub const VALUE_ACTIONS: [&str; 3] = ["move_to", "run_command", "create_items"];
 /// The highest `max_items` of a step and `stop_new_when_waiting` of a workflow. Neither has a default: a file that
@@ -163,8 +173,29 @@ pub const COMMAND_FAILED: &str = "failed";
 /// The word for a project's check that could not run, or is not known to have passed (`run_check`), beside `ok` and
 /// `failed`.
 pub const CHECK_NOT_RUN: &str = "not-run";
-/// The words that only the project's check reports.
-pub const CHECK_WORDS: [&str; 3] = [COMMAND_OK, COMMAND_FAILED, CHECK_NOT_RUN];
+/// The words of the project's quick check (`run_quick_check`), beside `not-run`. The first is none that a check which
+/// passed has: it says no more than that nothing was found in what the quick check looked at.
+pub const QUICK_NOTHING: &str = "nothing-found";
+pub const QUICK_FOUND: &str = "found";
+
+/// The words that only the check of this action reports: the one with which the agent's own word leads, the one that
+/// says what is wrong, and that of a check that says nothing of the work.
+pub fn check_words(action: &str) -> [&'static str; 3] {
+    if action == RUN_QUICK_CHECK {
+        [QUICK_NOTHING, QUICK_FOUND, CHECK_NOT_RUN]
+    } else {
+        [COMMAND_OK, COMMAND_FAILED, CHECK_NOT_RUN]
+    }
+}
+
+/// What a person calls the check of this action, after "the".
+pub fn check_name(action: &str) -> &'static str {
+    if action == RUN_QUICK_CHECK {
+        "project's quick check"
+    } else {
+        "project's check"
+    }
+}
 const MAX_STEPS: usize = 50;
 const MAX_NAME: usize = 60;
 const MAX_ABOUT: usize = 300;
@@ -265,6 +296,7 @@ pub enum Action {
     UseOutcome,
     WaitForPerson,
     RunCheck,
+    RunQuickCheck,
     MoveTo(String),
     /// `again`: it may run again from the start when a restart of Workroom cut it (`run_again_after_restart`).
     RunCommand {
@@ -281,7 +313,8 @@ impl Action {
             Action::StartAgent => json!("start_agent"),
             Action::UseOutcome => json!("use_outcome"),
             Action::WaitForPerson => json!("wait_for_person"),
-            Action::RunCheck => json!("run_check"),
+            Action::RunCheck => json!(RUN_CHECK),
+            Action::RunQuickCheck => json!(RUN_QUICK_CHECK),
             Action::MoveTo(step) => json!({"move_to": step}),
             Action::RunCommand {
                 run,
@@ -367,7 +400,12 @@ impl Step {
 
     /// Does an item wait here for the project's own check, alone or beside the step's agent?
     pub fn runs_check(&self) -> bool {
-        !self.beside.is_empty() || self.acts(&Action::RunCheck)
+        self.beside.iter().any(|b| b == RUN_CHECK) || self.acts(&Action::RunCheck)
+    }
+
+    /// The same for the project's quick check.
+    pub fn runs_quick_check(&self) -> bool {
+        self.beside.iter().any(|b| b == RUN_QUICK_CHECK) || self.acts(&Action::RunQuickCheck)
     }
 
     /// Does one of the step's lists have this action?
@@ -396,6 +434,7 @@ impl Step {
                 Action::WaitForPerson => return NEXT_PERSON,
                 Action::RunCommand { .. }
                 | Action::RunCheck
+                | Action::RunQuickCheck
                 | Action::MoveTo(_)
                 | Action::CreateItems(_) => return NEXT_WORKROOM,
                 Action::UseOutcome => {}
@@ -673,6 +712,7 @@ impl Workflow {
                         Action::StartAgent
                             | Action::WaitForPerson
                             | Action::RunCheck
+                            | Action::RunQuickCheck
                             | Action::MoveTo(_)
                     )
                 });
@@ -681,7 +721,7 @@ impl Workflow {
                         line: s.line,
                         step: s.id.clone(),
                         text: format!(
-                            "on {trigger}: start_agent, wait_for_person, run_check and move_to end their list, so what is written after one is never carried out (what follows a turn belongs under turn_end, and what the check says is followed by the step's outcomes)"
+                            "on {trigger}: start_agent, wait_for_person, run_check, run_quick_check and move_to end their list, so what is written after one is never carried out (what follows a turn belongs under turn_end, and what the check says is followed by the step's outcomes)"
                         ),
                     });
                 }
@@ -716,27 +756,51 @@ impl Workflow {
                     text: "use_outcome is asked for and the step has no outcomes".into(),
                 });
             }
-            let silent: Vec<&str> = [COMMAND_OK, COMMAND_FAILED]
-                .into_iter()
-                .filter(|w| !s.outcomes.iter().any(|(word, _)| word == w))
-                .collect();
-            if !s.beside.is_empty() {
-                // Where the check passed the agent's word is followed: `ok` is none of this step's.
-                if silent.contains(&COMMAND_FAILED) {
-                    out.push(Said {
-                        line: s.line,
-                        step: s.id.clone(),
-                        text: "the project's check runs beside the agent here, and this step does not say where failed leads: an item whose check fails waits for you then".into(),
-                    });
+            for (check, runs, says) in [
+                (
+                    RUN_CHECK,
+                    s.runs_check(),
+                    ["whose check fails", "ok (the check passed) and failed"],
+                ),
+                (
+                    RUN_QUICK_CHECK,
+                    s.runs_quick_check(),
+                    [
+                        "in which it finds something",
+                        "nothing-found and found (the quick check found something)",
+                    ],
+                ),
+            ] {
+                let [_, wrong, _] = check_words(check);
+                let silent: Vec<&str> = check_words(check)[..2]
+                    .iter()
+                    .copied()
+                    .filter(|w| !s.outcomes.iter().any(|(word, _)| word == w))
+                    .collect();
+                if !runs || silent.is_empty() {
+                    continue;
                 }
-            } else if s.runs_check() && !silent.is_empty() {
+                let text = if s.beside.is_empty() {
+                    format!(
+                        "{check} goes on by the outcomes {}, and this step does not say where {} leads: an item waits for you then",
+                        says[1],
+                        silent.join(" and ")
+                    )
+                } else if silent.contains(&wrong) {
+                    // Where the check has nothing to say against the work the agent's word is followed, so the first of
+                    // its words is none of this step's.
+                    format!(
+                        "the {} runs beside the agent here, and this step does not say where {wrong} leads: an item {} waits for you then",
+                        check_name(check),
+                        says[0]
+                    )
+                } else {
+                    continue;
+                };
                 out.push(Said {
                     line: s.line,
                     step: s.id.clone(),
-                    text: format!(
-                        "run_check goes on by the outcomes ok (the check passed) and failed, and this step does not say where {} leads: an item waits for you then",
-                        silent.join(" and ")
-                    ),
+                    text,
                 });
             }
             for (_, actions) in &s.on {
